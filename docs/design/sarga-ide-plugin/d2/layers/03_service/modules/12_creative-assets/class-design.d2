@@ -8,6 +8,7 @@ AssetService: "AssetService" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- sdk: SdkAssetAccess": ""
   "- comparison: AssetComparison": ""
+  "- saved: SavedAssetCatalogue": ""
   "+ search(query) → Result<Page<AssetView>>": ""
   "+ inspect(asset) → Result<AssetView>": ""
   "+ convert(request) → Operation<AssetView>": ""
@@ -32,4 +33,38 @@ AssetPort: "«interface»\nAssetPort" {
 }
 
 AssetService -> AssetPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
-AssetService -> AssetComparison: "uses" {style.stroke-width: 2}
+AssetService -> AssetComparison: "compares saved revisions"
+
+SavedAssetCatalogue: "SavedAssetCatalogue" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ search(query) → Result<Page<AssetView>>": ""
+  "+ inspect(ref, target) → Result<AssetView>": ""
+}
+
+SavedAssetImages: "SavedAssetImages" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(file, ref) → Preview": ""
+}
+
+Preview: "Preview" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ files: List<ArtefactRef>": ""
+  "+ metadata: Map<String, String>": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+
+AssetConversionOperation: "AssetConversionOperation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ events() → Stream<OperationEvent<AssetView>>": ""
+  "+ cancel() → Result<Unit>": ""
+}
+
+AssetService -> SavedAssetCatalogue: "reads selected paths"
+AssetService -> AssetConversionOperation: "checks conversion receipts"
+SavedAssetCatalogue -> SavedAssetImages: "reads preview headers"
+SavedAssetImages -> Preview: "returns"

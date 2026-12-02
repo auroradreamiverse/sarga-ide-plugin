@@ -26,7 +26,8 @@ internal class SdkProjectProvider(private val channel: SdkConnection) : SdkProje
         if (target.workspace != channel.workspace) return sdkFailure("sdk.workspace", "The SDK binding is for another project revision.")
         val available = channel.commands + channel.installedModules
         val gaps = setOf("source analysis", "refactoring", "runtime debug", "visual inspection", "typed pipeline graph",
-            "structured documentation lookup", "device testing", "delivery").associateWith {
+            "structured documentation lookup", "typed asset catalogue", "native asset conversion",
+            "native asset handoff", "device testing", "delivery").associateWith {
             sdkDiagnostic("sdk.unsupported", "The installed Sarga SDK has no public CLI operation for $it.")
         }.toMutableMap()
         if (target.dialect == SourceDialect.JAVA) {

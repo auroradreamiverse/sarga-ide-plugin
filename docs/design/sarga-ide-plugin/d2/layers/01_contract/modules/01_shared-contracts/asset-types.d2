@@ -21,6 +21,7 @@ AssetQuery: "«record»\nAssetQuery" {
   "+ kind: String?": ""
   "+ usedBy: ArtefactRef?": ""
   "+ cursor: String?": ""
+  "+ locations: List<Uri>": ""
 }
 
 AssetView: "«record»\nAssetView" {
@@ -32,6 +33,8 @@ AssetView: "«record»\nAssetView" {
   "+ variants: List<ArtefactRef>": ""
   "+ previews: List<ArtefactRef>": ""
   "+ diagnostics: List<Diagnostic>": ""
+  "+ metadata: Map<String, String>": ""
+  "+ settings: Map<String, String>": ""
 }
 
 AssetConversion: "«record»\nAssetConversion" {

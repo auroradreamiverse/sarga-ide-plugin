@@ -8,4 +8,6 @@ data class AssetView(
     val variants: List<ArtefactRef>,
     val previews: List<ArtefactRef>,
     val diagnostics: List<Diagnostic>,
+    val metadata: Map<String, String> = emptyMap(),
+    val settings: Map<String, String> = emptyMap(),
 )

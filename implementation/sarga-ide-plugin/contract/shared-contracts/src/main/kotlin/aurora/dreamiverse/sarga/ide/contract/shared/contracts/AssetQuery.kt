@@ -7,4 +7,5 @@ data class AssetQuery(
     val kind: String?,
     val usedBy: ArtefactRef?,
     val cursor: String?,
+    val locations: List<Uri> = emptyList(),
 )

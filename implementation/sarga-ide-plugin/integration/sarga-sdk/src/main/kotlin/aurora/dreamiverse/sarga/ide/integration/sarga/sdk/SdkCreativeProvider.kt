@@ -21,16 +21,16 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 internal class SdkCreativeProvider(private val channel: SdkConnection) :
     SdkAssetAccess, SdkStoryboardAccess, SdkMediaAccess {
     override fun search(query: AssetQuery): Result<Page<AssetView>> =
-        channel.unsupported("typed asset operations")
+        channel.unsupported("typed asset discovery")
 
     override fun inspect(asset: ArtefactRef): Result<AssetView> =
-        channel.unsupported("typed asset operations")
+        channel.unsupported("native asset inspection")
 
     override fun convert(request: AssetConversion): Operation<AssetView> =
-        channel.unsupportedOperation("typed asset operations")
+        channel.unsupportedOperation("native asset import or conversion")
 
     override fun openNative(asset: ArtefactRef, grant: ActionGrant): Result<Uri> =
-        channel.unsupported("typed asset operations")
+        channel.unsupported("opening the selected asset in a configured native editor")
 
     override fun boards(target: TargetRef, cursor: String?): Result<Page<StoryboardView>> =
         channel.unsupported("typed storyboard operations")
