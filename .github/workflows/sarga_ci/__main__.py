@@ -13,6 +13,7 @@ from sarga_ci.quality.checks import KotlinQuality
 from sarga_ci.release.catalogue import CatalogueBundle, CatalogueCommit, CatalogueUpdate
 from sarga_ci.release.catalogue_source import SARGA_REPOSITORY, SargaSource, SargaSourceResolver
 from sarga_ci.release.github import GitHubRepository
+from sarga_ci.release.packages import EditorPackageBuild
 from sarga_ci.release.request import ReleaseRequest
 from sarga_ci.release.version import ReleaseVersion
 from sarga_ci.scheduling.target import RunnerTarget
@@ -95,6 +96,15 @@ def main() -> int:
     checkout.add_argument("distribution")
     checkout.add_argument("checkout", type=Path)
 
+    packages = commands.add_parser("editor-packages")
+    packages.add_argument("commit")
+    packages.add_argument("version")
+    packages.add_argument("directory", type=Path)
+    packages.add_argument("--catalogue-digest", default="")
+    packages.add_argument("--sarga-source", default="")
+    packages.add_argument("--reuse", action="store_true")
+    packages.add_argument("--offline", action="store_true")
+
     select_runner = commands.add_parser("select-runner")
     select_runner.add_argument("choice")
     select_runner.add_argument("event")
@@ -165,6 +175,13 @@ def main() -> int:
                         output.write(f"### {summary}\n\n`{existing.commit}` · `{existing.bundle.content_digest}`\n")
             case "verify-sarga-source":
                 SargaSource(args.source, args.distribution).verify_checkout(args.checkout)
+            case "editor-packages":
+                build = EditorPackageBuild(GitHistory(repository), args.commit, args.version,
+                                           args.catalogue_digest, args.sarga_source)
+                if args.reuse:
+                    build.verify_receipt(args.directory)
+                else:
+                    build.build(args.directory, offline=args.offline)
             case "select-runner":
                 print(json.dumps(RunnerTarget(args.choice, args.event, args.ref).labels()))
             case "tool":

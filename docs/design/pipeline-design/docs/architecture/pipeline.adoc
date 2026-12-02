@@ -30,7 +30,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAEsQAABXgCAIAAAAQhZB/AAAALWV
 |Run `secrets`, `sast`, `dependencies` and `supply-chain` in parallel. Retain the expected scan scope, findings and evidence for the checked commit.
 
 |`build`
-|Build the CI packages from the checked commit and its catalogue inputs. End build-only runs successfully here. Dispatch the separate release workflow only for a successful, release-eligible `main` revision.
+|Build the Gradle outputs and both editor packages from the checked commit and its catalogue inputs. Record the package receipt. End build-only runs successfully here. Dispatch the separate release workflow only for a successful, release-eligible `main` revision.
 |===
 
 === check-commit
@@ -121,7 +121,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAEsQAABIgCAIAAADEyrBFAAAALWV
 |Resolve the selected Sarga input to a full source commit. Check out Sarga separately in the job and pass its checkout path and revision to the generator in `sarga-ide-plugin`. Generate and validate `catalogue-kotlin.json`, `catalogue-java.json`, and `catalogue-manifest.json`. Both dialect files carry completion and syntax highlighting. Record the changed catalogue files and calculated release version on plugin `main`, then pin the resulting commit.
 
 |`build`
-|Package the Kotlin LSP4J application and DAP adapter, then package the VS Code extension and IntelliJ IDEA plugin with the matching server and catalogues. Extract each TextMate grammar from its verified catalogue for native highlighting. Use the version calculated by `release-version`. Reuse a CI build when the commit and package inputs match.
+|Package the Kotlin LSP4J application and DAP adapter, then package the VS Code extension and IntelliJ IDEA plugin with the matching server and catalogues. Extract each TextMate grammar from its verified catalogue for native highlighting. Use the version calculated by `release-version`. Reuse the archives from the successful CI attempt when the release commit is unchanged and the receipt verifies the version, Sarga source, catalogue digest and both archive checksums. When catalogue refresh records a new commit, package that exact checkout.
 
 |`verify`
 |Require successful `check-commit`, `compile`, `tests`, `quality` and `security` evidence for the exact release commit. If `update-catalogue` creates a commit, check that commit before publication. Verify both packaged versions, both catalogue files and their digests, and the actual packaged dependencies and SBOMs. Run IntelliJ Plugin Verifier and launch the shared server from each exact editor package. Test VS Code through the extension host, including completion and DAP startup. Test IntelliJ against the supported Platform LSP API and confirm it connects to the same server revision.

@@ -118,6 +118,21 @@ jobs:
           path: |
             implementation/sarga-ide-plugin/**/build/libs/*.jar
             implementation/sarga-catalogue-generator/**/build/libs/*.jar
+      - name: Build both editor packages
+        if: inputs.stage == 'build'
+        env:
+          PLUGIN_VERSION: ${{ inputs.release-version || '1.0.0' }}
+        run: >-
+          python -m sarga_ci editor-packages "$GITHUB_SHA" "$PLUGIN_VERSION"
+          "$RUNNER_TEMP/sarga-editor-packages"
+      - name: Retain both editor packages and their receipt
+        if: inputs.stage == 'build'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7
+        with:
+          name: editor-packages-ci-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/sarga-editor-packages/
+          compression-level: 0
       - name: Dispatch automatic release
         if: inputs.stage == 'build' && inputs.release-version != ''
         env:

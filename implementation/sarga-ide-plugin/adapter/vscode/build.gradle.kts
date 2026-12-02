@@ -38,10 +38,30 @@ val extractGrammars = tasks.register<Exec>("extractGrammars") {
     commandLine("node", grammarExtractor.asFile, catalogueDirectory.asFile, syntaxDirectory.get().asFile)
 }
 
+val manifestScript = rootProject.layout.projectDirectory.file("build-logic/scripts/stage-vscode-manifests.mjs")
+val stagedManifestDirectory = layout.buildDirectory.dir("manifests")
+val extensionVersion = providers.gradleProperty("sargaIdeVersion")
+val stageManifests =
+    tasks.register<Exec>("stageManifests") {
+        inputs.files("package.json", "package-lock.json", manifestScript)
+        inputs.property("extensionVersion", extensionVersion)
+        outputs.dir(stagedManifestDirectory)
+        workingDir(adapterRoot)
+        commandLine("node", manifestScript.asFile, stagedManifestDirectory.get().asFile)
+        argumentProviders.add { listOf(extensionVersion.get()) }
+    }
+
 val stageExtension = tasks.register<Sync>("stageExtension") {
-    dependsOn(compileTypeScript, extractGrammars, "${languageServer.path}:installDist", "${debugServer.path}:installDist")
+    dependsOn(
+        compileTypeScript,
+        extractGrammars,
+        stageManifests,
+        "${languageServer.path}:installDist",
+        "${debugServer.path}:installDist",
+    )
     into(extensionDirectory)
-    from("package.json", "package-lock.json", "language-configuration.json", "README.md")
+    from(stagedManifestDirectory)
+    from("language-configuration.json", "README.md")
     from("out/src") { into("out/src") }
     from(syntaxDirectory) { into("syntaxes") }
     from(grammarInputs) {
@@ -56,7 +76,10 @@ val stageExtension = tasks.register<Sync>("stageExtension") {
 
 val installExtensionDependencies = tasks.register<Exec>("installExtensionDependencies") {
     dependsOn(stageExtension)
-    inputs.files("package.json", "package-lock.json")
+    inputs.files(
+        stagedManifestDirectory.map { it.file("package.json") },
+        stagedManifestDirectory.map { it.file("package-lock.json") },
+    )
     outputs.dir(extensionDirectory.map { it.dir("node_modules") })
     workingDir(extensionDirectory)
     commandLine(npm, "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund")
