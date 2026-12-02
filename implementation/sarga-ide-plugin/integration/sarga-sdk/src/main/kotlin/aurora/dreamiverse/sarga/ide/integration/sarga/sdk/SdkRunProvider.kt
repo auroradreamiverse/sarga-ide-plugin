@@ -1,0 +1,163 @@
+package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.DigestInputStream
+import java.security.MessageDigest
+import java.util.HexFormat
+import java.util.concurrent.ConcurrentHashMap
+
+internal class SdkRunProvider(private val channel: SdkConnection) : SdkRunAccess {
+    private val active = ConcurrentHashMap<RunRef, SdkOperation<RunSession>>()
+    private val inputs = ConcurrentHashMap<RunRef, LaunchRequest>()
+    private val mapper = SdkResultMapper()
+
+    override fun destinations(target: TargetRef): Result<List<RunDestination>> =
+        if (target.workspace == channel.workspace && "run" in channel.commands) {
+            Result.success(listOf(local()))
+        } else {
+            channel.unsupported("run destinations")
+        }
+
+    override fun resolve(request: LaunchRequest): Result<LaunchPlan> {
+        val target = request.target
+        if (target.workspace != channel.workspace || request.destinationId != "local" || "run" !in channel.commands) {
+            return channel.unsupported("the selected run destination")
+        }
+        if (request.debug || request.map != null || request.entry != null || request.arguments.isNotEmpty() ||
+            request.roles.size > 1 || request.roles.any(String::isBlank) || request.variant != target.target) {
+            return channel.unsupported("the requested runtime configuration")
+        }
+        val build = request.build
+        if (build != null && (build.target != target || build.format !in setOf("jar", "splan") ||
+                build.uri.scheme != "file" || !build.identity.matches(sha256))) {
+            return sdkFailure("sdk.run-build", "Select an admitted Sarga archive or plan for this target.")
+        }
+        val prerequisites = if (build == null) listOf(
+            sdkDiagnostic("sdk.run-build-required", "Select the built archive or plan before launch.").copy(severity = "info"),
+        ) else emptyList()
+        return Result.success(LaunchPlan(
+            request.copy(arguments = request.arguments.toList(), roles = request.roles.toList()),
+            local(), build, prerequisites,
+        ))
+    }
+
+    override fun launch(plan: LaunchPlan, grant: ActionGrant): Operation<RunSession> = SdkOperation("run") {
+        val selection = plan.request
+        val target = selection.target
+        if (grant != selection.grant || grant.action != "run" || !grant.trusted || grant.confirmation.isBlank() ||
+            grant.workspace != target.workspace || grant.selectionFingerprint.isBlank() ||
+            grant.selectionFingerprint != target.graphFingerprint) {
+            return@SdkOperation sdkFailure("sdk.unapproved", "Approve the exact Sarga run selection.")
+        }
+        val checked = resolve(selection)
+        if (checked is Result.Failure) return@SdkOperation checked
+        val build = plan.resolvedBuild
+        if (plan != (checked as Result.Success).value || build == null) {
+            return@SdkOperation sdkFailure("sdk.run-selection", "Review the same destination and completed build before launch.")
+        }
+
+        val source = Path.of(build.uri)
+        if (!Files.isRegularFile(source)) {
+            return@SdkOperation sdkFailure("sdk.stale-artefact", "The selected launch artefact is unavailable: $source")
+        }
+        val dir = Files.createDirectories(Path.of(target.workspace.root).resolve("build/sarga/ide/runs/$id"))
+        val input = dir.resolve("selected.${build.format}")
+        try {
+            Files.copy(source, input)
+            if (digest(input) != build.identity) {
+                return@SdkOperation sdkFailure("sdk.stale-artefact", "The selected launch artefact has changed: $source")
+            }
+            if (isCancelled) return@SdkOperation sdkFailure("sdk.cancelled", "The run was cancelled before launch.")
+            val arguments = if (build.format == "jar") listOf("run", "-jar", input.toString())
+                else listOf("run", input.toString())
+            val stdout = dir.resolve("stdout.log")
+            val stderr = dir.resolve("stderr.log")
+            val child = channel.start(arguments, stdout, stderr)
+            attach(child)
+            val role = RunRef(id, build, plan.destination.id, selection.roles.singleOrNull() ?: "local", child.pid().toString())
+            val running = RunSession(id, plan, listOf(role), OperationPhase.RUNNING, emptyList(), listOf(stdout.toUri(), stderr.toUri()))
+            inputs[role] = selection
+            active[role] = this
+            try {
+                publish("process-started", OperationPhase.RUNNING, snapshot = running)
+                val exit = child.waitFor()
+                val logs = listOf(stdout, stderr).filter(Files::isRegularFile).map {
+                    ArtefactRef(it.toUri(), "log", digest(it), target, id, null)
+                }
+                if (exit == 130) cancel()
+                val phase = when {
+                    isCancelled -> OperationPhase.CANCELLED
+                    exit != 0 -> OperationPhase.FAILED
+                    else -> OperationPhase.COMPLETED
+                }
+                val ended = running.copy(phase = phase, logs = logs, liveLogs = emptyList())
+                val diagnostics = if (exit == 0 || isCancelled) emptyList() else {
+                    val failure = mapper.failure(SdkReply(exit, tail(stdout), tail(stderr)), target)
+                    failure.diagnostics.map { it.copy(log = it.log ?: logs.lastOrNull()) }
+                }
+                publish("process-exited", phase, snapshot = ended, outputs = logs, diagnostics = diagnostics)
+                if (exit == 0 || isCancelled) Result.success(ended) else Result.Failure(diagnostics)
+            } finally {
+                active.remove(role)
+                SdkConnection.terminate(child)
+            }
+        } finally {
+            Files.deleteIfExists(input)
+            if (Files.list(dir).use { it.findAny().isEmpty }) Files.deleteIfExists(dir)
+        }
+    }
+
+    override fun stop(run: RunRef): Result<Unit> =
+        active[run]?.cancel() ?: sdkFailure("sdk.run-inactive", "The exact Sarga run is no longer active.")
+
+    override fun resumeInputs(run: RunRef): Result<LaunchRequest> {
+        val request = inputs[run] ?: return sdkFailure("sdk.run-unknown", "The exact Sarga run is unknown.")
+        return Result.success(request.copy(grant = request.grant.copy(trusted = false, confirmation = "")))
+    }
+
+    fun close() {
+        active.values.forEach { it.cancel() }
+    }
+
+    private fun local(): RunDestination = RunDestination(
+        "local", System.getProperty("os.name"), "local", channel.revision, System.getProperty("os.arch"),
+        CapabilitySet(setOf("run", "stop"), emptyMap(), channel.revision),
+    )
+
+    private fun digest(file: Path): String {
+        val hash = MessageDigest.getInstance("SHA-256")
+        DigestInputStream(Files.newInputStream(file), hash).use { it.transferTo(OutputStream.nullOutputStream()) }
+        return HexFormat.of().formatHex(hash.digest())
+    }
+
+    private fun tail(path: Path): String = Files.newByteChannel(path).use { file ->
+        val size = file.size()
+        val start = (size - 65_536).coerceAtLeast(0)
+        val buffer = ByteBuffer.allocate((size - start).toInt())
+        file.position(start)
+        while (buffer.hasRemaining()) {
+            if (file.read(buffer) < 0) break
+        }
+        String(buffer.array(), 0, buffer.position(), Charsets.UTF_8)
+    }
+
+    private companion object {
+        val sha256 = Regex("[0-9a-f]{64}")
+    }
+}

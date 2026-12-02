@@ -18,12 +18,28 @@ RunService: "RunService" {
 RunSessions: "RunSessions" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- sessions: Map<String, RunSession>": ""
-  "+ update(event) → Result<Unit>": ""
+  "- sessions: Map<String, RecordedRun>": ""
+  "+ update(event, plan) → Result<Unit>": ""
   "+ read(run) → Result<RunSession>": ""
-  "+ matches(run) → Boolean": ""
 }
 
+RecordedRun: "RecordedRun" {
+  shape: class
+  style: {fill: "#f4e3fc"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ sequence: Long": ""
+  "+ session: RunSession": ""
+}
+
+RunOperation: "RunOperation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ events() → Stream<OperationEvent<RunSession>>": ""
+  "+ cancel() → Result<Unit>": ""
+}
+
+RunService -> RunOperation: "tracks launch"
+RunOperation -> RunSessions: "records roles"
+RunSessions -> RecordedRun: "retains"
 RunPort: "«interface»\nRunPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}

@@ -7,4 +7,5 @@ data class RunSession(
     val roles: List<RunRef>,
     val phase: OperationPhase,
     val logs: List<ArtefactRef>,
+    val liveLogs: List<Uri> = emptyList(),
 )

@@ -10,4 +10,5 @@ data class OperationEvent<T>(
     val outputs: List<ArtefactRef>,
     val diagnostics: List<Diagnostic>,
     val terminal: Result<T>?,
+    val snapshot: T? = null,
 )

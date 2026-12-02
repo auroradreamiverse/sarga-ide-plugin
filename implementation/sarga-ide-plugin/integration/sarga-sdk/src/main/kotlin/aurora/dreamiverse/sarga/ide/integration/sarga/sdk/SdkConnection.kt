@@ -20,10 +20,11 @@ class SdkConnection internal constructor(
     private val closed = AtomicBoolean()
 
     internal val documentation = SdkDocumentationBrowser(this)
+    internal val runs = SdkRunProvider(this)
 
-    internal fun start(arguments: List<String>): Process {
+    internal fun start(arguments: List<String>, stdout: Path? = null, stderr: Path? = null): Process {
         check(!closed.get()) { "The Sarga SDK workspace connection is closed." }
-        val process = spawn(executable, Path.of(workspace.root), arguments)
+        val process = spawn(executable, Path.of(workspace.root), arguments, stdout, stderr)
         active.add(process)
         process.onExit().thenAccept { active.remove(it) }
         if (closed.get()) {
@@ -44,7 +45,10 @@ class SdkConnection internal constructor(
     }
 
     override fun close() {
-        if (closed.compareAndSet(false, true)) active.forEach(::terminate)
+        if (closed.compareAndSet(false, true)) {
+            runs.close()
+            active.forEach(::terminate)
+        }
     }
 
     companion object {
@@ -63,10 +67,20 @@ class SdkConnection internal constructor(
             process.destroy()
         }
 
-        private fun spawn(executable: Path, root: Path, arguments: List<String>): Process =
+        private fun spawn(
+            executable: Path,
+            root: Path,
+            arguments: List<String>,
+            stdout: Path? = null,
+            stderr: Path? = null,
+        ): Process =
             ProcessBuilder(listOf(executable.toString()) + arguments)
                 .directory(root.toFile())
                 .redirectInput(ProcessBuilder.Redirect.PIPE)
+                .apply {
+                    stdout?.let { redirectOutput(it.toFile()) }
+                    stderr?.let { redirectError(it.toFile()) }
+                }
                 .start()
                 .also { it.outputStream.close() }
 

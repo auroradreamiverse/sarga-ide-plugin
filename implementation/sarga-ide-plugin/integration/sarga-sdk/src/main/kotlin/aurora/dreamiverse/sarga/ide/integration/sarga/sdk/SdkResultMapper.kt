@@ -18,8 +18,8 @@ class SdkResultMapper {
         )
     }
 
-    internal fun failure(reply: SdkReply, target: TargetRef): Result<Nothing> =
-        Result.failure(listOf(diagnostic(Bytes(reply.errors.ifBlank { reply.output }.toByteArray()), target)))
+    internal fun failure(reply: SdkReply, target: TargetRef): Result.Failure =
+        Result.Failure(listOf(diagnostic(Bytes(reply.errors.ifBlank { reply.output }.toByteArray()), target)))
 }
 
 internal fun sdkDiagnostic(code: String, message: String): Diagnostic =

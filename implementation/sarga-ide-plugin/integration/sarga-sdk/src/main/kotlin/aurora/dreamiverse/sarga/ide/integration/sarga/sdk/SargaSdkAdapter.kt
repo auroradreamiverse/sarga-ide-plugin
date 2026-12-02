@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AnalysisResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
@@ -9,14 +10,20 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationViewRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkBuildAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkLanguageAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkProjectAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SemanticContext
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
@@ -28,7 +35,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 class SargaSdkAdapter(
     private val sessions: SdkBindings = SdkBindings(),
     private val reports: SdkResultMapper = SdkResultMapper(),
-) : SdkProjectAccess, SdkLanguageAccess, SdkBuildAccess, AutoCloseable {
+) : SdkProjectAccess, SdkLanguageAccess, SdkBuildAccess, SdkRunAccess, AutoCloseable {
     override fun capabilities(target: TargetRef): Result<CapabilitySet> =
         when (val opened = sessions.open(target)) {
             is Result.Failure -> opened
@@ -80,6 +87,32 @@ class SargaSdkAdapter(
             is Result.Success -> SdkExecutionProvider(opened.value, reports).build(request)
         }
 
+    override fun destinations(target: TargetRef): Result<List<RunDestination>> =
+        when (val opened = sessions.open(target)) {
+            is Result.Failure -> opened
+            is Result.Success -> opened.value.runs.destinations(target)
+        }
+
+    override fun resolve(request: LaunchRequest): Result<LaunchPlan> =
+        when (val opened = sessions.open(request.target)) {
+            is Result.Failure -> opened
+            is Result.Success -> opened.value.runs.resolve(request)
+        }
+
+    override fun launch(plan: LaunchPlan, grant: ActionGrant): Operation<RunSession> =
+        when (val opened = sessions.open(plan.request.target)) {
+            is Result.Failure -> SdkOperation("run") { opened }
+            is Result.Success -> opened.value.runs.launch(plan, grant)
+        }
+
+    override fun stop(run: RunRef): Result<Unit> =
+        run.build.target?.let(sessions::find)?.runs?.stop(run)
+            ?: sdkFailure("sdk.run-unknown", "The exact Sarga run is unknown.")
+
+    override fun resumeInputs(run: RunRef): Result<LaunchRequest> =
+        run.build.target?.let(sessions::find)?.runs?.resumeInputs(run)
+            ?: sdkFailure("sdk.run-unknown", "The exact Sarga run is unknown.")
+
     fun bind(target: TargetRef): Result<SdkProviders> {
         return when (val opened = sessions.open(target)) {
             is Result.Failure -> opened
@@ -90,7 +123,7 @@ class SargaSdkAdapter(
                 val creative = SdkCreativeProvider(channel)
                 val results = SdkResultProvider(channel)
                 Result.success(
-                    SdkProviders(project, project, execution, execution, execution, execution,
+                    SdkProviders(project, project, execution, channel.runs, execution, execution,
                         creative, creative, creative, creative, creative, results, results),
                 )
             }

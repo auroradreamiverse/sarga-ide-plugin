@@ -11,15 +11,15 @@ import java.nio.file.Path
 /** Ties the selected executable and its advertised command surface to one workspace revision. */
 class SdkBindings : AutoCloseable {
     private val json = ObjectMapper()
-    private val sessions = mutableMapOf<WorkspaceRef, Pair<String, SdkConnection>>()
+    private val sessions = mutableMapOf<Pair<WorkspaceRef, String>, SdkConnection>()
 
-    val pinnedSdk: Map<WorkspaceRef, String>
-        @Synchronized get() = sessions.mapValues { (_, value) -> value.second.revision }
+    val pinnedSdk: Map<Pair<WorkspaceRef, String>, String>
+        @Synchronized get() = sessions.mapValues { (_, connection) -> connection.revision }
 
     @Synchronized
     fun open(target: TargetRef): Result<SdkConnection> {
-        val existing = sessions[target.workspace]
-        if (existing?.first == target.sdk) return Result.success(existing.second)
+        val selection = target.workspace to target.sdk
+        sessions[selection]?.let { return Result.success(it) }
 
         return try {
             val root = Path.of(target.workspace.root).toRealPath()
@@ -38,8 +38,7 @@ class SdkBindings : AutoCloseable {
             }
             val modules = installedModules(executable, root)
             val connection = SdkConnection(executable, target.workspace, version.removePrefix("Sarga "), commands, modules)
-            existing?.second?.close()
-            sessions[target.workspace] = target.sdk to connection
+            sessions[selection] = connection
             Result.success(connection)
         } catch (failure: Exception) {
             sdkFailure("sdk.connection", failure.message ?: failure.javaClass.simpleName)
@@ -48,20 +47,21 @@ class SdkBindings : AutoCloseable {
 
     @Synchronized
     internal fun find(target: TargetRef): SdkConnection? =
-        sessions[target.workspace]?.takeIf { it.first == target.sdk }?.second
+        sessions[target.workspace to target.sdk]
 
     @Synchronized
     fun release(workspace: WorkspaceRef) {
-        sessions.entries.removeIf { (bound, session) ->
+        sessions.entries.removeIf { (selection, session) ->
+            val bound = selection.first
             val sameWorkspace = workspace.id == bound.id && workspace.root == bound.root
-            if (sameWorkspace) session.second.close()
+            if (sameWorkspace) session.close()
             sameWorkspace
         }
     }
 
     @Synchronized
     override fun close() {
-        sessions.values.forEach { it.second.close() }
+        sessions.values.forEach(SdkConnection::close)
         sessions.clear()
     }
 
@@ -86,7 +86,7 @@ class SdkBindings : AutoCloseable {
                 ?: error("Install the Sarga SDK or select its executable.")
         }
         check(Files.isRegularFile(primary) && Files.isExecutable(primary)) { "Sarga SDK is not executable: $primary" }
-        return primary.toAbsolutePath().normalize()
+        return primary.toRealPath()
     }
 
     private fun installedModules(executable: Path, root: Path): Set<String> {

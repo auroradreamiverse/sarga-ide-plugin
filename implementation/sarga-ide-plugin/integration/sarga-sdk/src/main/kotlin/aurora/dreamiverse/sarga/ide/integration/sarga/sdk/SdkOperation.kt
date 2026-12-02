@@ -1,14 +1,17 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationEvent
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import java.util.UUID
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
 import java.util.stream.Stream
+import kotlin.concurrent.withLock
 
 internal class SdkOperation<T>(
     private val stage: String,
@@ -17,44 +20,40 @@ internal class SdkOperation<T>(
     override val id: String = UUID.randomUUID().toString()
     private val process = AtomicReference<Process?>()
     private val cancelled = AtomicBoolean()
-    private val terminal = CompletableFuture<OperationEvent<T>>()
+    private val lock = ReentrantLock()
+    private val changed = lock.newCondition()
+    private val history = mutableListOf<OperationEvent<T>>()
+    private var done = false
+    val isCancelled: Boolean get() = cancelled.get()
 
     init {
+        publish(stage, OperationPhase.QUEUED)
         Thread.startVirtualThread {
+            publish(stage, OperationPhase.RUNNING)
             val result = try {
                 action()
             } catch (failure: Exception) {
                 sdkFailure("sdk.operation", failure.message ?: failure.javaClass.simpleName)
             }
-            val phase = when {
-                cancelled.get() -> OperationPhase.CANCELLED
-                result is Result.Success -> OperationPhase.COMPLETED
-                else -> OperationPhase.FAILED
-            }
-            val final = if (phase == OperationPhase.CANCELLED) {
-                sdkFailure("sdk.cancelled", "The Sarga SDK operation was cancelled.")
-            } else {
-                result
-            }
-            terminal.complete(event(2, phase, final))
+            finish(result)
         }
     }
 
     override fun cancel(): Result<Unit> {
-        if (!terminal.isDone) {
+        val child = lock.withLock {
+            if (done) return Result.success(Unit)
             cancelled.set(true)
-            process.get()?.let(SdkConnection::terminate)
+            process.get()
         }
+        child?.let(SdkConnection::terminate)
         return Result.success(Unit)
     }
 
-    override fun events(): Stream<OperationEvent<T>> = Stream.concat(
-        Stream.of(event(0, OperationPhase.QUEUED), event(1, OperationPhase.RUNNING)),
-        Stream.generate { terminal.join() }.limit(1),
-    )
+    override fun events(): Stream<OperationEvent<T>> =
+        Stream.iterate(0) { it + 1 }.map(::eventAt).takeWhile { it != null }.map { checkNotNull(it) }
 
     fun execute(connection: SdkConnection, arguments: List<String>, onStart: (Process) -> Unit = {}): SdkReply {
-        check(!cancelled.get()) { "The Sarga SDK operation was cancelled." }
+        check(!isCancelled) { "The Sarga SDK operation was cancelled." }
         return connection.execute(arguments) { child ->
             attach(child)
             onStart(child)
@@ -63,12 +62,48 @@ internal class SdkOperation<T>(
 
     fun attach(child: Process) {
         process.set(child)
-        if (cancelled.get()) SdkConnection.terminate(child)
+        if (isCancelled) SdkConnection.terminate(child)
     }
 
-    private fun event(sequence: Long, phase: OperationPhase, result: Result<T>? = null): OperationEvent<T> =
-        OperationEvent(
-            id, sequence, stage, phase, null, emptyList(),
-            (result as? Result.Failure)?.diagnostics.orEmpty(), result,
-        )
+    fun publish(
+        name: String,
+        phase: OperationPhase,
+        snapshot: T? = null,
+        outputs: List<ArtefactRef> = emptyList(),
+        diagnostics: List<Diagnostic> = emptyList(),
+    ) = lock.withLock {
+        if (!done) append(name, phase, snapshot, outputs, diagnostics, null)
+    }
+
+    private fun finish(result: Result<T>) = lock.withLock {
+        val phase = when {
+            isCancelled -> OperationPhase.CANCELLED
+            result is Result.Success -> OperationPhase.COMPLETED
+            else -> OperationPhase.FAILED
+        }
+        val final = if (phase == OperationPhase.CANCELLED) {
+            sdkFailure("sdk.cancelled", "The Sarga SDK operation was cancelled.")
+        } else {
+            result
+        }
+        append(stage, phase, null, emptyList(), (final as? Result.Failure)?.diagnostics.orEmpty(), final)
+        done = true
+    }
+
+    private fun eventAt(index: Int): OperationEvent<T>? = lock.withLock {
+        while (history.size <= index && !done) changed.await()
+        history.getOrNull(index)
+    }
+
+    private fun append(
+        name: String,
+        phase: OperationPhase,
+        snapshot: T?,
+        outputs: List<ArtefactRef>,
+        diagnostics: List<Diagnostic>,
+        terminal: Result<T>?,
+    ) {
+        history += OperationEvent(id, history.size.toLong(), name, phase, null, outputs, diagnostics, terminal, snapshot)
+        changed.signalAll()
+    }
 }

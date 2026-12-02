@@ -26,7 +26,7 @@ SargaSdkAdapter: "SargaSdkAdapter" {
 SdkBindings: "SdkBindings" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- pinnedSdk: Map<WorkspaceRef, String>": ""
+  "- pinnedSdk: Map<Pair<WorkspaceRef, String>, String>": ""
   "+ open(target) → Result<SdkConnection>": ""
   "+ release(workspace) → Unit": ""
 }
