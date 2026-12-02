@@ -1,0 +1,101 @@
+# Functional services provide feature results through the client and call Sarga through contracts.
+vars: {
+  d2-config: {layout-engine: tala; data: {tala-seeds: [1]}; pad: 28}
+}
+direction: down
+style.fill: "#f5f7fb"
+
+classes: {
+  card: {grid-rows: 2; grid-gap: 10; style: {border-radius: 20; stroke-width: 2; shadow: true}}
+  host: {style: {fill: "#eaf2fe"; stroke: "#567eb1"}}
+  feature: {style: {fill: "#eee9f8"; stroke: "#805ba4"}}
+  provider: {style: {fill: "#e7f5ee"; stroke: "#45836c"}}
+  heading: {shape: text; style: {bold: true; font-size: 24}}
+  details: {shape: text; style.font-size: 18}
+  flow: {style: {stroke: "#416488"; stroke-width: 2; font-size: 16}}
+}
+
+title: "Service Layer" {
+  shape: text
+  left: 40
+  top: 0
+  style: {font-size: 38; bold: true}
+}
+
+client: "" {
+  class: [card; host]
+  left: 40
+  top: 98
+  width: 1140
+  height: 108
+  title: "Client requests" {class: heading}
+  details: "Supply the selected workspace, target, source snapshot or artefact." {class: details}
+}
+
+features: "Functional service modules" {
+  left: 40
+  top: 287
+  grid-columns: 3
+  grid-gap: 20
+  style: {fill: "#faf8ff"; stroke: "#a18bbb"; border-radius: 20; stroke-width: 2; font-size: 20; bold: true}
+  project: "" {
+    class: [card; feature]
+    width: 345
+    height: 119
+    title: "Project" {class: heading}
+    details: "Model and Scaffolding" {class: details}
+  }
+
+  authoring: "" {
+    class: [card; feature]
+    width: 345
+    height: 119
+    title: "Authoring" {class: heading}
+    details: "Analysis, Completion\nand Documentation" {class: details}
+  }
+
+  execution: "" {
+    class: [card; feature]
+    width: 345
+    height: 119
+    title: "Execution" {class: heading}
+    details: "Build, Run, Debugger\nand Runtime Inspection" {class: details}
+  }
+
+  creative: "" {
+    class: [card; feature]
+    width: 345
+    height: 119
+    title: "Creative" {class: heading}
+    details: "Artefacts, Pipelines, Assets,\nStoryboards and Media" {class: details}
+  }
+
+  verification: "" {
+    class: [card; feature]
+    width: 345
+    height: 119
+    title: "Verification" {class: heading}
+    details: "Testing" {class: details}
+  }
+
+  delivery: "" {
+    class: [card; feature]
+    width: 345
+    height: 119
+    title: "Delivery" {class: heading}
+    details: "Distribution" {class: details}
+  }
+}
+
+binding: "" {
+  class: [card; provider]
+  left: 40
+  top: 684
+  width: 1140
+  height: 108
+  title: "Contract Layer interfaces" {class: heading}
+  details: "Request project data, tool operations or inspection through the configured Gradle and SDK providers." {class: details}
+}
+
+client -> features: "Route by function" {class: flow}
+features -> binding: "Typed provider requests" {class: flow}

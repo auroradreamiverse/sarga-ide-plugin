@@ -1,0 +1,112 @@
+# Run owns destination and launch state. Debugger and Runtime Inspection use an active session.
+vars: {
+  d2-config: {layout-engine: tala; data: {tala-seeds: [1]}; pad: 28}
+}
+direction: down
+style.fill: "#f5f7fb"
+
+classes: {
+  card: {grid-rows: 2; grid-gap: 10; style: {border-radius: 20; stroke-width: 2; shadow: true}}
+  host: {style: {fill: "#eaf2fe"; stroke: "#567eb1"}}
+  feature: {style: {fill: "#eee9f8"; stroke: "#805ba4"}}
+  provider: {style: {fill: "#e7f5ee"; stroke: "#45836c"}}
+  heading: {shape: text; style: {bold: true; font-size: 24}}
+  details: {shape: text; style.font-size: 18}
+  flow: {style: {stroke: "#416488"; stroke-width: 2; font-size: 16}}
+}
+
+title: "Run and debug a game on a selected destination" {
+  shape: text
+  left: 40
+  top: 0
+  style: {font-size: 38; bold: true}
+}
+request: "" {
+  class: [card; host]
+  left: 40
+  top: 98
+  width: 1140
+  height: 111
+  title: "Execution client receives Run Game" {class: heading}
+  details: "Select the build target, build variant, runtime role and run destination." {class: details}
+}
+
+run: "" {
+  class: [card; feature]
+  left: 40
+  top: 298
+  width: 1140
+  height: 114
+  title: "Run resolves the request" {class: heading}
+  details: "Check the destination, prerequisites and trust. Use the requested target and runtime role." {class: details}
+}
+
+build: "" {
+  class: [card; feature]
+  left: 40
+  top: 510
+  width: 540
+  height: 120
+  title: "Build and Run" {class: heading}
+  details: "Build checks the current compatible output.\nBuild or reuse it through Gradle or Sarga." {class: details}
+}
+
+existing: "" {
+  class: [card; feature]
+  left: 640
+  top: 510
+  width: 540
+  height: 120
+  title: "Run Existing Build" {class: heading}
+  details: "Read the selected artefact and confirm its identity\nand compatibility with the destination." {class: details}
+}
+
+launch: "" {
+  class: [card; provider]
+  left: 40
+  top: 740
+  width: 1140
+  height: 125
+  title: "Run delegates install and launch to Sarga" {class: heading}
+  details: "Track install, process start and game readiness separately. Preserve build, device and role identities." {class: details}
+}
+
+debug: "" {
+  class: [card; feature]
+  left: 40
+  top: 974
+  width: 540
+  height: 132
+  title: "Debugger" {class: heading}
+  details: "Launch for debugging or attach to a matching session.\nInspect breakpoints, frames and gameplay state." {class: details}
+}
+
+visual: "" {
+  class: [card; feature]
+  left: 640
+  top: 974
+  width: 540
+  height: 132
+  title: "Runtime Inspection" {class: heading}
+  details: "Inspect rendered objects and UI. Capture a frame\nor open the matching native debugger or profiler." {class: details}
+}
+
+evidence: "" {
+  class: [card; host]
+  left: 40
+  top: 1214
+  width: 1140
+  height: 115
+  title: "Session and results in either IDE" {class: heading}
+  details: "Bind logs, captures, test results and source links to the exact run, device and client or server role." {class: details}
+}
+
+request -> run {class: flow}
+run -> build: "Build selected target" {class: flow}
+run -> existing: "Use selected output" {class: flow}
+build -> launch: "Current build" {class: flow}
+existing -> launch: "Exact build" {class: flow}
+launch -> debug: "Debug session" {class: flow}
+launch -> visual: "Live observation" {class: flow}
+debug -> evidence {class: flow}
+visual -> evidence {class: flow}

@@ -1,0 +1,67 @@
+# Both editors use the same client interfaces and render results through host APIs.
+vars: {
+  d2-config: {layout-engine: tala; data: {tala-seeds: [1]}; pad: 28}
+}
+direction: down
+style.fill: "#f5f7fb"
+
+classes: {
+  card: {grid-rows: 2; grid-gap: 10; style: {border-radius: 20; stroke-width: 2; shadow: true}}
+  host: {style: {fill: "#eaf2fe"; stroke: "#567eb1"}}
+  feature: {style: {fill: "#eee9f8"; stroke: "#805ba4"}}
+  provider: {style: {fill: "#e7f5ee"; stroke: "#45836c"}}
+  heading: {shape: text; style: {bold: true; font-size: 24}}
+  details: {shape: text; style.font-size: 18}
+  flow: {style: {stroke: "#416488"; stroke-width: 2; font-size: 16}}
+}
+
+title: "Adapter Layer" {
+  shape: text
+  left: 40
+  top: 0
+  style: {font-size: 38; bold: true}
+}
+
+vscode: "" {
+  class: [card; host]
+  left: 40
+  top: 98
+  width: 540
+  height: 119
+  title: "VS Code adapter" {class: heading}
+  details: "Explorer, extension commands, editor events,\nRun and Debug, Testing and themed views." {class: details}
+}
+
+intellij: "" {
+  class: [card; host]
+  left: 640
+  top: 98
+  width: 540
+  height: 119
+  title: "IntelliJ IDEA adapter" {class: heading}
+  details: "Project view, actions, editor events,\nRun/Debug, tests and themed tool windows." {class: details}
+}
+
+requests: "" {
+  class: [card; feature]
+  left: 40
+  top: 318
+  width: 1140
+  height: 108
+  title: "Client interfaces" {class: heading}
+  details: "Send workspace, selection, trust, and document changes. Receive edits, diagnostics and session events." {class: details}
+}
+
+clients: "" {
+  class: [card; provider]
+  left: 40
+  top: 526
+  width: 1140
+  height: 108
+  title: "Client Layer" {class: heading}
+  details: "Project, Authoring, Execution, Creative, Verification and Delivery clients" {class: details}
+}
+
+vscode -> requests: "Calls and results" {class: flow}
+intellij -> requests: "Calls and results" {class: flow}
+requests -> clients: "Bound implementations" {class: flow}

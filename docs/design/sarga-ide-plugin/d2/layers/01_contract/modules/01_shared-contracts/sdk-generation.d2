@@ -1,0 +1,27 @@
+# SDK artefact, pipeline and asset provider contracts
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkArtefactAccess: "«interface»\nSdkArtefactAccess" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ browse(query) → Result<Page<ArtefactView>>": ""
+  "+ open(ref) → Result<ArtefactView>": ""
+}
+
+SdkPipelineAccess: "«interface»\nSdkPipelineAccess" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ graph(request) → Result<PipelineGraph>": ""
+  "+ run(request) → Operation<PipelineRun>": ""
+}
+
+SdkAssetAccess: "«interface»\nSdkAssetAccess" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ search(query) → Result<Page<AssetView>>": ""
+  "+ inspect(asset) → Result<AssetView>": ""
+  "+ convert(request) → Operation<AssetView>": ""
+  "+ openNative(asset, grant) → Result<Uri>": ""
+}

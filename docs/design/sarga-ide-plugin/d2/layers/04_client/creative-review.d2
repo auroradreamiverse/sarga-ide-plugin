@@ -1,0 +1,101 @@
+# Saved outputs feed feature views. Explicit actions invoke Sarga through operation contracts.
+vars: {
+  d2-config: {layout-engine: tala; data: {tala-seeds: [1]}; pad: 28}
+}
+direction: down
+style.fill: "#f5f7fb"
+
+classes: {
+  card: {grid-rows: 2; grid-gap: 10; style: {border-radius: 20; stroke-width: 2; shadow: true}}
+  host: {style: {fill: "#eaf2fe"; stroke: "#567eb1"}}
+  feature: {style: {fill: "#eee9f8"; stroke: "#805ba4"}}
+  provider: {style: {fill: "#e7f5ee"; stroke: "#45836c"}}
+  heading: {shape: text; style: {bold: true; font-size: 24}}
+  details: {shape: text; style.font-size: 18}
+  flow: {style: {stroke: "#416488"; stroke-width: 2; font-size: 16}}
+}
+
+title: "Creative workflows and result views" {
+  shape: text
+  left: 40
+  top: 0
+  style: {font-size: 38; bold: true}
+}
+choice: "" {
+  class: [card; host]
+  left: 40
+  top: 100
+  width: 1140
+  height: 111
+  title: "Open a selection through Creative or Verification" {class: heading}
+  details: "Select a pipeline, asset, storyboard, shot, media file, build or test run." {class: details}
+}
+
+read: "" {
+  class: [card; feature]
+  left: 40
+  top: 302
+  width: 540
+  height: 128
+  title: "Artefacts" {class: heading}
+  details: "Read existing outputs, dependencies and provenance.\nKeep resolved artefact versions with each view." {class: details}
+}
+
+operate: "" {
+  class: [card; provider]
+  left: 640
+  top: 302
+  width: 540
+  height: 128
+  title: "Feature module calls Sarga" {class: heading}
+  details: "Run a pipeline stage, import or convert an asset,\nrender a range or run a selected test case." {class: details}
+}
+
+projection: "" {
+  class: [card; feature]
+  left: 40
+  top: 544
+  width: 1140
+  height: 118
+  title: "Pipelines and Assets" {class: heading}
+  details: "Show typed handoffs, source dependencies, generated outputs and producing stages." {class: details}
+}
+
+review: "" {
+  class: [card; feature]
+  left: 40
+  top: 775
+  width: 540
+  height: 130
+  title: "Storyboards and Media" {class: heading}
+  details: "Present shots, timeline, audio, renders and passes.\nMatch each preview to the shot and output version." {class: details}
+}
+
+verify: "" {
+  class: [card; feature]
+  left: 640
+  top: 775
+  width: 540
+  height: 130
+  title: "Verification" {class: heading}
+  details: "Present per-target test results, package comparisons\nand performance evidence from the selected run." {class: details}
+}
+
+show: "" {
+  class: [card; host]
+  left: 40
+  top: 1010
+  width: 1140
+  height: 111
+  title: "Review in the editor or open the native tool" {class: heading}
+  details: "Keep project, target, shot, frame range and source links when handing off." {class: details}
+}
+
+choice -> read: "Inspect saved results" {class: flow}
+choice -> operate: "Execute an explicit action" {class: flow}
+read -> projection: "Resolved artefacts" {class: flow}
+operate -> projection: "Produced outputs and events" {class: flow}
+projection -> review: "Shot and media outputs" {class: flow}
+projection -> verify: "Build and test outputs" {class: flow}
+review -> show {class: flow}
+verify -> show {class: flow}

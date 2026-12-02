@@ -1,0 +1,67 @@
+# Client, service and integration interfaces use common values.
+vars: {
+  d2-config: {layout-engine: tala; data: {tala-seeds: [1]}; pad: 28}
+}
+direction: down
+style.fill: "#f5f7fb"
+
+classes: {
+  card: {grid-rows: 2; grid-gap: 10; style: {border-radius: 20; stroke-width: 2; shadow: true}}
+  host: {style: {fill: "#eaf2fe"; stroke: "#567eb1"}}
+  feature: {style: {fill: "#eee9f8"; stroke: "#805ba4"}}
+  provider: {style: {fill: "#e7f5ee"; stroke: "#45836c"}}
+  heading: {shape: text; style: {bold: true; font-size: 24}}
+  details: {shape: text; style.font-size: 18}
+  flow: {style: {stroke: "#416488"; stroke-width: 2; font-size: 16}}
+}
+
+title: "Contract Layer" {
+  shape: text
+  left: 40
+  top: 0
+  style: {font-size: 38; bold: true}
+}
+
+client: "" {
+  class: [card; host]
+  left: 40
+  top: 100
+  width: 350
+  height: 125
+  title: "Client interfaces" {class: heading}
+  details: "Editor requests and results,\ncapabilities and event streams." {class: details}
+}
+
+service: "" {
+  class: [card; feature]
+  left: 435
+  top: 100
+  width: 350
+  height: 125
+  title: "Service interfaces" {class: heading}
+  details: "Typed feature inputs, outputs,\ndiagnostics and events." {class: details}
+}
+
+integration: "" {
+  class: [card; provider]
+  left: 830
+  top: 100
+  width: 350
+  height: 125
+  title: "Integration interfaces" {class: heading}
+  details: "Gradle and SDK provider calls,\noperation requests and results." {class: details}
+}
+
+core: "" {
+  class: [card; feature]
+  left: 40
+  top: 344
+  width: 1140
+  height: 108
+  title: "Core contracts" {class: heading}
+  details: "Workspace, target, source snapshot, artefact and session identities" {class: details}
+}
+
+client -> core: "Shared values" {class: flow}
+service -> core: "Shared values" {class: flow}
+integration -> core: "Shared values" {class: flow}

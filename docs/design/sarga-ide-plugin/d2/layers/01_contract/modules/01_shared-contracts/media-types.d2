@@ -1,0 +1,52 @@
+# Preview selections, playback resources and render results
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+MediaPort: "«interface»\nMediaPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ preview(request) → Result<MediaView>": ""
+  "+ seek(view, time) → Result<MediaView>": ""
+  "+ compare(before, after) → Result<ComparisonView>": ""
+  "+ render(request) → Operation<RenderResult>": ""
+  "+ openNative(asset, grant) → Result<Uri>": ""
+}
+
+MediaRequest: "«record»\nMediaRequest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ source: ArtefactRef": ""
+  "+ variant: String?": ""
+  "+ firstFrame: Long?": ""
+  "+ lastFrame: Long?": ""
+  "+ time: Duration?": ""
+  "+ grant: ActionGrant?": ""
+}
+
+MediaView: "«record»\nMediaView" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ source: ArtefactRef": ""
+  "+ resource: Uri?": ""
+  "+ kind: String": ""
+  "+ capabilities: CapabilitySet": ""
+  "+ duration: Duration?": ""
+  "+ frameRate: String?": ""
+  "+ variants: List<ArtefactRef>": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+
+RenderResult: "«record»\nRenderResult" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ request: MediaRequest": ""
+  "+ outputs: List<ArtefactRef>": ""
+  "+ missingFrames: List<Long>": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+
+MediaPort -> MediaView: "uses" {style.stroke-width: 2}
+MediaPort -> RenderResult: "uses" {style.stroke-width: 2}
+RenderResult -> MediaRequest: "uses" {style.stroke-width: 2}

@@ -1,0 +1,26 @@
+# Run service and session results
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+RunPort: "«interface»\nRunPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ destinations(target) → Result<List<RunDestination>>": ""
+  "+ resolve(request) → Result<LaunchPlan>": ""
+  "+ launch(plan, grant) → Operation<RunSession>": ""
+  "+ stop(run) → Result<Unit>": ""
+  "+ resumeInputs(run) → Result<LaunchRequest>": ""
+}
+
+RunSession: "«record»\nRunSession" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ launch: LaunchPlan": ""
+  "+ roles: List<RunRef>": ""
+  "+ phase: OperationPhase": ""
+  "+ logs: List<ArtefactRef>": ""
+}
+
+RunPort -> RunSession: "uses" {style.stroke-width: 2}

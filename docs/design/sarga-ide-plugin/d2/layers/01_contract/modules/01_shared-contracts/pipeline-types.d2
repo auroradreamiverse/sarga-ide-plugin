@@ -1,0 +1,67 @@
+# Pipeline graph, stage request and result data
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+PipelinePort: "«interface»\nPipelinePort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ graph(request) → Result<PipelineGraph>": ""
+  "+ run(request) → Operation<PipelineRun>": ""
+}
+
+PipelineRequest: "«record»\nPipelineRequest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ pipeline: ArtefactRef": ""
+  "+ stageId: String?": ""
+  "+ inputs: List<ArtefactRef>": ""
+  "+ profile: String?": ""
+  "+ grant: ActionGrant?": ""
+}
+
+PipelineGraph: "«record»\nPipelineGraph" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ pipeline: ArtefactRef": ""
+  "+ revision: String": ""
+  "+ nodes: List<PipelineNode>": ""
+  "+ handoffs: List<PipelineHandoff>": ""
+}
+
+PipelineNode: "«record»\nPipelineNode" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ label: String": ""
+  "+ inputTypes: Map<String, String>": ""
+  "+ outputTypes: Map<String, String>": ""
+  "+ destination: Uri?": ""
+  "+ source: SourceSpan?": ""
+}
+
+PipelineHandoff: "«record»\nPipelineHandoff" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ fromNode: String": ""
+  "+ fromSlot: String": ""
+  "+ toNode: String": ""
+  "+ toSlot: String": ""
+  "+ contract: String": ""
+}
+
+PipelineRun: "«record»\nPipelineRun" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ graph: PipelineGraph": ""
+  "+ states: Map<String, OperationPhase>": ""
+  "+ evidence: List<ArtefactRef>": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+
+PipelinePort -> PipelineRequest: "uses" {style.stroke-width: 2}
+PipelinePort -> PipelineRun: "uses" {style.stroke-width: 2}
+PipelineGraph -> PipelineNode: "uses" {style.stroke-width: 2}
+PipelineGraph -> PipelineHandoff: "uses" {style.stroke-width: 2}
+PipelineRun -> PipelineGraph: "uses" {style.stroke-width: 2}

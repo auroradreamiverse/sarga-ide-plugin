@@ -1,0 +1,76 @@
+# Catalogue extraction and validation use a fixed SDK input and inert template data.
+vars: {d2-config: {layout-engine: tala; data: {tala-seeds: [1]}; pad: 28}}
+direction: down
+style.fill: "#f5f7fb"
+classes: {
+  card: {grid-rows: 2; grid-gap: 10; style: {border-radius: 20; stroke-width: 2; shadow: true}}
+  input: {style: {fill: "#eaf2fe"; stroke: "#567eb1"}}
+  process: {style: {fill: "#eee9f8"; stroke: "#805ba4"}}
+  output: {style: {fill: "#e7f5ee"; stroke: "#45836c"}}
+  heading: {shape: text; style: {bold: true; font-size: 24}}
+  details: {shape: text; style.font-size: 18}
+  flow: {style: {stroke: "#416488"; stroke-width: 2; font-size: 16}}
+}
+
+title: "Generate and validate the catalogue" {
+  shape: text
+  left: 40
+  top: 0
+  style: {font-size: 38; bold: true}
+}
+
+source: "" {
+  class: [card; input]
+  left: 40
+  top: 98
+  width: 1140
+  height: 108
+  title: "Identify the selected Sarga SDK CLI" {class: heading}
+  details: "Record the SDK provenance and read its public authoring and library inventory." {class: details}
+}
+
+exports: "" {
+  class: [card; process]
+  left: 40
+  top: 302
+  width: 540
+  height: 119
+  title: "Public syntax reader" {class: heading}
+  details: "Collect authoring and library declarations,\nexport identities, types and dialects." {class: details}
+}
+
+templates: "" {
+  class: [card; process]
+  left: 640
+  top: 302
+  width: 540
+  height: 119
+  title: "Template inputs" {class: heading}
+  details: "Read available upstream template metadata and\nrepository-owned declarative templates." {class: details}
+}
+
+validate: "" {
+  class: [card; process]
+  left: 40
+  top: 526
+  width: 1140
+  height: 108
+  title: "Normalize and validate entries" {class: heading}
+  details: "Bind each template to a public export and dialect. Check types, imports, placeholders and duplicate IDs." {class: details}
+}
+
+write: "" {
+  class: [card; output]
+  left: 40
+  top: 731
+  width: 1140
+  height: 108
+  title: "Write both Sarga syntax catalogues" {class: heading}
+  details: "Write both files and one manifest with source, fingerprints and digests. Reopen both with the plugin reader." {class: details}
+}
+
+source -> exports: "Resolved inventory" {class: flow}
+source -> templates: "Matching SDK identity" {class: flow}
+exports -> validate: "Legal symbols" {class: flow}
+templates -> validate: "Insertion data" {class: flow}
+validate -> write: "Compatible output" {class: flow}

@@ -1,0 +1,12 @@
+# Delivery client calls
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+DeliveryClientApi: "«interface»\nDeliveryClientApi" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ channels(target) → Result<List<DeliveryChannel>>": ""
+  "+ prepare(request) → Result<DeliveryPlan>": ""
+  "+ submit(plan, grant) → Operation<DeliveryReceipt>": ""
+}

@@ -1,0 +1,18 @@
+# Authoring client calls
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+AuthoringClientApi: "«interface»\nAuthoringClientApi" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ update(source) → Result<AnalysisResult>": ""
+  "+ navigate(query) → Result<Page<SourceMatch>>": ""
+  "+ edit(query) → Result<EditPlan>": ""
+  "+ complete(source, offset) → Result<CompletionResult>": ""
+  "+ resolve(source, offset, id) → Result<CompletionItem>": ""
+  "+ search(query) → Result<Page<DocumentationEntry>>": ""
+  "+ documentation(query) → Result<DocumentationEntry>": ""
+  "+ example(query, id) → Result<ExampleRef>": ""
+  "+ close(source) → Unit": ""
+}

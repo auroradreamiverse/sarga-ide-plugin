@@ -1,0 +1,37 @@
+# Build selection and output receipts
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+BuildPort: "«interface»\nBuildPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ validate(request) → Result<List<Diagnostic>>": ""
+  "+ build(request) → Operation<BuildOutput>": ""
+}
+
+BuildRequest: "«record»\nBuildRequest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ variant: String": ""
+  "+ role: String": ""
+  "+ platform: String": ""
+  "+ architecture: String": ""
+  "+ profile: String?": ""
+  "+ action: String": ""
+  "+ grant: ActionGrant": ""
+}
+
+BuildOutput: "«record»\nBuildOutput" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ request: BuildRequest": ""
+  "+ primary: ArtefactRef?": ""
+  "+ produced: List<ArtefactRef>": ""
+  "+ reused: Boolean": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+
+BuildPort -> BuildOutput: "uses" {style.stroke-width: 2}
+BuildOutput -> BuildRequest: "uses" {style.stroke-width: 2}

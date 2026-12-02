@@ -1,0 +1,35 @@
+# Provider dispatch for creative work, tests and delivery
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkCreativeProvider: "SdkCreativeProvider" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- channel: SdkConnection": ""
+  "+ browse(query) → Result<Page<ArtefactView>>": ""
+  "+ open(ref) → Result<ArtefactView>": ""
+  "+ graph(request) → Result<PipelineGraph>": ""
+  "+ run(request) → Operation<PipelineRun>": ""
+  "+ search(query) → Result<Page<AssetView>>": ""
+  "+ inspect(asset) → Result<AssetView>": ""
+  "+ convert(request) → Operation<AssetView>": ""
+  "+ openNative(asset, grant) → Result<Uri>": ""
+  "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
+  "+ openBoard(board) → Result<StoryboardView>": ""
+  "+ run(board, grant) → Operation<List<ArtefactRef>>": ""
+  "+ preview(request) → Result<MediaView>": ""
+  "+ render(request) → Operation<RenderResult>": ""
+}
+
+SdkResultProvider: "SdkResultProvider" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- channel: SdkConnection": ""
+  "+ discover(target) → Result<List<TestCaseRef>>": ""
+  "+ run(request) → Operation<TestRunResult>": ""
+  "+ compare(request) → Result<ComparisonView>": ""
+  "+ channels(target) → Result<List<DeliveryChannel>>": ""
+  "+ prepare(request) → Result<DeliveryPlan>": ""
+  "+ submit(plan, grant) → Operation<DeliveryReceipt>": ""
+}

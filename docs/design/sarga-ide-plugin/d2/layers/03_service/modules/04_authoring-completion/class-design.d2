@@ -1,0 +1,52 @@
+# Catalogue parsing and source-context filtering
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+CompletionService: "CompletionService" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- loader: CatalogueReader": ""
+  "- filter: TemplateFilter": ""
+  "+ complete(context) → Result<CompletionResult>": ""
+  "+ resolve(context, id) → Result<CompletionItem>": ""
+}
+
+CatalogueReader: "CatalogueReader" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- cache: Map<CatalogueRef, List<TemplateEntry>>": ""
+  "+ bundled(dialect) → Result<CatalogueRef>": ""
+  "+ read(ref) → Result<List<TemplateEntry>>": ""
+}
+
+TemplateEntry: "«record»\nTemplateEntry" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ moduleId: String": ""
+  "+ exportId: String": ""
+  "+ dialect: SourceDialect": ""
+  "+ receiver: String?": ""
+  "+ requiredType: String?": ""
+  "+ insertion: CompletionItem": ""
+}
+
+TemplateFilter: "TemplateFilter" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ applicable(catalogue, entries, context) → List<CompletionItem>": ""
+}
+
+CompletionPort: "«interface»\nCompletionPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ complete(context) → Result<CompletionResult>": ""
+  "+ resolve(context, id) → Result<CompletionItem>": ""
+}
+
+CompletionService -> CompletionPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
+CompletionService -> CatalogueReader: "uses" {style.stroke-width: 2}
+CompletionService -> TemplateFilter: "uses" {style.stroke-width: 2}
+CatalogueReader -> TemplateEntry: "uses" {style.stroke-width: 2}
+TemplateFilter -> TemplateEntry: "uses" {style.stroke-width: 2}

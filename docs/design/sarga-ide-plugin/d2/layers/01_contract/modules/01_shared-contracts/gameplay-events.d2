@@ -1,0 +1,15 @@
+# Runtime gameplay events
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+GameplayEvent: "«record»\nGameplayEvent" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ run: RunRef": ""
+  "+ sequence: Long": ""
+  "+ kind: String": ""
+  "+ entity: String?": ""
+  "+ values: List<InspectionValue>": ""
+  "+ source: SourceSpan?": ""
+}

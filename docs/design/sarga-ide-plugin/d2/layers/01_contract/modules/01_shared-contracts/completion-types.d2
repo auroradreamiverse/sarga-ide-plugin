@@ -1,0 +1,59 @@
+# Catalogue identity, semantic context and insertion results
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+CompletionPort: "«interface»\nCompletionPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ complete(context) → Result<CompletionResult>": ""
+  "+ resolve(context, id) → Result<CompletionItem>": ""
+}
+
+CatalogueRef: "«record»\nCatalogueRef" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ uri: Uri": ""
+  "+ schema: String": ""
+  "+ fingerprint: String": ""
+  "+ sourceRevision: String": ""
+  "+ dialect: SourceDialect": ""
+  "+ moduleFingerprints: Map<String, String>": ""
+}
+
+SemanticContext: "«record»\nSemanticContext" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ source: SourceSnapshot": ""
+  "+ offset: Int": ""
+  "+ receiver: String?": ""
+  "+ expectedType: String?": ""
+  "+ symbols: List<CompletionItem>": ""
+  "+ accessibleExports: Set<String>": ""
+  "+ moduleFingerprints: Map<String, String>": ""
+}
+
+CompletionItem: "«record»\nCompletionItem" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ label: String": ""
+  "+ signature: String?": ""
+  "+ insertion: String": ""
+  "+ imports: List<String>": ""
+  "+ placeholders: List<Range>": ""
+  "+ doc: String?": ""
+  "+ edit: SourceEdit?": ""
+}
+
+CompletionResult: "«record»\nCompletionResult" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ context: SemanticContext": ""
+  "+ items: List<CompletionItem>": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+
+CompletionPort -> CompletionResult: "uses" {style.stroke-width: 2}
+SemanticContext -> CompletionItem: "uses" {style.stroke-width: 2}
+CompletionResult -> SemanticContext: "uses" {style.stroke-width: 2}

@@ -1,0 +1,41 @@
+name: Sarga IDE release preflight
+
+on:
+  workflow_call:
+    inputs:
+      commit:
+        description: Commit checked by CI on main
+        type: string
+        required: true
+      version:
+        description: Planned stable plugin version
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sarga-ide-release
+  cancel-in-progress: false
+
+env:
+  PYTHONPATH: ${{ github.workspace }}/.github/workflows
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14.7'
+      - name: Validate the release request
+        env:
+          RELEASE_COMMIT: ${{ inputs.commit }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: python -m sarga_ci release-preflight "$RELEASE_COMMIT" "$RELEASE_VERSION" "$GITHUB_REF"

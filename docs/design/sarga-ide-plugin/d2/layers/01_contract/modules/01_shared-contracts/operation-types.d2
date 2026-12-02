@@ -1,0 +1,56 @@
+# Results and asynchronous operations
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+Result: "«sealed interface»\nResult<T>" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ success(value) → Result<T>": ""
+  "+ failure(diagnostics) → Result<T>": ""
+}
+
+Operation: "«interface»\nOperation<T>" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ events() → Stream<OperationEvent<T>>": ""
+  "+ cancel() → Result<Unit>": ""
+}
+
+OperationEvent: "«record»\nOperationEvent<T>" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ operationId: String": ""
+  "+ sequence: Long": ""
+  "+ stage: String": ""
+  "+ phase: OperationPhase": ""
+  "+ progress: Int?": ""
+  "+ outputs: List<ArtefactRef>": ""
+  "+ diagnostics: List<Diagnostic>": ""
+  "+ terminal: Result<T>?": ""
+}
+
+OperationPhase: "«enum»\nOperationPhase" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ queued": ""
+  "+ running": ""
+  "+ reused": ""
+  "+ skipped": ""
+  "+ failed": ""
+  "+ cancelled": ""
+  "+ completed": ""
+}
+
+Page: "«record»\nPage<T>" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ items: List<T>": ""
+  "+ next: String?": ""
+  "+ revision: String": ""
+}
+
+Operation -> OperationEvent: "uses" {style.stroke-width: 2}
+OperationEvent -> OperationPhase: "uses" {style.stroke-width: 2}
+OperationEvent -> Result: "uses" {style.stroke-width: 2}

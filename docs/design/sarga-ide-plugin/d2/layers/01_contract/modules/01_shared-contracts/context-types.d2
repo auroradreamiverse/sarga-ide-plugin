@@ -1,0 +1,36 @@
+# Workspace, target and source context
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+WorkspaceRef: "«record»\nWorkspaceRef" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ root: Uri": ""
+  "+ revision: Long": ""
+}
+
+TargetRef: "«record»\nTargetRef" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ workspace: WorkspaceRef": ""
+  "+ module: String": ""
+  "+ target: String": ""
+  "+ sdk: String": ""
+  "+ graphFingerprint: String": ""
+  "+ dialect: SourceDialect": ""
+}
+
+ActionGrant: "«record»\nActionGrant" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ workspace: WorkspaceRef": ""
+  "+ action: String": ""
+  "+ trusted: Boolean": ""
+  "+ selectionFingerprint: String": ""
+  "+ confirmation: String": ""
+}
+
+TargetRef -> WorkspaceRef: "uses" {style.stroke-width: 2}
+ActionGrant -> WorkspaceRef: "uses" {style.stroke-width: 2}

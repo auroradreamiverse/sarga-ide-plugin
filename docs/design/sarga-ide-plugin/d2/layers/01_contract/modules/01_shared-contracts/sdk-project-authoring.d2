@@ -1,0 +1,21 @@
+# SDK project and authoring provider contracts
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkProjectAccess: "«interface»\nSdkProjectAccess" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ capabilities(target) → Result<CapabilitySet>": ""
+  "+ prepareScaffold(request) → Result<ScaffoldPlan>": ""
+}
+
+SdkLanguageAccess: "«interface»\nSdkLanguageAccess" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ analyse(source) → Result<AnalysisResult>": ""
+  "+ symbols(source, offset) → Result<SemanticContext>": ""
+  "+ navigate(query) → Result<Page<SourceMatch>>": ""
+  "+ edit(query) → Result<EditPlan>": ""
+  "+ docs(query) → Result<Page<DocumentationEntry>>": ""
+}

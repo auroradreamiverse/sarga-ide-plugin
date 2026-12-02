@@ -1,0 +1,28 @@
+# Project client calls and shared client binding
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+ProjectClientApi: "«interface»\nProjectClientApi" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ open(root) → Result<ProjectSnapshot>": ""
+  "+ refresh(workspace, grant) → Operation<ProjectSnapshot>": ""
+  "+ select(target) → Result<TargetModel>": ""
+  "+ preview(request) → Result<ScaffoldPlan>": ""
+  "+ create(plan, grant) → Result<Uri>": ""
+  "+ close(workspace) → Unit": ""
+}
+
+IdeClients: "«record»\nIdeClients" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ project: ProjectClientApi": ""
+  "+ authoring: AuthoringClientApi": ""
+  "+ execution: ExecutionClientApi": ""
+  "+ creative: CreativeClientApi": ""
+  "+ verification: VerificationClientApi": ""
+  "+ delivery: DeliveryClientApi": ""
+}
+
+IdeClients -> ProjectClientApi: "uses" {style.stroke-width: 2}

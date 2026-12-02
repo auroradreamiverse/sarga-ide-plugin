@@ -1,0 +1,40 @@
+# Board catalogue, ordered shots and linked media
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+StoryboardPort: "«interface»\nStoryboardPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
+  "+ open(board) → Result<StoryboardView>": ""
+  "+ shot(board, id) → Result<StoryboardShot>": ""
+  "+ run(board, grant) → Operation<List<ArtefactRef>>": ""
+}
+
+StoryboardView: "«record»\nStoryboardView" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ board: ArtefactRef": ""
+  "+ title: String": ""
+  "+ revision: String": ""
+  "+ shots: List<StoryboardShot>": ""
+  "+ outputs: List<ArtefactRef>": ""
+}
+
+StoryboardShot: "«record»\nStoryboardShot" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ title: String": ""
+  "+ position: Int": ""
+  "+ start: Duration": ""
+  "+ length: Duration": ""
+  "+ annotations: List<String>": ""
+  "+ cues: List<String>": ""
+  "+ media: List<ArtefactRef>": ""
+  "+ source: SourceSpan?": ""
+}
+
+StoryboardPort -> StoryboardView: "uses" {style.stroke-width: 2}
+StoryboardView -> StoryboardShot: "uses" {style.stroke-width: 2}

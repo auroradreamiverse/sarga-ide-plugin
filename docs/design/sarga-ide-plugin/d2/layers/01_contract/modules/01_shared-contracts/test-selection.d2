@@ -1,0 +1,59 @@
+# Test identities, device matrix and result records
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+TestingPort: "«interface»\nTestingPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ discover(target) → Result<List<TestCaseRef>>": ""
+  "+ run(request) → Operation<TestRunResult>": ""
+  "+ rerun(result, grant) → Operation<TestRunResult>": ""
+  "+ compare(request) → Result<ComparisonView>": ""
+}
+
+TestCaseRef: "«record»\nTestCaseRef" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ suite: String": ""
+  "+ target: TargetRef": ""
+  "+ roles: List<String>": ""
+  "+ source: SourceSpan?": ""
+}
+
+TestRunRequest: "«record»\nTestRunRequest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ cases: List<TestCaseRef>": ""
+  "+ build: ArtefactRef?": ""
+  "+ destinations: List<RunDestination>": ""
+  "+ grant: ActionGrant": ""
+}
+
+TestCaseResult: "«record»\nTestCaseResult" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ test: TestCaseRef": ""
+  "+ run: RunRef?": ""
+  "+ destination: RunDestination": ""
+  "+ status: String": ""
+  "+ duration: Duration?": ""
+  "+ diagnostics: List<Diagnostic>": ""
+  "+ evidence: List<ArtefactRef>": ""
+}
+
+TestRunResult: "«record»\nTestRunResult" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ request: TestRunRequest": ""
+  "+ cases: List<TestCaseResult>": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+
+TestingPort -> TestRunResult: "uses" {style.stroke-width: 2}
+TestRunRequest -> TestCaseRef: "uses" {style.stroke-width: 2}
+TestCaseResult -> TestCaseRef: "uses" {style.stroke-width: 2}
+TestRunResult -> TestRunRequest: "uses" {style.stroke-width: 2}
+TestRunResult -> TestCaseResult: "uses" {style.stroke-width: 2}

@@ -1,0 +1,100 @@
+# Project, analysis, completion, and documentation cooperate through contracts.
+vars: {
+  d2-config: {layout-engine: tala; data: {tala-seeds: [1]}; pad: 28}
+}
+direction: down
+style.fill: "#f5f7fb"
+
+classes: {
+  card: {grid-rows: 2; grid-gap: 10; style: {border-radius: 20; stroke-width: 2; shadow: true}}
+  host: {style: {fill: "#eaf2fe"; stroke: "#567eb1"}}
+  feature: {style: {fill: "#eee9f8"; stroke: "#805ba4"}}
+  provider: {style: {fill: "#e7f5ee"; stroke: "#45836c"}}
+  heading: {shape: text; style: {bold: true; font-size: 24}}
+  details: {shape: text; style.font-size: 18}
+  flow: {style: {stroke: "#416488"; stroke-width: 2; font-size: 16}}
+}
+
+title: "Workspace context and authoring" {
+  shape: text
+  left: 40
+  top: 0
+  style: {font-size: 38; bold: true}
+}
+edit: "" {
+  class: [card; host]
+  left: 40
+  top: 100
+  width: 1140
+  height: 105
+  title: "Open or edit through the Authoring client" {class: heading}
+  details: "Send the document snapshot, cursor and active target." {class: details}
+}
+
+project: "" {
+  class: [card; feature]
+  left: 40
+  top: 290
+  width: 1140
+  height: 114
+  title: "Resolve the context in Project Model" {class: heading}
+  details: "Use the Gradle graph and the selected SDK to resolve source root, dialect, classpath and modules." {class: details}
+}
+
+analysis: "" {
+  class: [card; feature]
+  left: 40
+  top: 501
+  width: 540
+  height: 126
+  title: "Language Analysis" {class: heading}
+  details: "Ask the selected Sarga toolchain for visible symbols,\nreceivers, expected types and diagnostics." {class: details}
+}
+
+catalogue: "" {
+  class: [card; provider]
+  left: 640
+  top: 501
+  width: 540
+  height: 126
+  title: "Bundled Kotlin or Java catalogue" {class: heading}
+  details: "Select the file for the active dialect and use\nentries matching the resolved module exports." {class: details}
+}
+
+completion: "" {
+  class: [card; feature]
+  left: 40
+  top: 729
+  width: 1140
+  height: 113
+  title: "Completion" {class: heading}
+  details: "Filter symbols and templates using the active source context. Prepare imports and placeholders." {class: details}
+}
+
+docs: "" {
+  class: [card; feature]
+  left: 40
+  top: 946
+  width: 540
+  height: 111
+  title: "Documentation" {class: heading}
+  details: "Resolve references using SDK and dialect.\nRead the available documentation plans." {class: details}
+}
+
+host: "" {
+  class: [card; host]
+  left: 640
+  top: 946
+  width: 540
+  height: 111
+  title: "Result through the client" {class: heading}
+  details: "Present edits, diagnostics and suggestions\nfor the matching document and target." {class: details}
+}
+
+edit -> project {class: flow}
+project -> analysis: "Source and classpath" {class: flow}
+project -> catalogue: "Resolved module context" {class: flow}
+analysis -> completion: "Legal symbols and types" {class: flow}
+catalogue -> completion: "Compatible templates" {class: flow}
+completion -> docs: "Documentation references" {class: flow}
+completion -> host: "Versioned results" {class: flow}

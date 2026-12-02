@@ -1,0 +1,47 @@
+# Authoring client and contextual completion flow
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+AuthoringClient: "AuthoringClient" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- analysis: AnalysisPort": ""
+  "- completions: CompletionFlow": ""
+  "- docs: DocumentationPort": ""
+  "+ update(source) → Result<AnalysisResult>": ""
+  "+ navigate(query) → Result<Page<SourceMatch>>": ""
+  "+ edit(query) → Result<EditPlan>": ""
+  "+ complete(source, offset) → Result<CompletionResult>": ""
+  "+ resolve(source, offset, id) → Result<CompletionItem>": ""
+  "+ search(query) → Result<Page<DocumentationEntry>>": ""
+  "+ documentation(query) → Result<DocumentationEntry>": ""
+  "+ example(query, id) → Result<ExampleRef>": ""
+  "+ close(source) → Unit": ""
+}
+
+CompletionFlow: "CompletionFlow" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- analysis: AnalysisPort": ""
+  "- completion: CompletionPort": ""
+  "+ suggest(source, offset) → Result<CompletionResult>": ""
+  "+ resolve(source, offset, id) → Result<CompletionItem>": ""
+}
+
+AuthoringClientApi: "«interface»\nAuthoringClientApi" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ update(source) → Result<AnalysisResult>": ""
+  "+ navigate(query) → Result<Page<SourceMatch>>": ""
+  "+ edit(query) → Result<EditPlan>": ""
+  "+ complete(source, offset) → Result<CompletionResult>": ""
+  "+ resolve(source, offset, id) → Result<CompletionItem>": ""
+  "+ search(query) → Result<Page<DocumentationEntry>>": ""
+  "+ documentation(query) → Result<DocumentationEntry>": ""
+  "+ example(query, id) → Result<ExampleRef>": ""
+  "+ close(source) → Unit": ""
+}
+
+AuthoringClient -> AuthoringClientApi: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
+AuthoringClient -> CompletionFlow: "uses" {style.stroke-width: 2}

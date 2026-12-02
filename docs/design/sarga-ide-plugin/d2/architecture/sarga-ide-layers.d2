@@ -1,0 +1,78 @@
+# Editor calls travel down to typed contracts. Integration implements the provider interfaces.
+vars: {
+  d2-config: {layout-engine: tala; data: {tala-seeds: [1]}; pad: 28}
+}
+direction: down
+style.fill: "#f5f7fb"
+
+classes: {
+  card: {grid-rows: 2; grid-gap: 10; style: {border-radius: 20; stroke-width: 2; shadow: true}}
+  host: {style: {fill: "#eaf2fe"; stroke: "#567eb1"}}
+  feature: {style: {fill: "#eee9f8"; stroke: "#805ba4"}}
+  provider: {style: {fill: "#e7f5ee"; stroke: "#45836c"}}
+  heading: {shape: text; style: {bold: true; font-size: 24}}
+  details: {shape: text; style.font-size: 18}
+  flow: {style: {stroke: "#416488"; stroke-width: 2; font-size: 16}}
+}
+
+title: "Sarga IDE plugin architecture" {
+  shape: text
+  left: 40
+  top: 0
+  style: {font-size: 38; bold: true}
+}
+
+adapters: "" {
+  class: [card; host]
+  left: 40
+  top: 96
+  width: 1140
+  height: 108
+  title: "Adapter Layer" {class: heading}
+  details: "VS Code adapter and IntelliJ IDEA adapter" {class: details}
+}
+
+clients: "" {
+  class: [card; host]
+  left: 40
+  top: 283
+  width: 1140
+  height: 108
+  title: "Client Layer" {class: heading}
+  details: "Project, Authoring, Execution, Creative, Verification and Delivery clients" {class: details}
+}
+
+services: "" {
+  class: [card; feature]
+  left: 40
+  top: 470
+  width: 1140
+  height: 108
+  title: "Service Layer" {class: heading}
+  details: "Functional services for project setup, authoring, build, run, debugging, creative work, tests and delivery" {class: details}
+}
+
+contracts: "" {
+  class: [card; feature]
+  left: 40
+  top: 657
+  width: 1140
+  height: 108
+  title: "Contract Layer" {class: heading}
+  details: "Shared types, client interfaces, service interfaces and provider interfaces" {class: details}
+}
+
+integration: "" {
+  class: [card; provider]
+  left: 40
+  top: 844
+  width: 1140
+  height: 108
+  title: "Integration Layer" {class: heading}
+  details: "Gradle adapter and Sarga SDK adapter for the selected project and toolchain" {class: details}
+}
+
+adapters -> clients: "Editor calls" {class: flow}
+clients -> services: "Feature requests" {class: flow}
+services -> contracts: "Typed requests and provider calls" {class: flow}
+integration -> contracts: "Implements provider interfaces" {class: flow}

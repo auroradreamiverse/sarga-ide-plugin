@@ -1,0 +1,36 @@
+# Media preview, playback context and range rendering
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+MediaService: "MediaService" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- sdk: SdkMediaAccess": ""
+  "- playback: MediaPlayback": ""
+  "+ preview(request) → Result<MediaView>": ""
+  "+ seek(view, time) → Result<MediaView>": ""
+  "+ compare(before, after) → Result<ComparisonView>": ""
+  "+ render(request) → Operation<RenderResult>": ""
+  "+ openNative(asset, grant) → Result<Uri>": ""
+}
+
+MediaPlayback: "MediaPlayback" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ seek(view, time) → Result<MediaView>": ""
+  "+ align(before, after) → Result<ComparisonView>": ""
+}
+
+MediaPort: "«interface»\nMediaPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ preview(request) → Result<MediaView>": ""
+  "+ seek(view, time) → Result<MediaView>": ""
+  "+ compare(before, after) → Result<ComparisonView>": ""
+  "+ render(request) → Operation<RenderResult>": ""
+  "+ openNative(asset, grant) → Result<Uri>": ""
+}
+
+MediaService -> MediaPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
+MediaService -> MediaPlayback: "uses" {style.stroke-width: 2}

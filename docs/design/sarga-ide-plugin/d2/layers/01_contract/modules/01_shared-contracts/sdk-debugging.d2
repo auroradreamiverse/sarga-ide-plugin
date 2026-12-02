@@ -1,0 +1,20 @@
+# SDK debugging and visual inspection provider contracts
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkDebugAccess: "«interface»\nSdkDebugAccess" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ command(command) → Result<DebugSnapshot>": ""
+  "+ detach(run) → Result<Unit>": ""
+}
+
+SdkInspectionAccess: "«interface»\nSdkInspectionAccess" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ inspect(query) → Result<RuntimeObservation>": ""
+  "+ capture(request) → Operation<RuntimeCapture>": ""
+  "+ openNative(run, tool, grant) → Result<Uri>": ""
+}

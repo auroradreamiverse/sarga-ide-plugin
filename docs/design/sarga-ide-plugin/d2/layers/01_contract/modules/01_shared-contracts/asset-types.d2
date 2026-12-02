@@ -1,0 +1,49 @@
+# Asset queries, native outputs and conversion inputs
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+AssetPort: "«interface»\nAssetPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ search(query) → Result<Page<AssetView>>": ""
+  "+ inspect(asset) → Result<AssetView>": ""
+  "+ convert(request) → Operation<AssetView>": ""
+  "+ compare(before, after) → Result<ComparisonView>": ""
+  "+ openNative(asset, grant) → Result<Uri>": ""
+}
+
+AssetQuery: "«record»\nAssetQuery" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ text: String?": ""
+  "+ kind: String?": ""
+  "+ usedBy: ArtefactRef?": ""
+  "+ cursor: String?": ""
+}
+
+AssetView: "«record»\nAssetView" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ asset: ArtefactRef": ""
+  "+ dependencies: List<ArtefactRef>": ""
+  "+ usedBy: List<ArtefactRef>": ""
+  "+ variants: List<ArtefactRef>": ""
+  "+ previews: List<ArtefactRef>": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+
+AssetConversion: "«record»\nAssetConversion" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ source: ArtefactRef": ""
+  "+ target: TargetRef": ""
+  "+ recipe: String": ""
+  "+ destination: Uri": ""
+  "+ grant: ActionGrant": ""
+}
+
+AssetPort -> AssetQuery: "uses" {style.stroke-width: 2}
+AssetPort -> AssetView: "uses" {style.stroke-width: 2}
+AssetPort -> AssetConversion: "uses" {style.stroke-width: 2}

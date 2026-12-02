@@ -1,0 +1,39 @@
+# Scaffolding validation, preview and application
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+ScaffoldingService: "ScaffoldingService" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- sdk: SdkProjectAccess": ""
+  "- validation: ScaffoldValidator": ""
+  "- writer: ScaffoldWriter": ""
+  "+ preview(request) → Result<ScaffoldPlan>": ""
+  "+ create(plan, grant) → Result<Uri>": ""
+}
+
+ScaffoldValidator: "ScaffoldValidator" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ request(selection) → Result<Unit>": ""
+  "+ unchanged(plan) → Result<Unit>": ""
+}
+
+ScaffoldWriter: "ScaffoldWriter" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ apply(plan) → Result<Uri>": ""
+  "- restore(written) → Result<Unit>": ""
+}
+
+ScaffoldingPort: "«interface»\nScaffoldingPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ preview(request) → Result<ScaffoldPlan>": ""
+  "+ create(plan, grant) → Result<Uri>": ""
+}
+
+ScaffoldingService -> ScaffoldingPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
+ScaffoldingService -> ScaffoldValidator: "uses" {style.stroke-width: 2}
+ScaffoldingService -> ScaffoldWriter: "uses" {style.stroke-width: 2}

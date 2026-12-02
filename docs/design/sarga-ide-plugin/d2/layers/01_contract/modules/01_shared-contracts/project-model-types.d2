@@ -1,0 +1,47 @@
+# Project context and dependency data
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+ProjectModelPort: "«interface»\nProjectModelPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ open(root) → Result<ProjectSnapshot>": ""
+  "+ refresh(workspace, grant) → Operation<ProjectSnapshot>": ""
+  "+ select(target) → Result<TargetModel>": ""
+  "+ current(workspace) → Result<ProjectSnapshot>": ""
+  "+ close(workspace) → Unit": ""
+}
+
+ProjectSnapshot: "«record»\nProjectSnapshot" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ workspace: WorkspaceRef": ""
+  "+ targets: List<TargetModel>": ""
+  "+ active: TargetRef?": ""
+  "+ problems: List<Diagnostic>": ""
+}
+
+TargetModel: "«record»\nTargetModel" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ ref: TargetRef": ""
+  "+ sources: List<Uri>": ""
+  "+ outputs: List<Uri>": ""
+  "+ dependencies: List<DependencyView>": ""
+  "+ profileIds: List<String>": ""
+  "+ capabilities: CapabilitySet": ""
+}
+
+DependencyView: "«record»\nDependencyView" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ coordinate: String": ""
+  "+ kind: String": ""
+  "+ sources: Uri?": ""
+  "+ binary: ArtefactRef?": ""
+}
+
+ProjectModelPort -> ProjectSnapshot: "uses" {style.stroke-width: 2}
+ProjectSnapshot -> TargetModel: "uses" {style.stroke-width: 2}
+TargetModel -> DependencyView: "uses" {style.stroke-width: 2}

@@ -1,0 +1,86 @@
+# Local and published Sarga SDK CLIs supply the same generator.
+vars: {d2-config: {layout-engine: tala; data: {tala-seeds: [1]}; pad: 28}}
+direction: down
+style.fill: "#f5f7fb"
+classes: {
+  card: {grid-rows: 2; grid-gap: 10; style: {border-radius: 20; stroke-width: 2; shadow: true}}
+  input: {style: {fill: "#eaf2fe"; stroke: "#567eb1"}}
+  process: {style: {fill: "#eee9f8"; stroke: "#805ba4"}}
+  output: {style: {fill: "#e7f5ee"; stroke: "#45836c"}}
+  heading: {shape: text; style: {bold: true; font-size: 24}}
+  details: {shape: text; style.font-size: 18}
+  flow: {style: {stroke: "#416488"; stroke-width: 2; font-size: 16}}
+}
+
+title: "Sarga autocomplete catalogue generation" {
+  shape: text
+  left: 40
+  top: 0
+  style: {font-size: 38; bold: true}
+}
+
+local: "" {
+  class: [card; input]
+  left: 40
+  top: 98
+  width: 540
+  height: 119
+  title: "Local Sarga SDK" {class: heading}
+  details: "Use the SDK CLI built from a selected checkout.\nRecord the source commit and provenance." {class: details}
+}
+
+stable: "" {
+  class: [card; input]
+  left: 640
+  top: 98
+  width: 540
+  height: 119
+  title: "Published Sarga SDK" {class: heading}
+  details: "Use the selected distribution’s SDK CLI.\nRecord its source revision and package digest." {class: details}
+}
+
+generator: "" {
+  class: [card; process]
+  left: 40
+  top: 315
+  width: 1140
+  height: 108
+  title: "Catalogue generator" {class: heading}
+  details: "Read public authoring and library syntax through the SDK CLI and validate declarative templates." {class: details}
+}
+
+bundle: "" {
+  class: [card; output]
+  left: 40
+  top: 524
+  width: 1140
+  height: 108
+  title: "Kotlin-style and Java-style Sarga catalogues" {class: heading}
+  details: "Record source identity, schema, public module fingerprints and both file digests." {class: details}
+}
+
+vscode: "" {
+  class: [card; input]
+  left: 40
+  top: 728
+  width: 540
+  height: 119
+  title: "VS Code" {class: heading}
+  details: "Select the active Sarga syntax catalogue.\nFilter against the workspace context." {class: details}
+}
+
+intellij: "" {
+  class: [card; input]
+  left: 640
+  top: 728
+  width: 540
+  height: 119
+  title: "IntelliJ IDEA" {class: heading}
+  details: "Select the active Sarga syntax catalogue.\nFilter against the workspace context." {class: details}
+}
+
+local -> generator: "Local SDK CLI" {class: flow}
+stable -> generator: "Published SDK CLI" {class: flow}
+generator -> bundle: "Validated data" {class: flow}
+bundle -> vscode: "Both files" {class: flow}
+bundle -> intellij: "Both files" {class: flow}

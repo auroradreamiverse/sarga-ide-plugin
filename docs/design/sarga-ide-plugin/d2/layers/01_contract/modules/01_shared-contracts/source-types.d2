@@ -1,0 +1,37 @@
+# Dialect and versioned source coordinates
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SourceSpan: "«record»\nSourceSpan" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ uri: Uri": ""
+  "+ revision: Long?": ""
+  "+ range: Range": ""
+}
+
+SourceSnapshot: "«record»\nSourceSnapshot" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ uri: Uri": ""
+  "+ version: Long": ""
+  "+ text: String": ""
+}
+
+SourceDialect: "«enum»\nSourceDialect" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ kotlin": ""
+  "+ java": ""
+}
+
+Range: "«record»\nRange" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ start: Int": ""
+  "+ end: Int": ""
+}
+
+SourceSpan -> Range: "uses" {style.stroke-width: 2}

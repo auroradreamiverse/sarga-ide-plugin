@@ -1,0 +1,1 @@
+"""Automatic release request validation."""

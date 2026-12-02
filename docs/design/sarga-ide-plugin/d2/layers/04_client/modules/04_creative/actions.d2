@@ -1,0 +1,67 @@
+# Creative client and exact-version shot preview
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+CreativeClient: "CreativeClient" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- artefacts: ArtefactPort": ""
+  "- pipelines: PipelinePort": ""
+  "- assets: AssetPort": ""
+  "- boards: StoryboardPort": ""
+  "- media: MediaPort": ""
+  "- shots: ShotPreviewFlow": ""
+  "+ artefacts(query) → Result<Page<ArtefactView>>": ""
+  "+ open(ref) → Result<ArtefactView>": ""
+  "+ pipeline(request) → Result<PipelineGraph>": ""
+  "+ runPipeline(request) → Operation<PipelineRun>": ""
+  "+ assets(query) → Result<Page<AssetView>>": ""
+  "+ asset(ref) → Result<AssetView>": ""
+  "+ convert(request) → Operation<AssetView>": ""
+  "+ compareAssets(before, after) → Result<ComparisonView>": ""
+  "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
+  "+ board(ref) → Result<StoryboardView>": ""
+  "+ shot(board, id) → Result<StoryboardShot>": ""
+  "+ runBoard(board, grant) → Operation<List<ArtefactRef>>": ""
+  "+ preview(request) → Result<MediaView>": ""
+  "+ compareMedia(before, after) → Result<ComparisonView>": ""
+  "+ seek(view, time) → Result<MediaView>": ""
+  "+ shotPreview(board, id, time) → Result<MediaView>": ""
+  "+ render(request) → Operation<RenderResult>": ""
+  "+ openNative(ref, grant) → Result<Uri>": ""
+}
+
+ShotPreviewFlow: "ShotPreviewFlow" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- boards: StoryboardPort": ""
+  "- media: MediaPort": ""
+  "+ open(board, id, time) → Result<MediaView>": ""
+}
+
+CreativeClientApi: "«interface»\nCreativeClientApi" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ artefacts(query) → Result<Page<ArtefactView>>": ""
+  "+ open(ref) → Result<ArtefactView>": ""
+  "+ pipeline(request) → Result<PipelineGraph>": ""
+  "+ runPipeline(request) → Operation<PipelineRun>": ""
+  "+ assets(query) → Result<Page<AssetView>>": ""
+  "+ asset(ref) → Result<AssetView>": ""
+  "+ convert(request) → Operation<AssetView>": ""
+  "+ compareAssets(before, after) → Result<ComparisonView>": ""
+  "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
+  "+ board(ref) → Result<StoryboardView>": ""
+  "+ shot(board, id) → Result<StoryboardShot>": ""
+  "+ runBoard(board, grant) → Operation<List<ArtefactRef>>": ""
+  "+ preview(request) → Result<MediaView>": ""
+  "+ compareMedia(before, after) → Result<ComparisonView>": ""
+  "+ seek(view, time) → Result<MediaView>": ""
+  "+ shotPreview(board, id, time) → Result<MediaView>": ""
+  "+ render(request) → Operation<RenderResult>": ""
+  "+ openNative(ref, grant) → Result<Uri>": ""
+}
+
+CreativeClient -> CreativeClientApi: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
+CreativeClient -> ShotPreviewFlow: "uses" {style.stroke-width: 2}

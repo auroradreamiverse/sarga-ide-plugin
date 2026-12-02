@@ -1,0 +1,68 @@
+# Runtime observations and capture references
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+RuntimeInspectionPort: "«interface»\nRuntimeInspectionPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ inspect(query) → Result<RuntimeObservation>": ""
+  "+ capture(request) → Operation<RuntimeCapture>": ""
+  "+ compare(before, after) → Result<ComparisonView>": ""
+  "+ openNative(run, tool, grant) → Result<Uri>": ""
+}
+
+InspectionQuery: "«record»\nInspectionQuery" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ run: RunRef": ""
+  "+ world: String?": ""
+  "+ entity: String?": ""
+  "+ topics: Set<String>": ""
+  "+ observedAt: Long?": ""
+}
+
+InspectionValue: "«record»\nInspectionValue" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ name: String": ""
+  "+ type: String": ""
+  "+ display: String": ""
+  "+ source: SourceSpan?": ""
+}
+
+RuntimeObservation: "«record»\nRuntimeObservation" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ run: RunRef": ""
+  "+ world: String?": ""
+  "+ mode: String": ""
+  "+ sequence: Long": ""
+  "+ values: List<InspectionValue>": ""
+}
+
+CaptureRequest: "«record»\nCaptureRequest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ query: InspectionQuery": ""
+  "+ kind: String": ""
+  "+ duration: Duration?": ""
+  "+ grant: ActionGrant": ""
+}
+
+RuntimeCapture: "«record»\nRuntimeCapture" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ run: RunRef": ""
+  "+ artefact: ArtefactRef": ""
+  "+ scene: String?": ""
+  "+ frame: Long?": ""
+  "+ profile: String": ""
+  "+ settings: Map<String, String>": ""
+}
+
+RuntimeInspectionPort -> RuntimeObservation: "uses" {style.stroke-width: 2}
+RuntimeInspectionPort -> CaptureRequest: "uses" {style.stroke-width: 2}
+RuntimeInspectionPort -> RuntimeCapture: "uses" {style.stroke-width: 2}
+RuntimeObservation -> InspectionValue: "uses" {style.stroke-width: 2}
+CaptureRequest -> InspectionQuery: "uses" {style.stroke-width: 2}

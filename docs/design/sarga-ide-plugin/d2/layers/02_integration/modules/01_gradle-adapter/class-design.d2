@@ -1,0 +1,49 @@
+# Gradle adapter, project connection and result projection
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+GradleAdapter: "GradleAdapter" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- connections: GradleConnections": ""
+  "- results: GradleResultMapper": ""
+  "+ readModel(workspace, grant) → Operation<GradleBuildModel>": ""
+  "+ invoke(request) → Operation<BuildOutput>": ""
+}
+
+GradleConnections: "GradleConnections" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- roots: Set<Uri>": ""
+  "+ acquire(workspace) → Result<GradleConnection>": ""
+  "+ close(workspace) → Unit": ""
+}
+
+GradleConnection: "«interface»\nGradleConnection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ model(workspace) → Operation<GradleBuildModel>": ""
+  "+ invoke(request) → Operation<BuildOutput>": ""
+  "+ close() → Unit": ""
+}
+
+GradleResultMapper: "GradleResultMapper" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ model(report) → Result<GradleBuildModel>": ""
+  "+ build(report, target) → Result<BuildOutput>": ""
+  "+ diagnostic(report) → Diagnostic": ""
+}
+
+GradleAccess: "«interface»\nGradleAccess" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ readModel(workspace, grant) → Operation<GradleBuildModel>": ""
+  "+ invoke(request) → Operation<BuildOutput>": ""
+}
+
+GradleAdapter -> GradleAccess: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
+GradleAdapter -> GradleConnections: "uses" {style.stroke-width: 2}
+GradleAdapter -> GradleResultMapper: "uses" {style.stroke-width: 2}
+GradleConnections -> GradleConnection: "uses" {style.stroke-width: 2}

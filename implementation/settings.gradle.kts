@@ -1,0 +1,54 @@
+pluginManagement {
+    includeBuild("build-logic")
+    repositories {
+        gradlePluginPortal()
+        mavenCentral()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        mavenCentral()
+    }
+}
+
+rootProject.name = "sarga-ide"
+include(":sarga-ide-plugin", ":sarga-catalogue-generator:generation")
+
+// Keep the module IDs from the design while grouping source directories by layer.
+val ideModules = mapOf(
+    "shared.contracts" to "contract/shared-contracts",
+    "integration.gradle" to "integration/gradle",
+    "integration.sarga-sdk" to "integration/sarga-sdk",
+    "project.model" to "service/project/model",
+    "project.scaffolding" to "service/project/scaffolding",
+    "authoring.analysis" to "service/authoring/analysis",
+    "authoring.completion" to "service/authoring/completion",
+    "authoring.documentation" to "service/authoring/documentation",
+    "execution.build" to "service/execution/build",
+    "execution.run" to "service/execution/run",
+    "execution.debugger" to "service/execution/debugger",
+    "execution.runtime-inspection" to "service/execution/runtime-inspection",
+    "creative.artefacts" to "service/creative/artefacts",
+    "creative.pipelines" to "service/creative/pipelines",
+    "creative.assets" to "service/creative/assets",
+    "creative.storyboards" to "service/creative/storyboards",
+    "creative.media" to "service/creative/media",
+    "verification.testing" to "service/verification/testing",
+    "delivery.distribution" to "service/delivery/distribution",
+    "client.project" to "client/project",
+    "client.authoring" to "client/authoring",
+    "client.execution" to "client/execution",
+    "client.creative" to "client/creative",
+    "client.verification" to "client/verification",
+    "client.delivery" to "client/delivery",
+    "adapter.vscode" to "adapter/vscode",
+    "adapter.intellij" to "adapter/intellij",
+)
+
+ideModules.forEach { (moduleId, directory) ->
+    val projectPath = ":sarga-ide-plugin:$moduleId"
+    include(projectPath)
+    project(projectPath).projectDir = file("sarga-ide-plugin/$directory")
+}

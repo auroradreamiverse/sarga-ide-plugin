@@ -1,0 +1,35 @@
+# Asset indexing, conversion and revision comparison
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+AssetService: "AssetService" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- sdk: SdkAssetAccess": ""
+  "- comparison: AssetComparison": ""
+  "+ search(query) → Result<Page<AssetView>>": ""
+  "+ inspect(asset) → Result<AssetView>": ""
+  "+ convert(request) → Operation<AssetView>": ""
+  "+ compare(before, after) → Result<ComparisonView>": ""
+  "+ openNative(asset, grant) → Result<Uri>": ""
+}
+
+AssetComparison: "AssetComparison" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ compare(before, after) → Result<ComparisonView>": ""
+}
+
+AssetPort: "«interface»\nAssetPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ search(query) → Result<Page<AssetView>>": ""
+  "+ inspect(asset) → Result<AssetView>": ""
+  "+ convert(request) → Operation<AssetView>": ""
+  "+ compare(before, after) → Result<ComparisonView>": ""
+  "+ openNative(asset, grant) → Result<Uri>": ""
+}
+
+AssetService -> AssetPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
+AssetService -> AssetComparison: "uses" {style.stroke-width: 2}

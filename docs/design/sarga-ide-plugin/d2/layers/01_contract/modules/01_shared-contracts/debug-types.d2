@@ -1,0 +1,83 @@
+# Debug requests and bound session state
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+DebuggerPort: "«interface»\nDebuggerPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ command(command) → Result<DebugSnapshot>": ""
+  "+ detach(run) → Result<Unit>": ""
+}
+
+DebugRequest: "«record»\nDebugRequest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ run: RunRef": ""
+  "+ world: String?": ""
+  "+ expectedBuild: String": ""
+  "+ grant: ActionGrant": ""
+}
+
+DebugCommand: "«record»\nDebugCommand" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ run: RunRef": ""
+  "+ action: String": ""
+  "+ frameId: String?": ""
+  "+ breakpoint: BreakpointSpec?": ""
+  "+ expression: String?": ""
+  "+ scopeRevision: Long?": ""
+}
+
+BreakpointSpec: "«record»\nBreakpointSpec" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ location: SourceSpan": ""
+  "+ condition: String?": ""
+  "+ hitCount: Int?": ""
+  "+ logMessage: String?": ""
+  "+ exception: String?": ""
+}
+
+DebugSnapshot: "«record»\nDebugSnapshot" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ run: RunRef": ""
+  "+ mode: String": ""
+  "+ revision: Long": ""
+  "+ capabilities: CapabilitySet": ""
+  "+ frames: List<DebugFrame>": ""
+  "+ bindings: List<BreakpointBinding>": ""
+  "+ events: List<GameplayEvent>": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+
+DebugFrame: "«record»\nDebugFrame" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ threadId: String": ""
+  "+ frameId: String": ""
+  "+ title: String": ""
+  "+ native: SourceSpan?": ""
+  "+ authored: SourceSpan?": ""
+  "+ values: List<InspectionValue>": ""
+}
+
+BreakpointBinding: "«record»\nBreakpointBinding" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ spec: BreakpointSpec": ""
+  "+ state: String": ""
+  "+ native: SourceSpan?": ""
+  "+ diagnostic: Diagnostic?": ""
+}
+
+DebuggerPort -> DebugRequest: "uses" {style.stroke-width: 2}
+DebuggerPort -> DebugSnapshot: "uses" {style.stroke-width: 2}
+DebuggerPort -> DebugCommand: "uses" {style.stroke-width: 2}
+DebugCommand -> BreakpointSpec: "uses" {style.stroke-width: 2}
+DebugSnapshot -> DebugFrame: "uses" {style.stroke-width: 2}
+DebugSnapshot -> BreakpointBinding: "uses" {style.stroke-width: 2}
+BreakpointBinding -> BreakpointSpec: "uses" {style.stroke-width: 2}

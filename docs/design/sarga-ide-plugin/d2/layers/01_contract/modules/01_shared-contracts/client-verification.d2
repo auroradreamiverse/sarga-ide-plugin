@@ -1,0 +1,13 @@
+# Verification client calls
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+VerificationClientApi: "«interface»\nVerificationClientApi" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ discover(target) → Result<List<TestCaseRef>>": ""
+  "+ run(request) → Operation<TestRunResult>": ""
+  "+ rerun(result, grant) → Operation<TestRunResult>": ""
+  "+ compare(request) → Result<ComparisonView>": ""
+}

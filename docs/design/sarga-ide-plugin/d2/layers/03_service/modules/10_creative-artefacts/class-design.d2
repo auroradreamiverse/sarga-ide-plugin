@@ -1,0 +1,30 @@
+# Artefact routing and saved-output interpretation
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+ArtefactService: "ArtefactService" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- sdk: SdkArtefactAccess": ""
+  "- compatibility: ArtefactFormatResolver": ""
+  "+ browse(query) → Result<Page<ArtefactView>>": ""
+  "+ open(ref) → Result<ArtefactView>": ""
+}
+
+ArtefactFormatResolver: "ArtefactFormatResolver" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ interpret(view, expected) → Result<ArtefactView>": ""
+  "+ basic(ref, reason) → ArtefactView": ""
+}
+
+ArtefactPort: "«interface»\nArtefactPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ browse(query) → Result<Page<ArtefactView>>": ""
+  "+ open(ref) → Result<ArtefactView>": ""
+}
+
+ArtefactService -> ArtefactPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
+ArtefactService -> ArtefactFormatResolver: "uses" {style.stroke-width: 2}

@@ -1,0 +1,27 @@
+# Creative client calls
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+CreativeClientApi: "«interface»\nCreativeClientApi" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ artefacts(query) → Result<Page<ArtefactView>>": ""
+  "+ open(ref) → Result<ArtefactView>": ""
+  "+ pipeline(request) → Result<PipelineGraph>": ""
+  "+ runPipeline(request) → Operation<PipelineRun>": ""
+  "+ assets(query) → Result<Page<AssetView>>": ""
+  "+ asset(ref) → Result<AssetView>": ""
+  "+ convert(request) → Operation<AssetView>": ""
+  "+ compareAssets(before, after) → Result<ComparisonView>": ""
+  "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
+  "+ board(ref) → Result<StoryboardView>": ""
+  "+ shot(board, id) → Result<StoryboardShot>": ""
+  "+ runBoard(board, grant) → Operation<List<ArtefactRef>>": ""
+  "+ preview(request) → Result<MediaView>": ""
+  "+ compareMedia(before, after) → Result<ComparisonView>": ""
+  "+ seek(view, time) → Result<MediaView>": ""
+  "+ shotPreview(board, id, time) → Result<MediaView>": ""
+  "+ render(request) → Operation<RenderResult>": ""
+  "+ openNative(ref, grant) → Result<Uri>": ""
+}

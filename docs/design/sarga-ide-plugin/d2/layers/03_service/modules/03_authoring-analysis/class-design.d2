@@ -1,0 +1,46 @@
+# Analysis, document snapshots and edit validation
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+AnalysisService: "AnalysisService" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- language: SdkLanguageAccess": ""
+  "- snapshots: DocumentSnapshots": ""
+  "- edits: EditValidator": ""
+  "+ update(source) → Result<AnalysisResult>": ""
+  "+ symbols(source, offset) → Result<SemanticContext>": ""
+  "+ navigate(query) → Result<Page<SourceMatch>>": ""
+  "+ edit(query) → Result<EditPlan>": ""
+  "+ close(source) → Unit": ""
+}
+
+DocumentSnapshots: "DocumentSnapshots" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- current: Map<Uri, SourceSnapshot>": ""
+  "+ replace(source) → Result<Unit>": ""
+  "+ accepts(source) → Boolean": ""
+  "+ remove(source) → Unit": ""
+}
+
+EditValidator: "EditValidator" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ validate(plan, snapshots) → Result<EditPlan>": ""
+}
+
+AnalysisPort: "«interface»\nAnalysisPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ update(source) → Result<AnalysisResult>": ""
+  "+ symbols(source, offset) → Result<SemanticContext>": ""
+  "+ navigate(query) → Result<Page<SourceMatch>>": ""
+  "+ edit(query) → Result<EditPlan>": ""
+  "+ close(source) → Unit": ""
+}
+
+AnalysisService -> AnalysisPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
+AnalysisService -> EditValidator: "uses" {style.stroke-width: 2}
+EditValidator -> DocumentSnapshots: "uses" {style.stroke-width: 2}

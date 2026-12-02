@@ -1,0 +1,95 @@
+# Sarga IDE plugin repository instructions
+
+## 1. Start with the requirements and design
+
+Locate the requirement, then read the architecture, owning layer, and module design. Use the Gradle settings to map the design's module name to its source directory. Inspect the current code and tests before choosing what to extend. When a requested change alters a documented contract or responsibility, update the corresponding design and implementation together.
+
+| Path | What it contains |
+| --- | --- |
+| `docs/requirements/sarga-ide-plugin-requirements.adoc` | User-facing requirements for both editors and the supported project workflows |
+| `docs/design/sarga-ide-plugin/` | IDE plugin architecture, layers, module responsibilities, and class designs |
+| `docs/design/sarga-catalogue-generator/` | Catalogue inputs, generation, validation, and bundle format |
+| `docs/design/pipeline-design/docs/architecture/pipeline.adoc` | CI and automatic release design, stages, and required evidence |
+| `implementation/settings.gradle.kts` | Gradle project registration and the mapping from module IDs to physical folders |
+| `implementation/sarga-ide-plugin/` | IDE plugin implementation, grouped by layer and responsibility |
+| `implementation/sarga-catalogue-generator/generation/` | Independent catalogue generator implementation |
+| `implementation/build-logic/` | Gradle's included build for the shared Kotlin/JVM, JUnit, and JaCoCo conventions |
+| `.github/workflows/` | Workflow YAML, pinned CI tool inputs, and the `sarga_ci` Python packages |
+
+In the Vinyasa workspace, the read-only Sarga implementation and design checkouts are `../../references/sarga` and `../../references/sarga-design`. Use them to verify existing SDK behavior and architecture. Keep changes in the plugin repository.
+
+## 2. Respect module and dependency boundaries
+
+Start with the layer that owns the change. The plugin's design is ordered from shared definitions to editor bindings.
+
+1. **Contract** owns the interfaces and data that cross a module boundary. Place feature-private types in their owning module.
+2. **Integration** implements the Gradle and Sarga SDK provider interfaces. Preserve source identities, operation results, output references, and diagnostics when crossing a tool boundary.
+3. **Service** implements one feature, such as project scaffolding, completion, run, debugging, assets, pipelines, or storyboards. Bind providers through contract interfaces and keep workflow coordination in the client.
+4. **Client** coordinates the services required for an IDE workflow and exposes the calls, results, and events used by the adapters.
+5. **Adapter** maps VS Code and IntelliJ IDEA commands, menus, editor events, and views to the clients. Use each editor's active theme and interaction conventions. Share the behavior through the client and service layers.
+
+At startup, supply Integration implementations to services, bind services to clients, and expose client interfaces to the editor adapters. Clients and services depend on the interfaces they need. Services keep independent ownership of their implementations.
+
+For example, completion filtering belongs in `authoring.completion`. Its `CompletionService` uses `CatalogueReader` and `TemplateFilter` to implement the shared `CompletionPort`. The clients coordinate editor actions, and the adapters present suggestions and apply the resolved edits. Start with the module design in `docs/design/sarga-ide-plugin/docs/layers/03_service/modules/04_authoring-completion/`.
+
+## 3. Implement in the owning module
+
+- Write plugin and catalogue generator code in Kotlin. Use `src/main/kotlin` for production code and the existing Gradle convention for the module. JDK 21 runs the Kotlin JVM build. Kotlin-style and Java-style describe Sarga authoring dialects. The selected SDK reports which syntax is available.
+- Use the selected **Sarga SDK CLI** for Sarga operations. Check the actual SDK command surface, arguments, result formats, capability reporting, and error behavior before integrating. Keep compiler semantics, plan evaluation, cache decisions, native generation, and tool execution with Sarga. The plugin uses public SDK CLI results through the Integration layer.
+- Use the existing contract and Gradle adapter when importing a project or running Gradle tasks. Preserve the active workspace, target, source revision, and destination as required by the owning design. Apply editor edits only to the matching document revision.
+- Apply SOLID principles with focused classes, narrow typed interfaces, and dependency inversion at module boundaries. Reuse existing types and operations. Keep feature-private implementation details local and add dependencies for the behavior the module owns.
+- Handle supported inputs, missing capabilities, tool errors, and cancellation through the documented behavior. Preserve native diagnostics and report the prerequisite when a capability is unavailable. Follow the design's confirmation and workspace trust rules before actions that modify projects or invoke tools.
+- Keep module IDs and directory mappings in `implementation/settings.gradle.kts`. Manage shared build versions in `implementation/gradle/libs.versions.toml`. Keep common Gradle conventions in `implementation/build-logic/` and feature code in the product modules.
+
+### Catalogue generation and consumption
+
+Use a pinned SDK CLI built from the selected Sarga checkout or supplied by a verified published SDK. Read its public authoring and library syntax and bind declarative templates to identifiable exports. Validate dialect, imports, applicability, placeholders, and duplicate identities. Write deterministic UTF-8 data to `catalogue-kotlin.json` and `catalogue-java.json` with `catalogue-manifest.json` recording provenance, compatibility metadata, fingerprints, and digests.
+
+The editor reads the bundle for the active Sarga dialect and filters templates against the resolved target, visible exports, receiver, expected type, and revision as required by the completion design. Treat templates as data. For an incompatible bundle, report the diagnostic and retain valid source suggestions. The pipeline owns selecting release inputs and shipping the bundle. Generation owns producing and validating it.
+
+## 4. Test behavior and require 100% coverage
+
+- Require **100% line and branch coverage per owned JVM module**. Run the unit and integration suites independently and keep their JUnit and JaCoCo evidence. Combine coverage against the same compiled classes. A missing test result or missing execution data for owned production code fails the coverage requirement.
+- Test observable behavior through the feature's normal entry point. Assert actual outputs, errors, edits, state transitions, or interactions that are part of the contract. Cover relevant success, boundary, and failure cases. Tests that merely invoke code, assert unrelated constants, or fabricate coverage are unacceptable.
+- Use real inputs, project fixtures, files, components, and tool interfaces. **Mocking is prohibited wherever the real boundary can be exercised.** The only exception is a boundary that cannot be exercised in the test. Document the reason, keep the test double limited to that boundary, and retain real integration coverage wherever available.
+- Put focused JUnit behavioral tests in `src/test/kotlin` and real integration fixtures in `src/integrationTest/kotlin`. Use Gradle TestKit for build-logic behavior and the actual SDK CLI or editor host for their interface and packaging tests. For workflow Python packages, exercise behavior with real inputs such as a temporary Git repository or Gradle fixture.
+- Report when a scaffold has no sources. Gradle's `NO-SOURCE` status describes an empty source set and provides no evidence of implemented behavior or coverage.
+
+## 5. Build and verify locally
+
+Use the repository wrapper with JDK 21. Run the Gradle commands from `implementation/`.
+
+```sh
+./gradlew projects
+./gradlew :sarga-ide-plugin:authoring.completion:check
+./gradlew :sarga-catalogue-generator:generation:check
+./gradlew build
+```
+
+Select the module relevant to the change. Use `test` for its unit suite and `integrationTest` for its integration suite. Run `build` for changes that affect the shared conventions, project graph, or both products. Read the actual task outcomes and test reports before reporting verification.
+
+For workflow changes, run the matching entry points from the repository root and validate the YAML.
+
+```sh
+actionlint .github/workflows/*.yml
+PYTHONPATH=.github/workflows python3 -m sarga_ci verify-wrapper
+PYTHONPATH=.github/workflows python3 -m sarga_ci gradle compile
+```
+
+## 6. Maintain CI and release boundaries
+
+Keep the normal CI sequence `check-commit → compile → tests → quality → security → build`. The unit and integration jobs run in parallel. Keep orchestration and dependencies in workflow YAML. Put CI behavior in focused Python packages under `.github/workflows/sarga_ci/` and reuse the Gradle workflow for shared build setup.
+
+Use the pipeline design for the full quality, security, and coverage requirements. Kotlin quality uses ktlint, Detekt, and Konsist, with ArchUnit for JVM boundaries. Security covers secrets, static analysis, dependencies, and supply-chain inputs. Keep tools and actions pinned and verify the evidence each implemented check produces. Use `.github/workflows/README.md` to distinguish active checks from planned gates. Editor packaging, combined coverage, the remaining checks, and automated release require implementation and verification before they can be reported as complete.
+
+Pull-request CI uses GitHub-hosted runners. Trusted CI on `main` uses the `sarga-ide-plugin` runnerctl pool after the commit check. Preserve the runner selector and its automatic route. Keep the release workflow separate from build-only CI.
+
+## 7. Update design and requirements
+
+Keep each design under its current owner in `docs/design/`. The `docs/` subdirectory holds AsciiDoc and the matching `d2/` subdirectory holds the diagram sources. When a module's classes, dependencies, or request flows change, update its AsciiDoc and D2. Show each designed class in at least one class diagram and keep the module's names and numbering consistent with its layer. Render the changed diagrams to a temporary location outside the repository, inspect them, and embed them inline in the AsciiDoc.
+
+Capture user-facing behavior in `docs/requirements/`. Keep editor behavior in the plugin design, catalogue generation in the generator design, and CI and release stages in the pipeline design.
+
+## 8. Git workflow
+
+Follow `skills.md` for branch, staging, commit, push, and release authorization procedures.

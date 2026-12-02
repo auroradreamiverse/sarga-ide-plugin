@@ -1,0 +1,54 @@
+# Delivery channels, reviewed selections and receipts
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+DistributionPort: "«interface»\nDistributionPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ channels(target) → Result<List<DeliveryChannel>>": ""
+  "+ prepare(request) → Result<DeliveryPlan>": ""
+  "+ submit(plan, grant) → Operation<DeliveryReceipt>": ""
+}
+
+DeliveryChannel: "«record»\nDeliveryChannel" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ kind: String": ""
+  "+ label: String": ""
+  "+ target: TargetRef": ""
+  "+ capabilities: CapabilitySet": ""
+}
+
+DeliveryRequest: "«record»\nDeliveryRequest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ channelId: String": ""
+  "+ outputs: List<ArtefactRef>": ""
+}
+
+DeliveryPlan: "«record»\nDeliveryPlan" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ request: DeliveryRequest": ""
+  "+ channel: DeliveryChannel": ""
+  "+ fingerprint: String": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+
+DeliveryReceipt: "«record»\nDeliveryReceipt" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ plan: DeliveryPlan": ""
+  "+ status: String": ""
+  "+ receipt: ArtefactRef?": ""
+  "+ evidence: List<ArtefactRef>": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+
+DistributionPort -> DeliveryReceipt: "uses" {style.stroke-width: 2}
+DeliveryPlan -> DeliveryRequest: "uses" {style.stroke-width: 2}
+DeliveryPlan -> DeliveryChannel: "uses" {style.stroke-width: 2}
+DeliveryReceipt -> DeliveryPlan: "uses" {style.stroke-width: 2}

@@ -1,0 +1,60 @@
+# SDK adapter and workspace-scoped binding
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SargaSdkAdapter: "SargaSdkAdapter" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- sessions: SdkBindings": ""
+  "- reports: SdkResultMapper": ""
+  "+ bind(target) → Result<SdkProviders>": ""
+  "+ close(workspace) → Unit": ""
+}
+
+SdkBindings: "SdkBindings" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- pinnedSdk: Map<WorkspaceRef, String>": ""
+  "+ open(target) → Result<SdkConnection>": ""
+  "+ release(workspace) → Unit": ""
+}
+
+SdkConnection: "SdkConnection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- handle: String": ""
+  "+ workspace: WorkspaceRef": ""
+  "+ revision: String": ""
+  "+ close() → Unit": ""
+}
+
+SdkProviders: "«record»\nSdkProviders" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ project: SdkProjectAccess": ""
+  "+ language: SdkLanguageAccess": ""
+  "+ build: SdkBuildAccess": ""
+  "+ run: SdkRunAccess": ""
+  "+ debug: SdkDebugAccess": ""
+  "+ inspection: SdkInspectionAccess": ""
+  "+ artefacts: SdkArtefactAccess": ""
+  "+ pipelines: SdkPipelineAccess": ""
+  "+ assets: SdkAssetAccess": ""
+  "+ storyboards: SdkStoryboardAccess": ""
+  "+ media: SdkMediaAccess": ""
+  "+ testing: SdkTestAccess": ""
+  "+ delivery: SdkDeliveryAccess": ""
+}
+
+SdkResultMapper: "SdkResultMapper" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ diagnostic(nativeRecord, target) → Diagnostic": ""
+  "+ event(operationId, nativeRecord) → Result<OperationEvent<T>>": ""
+}
+
+SargaSdkAdapter -> SdkBindings: "uses" {style.stroke-width: 2}
+SargaSdkAdapter -> SdkResultMapper: "uses" {style.stroke-width: 2}
+SargaSdkAdapter -> SdkProviders: "uses" {style.stroke-width: 2}
+SdkBindings -> SdkConnection: "uses" {style.stroke-width: 2}

@@ -1,0 +1,66 @@
+# Semantic analysis and versioned source edits
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+AnalysisPort: "«interface»\nAnalysisPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ update(source) → Result<AnalysisResult>": ""
+  "+ symbols(source, offset) → Result<SemanticContext>": ""
+  "+ navigate(query) → Result<Page<SourceMatch>>": ""
+  "+ edit(query) → Result<EditPlan>": ""
+  "+ close(source) → Unit": ""
+}
+
+AnalysisResult: "«record»\nAnalysisResult" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ source: SourceSnapshot": ""
+  "+ diagnostics: List<Diagnostic>": ""
+  "+ semanticTokens: List<SourceMatch>": ""
+  "+ folds: List<Range>": ""
+  "+ outline: List<SourceMatch>": ""
+  "+ hints: List<SourceMatch>": ""
+}
+
+SourceQuery: "«record»\nSourceQuery" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ source: SourceSnapshot": ""
+  "+ action: String": ""
+  "+ offset: Int?": ""
+  "+ selection: Range?": ""
+  "+ text: String?": ""
+  "+ cursor: String?": ""
+}
+
+SourceMatch: "«record»\nSourceMatch" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ label: String": ""
+  "+ kind: String": ""
+  "+ source: SourceSpan": ""
+  "+ detail: String?": ""
+}
+
+EditPlan: "«record»\nEditPlan" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ changes: List<SourceEdit>": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+
+SourceEdit: "«record»\nSourceEdit" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ span: SourceSpan": ""
+  "+ replacement: String": ""
+}
+
+AnalysisPort -> AnalysisResult: "uses" {style.stroke-width: 2}
+AnalysisPort -> SourceQuery: "uses" {style.stroke-width: 2}
+AnalysisPort -> EditPlan: "uses" {style.stroke-width: 2}
+AnalysisResult -> SourceMatch: "uses" {style.stroke-width: 2}
+EditPlan -> SourceEdit: "uses" {style.stroke-width: 2}

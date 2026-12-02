@@ -1,0 +1,87 @@
+# The separate workflow starts automatically for a successful, release-eligible main revision.
+vars: {d2-config: {layout-engine: tala; data: {tala-seeds: [1]}; pad: 28}}
+direction: down
+style.fill: "#f5f7fb"
+classes: {
+  card: {grid-rows: 2; grid-gap: 10; style: {border-radius: 20; stroke-width: 2; shadow: true}}
+  input: {style: {fill: "#eaf2fe"; stroke: "#567eb1"}}
+  process: {style: {fill: "#eee9f8"; stroke: "#805ba4"}}
+  output: {style: {fill: "#e7f5ee"; stroke: "#45836c"}}
+  grouped: {style: {fill: "#eaf2fe"; stroke: "#567eb1"; border-radius: 18; stroke-width: 2; font-size: 24; bold: true}}
+  heading: {shape: text; style: {bold: true; font-size: 24}}
+  details: {shape: text; style.font-size: 18}
+  flow: {style: {stroke: "#416488"; stroke-width: 2; font-size: 16}}
+}
+
+title: "Automatic plugin release" {
+  shape: text
+  left: 40
+  top: 0
+  style: {font-size: 38; bold: true}
+}
+
+catalogue: "" {
+  class: [card; input]
+  left: 40
+  top: 98
+  width: 1140
+  height: 109
+  title: "update-catalogue" {class: heading}
+  details: "Generate both Sarga syntax catalogues with the pinned SDK CLI. Validate the bundle and pin the commit." {class: details}
+}
+
+build: "" {
+  class: [card; process]
+  left: 40
+  top: 276
+  width: 1140
+  height: 109
+  title: "build" {class: heading}
+  details: "Package VS Code and IntelliJ from the pinned commit using the calculated version." {class: details}
+}
+
+verify: "" {
+  class: [card; process]
+  left: 40
+  top: 454
+  width: 1140
+  height: 109
+  title: "verify" {class: heading}
+  details: "Require CI evidence for that commit. Validate both packages, catalogue digests and dependencies." {class: details}
+}
+
+publish: "" {
+  class: [card; output]
+  left: 40
+  top: 632
+  width: 1140
+  height: 109
+  title: "publish" {class: heading}
+  details: "Stage the verified packages and checksums under immutable artefact identities." {class: details}
+}
+
+tag: "" {
+  class: [card; output]
+  left: 40
+  top: 810
+  width: 1140
+  height: 109
+  title: "tag" {class: heading}
+  details: "Tag the exact verified commit with the planned version." {class: details}
+}
+
+release: "" {
+  class: [card; output]
+  left: 40
+  top: 988
+  width: 1140
+  height: 109
+  title: "release" {class: heading}
+  details: "Publish the staged packages to their configured destinations and record the release." {class: details}
+}
+
+catalogue -> build: "Pinned release commit" {class: flow}
+build -> verify: "Both editor packages" {class: flow}
+verify -> publish: "Verified packages" {class: flow}
+publish -> tag: "Staged digests" {class: flow}
+tag -> release: "Exact version and commit" {class: flow}

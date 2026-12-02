@@ -1,0 +1,11 @@
+# Execution client launch requests
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+BuildRunRequest: "«record»\nBuildRunRequest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ build: BuildRequest": ""
+  "+ launch: LaunchRequest": ""
+}

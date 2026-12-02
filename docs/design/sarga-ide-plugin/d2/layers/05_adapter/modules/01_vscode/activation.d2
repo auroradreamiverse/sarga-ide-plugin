@@ -1,0 +1,41 @@
+# Extension activation and source integration
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+VsCodeAdapter: "VsCodeAdapter" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- clients: IdeClients": ""
+  "- bindings: List<HostBinding>": ""
+  "- source: VsCodeSourceFeatures": ""
+  "- projects: VsCodeProjectActions": ""
+  "- execution: VsCodeRunDebugViews": ""
+  "- creative: VsCodeCreativeViews": ""
+  "+ activate(host) → Unit": ""
+  "+ dispose() → Unit": ""
+}
+
+VsCodeSourceFeatures: "VsCodeSourceFeatures" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- authoring: AuthoringClientApi": ""
+  "+ bind(host) → List<HostBinding>": ""
+  "+ changed(source) → Result<AnalysisResult>": ""
+  "+ edit(plan) → Result<Unit>": ""
+  "+ close(source) → Unit": ""
+}
+
+VsCodeProjectActions: "VsCodeProjectActions" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- project: ProjectClientApi": ""
+  "- execution: ExecutionClientApi": ""
+  "+ bind(host) → List<HostBinding>": ""
+  "+ show(project) → Unit": ""
+  "+ review(plan) → Result<ActionGrant>": ""
+  "+ runExample(example, grant) → Operation<RunSession>": ""
+}
+
+VsCodeAdapter -> VsCodeSourceFeatures: "uses" {style.stroke-width: 2}
+VsCodeAdapter -> VsCodeProjectActions: "uses" {style.stroke-width: 2}

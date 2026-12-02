@@ -1,0 +1,21 @@
+# Attributable comparisons across runs and outputs
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+ResultComparison: "«record»\nResultComparison" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ before: ArtefactRef": ""
+  "+ after: ArtefactRef": ""
+  "+ kind: String": ""
+}
+
+ComparisonView: "«record»\nComparisonView" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ before: ArtefactRef": ""
+  "+ after: ArtefactRef": ""
+  "+ differences: Map<String, String>": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}

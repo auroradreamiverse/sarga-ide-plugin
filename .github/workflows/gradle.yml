@@ -1,0 +1,67 @@
+name: Sarga IDE Gradle
+
+on:
+  workflow_call:
+    inputs:
+      stage:
+        description: Gradle stage (compile, unit, integration or build)
+        type: string
+        required: true
+      runner-labels:
+        description: JSON array of labels selected by the CI workflow
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHONPATH: ${{ github.workspace }}/.github/workflows
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  gradle:
+    name: ${{ inputs.stage }}
+    runs-on: ${{ fromJSON(inputs.runner-labels) }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14.7'
+      - uses: gradle/actions/wrapper-validation@0723195856401067f7a2779048b490ace7a47d7c # v5
+      - name: Verify the recorded wrapper checksum
+        run: python -m sarga_ci verify-wrapper
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21.0.13+9.0.LTS'
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          validate-wrappers: false
+      - name: Run Gradle stage
+        env:
+          GRADLE_STAGE: ${{ inputs.stage }}
+        run: python -m sarga_ci gradle "$GRADLE_STAGE"
+      - name: Retain test and coverage evidence
+        if: ${{ !cancelled() && (inputs.stage == 'unit' || inputs.stage == 'integration') }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7
+        with:
+          name: tests-${{ inputs.stage }}
+          if-no-files-found: ignore
+          path: |
+            implementation/**/build/test-results/${{ inputs.stage == 'unit' && 'test' || 'integrationTest' }}/TEST-*.xml
+            implementation/**/build/reports/jacoco/**/${{ inputs.stage == 'unit' && 'jacocoTestReport' || 'jacocoIntegrationTestReport' }}.xml
+            implementation/**/build/jacoco/${{ inputs.stage == 'unit' && 'test' || 'integrationTest' }}.exec
+      - name: Retain Gradle build outputs
+        if: inputs.stage == 'build'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7
+        with:
+          name: gradle-jars-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            implementation/sarga-ide-plugin/**/build/libs/*.jar
+            implementation/sarga-catalogue-generator/**/build/libs/*.jar

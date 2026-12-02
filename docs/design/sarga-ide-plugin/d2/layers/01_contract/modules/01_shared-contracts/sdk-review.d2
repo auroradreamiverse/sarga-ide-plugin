@@ -1,0 +1,36 @@
+# SDK storyboard, media, testing and distribution provider contracts
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkStoryboardAccess: "«interface»\nSdkStoryboardAccess" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
+  "+ openBoard(board) → Result<StoryboardView>": ""
+  "+ run(board, grant) → Operation<List<ArtefactRef>>": ""
+}
+
+SdkMediaAccess: "«interface»\nSdkMediaAccess" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ preview(request) → Result<MediaView>": ""
+  "+ render(request) → Operation<RenderResult>": ""
+  "+ openNative(asset, grant) → Result<Uri>": ""
+}
+
+SdkTestAccess: "«interface»\nSdkTestAccess" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ discover(target) → Result<List<TestCaseRef>>": ""
+  "+ run(request) → Operation<TestRunResult>": ""
+  "+ compare(request) → Result<ComparisonView>": ""
+}
+
+SdkDeliveryAccess: "«interface»\nSdkDeliveryAccess" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ channels(target) → Result<List<DeliveryChannel>>": ""
+  "+ prepare(request) → Result<DeliveryPlan>": ""
+  "+ submit(plan, grant) → Operation<DeliveryReceipt>": ""
+}

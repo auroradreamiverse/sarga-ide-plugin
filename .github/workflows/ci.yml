@@ -1,0 +1,137 @@
+name: Sarga IDE CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Linux Docker runner for CI on main
+        type: choice
+        default: Linux Docker (auto)
+        options:
+          - Linux Docker (auto)
+          - Linux Docker (kutumba-d110eb)
+          - Linux Docker (mac-4ec283)
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sarga-ide-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONPATH: ${{ github.workspace }}/.github/workflows
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  check-commit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      runner-labels: ${{ steps.runner.outputs.labels }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14.7'
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6
+        with:
+          node-version: '24.15.0'
+          package-manager-cache: false
+      - name: Install locked Commitlint dependencies
+        run: npm ci --ignore-scripts --prefix .github/workflows/commitlint
+      - name: commit-message
+        env:
+          CHECKED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python -m sarga_ci commit-message "$CHECKED_COMMIT"
+      - name: Select CI execution target
+        id: runner
+        env:
+          REQUESTED_RUNNER: ${{ inputs.runner || 'Linux Docker (auto)' }}
+        run: |
+          labels=$(python -m sarga_ci select-runner "$REQUESTED_RUNNER" "$GITHUB_EVENT_NAME" "$GITHUB_REF")
+          echo "labels=$labels" >> "$GITHUB_OUTPUT"
+
+  compile:
+    needs: check-commit
+    uses: ./.github/workflows/gradle.yml
+    with:
+      stage: compile
+      runner-labels: ${{ needs.check-commit.outputs.runner-labels }}
+
+  tests:
+    name: tests / ${{ matrix.suite }}
+    needs: [check-commit, compile]
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [unit, integration]
+    uses: ./.github/workflows/gradle.yml
+    with:
+      stage: ${{ matrix.suite }}
+      runner-labels: ${{ needs.check-commit.outputs.runner-labels }}
+
+  quality:
+    needs: [check-commit, tests]
+    runs-on: ${{ fromJSON(needs.check-commit.outputs.runner-labels) }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14.7'
+      - name: Validate GitHub Actions workflows
+        run: python -m sarga_ci tool actionlint .github/workflows/*.yml
+
+  security:
+    name: security / ${{ matrix.scan }}
+    needs: [check-commit, quality]
+    runs-on: ${{ fromJSON(needs.check-commit.outputs.runner-labels) }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        scan: [secrets, supply-chain]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14.7'
+      - name: Scan repository history for secrets
+        if: matrix.scan == 'secrets'
+        run: >-
+          python -m sarga_ci tool gitleaks git --log-opts=--all
+          --redact=100 --ignore-gitleaks-allow --no-banner
+          --report-format=json --report-path="$RUNNER_TEMP/gitleaks.json" .
+      - name: Retain redacted findings
+        if: ${{ !cancelled() && matrix.scan == 'secrets' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7
+        with:
+          name: security-secrets
+          path: ${{ runner.temp }}/gitleaks.json
+          if-no-files-found: warn
+      - name: Validate wrapper against official Gradle checksums
+        if: matrix.scan == 'supply-chain'
+        uses: gradle/actions/wrapper-validation@0723195856401067f7a2779048b490ace7a47d7c # v5
+      - name: Verify the wrapper checksum recorded in this repository
+        if: matrix.scan == 'supply-chain'
+        run: python -m sarga_ci verify-wrapper
+
+  build:
+    needs: [check-commit, security]
+    uses: ./.github/workflows/gradle.yml
+    with:
+      stage: build
+      runner-labels: ${{ needs.check-commit.outputs.runner-labels }}

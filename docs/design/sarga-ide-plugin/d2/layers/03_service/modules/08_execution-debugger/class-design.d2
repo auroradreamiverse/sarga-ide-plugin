@@ -1,0 +1,43 @@
+# Debugger requests, active sessions and location projection
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+DebuggerService: "DebuggerService" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- sdk: SdkDebugAccess": ""
+  "- state: DebugSessions": ""
+  "- source: DebugSourceMapper": ""
+  "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ command(command) → Result<DebugSnapshot>": ""
+  "+ detach(run) → Result<Unit>": ""
+}
+
+DebugSessions: "DebugSessions" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- sessions: Map<RunRef, DebugSnapshot>": ""
+  "+ accept(snapshot) → Result<Unit>": ""
+  "+ validate(command) → Result<Unit>": ""
+  "+ remove(run) → Unit": ""
+}
+
+DebugSourceMapper: "DebugSourceMapper" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ project(frame, run) → DebugFrame": ""
+  "+ projectBinding(binding, run) → BreakpointBinding": ""
+}
+
+DebuggerPort: "«interface»\nDebuggerPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ command(command) → Result<DebugSnapshot>": ""
+  "+ detach(run) → Result<Unit>": ""
+}
+
+DebuggerService -> DebuggerPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
+DebuggerService -> DebugSessions: "uses" {style.stroke-width: 2}
+DebuggerService -> DebugSourceMapper: "uses" {style.stroke-width: 2}

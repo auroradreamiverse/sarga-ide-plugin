@@ -1,0 +1,24 @@
+# Execution client calls
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+ExecutionClientApi: "«interface»\nExecutionClientApi" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ validate(request) → Result<List<Diagnostic>>": ""
+  "+ build(request) → Operation<BuildOutput>": ""
+  "+ destinations(target) → Result<List<RunDestination>>": ""
+  "+ buildAndRun(request) → Operation<RunSession>": ""
+  "+ runExisting(request) → Operation<RunSession>": ""
+  "+ rerun(run, grant) → Operation<RunSession>": ""
+  "+ stop(run) → Result<Unit>": ""
+  "+ debugGame(request, role) → Operation<DebugSnapshot>": ""
+  "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ debug(command) → Result<DebugSnapshot>": ""
+  "+ detach(run) → Result<Unit>": ""
+  "+ inspect(query) → Result<RuntimeObservation>": ""
+  "+ capture(request) → Operation<RuntimeCapture>": ""
+  "+ compareCaptures(before, after) → Result<ComparisonView>": ""
+  "+ openNative(run, tool, grant) → Result<Uri>": ""
+}

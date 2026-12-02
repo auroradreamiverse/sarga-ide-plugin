@@ -1,0 +1,48 @@
+# Artefacts, sessions and diagnostics
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+ArtefactRef: "«record»\nArtefactRef" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ uri: Uri": ""
+  "+ format: String": ""
+  "+ identity: String": ""
+  "+ target: TargetRef?": ""
+  "+ producer: String?": ""
+  "+ source: SourceSpan?": ""
+}
+
+RunRef: "«record»\nRunRef" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ build: ArtefactRef": ""
+  "+ destinationId: String": ""
+  "+ role: String": ""
+  "+ processId: String": ""
+}
+
+Diagnostic: "«record»\nDiagnostic" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ code: String": ""
+  "+ severity: String": ""
+  "+ message: String": ""
+  "+ authored: SourceSpan?": ""
+  "+ native: SourceSpan?": ""
+  "+ log: ArtefactRef?": ""
+}
+
+CapabilitySet: "«record»\nCapabilitySet" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ available: Set<String>": ""
+  "+ unavailable: Map<String, Diagnostic>": ""
+  "+ revision: String": ""
+}
+
+RunRef -> ArtefactRef: "uses" {style.stroke-width: 2}
+Diagnostic -> ArtefactRef: "uses" {style.stroke-width: 2}
+CapabilitySet -> Diagnostic: "uses" {style.stroke-width: 2}

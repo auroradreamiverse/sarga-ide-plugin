@@ -1,0 +1,35 @@
+# Artefact selection and read-only views
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+ArtefactPort: "«interface»\nArtefactPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ browse(query) → Result<Page<ArtefactView>>": ""
+  "+ open(ref) → Result<ArtefactView>": ""
+}
+
+ArtefactQuery: "«record»\nArtefactQuery" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ format: String?": ""
+  "+ producer: String?": ""
+  "+ cursor: String?": ""
+}
+
+ArtefactView: "«record»\nArtefactView" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ ref: ArtefactRef": ""
+  "+ metadata: Map<String, String>": ""
+  "+ entries: List<ArtefactRef>": ""
+  "+ members: List<SourceMatch>": ""
+  "+ representation: String?": ""
+  "+ reconstructed: Boolean": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+
+ArtefactPort -> ArtefactQuery: "uses" {style.stroke-width: 2}
+ArtefactPort -> ArtefactView: "uses" {style.stroke-width: 2}

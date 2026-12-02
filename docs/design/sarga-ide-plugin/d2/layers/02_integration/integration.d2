@@ -1,0 +1,78 @@
+# Adapters implement provider contracts and use the selected project and SDK.
+vars: {
+  d2-config: {layout-engine: tala; data: {tala-seeds: [1]}; pad: 28}
+}
+direction: down
+style.fill: "#f5f7fb"
+
+classes: {
+  card: {grid-rows: 2; grid-gap: 10; style: {border-radius: 20; stroke-width: 2; shadow: true}}
+  host: {style: {fill: "#eaf2fe"; stroke: "#567eb1"}}
+  feature: {style: {fill: "#eee9f8"; stroke: "#805ba4"}}
+  provider: {style: {fill: "#e7f5ee"; stroke: "#45836c"}}
+  heading: {shape: text; style: {bold: true; font-size: 24}}
+  details: {shape: text; style.font-size: 18}
+  flow: {style: {stroke: "#416488"; stroke-width: 2; font-size: 16}}
+}
+
+title: "Integration Layer" {
+  shape: text
+  left: 40
+  top: 0
+  style: {font-size: 38; bold: true}
+}
+
+contracts: "" {
+  class: [card; feature]
+  left: 40
+  top: 98
+  width: 1140
+  height: 108
+  title: "Integration interfaces" {class: heading}
+  details: "Resolved project models, SDK queries, operation requests and results" {class: details}
+}
+
+gradle: "" {
+  class: [card; provider]
+  left: 40
+  top: 300
+  width: 540
+  height: 119
+  title: "Gradle adapter" {class: heading}
+  details: "Read project and target models.\nRun declared tasks and return their outputs." {class: details}
+}
+
+sdk: "" {
+  class: [card; provider]
+  left: 640
+  top: 300
+  width: 540
+  height: 119
+  title: "Sarga SDK adapter" {class: heading}
+  details: "Resolve tool capabilities. Forward language,\nexecution, inspection and presentation requests." {class: details}
+}
+
+build: "" {
+  class: [card; host]
+  left: 40
+  top: 525
+  width: 540
+  height: 119
+  title: "Project Gradle build" {class: heading}
+  details: "Declared modules, dependencies, targets and tasks." {class: details}
+}
+
+toolchain: "" {
+  class: [card; host]
+  left: 640
+  top: 525
+  width: 540
+  height: 119
+  title: "Selected Sarga SDK and tools" {class: heading}
+  details: "Compilation, native execution, tool diagnostics,\nresource inspection and debug events." {class: details}
+}
+
+gradle -> contracts: "Implements Gradle interfaces" {class: flow}
+sdk -> contracts: "Implements SDK interfaces" {class: flow}
+gradle -> build: "Project tasks" {class: flow}
+sdk -> toolchain: "SDK operations" {class: flow}

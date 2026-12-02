@@ -1,0 +1,31 @@
+# Gradle provider contracts
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+GradleAccess: "«interface»\nGradleAccess" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ readModel(workspace, grant) → Operation<GradleBuildModel>": ""
+  "+ invoke(request) → Operation<BuildOutput>": ""
+}
+
+GradleTaskRequest: "«record»\nGradleTaskRequest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ taskPath: String": ""
+  "+ arguments: List<String>": ""
+  "+ grant: ActionGrant": ""
+}
+
+GradleBuildModel: "«record»\nGradleBuildModel" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ project: ProjectSnapshot": ""
+  "+ taskPaths: List<String>": ""
+  "+ outputRoots: List<Uri>": ""
+}
+
+GradleAccess -> GradleBuildModel: "uses" {style.stroke-width: 2}
+GradleAccess -> GradleTaskRequest: "uses" {style.stroke-width: 2}

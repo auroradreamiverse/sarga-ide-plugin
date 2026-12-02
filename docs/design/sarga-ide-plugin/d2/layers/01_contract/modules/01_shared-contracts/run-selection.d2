@@ -1,0 +1,42 @@
+# Run requests and compatible destinations
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+RunDestination: "«record»\nRunDestination" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ platform: String": ""
+  "+ kind: String": ""
+  "+ version: String": ""
+  "+ architecture: String": ""
+  "+ capabilities: CapabilitySet": ""
+}
+
+LaunchRequest: "«record»\nLaunchRequest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ build: ArtefactRef?": ""
+  "+ destinationId: String": ""
+  "+ variant: String": ""
+  "+ entry: String?": ""
+  "+ map: String?": ""
+  "+ arguments: List<String>": ""
+  "+ roles: List<String>": ""
+  "+ debug: Boolean": ""
+  "+ grant: ActionGrant": ""
+}
+
+LaunchPlan: "«record»\nLaunchPlan" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ request: LaunchRequest": ""
+  "+ destination: RunDestination": ""
+  "+ resolvedBuild: ArtefactRef?": ""
+  "+ prerequisites: List<Diagnostic>": ""
+}
+
+LaunchPlan -> LaunchRequest: "uses" {style.stroke-width: 2}
+LaunchPlan -> RunDestination: "uses" {style.stroke-width: 2}

@@ -1,0 +1,57 @@
+# Creation requests and approved file changes
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+ScaffoldingPort: "«interface»\nScaffoldingPort" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ preview(request) → Result<ScaffoldPlan>": ""
+  "+ create(plan, grant) → Result<Uri>": ""
+}
+
+ScaffoldRequest: "«record»\nScaffoldRequest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ workspace: WorkspaceRef": ""
+  "+ parent: Uri": ""
+  "+ name: String": ""
+  "+ kind: String": ""
+  "+ sdk: String": ""
+  "+ dialect: SourceDialect": ""
+  "+ starter: String?": ""
+  "+ modules: List<String>": ""
+  "+ capabilities: Set<String>": ""
+  "+ targets: List<String>": ""
+  "+ wrapper: Boolean": ""
+}
+
+ScaffoldPlan: "«record»\nScaffoldPlan" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ workspace: WorkspaceRef": ""
+  "+ destination: Uri": ""
+  "+ fingerprint: String": ""
+  "+ changes: List<FileChange>": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+
+FileChange: "«record»\nFileChange" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ path: Uri": ""
+  "+ before: FileHash?": ""
+  "+ after: Bytes": ""
+}
+
+FileHash: "«record»\nFileHash" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ algorithm: String": ""
+  "+ digest: String": ""
+}
+
+ScaffoldingPort -> ScaffoldRequest: "uses" {style.stroke-width: 2}
+ScaffoldingPort -> ScaffoldPlan: "uses" {style.stroke-width: 2}
+ScaffoldPlan -> FileChange: "uses" {style.stroke-width: 2}
+FileChange -> FileHash: "uses" {style.stroke-width: 2}

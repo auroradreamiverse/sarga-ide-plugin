@@ -1,0 +1,146 @@
+# Build-only runs end at build. Eligible main commits start a separate release workflow after CI passes.
+vars: {d2-config: {layout-engine: tala; data: {tala-seeds: [1]}; pad: 28}}
+direction: down
+style.fill: "#f5f7fb"
+classes: {
+  card: {grid-rows: 2; grid-gap: 10; style: {border-radius: 20; stroke-width: 2; shadow: true}}
+  input: {style: {fill: "#eaf2fe"; stroke: "#567eb1"}}
+  process: {style: {fill: "#eee9f8"; stroke: "#805ba4"}}
+  output: {style: {fill: "#e7f5ee"; stroke: "#45836c"}}
+  grouped: {style: {fill: "#eaf2fe"; stroke: "#567eb1"; border-radius: 18; stroke-width: 2; font-size: 24; bold: true}}
+  heading: {shape: text; style: {bold: true; font-size: 24}}
+  details: {shape: text; style.font-size: 18}
+  flow: {style: {stroke: "#416488"; stroke-width: 2; font-size: 16}}
+}
+
+title: "Plugin CI" {
+  shape: text
+  left: 40
+  top: 0
+  style: {font-size: 38; bold: true}
+}
+
+commit: "check-commit" {
+  class: grouped
+  left: 40
+  top: 98
+  grid-rows: 1
+  grid-gap: 22
+
+  message: "" {
+    class: [card; process]
+    width: 531
+    height: 117
+    title: "commit-message" {class: heading}
+    details: "Validate Conventional Commits.\nRead the Release trailer." {class: details}
+  }
+
+  version: "" {
+    class: [card; process]
+    width: 531
+    height: 117
+    title: "release-version" {class: heading}
+    details: "Decide eligibility and calculate\npatch, minor or major." {class: details}
+  }
+}
+
+compile: "" {
+  class: [card; input]
+  left: 40
+  top: 341
+  width: 1140
+  height: 109
+  title: "compile" {class: heading}
+  details: "Verify build inputs and compile Kotlin. Emit the compiled artefacts for tests and scans." {class: details}
+}
+
+tests: "tests" {
+  class: grouped
+  left: 40
+  top: 529
+  grid-rows: 1
+  grid-gap: 22
+
+  unit: "" {
+    class: [card; process]
+    width: 531
+    height: 117
+    title: "unit" {class: heading}
+    details: "Assert behavior of owned code.\nEmit unit JaCoCo coverage." {class: details}
+  }
+
+  integration: "" {
+    class: [card; process]
+    width: 531
+    height: 117
+    title: "integration" {class: heading}
+    details: "Exercise real SDKs and editor hosts.\nEmit integration JaCoCo coverage." {class: details}
+  }
+}
+
+quality: "" {
+  class: [card; input]
+  left: 40
+  top: 792
+  width: 1140
+  height: 109
+  title: "quality" {class: heading}
+  details: "Run ktlint, Detekt and Konsist on Kotlin. Use ArchUnit to check JVM layer boundaries." {class: details}
+}
+
+security: "security" {
+  class: grouped
+  left: 40
+  top: 980
+  grid-rows: 1
+  grid-gap: 22
+
+  secrets: "" {
+    class: [card; process]
+    width: 253
+    height: 117
+    title: "secrets" {class: heading}
+    details: "Gitleaks" {class: details}
+  }
+
+  sast: "" {
+    class: [card; process]
+    width: 253
+    height: 117
+    title: "sast" {class: heading}
+    details: "SpotBugs and\nFind Security Bugs" {class: details}
+  }
+
+  dependencies: "" {
+    class: [card; process]
+    width: 253
+    height: 117
+    title: "dependencies" {class: heading}
+    details: "Trivy and\nCycloneDX inventory" {class: details}
+  }
+
+  supply: "" {
+    class: [card; process]
+    width: 253
+    height: 117
+    title: "supply-chain" {class: heading}
+    details: "Verify locks, hashes\nand workflow policy" {class: details}
+  }
+}
+
+build: "" {
+  class: [card; output]
+  left: 40
+  top: 1228
+  width: 1140
+  height: 109
+  title: "build" {class: heading}
+  details: "Build the CI packages from the checked commit. Record a successful build-only result when release is deferred." {class: details}
+}
+
+commit.message -> commit.version {class: flow}
+commit -> compile: "Commit and release decision" {class: flow}
+compile -> tests: "Compiled artefacts" {class: flow}
+tests -> quality: "Coverage gate passed" {class: flow}
+quality -> security {class: flow}
+security -> build: "Required evidence" {class: flow}

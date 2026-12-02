@@ -1,0 +1,26 @@
+# Run, debug, testing and creative views
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+VsCodeRunDebugViews: "VsCodeRunDebugViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- execution: ExecutionClientApi": ""
+  "- verification: VerificationClientApi": ""
+  "+ bind(host) → List<HostBinding>": ""
+  "+ observe(run) → HostBinding": ""
+  "+ debug(session) → HostBinding": ""
+  "+ tests(result) → HostBinding": ""
+}
+
+VsCodeCreativeViews: "VsCodeCreativeViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- creative: CreativeClientApi": ""
+  "- delivery: DeliveryClientApi": ""
+  "+ bind(host) → List<HostBinding>": ""
+  "+ present(view) → Unit": ""
+  "+ play(view) → Unit": ""
+  "+ review(plan) → Result<ActionGrant>": ""
+}

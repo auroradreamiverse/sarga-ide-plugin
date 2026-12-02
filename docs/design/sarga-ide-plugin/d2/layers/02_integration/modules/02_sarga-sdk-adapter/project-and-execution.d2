@@ -1,0 +1,36 @@
+# Provider dispatch for authoring and native execution
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkProjectProvider: "SdkProjectProvider" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- channel: SdkConnection": ""
+  "+ capabilities(target) → Result<CapabilitySet>": ""
+  "+ prepareScaffold(request) → Result<ScaffoldPlan>": ""
+  "+ analyse(source) → Result<AnalysisResult>": ""
+  "+ symbols(source, offset) → Result<SemanticContext>": ""
+  "+ navigate(query) → Result<Page<SourceMatch>>": ""
+  "+ edit(query) → Result<EditPlan>": ""
+  "+ docs(query) → Result<Page<DocumentationEntry>>": ""
+}
+
+SdkExecutionProvider: "SdkExecutionProvider" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- channel: SdkConnection": ""
+  "+ check(request) → Result<List<Diagnostic>>": ""
+  "+ build(request) → Operation<BuildOutput>": ""
+  "+ destinations(target) → Result<List<RunDestination>>": ""
+  "+ resolve(request) → Result<LaunchPlan>": ""
+  "+ launch(plan, grant) → Operation<RunSession>": ""
+  "+ stop(run) → Result<Unit>": ""
+  "+ resumeInputs(run) → Result<LaunchRequest>": ""
+  "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ command(command) → Result<DebugSnapshot>": ""
+  "+ detach(run) → Result<Unit>": ""
+  "+ inspect(query) → Result<RuntimeObservation>": ""
+  "+ capture(request) → Operation<RuntimeCapture>": ""
+  "+ openNative(run, tool, grant) → Result<Uri>": ""
+}
