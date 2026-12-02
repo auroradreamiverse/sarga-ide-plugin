@@ -4,12 +4,12 @@
 
 1. `check-commit` validates the landed head commit on `main`. Commitlint loads the locked configuration from `commitlint/`.
 2. `compile` validates the wrapper and compiles the Kotlin production and test sources.
-3. `tests` runs the unit and integration suites in parallel and retains JUnit and JaCoCo evidence when the suites execute.
+3. `tests` runs the unit and integration suites in parallel. The combined coverage job checks their JUnit and JaCoCo results against SHA-256 inventories of the same compiled production classes. It requires 100% line and branch coverage for every owned JVM module.
 4. `quality` validates the workflow definitions with actionlint.
 5. `security` runs the Gitleaks history scan and Gradle wrapper validation in parallel.
 6. `build` uploads the Gradle JARs for the checked revision.
 
-`release.yml` is a callable preflight for a commit and stable version on `main`. Automatic version calculation and dispatch, catalogue refresh from a job-local Sarga checkout, editor packaging, verification, publishing, tagging and release are pending. CI also needs the combined coverage gate, Kotlin quality checks, SAST and dependency scans.
+`release.yml` is a callable preflight for a commit and stable version on `main`. Automatic version calculation and dispatch, catalogue refresh from a job-local Sarga checkout, editor packaging, verification, publishing, tagging and release are pending. CI also needs Kotlin quality checks, SAST and dependency scans.
 
 Workflow orchestration lives in YAML. The Python entry point owns argument parsing, and the packages own commit checks, Gradle execution, tool verification and release inputs.
 

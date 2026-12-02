@@ -77,8 +77,16 @@ jobs:
       stage: ${{ matrix.suite }}
       runner-labels: ${{ needs.check-commit.outputs.runner-labels }}
 
-  quality:
+  test-coverage:
+    name: tests / combined coverage
     needs: [check-commit, tests]
+    uses: ./.github/workflows/gradle.yml
+    with:
+      stage: coverage
+      runner-labels: ${{ needs.check-commit.outputs.runner-labels }}
+
+  quality:
+    needs: [check-commit, test-coverage]
     runs-on: ${{ fromJSON(needs.check-commit.outputs.runner-labels) }}
     timeout-minutes: 10
     steps:

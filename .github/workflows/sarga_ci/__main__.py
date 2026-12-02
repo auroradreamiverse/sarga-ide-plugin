@@ -3,7 +3,9 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from xml.etree import ElementTree
 
+from sarga_ci.build.coverage import CombinedCoverage
 from sarga_ci.build.gradle import GradleBuild, GradleStage, GradleWrapper
 from sarga_ci.commit.message import CommitMessageCheck
 from sarga_ci.release.request import ReleaseRequest
@@ -17,8 +19,13 @@ def main() -> int:
     commands.add_parser("verify-wrapper")
 
     gradle = commands.add_parser("gradle")
-    gradle.add_argument("stage", choices=[stage.name.lower() for stage in GradleStage])
+    gradle.add_argument("stage", choices=[stage.name.lower().replace("_", "-") for stage in GradleStage])
     gradle.add_argument("--offline", action="store_true")
+
+    coverage = commands.add_parser("prepare-coverage")
+    coverage.add_argument("unit", type=Path)
+    coverage.add_argument("integration", type=Path)
+    commands.add_parser("verify-coverage")
 
     commit = commands.add_parser("commit-message")
     commit.add_argument("revision")
@@ -45,7 +52,11 @@ def main() -> int:
             case "verify-wrapper":
                 wrapper.verify()
             case "gradle":
-                GradleBuild(wrapper).run(GradleStage[args.stage.upper()], offline=args.offline)
+                GradleBuild(wrapper).run(GradleStage[args.stage.upper().replace("-", "_")], offline=args.offline)
+            case "prepare-coverage":
+                CombinedCoverage(wrapper.directory).prepare(args.unit, args.integration)
+            case "verify-coverage":
+                CombinedCoverage(wrapper.directory).verify()
             case "commit-message":
                 CommitMessageCheck(repository).run(args.revision)
             case "release-preflight":
@@ -55,7 +66,7 @@ def main() -> int:
             case "tool":
                 manifest = repository / ".github/workflows/tools.toml"
                 PinnedExecutable.load(manifest, args.name).run(args.arguments, repository)
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError, ElementTree.ParseError) as error:
         print(f"sarga-ci: {error}", file=sys.stderr)
         return 1
     except subprocess.CalledProcessError as error:

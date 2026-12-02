@@ -61,3 +61,26 @@ val integrationCoverage = tasks.register<JacocoReport>("jacocoIntegrationTestRep
 integrationTest.configure {
     finalizedBy(integrationCoverage)
 }
+
+val coverageInputs = tasks.register<CoverageInputs>("coverageInputs") {
+    val main = sourceSets.main.get()
+    dependsOn(tasks.classes)
+    moduleDirectory.set(project.projectDir.relativeTo(rootProject.projectDir).invariantSeparatorsPath)
+    unitExpected.set(providers.provider { !sourceSets.test.get().allSource.matching { include("**/*.kt", "**/*.java") }.isEmpty })
+    integrationExpected.set(providers.provider {
+        !sourceSets["integrationTest"].allSource.matching { include("**/*.kt", "**/*.java") }.isEmpty
+    })
+    classes.from(main.output.classesDirs)
+    manifest.set(layout.buildDirectory.file("coverage-inputs/module.tsv"))
+}
+
+val combinedExecution = layout.buildDirectory.dir("jacoco").map { directory ->
+    directory.asFileTree.matching { include("test.exec", "integrationTest.exec") }
+}
+tasks.register<JacocoReport>("jacocoCombinedReport") {
+    dependsOn(coverageInputs)
+    executionData.from(combinedExecution)
+    sourceSets(sourceSets.main.get())
+    reports.xml.required.set(true)
+    reports.html.required.set(true)
+}

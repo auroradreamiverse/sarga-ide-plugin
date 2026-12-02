@@ -8,8 +8,10 @@ import subprocess
 
 class GradleStage(Enum):
     COMPILE = ("classes", "testClasses", "integrationTestClasses")
-    UNIT = ("test",)
-    INTEGRATION = ("integrationTest",)
+    UNIT = ("coverageInputs", "test")
+    INTEGRATION = ("coverageInputs", "integrationTest")
+    COVERAGE_INPUTS = ("coverageInputs",)
+    COMBINED_COVERAGE = ("jacocoCombinedReport",)
     BUILD = ("assemble",)
 
 

@@ -63,18 +63,26 @@ tests: "tests" {
 
   unit: "" {
     class: [card; process]
-    width: 531
+    width: 350
     height: 117
     title: "unit" {class: heading}
-    details: "Assert behavior of owned code.\nEmit unit JaCoCo coverage." {class: details}
+    details: "Assert behavior of owned code.\nRetain JUnit and JaCoCo data." {class: details}
   }
 
   integration: "" {
     class: [card; process]
-    width: 531
+    width: 350
     height: 117
     title: "integration" {class: heading}
-    details: "Use real checkouts, SDKs and hosts.\nEmit integration JaCoCo coverage." {class: details}
+    details: "Use real checkouts, SDKs and hosts.\nRetain JUnit and JaCoCo data." {class: details}
+  }
+
+  coverage: "" {
+    class: [card; process]
+    width: 350
+    height: 117
+    title: "combined coverage" {class: heading}
+    details: "Check exact class inputs from both suites.\nRequire 100% line and branch coverage." {class: details}
   }
 }
 

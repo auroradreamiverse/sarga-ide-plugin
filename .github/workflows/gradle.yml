@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       stage:
-        description: Gradle stage (compile, unit, integration or build)
+        description: Gradle stage (compile, unit, integration, coverage or build)
         type: string
         required: true
       runner-labels:
@@ -38,11 +38,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '21.0.13+9.0.LTS'
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6
+        with:
+          node-version: '24.15.0'
+          package-manager-cache: false
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
           validate-wrappers: false
       - name: Run Gradle stage
+        if: inputs.stage != 'coverage'
         env:
           GRADLE_STAGE: ${{ inputs.stage }}
         run: python -m sarga_ci gradle "$GRADLE_STAGE"
@@ -51,11 +56,38 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7
         with:
           name: tests-${{ inputs.stage }}
-          if-no-files-found: ignore
+          if-no-files-found: error
           path: |
+            implementation/**/build/coverage-inputs/module.tsv
             implementation/**/build/test-results/${{ inputs.stage == 'unit' && 'test' || 'integrationTest' }}/TEST-*.xml
             implementation/**/build/reports/jacoco/**/${{ inputs.stage == 'unit' && 'jacocoTestReport' || 'jacocoIntegrationTestReport' }}.xml
             implementation/**/build/jacoco/${{ inputs.stage == 'unit' && 'test' || 'integrationTest' }}.exec
+      - name: Download unit test evidence
+        if: inputs.stage == 'coverage'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tests-unit
+          path: ${{ runner.temp }}/sarga-coverage/unit
+      - name: Download integration test evidence
+        if: inputs.stage == 'coverage'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tests-integration
+          path: ${{ runner.temp }}/sarga-coverage/integration
+      - name: Verify combined JVM coverage
+        if: inputs.stage == 'coverage'
+        run: |
+          python -m sarga_ci gradle coverage-inputs
+          python -m sarga_ci prepare-coverage "$RUNNER_TEMP/sarga-coverage/unit" "$RUNNER_TEMP/sarga-coverage/integration"
+          python -m sarga_ci gradle combined-coverage
+          python -m sarga_ci verify-coverage
+      - name: Retain combined coverage reports
+        if: ${{ !cancelled() && inputs.stage == 'coverage' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7
+        with:
+          name: tests-combined-coverage
+          if-no-files-found: warn
+          path: implementation/**/build/reports/jacoco/jacocoCombinedReport/**
       - name: Retain Gradle build outputs
         if: inputs.stage == 'build'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7
