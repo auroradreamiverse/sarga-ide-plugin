@@ -29,7 +29,7 @@ vscode: "" {
   width: 540
   height: 119
   title: "VS Code adapter" {class: heading}
-  details: "Explorer, extension commands, editor events,\nRun and Debug, Testing and themed views." {class: details}
+  details: "TypeScript and vscode-languageclient\nNative Debug, Testing and themed views" {class: details}
 }
 
 intellij: "" {
@@ -39,7 +39,7 @@ intellij: "" {
   width: 540
   height: 119
   title: "IntelliJ IDEA adapter" {class: heading}
-  details: "Project view, actions, editor events,\nRun/Debug, tests and themed tool windows." {class: details}
+  details: "IntelliJ Platform LSP and PSI\nNative actions, debugging and tool windows" {class: details}
 }
 
 requests: "" {
@@ -48,8 +48,8 @@ requests: "" {
   top: 318
   width: 1140
   height: 108
-  title: "Client interfaces" {class: heading}
-  details: "Send workspace, selection, trust, and document changes. Receive edits, diagnostics and session events." {class: details}
+  title: "Kotlin protocol adapters" {class: heading}
+  details: "Eclipse LSP4J for shared language and workflow requests. LSP4J Debug for VS Code debug sessions." {class: details}
 }
 
 clients: "" {
@@ -62,6 +62,6 @@ clients: "" {
   details: "Project, Authoring, Execution, Creative, Verification and Delivery clients" {class: details}
 }
 
-vscode -> requests: "Calls and results" {class: flow}
-intellij -> requests: "Calls and results" {class: flow}
-requests -> clients: "Bound implementations" {class: flow}
+vscode -> requests: "LSP and DAP" {class: flow}
+intellij -> requests: "IntelliJ LSP" {class: flow}
+requests -> clients: "Shared client calls" {class: flow}

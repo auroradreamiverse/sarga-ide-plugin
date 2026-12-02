@@ -45,8 +45,8 @@ templates: "" {
   top: 302
   width: 540
   height: 119
-  title: "Template inputs" {class: heading}
-  details: "Read available upstream template metadata and\nrepository-owned declarative templates." {class: details}
+  title: "Completion and grammar inputs" {class: heading}
+  details: "Read declarative templates and pinned dialect grammars.\nProduce Sarga scopes for host theming." {class: details}
 }
 
 validate: "" {
@@ -56,7 +56,7 @@ validate: "" {
   width: 1140
   height: 108
   title: "Normalize and validate entries" {class: heading}
-  details: "Bind each template to a public export and dialect. Check types, imports, placeholders and duplicate IDs." {class: details}
+  details: "Bind each template to a public export and dialect. Check imports, placeholders, duplicates and grammar validity." {class: details}
 }
 
 write: "" {
@@ -66,11 +66,11 @@ write: "" {
   width: 1140
   height: 108
   title: "Write both Sarga syntax catalogues" {class: heading}
-  details: "Write both files and one manifest with source, fingerprints and digests. Reopen both with the plugin reader." {class: details}
+  details: "Write completion and highlighting for both dialects. Reopen the files and verify their manifest digests." {class: details}
 }
 
 source -> exports: "Resolved inventory" {class: flow}
 source -> templates: "Source metadata" {class: flow}
 exports -> validate: "Legal symbols" {class: flow}
-templates -> validate: "Insertion data" {class: flow}
+templates -> validate: "Templates and grammars" {class: flow}
 validate -> write: "Compatible output" {class: flow}

@@ -37,7 +37,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABwoAAAUDCAYAAADRPqRRAAAABmJ
 
 |`authoring.completion`
 |Complete, resolve suggestion, insert template.
-|Read the bundled catalogue for the selected dialect and combine target-compatible templates with legal source symbols. Filter by context and accessible authoring exports. Return insertion text, imports, and placeholders as edits.
+|Read the active dialect's generated catalogue completion section in the shared server. Combine target-compatible entries with SDK-backed local symbols and preserve the source version used to calculate edits. The hosts consume grammar resources projected from the same dialect files.
 
 |`authoring.documentation`
 |Hover, search, open documentation, or resolve an example.

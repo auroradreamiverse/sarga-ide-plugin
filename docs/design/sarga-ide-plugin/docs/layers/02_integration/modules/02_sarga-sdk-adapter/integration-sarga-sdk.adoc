@@ -168,7 +168,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABUwAAAMMCAYAAACIcO2YAAAABmJ
 === Bind selected SDK
 
 . Resolve the requested SDK for the workspace and read its versioned capabilities.
-. Bind only the compatible operations the toolchain reports. Deliver diagnostics with any missing prerequisites.
+. Bind only the operations reported by the selected Sarga SDK CLI. Feed SDK-backed source context, diagnostics and verified edits to Authoring services. Use SDK views for compiled artefacts, plan and native output inspection. Where the CLI lacks a capability, report the prerequisite to the shared client so the IDE can disable that action.
 
 === Dispatch and correlate
 

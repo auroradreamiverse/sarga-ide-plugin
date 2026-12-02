@@ -12,7 +12,7 @@ classes: {
   flow: {style: {stroke: "#416488"; stroke-width: 2; font-size: 16}}
 }
 
-title: "Sarga autocomplete catalogue generation" {
+title: "Sarga completion and highlighting catalogues" {
   shape: text
   left: 40
   top: 0
@@ -46,7 +46,7 @@ generator: "" {
   width: 1140
   height: 108
   title: "Generator in sarga-ide-plugin" {class: heading}
-  details: "Read public authoring and library declarations from the checkout. Validate declarative templates." {class: details}
+  details: "Read public Sarga declarations and reuse pinned Kotlin and Java grammar inputs." {class: details}
 }
 
 bundle: "" {
@@ -56,7 +56,7 @@ bundle: "" {
   width: 1140
   height: 108
   title: "Kotlin-style and Java-style Sarga catalogues" {class: heading}
-  details: "Record source identity, schema, public module fingerprints and both file digests." {class: details}
+  details: "Each dialect file contains completion and a highlighting grammar. The manifest records source and digests." {class: details}
 }
 
 vscode: "" {
@@ -66,7 +66,7 @@ vscode: "" {
   width: 540
   height: 119
   title: "VS Code" {class: heading}
-  details: "Select the active Sarga syntax catalogue.\nFilter against the workspace context." {class: details}
+  details: "Select the active Sarga dialect.\nUse native completion and highlighting." {class: details}
 }
 
 intellij: "" {
@@ -76,7 +76,7 @@ intellij: "" {
   width: 540
   height: 119
   title: "IntelliJ IDEA" {class: heading}
-  details: "Select the active Sarga syntax catalogue.\nFilter against the workspace context." {class: details}
+  details: "Select the active Sarga dialect.\nUse native completion and highlighting." {class: details}
 }
 
 local -> generator: "Reference checkout" {class: flow}

@@ -1,0 +1,29 @@
+# Protocol entry points and shared clients
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+DebugAdapterMain: "DebugAdapterMain" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ main(args)": ""
+}
+
+SargaDebugServer: "SargaDebugServer" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ initialize(params)": ""
+  "+ launch(params)": ""
+  "+ attach(params)": ""
+  "+ setBreakpoints(params)": ""
+  "+ stackTrace(params)": ""
+  "+ scopes(params)": ""
+  "+ variables(params)": ""
+  "+ continue_(params)": ""
+  "+ next(params)": ""
+  "+ stepIn(params)": ""
+  "+ stepOut(params)": ""
+  "+ disconnect(params)": ""
+}
+
+DebugAdapterMain -> SargaDebugServer: "launch" {style.stroke-width: 2}

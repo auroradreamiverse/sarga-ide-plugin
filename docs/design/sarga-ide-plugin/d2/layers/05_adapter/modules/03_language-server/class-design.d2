@@ -1,0 +1,58 @@
+# Protocol entry points and shared clients
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+LanguageServerMain: "LanguageServerMain" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ main(args)": ""
+}
+
+SargaLanguageServer: "SargaLanguageServer" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ initialize(params)": ""
+  "+ getTextDocumentService()": ""
+  "+ getWorkspaceService()": ""
+  "+ connect(client)": ""
+  "+ shutdown()": ""
+  "+ exit()": ""
+}
+
+SargaTextDocumentService: "SargaTextDocumentService" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ didOpen(params)": ""
+  "+ didChange(params)": ""
+  "+ didClose(params)": ""
+  "+ completion(params)": ""
+  "+ resolveCompletionItem(item)": ""
+  "+ hover(params)": ""
+  "+ semanticTokensFull(params)": ""
+}
+
+SargaWorkspaceService: "SargaWorkspaceService" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ didChangeWorkspaceFolders(params)": ""
+  "+ didChangeConfiguration(params)": ""
+  "+ didChangeWatchedFiles(params)": ""
+}
+
+SargaWorkflowRequests: "SargaWorkflowRequests" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ projectAction(request)": ""
+  "+ openArtefact(request)": ""
+  "+ pipelineGraph(request)": ""
+  "+ creativeAction(request)": ""
+  "+ runAction(request)": ""
+  "+ testAction(request)": ""
+  "+ deliveryAction(request)": ""
+}
+
+LanguageServerMain -> SargaLanguageServer: "launch" {style.stroke-width: 2}
+SargaLanguageServer -> SargaTextDocumentService: "source" {style.stroke-width: 2}
+SargaLanguageServer -> SargaWorkspaceService: "workspace" {style.stroke-width: 2}
+SargaLanguageServer -> SargaWorkflowRequests: "custom requests" {style.stroke-width: 2}

@@ -6,7 +6,7 @@ direction: down
 VsCodeAdapter: "VsCodeAdapter" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- clients: IdeClients": ""
+  "- connection: LanguageClient": ""
   "- bindings: List<HostBinding>": ""
   "- source: VsCodeSourceFeatures": ""
   "- projects: VsCodeProjectActions": ""
@@ -19,18 +19,15 @@ VsCodeAdapter: "VsCodeAdapter" {
 VsCodeSourceFeatures: "VsCodeSourceFeatures" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- authoring: AuthoringClientApi": ""
-  "+ bind(host) → List<HostBinding>": ""
-  "+ changed(source) → Result<AnalysisResult>": ""
-  "+ edit(plan) → Result<Unit>": ""
-  "+ close(source) → Unit": ""
+  "- client: LanguageClient": ""
+  "+ start(context)": ""
+  "+ selectDialect(document, dialect)": ""
+  "+ stop()": ""
 }
 
 VsCodeProjectActions: "VsCodeProjectActions" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- project: ProjectClientApi": ""
-  "- execution: ExecutionClientApi": ""
   "+ bind(host) → List<HostBinding>": ""
   "+ show(project) → Unit": ""
   "+ review(plan) → Result<ActionGrant>": ""
