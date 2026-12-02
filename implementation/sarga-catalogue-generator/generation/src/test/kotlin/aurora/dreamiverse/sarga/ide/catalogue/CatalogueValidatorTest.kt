@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.nio.file.Path
 
 class CatalogueValidatorTest {
     private val validator = CatalogueValidator()
@@ -126,6 +127,29 @@ class CatalogueValidatorTest {
 
         val renamed = rendered.copy(insertion = rendered.insertion.copy(text = "privatePipeline()"))
         assertTrue(failure(renamed).contains("does not match the invocation form"))
+    }
+
+    @Test
+    fun rejectsKotlinBlockSyntaxInAReviewedJavaCompletion() {
+        val source = "package studio; public class Preview { public static void open(Runnable task) {} }"
+        val declarations = JavaAuthoringReader.read(":studio.preview", mapOf(Path.of("Preview.java") to source))
+        val open = declarations.single { it.qualifiedName == "studio.Preview.open" }
+        val override =
+            CompletionInsertion(
+                "Preview.open { \${1:task} }",
+                listOf("studio.Preview"),
+                listOf(TemplatePlaceholder(1, "task")),
+            )
+        val catalogue =
+            DialectCatalogue(
+                CatalogueDialect.JAVA,
+                TemplateInputs().entries(declarations, mapOf(open.id to override)),
+                HighlightingGrammarGenerator().generate(CatalogueDialect.JAVA),
+            )
+
+        val error = assertThrows<IllegalArgumentException> { validator.validate(catalogue, declarations) }
+
+        assertEquals("Catalogue insertion does not match the invocation form: ${open.id}", error.message)
     }
 
     @Test

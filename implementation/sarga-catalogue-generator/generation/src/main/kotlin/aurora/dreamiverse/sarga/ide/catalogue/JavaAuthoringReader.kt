@@ -27,7 +27,8 @@ internal object JavaAuthoringReader {
             val error = diagnostics.diagnostics.firstOrNull { it.kind == Diagnostic.Kind.ERROR }
             require(error == null) { "Cannot read Sarga Java declarations: $error" }
             units.flatMap { unit ->
-                val scope = Scope(module, unit.packageName?.toString().orEmpty())
+                val packageName = unit.packageName?.toString().orEmpty()
+                val scope = Scope(module, packageName, packageName.isNotEmpty())
                 unit.typeDecls.filterIsInstance<ClassTree>().flatMap { readType(it, scope) }
             }
         }
@@ -37,12 +38,19 @@ internal object JavaAuthoringReader {
         if (!isPublic(type.modifiers.flags, scope)) return emptyList()
         val name = type.simpleName.toString()
         val qualified = listOf(scope.namespace, name).filter(String::isNotEmpty).joinToString(".")
-        val typeEntry = PublicDeclaration(
-            scope.module, CatalogueDialect.JAVA, qualified, DeclarationKind.TYPE, name,
-            qualified.takeIf { scope.namespace.isNotEmpty() }, null,
-        )
+        val typeName = if (scope.hasPackage) name else qualified
+        val typeEntry =
+            PublicDeclaration(
+                scope.module,
+                CatalogueDialect.JAVA,
+                qualified,
+                DeclarationKind.TYPE,
+                typeName,
+                qualified.takeIf { scope.hasPackage },
+                null,
+            )
         val interfaceType = type.kind == Tree.Kind.INTERFACE || type.kind == Tree.Kind.ANNOTATION_TYPE
-        val owner = Scope(scope.module, qualified, name, interfaceType)
+        val owner = Scope(scope.module, qualified, scope.hasPackage, typeName, interfaceType)
         val constructorSyntax = constructors(type, scope, owner, typeEntry)
         val memberSyntax = type.members.flatMap { member ->
             when (member) {
@@ -72,12 +80,13 @@ internal object JavaAuthoringReader {
         if (owner.interfaceType || type.kind == Tree.Kind.ENUM || Modifier.ABSTRACT in flags) return emptyList()
 
         val instanceNested =
-            type.kind == Tree.Kind.CLASS && scope.parentClass != null &&
+            type.kind == Tree.Kind.CLASS && scope.ownerReference != null &&
                 !scope.interfaceType && Modifier.STATIC !in flags
+        val typeName = if (instanceNested) type.simpleName.toString() else entry.invocation
         val construction =
             entry.copy(
                 kind = DeclarationKind.CONSTRUCTOR,
-                invocation = "new ${entry.invocation}",
+                invocation = "new $typeName",
                 importPath = entry.importPath.takeUnless { instanceNested },
                 receiver = scope.namespace.takeIf { instanceNested },
                 returnType = entry.qualifiedName,
@@ -104,13 +113,14 @@ internal object JavaAuthoringReader {
     private data class Scope(
         val module: String,
         val namespace: String,
-        val parentClass: String? = null,
+        val hasPackage: Boolean,
+        val ownerReference: String? = null,
         val interfaceType: Boolean = false,
     ) {
         fun member(name: String, kind: DeclarationKind, flags: Set<Modifier>): PublicDeclaration {
             val static = Modifier.STATIC in flags || interfaceType && kind == DeclarationKind.VALUE
-            val importPath = namespace.takeIf { static && '.' in namespace }
-            val invocation = if (static) "$parentClass.$name" else name
+            val importPath = namespace.takeIf { static && hasPackage }
+            val invocation = if (static) "$ownerReference.$name" else name
             return PublicDeclaration(
                 module, CatalogueDialect.JAVA, "$namespace.$name", kind, invocation, importPath,
                 namespace.takeUnless { static },

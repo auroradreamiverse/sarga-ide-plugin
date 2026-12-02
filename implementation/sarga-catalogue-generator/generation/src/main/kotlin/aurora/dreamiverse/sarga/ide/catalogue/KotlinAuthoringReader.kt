@@ -11,6 +11,7 @@ import org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.jetbrains.kotlin.config.CompilerConfiguration
 import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.psi.KtCallableDeclaration
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDeclaration
@@ -51,29 +52,33 @@ internal class KotlinAuthoringReader : AutoCloseable {
     override fun close() = Disposer.dispose(disposable)
 
     private fun read(declaration: KtDeclaration, scope: Scope): List<PublicDeclaration> {
-        if (declaration !is KtNamedDeclaration || !declaration.isPublicSyntax()) return emptyList()
+        if (!declaration.isPublicSyntax()) return emptyList()
         if (declaration is KtObjectDeclaration && declaration.isCompanion()) {
             return declaration.declarations.flatMap { read(it, scope.copy(access = Access.QUALIFIED)) }
         }
 
-        val name = declaration.nameIdentifier?.text ?: return emptyList()
+        val kind = exportedKind(declaration) ?: return emptyList()
+        val name = (declaration as KtNamedDeclaration).nameIdentifier?.text ?: return emptyList()
         val qualified = listOf(scope.namespace, name).filter(String::isNotEmpty).joinToString(".")
         val doc = declaration.docComment?.getDefaultSection()?.getContent()
-        val entry = when (declaration) {
-            is KtEnumEntry -> scope.symbol(qualified, name, DeclarationKind.VALUE, doc)
-            is KtObjectDeclaration -> scope.type(qualified, name, DeclarationKind.VALUE, doc)
-            is KtClass, is KtTypeAlias -> scope.type(qualified, name, DeclarationKind.TYPE, doc)
-            is KtNamedFunction -> scope.symbol(qualified, name, DeclarationKind.FUNCTION, doc).copy(
-                receiver = declaration.receiverTypeReference?.text ?: scope.receiver,
-                parameters = declaration.valueParameters.map(::parameter),
-                returnType = declaration.typeReference?.text,
-            )
-            is KtProperty -> scope.symbol(qualified, name, DeclarationKind.VALUE, doc).copy(
-                receiver = declaration.receiverTypeReference?.text ?: scope.receiver,
-                returnType = declaration.typeReference?.text,
-            )
-            else -> return emptyList()
-        }
+        val entry =
+            when (declaration) {
+                is KtCallableDeclaration -> {
+                    scope.symbol(qualified, name, kind, doc).copy(
+                        receiver = declaration.receiverTypeReference?.text ?: scope.receiver,
+                        parameters = declaration.valueParameters.map(::parameter),
+                        returnType = declaration.typeReference?.text,
+                    )
+                }
+
+                is KtEnumEntry -> {
+                    scope.symbol(qualified, name, kind, doc)
+                }
+
+                else -> {
+                    scope.type(qualified, name, kind, doc)
+                }
+            }
 
         return when (declaration) {
             is KtEnumEntry -> listOf(entry)
@@ -81,6 +86,14 @@ internal class KotlinAuthoringReader : AutoCloseable {
             else -> listOf(entry)
         }
     }
+
+    private fun exportedKind(declaration: KtDeclaration): DeclarationKind? =
+        when (declaration) {
+            is KtEnumEntry, is KtObjectDeclaration, is KtProperty -> DeclarationKind.VALUE
+            is KtClass, is KtTypeAlias -> DeclarationKind.TYPE
+            is KtNamedFunction -> DeclarationKind.FUNCTION
+            else -> null
+        }
 
     private fun readType(type: KtClassOrObject, scope: Scope, entry: PublicDeclaration): List<PublicDeclaration> {
         val child = Scope(scope.module, entry.qualifiedName, Access.INSTANCE)
@@ -129,7 +142,10 @@ internal class KotlinAuthoringReader : AutoCloseable {
     }
 
     private fun parameter(value: KtParameter): ParameterSyntax {
-        val type = checkNotNull(value.typeReference)
+        val type =
+            requireNotNull(value.typeReference) {
+                "Sarga authoring parameter '${value.name}' needs a type in ${value.containingFile.name}."
+            }
         val function = type.typeElement as? KtFunctionType
         return ParameterSyntax(
             name = checkNotNull(value.nameIdentifier?.text),

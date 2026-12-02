@@ -80,6 +80,43 @@ class KotlinAuthoringSurfaceTest {
         assertTrue(message.removePrefix(prefix).isNotBlank())
     }
 
+    @Test
+    fun reportsMissingTypesOnPublicParameters() {
+        val error = assertThrows<IllegalArgumentException> { read("fun preview(platform) {}") }
+
+        assertEquals("Sarga authoring parameter 'platform' needs a type in Preview.kt.", error.message)
+    }
+
+    @Test
+    fun skipsNamelessDeclarationsWhenExtractingExportedSyntax() {
+        val surface =
+            read(
+                """
+                fun (platform: Int): Int = platform
+                fun preview(platform: Int): Int = platform
+                """,
+            )
+
+        assertEquals(listOf("preview"), surface.map(PublicDeclaration::invocation))
+    }
+
+    @Test
+    fun escapesSnippetDelimitersInAQuotedKotlinParameter() {
+        val name = "stage\$}"
+        val declaration = read("fun pipeline(`$name`: String): String = `$name`").single()
+        val entry = TemplateInputs().entries(listOf(declaration)).single()
+        val catalogue =
+            DialectCatalogue(
+                CatalogueDialect.KOTLIN,
+                listOf(entry),
+                HighlightingGrammarGenerator().generate(CatalogueDialect.KOTLIN),
+            )
+
+        assertEquals("""pipeline(${'$'}{1:stage\${'$'}\}})""", entry.insertion.text)
+        assertEquals(listOf(TemplatePlaceholder(1, name)), entry.insertion.placeholders)
+        CatalogueValidator().validate(catalogue, listOf(declaration))
+    }
+
     private val previewSource =
         """
         package studio.preview

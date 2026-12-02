@@ -54,7 +54,7 @@ class SargaCheckout private constructor(
             val process = ProcessBuilder("git", "--no-optional-locks", "-C", root.toString(), *arguments)
                 .redirectErrorStream(true)
                 .start()
-            val output = process.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val output = process.inputReader(Charsets.UTF_8).use { it.readText() }
             return GitResult(process.waitFor(), output)
         }
 

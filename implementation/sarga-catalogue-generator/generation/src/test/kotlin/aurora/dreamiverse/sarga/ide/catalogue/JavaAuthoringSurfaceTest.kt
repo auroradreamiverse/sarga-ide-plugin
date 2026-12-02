@@ -84,6 +84,40 @@ class JavaAuthoringSurfaceTest {
     }
 
     @Test
+    fun qualifiesUnnamedPackageMembersWithoutAddingImports() {
+        val surface =
+            read(
+                "Preview.java",
+                """
+                public class Preview {
+                    public static class Options {
+                        public static final String DEFAULT = "desktop";
+                        static { String setupOnly = DEFAULT.trim(); }
+                    }
+
+                    public class Scene {}
+                }
+                """,
+            )
+        val options = surface.single { it.qualifiedName == "Preview.Options" && it.kind == DeclarationKind.TYPE }
+        val value = surface.single { it.qualifiedName == "Preview.Options.DEFAULT" }
+        val constructors =
+            TemplateInputs()
+                .entries(surface.filter { it.kind == DeclarationKind.CONSTRUCTOR })
+                .associateBy { it.declaration.qualifiedName }
+        val static = constructors.getValue("Preview.Options")
+        val inner = constructors.getValue("Preview.Scene")
+
+        assertEquals("Preview.Options", options.invocation)
+        assertEquals("Preview.Options.DEFAULT", value.invocation)
+        assertEquals("new Preview.Options()", static.insertion.text)
+        assertEquals("new Scene()", inner.insertion.text)
+        assertEquals("Preview", inner.declaration.receiver)
+        assertTrue(surface.all { it.importPath == null })
+        assertFalse(surface.any { it.qualifiedName.endsWith(".setupOnly") })
+    }
+
+    @Test
     fun reportsInvalidJavaAuthoringSourceByFileName() {
         val error =
             assertThrows<IllegalArgumentException> { read("BrokenPreview.java", "public class BrokenPreview {") }

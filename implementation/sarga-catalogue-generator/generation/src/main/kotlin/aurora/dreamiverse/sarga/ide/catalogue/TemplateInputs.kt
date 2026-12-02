@@ -36,14 +36,14 @@ class TemplateInputs {
         val parameters = if (lambda == null) declaration.parameters else declaration.parameters.dropLast(1)
         val placeholders = mutableListOf<TemplatePlaceholder>()
         val arguments = mutableListOf<String>()
-        var skipped = false
+        var useNamedArguments = false
         for (parameter in parameters) {
             if (parameter.hasDefault || parameter.vararg) {
-                skipped = true
+                useNamedArguments = kotlin
                 continue
             }
             val placeholder = placeholder(parameter, placeholders)
-            arguments += if (skipped && kotlin) "${parameter.name} = $placeholder" else placeholder
+            arguments += if (useNamedArguments) "${parameter.name} = $placeholder" else placeholder
         }
 
         val invocation = buildString {
