@@ -1,12 +1,21 @@
 package aurora.dreamiverse.sarga.ide.catalogue
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.net.URLClassLoader
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Duration
 
 class HighlightingGrammarGeneratorTest {
+    @TempDir
+    lateinit var resources: Path
+
     private val generator = HighlightingGrammarGenerator()
 
     @Test
@@ -51,4 +60,83 @@ class HighlightingGrammarGeneratorTest {
             assertTrue(first.inputDigest.matches(Regex("[0-9a-f]{64}")))
         }
     }
+
+    @Test
+    fun rewritesQualifiedRepositoryReferencesAndPreservesLocalIncludes() {
+        val source =
+            """
+            {
+              "scopeName": "source.preview",
+              "patterns": [{"include": "source.preview#declarations"}, {"include": "#comment"}],
+              "repository": {
+                "declarations": {"match": "\\bval\\b", "name": "storage.type.preview"},
+                "comment": {"match": "//.*$", "name": "comment.line.preview"}
+              }
+            }
+            """.trimIndent()
+        writeInputs(source)
+
+        val generated = generateFromFixture()
+        val scopes = loadTextMateGrammar(generated.payload).tokenizeLine("val scene = render() // inspect").tokens
+
+        assertEquals("source.sarga.kotlin#declarations", generated.payload.at("/patterns/0/include").asText())
+        assertEquals("#comment", generated.payload.at("/patterns/1/include").asText())
+        assertTrue(scopes.any { "storage.type.preview" in it.scopes })
+        assertTrue(scopes.any { "comment.line.preview" in it.scopes })
+    }
+
+    @Test
+    fun rejectsMissingAndChangedPinnedInputs() {
+        val grammar = writeInputs("""{"scopeName":"source.preview","patterns":[]}""")
+        Files.writeString(grammar, """{"scopeName":"source.preview","patterns":[],"name":"Modified by hand"}""")
+        val changed = assertThrows<IllegalArgumentException> { generateFromFixture() }
+        assertEquals("Unexpected digest for the kotlin TextMate input.", changed.message)
+
+        Files.delete(grammar)
+        val missing = assertThrows<IllegalStateException> { generateFromFixture() }
+        assertEquals("Missing pinned grammar input: preview.tmLanguage.json", missing.message)
+    }
+
+    @Test
+    fun rejectsUnexpectedGrammarRootsAndScopes() {
+        for (source in listOf("[]", """{"scopeName":"source.unrelated"}""")) {
+            writeInputs(source)
+            val error = assertThrows<IllegalArgumentException> { generateFromFixture() }
+            assertEquals("Expected the kotlin TextMate input to use scope source.preview.", error.message)
+        }
+    }
+
+    @Test
+    fun rejectsIncludesThatCannotResolveInThePublishedGrammar() {
+        val invalidIncludes =
+            mapOf(
+                "source.unbundled" to "Unresolved TextMate grammar include: source.unbundled",
+                "#missing" to "Unknown TextMate rule: #missing",
+                "source.preview#missing" to "Unknown TextMate rule: source.sarga.kotlin#missing",
+            )
+        for ((reference, diagnostic) in invalidIncludes) {
+            writeInputs("""{"scopeName":"source.preview","patterns":[{"include":"$reference"}]}""")
+            val error = assertThrows<IllegalArgumentException> { generateFromFixture() }
+            assertEquals(diagnostic, error.message)
+        }
+    }
+
+    private fun writeInputs(source: String): Path {
+        val directory = Files.createDirectories(resources.resolve("grammars"))
+        val grammar = Files.writeString(directory.resolve("preview.tmLanguage.json"), source)
+        val manifest = ObjectMapper().createObjectNode()
+        manifest
+            .putObject("kotlin")
+            .put("resource", grammar.fileName.toString())
+            .put("sha256", sha256(Files.readAllBytes(grammar)))
+            .put("scope", "source.preview")
+            .put("origin", "Local TextMate test fixture")
+        Files.writeString(directory.resolve("grammar-inputs.json"), manifest.toString())
+        return grammar
+    }
+
+    private fun generateFromFixture(): HighlightingGrammar =
+        URLClassLoader(arrayOf(resources.toUri().toURL()), null).use {
+            HighlightingGrammarGenerator(it).generate(CatalogueDialect.KOTLIN)
+        }
 }

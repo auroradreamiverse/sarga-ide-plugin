@@ -19,7 +19,7 @@ class SargaCheckoutIntegrationTest {
     @Test
     fun `reads tracked files from a detached checkout and excludes untracked syntax`() {
         val revision = commitProductModules()
-        git("checkout", "--detach", revision)
+        catalogueGit(directory, "checkout", "--detach", revision)
         Files.writeString(directory.resolve("LocalOnly.kt"), "private val localOnly = true")
 
         val checkout = SargaCheckout.open(directory, revision)
@@ -30,7 +30,7 @@ class SargaCheckoutIntegrationTest {
         assertEquals(productModules, checkout.readSource(manifest))
         val error = assertThrows<IllegalArgumentException> { checkout.readSource(Path.of("LocalOnly.kt")) }
         assertTrue(error.message.orEmpty().contains("LocalOnly.kt"))
-        assertEquals("?? LocalOnly.kt", git("status", "--porcelain"))
+        assertEquals("?? LocalOnly.kt", catalogueGit(directory, "status", "--porcelain"))
     }
 
     @Test
@@ -64,7 +64,7 @@ class SargaCheckoutIntegrationTest {
 
     @Test
     fun `requires a tracked Sarga product manifest`() {
-        val revision = initialCommit()
+        val revision = commitCatalogueFixture(directory)
         writeProductModules()
 
         val error = assertThrows<IllegalArgumentException> { SargaCheckout.open(directory, revision) }
@@ -83,6 +83,35 @@ class SargaCheckoutIntegrationTest {
     }
 
     @Test
+    fun rejectsTrackedSourceReplacedWithDirectoryAfterOpen() {
+        val revision = commitProductModules()
+        val checkout = SargaCheckout.open(directory, revision)
+        val source = directory.resolve(manifest)
+        Files.delete(source)
+        Files.createDirectory(source)
+
+        val error = assertThrows<IllegalArgumentException> { checkout.readSource(manifest) }
+
+        assertEquals("Sarga source is not a regular file in the checkout: $manifest", error.message)
+    }
+
+    @Test
+    fun rejectsTrackedSourceRedirectedOutsideCheckoutAfterOpen() {
+        val root = Files.createDirectory(directory.resolve("sarga"))
+        val source = root.resolve(manifest)
+        Files.createDirectories(source.parent)
+        Files.writeString(source, productModules)
+        val checkout = SargaCheckout.open(root, commitCatalogueFixture(root))
+        val external = Files.writeString(directory.resolve("external.json"), "{}")
+        Files.delete(source)
+        Files.createSymbolicLink(source, external)
+
+        val error = assertThrows<IllegalArgumentException> { checkout.readSource(manifest) }
+
+        assertEquals("Sarga source is not a regular file in the checkout: $manifest", error.message)
+    }
+
+    @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
     fun `reads the pinned Sarga reference in place`() {
         val reference = Path.of(System.getenv("SARGA_REFERENCE_CHECKOUT"))
@@ -97,15 +126,11 @@ class SargaCheckoutIntegrationTest {
 
     private fun commitProductModules(): String {
         writeProductModules()
-        return initialCommit()
+        return commitCatalogueFixture(directory)
     }
 
     private fun writeProductModules() {
         Files.createDirectory(directory.resolve(manifest.parent))
         Files.writeString(directory.resolve(manifest), productModules)
     }
-
-    private fun initialCommit(): String = commitCatalogueFixture(directory)
-
-    private fun git(vararg arguments: String): String = catalogueGit(directory, *arguments)
 }

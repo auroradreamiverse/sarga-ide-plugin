@@ -15,7 +15,12 @@ data class HighlightingGrammar(
     val inputOrigin: String,
 )
 
-class HighlightingGrammarGenerator {
+/** Adapts the pinned dialect grammars for Sarga documents. */
+class HighlightingGrammarGenerator internal constructor(
+    private val resources: ClassLoader,
+) {
+    constructor() : this(HighlightingGrammarGenerator::class.java.classLoader)
+
     private val json = ObjectMapper()
 
     fun generate(dialect: CatalogueDialect): HighlightingGrammar {
@@ -70,7 +75,7 @@ class HighlightingGrammarGenerator {
     }
 
     private fun resource(name: String): ByteArray =
-        checkNotNull(javaClass.getResourceAsStream("/grammars/$name")) { "Missing pinned grammar input: $name" }
+        checkNotNull(resources.getResourceAsStream("grammars/$name")) { "Missing pinned grammar input: $name" }
             .use { it.readBytes() }
 }
 

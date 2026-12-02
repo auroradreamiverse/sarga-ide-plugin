@@ -63,6 +63,58 @@ class CatalogueCommandIntegrationTest {
         assertTrue(arguments.message.orEmpty().contains("output directory"))
     }
 
+    @Test
+    fun commandRejectsMalformedTemplateInputsBeforeWritingAnyFile() {
+        val input = workspace.resolve("sarga")
+        val revision = commitPreviewModule(input)
+        val templateFile = workspace.resolve("templates.json")
+        val output = workspace.resolve("rejected")
+        Files.writeString(templateFile, "[]")
+        val arguments = arrayOf(input.toString(), revision, output.toString(), templateFile.toString())
+        val root = assertThrows<IllegalArgumentException> { CatalogueGenerator.main(arguments) }
+        assertTrue(root.message.orEmpty().contains("object keyed by public declaration ID"))
+
+        val id = "preview"
+        val malformedTemplates =
+            listOf(
+                """{"text":false,"imports":[],"placeholders":[]}""",
+                """{"text":"pipeline()","imports":"studio.preview.pipeline","placeholders":[]}""",
+                """{"text":"pipeline()","imports":[false],"placeholders":[]}""",
+                """{"text":"pipeline()","imports":[],"placeholders":{}}""",
+            )
+        for (invalid in malformedTemplates) {
+            Files.writeString(templateFile, """{"$id":$invalid}""")
+            val error = assertThrows<IllegalArgumentException> { CatalogueGenerator.main(arguments) }
+            assertEquals("Invalid completion template for $id.", error.message)
+            assertFalse(Files.exists(output))
+        }
+
+        val malformedPlaceholders =
+            listOf(
+                """{"index":1.5,"parameter":"name"}""",
+                """{"index":2147483648,"parameter":"name"}""",
+                """{"index":1,"parameter":false}""",
+            )
+        for (invalid in malformedPlaceholders) {
+            Files.writeString(templateFile, """{"$id":{"text":"pipeline()","imports":[],"placeholders":[$invalid]}}""")
+            val error = assertThrows<IllegalArgumentException> { CatalogueGenerator.main(arguments) }
+            assertEquals("Invalid completion placeholder for $id.", error.message)
+            assertFalse(Files.exists(output))
+        }
+    }
+
+    @Test
+    fun commandWithNoOverridesUsesTheDefaultPipelineTemplate() {
+        val input = workspace.resolve("sarga")
+        val revision = commitPreviewModule(input)
+        val output = workspace.resolve("bundle")
+
+        CatalogueGenerator.main(arrayOf(input.toString(), revision, output.toString()))
+
+        val kotlin = ObjectMapper().readTree(output.resolve("catalogue-kotlin.json").toFile())
+        assertTrue(kotlin.at("/completion/strings").any { it.asText() == "pipeline(\${1:name})" })
+    }
+
     private fun commitPreviewModule(directory: Path): String {
         val gradle = Files.createDirectories(directory.resolve("gradle"))
         Files.writeString(

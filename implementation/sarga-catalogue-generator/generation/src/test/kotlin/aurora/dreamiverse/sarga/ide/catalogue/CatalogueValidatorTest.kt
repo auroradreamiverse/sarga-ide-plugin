@@ -1,5 +1,7 @@
 package aurora.dreamiverse.sarga.ide.catalogue
 
+import com.fasterxml.jackson.databind.ObjectMapper
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -71,6 +73,74 @@ class CatalogueValidatorTest {
             validator.validate(kotlin.copy(highlighting = wrongGrammar), listOf(pipeline))
         }
         assertTrue(error.message.orEmpty().contains("wrong kotlin scope"))
+    }
+
+    @Test
+    fun reportsRepeatedPublicIdentities() {
+        val distinct = pipeline.copy(qualifiedName = "studio.review.render")
+        val error =
+            assertThrows<IllegalArgumentException> {
+                validator.validate(kotlin, listOf(pipeline, distinct, pipeline))
+            }
+
+        assertEquals("Repeated public declaration identities in kotlin: [${pipeline.id}]", error.message)
+    }
+
+    @Test
+    fun rejectsForeignAndDuplicateImportsInReviewedCompletions() {
+        val existing = rendered.insertion.imports.single()
+        val unadmitted =
+            rendered.copy(
+                insertion = rendered.insertion.copy(imports = listOf(existing, "studio.internal.run")),
+            )
+        val duplicate = rendered.copy(insertion = rendered.insertion.copy(imports = listOf(existing, existing)))
+
+        assertTrue(failure(unadmitted).contains("unadmitted imports"))
+        assertTrue(failure(duplicate).contains("duplicate"))
+    }
+
+    @Test
+    fun rejectsReviewedSnippetsWithNonSequentialIndicesOrUnknownArguments() {
+        val gap =
+            rendered.insertion.copy(
+                text = "pipeline(\${3:id})",
+                placeholders = listOf(TemplatePlaceholder(3, "id")),
+            )
+        val unknown =
+            rendered.insertion.copy(
+                text = "pipeline(\${1:scene})",
+                placeholders = listOf(TemplatePlaceholder(1, "scene")),
+            )
+
+        assertTrue(failure(rendered.copy(insertion = gap)).contains("placeholders"))
+        assertTrue(failure(rendered.copy(insertion = unknown)).contains("placeholders"))
+    }
+
+    @Test
+    fun validatesTrailingLambdaAndRejectsRenamedInvocation() {
+        val review = pipeline.copy(parameters = listOf(pipeline.parameters.last()))
+        val entry = TemplateInputs().entries(listOf(review)).single()
+        val catalogue = kotlin.copy(entries = listOf(entry))
+        assertEquals("pipeline { \${1:block} }", entry.insertion.text)
+        validator.validate(catalogue, listOf(review))
+
+        val renamed = rendered.copy(insertion = rendered.insertion.copy(text = "privatePipeline()"))
+        assertTrue(failure(renamed).contains("does not match the invocation form"))
+    }
+
+    @Test
+    fun rejectsGrammarsWithoutRequiredStringOrCommentScopes() {
+        val json = ObjectMapper()
+        val string = json.createObjectNode().put("name", "string.quoted.double.preview").put("match", "\"[^\"]*\"")
+        val comment = json.createObjectNode().put("name", "comment.line.preview").put("match", "//.*$")
+        for (incomplete in listOf(string, comment)) {
+            val payload = json.createObjectNode().put("scopeName", "source.sarga.kotlin")
+            payload.putArray("patterns").add(incomplete)
+            val catalogue = kotlin.copy(highlighting = kotlin.highlighting.copy(payload = payload))
+
+            val error = assertThrows<IllegalArgumentException> { validator.validate(catalogue, listOf(pipeline)) }
+            assertEquals("The kotlin TextMate grammar cannot tokenize representative source.", error.message)
+        }
     }
 
     private fun failure(entry: CompletionEntry): String =

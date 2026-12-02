@@ -43,26 +43,7 @@ internal object JavaAuthoringReader {
         )
         val interfaceType = type.kind == Tree.Kind.INTERFACE || type.kind == Tree.Kind.ANNOTATION_TYPE
         val owner = Scope(scope.module, qualified, name, interfaceType)
-        val constructible = !interfaceType && type.kind != Tree.Kind.ENUM && Modifier.ABSTRACT !in type.modifiers.flags
-        val methods = type.members.filterIsInstance<MethodTree>()
-        val constructors = methods.filter { it.returnType == null }
-        val instanceNested = scope.parentClass != null && !scope.interfaceType && Modifier.STATIC !in type.modifiers.flags
-        val construction = typeEntry.copy(
-            kind = DeclarationKind.CONSTRUCTOR,
-            invocation = "new $name",
-            importPath = typeEntry.importPath.takeUnless { instanceNested },
-            receiver = scope.namespace.takeIf { instanceNested },
-            returnType = qualified,
-        )
-        val constructorSyntax = if (!constructible) {
-            emptyList()
-        } else if (constructors.isEmpty() && type.kind == Tree.Kind.CLASS) {
-            listOf(construction)
-        } else {
-            constructors.filter { isPublic(it.modifiers.flags, owner) }.map {
-                construction.copy(parameters = it.parameters.map(::parameter))
-            }
-        }
+        val constructorSyntax = constructors(type, scope, owner, typeEntry)
         val memberSyntax = type.members.flatMap { member ->
             when (member) {
                 is ClassTree -> readType(member, owner)
@@ -79,6 +60,36 @@ internal object JavaAuthoringReader {
             }
         }
         return listOf(typeEntry) + constructorSyntax + memberSyntax
+    }
+
+    private fun constructors(
+        type: ClassTree,
+        scope: Scope,
+        owner: Scope,
+        entry: PublicDeclaration,
+    ): List<PublicDeclaration> {
+        val flags = type.modifiers.flags
+        if (owner.interfaceType || type.kind == Tree.Kind.ENUM || Modifier.ABSTRACT in flags) return emptyList()
+
+        val instanceNested =
+            type.kind == Tree.Kind.CLASS && scope.parentClass != null &&
+                !scope.interfaceType && Modifier.STATIC !in flags
+        val construction =
+            entry.copy(
+                kind = DeclarationKind.CONSTRUCTOR,
+                invocation = "new ${entry.invocation}",
+                importPath = entry.importPath.takeUnless { instanceNested },
+                receiver = scope.namespace.takeIf { instanceNested },
+                returnType = entry.qualifiedName,
+            )
+        val declared = type.members.filterIsInstance<MethodTree>().filter { it.returnType == null }
+        return if (declared.isEmpty() && type.kind == Tree.Kind.CLASS) {
+            listOf(construction)
+        } else {
+            declared
+                .filter { isPublic(it.modifiers.flags, owner) }
+                .map { construction.copy(parameters = it.parameters.map(::parameter)) }
+        }
     }
 
     private fun isPublic(flags: Set<Modifier>, scope: Scope): Boolean =

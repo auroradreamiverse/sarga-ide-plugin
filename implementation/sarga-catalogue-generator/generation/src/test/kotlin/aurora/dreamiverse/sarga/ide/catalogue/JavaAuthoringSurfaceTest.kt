@@ -1,0 +1,133 @@
+package aurora.dreamiverse.sarga.ide.catalogue
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.nio.file.Path
+
+class JavaAuthoringSurfaceTest {
+    @Test
+    fun includesInterfaceMembersAndConstructorsAccordingToJavaOwnership() {
+        val surface = read("Preview.java", previewSource)
+
+        val scene =
+            surface.single {
+                it.qualifiedName == "studio.preview.Preview.Scene" &&
+                    it.kind == DeclarationKind.CONSTRUCTOR
+            }
+        assertEquals("studio.preview.Preview", scene.receiver)
+        assertNull(scene.importPath)
+        for (type in listOf("Options", "Settings", "Surface.Window")) {
+            val nested =
+                surface.single {
+                    it.qualifiedName == "studio.preview.Preview.$type" && it.kind == DeclarationKind.CONSTRUCTOR
+                }
+            assertNull(nested.receiver)
+            assertEquals("studio.preview.Preview.$type", nested.importPath)
+        }
+        val record =
+            surface.single {
+                it.qualifiedName == "studio.preview.Preview.Settings" && it.kind == DeclarationKind.CONSTRUCTOR
+            }
+        assertEquals(listOf(ParameterSyntax("profile", "String")), record.parameters)
+        assertEquals(
+            "Surface.TARGET",
+            surface.single { it.qualifiedName.endsWith(".Surface.TARGET") }.invocation,
+        )
+        assertEquals(
+            "studio.preview.Preview.Surface",
+            surface.single { it.qualifiedName.endsWith(".Surface.open") }.receiver,
+        )
+        assertEquals(
+            "Preview.DEFAULT_PROFILE",
+            surface.single { it.qualifiedName.endsWith(".DEFAULT_PROFILE") }.invocation,
+        )
+        assertEquals(
+            "studio.preview.Preview",
+            surface.single { it.qualifiedName.endsWith(".currentPlatform") }.receiver,
+        )
+        assertFalse(surface.any { it.qualifiedName.endsWith(".Internal") || it.qualifiedName.endsWith(".prepare") })
+        assertFalse(surface.any { it.qualifiedName.endsWith(".stagingFolder") })
+        val restrictedTypes = setOf("Category", "Role", "Toolchain", "Factory", "Surface")
+        assertFalse(
+            surface.any {
+                it.kind == DeclarationKind.CONSTRUCTOR && it.qualifiedName.substringAfterLast('.') in restrictedTypes
+            },
+        )
+    }
+
+    @Test
+    fun keepsUnnamedPackageAndVarargSyntaxExecutable() {
+        val surface =
+            read(
+                "Preview.java",
+                """
+                public class Preview {
+                    public static void export(String platform, String... variants) {}
+                    public static final String DEFAULT_PLATFORM = "desktop";
+                }
+                class HiddenPreview {}
+                """,
+            )
+        val preview = surface.single { it.qualifiedName == "Preview" && it.kind == DeclarationKind.CONSTRUCTOR }
+        val export = surface.single { it.qualifiedName == "Preview.export" }
+        assertNull(preview.importPath)
+        assertNull(export.importPath)
+        assertEquals("Preview.export", export.invocation)
+        assertEquals(listOf(false, true), export.parameters.map(ParameterSyntax::vararg))
+        val completion = TemplateInputs().entries(listOf(export)).single()
+        assertEquals("Preview.export(${'$'}{1:platform})", completion.insertion.text)
+        assertFalse(surface.any { it.qualifiedName == "HiddenPreview" })
+    }
+
+    @Test
+    fun reportsInvalidJavaAuthoringSourceByFileName() {
+        val error =
+            assertThrows<IllegalArgumentException> { read("BrokenPreview.java", "public class BrokenPreview {") }
+        assertTrue(error.message.orEmpty().contains("BrokenPreview.java"))
+        assertTrue(error.message.orEmpty().contains("Cannot read Sarga Java declarations"))
+    }
+
+    private val previewSource =
+        """
+        package studio.preview;
+        public final class Preview {
+            public static final String DEFAULT_PROFILE = "editor";
+            public String currentPlatform;
+            protected String stagingFolder;
+
+            public class Scene {
+                public String name() { return "preview"; }
+            }
+
+            public static class Options {}
+
+            public record Settings(String profile) {
+                public Settings(String profile) { this.profile = profile; }
+            }
+
+            private class Internal {}
+
+            public interface Surface {
+                String TARGET = "desktop";
+                class Window {}
+                void open();
+                private void prepare() {}
+            }
+
+            public @interface Category { String name(); }
+            public enum Role { CLIENT, SERVER }
+            public abstract class Toolchain {}
+            public static class Factory { private Factory() {} }
+        }
+        """
+
+    private fun read(
+        file: String,
+        source: String,
+    ): List<PublicDeclaration> =
+        JavaAuthoringReader.read(":studio.preview", mapOf(Path.of(file) to source.trimIndent()))
+}

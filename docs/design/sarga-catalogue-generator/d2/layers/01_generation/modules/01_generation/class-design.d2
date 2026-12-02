@@ -11,7 +11,7 @@ CatalogueGenerator: {class: generator; "+ generate(checkoutPath, revision, input
 SargaCheckout: {class: generator; "+ open(root, expectedRevision)": ""; "+ trackedPaths()": ""}
 PublicSyntaxReader: {class: generator; "+ read(checkout)": ""}
 TemplateInputs: {class: generator; "+ entries(declarations, templates)": ""}
-HighlightingGrammarGenerator: {class: generator; "+ generate(dialect, grammarInput)": ""}
+HighlightingGrammarGenerator: {class: generator; "+ generate(dialect)": ""; "- resources": "ClassLoader"}
 CatalogueValidator: {class: generator; "+ validate(catalogue, declarations)": ""}
 CatalogueBundleWriter: {class: generator; "+ write(catalogues, provenance, outputDirectory)": ""}
 
