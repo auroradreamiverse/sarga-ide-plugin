@@ -9,4 +9,6 @@ data class TestCaseResult(
     val duration: Duration?,
     val diagnostics: List<Diagnostic>,
     val evidence: List<ArtefactRef>,
+    val taskPhase: OperationPhase? = null,
+    val build: ArtefactRef? = null,
 )

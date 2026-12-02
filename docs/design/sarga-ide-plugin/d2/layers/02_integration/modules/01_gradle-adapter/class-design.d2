@@ -10,6 +10,7 @@ GradleAdapter: "GradleAdapter" {
   "+ dialect(root) → Result<SourceDialect>": ""
   "+ close(workspace) → Unit": ""
   "+ readModel(workspace, grant) → Operation<GradleBuildModel>": ""
+  "+ taskPaths(target) → Result<List<String>>": ""
   "+ validateTask(request) → Result<Unit>": ""
   "+ invoke(request) → Operation<BuildOutput>": ""
 }
@@ -26,6 +27,7 @@ GradleConnection: "«interface»\nGradleConnection" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ model(workspace) → Operation<GradleBuildModel>": ""
+  "+ taskPaths(target) → Result<List<String>>": ""
   "+ validate(request) → Result<Unit>": ""
   "+ invoke(request) → Operation<BuildOutput>": ""
   "+ close() → Unit": ""
@@ -63,6 +65,7 @@ GradleAccess: "«interface»\nGradleAccess" {
   "+ dialect(root) → Result<SourceDialect>": ""
   "+ close(workspace) → Unit": ""
   "+ readModel(workspace, grant) → Operation<GradleBuildModel>": ""
+  "+ taskPaths(target) → Result<List<String>>": ""
   "+ validateTask(request) → Result<Unit>": ""
   "+ invoke(request) → Operation<BuildOutput>": ""
 }
@@ -75,6 +78,7 @@ ToolingGradleConnection: {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ model(workspace)": ""
+  "+ taskPaths(target) → Result<List<String>>": ""
   "+ validate(request)": ""
   "+ invoke(request)": ""
   "+ close()": ""
@@ -90,3 +94,13 @@ GradleOperation: "GradleOperation<T>" {
 ToolingGradleConnection -> GradleConnection: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
 ToolingGradleConnection -> GradleResultMapper: "projects model and outputs"
 ToolingGradleConnection -> GradleOperation: "emits progress"
+
+GradleTestLogs: "GradleTestLogs" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ files: List<Path>": ""
+  "+ capture(launcher)": ""
+  "+ errorTail() → String": ""
+}
+
+ToolingGradleConnection -> GradleTestLogs: "captures test output"

@@ -7,4 +7,5 @@ data class TestCaseRef(
     val target: TargetRef,
     val roles: List<String>,
     val source: SourceSpan?,
+    val gradleTask: String? = null,
 )

@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.gradle
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Duration
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationEvent
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
@@ -62,11 +63,12 @@ internal class GradleOperation<T>(
         terminal: Result<T>? = null,
         outputs: List<ArtefactRef> = emptyList(),
         diagnostics: List<Diagnostic> = emptyList(),
+        elapsed: Duration? = null,
     ) = lock.withLock {
         if (done) return@withLock
         history += OperationEvent(
             id, history.size.toLong(), name, phase, null, outputs,
-            diagnostics + (terminal as? Result.Failure)?.diagnostics.orEmpty(), terminal,
+            diagnostics + (terminal as? Result.Failure)?.diagnostics.orEmpty(), terminal, elapsed = elapsed,
         )
         done = terminal != null
         changed.signalAll()

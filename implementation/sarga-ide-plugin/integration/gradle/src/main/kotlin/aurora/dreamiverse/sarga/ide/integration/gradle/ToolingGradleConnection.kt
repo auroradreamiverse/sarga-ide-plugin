@@ -8,6 +8,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.gradle.tooling.BuildException
 import org.gradle.tooling.ProjectConnection
@@ -20,6 +21,7 @@ import org.gradle.tooling.events.task.TaskSuccessResult
 import org.gradle.tooling.model.GradleProject
 import java.io.ByteArrayOutputStream
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -41,6 +43,15 @@ internal class ToolingGradleConnection(
             }
             Result.success(resolved)
         }
+
+    override fun taskPaths(target: TargetRef): Result<List<String>> {
+        val model = imported.get()
+        return if (model != null && model.project.targets.any { it.ref == target }) {
+            Result.success(model.taskPaths.filter { module(it) == target.module })
+        } else {
+            Result.failure(listOf(gradleDiagnostic("gradle.stale-task", "Select a target from the current Gradle model.")))
+        }
+    }
 
     override fun validate(request: GradleTaskRequest): Result<Unit> =
         when (val checked = select(request, imported.get())) {
@@ -93,12 +104,16 @@ internal class ToolingGradleConnection(
                             emptyList()
                         }
                         if (outputs.isNotEmpty()) captured[task] = outputs
-                        publish(task, phase, outputs = outputs, diagnostics = diagnostics)
+                        val elapsed = (result.endTime - result.startTime).takeIf { it >= 0 }?.let(Duration::ofMillis)
+                        publish(task, phase, outputs = outputs, diagnostics = diagnostics, elapsed = elapsed)
                     }
                 }
             }, OperationType.TASK)
+            val testLogs = if (request.taskPath.substringAfterLast(':').startsWith("sargaTest__")) {
+                GradleTestLogs(root, id)
+            } else null
             try {
-                launcher.run()
+                testLogs?.capture(launcher) ?: launcher.run()
                 val primary = captured[request.taskPath].orEmpty()
                 val expected = model.outputsByTask[request.taskPath]?.firstOrNull()
                 if (expected != null && primary.none { it.uri == expected }) {
@@ -108,8 +123,19 @@ internal class ToolingGradleConnection(
                     Result.success(mapper.build(request, primary, artefacts, reused.get()))
                 }
             } catch (failure: BuildException) {
-                val message = errors.toString(Charsets.UTF_8).trim().ifEmpty { failure.message.orEmpty() }
+                val message = (testLogs?.errorTail() ?: errors.toString(Charsets.UTF_8)).trim()
+                    .ifEmpty { failure.message.orEmpty() }
                 Result.failure(listOf(gradleDiagnostic("gradle.task-failed", message)))
+            } finally {
+                if (testLogs != null) {
+                    try {
+                        val logs = mapper.artefacts(testLogs.files.map(Path::toUri), request, id)
+                        publish("gradle.test-log", OperationPhase.RUNNING, outputs = logs)
+                    } catch (failure: Exception) {
+                        publish("gradle.test-log", OperationPhase.RUNNING,
+                            diagnostics = listOf(gradleDiagnostic("gradle.log-read", failure.message.orEmpty())))
+                    }
+                }
             }
         }
 

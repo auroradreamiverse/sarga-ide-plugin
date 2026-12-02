@@ -9,6 +9,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleTaskRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import java.nio.file.Path
@@ -27,6 +28,10 @@ class GradleAdapter(
 
     override fun readModel(workspace: WorkspaceRef, grant: ActionGrant): Operation<GradleBuildModel> =
         withConnection(workspace, grant, "gradle.import", GradleConnection::model)
+
+    override fun taskPaths(target: TargetRef): Result<List<String>> =
+        connections.find(target.workspace)?.taskPaths(target)
+            ?: Result.failure(listOf(gradleDiagnostic("gradle.not-imported", "Import the selected Gradle workspace.")))
 
     override fun validateTask(request: GradleTaskRequest): Result<Unit> {
         val grant = request.grant
