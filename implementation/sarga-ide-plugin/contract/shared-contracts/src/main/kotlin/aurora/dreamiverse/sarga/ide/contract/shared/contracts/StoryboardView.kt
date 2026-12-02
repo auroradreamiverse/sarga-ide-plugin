@@ -7,4 +7,6 @@ data class StoryboardView(
     val revision: String,
     val shots: List<StoryboardShot>,
     val outputs: List<ArtefactRef>,
+    val groups: List<StoryboardGroup> = emptyList(),
+    val diagnostics: List<Diagnostic> = emptyList(),
 )

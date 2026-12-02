@@ -190,7 +190,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAADRYAAAQUCAIAAAA5xTNzAAAALWV
 |`SdkCreativeProvider`
 |Class
 |`integration.sarga-sdk`
-|Implements asset, storyboard and media provider interfaces using typed native operations. The installed CLI has no typed asset catalogue, inspection, import, conversion or native-editor handoff commands. Report the missing operation to the service.
+|Implements asset, storyboard and media provider interfaces using typed native operations. The installed CLI has no typed asset catalogue, inspection, import, conversion or native-editor handoff commands. Report the missing operation to the service. Project-wide `view` opens the CLI browser gallery. Typed storyboard queries and board-scoped production require public CLI operations.
 |`channel: SdkConnection` +
 `search(query: AssetQuery) → Result<Page<AssetView>>` +
 `inspect(asset: ArtefactRef) → Result<AssetView>` +

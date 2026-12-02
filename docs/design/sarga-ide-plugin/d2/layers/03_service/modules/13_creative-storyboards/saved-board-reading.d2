@@ -1,0 +1,49 @@
+# Registered storyboard sources and media
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SavedStoryboardCatalogue: "SavedStoryboardCatalogue" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
+  "+ open(board, target) → Result<StoryboardView>": ""
+}
+
+Catalogue: "Catalogue" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ sources: List<BoardFile>": ""
+  "+ revision: String": ""
+  "+ open(source) → StoryboardView": ""
+}
+
+BoardFile: "BoardFile" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ format: String": ""
+  "+ ref: ArtefactRef": ""
+}
+
+SavedStoryboardFiles: "SavedStoryboardFiles" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(base, relative) → Path": ""
+  "+ declaredPath(base, relative) → Path": ""
+  "+ inside(path) → Path": ""
+  "+ read(path, format) → Pair<JsonNode, String>": ""
+  "+ fingerprint(path) → String": ""
+  "+ hash(bytes) → String": ""
+}
+
+SavedStoryboardView: "SavedStoryboardView" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ project(document, ref) → StoryboardView": ""
+}
+
+SavedStoryboardCatalogue -> Catalogue: "loads"
+Catalogue -> BoardFile: "pins selected sources"
+Catalogue -> SavedStoryboardView: "projects document"
+SavedStoryboardView -> SavedStoryboardFiles: "reads media receipts"

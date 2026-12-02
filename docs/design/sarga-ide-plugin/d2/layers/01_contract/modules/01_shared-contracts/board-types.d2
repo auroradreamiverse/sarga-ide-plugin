@@ -9,6 +9,7 @@ StoryboardPort: "«interface»\nStoryboardPort" {
   "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
   "+ open(board) → Result<StoryboardView>": ""
   "+ shot(board, id) → Result<StoryboardShot>": ""
+  "+ shotAt(board, time) → Result<StoryboardShot>": ""
   "+ run(board, grant) → Operation<List<ArtefactRef>>": ""
 }
 
@@ -20,6 +21,8 @@ StoryboardView: "«record»\nStoryboardView" {
   "+ revision: String": ""
   "+ shots: List<StoryboardShot>": ""
   "+ outputs: List<ArtefactRef>": ""
+  "+ groups: List<StoryboardGroup>": ""
+  "+ diagnostics: List<Diagnostic>": ""
 }
 
 StoryboardShot: "«record»\nStoryboardShot" {
@@ -28,8 +31,8 @@ StoryboardShot: "«record»\nStoryboardShot" {
   "+ id: String": ""
   "+ title: String": ""
   "+ position: Int": ""
-  "+ start: Duration": ""
-  "+ length: Duration": ""
+  "+ start: Duration?": ""
+  "+ length: Duration?": ""
   "+ annotations: List<String>": ""
   "+ cues: List<String>": ""
   "+ media: List<ArtefactRef>": ""
@@ -38,3 +41,15 @@ StoryboardShot: "«record»\nStoryboardShot" {
 
 StoryboardPort -> StoryboardView: "uses" {style.stroke-width: 2}
 StoryboardView -> StoryboardShot: "uses" {style.stroke-width: 2}
+
+StoryboardGroup: "«record»\nStoryboardGroup" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ title: String": ""
+  "+ parent: String?": ""
+  "+ entries: List<String>": ""
+  "+ description: String": ""
+}
+
+StoryboardView -> StoryboardGroup: "groups" {style.stroke-width: 2}

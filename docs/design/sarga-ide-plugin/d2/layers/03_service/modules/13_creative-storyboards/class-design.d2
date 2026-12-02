@@ -8,9 +8,11 @@ StoryboardService: "StoryboardService" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- sdk: SdkStoryboardAccess": ""
   "- selector: ShotSelection": ""
+  "- saved: SavedStoryboardCatalogue": ""
   "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
   "+ open(board) → Result<StoryboardView>": ""
   "+ shot(board, id) → Result<StoryboardShot>": ""
+  "+ shotAt(board, time) → Result<StoryboardShot>": ""
   "+ run(board, grant) → Operation<List<ArtefactRef>>": ""
 }
 
@@ -27,8 +29,19 @@ StoryboardPort: "«interface»\nStoryboardPort" {
   "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
   "+ open(board) → Result<StoryboardView>": ""
   "+ shot(board, id) → Result<StoryboardShot>": ""
+  "+ shotAt(board, time) → Result<StoryboardShot>": ""
   "+ run(board, grant) → Operation<List<ArtefactRef>>": ""
 }
 
 StoryboardService -> StoryboardPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
 StoryboardService -> ShotSelection: "uses" {style.stroke-width: 2}
+
+StoryboardRunOperation: "StoryboardRunOperation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ events() → Stream<OperationEvent<List<ArtefactRef>>>": ""
+  "+ cancel() → Result<Unit>": ""
+}
+
+StoryboardService -> StoryboardRunOperation: "validates production receipts"

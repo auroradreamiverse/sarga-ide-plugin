@@ -33,13 +33,13 @@ internal class SdkCreativeProvider(private val channel: SdkConnection) :
         channel.unsupported("opening the selected asset in a configured native editor")
 
     override fun boards(target: TargetRef, cursor: String?): Result<Page<StoryboardView>> =
-        channel.unsupported("typed storyboard operations")
+        channel.unsupported("typed storyboard catalogue")
 
     override fun openBoard(board: ArtefactRef): Result<StoryboardView> =
-        channel.unsupported("typed storyboard operations")
+        channel.unsupported("resolved storyboard inspection")
 
     override fun run(board: ArtefactRef, grant: ActionGrant): Operation<List<ArtefactRef>> =
-        channel.unsupportedOperation("typed storyboard operations")
+        channel.unsupportedOperation("board-scoped storyboard production")
 
     override fun preview(request: MediaRequest): Result<MediaView> =
         channel.unsupported("typed media operations")
