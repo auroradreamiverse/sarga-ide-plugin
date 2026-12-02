@@ -1,0 +1,231 @@
+export interface WorkspaceRef {
+    readonly id: string;
+    readonly root: string;
+    readonly revision: number;
+}
+
+export type SourceDialect = "KOTLIN" | "JAVA";
+
+export interface TargetRef {
+    readonly workspace: WorkspaceRef;
+    readonly module: string;
+    readonly target: string;
+    readonly sdk: string;
+    readonly graphFingerprint: string;
+    readonly dialect: SourceDialect;
+}
+
+export interface Diagnostic {
+    readonly code: string;
+    readonly severity: string;
+    readonly message: string;
+}
+
+export interface CapabilitySet {
+    readonly available: readonly string[];
+    readonly unavailable: Readonly<Record<string, Diagnostic>>;
+    readonly revision: string;
+}
+
+export interface TargetModel {
+    readonly ref: TargetRef;
+    readonly sources: readonly string[];
+    readonly outputs: readonly string[];
+    readonly capabilities: CapabilitySet;
+}
+
+export interface ProjectSnapshot {
+    readonly workspace: WorkspaceRef;
+    readonly dialect: SourceDialect;
+    readonly targets: readonly TargetModel[];
+    readonly active?: TargetRef;
+    readonly problems: readonly Diagnostic[];
+}
+
+export interface ProjectChange {
+    readonly root: string;
+    readonly project?: ProjectSnapshot;
+    readonly diagnostics: readonly Diagnostic[];
+    readonly needsImport: boolean;
+}
+
+export interface WorkflowReply<T> {
+    readonly value?: T;
+    readonly diagnostics: readonly Diagnostic[];
+    readonly operationId?: string;
+    readonly phase?: string;
+}
+
+export interface ActionGrant {
+    readonly workspace: WorkspaceRef;
+    readonly action: string;
+    readonly trusted: boolean;
+    readonly selectionFingerprint: string;
+    readonly confirmation: string;
+}
+
+export interface WorkflowProgress {
+    readonly operationId: string;
+    readonly sequence: number;
+    readonly stage: string;
+    readonly phase: string;
+    readonly progress?: number;
+    readonly diagnostics: readonly Diagnostic[];
+}
+
+export interface OperationProgress<T> extends WorkflowProgress {
+    readonly outputs: readonly ArtefactRef[];
+    readonly snapshot?: T;
+}
+
+export interface Page<T> {
+    readonly items: readonly T[];
+    readonly next?: string;
+    readonly revision: string;
+}
+
+export interface ArtefactRef {
+    readonly uri: string;
+    readonly format: string;
+    readonly identity: string;
+    readonly target?: TargetRef;
+    readonly producer?: string;
+}
+
+export interface ArtefactSummary {
+    readonly ref: ArtefactRef;
+}
+
+export interface BuildRequest {
+    readonly target: TargetRef;
+    readonly variant: string;
+    readonly role: string;
+    readonly platform: string;
+    readonly architecture: string;
+    readonly profile?: string;
+    readonly action: string;
+    readonly grant: ActionGrant;
+}
+
+export interface BuildOutput {
+    readonly request: BuildRequest;
+    readonly primary?: ArtefactRef;
+    readonly produced: readonly ArtefactRef[];
+    readonly reused: boolean;
+}
+
+export interface RunDestination {
+    readonly id: string;
+    readonly platform: string;
+    readonly kind: string;
+    readonly version: string;
+    readonly architecture: string;
+    readonly capabilities: CapabilitySet;
+}
+
+export interface LaunchRequest {
+    readonly target: TargetRef;
+    readonly build?: ArtefactRef;
+    readonly destinationId: string;
+    readonly variant: string;
+    readonly entry?: string;
+    readonly arguments: readonly string[];
+    readonly roles: readonly string[];
+    readonly debug: boolean;
+    readonly grant: ActionGrant;
+}
+
+export interface BuildRunRequest {
+    readonly build: BuildRequest;
+    readonly launch: LaunchRequest;
+    readonly debugGrant?: ActionGrant;
+}
+
+export interface RunRef {
+    readonly id: string;
+    readonly build: ArtefactRef;
+    readonly destinationId: string;
+    readonly role: string;
+    readonly processId: string;
+}
+
+export interface RunSession {
+    readonly id: string;
+    readonly phase: string;
+    readonly roles: readonly RunRef[];
+    readonly logs: readonly ArtefactRef[];
+    readonly liveLogs: readonly string[];
+}
+
+export interface TestCaseRef {
+    readonly id: string;
+    readonly suite: string;
+    readonly target: TargetRef;
+    readonly roles: readonly string[];
+    readonly gradleTask?: string;
+}
+
+export interface TestCaseResult {
+    readonly test: TestCaseRef;
+    readonly destination: RunDestination;
+    readonly status: string;
+    readonly duration?: string;
+    readonly diagnostics: readonly Diagnostic[];
+    readonly evidence: readonly ArtefactRef[];
+    readonly taskPhase?: string;
+}
+
+export interface TestRunResult {
+    readonly id: string;
+    readonly cases: readonly TestCaseResult[];
+    readonly diagnostics: readonly Diagnostic[];
+}
+
+export interface ScaffoldRequest {
+    readonly workspace: WorkspaceRef;
+    readonly parent: string;
+    readonly name: string;
+    readonly kind: "project" | "module" | "submodule";
+    readonly sdk: string;
+    readonly dialect: SourceDialect;
+    readonly starter: "default" | "empty";
+    readonly modules: readonly string[];
+    readonly capabilities: readonly string[];
+    readonly targets: readonly string[];
+    readonly wrapper: boolean;
+    readonly parentModule?: string;
+}
+
+export interface ScaffoldPlan {
+    readonly workspace: WorkspaceRef;
+    readonly destination: string;
+    readonly fingerprint: string;
+    readonly changes: readonly {
+        readonly path: string;
+        readonly before?: { readonly algorithm: string; readonly digest: string };
+        readonly after: { readonly content: readonly number[] };
+        readonly executable: boolean;
+    }[];
+    readonly diagnostics: readonly Diagnostic[];
+}
+
+export interface DocumentationView {
+    readonly id: string;
+    readonly target: TargetRef;
+    readonly url: string;
+    readonly sdkRevision: string;
+}
+
+export interface ExampleRef {
+    readonly id: string;
+    readonly target: TargetRef;
+    readonly source: { readonly uri: string };
+    readonly dialect: SourceDialect;
+    readonly entry?: string;
+    readonly prerequisites: readonly Diagnostic[];
+}
+
+export interface DocumentationEntry {
+    readonly title: string;
+    readonly examples: readonly ExampleRef[];
+}

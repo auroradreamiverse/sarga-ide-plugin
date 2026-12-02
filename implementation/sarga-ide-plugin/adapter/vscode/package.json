@@ -1,0 +1,110 @@
+{
+  "name": "sarga-ide-plugin",
+  "displayName": "Sarga",
+  "description": "Sarga language and workflow tools for Visual Studio Code.",
+  "version": "1.0.0",
+  "publisher": "auroradreamiverse",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/auroradreamiverse/sarga-ide-plugin.git"
+  },
+  "engines": { "vscode": "^1.95.0" },
+  "categories": ["Programming Languages"],
+  "extensionKind": ["workspace"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Syntax highlighting is available. Running builds and tool actions requires workspace trust.",
+      "restrictedConfigurations": ["sarga.javaHome"]
+    },
+    "virtualWorkspaces": false
+  },
+  "main": "./out/src/extension.js",
+  "activationEvents": ["onLanguage:sarga", "onLanguage:sarga-kotlin", "onLanguage:sarga-java", "workspaceContains:sarga.project.json", "workspaceContains:sarga.build.json"],
+  "contributes": {
+    "commands": [
+      { "command": "sarga.newProject", "title": "New Sarga Project", "category": "Sarga" },
+      { "command": "sarga.newModule", "title": "New Sarga Module", "category": "Sarga" },
+      { "command": "sarga.newSubmodule", "title": "New Sarga Submodule", "category": "Sarga" },
+      { "command": "sarga.importProject", "title": "Import Project", "category": "Sarga" },
+      { "command": "sarga.selectTarget", "title": "Select Target", "category": "Sarga" },
+      { "command": "sarga.browseDocumentation", "title": "Browse SDK Documentation", "category": "Sarga" },
+      { "command": "sarga.build", "title": "Build Target", "category": "Sarga" },
+      { "command": "sarga.buildAndRun", "title": "Build and Run", "category": "Sarga" },
+      { "command": "sarga.runExisting", "title": "Run Saved Build", "category": "Sarga" },
+      { "command": "sarga.runExample", "title": "Open or Run SDK Example", "category": "Sarga" },
+      { "command": "sarga.debugGame", "title": "Debug Game", "category": "Sarga" },
+      { "command": "sarga.attachRuntime", "title": "Attach to Runtime", "category": "Sarga" },
+      { "command": "sarga.stopRun", "title": "Stop Run", "category": "Sarga" },
+      { "command": "sarga.rerun", "title": "Rerun", "category": "Sarga" },
+      { "command": "sarga.inspectRuntime", "title": "Inspect Runtime", "category": "Sarga" },
+      { "command": "sarga.captureRuntime", "title": "Capture Runtime Evidence", "category": "Sarga" },
+      { "command": "sarga.discoverTests", "title": "Discover Tests", "category": "Sarga" },
+      { "command": "sarga.inspectArtefact", "title": "Inspect Artefact", "category": "Sarga" },
+      { "command": "sarga.viewPipeline", "title": "View Pipeline", "category": "Sarga" },
+      { "command": "sarga.runPipeline", "title": "Run Pipeline", "category": "Sarga" },
+      { "command": "sarga.inspectAsset", "title": "Inspect Asset", "category": "Sarga" },
+      { "command": "sarga.convertAsset", "title": "Convert Asset", "category": "Sarga" },
+      { "command": "sarga.openStoryboard", "title": "Open Storyboard", "category": "Sarga" },
+      { "command": "sarga.runStoryboard", "title": "Run Storyboard", "category": "Sarga" },
+      { "command": "sarga.previewMedia", "title": "Preview Media", "category": "Sarga" },
+      { "command": "sarga.renderMedia", "title": "Render Frames", "category": "Sarga" },
+      { "command": "sarga.openNative", "title": "Open Output in Native Tool", "category": "Sarga" },
+      { "command": "sarga.reviewDelivery", "title": "Review Delivery", "category": "Sarga" }
+    ],
+    "debuggers": [
+      {
+        "type": "sarga",
+        "label": "Sarga",
+        "languages": ["sarga", "sarga-kotlin", "sarga-java"],
+        "configurationAttributes": {
+          "launch": { "required": [], "properties": {} },
+          "attach": { "required": [], "properties": {} }
+        }
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        { "command": "sarga.newProject", "when": "explorerResourceIsFolder && resourceScheme == file && isWorkspaceTrusted", "group": "sarga@1" },
+        { "command": "sarga.newModule", "when": "explorerResourceIsFolder && resourceScheme == file && isWorkspaceTrusted", "group": "sarga@2" },
+        { "command": "sarga.newSubmodule", "when": "explorerResourceIsFolder && resourceScheme == file && isWorkspaceTrusted", "group": "sarga@3" },
+        { "command": "sarga.importProject", "when": "explorerResourceIsFolder && resourceScheme == file && isWorkspaceTrusted", "group": "sarga@4" },
+        { "command": "sarga.inspectAsset", "when": "!explorerResourceIsFolder && resourceScheme == file", "group": "sarga@5" }
+      ]
+    },
+    "languages": [
+      { "id": "sarga", "aliases": ["Sarga"], "extensions": [".sarga"], "configuration": "./language-configuration.json" },
+      { "id": "sarga-kotlin", "aliases": ["Sarga (Kotlin syntax)"], "configuration": "./language-configuration.json" },
+      { "id": "sarga-java", "aliases": ["Sarga (Java syntax)"], "configuration": "./language-configuration.json" }
+    ],
+    "grammars": [
+      { "language": "sarga-kotlin", "scopeName": "source.sarga.kotlin", "path": "./syntaxes/sarga-kotlin.tmLanguage.json" },
+      { "language": "sarga-java", "scopeName": "source.sarga.java", "path": "./syntaxes/sarga-java.tmLanguage.json" }
+    ],
+    "configuration": {
+      "title": "Sarga",
+      "properties": {
+        "sarga.javaHome": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "JDK 21 home used by the Sarga language and debug adapters. Defaults to JAVA_HOME or the Java launcher on PATH."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p tsconfig.json",
+    "test:host": "node out/test/runHost.js"
+  },
+  "dependencies": {
+    "vscode-languageclient": "9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.19",
+    "@types/vscode": "1.95.0",
+    "@vscode/test-electron": "2.5.2",
+    "@vscode/vsce": "3.9.2",
+    "typescript": "5.9.3"
+  }
+}

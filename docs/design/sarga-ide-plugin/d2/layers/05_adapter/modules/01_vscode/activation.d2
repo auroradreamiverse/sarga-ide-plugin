@@ -6,21 +6,17 @@ direction: down
 VsCodeAdapter: "VsCodeAdapter" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- connection: LanguageClient": ""
-  "- bindings: List<HostBinding>": ""
-  "- source: VsCodeSourceFeatures": ""
-  "- projects: VsCodeProjectActions": ""
-  "- execution: VsCodeRunDebugViews": ""
-  "- creative: VsCodeCreativeViews": ""
-  "+ activate(host) → Unit": ""
-  "+ dispose() → Unit": ""
+  "+ activate()": ""
+  "+ dispose()": ""
+  "- bindings: Disposable[]": ""
 }
 
 VsCodeSourceFeatures: "VsCodeSourceFeatures" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- client: LanguageClient": ""
-  "+ start(context)": ""
+  "+ start()": ""
+  "+ projectFor(resource)": ""
+  "+ openProject(root)": ""
   "+ selectDialect(document, dialect)": ""
   "+ stop()": ""
 }
@@ -28,11 +24,34 @@ VsCodeSourceFeatures: "VsCodeSourceFeatures" {
 VsCodeProjectActions: "VsCodeProjectActions" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ bind(host) → List<HostBinding>": ""
-  "+ show(project) → Unit": ""
-  "+ review(plan) → Result<ActionGrant>": ""
-  "+ runExample(example, grant) → Operation<RunSession>": ""
+  "+ bind()": ""
+  "+ activeTarget(location)": ""
+  "- create(kind, location)": ""
+  "- importProject(location)": ""
+  "- browseDocumentation(location)": ""
 }
 
-VsCodeAdapter -> VsCodeSourceFeatures: "uses" {style.stroke-width: 2}
-VsCodeAdapter -> VsCodeProjectActions: "uses" {style.stroke-width: 2}
+SargaRequests: "SargaRequests" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(method, selection)": ""
+  "+ run(method, selection, title, observe, external)": ""
+  "+ command(name, callback)": ""
+}
+
+LanguageClient: "LanguageClient" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ start()": ""
+  "+ sendRequest(method, request)": ""
+  "+ onProgress(type, token, handler)": ""
+  "+ stop()": ""
+}
+
+VsCodeAdapter -> VsCodeSourceFeatures: "starts and stops"
+VsCodeAdapter -> VsCodeProjectActions: "registers"
+VsCodeAdapter -> SargaRequests: "creates"
+VsCodeProjectActions -> VsCodeSourceFeatures: "resolves context"
+VsCodeProjectActions -> SargaRequests: "calls project workflows"
+VsCodeSourceFeatures -> LanguageClient: "owns"
+SargaRequests -> LanguageClient: "routes requests"

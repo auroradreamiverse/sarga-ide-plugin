@@ -6,17 +6,52 @@ direction: down
 VsCodeRunDebugViews: "VsCodeRunDebugViews" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ bind(host) → List<HostBinding>": ""
-  "+ observe(run) → HostBinding": ""
-  "+ debug(session) → HostBinding": ""
-  "+ tests(result) → HostBinding": ""
+  "+ bind()": ""
+  "- buildAndRun(location, debug)": ""
+  "- launchSaved(target, entry)": ""
+  "- runExample(location)": ""
+  "- attach()": ""
+  "- runtime(capture)": ""
+}
+
+VsCodeTesting: "VsCodeTesting" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ dispose()": ""
+  "- discover(location)": ""
+  "- run(request, cancellation)": ""
+  "- report(run, item, outcomes)": ""
 }
 
 VsCodeCreativeViews: "VsCodeCreativeViews" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ bind(host) → List<HostBinding>": ""
-  "+ present(view) → Unit": ""
-  "+ play(view) → Unit": ""
-  "+ review(plan) → Result<ActionGrant>": ""
+  "+ bind()": ""
+  "- pipeline(location, run)": ""
+  "- asset(location, convert)": ""
+  "- storyboard(location, run)": ""
+  "- media(location, render)": ""
+  "- delivery(location)": ""
 }
+
+ReadOnlyViews: "ReadOnlyViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ open(title, value)": ""
+  "+ panel(title, content, resource)": ""
+  "+ dispose()": ""
+}
+
+SargaRequests: "SargaRequests" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(method, selection)": ""
+  "+ run(method, selection, title, observe, external)": ""
+}
+
+VsCodeRunDebugViews -> VsCodeTesting: "registers Testing"
+VsCodeRunDebugViews -> ReadOnlyViews: "shows receipts and inspection"
+VsCodeCreativeViews -> ReadOnlyViews: "shows graphs and previews"
+VsCodeTesting -> SargaRequests: "discovers and runs tests"
+VsCodeRunDebugViews -> SargaRequests: "routes execution and inspection"
+VsCodeCreativeViews -> SargaRequests: "routes creative workflows"

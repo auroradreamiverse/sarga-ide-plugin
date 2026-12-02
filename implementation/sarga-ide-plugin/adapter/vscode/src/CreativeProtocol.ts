@@ -1,0 +1,127 @@
+import { ActionGrant, ArtefactRef, CapabilitySet, Diagnostic, TargetRef } from "./SargaProtocol";
+
+export interface ArtefactView {
+    readonly ref: ArtefactRef;
+    readonly metadata: Readonly<Record<string, string>>;
+    readonly entries: readonly ArtefactRef[];
+    readonly representation?: string;
+    readonly reconstructed: boolean;
+    readonly diagnostics: readonly Diagnostic[];
+}
+
+export interface PipelineEntry {
+    readonly id: string;
+    readonly name: string;
+    readonly runnable: boolean;
+    readonly revision: string;
+    readonly ref?: ArtefactRef;
+}
+
+export interface PipelineGraph {
+    readonly revision: string;
+    readonly resolved: boolean;
+    readonly nodes: readonly {
+        readonly id: string;
+        readonly label: string;
+        readonly inputTypes: Readonly<Record<string, string>>;
+        readonly outputTypes: Readonly<Record<string, string>>;
+        readonly destination?: string;
+    }[];
+    readonly handoffs: readonly {
+        readonly fromNode: string;
+        readonly fromSlot: string;
+        readonly toNode: string;
+        readonly toSlot: string;
+        readonly contract?: string;
+    }[];
+    readonly dependencies: Readonly<Record<string, readonly string[]>>;
+    readonly diagnostics: readonly Diagnostic[];
+}
+
+export interface PipelineRun {
+    readonly states: Readonly<Record<string, string>>;
+    readonly evidence: readonly ArtefactRef[];
+    readonly diagnostics: readonly Diagnostic[];
+}
+
+export interface AssetView {
+    readonly asset: ArtefactRef;
+    readonly dependencies: readonly ArtefactRef[];
+    readonly usedBy: readonly ArtefactRef[];
+    readonly variants: readonly ArtefactRef[];
+    readonly previews: readonly ArtefactRef[];
+    readonly metadata: Readonly<Record<string, string>>;
+    readonly settings: Readonly<Record<string, string>>;
+    readonly diagnostics: readonly Diagnostic[];
+}
+
+export interface StoryboardShot {
+    readonly id: string;
+    readonly title: string;
+    readonly start?: string;
+    readonly length?: string;
+    readonly annotations: readonly string[];
+    readonly cues: readonly string[];
+    readonly media: readonly ArtefactRef[];
+}
+
+export interface StoryboardView {
+    readonly board: ArtefactRef;
+    readonly title: string;
+    readonly revision: string;
+    readonly shots: readonly StoryboardShot[];
+    readonly diagnostics: readonly Diagnostic[];
+}
+
+export interface MediaView {
+    readonly source: ArtefactRef;
+    readonly resource?: string;
+    readonly kind: string;
+    readonly capabilities: CapabilitySet;
+    readonly duration?: string;
+    readonly frameRate?: string;
+    readonly position?: string;
+    readonly metadata: Readonly<Record<string, string>>;
+    readonly settings: Readonly<Record<string, string>>;
+    readonly diagnostics: readonly Diagnostic[];
+}
+
+export interface MediaRequest {
+    readonly target: TargetRef;
+    readonly source: ArtefactRef;
+    readonly variant?: string;
+    readonly firstFrame?: number;
+    readonly lastFrame?: number;
+    readonly time?: string;
+    readonly grant?: ActionGrant;
+    readonly profile?: string;
+}
+
+export interface RenderResult {
+    readonly outputs: readonly ArtefactRef[];
+    readonly missingFrames: readonly number[];
+    readonly diagnostics: readonly Diagnostic[];
+}
+
+export interface DeliveryChannel {
+    readonly id: string;
+    readonly label: string;
+    readonly destination?: string;
+    readonly formats: readonly string[];
+    readonly capabilities: CapabilitySet;
+}
+
+export interface DeliveryPlan {
+    readonly request: { readonly target: TargetRef; readonly channelId: string; readonly outputs: readonly ArtefactRef[] };
+    readonly channel: DeliveryChannel;
+    readonly fingerprint: string;
+    readonly approvalFingerprint: string;
+    readonly diagnostics: readonly Diagnostic[];
+}
+
+export interface DeliveryReceipt {
+    readonly status: string;
+    readonly receipt?: ArtefactRef;
+    readonly evidence: readonly ArtefactRef[];
+    readonly diagnostics: readonly Diagnostic[];
+}

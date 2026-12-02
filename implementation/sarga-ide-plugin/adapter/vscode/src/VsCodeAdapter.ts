@@ -1,0 +1,41 @@
+import * as vscode from "vscode";
+import { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
+import { VsCodeProjectActions } from "./VsCodeProjectActions";
+import { SargaRequests } from "./SargaRequests";
+import { VsCodeRunDebugViews } from "./VsCodeRunDebugViews";
+import { VsCodeCreativeViews } from "./VsCodeCreativeViews";
+import { ReadOnlyViews } from "./ReadOnlyViews";
+
+export class VsCodeAdapter {
+    readonly source: VsCodeSourceFeatures;
+    readonly projects: VsCodeProjectActions;
+    private readonly execution: VsCodeRunDebugViews;
+    private readonly creative: VsCodeCreativeViews;
+    private readonly output: vscode.LogOutputChannel;
+    private readonly views = new ReadOnlyViews();
+    private readonly bindings: vscode.Disposable[] = [];
+    private stopping?: Promise<void>;
+
+    constructor(context: vscode.ExtensionContext) {
+        this.output = vscode.window.createOutputChannel("Sarga", { log: true });
+        this.source = new VsCodeSourceFeatures(context, this.output);
+        const requests = new SargaRequests(this.source.client, this.output);
+        this.projects = new VsCodeProjectActions(this.source, requests);
+        this.execution = new VsCodeRunDebugViews(context, requests, this.projects, this.output, this.views);
+        this.creative = new VsCodeCreativeViews(this.projects, requests, this.views);
+    }
+
+    async activate(): Promise<void> {
+        await this.source.start();
+        this.bindings.push(...this.projects.bind(), ...this.execution.bind(), ...this.creative.bind());
+    }
+
+    dispose(): Promise<void> {
+        for (const binding of this.bindings.splice(0)) binding.dispose();
+        this.stopping ??= this.source.stop().finally(() => {
+            this.views.dispose();
+            this.output.dispose();
+        });
+        return this.stopping;
+    }
+}
