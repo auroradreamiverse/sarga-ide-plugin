@@ -28,7 +28,7 @@ internal class SdkProjectProvider(private val channel: SdkConnection) : SdkProje
         val gaps = setOf("source analysis", "refactoring", "runtime debug", "visual inspection", "typed pipeline graph",
             "structured documentation lookup", "typed asset catalogue", "native asset conversion",
             "native asset handoff", "typed storyboard catalogue", "board-scoped storyboard production",
-            "device testing", "delivery").associateWith {
+            "typed media preview", "range rendering", "device testing", "delivery").associateWith {
             sdkDiagnostic("sdk.unsupported", "The installed Sarga SDK has no public CLI operation for $it.")
         }.toMutableMap()
         if (target.dialect == SourceDialect.JAVA) {

@@ -9,4 +9,5 @@ data class MediaRequest(
     val lastFrame: Long?,
     val time: Duration?,
     val grant: ActionGrant?,
+    val profile: String? = null,
 )

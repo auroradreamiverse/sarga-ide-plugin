@@ -10,4 +10,10 @@ data class MediaView(
     val frameRate: String?,
     val variants: List<ArtefactRef>,
     val diagnostics: List<Diagnostic>,
+    val position: Duration? = null,
+    val variant: String? = null,
+    val metadata: Map<String, String> = emptyMap(),
+    val settings: Map<String, String> = emptyMap(),
+    val preview: ArtefactRef? = null,
+    val profile: String? = null,
 )

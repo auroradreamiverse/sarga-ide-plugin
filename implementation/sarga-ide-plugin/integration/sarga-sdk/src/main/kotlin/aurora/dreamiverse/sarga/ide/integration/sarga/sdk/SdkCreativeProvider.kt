@@ -42,9 +42,9 @@ internal class SdkCreativeProvider(private val channel: SdkConnection) :
         channel.unsupportedOperation("board-scoped storyboard production")
 
     override fun preview(request: MediaRequest): Result<MediaView> =
-        channel.unsupported("typed media operations")
+        channel.unsupported("typed media preview")
 
     override fun render(request: MediaRequest): Operation<RenderResult> =
-        channel.unsupportedOperation("typed media operations")
+        channel.unsupportedOperation("board or asset rendering with a selected frame range and profile")
 
 }

@@ -23,6 +23,7 @@ MediaRequest: "«record»\nMediaRequest" {
   "+ lastFrame: Long?": ""
   "+ time: Duration?": ""
   "+ grant: ActionGrant?": ""
+  "+ profile: String?": ""
 }
 
 MediaView: "«record»\nMediaView" {
@@ -36,6 +37,12 @@ MediaView: "«record»\nMediaView" {
   "+ frameRate: String?": ""
   "+ variants: List<ArtefactRef>": ""
   "+ diagnostics: List<Diagnostic>": ""
+  "+ position: Duration?": ""
+  "+ variant: String?": ""
+  "+ metadata: Map<String, String>": ""
+  "+ settings: Map<String, String>": ""
+  "+ preview: ArtefactRef?": ""
+  "+ profile: String?": ""
 }
 
 RenderResult: "«record»\nRenderResult" {
