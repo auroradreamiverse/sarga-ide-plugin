@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.catalogue
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -30,9 +31,14 @@ class CatalogueGeneratorIntegrationTest {
             val bytes = Files.readAllBytes(first.dialectFiles.getValue(dialect))
             assertArrayEquals(bytes, Files.readAllBytes(second.dialectFiles.getValue(dialect)))
         }
-        val kotlin = Files.readString(first.dialectFiles.getValue(CatalogueDialect.KOTLIN))
-        assertTrue(kotlin.contains("PipelineDocumentBuilder.step"))
-        assertTrue(kotlin.contains("source.sarga.kotlin"))
+        val kotlin = ObjectMapper().readTree(first.dialectFiles.getValue(CatalogueDialect.KOTLIN).toFile())
+        val pipeline = kotlin.at("/completion/modules").single { it.path("id").asText() == ":orchestration.pipeline" }
+        val strings = kotlin.at("/completion/strings")
+        val builder = "aurora.dreamiverse.sarga.orchestration.pipeline.source.authoring.PipelineDocumentBuilder"
+        assertTrue(pipeline.path("entries").any {
+            it[1].asText() == "step" && strings[it[0].intValue()].asText() == builder
+        })
+        assertEquals("source.sarga.kotlin", kotlin.at("/highlighting/grammar/scopeName").asText())
     }
 
     @Test

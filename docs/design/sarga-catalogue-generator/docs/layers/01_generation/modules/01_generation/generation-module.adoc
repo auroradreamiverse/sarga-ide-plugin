@@ -55,9 +55,13 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABcAAAA1oCAIAAAA4caVRAAAALWV
 
 == Bundle shape
 
-Each dialect file contains `schemaVersion`, `dialect`, `completion` and `highlighting`. `completion.modules` contains module identities, public API fingerprints and entries. Each entry contains an export identity, label, invocation shape, insertion text, imports, ordered placeholder indices and applicability. `highlighting.grammar` is the complete TextMate payload. Packaging copies that object verbatim into the editor grammar resource.
+Each dialect file contains `schemaVersion`, `dialect`, `completion` and `highlighting`. The generator writes indented UTF-8 JSON with one completion row per line. `completion.modules` contains module IDs, public API fingerprints and entry rows. `highlighting.grammar` is the complete TextMate payload. Packaging copies that object verbatim into the editor grammar resource.
 
-The manifest records the pinned Sarga revision, generator and schema versions, input digests, dialect availability, and a digest for each canonical catalogue file. A catalogue change includes completion or grammar content changes. A change to checkout provenance alone does not require a catalogue-only release when compatibility and effective data match.
+Schema 2 shares repeated values in per-dialect tables. `completion.columns` gives the entry row order. `owner`, `receiver`, `returnType`, `insertion` and `documentation` index `completion.strings`. `name`, `kind` and an explicit `label` are literal values. The recorded label is also the invocation form. A null label uses the name. A null insertion uses the invocation form. The owning module supplies the applicability module.
+
+`parameters`, `imports` and `placeholders` index the tables of those names. Each parameter contains its name, a type string index and flags. Bit 1 indicates a default and bit 2 indicates a variadic argument. Import arrays contain string indices. Placeholder arrays contain the tab stop number and parameter name. A null index represents an absent value or an empty list. Combine the owner and name to recover the qualified declaration. Reconstruct the stable completion ID from the dialect, module, kind, qualified declaration, receiver and normalized parameter types.
+
+The manifest records the pinned Sarga revision, generator and schema versions, input digests, dialect availability, and a digest for the exact bytes of each formatted file. The bundle content digest is computed from the canonical values so formatting alone does not affect release eligibility. A catalogue change includes completion or grammar content changes. A change to checkout provenance alone does not require a catalogue-only release when compatibility and effective data match.
 
 == Representative source
 

@@ -1,7 +1,11 @@
 package aurora.dreamiverse.sarga.ide.catalogue
 
+import com.fasterxml.jackson.core.JsonGenerator
+import com.fasterxml.jackson.core.util.DefaultIndenter
+import com.fasterxml.jackson.core.util.DefaultPrettyPrinter
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
@@ -23,7 +27,7 @@ data class CatalogueBundle(
 
 class CatalogueBundleWriter {
     private val json = ObjectMapper()
-    private val schemaVersion = 1
+    private val schemaVersion = 2
 
     fun write(
         catalogues: List<DialectCatalogue>,
@@ -35,10 +39,12 @@ class CatalogueBundleWriter {
             "The bundle must contain exactly one Kotlin catalogue and one Java catalogue."
         }
 
-        val payloads = CatalogueDialect.entries.associateWith { encode(document(byDialect.getValue(it))) }
+        val documents = CatalogueDialect.entries.associateWith { document(byDialect.getValue(it)) }
+        val payloads = documents.mapValues { (_, document) -> prettify(document) }
         val digests = payloads.mapValues { (_, bytes) -> sha256(bytes) }
-        val contentDigest = sha256(encode(digests.mapKeys { (dialect, _) -> dialect.id }))
-        val manifest = encode(manifest(byDialect, provenance, digests, contentDigest))
+        val semanticDigests = documents.mapValues { (_, document) -> sha256(encode(document)) }
+        val contentDigest = sha256(encode(semanticDigests.mapKeys { (dialect, _) -> dialect.id }))
+        val manifest = prettify(manifest(byDialect, provenance, digests, contentDigest))
         val directory = Files.createDirectories(outputDirectory)
         val files = payloads.mapValues { (dialect, bytes) ->
             publish(directory.resolve(filename(dialect)), bytes)
@@ -49,6 +55,7 @@ class CatalogueBundleWriter {
     }
 
     private fun document(catalogue: DialectCatalogue): Map<String, Any> {
+        val completions = CompletionTable()
         val modules = catalogue.entries.groupBy { it.declaration.module }.toSortedMap().map { (id, entries) ->
             val ordered = entries.sortedBy { it.declaration.id }
             val exports = ordered.map { entry ->
@@ -58,34 +65,14 @@ class CatalogueBundleWriter {
             mapOf(
                 "id" to id,
                 "exportFingerprint" to sha256(encode(exports)),
-                "entries" to ordered.map(::completion),
+                "entries" to ordered.map(completions::entry),
             )
         }
         return mapOf(
             "schemaVersion" to schemaVersion,
             "dialect" to catalogue.dialect.id,
-            "completion" to mapOf("modules" to modules),
+            "completion" to completions.document(modules),
             "highlighting" to mapOf("grammar" to catalogue.highlighting.payload),
-        )
-    }
-
-    private fun completion(entry: CompletionEntry): Map<String, Any?> {
-        val (declaration, insertion) = entry
-        return mapOf(
-            "id" to declaration.id,
-            "publicExport" to declaration.qualifiedName,
-            "label" to declaration.invocation,
-            "kind" to declaration.kind.name.lowercase(),
-            "invocation" to declaration.invocation,
-            "parameters" to declaration.parameters.map {
-                mapOf("name" to it.name, "type" to it.type, "hasDefault" to it.hasDefault, "vararg" to it.vararg)
-            },
-            "returnType" to declaration.returnType,
-            "insertion" to insertion.text,
-            "imports" to insertion.imports,
-            "placeholders" to insertion.placeholders.map { mapOf("index" to it.index, "parameter" to it.parameter) },
-            "applicability" to mapOf("receiver" to declaration.receiver, "module" to declaration.module),
-            "documentation" to declaration.documentation,
         )
     }
 
@@ -127,6 +114,38 @@ class CatalogueBundleWriter {
             return Files.move(scratch, file, ATOMIC_MOVE, REPLACE_EXISTING)
         } finally {
             Files.deleteIfExists(scratch)
+        }
+    }
+
+    private fun prettify(value: Any): ByteArray {
+        val indent = DefaultIndenter("  ", "\n")
+        val printer = DefaultPrettyPrinter().withObjectIndenter(indent).withArrayIndenter(indent)
+        val output = ByteArrayOutputStream()
+        json.factory.createGenerator(output).use { writer ->
+            writer.prettyPrinter = printer
+            writeIndented(writer, canonical(json.valueToTree(value)))
+            writer.writeRaw('\n')
+        }
+        return output.toByteArray()
+    }
+
+    private fun writeIndented(writer: JsonGenerator, node: JsonNode, row: Boolean = false) {
+        when {
+            node.isObject -> {
+                writer.writeStartObject()
+                for ((name, value) in node.properties()) {
+                    writer.writeFieldName(name)
+                    writeIndented(writer, value)
+                }
+                writer.writeEndObject()
+            }
+            node.isArray && row -> writer.writeRawValue(node.toString())
+            node.isArray -> {
+                writer.writeStartArray()
+                node.forEach { writeIndented(writer, it, row = true) }
+                writer.writeEndArray()
+            }
+            else -> json.writeTree(writer, node)
         }
     }
 

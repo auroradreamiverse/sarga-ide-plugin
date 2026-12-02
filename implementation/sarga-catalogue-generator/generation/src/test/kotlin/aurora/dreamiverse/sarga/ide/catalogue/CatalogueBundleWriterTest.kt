@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -44,19 +45,27 @@ class CatalogueBundleWriterTest {
         assertArrayEquals(Files.readAllBytes(first.manifest), Files.readAllBytes(second.manifest))
         val manifest = reader.readTree(first.manifest.toFile())
         assertEquals(provenance.sourceRevision, manifest.path("sourceRevision").asText())
+        assertEquals(2, manifest.path("schemaVersion").intValue())
         assertFalse(manifest.at("/dialects/java/authoringAvailable").asBoolean())
         for ((dialect, file) in first.dialectFiles) {
             val bytes = Files.readAllBytes(file)
             val catalogue = reader.readTree(bytes)
             assertArrayEquals(bytes, Files.readAllBytes(second.dialectFiles.getValue(dialect)))
             assertEquals(sha256(bytes), manifest.at("/dialects/${dialect.id}/sha256").asText())
+            assertTrue(bytes.toString(Charsets.UTF_8).lines().size > 10)
             assertEquals("source.sarga.${dialect.id}", catalogue.at("/highlighting/grammar/scopeName").asText())
         }
         val payload = reader.readTree(first.dialectFiles.getValue(CatalogueDialect.KOTLIN).toFile())
         assertEquals(
             listOf("input", "output"),
-            payload.at("/completion/modules/0/entries").map { it.path("label").asText() },
+            payload.at("/completion/modules/0/entries").map { it[1].asText() },
         )
+        val input = payload.at("/completion/modules/0/entries/0")
+        assertEquals(
+            "aurora.dreamiverse.sarga.orchestration.pipeline.source.authoring.PipelineDocumentBuilder",
+            payload.at("/completion/strings")[input[0].intValue()].asText(),
+        )
+        assertEquals("input(\${1:id})", payload.at("/completion/strings")[input[6].intValue()].asText())
     }
 
     @Test

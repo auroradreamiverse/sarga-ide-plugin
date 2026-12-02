@@ -1,1 +1,30 @@
-{"contentDigest":"b45cd9134cd9acdb1f700bfd2152c429d70463d183f5e189069f6e4614276816","dialects":{"java":{"authoringAvailable":false,"file":"catalogue-java.json","grammarInput":{"origin":"https://github.com/microsoft/vscode/blob/df53daabb18cd157bdb08c7f01c34df936cf12f4/extensions/java/syntaxes/java.tmLanguage.json","sha256":"7152b50446fc97b2abf78755958ed8d27729b53365465ed89b6edebc1a6e9ba3"},"sha256":"00f330e342efe39b0a8df9b72e86513a9535712eda54a9ba81f6c27d565d5bff"},"kotlin":{"authoringAvailable":true,"file":"catalogue-kotlin.json","grammarInput":{"origin":"https://github.com/Kotlin/kotlin-lsp/blob/133997b4cd8991f11468d5eae721aabdc717e253/kotlin-vscode/syntaxes/kotlin.tmLanguage.json","sha256":"1e6ca14a452570d319b39700f60462b90f9710381520ddc37c0fc1998d18eb18"},"sha256":"351b16af8cf39ed6adb111b62bbb346ab91d0030d482850bf4ea7124d50ee5ea"}},"generatorVersion":"1.0.0","inputDigests":{"completionTemplates":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a","productModules":"e1fbff8007ef3d3f951e756b95cfa2b7c1674ce0f12e52af897739b96f32ebfa"},"schemaVersion":1,"sourceRevision":"e1378f32e0e4f00198fbd9dddfecd724246dfb9c"}
+{
+  "contentDigest" : "209e1cd41e00c4a652efb3155857cf7eead7049c0b0836b412da4823b291c873",
+  "dialects" : {
+    "java" : {
+      "authoringAvailable" : false,
+      "file" : "catalogue-java.json",
+      "grammarInput" : {
+        "origin" : "https://github.com/microsoft/vscode/blob/df53daabb18cd157bdb08c7f01c34df936cf12f4/extensions/java/syntaxes/java.tmLanguage.json",
+        "sha256" : "7152b50446fc97b2abf78755958ed8d27729b53365465ed89b6edebc1a6e9ba3"
+      },
+      "sha256" : "fbb35889f6b94b1b45399ae5b3837c647bbc464ff1af08679b23cb4fa2ed03d2"
+    },
+    "kotlin" : {
+      "authoringAvailable" : true,
+      "file" : "catalogue-kotlin.json",
+      "grammarInput" : {
+        "origin" : "https://github.com/Kotlin/kotlin-lsp/blob/133997b4cd8991f11468d5eae721aabdc717e253/kotlin-vscode/syntaxes/kotlin.tmLanguage.json",
+        "sha256" : "1e6ca14a452570d319b39700f60462b90f9710381520ddc37c0fc1998d18eb18"
+      },
+      "sha256" : "e4fe6d5e3eed694efeea00c67c374274a169728fe6fe8a0b73421bc73232313f"
+    }
+  },
+  "generatorVersion" : "1.0.0",
+  "inputDigests" : {
+    "completionTemplates" : "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "productModules" : "e1fbff8007ef3d3f951e756b95cfa2b7c1674ce0f12e52af897739b96f32ebfa"
+  },
+  "schemaVersion" : 2,
+  "sourceRevision" : "e1378f32e0e4f00198fbd9dddfecd724246dfb9c"
+}
