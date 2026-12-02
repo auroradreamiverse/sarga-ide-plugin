@@ -8,6 +8,7 @@ from xml.etree import ElementTree
 from sarga_ci.build.coverage import CombinedCoverage
 from sarga_ci.build.gradle import GradleBuild, GradleStage, GradleWrapper
 from sarga_ci.commit.message import CommitMessageCheck
+from sarga_ci.quality.checks import KotlinQuality
 from sarga_ci.release.request import ReleaseRequest
 from sarga_ci.scheduling.target import RunnerTarget
 from sarga_ci.tooling.executable import PinnedExecutable
@@ -26,6 +27,9 @@ def main() -> int:
     coverage.add_argument("unit", type=Path)
     coverage.add_argument("integration", type=Path)
     commands.add_parser("verify-coverage")
+
+    adoption = commands.add_parser("record-quality-adoption")
+    adoption.add_argument("revision")
 
     commit = commands.add_parser("commit-message")
     commit.add_argument("revision")
@@ -52,11 +56,16 @@ def main() -> int:
             case "verify-wrapper":
                 wrapper.verify()
             case "gradle":
-                GradleBuild(wrapper).run(GradleStage[args.stage.upper().replace("-", "_")], offline=args.offline)
+                stage = GradleStage[args.stage.upper().replace("-", "_")]
+                GradleBuild(wrapper).run(stage, offline=args.offline)
+                if stage is GradleStage.QUALITY:
+                    KotlinQuality(repository).run()
             case "prepare-coverage":
                 CombinedCoverage(wrapper.directory).prepare(args.unit, args.integration)
             case "verify-coverage":
                 CombinedCoverage(wrapper.directory).verify()
+            case "record-quality-adoption":
+                KotlinQuality(repository).adopt(args.revision)
             case "commit-message":
                 CommitMessageCheck(repository).run(args.revision)
             case "release-preflight":

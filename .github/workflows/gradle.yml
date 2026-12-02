@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       stage:
-        description: Gradle stage (compile, unit, integration, coverage or build)
+        description: Gradle stage (compile, unit, integration, coverage, quality or build)
         type: string
         required: true
       runner-labels:
@@ -46,6 +46,9 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
           validate-wrappers: false
+      - name: Validate GitHub Actions workflows
+        if: inputs.stage == 'quality'
+        run: python -m sarga_ci tool actionlint .github/workflows/*.yml
       - name: Run Gradle stage
         if: inputs.stage != 'coverage'
         env:
@@ -88,6 +91,13 @@ jobs:
           name: tests-combined-coverage
           if-no-files-found: warn
           path: implementation/**/build/reports/jacoco/jacocoCombinedReport/**
+      - name: Retain Kotlin and architecture findings
+        if: ${{ !cancelled() && inputs.stage == 'quality' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7
+        with:
+          name: quality-${{ github.sha }}
+          if-no-files-found: warn
+          path: implementation/build/reports/quality/
       - name: Retain Gradle build outputs
         if: inputs.stage == 'build'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7
