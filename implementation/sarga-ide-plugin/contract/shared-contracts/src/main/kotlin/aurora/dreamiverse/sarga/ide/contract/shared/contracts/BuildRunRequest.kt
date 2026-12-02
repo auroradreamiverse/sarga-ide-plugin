@@ -4,4 +4,5 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 data class BuildRunRequest(
     val build: BuildRequest,
     val launch: LaunchRequest,
+    val debugGrant: ActionGrant? = null,
 )
