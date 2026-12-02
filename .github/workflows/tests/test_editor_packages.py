@@ -6,8 +6,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
 
+from git_release_fixture import GitReleaseFixture
 from sarga_ci.commit.message import GitHistory
-from sarga_ci.release.catalogue import CatalogueBundle
+from sarga_ci.release.catalogue import CatalogueBundle, RESOURCES
 from sarga_ci.release.packages import EditorPackageBuild, RECORD
 
 
@@ -16,7 +17,7 @@ VSCODE = PLUGIN / "implementation/sarga-ide-plugin/adapter/vscode"
 STAGE = PLUGIN / "implementation/build-logic/scripts/stage-vscode-manifests.mjs"
 
 
-class EditorPackagesTest(unittest.TestCase):
+class EditorPackagesTest(GitReleaseFixture, unittest.TestCase):
     def test_vscode_version_changes_only_the_staged_package_identity(self) -> None:
         before = (VSCODE / "package.json").read_bytes()
         locked = (VSCODE / "package-lock.json").read_bytes()
@@ -40,10 +41,15 @@ class EditorPackagesTest(unittest.TestCase):
         self.assertEqual((VSCODE / "package-lock.json").read_bytes(), locked)
 
     def test_reuse_detects_archive_changes(self) -> None:
-        history = GitHistory(PLUGIN)
-        commit = history.git("rev-parse", "HEAD")
-        bundle = CatalogueBundle.at_commit(history, commit)
-        build = EditorPackageBuild(history, commit, "1.0.0", bundle.content_digest, bundle.source_revision)
+        plugin = GitHistory(PLUGIN)
+        bundle = CatalogueBundle.at_commit(plugin, plugin.git("rev-parse", "HEAD"))
+        resource = self.git.repository / RESOURCES
+        resource.mkdir(parents=True)
+        for file, contents in bundle.files.items():
+            (resource / file).write_bytes(contents)
+        self.git.git("add", "--", str(RESOURCES))
+        commit = self.commit("test(packaging): pin the actual bundled catalogue")
+        build = EditorPackageBuild(self.git, commit, "1.0.0", bundle.content_digest, bundle.source_revision)
 
         with TemporaryDirectory() as output:
             packages = {}

@@ -103,6 +103,7 @@ val combinedExecution =
     }
 tasks.register<JacocoReport>("jacocoCombinedReport") {
     dependsOn(coverageInputs)
+    mustRunAfter(tasks.test, integrationTest)
     executionData.from(combinedExecution)
     sourceSets(sourceSets.main.get())
     reports.xml.required.set(true)

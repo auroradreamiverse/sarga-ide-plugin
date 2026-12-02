@@ -160,6 +160,8 @@ class GitHubRepository:
             with urlopen(request, timeout=timeout) as response:
                 return None if response.status == 204 else json.load(response)
         except HTTPError as error:
-            raise GitHubRequestError(path, error.code) from error
+            status = error.code
+            error.close()
+            raise GitHubRequestError(path, status) from error
         except URLError as error:
             raise ValueError(f"GitHub request for {path} failed: {error.reason}") from error
