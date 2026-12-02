@@ -3,15 +3,19 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.ide.plugins.PluginManagerCore
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.editor.highlighter.EditorHighlighterFactory
+import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ui.UIUtil
 import java.nio.file.Files
+import java.nio.file.Path
+import java.util.zip.ZipFile
 
 class IntellijEditorTest : BasePlatformTestCase() {
     fun testSargaFileTypeProvidesNativePsiAndRegisteredActions() {
@@ -21,9 +25,26 @@ class IntellijEditorTest : BasePlatformTestCase() {
         assertSame(SargaFileType, FileTypeManager.getInstance().getFileTypeByExtension("sarga"))
         assertTrue(file is SargaPsiFile)
         assertEquals(content, file.text)
+        System.getProperty("sarga.intellij.zip")?.let(::assertInstalledReleaseArchive)
         val menu = ActionManager.getInstance()
         for (id in listOf("Sarga.NewProject", "Sarga.Debug", "Sarga.Tests", "Sarga.Storyboard", "Sarga.Delivery")) {
             assertNotNull(id, menu.getAction(id))
+        }
+    }
+
+    private fun assertInstalledReleaseArchive(path: String) {
+        val installed = checkNotNull(PluginManagerCore.getPlugin(PluginId.getId("aurora.dreamiverse.sarga.ide")))
+        ZipFile(Path.of(path).toFile()).use { archive ->
+            val relative = "lib/adapter.intellij-${installed.version}.jar"
+            val packaged = archive.getEntry("adapter.intellij/$relative")
+            val nativeJar = installed.pluginPath.resolve(relative)
+            val same =
+                archive.getInputStream(packaged).use { expected ->
+                    Files.newInputStream(nativeJar).use { actual ->
+                        expected.readAllBytes().contentEquals(actual.readAllBytes())
+                    }
+                }
+            assertTrue("IntelliJ must load the JAR installed from the selected release archive", same)
         }
     }
 

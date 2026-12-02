@@ -62,6 +62,8 @@ tasks.processResources {
     }
 }
 
+val suppliedArchive = providers.gradleProperty("sargaIntellijZip").map { file(it) }
+
 tasks.withType<PrepareSandboxTask>().configureEach {
     for (name in listOf("language-server", "debug-protocol")) {
         val server = project(":sarga-ide-plugin:adapter.$name")
@@ -70,13 +72,27 @@ tasks.withType<PrepareSandboxTask>().configureEach {
             into(pluginName.map { "$it/servers/$name/lib" })
         }
     }
+    if (name == "prepareTestSandbox" && suppliedArchive.isPresent) {
+        inputs.file(suppliedArchive)
+        doLast {
+            val installed = pluginDirectory.get().asFile
+            val archiveRoot = pluginName.get()
+            project.sync {
+                from(zipTree(suppliedArchive.get())) {
+                    include("$archiveRoot/**")
+                    eachFile { relativePath = RelativePath(true, *relativePath.segments.drop(1).toTypedArray()) }
+                    includeEmptyDirs = false
+                }
+                into(installed)
+            }
+        }
+    }
 }
 
 configurations.runtimeClasspath {
     exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
 }
 
-val suppliedArchive = providers.gradleProperty("sargaIntellijZip").map { file(it) }
 val buildArchive = tasks.named<Zip>("buildPlugin")
 val verifiedArchive = layout.file(suppliedArchive).orElse(buildArchive.flatMap { it.archiveFile })
 val verificationReports = providers.gradleProperty("sargaIntellijVerificationReports").map { file(it) }
@@ -85,6 +101,12 @@ tasks.named<VerifyPluginTask>("verifyPlugin") {
     if (!suppliedArchive.isPresent) dependsOn(buildArchive)
     archiveFile.set(verifiedArchive)
     if (verificationReports.isPresent) verificationReportsDirectory.set(layout.dir(verificationReports))
+}
+tasks.named<Test>("test") {
+    if (suppliedArchive.isPresent) {
+        inputs.file(suppliedArchive)
+        systemProperty("sarga.intellij.zip", suppliedArchive.get().absolutePath)
+    }
 }
 tasks.named<Test>("integrationTest") {
     if (!suppliedArchive.isPresent) dependsOn(buildArchive)
