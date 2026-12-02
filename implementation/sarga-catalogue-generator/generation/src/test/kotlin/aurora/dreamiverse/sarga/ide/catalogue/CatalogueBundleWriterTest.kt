@@ -1,0 +1,85 @@
+package aurora.dreamiverse.sarga.ide.catalogue
+
+import com.fasterxml.jackson.databind.ObjectMapper
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+
+class CatalogueBundleWriterTest {
+    @TempDir
+    lateinit var directory: Path
+
+    private val reader = ObjectMapper()
+    private val writer = CatalogueBundleWriter()
+    private val provenance = CatalogueProvenance(
+        "e1378f32e0e4f00198fbd9dddfecd724246dfb9c",
+        "1.0.0",
+        sha256("product modules".toByteArray()),
+        sha256("{}".toByteArray()),
+    )
+
+    @Test
+    fun `writes and reopens both dialect payloads with matching digests`() {
+        val generator = HighlightingGrammarGenerator()
+        val kotlin = DialectCatalogue(
+            CatalogueDialect.KOTLIN,
+            TemplateInputs().entries(listOf(builderCall("input"), builderCall("output"))),
+            generator.generate(CatalogueDialect.KOTLIN),
+        )
+        val java = DialectCatalogue(CatalogueDialect.JAVA, emptyList(), generator.generate(CatalogueDialect.JAVA))
+
+        val first = writer.write(listOf(kotlin, java), provenance, directory.resolve("first"))
+        val second = writer.write(
+            listOf(java, kotlin.copy(entries = kotlin.entries.reversed())),
+            provenance,
+            directory.resolve("second"),
+        )
+
+        assertEquals(first.contentDigest, second.contentDigest)
+        assertArrayEquals(Files.readAllBytes(first.manifest), Files.readAllBytes(second.manifest))
+        val manifest = reader.readTree(first.manifest.toFile())
+        assertEquals(provenance.sourceRevision, manifest.path("sourceRevision").asText())
+        assertFalse(manifest.at("/dialects/java/authoringAvailable").asBoolean())
+        for ((dialect, file) in first.dialectFiles) {
+            val bytes = Files.readAllBytes(file)
+            val catalogue = reader.readTree(bytes)
+            assertArrayEquals(bytes, Files.readAllBytes(second.dialectFiles.getValue(dialect)))
+            assertEquals(sha256(bytes), manifest.at("/dialects/${dialect.id}/sha256").asText())
+            assertEquals("source.sarga.${dialect.id}", catalogue.at("/highlighting/grammar/scopeName").asText())
+        }
+        val payload = reader.readTree(first.dialectFiles.getValue(CatalogueDialect.KOTLIN).toFile())
+        assertEquals(
+            listOf("input", "output"),
+            payload.at("/completion/modules/0/entries").map { it.path("label").asText() },
+        )
+    }
+
+    @Test
+    fun `rejects a bundle that lacks Java highlighting`() {
+        val kotlin = DialectCatalogue(
+            CatalogueDialect.KOTLIN,
+            emptyList(),
+            HighlightingGrammarGenerator().generate(CatalogueDialect.KOTLIN),
+        )
+        assertThrows<IllegalArgumentException> { writer.write(listOf(kotlin), provenance, directory) }
+    }
+
+    private fun builderCall(name: String): PublicDeclaration {
+        val receiver = "aurora.dreamiverse.sarga.orchestration.pipeline.source.authoring.PipelineDocumentBuilder"
+        return PublicDeclaration(
+            module = ":orchestration.pipeline",
+            dialect = CatalogueDialect.KOTLIN,
+            qualifiedName = "$receiver.$name",
+            kind = DeclarationKind.FUNCTION,
+            invocation = name,
+            importPath = null,
+            receiver = receiver,
+            parameters = listOf(ParameterSyntax("id", "String")),
+        )
+    }
+}

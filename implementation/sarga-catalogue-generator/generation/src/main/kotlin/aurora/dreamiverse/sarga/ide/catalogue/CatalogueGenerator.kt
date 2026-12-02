@@ -1,0 +1,82 @@
+package aurora.dreamiverse.sarga.ide.catalogue
+
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
+import java.nio.file.Files
+import java.nio.file.Path
+
+class CatalogueGenerator {
+    private val json = ObjectMapper()
+    private val generatorVersion = "1.0.0"
+
+    fun generate(
+        checkoutPath: Path,
+        sourceRevision: String,
+        outputDirectory: Path,
+        templatesPath: Path? = null,
+    ): CatalogueBundle {
+        val checkout = SargaCheckout.open(checkoutPath, sourceRevision)
+        val destination = outputDirectory.toAbsolutePath().normalize()
+        val parent = generateSequence(destination, Path::getParent).first(Files::exists)
+        val resolvedOutput = parent.toRealPath().resolve(parent.relativize(destination))
+        require(!resolvedOutput.startsWith(checkout.root)) { "Catalogue output must be outside the Sarga checkout." }
+
+        val templates = templatesPath?.let(Files::readAllBytes) ?: "{}".toByteArray(Charsets.UTF_8)
+        val declarations = PublicSyntaxReader().read(checkout)
+        val entries = TemplateInputs().entries(declarations, readTemplates(templates)).groupBy { it.declaration.dialect }
+        val highlighting = HighlightingGrammarGenerator()
+        val validator = CatalogueValidator()
+        val catalogues = CatalogueDialect.entries.map { dialect ->
+            DialectCatalogue(dialect, entries[dialect].orEmpty(), highlighting.generate(dialect)).also {
+                validator.validate(it, declarations)
+            }
+        }
+        val manifest = checkout.readSource(Path.of("gradle", "product-modules.json"))
+        val provenance = CatalogueProvenance(
+            checkout.revision,
+            generatorVersion,
+            sha256(manifest.toByteArray(Charsets.UTF_8)),
+            sha256(templates),
+        )
+        return CatalogueBundleWriter().write(catalogues, provenance, resolvedOutput)
+    }
+
+    private fun readTemplates(bytes: ByteArray): Map<String, CompletionInsertion> {
+        val templates = json.readTree(bytes)
+        require(templates.isObject) { "Catalogue templates must be an object keyed by public declaration ID." }
+        return templates.properties().associate { (id, template) ->
+            val text = template.required("text")
+            val imports = template.required("imports")
+            val placeholders = template.required("placeholders")
+            require(text.isTextual && imports.isArray && imports.all(JsonNode::isTextual) && placeholders.isArray) {
+                "Invalid completion template for $id."
+            }
+            id to CompletionInsertion(
+                text.asText(),
+                imports.map(JsonNode::asText),
+                placeholders.map { placeholder ->
+                    val index = placeholder.required("index")
+                    val parameter = placeholder.required("parameter")
+                    require(index.isIntegralNumber && index.canConvertToInt() && parameter.isTextual) {
+                        "Invalid completion placeholder for $id."
+                    }
+                    TemplatePlaceholder(index.intValue(), parameter.asText())
+                },
+            )
+        }
+    }
+
+    companion object {
+        @JvmStatic
+        fun main(args: Array<String>) {
+            require(args.size in 3..4) { "Expected checkout directory, source revision, output directory and optional templates." }
+            val bundle = CatalogueGenerator().generate(
+                Path.of(args[0]),
+                args[1],
+                Path.of(args[2]),
+                args.getOrNull(3)?.let(Path::of),
+            )
+            println("Sarga catalogue bundle: ${bundle.manifest} (${bundle.contentDigest})")
+        }
+    }
+}

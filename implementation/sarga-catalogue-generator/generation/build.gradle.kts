@@ -10,3 +10,29 @@ dependencies {
     runtimeOnly(libs.joni)
     runtimeOnly(libs.snakeyaml.engine)
 }
+
+val checkoutDirectory = providers.gradleProperty("sargaCheckout")
+val checkoutRevision = providers.gradleProperty("sargaRevision")
+val templateInput = providers.gradleProperty("catalogueTemplates")
+val catalogueOutput = providers.gradleProperty("catalogueOutput")
+    .map { file(it) }
+    .orElse(layout.buildDirectory.dir("catalogue").map { it.asFile })
+
+tasks.register<JavaExec>("generateCatalogue") {
+    group = "sarga"
+    description = "Generate both Sarga dialect catalogues from a pinned, read-only checkout."
+    mainClass = "aurora.dreamiverse.sarga.ide.catalogue.CatalogueGenerator"
+    classpath = sourceSets.main.get().runtimeClasspath
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(libs.versions.jvm.get().toInt())
+    }
+    argumentProviders.add {
+        listOf(
+            checkoutDirectory.get(),
+            checkoutRevision.get(),
+            catalogueOutput.get().absolutePath,
+        ) + listOfNotNull(templateInput.orNull)
+    }
+    outputs.dir(catalogueOutput)
+    outputs.upToDateWhen { false }
+}
