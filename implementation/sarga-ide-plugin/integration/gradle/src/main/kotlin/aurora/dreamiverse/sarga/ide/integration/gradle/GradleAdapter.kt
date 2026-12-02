@@ -1,0 +1,45 @@
+package aurora.dreamiverse.sarga.ide.integration.gradle
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleBuildModel
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleTaskRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+
+class GradleAdapter(private val connections: GradleConnections = GradleConnections()) : GradleAccess, AutoCloseable {
+    override fun readModel(workspace: WorkspaceRef, grant: ActionGrant): Operation<GradleBuildModel> =
+        withConnection(workspace, grant, "gradle.import", GradleConnection::model)
+
+    override fun invoke(request: GradleTaskRequest): Operation<BuildOutput> {
+        return withConnection(request.target.workspace, request.grant, request.taskPath) { connection, _ ->
+            connection.invoke(request)
+        }
+    }
+
+    override fun close() = connections.close()
+
+    private fun <T> withConnection(
+        workspace: WorkspaceRef,
+        grant: ActionGrant,
+        action: String,
+        operation: (GradleConnection, WorkspaceRef) -> Operation<T>,
+    ): Operation<T> {
+        if (!grant.trusted || grant.workspace != workspace || grant.action != action || grant.confirmation.isBlank()) {
+            return failed(action, listOf(gradleDiagnostic("gradle.unapproved", "Approve the Gradle action for this workspace.")))
+        }
+        return when (val selected = connections.acquire(workspace)) {
+            is Result.Success -> operation(selected.value, workspace)
+            is Result.Failure -> failed(action, selected.diagnostics)
+        }
+    }
+
+    private fun <T> failed(
+        action: String,
+        diagnostics: List<Diagnostic>,
+    ): Operation<T> =
+        GradleOperation(action) { _, _ -> Result.failure(diagnostics) }
+}

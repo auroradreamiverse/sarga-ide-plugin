@@ -12,6 +12,14 @@ dependencyResolutionManagement {
         mavenCentral()
         exclusiveContent {
             forRepository {
+                maven("https://repo.gradle.org/gradle/libs-releases") {
+                    name = "gradleToolingReleases"
+                }
+            }
+            filter { includeModule("org.gradle", "gradle-tooling-api") }
+        }
+        exclusiveContent {
+            forRepository {
                 ivy {
                     name = "eclipseTm4eRelease"
                     url = uri("https://download.eclipse.org/releases/2026-09/202609091000/plugins/")

@@ -1,0 +1,74 @@
+package aurora.dreamiverse.sarga.ide.integration.gradle
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationEvent
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import org.gradle.tooling.BuildCancelledException
+import org.gradle.tooling.CancellationToken
+import org.gradle.tooling.GradleConnector
+import java.util.UUID
+import java.util.concurrent.locks.ReentrantLock
+import java.util.stream.Stream
+import kotlin.concurrent.withLock
+
+internal class GradleOperation<T>(
+    private val stage: String,
+    action: GradleOperation<T>.(CancellationToken, (String, OperationPhase) -> Unit) -> Result<T>,
+) : Operation<T> {
+    override val id: String = UUID.randomUUID().toString()
+    private val cancellation = GradleConnector.newCancellationTokenSource()
+    private val lock = ReentrantLock()
+    private val changed = lock.newCondition()
+    private val history = mutableListOf<OperationEvent<T>>()
+    private var done = false
+
+    init {
+        publish(stage, OperationPhase.QUEUED)
+        Thread.startVirtualThread {
+            publish(stage, OperationPhase.RUNNING)
+            try {
+                val result = action(cancellation.token(), ::publishProgress)
+                val phase = if (result is Result.Success) OperationPhase.COMPLETED else OperationPhase.FAILED
+                publish(stage, phase, result)
+            } catch (cancelled: BuildCancelledException) {
+                val problem = gradleDiagnostic("gradle.cancelled", cancelled.message.orEmpty())
+                publish(stage, OperationPhase.CANCELLED, Result.failure(listOf(problem)))
+            } catch (failure: Exception) {
+                val problem = gradleDiagnostic("gradle.failed", failure.message ?: failure.javaClass.simpleName)
+                publish(stage, OperationPhase.FAILED, Result.failure(listOf(problem)))
+            }
+        }
+    }
+
+    override fun cancel(): Result<Unit> {
+        cancellation.cancel()
+        return Result.success(Unit)
+    }
+
+    override fun events(): Stream<OperationEvent<T>> =
+        Stream.iterate(0) { it + 1 }.map(::eventAt).takeWhile { it != null }.map { checkNotNull(it) }
+
+    private fun eventAt(index: Int): OperationEvent<T>? = lock.withLock {
+        while (history.size <= index && !done) changed.await()
+        history.getOrNull(index)
+    }
+
+    private fun publishProgress(name: String, phase: OperationPhase) {
+        publish(name, phase)
+    }
+
+    private fun publish(name: String, phase: OperationPhase, terminal: Result<T>? = null) = lock.withLock {
+        if (done) return@withLock
+        history += OperationEvent(
+            id, history.size.toLong(), name, phase, null, emptyList(),
+            (terminal as? Result.Failure)?.diagnostics.orEmpty(), terminal,
+        )
+        done = terminal != null
+        changed.signalAll()
+    }
+}
+
+internal fun gradleDiagnostic(code: String, message: String): Diagnostic =
+    Diagnostic(code, "error", message, null, null, null)
