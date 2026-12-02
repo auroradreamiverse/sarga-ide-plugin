@@ -1,4 +1,4 @@
-# Catalogue extraction and validation use a fixed SDK input and inert template data.
+# Catalogue extraction and validation read a pinned Sarga source checkout.
 vars: {d2-config: {layout-engine: tala; data: {tala-seeds: [1]}; pad: 28}}
 direction: down
 style.fill: "#f5f7fb"
@@ -25,8 +25,8 @@ source: "" {
   top: 98
   width: 1140
   height: 108
-  title: "Identify the selected Sarga SDK CLI" {class: heading}
-  details: "Record the SDK provenance and read its public authoring and library inventory." {class: details}
+  title: "Verify the Sarga source checkout" {class: heading}
+  details: "Validate the full Git revision and open the product module declarations from the read-only checkout." {class: details}
 }
 
 exports: "" {
@@ -70,7 +70,7 @@ write: "" {
 }
 
 source -> exports: "Resolved inventory" {class: flow}
-source -> templates: "Matching SDK identity" {class: flow}
+source -> templates: "Source metadata" {class: flow}
 exports -> validate: "Legal symbols" {class: flow}
 templates -> validate: "Insertion data" {class: flow}
 validate -> write: "Compatible output" {class: flow}

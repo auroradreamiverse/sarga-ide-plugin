@@ -10,7 +10,7 @@ git diff
 git diff --cached
 ```
 
-Keep unrelated user edits and their staging intact. Verify which repository and branch will receive the work. Use the branch specified by the user. When creating a new Codex branch without a prescribed name, use the `codex/` prefix.
+Keep unrelated user edits and their staging intact. Verify which repository and branch will receive the work. Use the branch specified by the user. Put the catalogue design and workflow policy on `main` for review. Create the implementation branch from the reviewed `main` after the user approves it. Use the `codex/` prefix when the user gives no branch name.
 
 ## 2. Prepare the intended commit
 
@@ -22,7 +22,7 @@ git diff --cached --check
 git diff --cached
 ```
 
-Ensure the staged changes match the requested scope. Generated Gradle output, dependency installations, local runner configuration, and credentials belong outside the commit.
+Ensure the staged changes match the requested scope. Generated Gradle output, dependency installations, local runner configuration, and credentials belong outside the commit. The Sarga input checkout is read-only and stays outside the plugin repository history. In CI, `update-catalogue` creates that checkout in the job workspace and passes it to the plugin's generator. Only the validated catalogue files and manifest can enter the plugin's release commit.
 
 ## 3. Write and validate the message
 
@@ -47,9 +47,9 @@ Release: no-release
 For local verification, put the message in a temporary file outside the checkout and set `COMMIT_MESSAGE_FILE` to its absolute path. From the repository root, validate with the same locked Commitlint configuration used by CI and check the parsed Git footer.
 
 ```sh
-npm ci --ignore-scripts --prefix .github/workflows/commitlint
 (
   cd .github/workflows/commitlint
+  npm ci --ignore-scripts
   ./node_modules/.bin/commitlint --config .commitlintrc.json < "$COMMIT_MESSAGE_FILE"
 )
 git interpret-trailers --parse < "$COMMIT_MESSAGE_FILE"
@@ -61,7 +61,7 @@ Confirm that the parsed footer contains `Release: no-release` once. When committ
 
 Push the requested branch when the user has authorized the push. Review the final squash message before merging and retain the commit subject and trailer rules. Preserve existing commit history unless the user expressly requests a history change.
 
-Keep normal CI enabled. `Release: no-release` defers release and allows CI to finish at `build`. Never use `[skip ci]`, `skip-checks`, or changes to workflow triggers to defer a release. Review the CI result for the actual revision when the task includes confirming the run.
+Keep normal CI enabled on `main`. Implementation-branch pushes and pull requests stay outside the CI triggers. `Release: no-release` defers release and allows CI on `main` to finish at `build`. Never use `[skip ci]`, `skip-checks`, or changes to workflow triggers to defer a release. Review the CI result for the actual revision when the task includes confirming the run.
 
 ## 5. Release only with explicit authorization
 

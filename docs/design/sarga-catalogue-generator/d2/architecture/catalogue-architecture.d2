@@ -1,4 +1,4 @@
-# Local and published Sarga SDK CLIs supply the same generator.
+# The CI job and local verification supply a pinned Sarga checkout to the same generator.
 vars: {d2-config: {layout-engine: tala; data: {tala-seeds: [1]}; pad: 28}}
 direction: down
 style.fill: "#f5f7fb"
@@ -25,8 +25,8 @@ local: "" {
   top: 98
   width: 540
   height: 119
-  title: "Local Sarga SDK" {class: heading}
-  details: "Use the SDK CLI built from a selected checkout.\nRecord the source commit and provenance." {class: details}
+  title: "Local verification" {class: heading}
+  details: "Use the existing read-only Sarga reference.\nSupply its path and full commit." {class: details}
 }
 
 stable: "" {
@@ -35,8 +35,8 @@ stable: "" {
   top: 98
   width: 540
   height: 119
-  title: "Published Sarga SDK" {class: heading}
-  details: "Use the selected distribution’s SDK CLI.\nRecord its source revision and package digest." {class: details}
+  title: "Pipeline checkout" {class: heading}
+  details: "Check out Sarga at the selected commit.\nSupply the job-local path and full commit." {class: details}
 }
 
 generator: "" {
@@ -45,8 +45,8 @@ generator: "" {
   top: 315
   width: 1140
   height: 108
-  title: "Catalogue generator" {class: heading}
-  details: "Read public authoring and library syntax through the SDK CLI and validate declarative templates." {class: details}
+  title: "Generator in sarga-ide-plugin" {class: heading}
+  details: "Read public authoring and library declarations from the checkout. Validate declarative templates." {class: details}
 }
 
 bundle: "" {
@@ -79,8 +79,8 @@ intellij: "" {
   details: "Select the active Sarga syntax catalogue.\nFilter against the workspace context." {class: details}
 }
 
-local -> generator: "Local SDK CLI" {class: flow}
-stable -> generator: "Published SDK CLI" {class: flow}
+local -> generator: "Reference checkout" {class: flow}
+stable -> generator: "Job checkout" {class: flow}
 generator -> bundle: "Validated data" {class: flow}
 bundle -> vscode: "Both files" {class: flow}
 bundle -> intellij: "Both files" {class: flow}

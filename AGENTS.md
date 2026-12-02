@@ -34,8 +34,8 @@ For example, completion filtering belongs in `authoring.completion`. Its `Comple
 
 ## 3. Implement in the owning module
 
-- Write plugin and catalogue generator code in Kotlin. Use `src/main/kotlin` for production code and the existing Gradle convention for the module. JDK 21 runs the Kotlin JVM build. Kotlin-style and Java-style describe Sarga authoring dialects. The selected SDK reports which syntax is available.
-- Use the selected **Sarga SDK CLI** for Sarga operations. Check the actual SDK command surface, arguments, result formats, capability reporting, and error behavior before integrating. Keep compiler semantics, plan evaluation, cache decisions, native generation, and tool execution with Sarga. The plugin uses public SDK CLI results through the Integration layer.
+- Write plugin and catalogue generator code in Kotlin. Use `src/main/kotlin` for production code and the existing Gradle convention for the module. JDK 21 runs the Kotlin JVM build. Kotlin-style and Java-style describe Sarga authoring dialects. Available catalogue entries come from the public declarations for each dialect in the selected Sarga source.
+- Use the selected **Sarga SDK CLI** for IDE runtime operations. Check the actual SDK command surface, arguments, result formats, capability reporting, and error behavior before integrating. Keep compiler semantics, plan evaluation, cache decisions, native generation, and tool execution with Sarga. The plugin uses public SDK CLI results through the Integration layer.
 - Use the existing contract and Gradle adapter when importing a project or running Gradle tasks. Preserve the active workspace, target, source revision, and destination as required by the owning design. Apply editor edits only to the matching document revision.
 - Apply SOLID principles with focused classes, narrow typed interfaces, and dependency inversion at module boundaries. Reuse existing types and operations. Keep feature-private implementation details local and add dependencies for the behavior the module owns.
 - Handle supported inputs, missing capabilities, tool errors, and cancellation through the documented behavior. Preserve native diagnostics and report the prerequisite when a capability is unavailable. Follow the design's confirmation and workspace trust rules before actions that modify projects or invoke tools.
@@ -43,9 +43,9 @@ For example, completion filtering belongs in `authoring.completion`. Its `Comple
 
 ### Catalogue generation and consumption
 
-Use a pinned SDK CLI built from the selected Sarga checkout or supplied by a verified published SDK. Read its public authoring and library syntax and bind declarative templates to identifiable exports. Validate dialect, imports, applicability, placeholders, and duplicate identities. Write deterministic UTF-8 data to `catalogue-kotlin.json` and `catalogue-java.json` with `catalogue-manifest.json` recording provenance, compatibility metadata, fingerprints, and digests.
+Keep the generator in `implementation/sarga-catalogue-generator/generation/`. The `update-catalogue` job checks out Sarga separately at the selected full commit and runs the generator with that checkout path, expected revision, template inputs, and output directory. Read public authoring and library declarations from the checkout and bind declarative templates to identifiable exports. Treat the Sarga checkout as read-only. Keep extraction, tests, and generated outputs in the plugin workspace. Validate dialect, imports, applicability, placeholders, and duplicate identities. Write deterministic UTF-8 data to `catalogue-kotlin.json` and `catalogue-java.json` with `catalogue-manifest.json` recording provenance, compatibility metadata, fingerprints, and digests.
 
-The editor reads the bundle for the active Sarga dialect and filters templates against the resolved target, visible exports, receiver, expected type, and revision as required by the completion design. Treat templates as data. For an incompatible bundle, report the diagnostic and retain valid source suggestions. The pipeline owns selecting release inputs and shipping the bundle. Generation owns producing and validating it.
+The editor reads the bundle for the active Sarga dialect and filters templates against the resolved target, visible exports, receiver, expected type, and revision as required by the completion design. Treat templates as data. For an incompatible bundle, report the diagnostic and retain valid source suggestions. The pipeline owns the checkout, source pin, and release handoff. Generation owns source extraction, template validation, and bundle creation. For local verification, use the same generator against the existing read-only Sarga reference.
 
 ## 4. Test behavior and require 100% coverage
 
@@ -82,7 +82,7 @@ Keep the normal CI sequence `check-commit → compile → tests → quality → 
 
 Use the pipeline design for the full quality, security, and coverage requirements. Kotlin quality uses ktlint, Detekt, and Konsist, with ArchUnit for JVM boundaries. Security covers secrets, static analysis, dependencies, and supply-chain inputs. Keep tools and actions pinned and verify the evidence each implemented check produces. Use `.github/workflows/README.md` to distinguish active checks from planned gates. Editor packaging, combined coverage, the remaining checks, and automated release require implementation and verification before they can be reported as complete.
 
-Pull-request CI uses GitHub-hosted runners. Trusted CI on `main` uses the `sarga-ide-plugin` runnerctl pool after the commit check. Preserve the runner selector and its automatic route. Keep the release workflow separate from build-only CI.
+Run CI on `main` for pushes and manual dispatch. The commit check uses a GitHub-hosted runner and subsequent jobs use the `sarga-ide-plugin` runnerctl pool. Preserve the runner selector and its automatic route. Keep the release workflow separate from build-only CI.
 
 ## 7. Update design and requirements
 

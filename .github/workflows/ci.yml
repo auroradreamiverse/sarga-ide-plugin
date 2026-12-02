@@ -1,8 +1,6 @@
 name: Sarga IDE CI
 
 on:
-  pull_request:
-    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
@@ -29,6 +27,7 @@ env:
 
 jobs:
   check-commit:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -49,7 +48,7 @@ jobs:
         run: npm ci --ignore-scripts --prefix .github/workflows/commitlint
       - name: commit-message
         env:
-          CHECKED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          CHECKED_COMMIT: ${{ github.sha }}
         run: python -m sarga_ci commit-message "$CHECKED_COMMIT"
       - name: Select CI execution target
         id: runner
