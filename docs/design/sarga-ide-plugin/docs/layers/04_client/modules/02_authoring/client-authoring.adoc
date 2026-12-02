@@ -68,7 +68,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABWkAAAVkCAYAAACmc50BAAAABmJ
 === Edit and complete
 
 . Send the current document version and selected target to Analysis.
-. For completion, pass the legal source context to the catalogue-backed Completion service. Resolve the accepted suggestion against the same source revision.
+. For completion, pass the active dialect, target, resolved exports and source context to the catalogue-backed Completion service. Resolve the accepted suggestion against the same source revision. The LSP4J adapter exposes the result through standard completion and edit messages.
 . Use versioned documentation references for hover or examples. Executing an example routes its resolved entry to the Execution client after explicit authorization.
 
 == Ownership rules

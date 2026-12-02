@@ -72,10 +72,10 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACJIAAAW+CAYAAAA27pghAAAABmJ
 === Complete and resolve
 
 . Fetch SDK-provided legal symbols for the current cursor.
-. Load the bundled catalogue for the active dialect and validate its schema and digest. Compare its module fingerprints to the resolved target, then match visible public exports and input types. Merge the results and deduplicate by insertion identity.
+. Verify the catalogue manifest and the digest and schema of the file matching the active Sarga dialect. Decode its completion section and compare module fingerprints against the resolved target's public module identities.
 . On acceptance, confirm the current revision and resolve the import additions and placeholders.
 
 == Ownership rules
 
 * A missing or incompatible catalogue reports a diagnostic and leaves source suggestions available.
-* Catalogue templates are inert data. Loading an entry executes no callback, script or build.
+* The shared server consumes the file's `completion` data. Its `highlighting.grammar` payload is packaged separately for native rendering. Treat both as data.

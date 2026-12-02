@@ -29,7 +29,7 @@
 
 == Layer design
 
-Each client implements an editor-facing interface from the Contract Layer. It carries context into service calls, passes results between services in a combined workflow, and forwards operation events to the requesting adapter. Clients share workspace and selection state. A client can request any required service through its contract. The service owns the feature rules and the state of its operations.
+Each client implements an editor-facing interface from the Contract Layer. The shared LSP4J and debug adapters translate protocol traffic into these calls. The clients carry target and revision through service requests and forward results and operation events to both hosts.
 
 [[authoring-flow]]
 === Project and authoring flow

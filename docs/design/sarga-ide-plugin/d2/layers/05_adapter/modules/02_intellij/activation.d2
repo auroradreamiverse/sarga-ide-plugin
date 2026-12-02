@@ -6,7 +6,7 @@ direction: down
 IntellijAdapter: "IntellijAdapter" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- clients: IdeClients": ""
+  "- connection: LspClientManager": ""
   "- bindings: List<HostBinding>": ""
   "- source: IntellijSourceFeatures": ""
   "- projects: IntellijProjectActions": ""
@@ -19,18 +19,12 @@ IntellijAdapter: "IntellijAdapter" {
 IntellijSourceFeatures: "IntellijSourceFeatures" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- authoring: AuthoringClientApi": ""
-  "+ bind(host) → List<HostBinding>": ""
-  "+ changed(source) → Result<AnalysisResult>": ""
-  "+ edit(plan) → Result<Unit>": ""
-  "+ close(source) → Unit": ""
+  "+ fileOpened(project, file, clientStarter)": ""
 }
 
 IntellijProjectActions: "IntellijProjectActions" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- project: ProjectClientApi": ""
-  "- execution: ExecutionClientApi": ""
   "+ bind(host) → List<HostBinding>": ""
   "+ show(project) → Unit": ""
   "+ review(plan) → Result<ActionGrant>": ""
@@ -39,3 +33,20 @@ IntellijProjectActions: "IntellijProjectActions" {
 
 IntellijAdapter -> IntellijSourceFeatures: "uses" {style.stroke-width: 2}
 IntellijAdapter -> IntellijProjectActions: "uses" {style.stroke-width: 2}
+
+SargaLspClientDescriptor: "SargaLspClientDescriptor" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ isSupportedFile(file)": ""
+  "+ createCommandLine()": ""
+  "+ lsp4jServerClass": ""
+}
+
+SargaEditorHighlighterProvider: "SargaEditorHighlighterProvider" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ getEditorHighlighter(project, fileType, virtualFile, colors)": ""
+}
+
+IntellijSourceFeatures -> SargaLspClientDescriptor: "starts"
+IntellijAdapter -> SargaEditorHighlighterProvider: "selects dialect grammar"
