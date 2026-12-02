@@ -1,22 +1,27 @@
-# Run, debugger, tests and creative tool windows
+# Creative workflows and themed evidence
 vars: {d2-config: {layout-engine: elk; pad: 26}}
 style.fill: "#f8faff"
 direction: down
 
-IntellijRunDebugViews: "IntellijRunDebugViews" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ bind(host) → List<HostBinding>": ""
-  "+ observe(run) → HostBinding": ""
-  "+ debug(session) → HostBinding": ""
-  "+ tests(result) → HostBinding": ""
-}
-
 IntellijCreativeViews: "IntellijCreativeViews" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ bind(host) → List<HostBinding>": ""
-  "+ present(view) → Unit": ""
-  "+ play(view) → Unit": ""
-  "+ review(plan) → Result<ActionGrant>": ""
+  "+ artefact(file)": ""
+  "+ pipeline(file, run)": ""
 }
+
+IntellijEvidenceViews: "IntellijEvidenceViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ show(title, text)": ""
+  "+ console(title)": ""
+}
+
+SargaToolWindow: "SargaToolWindow" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ createToolWindowContent(project, toolWindow)": ""
+}
+
+IntellijCreativeViews -> IntellijEvidenceViews: "shows evidence"
+IntellijEvidenceViews -> SargaToolWindow: "opens tab"

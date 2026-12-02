@@ -1,0 +1,221 @@
+package aurora.dreamiverse.sarga.ide.adapter.intellij
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryChannel
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryReceipt
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import com.intellij.ide.BrowserUtil
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.components.Service
+import com.intellij.openapi.components.service
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.VirtualFile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.URI
+import java.nio.file.Path
+import java.time.Duration
+
+@Service(Service.Level.PROJECT)
+internal class IntellijCreativeViews(private val project: Project) {
+    private val requests get() = project.service<IntellijRequests>()
+    private val projects get() = project.service<IntellijProjectActions>()
+    private val views get() = project.service<IntellijEvidenceViews>()
+
+    suspend fun artefact(file: VirtualFile?) {
+        val target = projects.activeTarget(file) ?: return
+        val ref = chooseRef("Saved Artefact", artefacts(target)) ?: return
+        val artefact = requests.query<ArtefactView>(ref, SargaWorkflowServer::artefact)
+        val title = if (artefact.reconstructed) "Reconstructed Artefact" else "Saved Artefact"
+        val summary = IntellijEvidenceViews.describe(ref, artefact.metadata, artefact.diagnostics, artefact.entries)
+        views.show(title, summary + "\n" + artefact.representation.orEmpty())
+    }
+
+    suspend fun pipeline(file: VirtualFile?, run: Boolean) {
+        val target = projects.activeTarget(file) ?: return
+        val discover = requests.review(target.workspace, "pipeline.discover", target.graphFingerprint,
+            "Discover the SDK pipelines for ${target.target}?") ?: return
+        val entries = pages { cursor ->
+            requests.query<Page<PipelineEntry>>(PipelineQuery(target, null, cursor, discover), SargaWorkflowServer::pipelines)
+        }
+        val entry = requests.choose("Sarga Pipeline", entries.filter { it.ref != null }) { "${it.name} · ${it.revision}" } ?: return
+        val ref = checkNotNull(entry.ref)
+        val inspect = requests.review(target.workspace, "pipeline.inspect", target.graphFingerprint,
+            "Open ${entry.name} at ${ref.identity}?") ?: return
+        val selection = PipelineRequest(target, ref, null, emptyList(), null, inspect, entry)
+        val graph = requests.query<PipelineGraph>(selection, SargaWorkflowServer::pipelineGraph)
+        views.show(entry.name, pipelineSummary(graph))
+        if (!run) return
+        check(entry.runnable) { "The selected SDK registration has no runnable pipeline." }
+        val stages = listOf(null to "Whole pipeline") + graph.nodes.map { it.id to it.label }
+        val (stageId, label) = requests.choose("Pipeline Execution Scope", stages) { it.second } ?: return
+        val action = if (stageId == null) "pipeline.run" else "pipeline.stage"
+        val grant = requests.review(target.workspace, action, target.graphFingerprint,
+            "Run $label at ${graph.revision}?") ?: return
+        val output = requests.run<PipelineRun>("Run ${entry.name}", selection.copy(stageId = stageId, grant = grant),
+            send = SargaWorkflowServer::runPipeline)
+        views.show("Pipeline Evidence", IntellijEvidenceViews.describe(ref, output.states.mapValues { it.value.name },
+            output.diagnostics, output.evidence))
+    }
+
+    suspend fun asset(file: VirtualFile?, convert: Boolean) {
+        val target = projects.activeTarget(file) ?: return
+        val term = requests.text("Search Sarga Assets", "Asset name or path") ?: return
+        val locations = file?.takeIf { it.isInLocalFileSystem }?.toNioPath()?.toUri()?.let(::listOf).orEmpty()
+        val assets = pages { cursor ->
+            requests.query<Page<AssetView>>(AssetQuery(target, term, null, null, cursor, locations), SargaWorkflowServer::assets)
+        }
+        val chosen = requests.choose("Sarga Asset", assets) { "${it.asset.format} · ${it.asset.uri}" } ?: return
+        val view = requests.query<AssetView>(chosen.asset, SargaWorkflowServer::asset)
+        val related = view.dependencies + view.usedBy + view.variants + view.previews
+        views.show("Sarga Asset", IntellijEvidenceViews.describe(view.asset, view.metadata + view.settings, view.diagnostics, related))
+        if (!convert) return
+        val recipe = requests.text("Convert Asset", "Declared SDK recipe")?.trim()?.takeIf(String::isNotEmpty) ?: return
+        val destination = requests.text("Convert Asset", "Absolute output path")?.let(Path::of)?.also {
+            require(it.isAbsolute) { "Select an absolute output path." }
+        }?.toUri() ?: return
+        val grant = requests.review(target.workspace, "asset.convert", target.graphFingerprint,
+            "Convert ${view.asset.identity} with $recipe to $destination?") ?: return
+        val result = requests.run<AssetView>("Convert Sarga asset", AssetConversion(view.asset, target, recipe, destination, grant),
+            send = SargaWorkflowServer::convert)
+        views.show("Converted Asset", IntellijEvidenceViews.describe(result.asset, result.metadata, result.diagnostics, result.variants))
+    }
+
+    suspend fun storyboard(file: VirtualFile?, run: Boolean) {
+        val target = projects.activeTarget(file) ?: return
+        val boards = pages { cursor ->
+            requests.query<Page<StoryboardView>>(BoardList(target, cursor), SargaWorkflowServer::storyboards)
+        }
+        val selection = requests.choose("Sarga Storyboard", boards) { "${it.title} · ${it.revision}" } ?: return
+        val board = requests.query<StoryboardView>(selection.board, SargaWorkflowServer::storyboard)
+        val rows = board.shots.sortedBy { it.position }.joinToString("\n\n") { shot ->
+            listOf("${shot.position}  ${shot.title}", "Start ${shot.start ?: "—"}  Length ${shot.length ?: "—"}",
+                (shot.annotations + shot.cues).joinToString("\n"), shot.media.joinToString("\n") { it.uri.toString() })
+                .filter(String::isNotBlank).joinToString("\n")
+        }
+        views.show(board.title, IntellijEvidenceViews.describe(board.board, mapOf("Revision" to board.revision),
+            board.diagnostics, board.outputs) + "\n" + rows)
+        if (run) {
+            val grant = requests.review(target.workspace, "storyboard.run", target.graphFingerprint,
+                "Produce ${board.title} at ${board.revision}?") ?: return
+            val outputs = requests.run<List<ArtefactRef>>("Produce Storyboard", Confirmed(board.board, grant),
+                send = SargaWorkflowServer::runBoard)
+            views.show("Storyboard Outputs", IntellijEvidenceViews.describe(board.board, related = outputs))
+        } else {
+            val shot = requests.choose("Preview Storyboard Shot", board.shots) { it.title } ?: return
+            val ref = shot.media.singleOrNull() ?: chooseRef("Shot Media", shot.media) ?: return
+            val preview = ShotPreview(board.board, shot.id, shot.start ?: Duration.ZERO, ref)
+            views.media(shot.title, requests.query<MediaView>(preview, SargaWorkflowServer::shotPreview))
+        }
+    }
+
+    suspend fun media(file: VirtualFile?, render: Boolean) {
+        val target = projects.activeTarget(file) ?: return
+        val ref = chooseRef("Sarga Media Source", artefacts(target)) ?: return
+        val base = MediaRequest(target, ref, null, null, null, null, null)
+        if (!render) {
+            views.media("Sarga Media", requests.query<MediaView>(base, SargaWorkflowServer::preview))
+            return
+        }
+        val ranges = requests.text("Render Frame Range", "Enter the first and last frame, for example 10:20") ?: return
+        val parts = ranges.split(':')
+        val frames = parts.mapNotNull { it.trim().toLongOrNull() }
+        require(parts.size == 2 && frames.size == 2 && frames[0] >= 0 && frames[1] >= frames[0]) { "Enter two ordered whole frame numbers." }
+        val profile = requests.text("Render Profile", "Use the declared default if blank", "") ?: return
+        val grant = requests.review(target.workspace, "media.render", target.graphFingerprint,
+            "Render ${ref.identity}, $ranges, with ${profile.ifBlank { "the default profile" }}?") ?: return
+        val selection = base.copy(firstFrame = frames[0], lastFrame = frames[1], profile = profile.ifBlank { null }, grant = grant)
+        val output = requests.run<RenderResult>("Render Sarga Media", selection, send = SargaWorkflowServer::render)
+        views.show("Render Evidence", IntellijEvidenceViews.describe(ref,
+            mapOf("Missing frames" to output.missingFrames.joinToString()), output.diagnostics, output.outputs))
+    }
+
+    suspend fun openNative(file: VirtualFile?) {
+        val target = projects.activeTarget(file) ?: return
+        val ref = chooseRef("Sarga Native Tool Output", artefacts(target)) ?: return
+        val kind = requests.choose("Sarga Native Tool", listOf("Asset", "Media")) { it } ?: return
+        val grant = requests.review(target.workspace, "${kind.lowercase()}.open-native", target.graphFingerprint,
+            "Open ${ref.uri} in its configured native tool?") ?: return
+        val returned = requests.query<URI>(Confirmed(ref, grant), SargaWorkflowServer::openNative)
+        withContext(Dispatchers.EDT) { BrowserUtil.browse(returned) }
+    }
+
+    suspend fun delivery(file: VirtualFile?) {
+        val target = projects.activeTarget(file) ?: return
+        val channels = requests.query<List<DeliveryChannel>>(target, SargaWorkflowServer::channels)
+        val channel = requests.choose("Distribution Channel", channels) { "${it.label} · ${it.destination ?: it.kind}" } ?: return
+        val refs = artefacts(target)
+        val outputs = requests.chooseMultiple("Select Delivery Outputs", refs) { "${it.format} · ${it.identity} · ${it.uri}" }
+        if (outputs.isEmpty()) return
+        val plan = requests.query<DeliveryPlan>(DeliveryRequest(target, channel.id, outputs), SargaWorkflowServer::prepareDelivery)
+        val details = "${plan.channel.destination ?: plan.channel.label}\n" +
+            plan.request.outputs.joinToString("\n") { "${it.identity} · ${it.uri}" }
+        views.show("Delivery Review", details + "\n" + plan.diagnostics.joinToString("\n") { it.message })
+        if ("submit" !in plan.channel.capabilities.available) return
+        val grant = requests.review(target.workspace, "delivery.submit", plan.approvalFingerprint, "Submit reviewed outputs?\n$details")
+            ?: return
+        val receipt = requests.run<DeliveryReceipt>("Submit Reviewed Outputs", Confirmed(plan, grant),
+            send = SargaWorkflowServer::submitDelivery)
+        views.show("Delivery Receipt", receipt.status + "\n" +
+            listOfNotNull(receipt.receipt).plus(receipt.evidence).joinToString("\n") { it.uri.toString() })
+    }
+
+    private suspend fun artefacts(target: TargetRef): List<ArtefactRef> = pages { cursor ->
+        requests.query<Page<ArtefactView>>(ArtefactQuery(target, null, null, cursor), SargaWorkflowServer::artefacts)
+    }.map { it.ref }
+
+    private suspend fun chooseRef(title: String, refs: List<ArtefactRef>): ArtefactRef? =
+        requests.choose(title, refs) { "${it.format} · ${it.identity} · ${it.uri}" }
+
+    private suspend fun <T> pages(query: suspend (String?) -> Page<T>): List<T> = buildList {
+        val first = query(null)
+        addAll(first.items)
+        val visited = mutableSetOf<String>()
+        var next = first.next
+        while (next != null) {
+            check(visited.add(next)) { "The Sarga provider repeated a catalogue cursor." }
+            val page = query(next)
+            check(page.revision == first.revision) { "The Sarga catalogue changed. Open the selection again." }
+            addAll(page.items)
+            next = page.next
+        }
+    }
+
+    private fun pipelineSummary(graph: PipelineGraph): String = buildString {
+        appendLine("${if (graph.resolved) "Resolved" else "Authored"} graph · ${graph.revision}")
+        val labels = graph.nodes.associate { it.id to it.label }
+        for (stage in graph.nodes) {
+            appendLine()
+            appendLine(stage.label)
+            stage.inputTypes.forEach { (slot, type) -> appendLine("  Input $slot · $type") }
+            stage.outputTypes.forEach { (slot, type) -> appendLine("  Output $slot · $type") }
+            stage.destination?.let { appendLine("  Output destination $it") }
+        }
+        appendLine()
+        appendLine("Stage dependencies")
+        graph.dependencies.forEach { (node, parents) -> parents.forEach { appendLine("${labels[it] ?: it} → ${labels[node] ?: node}") } }
+        appendLine()
+        appendLine("Typed handoffs")
+        graph.handoffs.forEach {
+            appendLine("${labels[it.fromNode]}.${it.fromSlot} → ${labels[it.toNode]}.${it.toSlot} · ${it.contract.orEmpty()}")
+        }
+        graph.diagnostics.forEach { appendLine("${it.code} · ${it.message}") }
+    }
+}

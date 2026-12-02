@@ -1,7 +1,79 @@
+import org.jetbrains.intellij.platform.gradle.TestFrameworkType
+import org.jetbrains.intellij.platform.gradle.tasks.PrepareSandboxTask
+
 plugins {
     id("sarga-ide.jvm-module")
+    id("org.jetbrains.intellij.platform")
 }
 
 dependencies {
     implementation(project(":sarga-ide-plugin:shared.contracts"))
+    implementation(libs.tm4e.core)
+    implementation(libs.joni)
+    testImplementation("junit:junit:4.13.2")
+    testRuntimeOnly("org.junit.vintage:junit-vintage-engine:${libs.versions.junit.get()}")
+    "integrationTestImplementation"(libs.gson)
+
+    intellijPlatform {
+        intellijIdea(libs.versions.intellij)
+        testFramework(TestFrameworkType.Platform)
+    }
+}
+
+intellijPlatform {
+    pluginConfiguration {
+        version.set("1.0.0")
+        ideaVersion {
+            sinceBuild.set("261.26222.65")
+            untilBuild.set("261.*")
+        }
+    }
+}
+
+kotlin.target.compilations.named("integrationTest") {
+    associateWith(kotlin.target.compilations.getByName("main"))
+}
+
+val catalogueResources = project(":sarga-ide-plugin:authoring.completion")
+    .layout.projectDirectory.dir("src/main/resources/catalogue")
+val grammarLicenses = project(":sarga-catalogue-generator:generation")
+    .layout.projectDirectory.dir("src/main/resources/grammars")
+val grammarExtractor = rootProject.layout.projectDirectory.file("build-logic/scripts/extract-grammars.mjs")
+val syntaxDirectory = layout.buildDirectory.dir("syntaxes")
+val extractGrammars = tasks.register<Exec>("extractGrammars") {
+    inputs.dir(catalogueResources)
+    inputs.file(grammarExtractor)
+    outputs.dir(syntaxDirectory)
+    commandLine("node", grammarExtractor.asFile, catalogueResources.asFile, syntaxDirectory.get().asFile)
+}
+tasks.processResources {
+    dependsOn(extractGrammars)
+    from(syntaxDirectory) { into("syntaxes") }
+    from(grammarLicenses) {
+        include("LICENSE-*.txt")
+        into("licenses")
+    }
+}
+
+tasks.withType<PrepareSandboxTask>().configureEach {
+    for (name in listOf("language-server", "debug-protocol")) {
+        val server = project(":sarga-ide-plugin:adapter.$name")
+        dependsOn("${server.path}:installDist")
+        from(server.layout.buildDirectory.dir("install/${server.name}/lib")) {
+            into(pluginName.map { "$it/servers/$name/lib" })
+        }
+    }
+}
+
+configurations.runtimeClasspath {
+    exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
+}
+
+val pluginZip = tasks.named<Zip>("buildPlugin")
+tasks.named<Test>("integrationTest") {
+    dependsOn(pluginZip)
+    inputs.file(pluginZip.flatMap { it.archiveFile })
+    doFirst {
+        systemProperty("sarga.intellij.zip", pluginZip.get().archiveFile.get().asFile.absolutePath)
+    }
 }

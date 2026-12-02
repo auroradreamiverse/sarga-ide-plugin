@@ -30,11 +30,12 @@ val compileTypeScript = tasks.register<Exec>("compileTypeScript") {
     commandLine(npm, "run", "compile")
 }
 
+val grammarExtractor = rootProject.layout.projectDirectory.file("build-logic/scripts/extract-grammars.mjs")
 val extractGrammars = tasks.register<Exec>("extractGrammars") {
     inputs.dir(catalogueDirectory)
-    inputs.file("scripts/extract-grammars.mjs")
+    inputs.file(grammarExtractor)
     outputs.dir(syntaxDirectory)
-    commandLine("node", file("scripts/extract-grammars.mjs"), catalogueDirectory.asFile, syntaxDirectory.get().asFile)
+    commandLine("node", grammarExtractor.asFile, catalogueDirectory.asFile, syntaxDirectory.get().asFile)
 }
 
 val stageExtension = tasks.register<Sync>("stageExtension") {

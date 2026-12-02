@@ -1,3 +1,5 @@
+import org.jetbrains.intellij.platform.gradle.extensions.intellijPlatform
+
 pluginManagement {
     includeBuild("build-logic")
     repositories {
@@ -6,10 +8,22 @@ pluginManagement {
     }
 }
 
+plugins {
+    id("org.jetbrains.intellij.platform.settings") version "2.20.1"
+}
+
+// The IDE supplies Kotlin for its plugin. Standalone tools still need their own standard library.
+gradle.lifecycle.beforeProject {
+    if (path != ":sarga-ide-plugin:adapter.intellij") {
+        extensions.extraProperties.set("kotlin.stdlib.default.dependency", "true")
+    }
+}
+
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         mavenCentral()
+        intellijPlatform { defaultRepositories() }
         exclusiveContent {
             forRepository {
                 maven("https://repo.gradle.org/gradle/libs-releases") {

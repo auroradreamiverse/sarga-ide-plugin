@@ -1,0 +1,115 @@
+# Project actions, run configurations and test results
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+IntellijRequests: "IntellijRequests" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(send)": ""
+  "+ query(input, send)": ""
+}
+
+SargaWorkflowServer: "SargaWorkflowServer" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ openProject(request)": ""
+  "+ selectTarget(request)": ""
+}
+
+IntellijProjectActions: "IntellijProjectActions" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ currentProject(file)": ""
+  "+ activeTarget(file)": ""
+}
+
+SargaProjectAction: "SargaProjectAction" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ actionPerformed(event)": ""
+  "+ perform(actions, file)": ""
+}
+
+SargaWorkflowAction: "SargaWorkflowAction" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ actionPerformed(event)": ""
+  "+ refresh(project, file, requests)": ""
+}
+
+IntellijRunDebugViews: "IntellijRunDebugViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ build(file)": ""
+  "+ buildAndRun(file, debug)": ""
+}
+
+SargaRunConfigurationType: "SargaRunConfigurationType" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ createTemplateConfiguration(project)": ""
+}
+
+SargaRunConfiguration: "SargaRunConfiguration" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ getOptions()": ""
+  "+ getConfigurationEditor()": ""
+}
+
+SargaRunOptions: "SargaRunOptions" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ module": ""
+  "+ target": ""
+}
+
+SargaRunSettingsEditor: "SargaRunSettingsEditor" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ createEditor()": ""
+  "+ resetEditorFrom(configuration)": ""
+}
+
+SargaProgramRunner: "SargaProgramRunner" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ getRunnerId()": ""
+  "+ canRun(executorId, profile)": ""
+}
+
+SargaRunState: "SargaRunState" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ execute(executor, runner)": ""
+}
+
+SargaOperationProcess: "SargaOperationProcess" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ retain(operation)": ""
+  "+ finished(exit)": ""
+}
+
+IntellijTesting: "IntellijTesting" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ run(file)": ""
+  "+ show(test, destinations, result)": ""
+}
+
+SargaProjectAction -> IntellijProjectActions: "selects context"
+SargaWorkflowAction -> IntellijRunDebugViews: "runs workflow"
+SargaWorkflowAction -> IntellijTesting: "presents test outcomes"
+IntellijProjectActions -> IntellijRequests: "previews and applies"
+IntellijRequests -> SargaWorkflowServer: "sends typed requests"
+IntellijRunDebugViews -> IntellijRequests: "builds and runs"
+IntellijTesting -> IntellijRequests: "gets outcomes"
+SargaRunConfigurationType -> SargaRunConfiguration: "creates"
+SargaProgramRunner -> SargaRunConfiguration: "accepts"
+SargaRunConfiguration -> SargaRunOptions: "stores"
+SargaRunConfiguration -> SargaRunSettingsEditor: "edits"
+SargaRunConfiguration -> SargaRunState: "starts"
+SargaRunState -> IntellijRunDebugViews: "runs selection"
+SargaRunState -> SargaOperationProcess: "reports lifetime"

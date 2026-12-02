@@ -1,0 +1,71 @@
+<idea-plugin>
+    <id>aurora.dreamiverse.sarga.ide</id>
+    <name>Sarga</name>
+    <vendor>Aurora Dreamiverse</vendor>
+    <description>Author and run Sarga projects with the Sarga SDK CLI.</description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.modules.lsp</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <fileType name="Sarga" language="Sarga"
+                  implementationClass="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaFileType"
+                  fieldName="INSTANCE" extensions="sarga"/>
+        <lang.parserDefinition language="Sarga"
+                               implementationClass="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaParserDefinition"/>
+        <configurationType implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaRunConfigurationType"/>
+        <programRunner implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaProgramRunner"/>
+        <xdebugger.breakpointType implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaBreakpointType"/>
+        <toolWindow id="Sarga" anchor="right" canCloseContents="true"
+                    factoryClass="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaToolWindow"/>
+        <editorHighlighterProvider filetype="Sarga"
+                                   implementationClass="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaEditorHighlighterProvider"/>
+    </extensions>
+    <extensions defaultExtensionNs="com.intellij.platform.lsp">
+        <integrationProvider implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.IntellijSourceFeatures"/>
+    </extensions>
+
+    <actions>
+        <group id="Sarga.ProjectActions" text="Sarga" popup="true">
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+            <action id="Sarga.NewProject" class="aurora.dreamiverse.sarga.ide.adapter.intellij.NewSargaProject" text="New Sarga Project"/>
+            <action id="Sarga.NewModule" class="aurora.dreamiverse.sarga.ide.adapter.intellij.NewSargaModule" text="New Sarga Module"/>
+            <action id="Sarga.NewSubmodule" class="aurora.dreamiverse.sarga.ide.adapter.intellij.NewSargaSubmodule" text="New Sarga Submodule"/>
+            <action id="Sarga.ImportProject" class="aurora.dreamiverse.sarga.ide.adapter.intellij.ImportSargaProject" text="Import Sarga Project"/>
+            <action id="Sarga.SelectTarget" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SelectSargaTarget" text="Select Sarga Target"/>
+        </group>
+        <group id="Sarga.Workflows" text="Sarga Workflows" popup="true">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+            <group id="Sarga.Workflows.Project" text="Project" popup="true">
+                <action id="Sarga.Refresh" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Refresh Sarga Project from Gradle"/>
+                <action id="Sarga.Documentation" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Open Sarga Documentation"/>
+                <action id="Sarga.Example" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Open or Run Sarga Example"/>
+            </group>
+            <group id="Sarga.Workflows.Execution" text="Build, Run and Test" popup="true">
+                <action id="Sarga.Build" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Build Sarga Target"/>
+                <action id="Sarga.BuildAndRun" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Build and Run Sarga Target"/>
+                <action id="Sarga.LaunchSaved" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Run Saved Sarga Build"/>
+                <action id="Sarga.Debug" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Debug Sarga Target"/>
+                <action id="Sarga.Attach" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Attach to Sarga Run"/>
+                <action id="Sarga.Stop" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Stop Sarga Run"/>
+                <action id="Sarga.Rerun" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Rerun Sarga Role"/>
+                <action id="Sarga.InspectRuntime" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Inspect Sarga Runtime"/>
+                <action id="Sarga.CaptureRuntime" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Capture Sarga Runtime"/>
+                <action id="Sarga.Tests" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Run Sarga Tests"/>
+            </group>
+            <group id="Sarga.Workflows.Creative" text="Artefacts and Creative Workflows" popup="true">
+                <action id="Sarga.Artefact" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Inspect Saved Sarga Artefact"/>
+                <action id="Sarga.Pipeline" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="View Sarga Pipeline"/>
+                <action id="Sarga.RunPipeline" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Run Sarga Pipeline"/>
+                <action id="Sarga.Asset" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Inspect Sarga Asset"/>
+                <action id="Sarga.ConvertAsset" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Convert Sarga Asset"/>
+                <action id="Sarga.Storyboard" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="View Sarga Storyboard"/>
+                <action id="Sarga.RunStoryboard" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Produce Sarga Storyboard"/>
+                <action id="Sarga.Media" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Preview Sarga Media"/>
+                <action id="Sarga.Render" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Render Sarga Frame Range"/>
+                <action id="Sarga.OpenNative" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Open in Native Sarga Tool"/>
+                <action id="Sarga.Delivery" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Review Sarga Delivery"/>
+            </group>
+        </group>
+    </actions>
+</idea-plugin>
