@@ -1,0 +1,27 @@
+# Public CLI pipeline operations
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkPipelineProvider: "SdkPipelineProvider" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ discover(query) → Result<Page<PipelineEntry>>": ""
+  "+ graph(request) → Result<PipelineGraph>": ""
+  "+ run(request) → Operation<PipelineRun>": ""
+}
+
+SdkPipelineCatalogue: "SdkPipelineCatalogue" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ page(target, term, cursor, execute) → Result<Page<PipelineEntry>>": ""
+}
+
+SdkPipelineGraphReader: "SdkPipelineGraphReader" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(file, ref) → PipelineGraph": ""
+}
+
+SdkPipelineProvider -> SdkPipelineCatalogue: "lists and checks registrations"
+SdkPipelineProvider -> SdkPipelineGraphReader: "projects canonical YAML"

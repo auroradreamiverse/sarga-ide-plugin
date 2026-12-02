@@ -6,8 +6,30 @@ direction: down
 PipelinePort: "«interface»\nPipelinePort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ discover(query) → Result<Page<PipelineEntry>>": ""
   "+ graph(request) → Result<PipelineGraph>": ""
   "+ run(request) → Operation<PipelineRun>": ""
+}
+
+PipelineQuery: "«record»\nPipelineQuery" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ term: String?": ""
+  "+ cursor: String?": ""
+  "+ grant: ActionGrant": ""
+}
+
+PipelineEntry: "«record»\nPipelineEntry" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ name: String": ""
+  "+ version: Int": ""
+  "+ origin: String": ""
+  "+ runnable: Boolean": ""
+  "+ ref: ArtefactRef?": ""
+  "+ revision: String": ""
 }
 
 PipelineRequest: "«record»\nPipelineRequest" {
@@ -19,6 +41,7 @@ PipelineRequest: "«record»\nPipelineRequest" {
   "+ inputs: List<ArtefactRef>": ""
   "+ profile: String?": ""
   "+ grant: ActionGrant?": ""
+  "+ registration: PipelineEntry?": ""
 }
 
 PipelineGraph: "«record»\nPipelineGraph" {
@@ -28,6 +51,9 @@ PipelineGraph: "«record»\nPipelineGraph" {
   "+ revision: String": ""
   "+ nodes: List<PipelineNode>": ""
   "+ handoffs: List<PipelineHandoff>": ""
+  "+ resolved: Boolean": ""
+  "+ dependencies: Map<String, List<String>>": ""
+  "+ diagnostics: List<Diagnostic>": ""
 }
 
 PipelineNode: "«record»\nPipelineNode" {
@@ -48,13 +74,14 @@ PipelineHandoff: "«record»\nPipelineHandoff" {
   "+ fromSlot: String": ""
   "+ toNode: String": ""
   "+ toSlot: String": ""
-  "+ contract: String": ""
+  "+ contract: String?": ""
 }
 
 PipelineRun: "«record»\nPipelineRun" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ graph: PipelineGraph": ""
+  "+ graph: PipelineGraph?": ""
+  "+ pipeline: ArtefactRef": ""
   "+ states: Map<String, OperationPhase>": ""
   "+ evidence: List<ArtefactRef>": ""
   "+ diagnostics: List<Diagnostic>": ""
@@ -65,3 +92,5 @@ PipelinePort -> PipelineRun: "uses" {style.stroke-width: 2}
 PipelineGraph -> PipelineNode: "uses" {style.stroke-width: 2}
 PipelineGraph -> PipelineHandoff: "uses" {style.stroke-width: 2}
 PipelineRun -> PipelineGraph: "uses" {style.stroke-width: 2}
+PipelinePort -> PipelineQuery: "uses" {style.stroke-width: 2}
+PipelineRequest -> PipelineEntry: "uses" {style.stroke-width: 2}

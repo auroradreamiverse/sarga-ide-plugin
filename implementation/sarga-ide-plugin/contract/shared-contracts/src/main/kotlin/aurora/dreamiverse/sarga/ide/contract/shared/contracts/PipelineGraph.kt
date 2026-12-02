@@ -6,4 +6,7 @@ data class PipelineGraph(
     val revision: String,
     val nodes: List<PipelineNode>,
     val handoffs: List<PipelineHandoff>,
+    val resolved: Boolean = true,
+    val dependencies: Map<String, List<String>> = emptyMap(),
+    val diagnostics: List<Diagnostic> = emptyList(),
 )

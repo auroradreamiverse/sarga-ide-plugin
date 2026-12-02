@@ -6,5 +6,5 @@ data class PipelineHandoff(
     val fromSlot: String,
     val toNode: String,
     val toSlot: String,
-    val contract: String,
+    val contract: String?,
 )

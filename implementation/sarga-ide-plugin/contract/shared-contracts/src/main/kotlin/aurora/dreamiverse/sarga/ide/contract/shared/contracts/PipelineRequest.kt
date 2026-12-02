@@ -8,4 +8,5 @@ data class PipelineRequest(
     val inputs: List<ArtefactRef>,
     val profile: String?,
     val grant: ActionGrant?,
+    val registration: PipelineEntry? = null,
 )

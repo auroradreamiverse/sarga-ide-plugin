@@ -13,6 +13,7 @@ SdkArtefactAccess: "«interface»\nSdkArtefactAccess" {
 SdkPipelineAccess: "«interface»\nSdkPipelineAccess" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ discover(query) → Result<Page<PipelineEntry>>": ""
   "+ graph(request) → Result<PipelineGraph>": ""
   "+ run(request) → Operation<PipelineRun>": ""
 }

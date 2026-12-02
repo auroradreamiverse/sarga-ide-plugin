@@ -9,27 +9,17 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkAssetAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkMediaAccess
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkPipelineAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkStoryboardAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 
 internal class SdkCreativeProvider(private val channel: SdkConnection) :
-    SdkPipelineAccess, SdkAssetAccess, SdkStoryboardAccess, SdkMediaAccess {
-    override fun graph(request: PipelineRequest): Result<PipelineGraph> =
-        channel.unsupported("a resolved pipeline graph or stage-level run")
-
-    override fun run(request: PipelineRequest): Operation<PipelineRun> =
-        channel.unsupportedOperation("a resolved pipeline graph or stage-level run")
-
+    SdkAssetAccess, SdkStoryboardAccess, SdkMediaAccess {
     override fun search(query: AssetQuery): Result<Page<AssetView>> =
         channel.unsupported("typed asset operations")
 

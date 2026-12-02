@@ -8,6 +8,7 @@ PipelineService: "PipelineService" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- sdk: SdkPipelineAccess": ""
   "- projector: PipelineProjection": ""
+  "+ discover(query) → Result<Page<PipelineEntry>>": ""
   "+ graph(request) → Result<PipelineGraph>": ""
   "+ run(request) → Operation<PipelineRun>": ""
 }
@@ -19,12 +20,22 @@ PipelineProjection: "PipelineProjection" {
   "+ apply(previous, event) → Result<PipelineRun>": ""
 }
 
+PipelineOperation: "PipelineOperation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ events() → Stream<OperationEvent<PipelineRun>>": ""
+  "+ cancel() → Result<Unit>": ""
+}
+
 PipelinePort: "«interface»\nPipelinePort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ discover(query) → Result<Page<PipelineEntry>>": ""
   "+ graph(request) → Result<PipelineGraph>": ""
   "+ run(request) → Operation<PipelineRun>": ""
 }
 
 PipelineService -> PipelinePort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
-PipelineService -> PipelineProjection: "uses" {style.stroke-width: 2}
+PipelineService -> PipelineOperation: "wraps execution" {style.stroke-width: 2}
+PipelineOperation -> PipelineProjection: "checks events" {style.stroke-width: 2}
