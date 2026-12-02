@@ -7,11 +7,11 @@ import org.gradle.tooling.GradleConnector
 import java.nio.file.Files
 import java.nio.file.Path
 
-class GradleConnections(private val results: GradleResultMapper = GradleResultMapper()) : AutoCloseable {
-    private val connections = mutableMapOf<Uri, GradleConnection>()
+class GradleConnections(internal val results: GradleResultMapper = GradleResultMapper()) : AutoCloseable {
+    private val connections = mutableMapOf<WorkspaceRef, GradleConnection>()
 
     val roots: Set<Uri>
-        @Synchronized get() = connections.keys.toSet()
+        @Synchronized get() = connections.keys.mapTo(mutableSetOf(), WorkspaceRef::root)
 
     @Synchronized
     fun acquire(workspace: WorkspaceRef): Result<GradleConnection> {
@@ -19,7 +19,7 @@ class GradleConnections(private val results: GradleResultMapper = GradleResultMa
             val root = Path.of(workspace.root).toRealPath()
             val wrapper = root.resolve("gradle/wrapper/gradle-wrapper.properties")
             check(Files.isRegularFile(wrapper)) { "No Gradle wrapper configuration exists at $wrapper." }
-            Result.success(connections.getOrPut(workspace.root) {
+            Result.success(connections.getOrPut(workspace.copy(revision = 0)) {
                 val connection = GradleConnector.newConnector()
                     .forProjectDirectory(root.toFile())
                     .useBuildDistribution()
@@ -33,7 +33,7 @@ class GradleConnections(private val results: GradleResultMapper = GradleResultMa
 
     @Synchronized
     fun close(workspace: WorkspaceRef) {
-        connections.remove(workspace.root)?.close()
+        connections.remove(workspace.copy(revision = 0))?.close()
     }
 
     @Synchronized

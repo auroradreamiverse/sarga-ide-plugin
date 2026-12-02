@@ -21,7 +21,12 @@ import java.util.HexFormat
 import java.util.Properties
 
 class GradleResultMapper {
-    internal fun model(workspace: WorkspaceRef, root: Path, build: GradleProject): GradleBuildModel {
+    internal fun model(
+        workspace: WorkspaceRef,
+        root: Path,
+        build: GradleProject,
+        inspection: GradleTargetInspection,
+    ): GradleBuildModel {
         val dialect = dialect(root)
         val projects = flatten(build).sortedBy(GradleProject::getPath)
         val tasks = projects.flatMap { it.tasks.map { task -> task.path } }.distinct().sorted()
@@ -30,11 +35,18 @@ class GradleResultMapper {
                 .joinToString("\u0000").toByteArray(),
         )
         val targets = projects.flatMap { project ->
-            project.tasks.mapNotNull { task ->
-                val target = task.name.takeIf { it.startsWith("sargaCompile__") }?.removePrefix("sargaCompile__")
-                target?.takeIf(String::isNotBlank)?.let {
-                    target(workspace, project, it, dialect, fingerprint)
-                }
+            val names = project.tasks.map { it.name }.toSet()
+            names.mapNotNull { name ->
+                when {
+                    name.startsWith("sargaInspect__") -> name.removePrefix("sargaInspect__")
+                    name.startsWith("sargaCompile__") -> name.removePrefix("sargaCompile__")
+                    else -> null
+                }?.takeIf(String::isNotBlank)
+            }.distinct().map { name ->
+                val inspect = project.tasks.firstOrNull { it.name == "sargaInspect__$name" }?.path
+                val directory = project.projectDirectory.toPath().toAbsolutePath().normalize()
+                val details = inspect?.let { inspection.read(it, directory, project.path, name) }
+                target(workspace, project, name, dialect, fingerprint, details)
             }
         }.sortedWith(compareBy({ it.ref.module }, { it.ref.target }))
         val snapshot = ProjectSnapshot(workspace, dialect, targets, targets.singleOrNull()?.ref, emptyList())
@@ -63,10 +75,10 @@ class GradleResultMapper {
         return BuildOutput(build, artefact, listOfNotNull(artefact), reused, emptyList())
     }
 
-    private fun dialect(root: Path): SourceDialect {
+    internal fun dialect(root: Path): SourceDialect {
         val properties = Properties()
         val settings = root.resolve("gradle.properties")
-        if (Files.isRegularFile(settings)) Files.newBufferedReader(settings).use(properties::load)
+        if (Files.isRegularFile(settings)) Files.newInputStream(settings).use(properties::load)
         val configured = properties.getProperty("sarga.dialect")?.trim() ?: SourceDialect.KOTLIN.id
         return requireNotNull(SourceDialect.entries.firstOrNull { it.id == configured }) {
             "Sarga project setting sarga.dialect must be kotlin or java."
@@ -79,17 +91,22 @@ class GradleResultMapper {
         name: String,
         dialect: SourceDialect,
         fingerprint: String,
+        details: GradleTargetDetails?,
     ): TargetModel {
         val sourceSet = if (project.tasks.any { it.name == "sargaTest__$name" }) "test" else "main"
         val source = project.projectDirectory.toPath().resolve("src/$sourceSet/sarga")
-        val output = project.projectDirectory.toPath().resolve("build/sarga/targets/$name/compiled/code.jar")
+        val output = if (project.tasks.any { it.name == "sargaCompile__$name" }) {
+            listOf(project.projectDirectory.toPath().resolve("build/sarga/targets/$name/compiled/code.jar").toUri())
+        } else {
+            emptyList()
+        }
         val ref = TargetRef(workspace, project.path, name, System.getenv("SARGA_HOME") ?: "sarga", fingerprint, dialect)
         return TargetModel(
             ref,
-            listOf(source.toUri()),
-            listOf(output.toUri()),
-            emptyList(),
-            emptyList(),
+            details?.sources ?: listOf(source.toUri()),
+            output,
+            details?.dependencies.orEmpty(),
+            details?.profileIds.orEmpty(),
             CapabilitySet(setOf("gradle"), emptyMap(), fingerprint),
         )
     }

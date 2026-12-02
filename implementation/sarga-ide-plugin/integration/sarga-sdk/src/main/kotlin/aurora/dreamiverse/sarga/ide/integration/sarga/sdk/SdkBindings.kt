@@ -38,13 +38,7 @@ class SdkBindings : AutoCloseable {
             }
             val modules = installedModules(executable, root)
             val connection = SdkConnection(executable, target.workspace, version.removePrefix("Sarga "), commands, modules)
-            sessions.entries.removeIf { (workspace, session) ->
-                if (workspace.root != target.workspace.root) false
-                else {
-                    session.second.close()
-                    true
-                }
-            }
+            existing?.second?.close()
             sessions[target.workspace] = target.sdk to connection
             Result.success(connection)
         } catch (failure: Exception) {
@@ -54,7 +48,11 @@ class SdkBindings : AutoCloseable {
 
     @Synchronized
     fun release(workspace: WorkspaceRef) {
-        sessions.remove(workspace)?.second?.close()
+        sessions.entries.removeIf { (bound, session) ->
+            val sameWorkspace = workspace.id == bound.id && workspace.root == bound.root
+            if (sameWorkspace) session.second.close()
+            sameWorkspace
+        }
     }
 
     @Synchronized

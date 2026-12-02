@@ -12,6 +12,7 @@ ProjectModelService: "ProjectModelService" {
   "+ open(root) → Result<ProjectSnapshot>": ""
   "+ refresh(workspace, grant) → Operation<ProjectSnapshot>": ""
   "+ select(target) → Result<TargetModel>": ""
+  "+ forSource(workspace, uri) → Result<List<TargetModel>>": ""
   "+ current(workspace) → Result<ProjectSnapshot>": ""
   "+ close(workspace) → Unit": ""
 }
@@ -19,10 +20,12 @@ ProjectModelService: "ProjectModelService" {
 WorkspaceModels: "WorkspaceModels" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- active: Map<String, ProjectSnapshot>": ""
+  "- active: Map<Uri, ProjectSnapshot>": ""
+  "+ open(root, dialect) → ProjectSnapshot": ""
   "+ read(workspace) → Result<ProjectSnapshot>": ""
   "+ publish(previous, model) → Result<ProjectSnapshot>": ""
-  "+ discard(workspace) → Unit": ""
+  "+ select(target) → Result<TargetModel>": ""
+  "+ discard(workspace) → WorkspaceRef?": ""
 }
 
 TargetResolver: "TargetResolver" {
@@ -39,10 +42,21 @@ ProjectModelPort: "«interface»\nProjectModelPort" {
   "+ open(root) → Result<ProjectSnapshot>": ""
   "+ refresh(workspace, grant) → Operation<ProjectSnapshot>": ""
   "+ select(target) → Result<TargetModel>": ""
+  "+ forSource(workspace, uri) → Result<List<TargetModel>>": ""
   "+ current(workspace) → Result<ProjectSnapshot>": ""
   "+ close(workspace) → Unit": ""
 }
 
-ProjectModelService -> TargetResolver: "resolves selections through" {style.stroke-width: 2}
+ProjectImport: "ProjectImport" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ start() → Unit": ""
+  "+ events() → Stream<OperationEvent<ProjectSnapshot>>": ""
+  "+ cancel() → Result<Unit>": ""
+}
+
+ProjectModelService -> ProjectImport: "starts and cancels" {style.stroke-width: 2}
+ProjectImport -> WorkspaceModels: "publishes one revised snapshot" {style.stroke-width: 2}
+ProjectModelService -> TargetResolver: "resolves" {style.stroke-width: 2}
 ProjectModelService -> ProjectModelPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
 ProjectModelService -> WorkspaceModels: "uses" {style.stroke-width: 2}

@@ -8,9 +8,23 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleBuildModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleTaskRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import java.nio.file.Path
 
-class GradleAdapter(private val connections: GradleConnections = GradleConnections()) : GradleAccess, AutoCloseable {
+class GradleAdapter(
+    private val connections: GradleConnections = GradleConnections(),
+) : GradleAccess, AutoCloseable {
+    override fun dialect(root: Uri): Result<SourceDialect> =
+        try {
+            Result.success(connections.results.dialect(Path.of(root)))
+        } catch (failure: Exception) {
+            Result.failure(listOf(gradleDiagnostic("gradle.dialect", failure.message ?: failure.javaClass.simpleName)))
+        }
+
+    override fun close(workspace: WorkspaceRef) = connections.close(workspace)
+
     override fun readModel(workspace: WorkspaceRef, grant: ActionGrant): Operation<GradleBuildModel> =
         withConnection(workspace, grant, "gradle.import", GradleConnection::model)
 

@@ -1,13 +1,26 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkProjectAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 
 class SargaSdkAdapter(
     private val sessions: SdkBindings = SdkBindings(),
     private val reports: SdkResultMapper = SdkResultMapper(),
-) : AutoCloseable {
+) : SdkProjectAccess, AutoCloseable {
+    override fun capabilities(target: TargetRef): Result<CapabilitySet> =
+        when (val opened = sessions.open(target)) {
+            is Result.Failure -> opened
+            is Result.Success -> SdkProjectProvider(opened.value).capabilities(target)
+        }
+
+    override fun prepareScaffold(request: ScaffoldRequest): Result<ScaffoldPlan> =
+        sdkFailure("sdk.unsupported", "The installed Sarga SDK has no public CLI operation for scaffold preview.")
+
     fun bind(target: TargetRef): Result<SdkProviders> {
         return when (val opened = sessions.open(target)) {
             is Result.Failure -> opened
@@ -25,7 +38,7 @@ class SargaSdkAdapter(
         }
     }
 
-    fun close(workspace: WorkspaceRef) = sessions.release(workspace)
+    override fun close(workspace: WorkspaceRef) = sessions.release(workspace)
 
     override fun close() = sessions.close()
 }

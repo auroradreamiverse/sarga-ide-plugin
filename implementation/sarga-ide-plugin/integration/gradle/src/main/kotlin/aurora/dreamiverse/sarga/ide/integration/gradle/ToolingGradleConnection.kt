@@ -31,7 +31,8 @@ internal class ToolingGradleConnection(
     override fun model(workspace: WorkspaceRef): Operation<GradleBuildModel> =
         GradleOperation("gradle.import") { cancellation, _ ->
             val model = connection.model(GradleProject::class.java).withCancellationToken(cancellation).get()
-            val resolved = mapper.model(workspace, root, model)
+            val inspection = GradleTargetInspection(connection, cancellation)
+            val resolved = mapper.model(workspace, root, model, inspection)
             imported.updateAndGet { previous ->
                 if (previous != null && previous.project.workspace.revision > workspace.revision) previous else resolved
             }

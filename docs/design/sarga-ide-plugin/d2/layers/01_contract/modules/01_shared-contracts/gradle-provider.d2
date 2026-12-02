@@ -6,6 +6,8 @@ direction: down
 GradleAccess: "«interface»\nGradleAccess" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ dialect(root) → Result<SourceDialect>": ""
+  "+ close(workspace) → Unit": ""
   "+ readModel(workspace, grant) → Operation<GradleBuildModel>": ""
   "+ invoke(request) → Operation<BuildOutput>": ""
 }

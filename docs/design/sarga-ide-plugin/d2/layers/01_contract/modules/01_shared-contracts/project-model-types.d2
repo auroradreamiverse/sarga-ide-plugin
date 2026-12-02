@@ -9,6 +9,7 @@ ProjectModelPort: "«interface»\nProjectModelPort" {
   "+ open(root) → Result<ProjectSnapshot>": ""
   "+ refresh(workspace, grant) → Operation<ProjectSnapshot>": ""
   "+ select(target) → Result<TargetModel>": ""
+  "+ forSource(workspace, uri) → Result<List<TargetModel>>": ""
   "+ current(workspace) → Result<ProjectSnapshot>": ""
   "+ close(workspace) → Unit": ""
 }
@@ -41,6 +42,7 @@ DependencyView: "«record»\nDependencyView" {
   "+ kind: String": ""
   "+ sources: Uri?": ""
   "+ binary: ArtefactRef?": ""
+  "+ scope: String?": ""
 }
 
 ProjectModelPort -> ProjectSnapshot: "uses" {style.stroke-width: 2}
