@@ -4,7 +4,7 @@
 
 A single Kotlin application provides Sarga language and workflow services to both editors. Eclipse LSP4J implements the language server and Debug Adapter Protocol bindings. VS Code connects through `vscode-languageclient` in a thin TypeScript host. IntelliJ IDEA connects through the IntelliJ Platform LSP API and uses PSI where native editor extensions require it.
 
-The shared application composes the existing clients, services, and providers. The Sarga SDK CLI supplies Sarga semantics, diagnostics, and execution capabilities. The generated Kotlin and Java catalogues each contain completion entries and a highlighting grammar. The shared server selects completion data for the target dialect. Packaging extracts both native grammar resources from the same bundle. Both editors select the matching grammar and theme its token scopes.
+The shared application composes the existing clients, services, and providers. The Sarga SDK CLI supplies Sarga semantics, diagnostics, and execution capabilities. The generated Kotlin and Java catalogues each contain completion entries and a highlighting grammar. Each Sarga project declares one source dialect in its project settings. All modules, targets and `.sarga` files in that project use that dialect. The Project service resolves it once for the imported project model. The shared server selects completion data and both editors select the highlighting grammar using the same project setting. Packaging extracts both native grammars from the generated catalogue bundle.
 
 [[plugin-architecture]]
 == Architecture layers

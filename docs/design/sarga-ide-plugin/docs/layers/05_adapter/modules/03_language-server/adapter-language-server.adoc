@@ -32,7 +32,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACXIAAAkcCAIAAADclAdWAAAALWV
 |LanguageServer, LanguageClientAware, SargaTextDocumentService, SargaWorkspaceService
 
 |`SargaTextDocumentService`
-|Adapts source snapshots, requests and verified responses. Maintains document versions for the protocol session.
+|Adapts source snapshots, requests and verified responses. Maps protocol versions to the shared versioned document snapshots.
 |`didOpen(params)` +
 `didChange(params)` +
 `didClose(params)` +
@@ -43,7 +43,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACXIAAAkcCAIAAADclAdWAAAALWV
 |TextDocumentService, AuthoringClientApi, SDK capability results
 
 |`SargaWorkspaceService`
-|Receives workspace folder and configuration events and attaches target and dialect context to the session.
+|Receives workspace folder and configuration events and attaches the resolved project dialect and target context to the session.
 |`didChangeWorkspaceFolders(params)` +
 `didChangeConfiguration(params)` +
 `didChangeWatchedFiles(params)`
@@ -64,7 +64,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACXIAAAkcCAIAAADclAdWAAAALWV
 == Request flows
 
 . The editor starts the packaged JVM application over stdio. LSP4J owns message framing, lifecycle, request dispatch and cancellation. Send application logs to stderr.
-. The workspace session resolves the active target and dialect. The server verifies both generated catalogue files and selects the active dialect for completion. A target change invalidates stale requests, suggestions and semantic tokens.
+. The workspace session resolves each project's dialect through `ProjectClientApi`. The server verifies the generated catalogues and selects completion for that project. A project dialect change invalidates all prior source results for that project and sends the new mode to both hosts. A target change refreshes target-scoped results within the same dialect.
 . On completion, combine the SDK's source context with applicable generated entries. Emit native `CompletionItem` values with documentation, edits, import edits and snippet placeholders. Retain the source revision used for each edit.
 . Use standard LSP operations for navigation, references, rename, code actions, formatting, symbols, signature help, inlay hints and semantic tokens wherever the SDK exposes matching data. Omit unsupported server capabilities and avoid issuing stale results after cancellation.
 . For project creation, examples, compiled artefact inspection, pipeline and storyboard views, asset previews, run, tests and delivery, use typed `sarga/*` requests only where the standard protocol cannot carry the interaction. Preserve workspace trust, reviewed inputs, exact targets and operation IDs.

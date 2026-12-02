@@ -6,7 +6,7 @@
 
 == Responsibility
 
-Resolve the active Sarga workspace, Gradle graph, target, dialect, toolchains and dependency sources for both IDEs.
+Resolve each Sarga project and its project-wide source dialect alongside its Gradle graph, targets, toolchains and dependency sources.
 
 == Class diagrams
 
@@ -69,13 +69,17 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACAIAAAP+CAYAAACbzS+eAAAABmJ
 === Open and select
 
 . Discover the workspace and read any available imported model.
-. Resolve the selected module, source roots, target and dialect from that model, including attached dependency sources and binary references.
+. Read the source dialect from the effective Sarga project settings into `ProjectSnapshot.dialect`. Resolve modules, source roots, target and dependencies from the model. All `TargetRef` values inherit the project dialect.
 . Keep missing SDK or tool details in the project view.
 
 === Refresh after project changes
 
 . Import the selected Gradle model on an explicit trusted request.
 . Publish the new graph atomically and invalidate derived completion eligibility and source context by graph identity. If the import fails, retain the previous graph and report its age and the import failure.
+
+== Project dialect changes
+
+A project settings refresh publishes one project snapshot for the new dialect. Invalidate previous analysis, completion, highlighting and edit results for the project. Notify both host adapters so open documents rebind to the new grammar. A target selection within the same project refreshes target capabilities and visible symbols while retaining the project dialect. Report unresolved settings through the project model and defer dialect-specific suggestions until the settings resolve.
 
 == Ownership rules
 

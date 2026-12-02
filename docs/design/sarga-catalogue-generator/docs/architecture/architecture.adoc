@@ -10,7 +10,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACWIAAAccCAIAAACrBf3jAAAALWV
 
 * *Release pipeline.* The `update-catalogue` job checks out Sarga separately at the selected full commit and runs the plugin repository's generator with the checkout path and revision. The job validates the generated bundle and passes it to packaging.
 * *Local verification.* Run the same generator against the existing read-only Sarga reference. Use the pinned `architecture-design` revision while preparing the initial catalogue.
-* *Editor consumers.* The Kotlin language server selects completion entries for the active target and dialect. Packaging extracts each catalogue's TextMate grammar for the VS Code manifest and the IntelliJ highlighter. Both IDEs use their active theme. The SDK CLI supplies any contextual semantic data.
+* *Editor consumers.* The Kotlin language server selects completion entries using the owning project's configured dialect and the visible API of its current target. Packaging extracts each catalogue's TextMate grammar for the VS Code manifest and the IntelliJ highlighter. Both IDEs use their active theme. The SDK CLI supplies any contextual semantic data.
 
 == Generation boundary
 

@@ -31,7 +31,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACWIAAAVyCAIAAAAOZILgAAAALWV
 
 |Edit, complete, navigate, rename, and inspect documentation
 |LSP4J dispatches standard requests and notifications. The IDE client manages document synchronization, shows results, and applies versioned edits through its native editor.
-|The Authoring client combines SDK CLI analysis with the active dialect's generated completion entries. The SDK supplies verified targets, symbols, diagnostics, and edits for the active dialect and revision. Both hosts use the matching highlighting grammar extracted from that catalogue.
+|The Authoring client combines SDK CLI analysis with the active dialect's generated completion entries. The SDK supplies verified targets, symbols, diagnostics, and edits for the active dialect and revision. Both hosts use the grammar matching the project setting. A workspace containing several Sarga projects resolves the dialect independently for each project root.
 
 |Run, debug, and test
 |VS Code uses Debug and Testing. LSP4J Debug supplies the DAP messages. IntelliJ uses its native run configurations, debugger and test views.

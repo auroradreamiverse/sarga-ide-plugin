@@ -98,7 +98,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABogAAAOtCAIAAAA95HBeAABcZmN
 
 == Source editing and language intelligence
 
-* Provide dialect-appropriate syntax and semantic highlighting, indentation, formatting, comments, folding, an outline, parameter hints, and inferred type hints.
+* Use the Sarga project's configured Kotlin-style or Java-style syntax for all modules, targets and `.sarga` files in that project. Apply the corresponding completion catalogue and syntax highlighting automatically. Provide indentation, formatting, comments, folding, an outline, parameter hints, and inferred type hints in the same dialect.
 * Report syntax, type, and supported Sarga contract diagnostics against the current source, including unsaved edits. Show severity, location, and an explanation, and offer applicable quick fixes and imports.
 * Support go to declaration, type declaration, and implementation, find usages, workspace symbol search, and type and call hierarchies. Resolve references across relevant Sarga files, Java and Kotlin sources, and compiled dependencies where the project exposes them.
 * Support symbol-aware rename, import organization, and safe extract, inline, or move refactorings for supported constructs. Preview the affected changes and let users apply or cancel them as a single operation.
