@@ -14,5 +14,7 @@ AuthoringClientApi: "«interface»\nAuthoringClientApi" {
   "+ search(query) → Result<Page<DocumentationEntry>>": ""
   "+ documentation(query) → Result<DocumentationEntry>": ""
   "+ example(query, id) → Result<ExampleRef>": ""
+  "+ browse(request) → Operation<DocumentationView>": ""
+  "+ closeView(view) → Result<Unit>": ""
   "+ close(source) → Unit": ""
 }

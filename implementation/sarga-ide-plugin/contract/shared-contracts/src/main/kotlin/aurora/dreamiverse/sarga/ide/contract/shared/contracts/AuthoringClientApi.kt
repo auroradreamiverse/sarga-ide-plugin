@@ -10,5 +10,7 @@ interface AuthoringClientApi {
     fun search(query: DocQuery): Result<Page<DocumentationEntry>>
     fun documentation(query: DocQuery): Result<DocumentationEntry>
     fun example(query: DocQuery, id: String): Result<ExampleRef>
+    fun browse(request: DocumentationViewRequest): Operation<DocumentationView>
+    fun closeView(view: DocumentationView): Result<Unit>
     fun close(source: SourceSnapshot): Unit
 }
