@@ -1,0 +1,20 @@
+package aurora.dreamiverse.sarga.ide.contract.shared.contracts
+
+/** Exposes build, run, debugging and live inspection calls to both editors. */
+interface ExecutionClientApi {
+    fun validate(request: BuildRequest): Result<List<Diagnostic>>
+    fun build(request: BuildRequest): Operation<BuildOutput>
+    fun destinations(target: TargetRef): Result<List<RunDestination>>
+    fun buildAndRun(request: BuildRunRequest): Operation<RunSession>
+    fun runExisting(request: LaunchRequest): Operation<RunSession>
+    fun rerun(run: RunRef, grant: ActionGrant): Operation<RunSession>
+    fun stop(run: RunRef): Result<Unit>
+    fun debugGame(request: BuildRunRequest, role: String): Operation<DebugSnapshot>
+    fun attach(request: DebugRequest): Operation<DebugSnapshot>
+    fun debug(command: DebugCommand): Result<DebugSnapshot>
+    fun detach(run: RunRef): Result<Unit>
+    fun inspect(query: InspectionQuery): Result<RuntimeObservation>
+    fun capture(request: CaptureRequest): Operation<RuntimeCapture>
+    fun compareCaptures(before: RuntimeCapture, after: RuntimeCapture): Result<ComparisonView>
+    fun openNative(run: RunRef, tool: String, grant: ActionGrant): Result<Uri>
+}

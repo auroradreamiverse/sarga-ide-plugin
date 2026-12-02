@@ -1,0 +1,12 @@
+package aurora.dreamiverse.sarga.ide.contract.shared.contracts
+
+/** Carries legal symbols, receiver types, expected type and accessible authoring identities. */
+data class SemanticContext(
+    val source: SourceSnapshot,
+    val offset: Int,
+    val receiver: String?,
+    val expectedType: String?,
+    val symbols: List<CompletionItem>,
+    val accessibleExports: Set<String>,
+    val moduleFingerprints: Map<String, String>,
+)
