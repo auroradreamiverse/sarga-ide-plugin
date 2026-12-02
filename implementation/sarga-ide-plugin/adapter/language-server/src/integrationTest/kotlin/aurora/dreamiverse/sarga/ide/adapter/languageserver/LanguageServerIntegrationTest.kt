@@ -1,0 +1,253 @@
+package aurora.dreamiverse.sarga.ide.adapter.languageserver
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import org.eclipse.lsp4j.ClientCapabilities
+import org.eclipse.lsp4j.DidChangeTextDocumentParams
+import org.eclipse.lsp4j.DidChangeWatchedFilesCapabilities
+import org.eclipse.lsp4j.DidChangeWatchedFilesParams
+import org.eclipse.lsp4j.DidCloseTextDocumentParams
+import org.eclipse.lsp4j.DidOpenTextDocumentParams
+import org.eclipse.lsp4j.FileChangeType
+import org.eclipse.lsp4j.FileEvent
+import org.eclipse.lsp4j.InitializeParams
+import org.eclipse.lsp4j.InitializedParams
+import org.eclipse.lsp4j.MessageActionItem
+import org.eclipse.lsp4j.MessageParams
+import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.ProgressParams
+import org.eclipse.lsp4j.PublishDiagnosticsParams
+import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.RegistrationParams
+import org.eclipse.lsp4j.ShowMessageRequestParams
+import org.eclipse.lsp4j.TextDocumentContentChangeEvent
+import org.eclipse.lsp4j.TextDocumentIdentifier
+import org.eclipse.lsp4j.TextDocumentItem
+import org.eclipse.lsp4j.TextDocumentSyncKind
+import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
+import org.eclipse.lsp4j.WorkspaceClientCapabilities
+import org.eclipse.lsp4j.WorkspaceFolder
+import org.eclipse.lsp4j.jsonrpc.Launcher
+import org.eclipse.lsp4j.jsonrpc.services.JsonRequest
+import org.eclipse.lsp4j.services.LanguageServer
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.io.TempDir
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+
+class LanguageServerIntegrationTest {
+    @TempDir
+    lateinit var root: Path
+
+    @Test
+    fun `starts LSP sync for two actual project dialects and invalidates the old workspace when settings change`() {
+        val kotlin = Files.createDirectory(root.resolve("animation"))
+        val java = Files.createDirectory(root.resolve("desktop"))
+        val properties = Files.writeString(kotlin.resolve("gradle.properties"), "sarga.dialect=kotlin\n")
+        Files.writeString(java.resolve("gradle.properties"), "sarga.dialect=java\n")
+        session { server, editor ->
+            val result = server.initialize(initialize(kotlin, java)).get(20, TimeUnit.SECONDS)
+            assertEquals("Sarga", result.serverInfo.name)
+            assertEquals("utf-16", result.capabilities.positionEncoding)
+            assertEquals(TextDocumentSyncKind.Incremental, result.capabilities.textDocumentSync.right.change)
+            assertNull(result.capabilities.completionProvider)
+            assertNull(result.capabilities.semanticTokensProvider)
+            server.initialized(InitializedParams())
+            val projects = List(2) { editor.changes.next().project!! }.associateBy { it.workspace.root }
+            val original = projects.getValue(kotlin.toRealPath().toUri())
+            assertEquals(SourceDialect.KOTLIN, original.dialect)
+            assertEquals(SourceDialect.JAVA, projects.getValue(java.toRealPath().toUri()).dialect)
+            val registered = editor.registrations.next().registrations
+            assertEquals(listOf("workspace/didChangeWatchedFiles"), registered.map { it.method })
+
+            val source = kotlin.resolve("Preview.sarga").toUri().toString()
+            val documents = server.textDocumentService
+            documents.didOpen(DidOpenTextDocumentParams(TextDocumentItem(source, "sarga-kotlin", 1, "ring(\"🎮\")")))
+            assertEquals(1, editor.diagnostics.next().version)
+            documents.didChange(DidChangeTextDocumentParams(VersionedTextDocumentIdentifier(source, 2), listOf(
+                TextDocumentContentChangeEvent(Range(Position(0, 6), Position(0, 8)), "hero"),
+            )))
+            assertEquals(2, editor.diagnostics.next().version)
+            documents.didClose(DidCloseTextDocumentParams(TextDocumentIdentifier(source)))
+            assertTrue(editor.diagnostics.next().diagnostics.isEmpty())
+
+            Files.writeString(properties, "sarga.dialect=java\n")
+            server.workspaceService.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(
+                FileEvent(properties.toUri().toString(), FileChangeType.Changed),
+            )))
+            val newProject = checkNotNull(editor.changes.next().project)
+            assertEquals(SourceDialect.JAVA, newProject.dialect)
+            assertNotEquals(original.workspace.id, newProject.workspace.id)
+            val stale = server.currentProject(original.workspace).get(10, TimeUnit.SECONDS)
+            assertNull(stale.value)
+            assertEquals("workspace.revision", stale.diagnostics.single().code)
+            assertEquals(newProject, server.currentProject(newProject.workspace).get(10, TimeUnit.SECONDS).value)
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
+    fun `imports a real SDK starter through typed requests and discovers SDK run destinations`() {
+        val project = root.resolve("preview-studio")
+        val log = root.resolve("init.log")
+        val setup = ProcessBuilder(System.getenv("SARGA_SDK_EXECUTABLE"), "init", project.toString())
+            .directory(root.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start()
+        try {
+            assertTrue(setup.waitFor(90, TimeUnit.SECONDS))
+            assertEquals(0, setup.exitValue(), Files.readString(log))
+        } finally {
+            if (setup.isAlive) setup.destroyForcibly()
+        }
+        Files.writeString(project.resolve("build.gradle.kts"),
+            "\ntasks.register(\"reviewPlayback\") { doLast { Thread.sleep(25_000) } }\n",
+            StandardOpenOption.APPEND,
+        )
+
+        session { server, editor ->
+            server.initialize(initialize(project)).get(20, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+            val workspace = checkNotNull(editor.changes.next().project).workspace
+            val approval = ActionGrant(workspace, "gradle.import", true, "", "approved starter import")
+            val denied = server.refresh(WorkflowRequest(approval.copy(trusted = false))).get(10, TimeUnit.SECONDS)
+            assertEquals("project.unapproved", denied.diagnostics.single().code)
+            val imported = server.refresh(WorkflowRequest(approval, "starter-import")).get(120, TimeUnit.SECONDS)
+            val graph = checkNotNull(imported.value) { imported.diagnostics.joinToString { it.message } }
+            val token = editor.progress.next().token.left
+            assertEquals("starter-import", token)
+            assertTrue(!imported.operationId.isNullOrBlank())
+            assertEquals(workspace.revision + 1, graph.workspace.revision)
+            val target = graph.targets.single { it.ref.target == "main" }.ref
+            val destinations = server.destinations(target).get(20, TimeUnit.SECONDS)
+            assertEquals(listOf("local"), checkNotNull(destinations.value).map { it.id })
+            val action = ":reviewPlayback"
+            val grant = ActionGrant(graph.workspace, action, true, target.graphFingerprint, "approved playback build")
+            val request = BuildRequest(target, "main", "review", "jvm", "any", null, action, grant)
+            val build = server.build(WorkflowRequest(request, "playback-build"))
+            val progress = editor.untilToken("playback-build")
+            val payload = progress.value.right as Map<*, *>
+            val operationId = payload["operationId"] as String
+            val cancellation = server.cancel(CancelOperation(operationId)).get(20, TimeUnit.SECONDS)
+            assertTrue(cancellation.diagnostics.isEmpty())
+            val cancelled = build.get(30, TimeUnit.SECONDS)
+            assertEquals(operationId, cancelled.operationId)
+            assertEquals(OperationPhase.CANCELLED, cancelled.phase)
+        }
+    }
+
+    private fun initialize(vararg folders: Path) = InitializeParams().apply {
+        workspaceFolders = folders.map { WorkspaceFolder(it.toUri().toString(), it.fileName.toString()) }
+        capabilities = ClientCapabilities().apply {
+            workspace = WorkspaceClientCapabilities().apply {
+                didChangeWatchedFiles = DidChangeWatchedFilesCapabilities(true)
+            }
+        }
+    }
+
+    private fun session(exercise: (TestServer, Editor) -> Unit) {
+        Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+            SargaClientComposition().use { composition ->
+                val editor = Editor()
+                SargaLanguageServer(composition, executor) {}.use { server ->
+                    val localhost = InetAddress.getLoopbackAddress()
+                    ServerSocket(0, 1, localhost).use { listener ->
+                        Socket(localhost, listener.localPort).use { clientSocket ->
+                            listener.accept().use { serverSocket ->
+                                val serverLauncher = LanguageServerMain.launch(
+                                    server, serverSocket.getInputStream(), serverSocket.getOutputStream(), executor,
+                                )
+                                val clientLauncher = Launcher.Builder<TestServer>()
+                                    .setLocalService(editor).setRemoteInterface(TestServer::class.java)
+                                    .setInput(clientSocket.getInputStream()).setOutput(clientSocket.getOutputStream())
+                                    .setExecutorService(executor).configureGson(::configureSargaJson).create()
+                                serverLauncher.startListening()
+                                clientLauncher.startListening()
+                                exercise(clientLauncher.remoteProxy, editor)
+                                clientLauncher.remoteProxy.shutdown().get(10, TimeUnit.SECONDS)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun <T> LinkedBlockingQueue<T>.next(): T = checkNotNull(poll(20, TimeUnit.SECONDS)) { "No protocol update arrived." }
+}
+
+internal interface TestServer : LanguageServer {
+    @JsonRequest("sarga/project/current")
+    fun currentProject(workspace: WorkspaceRef): CompletableFuture<WorkflowReply<ProjectSnapshot>>
+
+    @JsonRequest("sarga/project/refresh")
+    fun refresh(request: WorkflowRequest<ActionGrant>): CompletableFuture<WorkflowReply<ProjectSnapshot>>
+
+    @JsonRequest("sarga/run/destinations")
+    fun destinations(target: TargetRef): CompletableFuture<WorkflowReply<List<RunDestination>>>
+
+    @JsonRequest("sarga/build/start")
+    fun build(request: WorkflowRequest<BuildRequest>): CompletableFuture<WorkflowReply<BuildOutput>>
+
+    @JsonRequest("sarga/operations/cancel")
+    fun cancel(request: CancelOperation): CompletableFuture<WorkflowReply<Unit>>
+}
+
+internal class Editor : SargaProtocolClient {
+    val changes = LinkedBlockingQueue<ProjectChange>()
+    val diagnostics = LinkedBlockingQueue<PublishDiagnosticsParams>()
+    val progress = LinkedBlockingQueue<ProgressParams>()
+    val registrations = LinkedBlockingQueue<RegistrationParams>()
+
+    override fun projectChanged(change: ProjectChange) {
+        changes.add(change)
+    }
+
+    override fun publishDiagnostics(params: PublishDiagnosticsParams) {
+        diagnostics.add(params)
+    }
+
+    override fun notifyProgress(params: ProgressParams) {
+        progress.add(params)
+    }
+
+    override fun registerCapability(params: RegistrationParams): CompletableFuture<Void> {
+        registrations.add(params)
+        return CompletableFuture.completedFuture(null)
+    }
+
+    override fun showMessageRequest(params: ShowMessageRequestParams): CompletableFuture<MessageActionItem> =
+        CompletableFuture.completedFuture(null)
+
+    override fun telemetryEvent(value: Any?) = Unit
+    override fun logMessage(params: MessageParams) = Unit
+    override fun showMessage(params: MessageParams) = Unit
+
+    fun untilToken(token: String): ProgressParams {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        while (System.nanoTime() < deadline) {
+            val update = progress.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS) ?: break
+            if (update.token.left == token) return update
+        }
+        error("No progress for $token.")
+    }
+}

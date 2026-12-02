@@ -1,0 +1,67 @@
+# Versioned document state and extension messages
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+LspDocuments: "LspDocuments" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ open(uri, version, text)": ""
+  "+ change(uri, version, changes)": ""
+  "+ get(uri), close(uri), all()": ""
+}
+LspDocument: "LspDocument" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ uri, version, text": ""
+  "+ positions: Utf16Positions": ""
+}
+Utf16Positions: "Utf16Positions" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ offset(position), offsets(range)": ""
+  "+ position(offset), range(range)": ""
+}
+LspSourceMapping: "LspSourceMapping" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ authored(span), location(span, root)": ""
+  "+ diagnostic(diagnostic, document)": ""
+  "+ workspaceEdit(changes), edit(change, document)": ""
+  "+ completion(entry, document, target, offset, snippets, imports)": ""
+  "+ semantic(matches, document, types)": ""
+}
+CompletionIdentity: "CompletionIdentity" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ uri, version, target, offset, id": ""
+}
+
+ProjectChange: "ProjectChange" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ root, project, diagnostics, needsImport": ""
+}
+WorkflowRequest: "WorkflowRequest<T>" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ input, progressToken": ""
+}
+WorkflowProgress: "WorkflowProgress<T>" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ operationId, sequence, stage, phase, progress": ""
+  "+ outputs, diagnostics, snapshot, elapsed": ""
+}
+WorkflowReply: "WorkflowReply<T>" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ value, diagnostics, operationId, phase": ""
+}
+
+LspSourceMapping -> LspDocuments: "match revisions"
+LspSourceMapping -> CompletionIdentity: "records"
+LspDocuments -> LspDocument: "tracks"
+LspDocument -> Utf16Positions: "indexes"
+WorkflowRequest -> WorkflowProgress: "progress notification"
+WorkflowRequest -> WorkflowReply: "terminal response"

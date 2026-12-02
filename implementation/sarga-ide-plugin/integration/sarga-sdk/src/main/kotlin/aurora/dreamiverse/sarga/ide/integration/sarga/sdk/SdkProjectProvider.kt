@@ -25,7 +25,8 @@ internal class SdkProjectProvider(private val channel: SdkConnection) : SdkProje
     override fun capabilities(target: TargetRef): Result<CapabilitySet> {
         if (target.workspace != channel.workspace) return sdkFailure("sdk.workspace", "The SDK binding is for another project revision.")
         val available = channel.commands + channel.installedModules
-        val gaps = setOf("source analysis", "refactoring", "runtime debug", "visual inspection", "typed pipeline graph",
+        val gaps = setOf("source analysis", "contextual completion", "source navigation", "semantic tokens", "refactoring",
+            "runtime debug", "visual inspection", "typed pipeline graph",
             "structured documentation lookup", "typed asset catalogue", "native asset conversion",
             "native asset handoff", "typed storyboard catalogue", "board-scoped storyboard production",
             "typed media preview", "range rendering", "device testing", "delivery").associateWith {

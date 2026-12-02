@@ -1,0 +1,123 @@
+package aurora.dreamiverse.sarga.ide.adapter.languageserver
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import org.eclipse.lsp4j.InitializeParams
+import org.eclipse.lsp4j.InitializeResult
+import org.eclipse.lsp4j.InitializedParams
+import org.eclipse.lsp4j.ServerCapabilities
+import org.eclipse.lsp4j.ServerInfo
+import org.eclipse.lsp4j.TextDocumentSyncKind
+import org.eclipse.lsp4j.TextDocumentSyncOptions
+import org.eclipse.lsp4j.WorkspaceFoldersOptions
+import org.eclipse.lsp4j.WorkspaceServerCapabilities
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
+import org.eclipse.lsp4j.jsonrpc.services.JsonNotification
+import org.eclipse.lsp4j.services.LanguageClient
+import org.eclipse.lsp4j.services.LanguageClientAware
+import org.eclipse.lsp4j.services.LanguageServer
+import java.net.URI
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal interface SargaProtocolClient : LanguageClient {
+    @JsonNotification("sarga/projectChanged")
+    fun projectChanged(change: ProjectChange)
+}
+
+internal class SargaLanguageServer(
+    private val clients: SargaClientComposition,
+    private val executor: Executor,
+    private val terminate: (Int) -> Unit,
+) : LanguageServer, LanguageClientAware, AutoCloseable {
+    @Volatile
+    private var editor: SargaProtocolClient? = null
+    private val initializing = AtomicBoolean()
+    private val ready = AtomicBoolean()
+    private val closed = AtomicBoolean()
+    private val pending = ConcurrentHashMap<URI, ProjectChange>()
+    private val workspaces = SargaWorkspaceService(clients.project, ::onProjectChanged)
+    private val documents = SargaTextDocumentService(clients.authoring, workspaces, executor) { editor }
+    private val operations = WorkflowOperations(executor, { editor }, ready::get)
+    private val features = LspCapabilities(workspaces) { editor }
+    val workflows = SargaWorkflowRequests(clients, workspaces, operations)
+
+    override fun connect(client: LanguageClient) {
+        editor = client as SargaProtocolClient
+    }
+
+    override fun initialize(params: InitializeParams): CompletableFuture<InitializeResult> {
+        if (!initializing.compareAndSet(false, true) || closed.get()) {
+            return CompletableFuture.failedFuture(protocolError(ResponseErrorCode.InvalidRequest, "The session is already initialized or closed."))
+        }
+        val capabilities = params.capabilities
+        features.editor(capabilities)
+        documents.snippets = capabilities?.textDocument?.completion?.completionItem?.snippetSupport == true
+        documents.versionedEdits = capabilities?.workspace?.workspaceEdit?.documentChanges == true
+        val folders = params.workspaceFolders?.mapNotNull { uri(it.uri) }.orEmpty()
+        val roots = folders.ifEmpty { listOfNotNull(uri(params.rootUri)) }
+        roots.forEach(workspaces::open)
+        val server = ServerCapabilities().apply {
+            positionEncoding = "utf-16"
+            setTextDocumentSync(TextDocumentSyncOptions().apply {
+                openClose = true
+                change = TextDocumentSyncKind.Incremental
+                setSave(true)
+            })
+            workspace = WorkspaceServerCapabilities(WorkspaceFoldersOptions().apply {
+                supported = true
+                setChangeNotifications(true)
+            })
+            experimental = mapOf("sargaWorkflowVersion" to 1, "catalogues" to clients.catalogues.mapKeys { it.key.id }
+                .mapValues { (_, result) -> when (result) {
+                    is Result.Success -> result.value.fingerprint
+                    is Result.Failure -> result.diagnostics
+                } })
+        }
+        return CompletableFuture.completedFuture(InitializeResult(server, ServerInfo("Sarga")))
+    }
+
+    override fun initialized(params: InitializedParams) {
+        if (!initializing.get() || closed.get() || !ready.compareAndSet(false, true)) return
+        for ((root, change) in pending.entries) {
+            if (pending.remove(root, change)) editor?.projectChanged(change)
+        }
+        features.refresh()
+    }
+
+    override fun getTextDocumentService() = documents
+
+    override fun getWorkspaceService() = workspaces
+
+    override fun shutdown(): CompletableFuture<Any?> {
+        close()
+        return CompletableFuture.completedFuture(null)
+    }
+
+    override fun exit() {
+        val status = if (closed.get()) 0 else 1
+        close()
+        terminate(status)
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        operations.close()
+        documents.close()
+        workspaces.close()
+        pending.clear()
+    }
+
+    private fun onProjectChanged(change: ProjectChange) {
+        documents.projectChanged(change.root)
+        if (ready.get() && !closed.get()) {
+            editor?.projectChanged(change)
+            executor.execute {
+                if (!closed.get()) features.refresh()
+            }
+        } else {
+            pending[change.root] = change
+        }
+    }
+}

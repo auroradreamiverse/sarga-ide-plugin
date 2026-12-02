@@ -5,11 +5,14 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CompletionPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CompletionResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SemanticContext
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 
 class CompletionService internal constructor(private val loader: CatalogueReader) : CompletionPort {
     constructor() : this(CatalogueReader())
 
     private val filter = TemplateFilter()
+
+    fun bundledCatalogues() = SourceDialect.entries.associateWith(loader::bundled)
 
     override fun complete(context: SemanticContext): Result<CompletionResult> {
         val source = context.source

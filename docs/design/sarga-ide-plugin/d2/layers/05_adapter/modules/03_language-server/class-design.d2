@@ -7,12 +7,23 @@ LanguageServerMain: "LanguageServerMain" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ main(args)": ""
+  "+ launch(server, input, output, executor)": ""
+}
+
+SargaClientComposition: "SargaClientComposition" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ project, authoring, execution": ""
+  "+ creative(target)": ""
+  "+ verification(target)": ""
+  "+ delivery(target)": ""
 }
 
 SargaLanguageServer: "SargaLanguageServer" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ initialize(params)": ""
+  "+ initialized(params)": ""
   "+ getTextDocumentService()": ""
   "+ getWorkspaceService()": ""
   "+ connect(client)": ""
@@ -26,10 +37,12 @@ SargaTextDocumentService: "SargaTextDocumentService" {
   "+ didOpen(params)": ""
   "+ didChange(params)": ""
   "+ didClose(params)": ""
+  "+ didSave(params)": ""
   "+ completion(params)": ""
   "+ resolveCompletionItem(item)": ""
   "+ hover(params)": ""
   "+ semanticTokensFull(params)": ""
+  "+ standard navigation and edit requests": ""
 }
 
 SargaWorkspaceService: "SargaWorkspaceService" {
@@ -38,21 +51,41 @@ SargaWorkspaceService: "SargaWorkspaceService" {
   "+ didChangeWorkspaceFolders(params)": ""
   "+ didChangeConfiguration(params)": ""
   "+ didChangeWatchedFiles(params)": ""
+  "+ current(workspace)": ""
+  "+ select(target)": ""
+  "+ targetFor(uri)": ""
 }
 
 SargaWorkflowRequests: "SargaWorkflowRequests" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ projectAction(request)": ""
-  "+ openArtefact(request)": ""
-  "+ pipelineGraph(request)": ""
-  "+ creativeAction(request)": ""
-  "+ runAction(request)": ""
-  "+ testAction(request)": ""
-  "+ deliveryAction(request)": ""
+  "+ sarga/project/* and sarga/documentation/*": ""
+  "+ sarga/build/*, sarga/run/*, sarga/runtime/*": ""
+  "+ artefact, pipeline, asset, storyboard and media requests": ""
+  "+ sarga/tests/* and sarga/delivery/*": ""
+  "+ sarga/operations/cancel": ""
+}
+
+LspCapabilities: "LspCapabilities" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ editor(capabilities)": ""
+  "+ refresh()": ""
+}
+
+WorkflowOperations: "WorkflowOperations" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(work)": ""
+  "+ run(token, accepted, work)": ""
+  "+ cancel(id)": ""
+  "+ close()": ""
 }
 
 LanguageServerMain -> SargaLanguageServer: "launch" {style.stroke-width: 2}
 SargaLanguageServer -> SargaTextDocumentService: "source" {style.stroke-width: 2}
 SargaLanguageServer -> SargaWorkspaceService: "workspace" {style.stroke-width: 2}
 SargaLanguageServer -> SargaWorkflowRequests: "custom requests" {style.stroke-width: 2}
+SargaLanguageServer -> SargaClientComposition: "shared clients" {style.stroke-width: 2}
+SargaLanguageServer -> LspCapabilities: "negotiate" {style.stroke-width: 2}
+SargaWorkflowRequests -> WorkflowOperations: "dispatch and cancel" {style.stroke-width: 2}

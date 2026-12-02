@@ -1,0 +1,94 @@
+package aurora.dreamiverse.sarga.ide.adapter.languageserver
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CompletionItem
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range as SourceRange
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceEdit
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import org.eclipse.lsp4j.InsertTextFormat
+import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.TextDocumentContentChangeEvent
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+
+class LspSourceMappingTest {
+    @TempDir
+    lateinit var root: Path
+
+    @Test
+    fun `incremental changes stay atomic across UTF-16 surrogate boundaries and CRLF`() {
+        val uri = root.resolve("Preview.sarga").toUri()
+        val documents = LspDocuments()
+        val opened = documents.open(uri, 7, "name(\"🎮\")\r\nscene()\r\n")
+        val illegal = listOf(
+            TextDocumentContentChangeEvent(Range(Position(1, 0), Position(1, 5)), "world"),
+            TextDocumentContentChangeEvent(Range(Position(0, 7), Position(0, 8)), "x"),
+        )
+        assertNull(documents.change(uri, 8, illegal))
+        assertSame(opened, documents.get(uri))
+        val changes = listOf(
+            TextDocumentContentChangeEvent(Range(Position(0, 6), Position(0, 8)), "ring"),
+            TextDocumentContentChangeEvent(Range(Position(1, 0), Position(1, 5)), "world"),
+        )
+        val replaced = checkNotNull(documents.change(uri, 9, changes))
+        assertEquals("name(\"ring\")\r\nworld()\r\n", replaced.text)
+        assertEquals(2, replaced.positions.position(replaced.text.length)?.line)
+        assertNull(replaced.positions.position(replaced.text.indexOf('\n')))
+        assertNull(documents.change(uri, 8, listOf(TextDocumentContentChangeEvent("stale upload"))))
+        assertSame(replaced, documents.close(uri))
+        assertNull(documents.get(uri))
+    }
+
+    @Test
+    fun `projects a reviewed Kotlin completion and import edit into the same source revision`() {
+        val uri = root.resolve("Preview.sarga").toUri()
+        val target = TargetRef(WorkspaceRef("shot", root.toUri(), 11), ":", "preview", "sarga", "graph",
+            SourceDialect.KOTLIN)
+        val documents = LspDocuments()
+        val document = documents.open(uri, 4, "package gallery\n\nren\n")
+        val name = document.text.indexOf("ren")
+        val span = SourceSpan(uri, 4, SourceRange(name, name + 3))
+        val insertion = "render(camera)"
+        val template = CompletionItem("preview.render", "render", "render(camera)", insertion, listOf("studio.render"),
+            listOf(SourceRange(7, 13)), "Render a shot.", SourceEdit(span, insertion))
+        val imports = listOf(SourceEdit(SourceSpan(uri, 4, SourceRange(16, 16)), "import studio.render\n"))
+        val mapper = LspSourceMapping(documents)
+        val item = checkNotNull(mapper.completion(template, document, target, name + 3, true, imports))
+        assertEquals(InsertTextFormat.Snippet, item.insertTextFormat)
+        assertEquals("render(${'$'}{1:camera})", item.textEdit.left.newText)
+        assertEquals("import studio.render\n", item.additionalTextEdits.single().newText)
+        assertEquals(target, (item.data as CompletionIdentity).target)
+        assertEquals("Render a shot.", item.documentation.right.value)
+
+        val edit = checkNotNull(mapper.workspaceEdit(listOf(checkNotNull(template.edit))))
+        assertEquals(4, edit.documentChanges.single().left.textDocument.version)
+        assertEquals(insertion, edit.documentChanges.single().left.edits.single().left.newText)
+        documents.open(uri, 5, "package gallery\n\npreview")
+        assertNull(mapper.workspaceEdit(listOf(checkNotNull(template.edit))))
+        assertNull(mapper.authored(span))
+    }
+
+    @Test
+    fun `encodes only known single-line semantic ranges for the selected revision`() {
+        val uri = root.resolve("Scene.sarga").toUri()
+        val documents = LspDocuments()
+        val document = documents.open(uri, 3, "view()\nring")
+        val tokens = listOf(
+            SourceMatch("ring", "property", SourceSpan(uri, 3, SourceRange(7, 11)), null),
+            SourceMatch("view", "function", SourceSpan(uri, 3, SourceRange(0, 4)), null),
+            SourceMatch("previous", "function", SourceSpan(uri, 2, SourceRange(0, 4)), null),
+            SourceMatch("unsupported extension", "custom", SourceSpan(uri, 3, SourceRange(4, 6)), null),
+        )
+        val mapped = LspSourceMapping(documents).semantic(tokens, document, listOf("function", "property"))
+        assertEquals(listOf(0, 0, 4, 0, 0, 1, 0, 4, 1, 0), mapped.data)
+        assertEquals("3", mapped.resultId)
+    }
+}

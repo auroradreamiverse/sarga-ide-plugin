@@ -64,6 +64,7 @@ val ideModules = mapOf(
     "client.creative" to "client/creative",
     "client.verification" to "client/verification",
     "client.delivery" to "client/delivery",
+    "adapter.language-server" to "adapter/language-server",
     "adapter.vscode" to "adapter/vscode",
     "adapter.intellij" to "adapter/intellij",
 )

@@ -1,0 +1,154 @@
+package aurora.dreamiverse.sarga.ide.adapter.languageserver
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CompletionItem as SargaCompletion
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic as SargaDiagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceEdit
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import org.eclipse.lsp4j.CompletionItem
+import org.eclipse.lsp4j.Diagnostic
+import org.eclipse.lsp4j.DiagnosticSeverity
+import org.eclipse.lsp4j.InsertTextFormat
+import org.eclipse.lsp4j.Location
+import org.eclipse.lsp4j.MarkupContent
+import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.SemanticTokens
+import org.eclipse.lsp4j.TextDocumentEdit
+import org.eclipse.lsp4j.TextEdit
+import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
+import org.eclipse.lsp4j.WorkspaceEdit
+import org.eclipse.lsp4j.jsonrpc.messages.Either
+import java.net.URI
+import java.nio.file.Files
+
+internal class LspSourceMapping(private val documents: LspDocuments) {
+    fun authored(span: SourceSpan): Range? {
+        val source = documents.get(span.uri) ?: return null
+        return source.positions.range(span.range).takeIf { span.revision == source.version.toLong() }
+    }
+
+    fun location(span: SourceSpan, root: URI): Location? {
+        val open = documents.get(span.uri)
+        val positions = if (open != null) {
+            if (span.revision != open.version.toLong()) return null
+            open.positions
+        } else {
+            if (span.revision != null) return null
+            val boundary = localPath(root) ?: return null
+            val path = localPath(span.uri) ?: return null
+            val text = runCatching {
+                val resolved = path.toRealPath()
+                if (!resolved.startsWith(boundary) || !Files.isRegularFile(resolved)) return null
+                Files.readString(resolved)
+            }.getOrNull() ?: return null
+            Utf16Positions(text)
+        }
+        return positions.range(span.range)?.let { Location(span.uri.toString(), it) }
+    }
+
+    fun diagnostic(diagnostic: SargaDiagnostic, current: LspDocument): Diagnostic? {
+        val source = diagnostic.authored ?: return null
+        if (source.uri != current.uri) return null
+        val range = authored(source) ?: return null
+        val severity = when (diagnostic.severity.lowercase()) {
+            "error" -> DiagnosticSeverity.Error
+            "warning" -> DiagnosticSeverity.Warning
+            "hint" -> DiagnosticSeverity.Hint
+            else -> DiagnosticSeverity.Information
+        }
+        return Diagnostic(range, diagnostic.message, severity, "Sarga", diagnostic.code)
+    }
+
+    fun workspaceEdit(changes: List<SourceEdit>): WorkspaceEdit? {
+        val edits = changes.groupBy { it.span.uri }.map { (uri, values) ->
+            val source = documents.get(uri) ?: return null
+            val replacements = values.map { change -> edit(change, source) ?: return null }
+            val version = VersionedTextDocumentIdentifier(uri.toString(), source.version)
+            Either.forLeft<TextDocumentEdit, org.eclipse.lsp4j.ResourceOperation>(
+                TextDocumentEdit(version, replacements.map { Either.forLeft(it) }),
+            )
+        }
+        return WorkspaceEdit(edits)
+    }
+
+    fun edit(change: SourceEdit, current: LspDocument): TextEdit? {
+        if (change.span.uri != current.uri || change.span.revision != current.version.toLong()) return null
+        return current.positions.range(change.span.range)?.let { TextEdit(it, change.replacement) }
+    }
+
+    fun completion(
+        entry: SargaCompletion,
+        document: LspDocument,
+        target: TargetRef,
+        offset: Int,
+        snippets: Boolean,
+        imports: List<SourceEdit>,
+    ): CompletionItem? {
+        val change = entry.edit?.let { edit(it, document) ?: return null }
+        val plain = change?.newText ?: entry.insertion
+        val tabstops = if (snippets && plain == entry.insertion) snippet(entry) else null
+        val content = tabstops ?: plain
+        val importEdits = imports.map { edit(it, document) ?: return null }
+        val insertionRange = entry.edit?.span?.range
+        if (imports.any { edit ->
+                val range = edit.span.range
+                if (insertionRange == null) offset in range.start..range.end
+                else range.start < insertionRange.end && range.end > insertionRange.start ||
+                    range.start == insertionRange.start
+            }
+        ) return null
+        return CompletionItem(entry.label).apply {
+            detail = entry.signature
+            entry.doc?.let { setDocumentation(MarkupContent("plaintext", it)) }
+            insertTextFormat = if (tabstops == null) InsertTextFormat.PlainText else InsertTextFormat.Snippet
+            if (change == null) insertText = content else textEdit = Either.forLeft(TextEdit(change.range, content))
+            if (importEdits.isNotEmpty()) additionalTextEdits = importEdits
+            data = CompletionIdentity(document.uri, document.version, target, offset, entry.id)
+        }
+    }
+
+    fun semantic(matches: List<SourceMatch>, current: LspDocument, types: List<String>): SemanticTokens {
+        var previousLine = 0
+        var previousCharacter = 0
+        var previousEnd = 0
+        val data = mutableListOf<Int>()
+        val sorted = matches.filter { it.source.uri == current.uri }.sortedBy { it.source.range.start }
+        for (match in sorted) {
+            val type = types.indexOf(match.kind)
+            val range = authored(match.source) ?: continue
+            val start = range.start
+            val end = range.end
+            if (type < 0 || start.line != end.line || start.character >= end.character ||
+                start.line == previousLine && start.character < previousEnd
+            ) continue
+            val deltaLine = start.line - previousLine
+            val deltaStart = if (deltaLine == 0) start.character - previousCharacter else start.character
+            data.addAll(listOf(deltaLine, deltaStart, end.character - start.character, type, 0))
+            previousLine = start.line
+            previousCharacter = start.character
+            previousEnd = end.character
+        }
+        return SemanticTokens(current.version.toString(), data)
+    }
+
+    private fun snippet(entry: SargaCompletion): String? {
+        if (entry.placeholders.isEmpty()) return null
+        return buildString {
+            var cursor = 0
+            for ((index, range) in entry.placeholders.sortedBy { it.start }.withIndex()) {
+                if (range.start < cursor || range.end > entry.insertion.length) return null
+                append(escapeSnippet(entry.insertion.substring(cursor, range.start)))
+                append("$").append('{').append(index + 1).append(':')
+                append(escapeSnippet(entry.insertion.substring(range.start, range.end))).append('}')
+                cursor = range.end
+            }
+            append(escapeSnippet(entry.insertion.substring(cursor)))
+        }
+    }
+
+    private fun escapeSnippet(text: String): String =
+        text.replace("\\", "\\\\").replace("$", "\\$").replace("}", "\\}")
+}
+
+internal data class CompletionIdentity(val uri: URI, val version: Int, val target: TargetRef, val offset: Int, val id: String)

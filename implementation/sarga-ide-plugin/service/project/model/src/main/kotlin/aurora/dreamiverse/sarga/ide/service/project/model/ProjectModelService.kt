@@ -22,6 +22,7 @@ class ProjectModelService(
     private val resolver = TargetResolver(sdk)
     private val imports = mutableMapOf<String, ProjectImport>()
 
+    @Synchronized
     override fun open(root: Uri): Result<ProjectSnapshot> {
         val directory = try {
             Path.of(root).toRealPath().takeIf(Files::isDirectory)
@@ -29,10 +30,13 @@ class ProjectModelService(
             null
         } ?: return projectFailure("project.root", "Choose an existing local project directory.")
         val uri = directory.toUri()
-        snapshots.find(uri)?.let { return Result.success(it) }
         return when (val dialect = gradle.dialect(uri)) {
             is Result.Failure -> dialect
-            is Result.Success -> Result.success(snapshots.open(uri, dialect.value))
+            is Result.Success -> {
+                val previous = snapshots.find(uri)
+                if (previous != null && previous.dialect != dialect.value) close(previous.workspace)
+                Result.success(snapshots.open(uri, dialect.value))
+            }
         }
     }
 
