@@ -42,8 +42,10 @@ internal class SdkExecutionProvider(
     private val root = Path.of(channel.workspace.root)
 
     override fun check(request: BuildRequest): Result<List<Diagnostic>> = try {
-        if (!approved(request.grant, request.target) || "inspect" !in channel.commands) {
-            sdkFailure("sdk.unapproved", "Select and approve an available target inspection.")
+        if (!approved(request.grant, request.target) || request.grant.action != request.action) {
+            sdkFailure("sdk.unapproved", "Select and approve the exact target inspection.")
+        } else if (!supportsCompile(request) || "inspect" !in channel.commands) {
+            channel.unsupported("inspection of the requested build selection")
         } else {
             val reply = channel.execute(projectCommand("inspect", "--target", selector(request.target)))
             if (reply.exitCode == 0) Result.success(emptyList()) else mapper.failure(reply, request.target)
@@ -54,12 +56,13 @@ internal class SdkExecutionProvider(
 
     override fun build(request: BuildRequest): Operation<BuildOutput> =
         SdkOperation("compile") {
-            if (!approved(request.grant, request.target)) {
+            if (!approved(request.grant, request.target) || request.grant.action != request.action) {
                 sdkFailure("sdk.unapproved", "Approve the Sarga build for this target.")
-            } else if ("compile" !in channel.commands || request.target.dialect != SourceDialect.KOTLIN) {
-                channel.unsupported("compilation for the selected dialect")
+            } else if (!supportsCompile(request)) {
+                channel.unsupported("compilation for the requested dialect, variant, platform or profile")
             } else {
                 val output = root.resolve("build/sarga/ide/$id/code.jar")
+                Files.createDirectories(output.parent)
                 val reply = execute(channel, projectCommand("compile", "--target", selector(request.target), "--jar", output.toString()))
                 if (reply.exitCode != 0) {
                     mapper.failure(reply, request.target)
@@ -127,6 +130,12 @@ internal class SdkExecutionProvider(
     override fun capture(request: CaptureRequest): Operation<RuntimeCapture> = channel.unsupportedOperation("runtime captures")
     override fun openNative(run: RunRef, tool: String, grant: ActionGrant): Result<Uri> =
         channel.unsupported("opening a native runtime inspector")
+
+    private fun supportsCompile(request: BuildRequest): Boolean =
+        request.action == "compile" && "compile" in channel.commands && request.target.dialect == SourceDialect.KOTLIN &&
+            request.variant == request.target.target && request.profile == null &&
+            request.platform in setOf("jvm", System.getProperty("os.name")) &&
+            request.architecture in setOf("any", System.getProperty("os.arch"))
 
     private fun approved(grant: ActionGrant, target: TargetRef): Boolean =
         grant.trusted && grant.confirmation.isNotBlank() && grant.workspace == target.workspace &&

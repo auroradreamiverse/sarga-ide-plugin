@@ -17,9 +17,19 @@ BuildRoute: "BuildRoute" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ gradleRequest(request) → Result<GradleTaskRequest?>": ""
-  "+ validateOutput(request, result) → Result<BuildOutput>": ""
+  "+ validateOutput(request, operationId, result) → Result<BuildOutput>": ""
 }
 
+BuildOperation: "BuildOperation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ events() → Stream<OperationEvent<BuildOutput>>": ""
+  "+ cancel() → Result<Unit>": ""
+}
+
+BuildService -> BuildOperation: "forwards native build"
+BuildOperation -> BuildRoute: "verifies outputs"
 BuildPort: "«interface»\nBuildPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}

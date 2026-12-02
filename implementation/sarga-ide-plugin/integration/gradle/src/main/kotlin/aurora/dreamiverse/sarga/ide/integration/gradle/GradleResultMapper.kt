@@ -10,10 +10,12 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.gradle.tooling.model.GradleProject
 import java.io.OutputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.security.DigestInputStream
 import java.security.MessageDigest
@@ -34,6 +36,7 @@ class GradleResultMapper {
             (listOf(workspace.root.toString(), workspace.revision.toString(), dialect.id) + tasks)
                 .joinToString("\u0000").toByteArray(),
         )
+        val artifacts = mutableMapOf<String, List<Uri>>()
         val targets = projects.flatMap { project ->
             val names = project.tasks.map { it.name }.toSet()
             names.mapNotNull { name ->
@@ -46,33 +49,49 @@ class GradleResultMapper {
                 val inspect = project.tasks.firstOrNull { it.name == "sargaInspect__$name" }?.path
                 val directory = project.projectDirectory.toPath().toAbsolutePath().normalize()
                 val details = inspect?.let { inspection.read(it, directory, project.path, name) }
-                target(workspace, project, name, dialect, fingerprint, details)
+                val declared = declaredOutputs(project, name, details?.kind)
+                artifacts.putAll(declared)
+                target(workspace, project, name, dialect, fingerprint, details, declared.values.flatten().distinct())
             }
         }.sortedWith(compareBy({ it.ref.module }, { it.ref.target }))
         val snapshot = ProjectSnapshot(workspace, dialect, targets, targets.singleOrNull()?.ref, emptyList())
-        return GradleBuildModel(snapshot, tasks, projects.map { it.buildDirectory.toURI() }.distinct())
+        return GradleBuildModel(snapshot, tasks, projects.map { it.buildDirectory.toURI() }.distinct(), artifacts.toMap())
     }
 
-    internal fun build(request: GradleTaskRequest, target: TargetModel, operationId: String, reused: Boolean): BuildOutput {
-        val build = BuildRequest(
-            request.target,
-            request.target.target,
-            "build",
-            System.getProperty("os.name"),
-            System.getProperty("os.arch"),
-            null,
-            request.taskPath,
-            request.grant,
+    internal fun artefacts(paths: List<Uri>, request: GradleTaskRequest, operationId: String): List<ArtefactRef> =
+        paths.mapNotNull { uri ->
+            val file = Path.of(uri)
+            val (format, identity) = when {
+                Files.isRegularFile(file, NOFOLLOW_LINKS) -> file.fileName.toString().substringAfterLast('.', "file") to fileDigest(file)
+                Files.isDirectory(file, NOFOLLOW_LINKS) -> "directory" to directoryDigest(file)
+                else -> return@mapNotNull null
+            }
+            ArtefactRef(uri, format, identity, request.target, operationId, null)
+        }
+
+    internal fun build(request: GradleTaskRequest, primary: List<ArtefactRef>, outputs: List<ArtefactRef>, reused: Boolean): BuildOutput {
+        val build = request.build ?: BuildRequest(
+            request.target, request.target.target, "build", System.getProperty("os.name"),
+            System.getProperty("os.arch"), null, request.taskPath, request.grant,
         )
-        val compiled = if (request.taskPath.endsWith(":sargaCompile__${target.ref.target}")) {
-            target.outputs.asSequence().map(Path::of).firstOrNull(Files::isRegularFile)
-        } else {
-            null
-        }
-        val artefact = compiled?.let {
-            ArtefactRef(it.toUri(), "jar", fileDigest(it), request.target, operationId, null)
-        }
-        return BuildOutput(build, artefact, listOfNotNull(artefact), reused, emptyList())
+        val diagnostics = if (primary.isEmpty()) listOf(
+            gradleDiagnostic("gradle.output-unreported", "Gradle completed the task without a known output receipt.").copy(severity = "warning"),
+        ) else emptyList()
+        return BuildOutput(build, primary.firstOrNull(), outputs, reused, diagnostics)
+    }
+
+    private fun declaredOutputs(project: GradleProject, target: String, kind: String?): Map<String, List<Uri>> {
+        val outputs = mapOf(
+            "sargaCompile" to listOf("compiled/code.jar"),
+            "sargaValidate" to listOf(".validation"),
+            "sargaStageInputs" to listOf("inputs", "resource-snapshot", ".stage-inputs"),
+            "sargaPackage" to (if (kind == "LIBRARY") listOf("library/library.jar", "resources") else listOf("resources")),
+        )
+        val targetRoot = project.projectDirectory.toPath().resolve("build/sarga/targets/$target")
+        return project.tasks.mapNotNull { task ->
+            val output = outputs.entries.firstOrNull { (stage, _) -> task.name == "${stage}__$target" }?.value
+            output?.let { task.path to it.map { relative -> targetRoot.resolve(relative).toUri() } }
+        }.toMap()
     }
 
     internal fun dialect(root: Path): SourceDialect {
@@ -92,19 +111,15 @@ class GradleResultMapper {
         dialect: SourceDialect,
         fingerprint: String,
         details: GradleTargetDetails?,
+        outputs: List<Uri>,
     ): TargetModel {
         val sourceSet = if (project.tasks.any { it.name == "sargaTest__$name" }) "test" else "main"
         val source = project.projectDirectory.toPath().resolve("src/$sourceSet/sarga")
-        val output = if (project.tasks.any { it.name == "sargaCompile__$name" }) {
-            listOf(project.projectDirectory.toPath().resolve("build/sarga/targets/$name/compiled/code.jar").toUri())
-        } else {
-            emptyList()
-        }
         val ref = TargetRef(workspace, project.path, name, System.getenv("SARGA_HOME") ?: "sarga", fingerprint, dialect)
         return TargetModel(
             ref,
             details?.sources ?: listOf(source.toUri()),
-            output,
+            outputs,
             details?.dependencies.orEmpty(),
             details?.profileIds.orEmpty(),
             CapabilitySet(setOf("gradle"), emptyMap(), fingerprint),
@@ -114,6 +129,23 @@ class GradleResultMapper {
     private fun flatten(project: GradleProject): List<GradleProject> = listOf(project) + project.children.flatMap(::flatten)
 
     private fun sha256(bytes: ByteArray): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+
+    private fun directoryDigest(directory: Path): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        Files.walk(directory).use { paths ->
+            paths.sorted().forEach { path ->
+                require(!Files.isSymbolicLink(path)) { "Native output contains a symbolic link: $path" }
+                val name = directory.relativize(path).joinToString("/")
+                digest.update(name.toByteArray(Charsets.UTF_8))
+                digest.update(0)
+                if (Files.isRegularFile(path, NOFOLLOW_LINKS)) {
+                    digest.update(fileDigest(path).toByteArray(Charsets.UTF_8))
+                }
+                digest.update(0)
+            }
+        }
+        return HexFormat.of().formatHex(digest.digest())
+    }
 
     private fun fileDigest(file: Path): String {
         val digest = MessageDigest.getInstance("SHA-256")

@@ -10,6 +10,7 @@ GradleAdapter: "GradleAdapter" {
   "+ dialect(root) → Result<SourceDialect>": ""
   "+ close(workspace) → Unit": ""
   "+ readModel(workspace, grant) → Operation<GradleBuildModel>": ""
+  "+ validateTask(request) → Result<Unit>": ""
   "+ invoke(request) → Operation<BuildOutput>": ""
 }
 
@@ -25,6 +26,7 @@ GradleConnection: "«interface»\nGradleConnection" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ model(workspace) → Operation<GradleBuildModel>": ""
+  "+ validate(request) → Result<Unit>": ""
   "+ invoke(request) → Operation<BuildOutput>": ""
   "+ close() → Unit": ""
 }
@@ -33,7 +35,8 @@ GradleResultMapper: "GradleResultMapper" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ model(workspace, root, build, inspection) → GradleBuildModel": ""
-  "+ build(request, target, operationId, reused) → BuildOutput": ""
+  "+ artefacts(paths, request, operationId) → List<ArtefactRef>": ""
+  "+ build(request, primary, outputs, reused) → BuildOutput": ""
 }
 
 GradleTargetInspection: "GradleTargetInspection" {
@@ -48,6 +51,7 @@ GradleTargetDetails: "GradleTargetDetails" {
   "+ sources: List<Uri>": ""
   "+ dependencies: List<DependencyView>": ""
   "+ profileIds: List<String>": ""
+  "+ kind: String": ""
 }
 
 GradleResultMapper -> GradleTargetInspection: "reads declared data" {style.stroke-width: 2}
@@ -59,6 +63,7 @@ GradleAccess: "«interface»\nGradleAccess" {
   "+ dialect(root) → Result<SourceDialect>": ""
   "+ close(workspace) → Unit": ""
   "+ readModel(workspace, grant) → Operation<GradleBuildModel>": ""
+  "+ validateTask(request) → Result<Unit>": ""
   "+ invoke(request) → Operation<BuildOutput>": ""
 }
 
@@ -70,6 +75,7 @@ ToolingGradleConnection: {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ model(workspace)": ""
+  "+ validate(request)": ""
   "+ invoke(request)": ""
   "+ close()": ""
 }

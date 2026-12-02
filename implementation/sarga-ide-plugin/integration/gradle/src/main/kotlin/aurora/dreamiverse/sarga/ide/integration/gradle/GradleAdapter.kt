@@ -28,6 +28,17 @@ class GradleAdapter(
     override fun readModel(workspace: WorkspaceRef, grant: ActionGrant): Operation<GradleBuildModel> =
         withConnection(workspace, grant, "gradle.import", GradleConnection::model)
 
+    override fun validateTask(request: GradleTaskRequest): Result<Unit> {
+        val grant = request.grant
+        if (!grant.trusted || grant.workspace != request.target.workspace || grant.action != request.taskPath ||
+            grant.confirmation.isBlank()) {
+            return Result.failure(listOf(gradleDiagnostic("gradle.unapproved", "Approve the Gradle action for this workspace.")))
+        }
+        val connection = connections.find(request.target.workspace)
+            ?: return Result.failure(listOf(gradleDiagnostic("gradle.not-imported", "Import the selected Gradle workspace.")))
+        return connection.validate(request)
+    }
+
     override fun invoke(request: GradleTaskRequest): Operation<BuildOutput> {
         return withConnection(request.target.workspace, request.grant, request.taskPath) { connection, _ ->
             connection.invoke(request)
@@ -55,5 +66,5 @@ class GradleAdapter(
         action: String,
         diagnostics: List<Diagnostic>,
     ): Operation<T> =
-        GradleOperation(action) { _, _ -> Result.failure(diagnostics) }
+        GradleOperation(action) { _ -> Result.failure(diagnostics) }
 }

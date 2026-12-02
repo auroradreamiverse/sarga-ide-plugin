@@ -6,4 +6,5 @@ data class GradleTaskRequest(
     val taskPath: String,
     val arguments: List<String>,
     val grant: ActionGrant,
+    val build: BuildRequest? = null,
 )

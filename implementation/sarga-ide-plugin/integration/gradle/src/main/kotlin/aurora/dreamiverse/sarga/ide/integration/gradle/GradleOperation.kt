@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.integration.gradle
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationEvent
@@ -15,7 +16,7 @@ import kotlin.concurrent.withLock
 
 internal class GradleOperation<T>(
     private val stage: String,
-    action: GradleOperation<T>.(CancellationToken, (String, OperationPhase) -> Unit) -> Result<T>,
+    action: GradleOperation<T>.(CancellationToken) -> Result<T>,
 ) : Operation<T> {
     override val id: String = UUID.randomUUID().toString()
     private val cancellation = GradleConnector.newCancellationTokenSource()
@@ -29,7 +30,7 @@ internal class GradleOperation<T>(
         Thread.startVirtualThread {
             publish(stage, OperationPhase.RUNNING)
             try {
-                val result = action(cancellation.token(), ::publishProgress)
+                val result = action(cancellation.token())
                 val phase = if (result is Result.Success) OperationPhase.COMPLETED else OperationPhase.FAILED
                 publish(stage, phase, result)
             } catch (cancelled: BuildCancelledException) {
@@ -55,15 +56,17 @@ internal class GradleOperation<T>(
         history.getOrNull(index)
     }
 
-    private fun publishProgress(name: String, phase: OperationPhase) {
-        publish(name, phase)
-    }
-
-    private fun publish(name: String, phase: OperationPhase, terminal: Result<T>? = null) = lock.withLock {
+    fun publish(
+        name: String,
+        phase: OperationPhase,
+        terminal: Result<T>? = null,
+        outputs: List<ArtefactRef> = emptyList(),
+        diagnostics: List<Diagnostic> = emptyList(),
+    ) = lock.withLock {
         if (done) return@withLock
         history += OperationEvent(
-            id, history.size.toLong(), name, phase, null, emptyList(),
-            (terminal as? Result.Failure)?.diagnostics.orEmpty(), terminal,
+            id, history.size.toLong(), name, phase, null, outputs,
+            diagnostics + (terminal as? Result.Failure)?.diagnostics.orEmpty(), terminal,
         )
         done = terminal != null
         changed.signalAll()

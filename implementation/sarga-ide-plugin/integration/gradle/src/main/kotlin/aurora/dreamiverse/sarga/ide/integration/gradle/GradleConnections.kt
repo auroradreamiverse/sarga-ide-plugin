@@ -29,6 +29,9 @@ class GradleConnections(internal val results: GradleResultMapper = GradleResultM
     }
 
     @Synchronized
+    internal fun find(workspace: WorkspaceRef): GradleConnection? = connections[workspace.copy(revision = 0)]
+
+    @Synchronized
     fun close(workspace: WorkspaceRef) {
         connections.remove(workspace.copy(revision = 0))?.close()
     }

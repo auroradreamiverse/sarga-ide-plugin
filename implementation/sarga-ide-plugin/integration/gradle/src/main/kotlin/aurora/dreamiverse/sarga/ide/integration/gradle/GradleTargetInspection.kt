@@ -28,7 +28,8 @@ internal class GradleTargetInspection(
             records(task, module, target, "${scope}Libraries").map { dependency(it, scope) }
         }.distinct().toList()
         val profiles = records(task, module, target, "profileRequests").map { it.text("candidateId") }.distinct().toList()
-        return GradleTargetDetails(sources, dependencies, profiles)
+        val summary = records(task, module, target, "summary").single()
+        return GradleTargetDetails(sources, dependencies, profiles, summary.text("kind"))
     }
 
     private fun records(task: String, module: String, target: String, field: String): Sequence<JsonNode> = sequence {
@@ -95,4 +96,5 @@ internal data class GradleTargetDetails(
     val sources: List<Uri>,
     val dependencies: List<DependencyView>,
     val profileIds: List<String>,
+    val kind: String,
 )

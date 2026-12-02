@@ -4,6 +4,7 @@
 /build/
 /implementation/**/build/
 !/implementation/sarga-ide-plugin/service/execution/build/
+!/implementation/sarga-ide-plugin/service/execution/build/src/**/build/
 *.class
 
 # Local editor state and build artefacts

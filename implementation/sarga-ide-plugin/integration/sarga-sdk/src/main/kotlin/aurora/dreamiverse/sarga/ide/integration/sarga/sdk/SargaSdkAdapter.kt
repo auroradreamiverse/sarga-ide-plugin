@@ -1,7 +1,10 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AnalysisResult
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationView
@@ -11,6 +14,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkBuildAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkLanguageAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkProjectAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SemanticContext
@@ -24,7 +28,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 class SargaSdkAdapter(
     private val sessions: SdkBindings = SdkBindings(),
     private val reports: SdkResultMapper = SdkResultMapper(),
-) : SdkProjectAccess, SdkLanguageAccess, AutoCloseable {
+) : SdkProjectAccess, SdkLanguageAccess, SdkBuildAccess, AutoCloseable {
     override fun capabilities(target: TargetRef): Result<CapabilitySet> =
         when (val opened = sessions.open(target)) {
             is Result.Failure -> opened
@@ -62,6 +66,18 @@ class SargaSdkAdapter(
         when (val opened = sessions.open(target)) {
             is Result.Failure -> opened
             is Result.Success -> run(SdkProjectProvider(opened.value))
+        }
+
+    override fun check(request: BuildRequest): Result<List<Diagnostic>> =
+        when (val opened = sessions.open(request.target)) {
+            is Result.Failure -> opened
+            is Result.Success -> SdkExecutionProvider(opened.value, reports).check(request)
+        }
+
+    override fun build(request: BuildRequest): Operation<BuildOutput> =
+        when (val opened = sessions.open(request.target)) {
+            is Result.Failure -> SdkOperation(request.action) { opened }
+            is Result.Success -> SdkExecutionProvider(opened.value, reports).build(request)
         }
 
     fun bind(target: TargetRef): Result<SdkProviders> {
