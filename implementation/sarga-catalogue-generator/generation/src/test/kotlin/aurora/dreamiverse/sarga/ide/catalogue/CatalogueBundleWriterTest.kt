@@ -69,13 +69,18 @@ class CatalogueBundleWriterTest {
     }
 
     @Test
-    fun `rejects a bundle that lacks Java highlighting`() {
+    fun `rejects bundles with missing or repeated dialects`() {
         val kotlin = DialectCatalogue(
             CatalogueDialect.KOTLIN,
             emptyList(),
             HighlightingGrammarGenerator().generate(CatalogueDialect.KOTLIN),
         )
-        assertThrows<IllegalArgumentException> { writer.write(listOf(kotlin), provenance, directory) }
+        for (invalid in listOf(listOf(kotlin), listOf(kotlin, kotlin))) {
+            val destination = directory.resolve("invalid")
+            val error = assertThrows<IllegalArgumentException> { writer.write(invalid, provenance, destination) }
+            assertEquals("The bundle must contain exactly one Kotlin catalogue and one Java catalogue.", error.message)
+            assertFalse(Files.exists(destination))
+        }
     }
 
     private fun builderCall(name: String): PublicDeclaration {

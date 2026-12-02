@@ -39,7 +39,11 @@ internal class KotlinAuthoringReader : AutoCloseable {
     fun read(module: String, path: Path, text: String): List<PublicDeclaration> {
         val file = factory.createFile(path.fileName.toString(), text)
         val error = PsiTreeUtil.findChildOfType(file, PsiErrorElement::class.java)
-        require(error == null) { "Cannot read Sarga authoring declarations in $path: ${error?.errorDescription}" }
+        if (error != null) {
+            throw IllegalArgumentException(
+                "Cannot read Sarga authoring declarations in $path: ${error.errorDescription}",
+            )
+        }
         val scope = Scope(module, file.packageFqName.asString())
         return file.declarations.flatMap { read(it, scope) }
     }

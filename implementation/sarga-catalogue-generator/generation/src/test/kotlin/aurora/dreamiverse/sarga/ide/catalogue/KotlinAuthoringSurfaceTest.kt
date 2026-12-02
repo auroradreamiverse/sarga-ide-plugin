@@ -3,7 +3,9 @@ package aurora.dreamiverse.sarga.ide.catalogue
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.nio.file.Path
 
 class KotlinAuthoringSurfaceTest {
@@ -69,6 +71,15 @@ class KotlinAuthoringSurfaceTest {
         assertEquals("pipeline { ${'$'}{1:configure} }", snippets["pipeline"])
     }
 
+    @Test
+    fun reportsInvalidKotlinSourceWithTheFileNameAndParserError() {
+        val error = assertThrows<IllegalArgumentException> { read("fun pipeline( =") }
+        val message = error.message.orEmpty()
+        val prefix = "Cannot read Sarga authoring declarations in Preview.kt: "
+        assertTrue(message.startsWith(prefix))
+        assertTrue(message.removePrefix(prefix).isNotBlank())
+    }
+
     private val previewSource =
         """
         package studio.preview
@@ -90,6 +101,7 @@ class KotlinAuthoringSurfaceTest {
             constructor(platform: String)
         }
 
+        @Suppress("unused")
         @Deprecated("Use open")
         fun browse() {}
 

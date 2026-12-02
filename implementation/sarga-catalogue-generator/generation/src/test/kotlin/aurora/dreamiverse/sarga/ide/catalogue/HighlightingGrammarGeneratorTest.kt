@@ -86,6 +86,37 @@ class HighlightingGrammarGeneratorTest {
     }
 
     @Test
+    fun preservesTextMateRecursionThroughSelfAndBase() {
+        val source =
+            """
+            {
+              "scopeName": "source.preview",
+              "patterns": [{"include": "#braces"}],
+              "repository": {
+                "braces": {
+                  "begin": "\\{",
+                  "end": "\\}",
+                  "name": "meta.block.preview",
+                  "patterns": [{"include": "${'$'}self"}]
+                },
+                "baseRule": {"include": "${'$'}base"},
+                "sourceRule": {"include": "source.preview"}
+              }
+            }
+            """.trimIndent()
+        writeInputs(source)
+
+        val generated = generateFromFixture()
+        val grammar = loadTextMateGrammar(generated.payload)
+        val tokens = grammar.tokenizeLine("{ { } }").tokens
+        val blockScopes = tokens.maxOf { token -> token.scopes.count { it == "meta.block.preview" } }
+
+        assertEquals(2, blockScopes)
+        assertEquals("${'$'}base", generated.payload.at("/repository/baseRule/include").asText())
+        assertEquals("source.sarga.kotlin", generated.payload.at("/repository/sourceRule/include").asText())
+    }
+
+    @Test
     fun rejectsMissingAndChangedPinnedInputs() {
         val grammar = writeInputs("""{"scopeName":"source.preview","patterns":[]}""")
         Files.writeString(grammar, """{"scopeName":"source.preview","patterns":[],"name":"Modified by hand"}""")

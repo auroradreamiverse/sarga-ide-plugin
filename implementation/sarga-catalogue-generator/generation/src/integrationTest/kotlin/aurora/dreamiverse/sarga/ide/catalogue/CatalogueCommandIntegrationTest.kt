@@ -61,6 +61,10 @@ class CatalogueCommandIntegrationTest {
                 CatalogueGenerator.main(arrayOf(input.toString(), revision))
             }
         assertTrue(arguments.message.orEmpty().contains("output directory"))
+        val extras = arrayOf(input.toString(), revision, output.toString(), templates.toString(), "unexpected")
+        val tooMany = assertThrows<IllegalArgumentException> { CatalogueGenerator.main(extras) }
+        assertEquals(arguments.message, tooMany.message)
+        assertFalse(Files.exists(output))
     }
 
     @Test
@@ -113,6 +117,37 @@ class CatalogueCommandIntegrationTest {
 
         val kotlin = ObjectMapper().readTree(output.resolve("catalogue-kotlin.json").toFile())
         assertTrue(kotlin.at("/completion/strings").any { it.asText() == "pipeline(\${1:name})" })
+        val pipeline = kotlin.at("/completion/modules/0/entries").single { it[1].asText() == "pipeline" }
+        val parameters = kotlin.at("/completion/parameters")[pipeline[4].intValue()]
+        assertEquals(listOf("name", "version", "targets"), parameters.map { it[0].asText() })
+        assertEquals(listOf(0, 1, 2), parameters.map { it[2].intValue() })
+        val java = ObjectMapper().readTree(output.resolve("catalogue-java.json").toFile())
+        val shortcuts =
+            java
+                .at("/completion/modules/0/entries")
+                .filter { it[1].asText() == "PreviewShortcut" }
+        assertEquals(setOf("constructor", "type"), shortcuts.map { it[2].asText() }.toSet())
+        val importsColumn = java.at("/completion/columns").indexOfFirst { it.asText() == "imports" }
+        assertTrue(importsColumn >= 0)
+        assertTrue(shortcuts.all { it[0].isNull && it[importsColumn].isNull })
+    }
+
+    @Test
+    fun reportsCommittedSourcesThatGitCannotEnumerate() {
+        val input = workspace.resolve("sarga")
+        val revision = commitPreviewModule(input)
+        val tree = catalogueGit(input, "rev-parse", "HEAD^{tree}")
+        val objectFile = input.resolve(".git/objects").resolve(tree.take(2)).resolve(tree.drop(2))
+        Files.delete(objectFile)
+        val output = workspace.resolve("bundle")
+
+        val error =
+            assertThrows<IllegalStateException> {
+                CatalogueGenerator.main(arrayOf(input.toString(), revision, output.toString()))
+            }
+
+        assertTrue(error.message.orEmpty().startsWith("Cannot enumerate files at Sarga revision $revision:"))
+        assertFalse(Files.exists(output))
     }
 
     private fun commitPreviewModule(directory: Path): String {
@@ -131,7 +166,10 @@ class CatalogueCommandIntegrationTest {
         val java = Files.createDirectories(module.resolve("java/studio/preview"))
         Files.writeString(
             kotlin.resolve("Preview.kt"),
-            "package studio.preview\nfun pipeline(name: String): String = name\n",
+            """
+            package studio.preview
+            fun pipeline(name: String, version: Int = 1, vararg targets: String): String = name
+            """.trimIndent(),
         )
         Files.writeString(
             java.resolve("PreviewProfile.java"),
@@ -142,6 +180,7 @@ class CatalogueCommandIntegrationTest {
             }
             """.trimIndent(),
         )
+        Files.writeString(module.resolve("java/PreviewShortcut.java"), "public final class PreviewShortcut {}")
         return commitCatalogueFixture(directory)
     }
 }
