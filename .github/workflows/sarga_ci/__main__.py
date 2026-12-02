@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -7,9 +8,11 @@ from xml.etree import ElementTree
 
 from sarga_ci.build.coverage import CombinedCoverage
 from sarga_ci.build.gradle import GradleBuild, GradleStage, GradleWrapper
-from sarga_ci.commit.message import CommitMessageCheck
+from sarga_ci.commit.message import CommitMessageCheck, GitHistory
 from sarga_ci.quality.checks import KotlinQuality
+from sarga_ci.release.github import GitHubRepository
 from sarga_ci.release.request import ReleaseRequest
+from sarga_ci.release.version import ReleaseVersion
 from sarga_ci.scheduling.target import RunnerTarget
 from sarga_ci.security.dependencies import DependencyScan
 from sarga_ci.security.sast import StaticSecurityScan
@@ -41,10 +44,18 @@ def main() -> int:
     commit = commands.add_parser("commit-message")
     commit.add_argument("revision")
 
-    release = commands.add_parser("release-preflight")
-    release.add_argument("commit")
-    release.add_argument("version")
+    version = commands.add_parser("release-version")
+    version.add_argument("commit")
+    version.add_argument("before", nargs="?", default="")
+
+    release = commands.add_parser("release-request")
+    release.add_argument("action", choices=["dispatch", "verify"])
     release.add_argument("ref")
+    release.add_argument("commit")
+    release.add_argument("before")
+    release.add_argument("version")
+    release.add_argument("run_id", type=int)
+    release.add_argument("attempt", type=int)
 
     select_runner = commands.add_parser("select-runner")
     select_runner.add_argument("choice")
@@ -81,8 +92,22 @@ def main() -> int:
                 KotlinQuality(repository).adopt(args.revision)
             case "commit-message":
                 CommitMessageCheck(repository).run(args.revision)
-            case "release-preflight":
-                ReleaseRequest(args.commit, args.version, args.ref).verify(repository)
+            case "release-version":
+                decision = ReleaseVersion(
+                    GitHistory(repository), lambda: GitHubRepository.from_environment().releases()
+                ).plan(args.commit, args.before)
+                print(decision.summary(), end="")
+                with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+                    output.write(decision.outputs())
+                with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
+                    summary.write(decision.summary())
+            case "release-request":
+                request = ReleaseRequest(args.commit, args.before, args.version, args.run_id, args.attempt)
+                github, history = GitHubRepository.from_environment(), GitHistory(repository)
+                if args.action == "dispatch":
+                    request.dispatch(args.ref, history, github)
+                else:
+                    request.verify(args.ref, history, github)
             case "select-runner":
                 print(json.dumps(RunnerTarget(args.choice, args.event, args.ref).labels()))
             case "tool":

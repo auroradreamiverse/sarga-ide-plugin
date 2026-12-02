@@ -1,19 +1,31 @@
-name: Sarga IDE release preflight
+name: Sarga IDE automatic release
 
 on:
-  workflow_call:
+  workflow_dispatch:
     inputs:
       commit:
-        description: Commit checked by CI on main
+        description: Exact main revision checked by CI
         type: string
         required: true
+      before:
+        description: Previous main revision from the originating push
+        type: string
       version:
         description: Planned stable plugin version
+        type: string
+        required: true
+      ci-run:
+        description: Originating CI run ID
+        type: string
+        required: true
+      ci-attempt:
+        description: Originating CI run attempt
         type: string
         required: true
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: sarga-ide-release
@@ -25,17 +37,25 @@ env:
 
 jobs:
   preflight:
+    if: github.actor == 'github-actions[bot]' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.14.7'
-      - name: Validate the release request
+      - name: Verify the originating CI attempt and release decision
         env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ inputs.commit }}
+          RELEASE_BEFORE: ${{ inputs.before }}
           RELEASE_VERSION: ${{ inputs.version }}
-        run: python -m sarga_ci release-preflight "$RELEASE_COMMIT" "$RELEASE_VERSION" "$GITHUB_REF"
+          CI_RUN: ${{ inputs.ci-run }}
+          CI_ATTEMPT: ${{ inputs.ci-attempt }}
+        run: >-
+          python -m sarga_ci release-request verify "$GITHUB_REF"
+          "$RELEASE_COMMIT" "$RELEASE_BEFORE" "$RELEASE_VERSION" "$CI_RUN" "$CI_ATTEMPT"

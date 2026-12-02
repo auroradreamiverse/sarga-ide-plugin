@@ -1,0 +1,60 @@
+from dataclasses import dataclass, field
+import json
+import os
+import re
+from typing import Any, Iterator
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+
+@dataclass(frozen=True)
+class GitHubRepository:
+    api: str
+    name: str
+    token: str = field(repr=False)
+
+    @classmethod
+    def from_environment(cls) -> "GitHubRepository":
+        api, name, token = (os.environ[key] for key in ("GITHUB_API_URL", "GITHUB_REPOSITORY", "GH_TOKEN"))
+        if not api.startswith("https://") or not re.fullmatch(r"[\w.-]+/[\w.-]+", name) or not token:
+            raise ValueError("Invalid GitHub Actions repository credentials")
+        return cls(api.rstrip("/"), name, token)
+
+    def releases(self) -> Iterator[dict[str, Any]]:
+        page = 1
+        while True:
+            batch = self._request(f"releases?per_page=100&page={page}")
+            if not isinstance(batch, list) or not all(isinstance(item, dict) for item in batch):
+                raise ValueError("GitHub returned an invalid release list")
+            yield from batch
+            if len(batch) < 100:
+                return
+            page += 1
+
+    def main_commit(self) -> str:
+        return self._request("git/ref/heads/main")["object"]["sha"]
+
+    def ci_run(self, run_id: int, attempt: int) -> dict[str, Any]:
+        return self._request(f"actions/runs/{run_id}/attempts/{attempt}")
+
+    def dispatch_release(self, inputs: dict[str, str]) -> None:
+        self._request("actions/workflows/release.yml/dispatches", {"ref": "main", "inputs": inputs})
+
+    def _request(self, path: str, body: dict[str, Any] | None = None) -> Any:
+        request = Request(
+            f"{self.api}/repos/{self.name}/{path}",
+            data=json.dumps(body).encode() if body is not None else None,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {self.token}",
+                "Content-Type": "application/json",
+                "X-GitHub-Api-Version": "2026-03-10",
+            },
+        )
+        try:
+            with urlopen(request, timeout=15) as response:
+                return None if response.status == 204 else json.load(response)
+        except HTTPError as error:
+            raise ValueError(f"GitHub request for {path} failed with HTTP {error.code}") from error
+        except URLError as error:
+            raise ValueError(f"GitHub request for {path} failed: {error.reason}") from error

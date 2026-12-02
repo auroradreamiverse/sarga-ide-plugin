@@ -40,7 +40,7 @@ commit: "check-commit" {
     width: 531
     height: 117
     title: "release-version" {class: heading}
-    details: "Decide eligibility and calculate\npatch, minor or major." {class: details}
+    details: "Check the published release.\nCalculate the version or defer." {class: details}
   }
 }
 
@@ -143,7 +143,7 @@ build: "" {
   width: 1140
   height: 109
   title: "build" {class: heading}
-  details: "Build the CI packages from the checked commit. Record a successful build-only result when release is deferred." {class: details}
+  details: "Build and retain packages from the checked commit.\nDispatch release only for a current, eligible main revision." {class: details}
 }
 
 commit.message -> commit.version {class: flow}

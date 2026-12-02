@@ -32,6 +32,9 @@ jobs:
     timeout-minutes: 10
     outputs:
       runner-labels: ${{ steps.runner.outputs.labels }}
+      release-commit: ${{ steps.release-version.outputs.commit }}
+      release-before: ${{ steps.release-version.outputs.before }}
+      release-version: ${{ steps.release-version.outputs.version }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -50,6 +53,13 @@ jobs:
         env:
           CHECKED_COMMIT: ${{ github.sha }}
         run: python -m sarga_ci commit-message "$CHECKED_COMMIT"
+      - name: release-version
+        id: release-version
+        env:
+          CHECKED_COMMIT: ${{ github.sha }}
+          PREVIOUS_MAIN: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: python -m sarga_ci release-version "$CHECKED_COMMIT" "$PREVIOUS_MAIN"
       - name: Select CI execution target
         id: runner
         env:
@@ -164,7 +174,13 @@ jobs:
 
   build:
     needs: [check-commit, security]
+    permissions:
+      contents: read
+      actions: write
     uses: ./.github/workflows/gradle.yml
     with:
       stage: build
       runner-labels: ${{ needs.check-commit.outputs.runner-labels }}
+      release-commit: ${{ needs.check-commit.outputs.release-commit }}
+      release-before: ${{ needs.check-commit.outputs.release-before }}
+      release-version: ${{ needs.check-commit.outputs.release-version }}
