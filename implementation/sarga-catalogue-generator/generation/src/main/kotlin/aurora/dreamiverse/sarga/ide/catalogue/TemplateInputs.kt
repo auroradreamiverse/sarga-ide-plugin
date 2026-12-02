@@ -60,6 +60,12 @@ class TemplateInputs {
         val index = placeholders.size + 1
         val name = parameter.name.trim('`')
         placeholders += TemplatePlaceholder(index, name)
-        return "\${$index:$name}"
+        val escaped = buildString {
+            name.forEach { character ->
+                if (character == '\\' || character == '$' || character == '}') append('\\')
+                append(character)
+            }
+        }
+        return "\${$index:$escaped}"
     }
 }
