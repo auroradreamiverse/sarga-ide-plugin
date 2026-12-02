@@ -20,6 +20,7 @@ class SdkConnection internal constructor(
     private val closed = AtomicBoolean()
 
     internal val documentation = SdkDocumentationBrowser(this)
+    internal val artefacts = SdkArtefactProvider(workspace)
     internal val runs = SdkRunProvider(this)
 
     internal fun start(arguments: List<String>, stdout: Path? = null, stderr: Path? = null): Process {

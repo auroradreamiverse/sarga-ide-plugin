@@ -178,7 +178,7 @@ class SargaSdkAdapter(
                 val results = SdkResultProvider(channel)
                 Result.success(
                     SdkProviders(project, project, execution, channel.runs, execution, execution,
-                        creative, creative, creative, creative, creative, results, results),
+                        channel.artefacts, creative, creative, creative, creative, results, results),
                 )
             }
         }

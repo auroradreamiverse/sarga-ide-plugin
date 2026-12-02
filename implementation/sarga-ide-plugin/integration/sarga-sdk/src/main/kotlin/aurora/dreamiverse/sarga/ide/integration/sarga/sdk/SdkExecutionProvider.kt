@@ -21,12 +21,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkInspectionAcces
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
-import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
-import java.security.DigestInputStream
-import java.security.MessageDigest
-import java.util.HexFormat
 
 internal class SdkExecutionProvider(
     private val channel: SdkConnection,
@@ -62,7 +58,8 @@ internal class SdkExecutionProvider(
                 } else if (!Files.isRegularFile(output)) {
                     sdkFailure("sdk.build-output", "Sarga compilation did not publish the requested archive: $output")
                 } else {
-                    val artefact = ArtefactRef(output.toUri(), "jar", digest(output), request.target, id, null)
+                    val artefact = ArtefactRef(output.toUri(), "jar", artefactDigest(output), request.target, id, null)
+                    channel.artefacts.record(artefact)
                     Result.success(BuildOutput(request, artefact, listOf(artefact), false, emptyList()))
                 }
             }
@@ -89,10 +86,4 @@ internal class SdkExecutionProvider(
     private fun projectCommand(vararg arguments: String): List<String> = listOf("-C", root.toString(), *arguments)
 
     private fun selector(target: TargetRef): String = "${target.module.trimEnd(':')}:${target.target}"
-
-    private fun digest(file: Path): String {
-        val hash = MessageDigest.getInstance("SHA-256")
-        DigestInputStream(Files.newInputStream(file), hash).use { it.transferTo(OutputStream.nullOutputStream()) }
-        return HexFormat.of().formatHex(hash.digest())
-    }
 }

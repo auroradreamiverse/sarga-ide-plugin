@@ -1,9 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
@@ -16,7 +14,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkArtefactAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkAssetAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkMediaAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkPipelineAccess
@@ -26,13 +23,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 
 internal class SdkCreativeProvider(private val channel: SdkConnection) :
-    SdkArtefactAccess, SdkPipelineAccess, SdkAssetAccess, SdkStoryboardAccess, SdkMediaAccess {
-    override fun browse(query: ArtefactQuery): Result<Page<ArtefactView>> =
-        channel.unsupported("structured artefact inspection")
-
-    override fun open(ref: ArtefactRef): Result<ArtefactView> =
-        channel.unsupported("structured artefact inspection")
-
+    SdkPipelineAccess, SdkAssetAccess, SdkStoryboardAccess, SdkMediaAccess {
     override fun graph(request: PipelineRequest): Result<PipelineGraph> =
         channel.unsupported("a resolved pipeline graph or stage-level run")
 

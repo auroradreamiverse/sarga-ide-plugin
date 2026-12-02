@@ -3,12 +3,19 @@ vars: {d2-config: {layout-engine: elk; pad: 26}}
 style.fill: "#f8faff"
 direction: down
 
+SdkArtefactProvider: "SdkArtefactProvider" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- workspace: WorkspaceRef": ""
+  "+ record(ref: ArtefactRef)": ""
+  "+ browse(query) → Result<Page<ArtefactView>>": ""
+  "+ open(ref) → Result<ArtefactView>": ""
+}
+
 SdkCreativeProvider: "SdkCreativeProvider" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- channel: SdkConnection": ""
-  "+ browse(query) → Result<Page<ArtefactView>>": ""
-  "+ open(ref) → Result<ArtefactView>": ""
   "+ graph(request) → Result<PipelineGraph>": ""
   "+ run(request) → Operation<PipelineRun>": ""
   "+ search(query) → Result<Page<AssetView>>": ""
