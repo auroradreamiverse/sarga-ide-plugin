@@ -105,24 +105,7 @@ class SargaCheckoutIntegrationTest {
         Files.writeString(directory.resolve(manifest), productModules)
     }
 
-    private fun initialCommit(): String {
-        git("init", "--quiet")
-        git("add", ".")
-        git(
-            "-c", "user.name=Catalogue Integration",
-            "-c", "user.email=catalogue-test@example.invalid",
-            "-c", "commit.gpgsign=false",
-            "commit", "--quiet", "--allow-empty", "--message", "Fixture for checkout provenance",
-        )
-        return git("rev-parse", "HEAD")
-    }
+    private fun initialCommit(): String = commitCatalogueFixture(directory)
 
-    private fun git(vararg arguments: String): String {
-        val process = ProcessBuilder("git", "-C", directory.toString(), *arguments)
-            .redirectErrorStream(true)
-            .start()
-        val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
-        assertEquals(0, process.waitFor(), output)
-        return output
-    }
+    private fun git(vararg arguments: String): String = catalogueGit(directory, *arguments)
 }

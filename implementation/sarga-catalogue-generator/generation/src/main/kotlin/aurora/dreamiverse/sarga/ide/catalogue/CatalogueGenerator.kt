@@ -1,12 +1,13 @@
 package aurora.dreamiverse.sarga.ide.catalogue
 
+import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import java.nio.file.Files
 import java.nio.file.Path
 
 class CatalogueGenerator {
-    private val json = ObjectMapper()
+    private val json = ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
     private val generatorVersion = "1.0.0"
 
     fun generate(
@@ -22,8 +23,9 @@ class CatalogueGenerator {
         require(!resolvedOutput.startsWith(checkout.root)) { "Catalogue output must be outside the Sarga checkout." }
 
         val templates = templatesPath?.let(Files::readAllBytes) ?: "{}".toByteArray(Charsets.UTF_8)
+        val overrides = readTemplates(templates)
         val declarations = PublicSyntaxReader().read(checkout)
-        val entries = TemplateInputs().entries(declarations, readTemplates(templates)).groupBy { it.declaration.dialect }
+        val entries = TemplateInputs().entries(declarations, overrides).groupBy { it.declaration.dialect }
         val highlighting = HighlightingGrammarGenerator()
         val validator = CatalogueValidator()
         val catalogues = CatalogueDialect.entries.map { dialect ->
