@@ -206,7 +206,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAADRYAAAQUCAIAAAA5xTNzAAAALWV
 |`SdkResultProvider`
 |Class
 |`integration.sarga-sdk`
-|Implements Testing and Distribution against the matching target, destinations and toolchain.
+|Dispatches Testing and Distribution against the matching target, destinations and toolchain. Reports the installed CLI gaps for provider discovery, exact delivery plans and approved submission.
 |`channel: SdkConnection` +
 `discover(target: TargetRef) → Result<List<TestCaseRef>>` +
 `run(request: TestRunRequest) → Operation<TestRunResult>` +

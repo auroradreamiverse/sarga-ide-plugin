@@ -6,4 +6,5 @@ data class DeliveryPlan(
     val channel: DeliveryChannel,
     val fingerprint: String,
     val diagnostics: List<Diagnostic>,
+    val approvalFingerprint: String = "",
 )

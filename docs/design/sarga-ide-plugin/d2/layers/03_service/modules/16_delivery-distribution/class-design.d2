@@ -16,8 +16,10 @@ DistributionService: "DistributionService" {
 DeliveryPreflight: "DeliveryPreflight" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ review(request, plan) → Result<DeliveryPlan>": ""
   "+ approve(plan, grant) → Result<Unit>": ""
   "+ identify(plan, receipt) → Result<DeliveryReceipt>": ""
+  "+ verifyLocalOutputs(request) → Result<Unit>": ""
 }
 
 DistributionPort: "«interface»\nDistributionPort" {
@@ -30,3 +32,20 @@ DistributionPort: "«interface»\nDistributionPort" {
 
 DistributionService -> DistributionPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
 DistributionService -> DeliveryPreflight: "uses" {style.stroke-width: 2}
+
+DeliveryPackageFiles: "DeliveryPackageFiles" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ verify(ref) → Result<Unit>": ""
+}
+
+DeliveryOperation: "DeliveryOperation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ events() → Stream<OperationEvent<DeliveryReceipt>>": ""
+  "+ cancel() → Result<Unit>": ""
+}
+
+DistributionService -> DeliveryOperation: "wraps native submission"
+DeliveryPreflight -> DeliveryPackageFiles: "verifies saved receipts"

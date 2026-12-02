@@ -28,11 +28,11 @@ internal class SdkResultProvider(private val channel: SdkConnection) :
         channel.unsupported("structured test or performance evidence comparison")
 
     override fun channels(target: TargetRef): Result<List<DeliveryChannel>> =
-        channel.unsupported("delivery channel and release operations")
+        channel.unsupported("distribution channel discovery")
 
     override fun prepare(request: DeliveryRequest): Result<DeliveryPlan> =
-        channel.unsupported("delivery channel and release operations")
+        channel.unsupported("platform delivery planning")
 
     override fun submit(plan: DeliveryPlan, grant: ActionGrant): Operation<DeliveryReceipt> =
-        channel.unsupportedOperation("delivery channel and release operations")
+        channel.unsupportedOperation("approved platform delivery submission")
 }

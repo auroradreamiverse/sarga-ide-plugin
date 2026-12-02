@@ -7,4 +7,6 @@ data class DeliveryChannel(
     val label: String,
     val target: TargetRef,
     val capabilities: CapabilitySet,
+    val formats: Set<String> = emptySet(),
+    val destination: Uri? = null,
 )

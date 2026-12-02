@@ -19,6 +19,8 @@ DeliveryChannel: "«record»\nDeliveryChannel" {
   "+ label: String": ""
   "+ target: TargetRef": ""
   "+ capabilities: CapabilitySet": ""
+  "+ formats: Set<String>": ""
+  "+ destination: Uri?": ""
 }
 
 DeliveryRequest: "«record»\nDeliveryRequest" {
@@ -35,6 +37,7 @@ DeliveryPlan: "«record»\nDeliveryPlan" {
   "+ request: DeliveryRequest": ""
   "+ channel: DeliveryChannel": ""
   "+ fingerprint: String": ""
+  "+ approvalFingerprint: String": ""
   "+ diagnostics: List<Diagnostic>": ""
 }
 
