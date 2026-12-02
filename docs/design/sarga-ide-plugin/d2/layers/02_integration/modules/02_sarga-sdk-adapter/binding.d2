@@ -10,6 +10,11 @@ SargaSdkAdapter: "SargaSdkAdapter" {
   "- reports: SdkResultMapper": ""
   "+ bind(target) → Result<SdkProviders>": ""
   "+ capabilities(target) → Result<CapabilitySet>": ""
+  "+ analyse(source) → Result<AnalysisResult>": ""
+  "+ symbols(source, offset) → Result<SemanticContext>": ""
+  "+ navigate(query) → Result<Page<SourceMatch>>": ""
+  "+ edit(query) → Result<EditPlan>": ""
+  "+ docs(query) → Result<Page<DocumentationEntry>>": ""
   "+ prepareScaffold(request) → Result<List<StarterFile>>": ""
   "+ close(workspace) → Unit": ""
 }

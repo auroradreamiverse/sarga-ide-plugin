@@ -1,17 +1,27 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AnalysisResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationEntry
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StarterFile
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkLanguageAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkProjectAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SemanticContext
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StarterFile
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 
 class SargaSdkAdapter(
     private val sessions: SdkBindings = SdkBindings(),
     private val reports: SdkResultMapper = SdkResultMapper(),
-) : SdkProjectAccess, AutoCloseable {
+) : SdkProjectAccess, SdkLanguageAccess, AutoCloseable {
     override fun capabilities(target: TargetRef): Result<CapabilitySet> =
         when (val opened = sessions.open(target)) {
             is Result.Failure -> opened
@@ -20,6 +30,27 @@ class SargaSdkAdapter(
 
     override fun prepareScaffold(request: ScaffoldRequest): Result<List<StarterFile>> =
         SdkProjectStarter.prepare({ sessions.executable(request.sdk) }, request.name)
+
+    override fun analyse(source: SourceSnapshot): Result<AnalysisResult> =
+        language(source.target) { it.analyse(source) }
+
+    override fun symbols(source: SourceSnapshot, offset: Int): Result<SemanticContext> =
+        language(source.target) { it.symbols(source, offset) }
+
+    override fun navigate(query: SourceQuery): Result<Page<SourceMatch>> =
+        language(query.source.target) { it.navigate(query) }
+
+    override fun edit(query: SourceQuery): Result<EditPlan> =
+        language(query.source.target) { it.edit(query) }
+
+    override fun docs(query: DocQuery): Result<Page<DocumentationEntry>> =
+        language(query.target) { it.docs(query) }
+
+    private inline fun <T> language(target: TargetRef, run: (SdkLanguageAccess) -> Result<T>): Result<T> =
+        when (val opened = sessions.open(target)) {
+            is Result.Failure -> opened
+            is Result.Success -> run(SdkProjectProvider(opened.value))
+        }
 
     fun bind(target: TargetRef): Result<SdkProviders> {
         return when (val opened = sessions.open(target)) {

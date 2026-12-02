@@ -1,0 +1,89 @@
+package aurora.dreamiverse.sarga.ide.service.authoring.analysis
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceEdit
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+
+class VersionedSourceTest {
+    @TempDir
+    lateinit var root: Path
+
+    @Test
+    fun `a project refresh invalidates sibling documents and keeps other project scopes independent`() {
+        val devices = source("Device", "val mobile = true")
+        val assets = source("Assets", "val parts = listOf(\"mesh\")")
+        val separate = devices.copy(target = devices.target.copy(workspace = devices.target.workspace.copy(id = "other")))
+        val snapshots = DocumentSnapshots()
+        assertInstanceOf(Result.Success::class.java, snapshots.replace(devices))
+        assertInstanceOf(Result.Success::class.java, snapshots.replace(assets))
+        assertInstanceOf(Result.Success::class.java, snapshots.replace(separate))
+        val desktop = devices.copy(version = 3, text = "val mobile = false")
+        assertInstanceOf(Result.Success::class.java, snapshots.replace(desktop))
+        assertFalse(snapshots.accepts(devices))
+        assertInstanceOf(Result.Failure::class.java, snapshots.replace(devices))
+        assertInstanceOf(Result.Failure::class.java, snapshots.replace(desktop.copy(text = devices.text)))
+        snapshots.remove(devices)
+        assertTrue(snapshots.accepts(desktop))
+
+        val mixed = desktop.copy(target = desktop.target.copy(dialect = SourceDialect.JAVA))
+        assertInstanceOf(Result.Failure::class.java, snapshots.replace(mixed))
+        val rebound = desktop.copy(target = desktop.target.copy(
+            workspace = desktop.target.workspace.copy(revision = 2), graphFingerprint = "graph-2", dialect = SourceDialect.JAVA,
+        ))
+        assertInstanceOf(Result.Success::class.java, snapshots.replace(rebound))
+        assertFalse(snapshots.accepts(assets))
+        assertFalse(snapshots.matches(rebound.target.workspace, span(assets, 0, 3)))
+        assertInstanceOf(Result.Failure::class.java, snapshots.replace(assets))
+        assertTrue(snapshots.accepts(separate))
+        snapshots.remove(rebound)
+        assertFalse(snapshots.accepts(rebound))
+    }
+
+    @Test
+    fun `accepts an atomic review across current documents and rejects stale versions and overlapping edits`() {
+        val model = source("Model", "model🌸()")
+        val scene = source("Scene", "model()")
+        val snapshots = DocumentSnapshots()
+        snapshots.replace(model)
+        snapshots.replace(scene)
+        val validator = EditValidator()
+        val rename = EditPlan(model.target, listOf(
+            SourceEdit(span(model, 0, 5), "flower"),
+            SourceEdit(span(scene, 0, 5), "flower"),
+        ), emptyList())
+        assertEquals(Result.Success(rename), validator.validate(rename, snapshots))
+        val split = rename.copy(changes = listOf(SourceEdit(span(model, 6, 6), "?")))
+        assertEquals("analysis.edit-stale", failure(validator.validate(split, snapshots)))
+        val overlap = rename.copy(changes = rename.changes + SourceEdit(span(model, 1, 3), "parts"))
+        assertEquals("analysis.edit-overlap", failure(validator.validate(overlap, snapshots)))
+        snapshots.replace(scene.copy(version = scene.version + 1, text = "val updated = true"))
+        assertEquals("analysis.edit-stale", failure(validator.validate(rename, snapshots)))
+        snapshots.remove(model)
+        assertEquals("analysis.edit-source", failure(validator.validate(rename, snapshots)))
+    }
+
+    private fun source(name: String, text: String): SourceSnapshot {
+        val workspace = WorkspaceRef("review", root.toUri(), 1)
+        val target = TargetRef(workspace, ":art", "main", "sarga", "graph-1", SourceDialect.KOTLIN)
+        return SourceSnapshot(target, root.resolve("$name.sarga").toUri(), 2, text)
+    }
+
+    private fun span(source: SourceSnapshot, start: Int, end: Int): SourceSpan =
+        SourceSpan(source.uri, source.version, Range(start, end))
+
+    private fun failure(result: Result<*>): String =
+        assertInstanceOf(Result.Failure::class.java, result).diagnostics.single().code
+}
