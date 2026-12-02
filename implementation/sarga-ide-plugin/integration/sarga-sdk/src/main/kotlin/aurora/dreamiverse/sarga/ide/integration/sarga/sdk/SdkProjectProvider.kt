@@ -1,0 +1,47 @@
+package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AnalysisResult
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationEntry
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkLanguageAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkProjectAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SemanticContext
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+
+internal class SdkProjectProvider(private val channel: SdkConnection) : SdkProjectAccess, SdkLanguageAccess {
+    override fun capabilities(target: TargetRef): Result<CapabilitySet> {
+        if (target.workspace != channel.workspace) return sdkFailure("sdk.workspace", "The SDK binding is for another project revision.")
+        val available = channel.commands + channel.installedModules
+        val gaps = setOf("source analysis", "refactoring", "runtime debug", "visual inspection", "typed pipeline graph",
+            "device testing", "delivery").associateWith {
+            sdkDiagnostic("sdk.unsupported", "The installed Sarga SDK has no public CLI operation for $it.")
+        }.toMutableMap()
+        if (target.dialect == SourceDialect.JAVA) {
+            gaps["java authoring"] = sdkDiagnostic("sdk.unsupported", "The installed Sarga SDK has no public Java authoring command.")
+        }
+        return Result.success(CapabilitySet(available, gaps, channel.revision))
+    }
+
+    override fun prepareScaffold(request: ScaffoldRequest): Result<ScaffoldPlan> = channel.unsupported("scaffold preview")
+
+    override fun analyse(source: SourceSnapshot): Result<AnalysisResult> = channel.unsupported("live source analysis")
+
+    override fun symbols(source: SourceSnapshot, offset: Int): Result<SemanticContext> =
+        channel.unsupported("contextual symbol lookup")
+
+    override fun navigate(query: SourceQuery): Result<Page<SourceMatch>> = channel.unsupported("source navigation")
+
+    override fun edit(query: SourceQuery): Result<EditPlan> = channel.unsupported("source refactoring")
+
+    override fun docs(query: DocQuery): Result<Page<DocumentationEntry>> = channel.unsupported("structured documentation lookup")
+}
