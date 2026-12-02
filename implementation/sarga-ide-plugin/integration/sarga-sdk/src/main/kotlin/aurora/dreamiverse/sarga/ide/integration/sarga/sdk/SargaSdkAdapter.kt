@@ -4,6 +4,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AnalysisResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationEntry
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationViewRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -45,6 +48,15 @@ class SargaSdkAdapter(
 
     override fun docs(query: DocQuery): Result<Page<DocumentationEntry>> =
         language(query.target) { it.docs(query) }
+
+    override fun browseDocs(request: DocumentationViewRequest): Operation<DocumentationView> =
+        when (val opened = sessions.open(request.target)) {
+            is Result.Failure -> SdkOperation("docs") { opened }
+            is Result.Success -> opened.value.documentation.browse(request)
+        }
+
+    override fun closeDocs(view: DocumentationView): Result<Unit> =
+        sessions.find(view.target)?.documentation?.close(view) ?: Result.success(Unit)
 
     private inline fun <T> language(target: TargetRef, run: (SdkLanguageAccess) -> Result<T>): Result<T> =
         when (val opened = sessions.open(target)) {

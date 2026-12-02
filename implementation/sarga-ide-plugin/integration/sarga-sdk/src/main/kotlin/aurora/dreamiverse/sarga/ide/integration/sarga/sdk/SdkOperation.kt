@@ -56,10 +56,14 @@ internal class SdkOperation<T>(
     fun execute(connection: SdkConnection, arguments: List<String>, onStart: (Process) -> Unit = {}): SdkReply {
         check(!cancelled.get()) { "The Sarga SDK operation was cancelled." }
         return connection.execute(arguments) { child ->
-            process.set(child)
-            if (cancelled.get()) SdkConnection.terminate(child)
+            attach(child)
             onStart(child)
         }
+    }
+
+    fun attach(child: Process) {
+        process.set(child)
+        if (cancelled.get()) SdkConnection.terminate(child)
     }
 
     private fun event(sequence: Long, phase: OperationPhase, result: Result<T>? = null): OperationEvent<T> =

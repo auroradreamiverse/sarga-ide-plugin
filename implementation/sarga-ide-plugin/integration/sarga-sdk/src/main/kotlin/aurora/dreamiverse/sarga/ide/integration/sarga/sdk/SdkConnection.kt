@@ -19,16 +19,26 @@ class SdkConnection internal constructor(
     private val active = ConcurrentHashMap.newKeySet<Process>()
     private val closed = AtomicBoolean()
 
-    internal fun execute(arguments: List<String>, onStart: (Process) -> Unit = {}): SdkReply {
+    internal val documentation = SdkDocumentationBrowser(this)
+
+    internal fun start(arguments: List<String>): Process {
         check(!closed.get()) { "The Sarga SDK workspace connection is closed." }
         val process = spawn(executable, Path.of(workspace.root), arguments)
         active.add(process)
+        process.onExit().thenAccept { active.remove(it) }
+        if (closed.get()) {
+            terminate(process)
+            error("The Sarga SDK workspace connection is closed.")
+        }
+        return process
+    }
+
+    internal fun execute(arguments: List<String>, onStart: (Process) -> Unit = {}): SdkReply {
+        val process = start(arguments)
         try {
-            if (closed.get()) throw IllegalStateException("The Sarga SDK workspace connection is closed.")
             onStart(process)
             return collect(process)
         } finally {
-            active.remove(process)
             terminate(process)
         }
     }

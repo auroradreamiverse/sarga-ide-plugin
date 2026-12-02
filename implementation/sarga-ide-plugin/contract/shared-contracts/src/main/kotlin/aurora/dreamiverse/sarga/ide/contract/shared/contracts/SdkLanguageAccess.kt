@@ -7,4 +7,6 @@ interface SdkLanguageAccess {
     fun navigate(query: SourceQuery): Result<Page<SourceMatch>>
     fun edit(query: SourceQuery): Result<EditPlan>
     fun docs(query: DocQuery): Result<Page<DocumentationEntry>>
+    fun browseDocs(request: DocumentationViewRequest): Operation<DocumentationView>
+    fun closeDocs(view: DocumentationView): Result<Unit>
 }

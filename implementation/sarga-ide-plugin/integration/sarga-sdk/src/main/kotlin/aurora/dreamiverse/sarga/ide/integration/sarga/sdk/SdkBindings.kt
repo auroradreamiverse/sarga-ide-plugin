@@ -47,6 +47,10 @@ class SdkBindings : AutoCloseable {
     }
 
     @Synchronized
+    internal fun find(target: TargetRef): SdkConnection? =
+        sessions[target.workspace]?.takeIf { it.first == target.sdk }?.second
+
+    @Synchronized
     fun release(workspace: WorkspaceRef) {
         sessions.entries.removeIf { (bound, session) ->
             val sameWorkspace = workspace.id == bound.id && workspace.root == bound.root
