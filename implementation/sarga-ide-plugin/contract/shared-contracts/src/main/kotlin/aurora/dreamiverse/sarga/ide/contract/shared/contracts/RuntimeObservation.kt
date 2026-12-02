@@ -7,4 +7,6 @@ data class RuntimeObservation(
     val mode: String,
     val sequence: Long,
     val values: List<InspectionValue>,
+    val entity: String? = null,
+    val settings: Map<String, String> = emptyMap(),
 )

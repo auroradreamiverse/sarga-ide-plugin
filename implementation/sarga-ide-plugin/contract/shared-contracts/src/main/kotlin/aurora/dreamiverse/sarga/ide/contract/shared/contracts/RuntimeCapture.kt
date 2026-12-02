@@ -8,4 +8,8 @@ data class RuntimeCapture(
     val frame: Long?,
     val profile: String,
     val settings: Map<String, String>,
+    val kind: String,
+    val world: String? = null,
+    val entity: String? = null,
+    val observationSequence: Long? = null,
 )

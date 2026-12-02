@@ -22,6 +22,9 @@ SargaSdkAdapter: "SargaSdkAdapter" {
   "+ attach(request) → Operation<DebugSnapshot>": ""
   "+ command(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
+  "+ inspect(query) → Result<RuntimeObservation>": ""
+  "+ capture(request) → Operation<RuntimeCapture>": ""
+  "+ openNative(run, tool, grant) → Result<Uri>": ""
   "+ prepareScaffold(request) → Result<List<StarterFile>>": ""
   "+ close(workspace) → Unit": ""
 }

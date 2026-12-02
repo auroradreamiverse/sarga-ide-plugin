@@ -20,6 +20,22 @@ CaptureComparator: "CaptureComparator" {
   "+ compare(before, after) → Result<ComparisonView>": ""
 }
 
+CaptureImages: "CaptureImages" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ canCompare(before, after) → Boolean": ""
+  "+ compare(before, after) → Result<Map<String, String>>": ""
+}
+
+CaptureOperation: "CaptureOperation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ events() → Stream<OperationEvent<RuntimeCapture>>": ""
+  "+ cancel() → Result<Unit>": ""
+}
+
+RuntimeInspectionService -> CaptureOperation: "correlates capture"
+CaptureComparator -> CaptureImages: "compares verified pixels"
 RuntimeInspectionPort: "«interface»\nRuntimeInspectionPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
