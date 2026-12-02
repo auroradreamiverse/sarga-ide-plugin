@@ -51,11 +51,12 @@ class EditorPackageBuild:
         expected = self._receipt(destination, bundle)
         (destination / RECORD).write_text(json.dumps(expected, indent=2) + "\n", encoding="utf-8")
 
-    def verify_receipt(self, directory: Path) -> None:
+    def verify_receipt(self, directory: Path) -> dict:
         bundle = self._inputs()
         expected = self._receipt(directory, bundle)
         if json.loads((directory / RECORD).read_bytes()) != expected:
             raise ValueError("Editor package receipt differs from the checked source or archive bytes")
+        return expected
 
     def _inputs(self) -> CatalogueBundle:
         StableVersion.parse(self.version)

@@ -95,7 +95,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAD1QAAA5qCAIAAABuvm7QAAAALWV
 |Declaration |Responsibility |Methods and attributes
 
 |`IntellijRequests`
-|Sends requests through the project LSP client. Reports cancellable progress and builds grants from explicit review.
+|Sends requests through the project LSP client. Reports operation stages and percentages through IntelliJ's public coroutine progress API. Keeps cancellation tied to the request and builds grants from explicit review.
 |`read(send)` +
 `query(input, send)` +
 `run(title, input, observe, send)` +

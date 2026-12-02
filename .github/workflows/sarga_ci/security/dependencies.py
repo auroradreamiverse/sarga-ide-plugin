@@ -15,11 +15,16 @@ class DependencyScan:
     def run(self) -> None:
         implementation = self.repository / "implementation"
         output = implementation / "build/reports/security/dependencies"
-        cache = implementation / "build/trivy-cache"
         bom = output / "resolved.cdx.json"
+        expected = DependencyInventory(self.repository).write_bom(bom)
+        self.scan_bom(bom, expected, output)
+
+    def scan_bom(self, bom: Path, expected: set[str], output: Path) -> None:
+        if not expected:
+            raise ValueError("A dependency scan requires a non-empty inventory")
+        cache = self.repository / "implementation/build/trivy-cache"
         report = output / "trivy.json"
         summary = output / "scope.json"
-        expected = DependencyInventory(self.repository).write_bom(bom)
         manifest = self.repository / ".github/workflows/tools.toml"
         report.unlink(missing_ok=True)
         summary.unlink(missing_ok=True)
@@ -52,7 +57,7 @@ class DependencyScan:
 
         if missing:
             raise ValueError(f"Trivy did not enumerate {len(missing)} of the resolved components")
-        print(f"Trivy enumerated all {len(expected)} resolved components.")
+        print(f"Trivy enumerated all {len(expected)} inventoried components.")
         critical = findings["CRITICAL"]
         high = findings["HIGH"]
         if critical or high:

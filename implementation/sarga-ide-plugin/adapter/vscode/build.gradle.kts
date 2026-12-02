@@ -97,7 +97,11 @@ tasks.register<Exec>("packageVsix") {
 
 tasks.assemble { dependsOn(stageExtension) }
 tasks.register<Exec>("integrationTest") {
-    dependsOn(installExtensionDependencies)
+    if (providers.environmentVariable("SARGA_VSCODE_VSIX").isPresent) {
+        dependsOn(compileTypeScript)
+    } else {
+        dependsOn(installExtensionDependencies)
+    }
     workingDir(adapterRoot)
     commandLine(npm, "run", "test:host")
 }

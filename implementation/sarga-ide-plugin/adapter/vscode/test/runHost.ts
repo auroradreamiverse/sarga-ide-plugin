@@ -1,30 +1,55 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { runTests } from "@vscode/test-electron";
+import { promisify } from "node:util";
+import { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath, runTests } from "@vscode/test-electron";
+
+const execute = promisify(execFile);
+const supportedEditor = "1.145.3";
 
 async function main(): Promise<void> {
-    const vscodeExecutablePath = process.env.SARGA_VSCODE_EXECUTABLE;
-    if (!vscodeExecutablePath) throw new Error("Set SARGA_VSCODE_EXECUTABLE to the VS Code executable.");
+    const vscodeExecutablePath = process.env.SARGA_VSCODE_EXECUTABLE ?? await downloadAndUnzipVSCode({
+        version: supportedEditor,
+        cachePath: resolve("build/vscode-host"),
+    });
     const profile = await mkdtemp(join(tmpdir(), "sarga-vscode-host-"));
     try {
         const kotlin = join(profile, "Ring Animation");
         const java = join(profile, "Arena Tools");
         await Promise.all([mkdir(kotlin), mkdir(java)]);
         await Promise.all([
+            writeFile(join(kotlin, "settings.gradle.kts"), 'rootProject.name = "ring"\n'),
+            writeFile(join(java, "settings.gradle.kts"), 'rootProject.name = "arena"\n'),
             writeFile(join(kotlin, "gradle.properties"), "sarga.dialect=kotlin\n"),
             writeFile(join(java, "gradle.properties"), "sarga.dialect=java\n"),
-            writeFile(join(kotlin, "Turntable.sarga"), "val name = \"Ring 🎮\"\n"),
-            writeFile(join(java, "Arena.sarga"), "var name = \"Arena\";\n"),
+            writeFile(join(kotlin, "Turntable.sarga"), 'val name = "Ring 🎮"\n'),
+            writeFile(join(java, "Arena.sarga"), 'var name = "Arena";\n'),
         ]);
         const workspace = join(profile, "test.code-workspace");
         await writeFile(workspace, JSON.stringify({ folders: [{ path: kotlin }, { path: java }] }));
+        const extensions = join(profile, "extensions");
+        const isolated = ["--user-data-dir", join(profile, "user"), "--extensions-dir", extensions];
+        const vsix = process.env.SARGA_VSCODE_VSIX;
+        let extension = resolve("build/extension");
+        if (vsix) {
+            const [cli, ...arguments_] = resolveCliArgsFromVSCodeExecutablePath(vscodeExecutablePath, {
+                reuseMachineInstall: true,
+            });
+            const outcome = await execute(cli, [...arguments_, ...isolated, "--install-extension", vsix, "--force"],
+                { timeout: 60_000 });
+            console.log(outcome.stdout.trim());
+            const installed = (await readdir(extensions, { withFileTypes: true })).filter(
+                entry => entry.isDirectory() && entry.name.startsWith("auroradreamiverse.sarga-ide-plugin-")
+            );
+            if (installed.length !== 1) throw new Error("Expected one installed Sarga VSIX.");
+            extension = join(extensions, installed[0].name);
+        }
         await runTests({
             vscodeExecutablePath,
-            extensionDevelopmentPath: resolve("build/extension"),
+            extensionDevelopmentPath: extension,
             extensionTestsPath: resolve("out/test/VsCodeAdapterIntegrationTest.js"),
-            launchArgs: [workspace, "--disable-workspace-trust", "--user-data-dir", join(profile, "user"),
-                "--extensions-dir", join(profile, "extensions")],
+            launchArgs: [workspace, ...isolated],
         });
     } finally {
         await rm(profile, { recursive: true, force: true });

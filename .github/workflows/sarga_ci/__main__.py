@@ -12,9 +12,11 @@ from sarga_ci.commit.message import CommitMessageCheck, GitHistory
 from sarga_ci.quality.checks import KotlinQuality
 from sarga_ci.release.catalogue import CatalogueBundle, CatalogueCommit, CatalogueUpdate
 from sarga_ci.release.catalogue_source import SARGA_REPOSITORY, SargaSource, SargaSourceResolver
+from sarga_ci.release.ci_evidence import ReleaseCiEvidence
 from sarga_ci.release.github import GitHubRepository
 from sarga_ci.release.packages import EditorPackageBuild
 from sarga_ci.release.request import ReleaseRequest
+from sarga_ci.release.verification import PackageInspection
 from sarga_ci.release.version import ReleaseVersion
 from sarga_ci.scheduling.target import RunnerTarget
 from sarga_ci.security.dependencies import DependencyScan
@@ -105,6 +107,21 @@ def main() -> int:
     packages.add_argument("--reuse", action="store_true")
     packages.add_argument("--offline", action="store_true")
 
+    ci = commands.add_parser("release-ci-evidence")
+    ci.add_argument("base")
+    ci.add_argument("commit")
+    ci.add_argument("run", type=int)
+    ci.add_argument("attempt", type=int)
+    ci.add_argument("report", type=Path)
+
+    verification = commands.add_parser("verify-editor-packages")
+    verification.add_argument("commit")
+    verification.add_argument("version")
+    verification.add_argument("catalogue_digest")
+    verification.add_argument("sarga_source")
+    verification.add_argument("packages", type=Path)
+    verification.add_argument("evidence", type=Path)
+
     select_runner = commands.add_parser("select-runner")
     select_runner.add_argument("choice")
     select_runner.add_argument("event")
@@ -182,6 +199,17 @@ def main() -> int:
                     build.verify_receipt(args.directory)
                 else:
                     build.build(args.directory, offline=args.offline)
+            case "release-ci-evidence":
+                github = GitHubRepository.from_environment()
+                evidence = ReleaseCiEvidence(github, GitHistory(repository), args.base, args.commit,
+                                             args.run, args.attempt).collect()
+                args.report.parent.mkdir(parents=True, exist_ok=True)
+                args.report.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+            case "verify-editor-packages":
+                build = EditorPackageBuild(GitHistory(repository), args.commit, args.version,
+                                           args.catalogue_digest, args.sarga_source)
+                components = PackageInspection(build).verify(args.packages, args.evidence)
+                DependencyScan(repository).scan_bom(args.evidence / "packaged.cdx.json", components, args.evidence)
             case "select-runner":
                 print(json.dumps(RunnerTarget(args.choice, args.event, args.ref).labels()))
             case "tool":

@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert";
+import { verifyDebugStartup } from "./verifyDebugStartup";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as vscode from "vscode";
@@ -13,12 +14,24 @@ export async function run(): Promise<void> {
     const plugin = vscode.extensions.getExtension("auroradreamiverse.sarga-ide-plugin");
     assert.ok(plugin);
     await plugin.activate();
+    const expectedVersion = process.env.SARGA_EDITOR_PACKAGE_VERSION;
+    if (expectedVersion) assert.equal(plugin.packageJSON.version, expectedVersion);
     await vscode.workspace.openTextDocument(source);
     await vscode.workspace.openTextDocument(other);
     await waitFor(() => languageOf(source) === "sarga-kotlin" && languageOf(other) === "sarga-java");
     const contributed = await vscode.commands.getCommands(true);
     for (const command of ["sarga.newProject", "sarga.debugGame", "sarga.discoverTests", "sarga.openStoryboard"]) {
         assert.ok(contributed.includes(command), command);
+    }
+
+    if (expectedVersion) {
+        for (const uri of [source, other]) {
+            const suggestions = await vscode.commands.executeCommand<vscode.CompletionList>(
+                "vscode.executeCompletionItemProvider", uri, new vscode.Position(0, 0)
+            );
+            assert.ok(suggestions && Array.isArray(suggestions.items), `Missing completion result for ${uri.fsPath}`);
+        }
+        await verifyDebugStartup(plugin.extensionPath, folders[0].uri);
     }
 
     await writeFile(join(kotlin, "gradle.properties"), "sarga.dialect=java\n");

@@ -58,6 +58,25 @@ class GitHubRepository:
     def ci_run(self, run_id: int, attempt: int) -> dict[str, Any]:
         return self._request(f"actions/runs/{run_id}/attempts/{attempt}")
 
+    def ci_runs(self, commit: str) -> list[dict[str, Any]]:
+        return self._request(
+            f"actions/workflows/ci.yml/runs?branch=main&head_sha={commit}&per_page=100"
+        )["workflow_runs"]
+
+    def ci_jobs(self, run_id: int, attempt: int) -> Iterator[dict[str, Any]]:
+        page = 1
+        while True:
+            result = self._request(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100&page={page}")
+            jobs = result["jobs"]
+            yield from jobs
+            if len(jobs) < 100:
+                return
+            page += 1
+
+    def dispatch_ci(self) -> int:
+        response = self._request("actions/workflows/ci.yml/dispatches", {"ref": "main", "inputs": {}})
+        return int(response["workflow_run_id"])
+
     def dispatch_release(self, inputs: dict[str, str]) -> None:
         self._request("actions/workflows/release.yml/dispatches", {"ref": "main", "inputs": inputs})
 

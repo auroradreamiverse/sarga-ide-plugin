@@ -3,6 +3,7 @@ import json
 from threading import Thread
 import unittest
 
+from sarga_ci.release.ci_evidence import CiAttempt, REQUIRED_JOBS
 from sarga_ci.release.github import GitHubRepository
 from sarga_ci.release.request import ReleaseRequest
 from git_release_fixture import GitReleaseFixture
@@ -27,6 +28,12 @@ class ReleaseRequestTest(GitReleaseFixture, unittest.TestCase):
             "conclusion": "success",
         }
         self.received = []
+        self.jobs = [{
+            "id": index,
+            "name": name,
+            "status": "completed",
+            "conclusion": "success",
+        } for index, name in enumerate(sorted(REQUIRED_JOBS), 1)]
         fixture = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -34,6 +41,7 @@ class ReleaseRequestTest(GitReleaseFixture, unittest.TestCase):
                 payload = {
                     "git/ref/heads/main": {"object": {"sha": fixture.current_main}},
                     "actions/runs/73/attempts/2": fixture.run,
+                    "actions/runs/73/attempts/2/jobs?per_page=100&page=1": {"jobs": fixture.jobs},
                     "releases?per_page=100&page=1": fixture.published_releases,
                 }.get(self.path.removeprefix(f"/repos/{owner}/"))
                 self.reply(payload, 200 if payload is not None else 404)
@@ -87,3 +95,26 @@ class ReleaseRequestTest(GitReleaseFixture, unittest.TestCase):
         self.run["conclusion"] = "failure"
         with self.assertRaisesRegex(ValueError, "CI attempt did not succeed"):
             self.request.verify("refs/heads/main", self.git, self.github, 74)
+
+    def test_release_evidence_names_each_completed_gate(self) -> None:
+        self.jobs = [dict(job, name={
+            "build": "build / build",
+            "quality": "quality / quality",
+            "tests / combined coverage": "tests / combined coverage / coverage",
+        }.get(job["name"], job["name"])) for job in self.jobs]
+        attempt = CiAttempt(self.github, self.request.commit, 73, 2)
+        attempt.await_success(timeout=2)
+        record = attempt.evidence()
+        self.assertEqual(record["commit"], self.request.commit)
+        self.assertEqual(set(record["jobs"]), REQUIRED_JOBS)
+
+    def test_release_evidence_rejects_missing_or_unsuccessful_gates(self) -> None:
+        attempt = CiAttempt(self.github, self.request.commit, 73, 2)
+        dependency_scan = next(job for job in self.jobs if job["name"] == "security / dependencies")
+        dependency_scan["conclusion"] = "skipped"
+        with self.assertRaisesRegex(ValueError, "unsuccessful for security / dependencies"):
+            attempt.evidence()
+
+        self.jobs.remove(dependency_scan)
+        with self.assertRaisesRegex(ValueError, "missing security / dependencies"):
+            attempt.evidence()

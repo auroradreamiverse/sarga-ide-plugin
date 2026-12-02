@@ -1,5 +1,7 @@
+import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 import org.jetbrains.intellij.platform.gradle.tasks.PrepareSandboxTask
+import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask
 
 plugins {
     id("sarga-ide.jvm-module")
@@ -18,10 +20,14 @@ dependencies {
     intellijPlatform {
         intellijIdea(libs.versions.intellij)
         testFramework(TestFrameworkType.Platform)
+        pluginVerifier("1.411")
     }
 }
 
 intellijPlatform {
+    pluginVerification {
+        ides { create(IntelliJPlatformType.IntellijIdea, libs.versions.intellij.get()) }
+    }
     pluginConfiguration {
         version.set(providers.gradleProperty("sargaIdeVersion"))
         ideaVersion {
@@ -70,11 +76,20 @@ configurations.runtimeClasspath {
     exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
 }
 
-val pluginZip = tasks.named<Zip>("buildPlugin")
+val suppliedArchive = providers.gradleProperty("sargaIntellijZip").map { file(it) }
+val buildArchive = tasks.named<Zip>("buildPlugin")
+val verifiedArchive = layout.file(suppliedArchive).orElse(buildArchive.flatMap { it.archiveFile })
+val verificationReports = providers.gradleProperty("sargaIntellijVerificationReports").map { file(it) }
+
+tasks.named<VerifyPluginTask>("verifyPlugin") {
+    if (!suppliedArchive.isPresent) dependsOn(buildArchive)
+    archiveFile.set(verifiedArchive)
+    if (verificationReports.isPresent) verificationReportsDirectory.set(layout.dir(verificationReports))
+}
 tasks.named<Test>("integrationTest") {
-    dependsOn(pluginZip)
-    inputs.file(pluginZip.flatMap { it.archiveFile })
+    if (!suppliedArchive.isPresent) dependsOn(buildArchive)
+    inputs.file(verifiedArchive)
     doFirst {
-        systemProperty("sarga.intellij.zip", pluginZip.get().archiveFile.get().asFile.absolutePath)
+        systemProperty("sarga.intellij.zip", verifiedArchive.get().asFile.absolutePath)
     }
 }

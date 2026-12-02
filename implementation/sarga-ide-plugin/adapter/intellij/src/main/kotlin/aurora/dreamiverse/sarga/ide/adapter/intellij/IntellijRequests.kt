@@ -16,12 +16,14 @@ import com.intellij.ui.components.JBScrollPane
 import javax.swing.ListSelectionModel
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.platform.lsp.api.LspClient
-import com.intellij.platform.util.progress.reportRawProgress
+import com.intellij.platform.util.progress.ProgressReporter
+import com.intellij.platform.util.progress.reportProgressScope
 import com.intellij.platform.lsp.api.LspClientManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.launch
@@ -80,12 +82,13 @@ internal class IntellijRequests(private val project: Project, private val scope:
         observe: (SargaProgress) -> Unit,
         send: (SargaWorkflowServer, JsonElement) -> CompletableFuture<JsonObject>,
     ): JsonObject = withBackgroundProgress(project, title) {
-        reportRawProgress { report ->
+        reportProgressScope(PROGRESS_STEPS) { report ->
+            val updates = Channel<SargaProgress>(Channel.CONFLATED)
+            val progressJob = launch { report.show(updates) }
             val token = UUID.randomUUID().toString()
             val started = CompletableFuture<CompletableFuture<JsonObject>>()
             observers[token] = { progress ->
-                report.text(progress.stage)
-                progress.progress?.let { report.fraction(it.coerceIn(0, 100) / 100.0) }
+                updates.trySend(progress)
                 for (event in progress.diagnostics) logger.info("${event.code}: ${event.message}")
                 observe(progress)
             }
@@ -106,6 +109,8 @@ internal class IntellijRequests(private val project: Project, private val scope:
                 throw cancelled
             } finally {
                 observers.remove(token)
+                progressJob.cancel()
+                updates.cancel()
                 if (!started.isDone) started.cancel(true)
             }
         }
@@ -176,5 +181,22 @@ internal class IntellijRequests(private val project: Project, private val scope:
 
     private companion object {
         val logger = Logger.getInstance(IntellijRequests::class.java)
+    }
+}
+
+private const val PROGRESS_STEPS = 100
+
+private suspend fun ProgressReporter.show(updates: Channel<SargaProgress>) {
+    var completed = 0
+    var selected = updates.receiveCatching().getOrNull()
+    while (selected != null) {
+        val stage = selected.stage
+        val progress = selected.progress?.coerceIn(0, PROGRESS_STEPS)
+        val text = progress?.let { "$stage ($it%)" } ?: stage
+        if (progress != null && progress > completed) {
+            sizedStep(progress - completed) {}
+            completed = progress
+        }
+        selected = indeterminateStep(text) { updates.receiveCatching().getOrNull() }
     }
 }
