@@ -11,6 +11,8 @@ ProjectClient: "ProjectClient" {
   "+ open(root) → Result<ProjectSnapshot>": ""
   "+ refresh(workspace, grant) → Operation<ProjectSnapshot>": ""
   "+ select(target) → Result<TargetModel>": ""
+  "+ current(workspace) → Result<ProjectSnapshot>": ""
+  "+ forSource(workspace, uri) → Result<List<TargetModel>>": ""
   "+ preview(request) → Result<ScaffoldPlan>": ""
   "+ create(plan, grant) → Result<Uri>": ""
   "+ close(workspace) → Unit": ""
@@ -19,6 +21,7 @@ ProjectClient: "ProjectClient" {
 ProjectCreation: "ProjectCreation" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- model: ProjectModelPort": ""
   "- scaffold: ScaffoldingPort": ""
   "+ preview(request) → Result<ScaffoldPlan>": ""
   "+ apply(plan, grant) → Result<Uri>": ""
@@ -30,6 +33,8 @@ ProjectClientApi: "«interface»\nProjectClientApi" {
   "+ open(root) → Result<ProjectSnapshot>": ""
   "+ refresh(workspace, grant) → Operation<ProjectSnapshot>": ""
   "+ select(target) → Result<TargetModel>": ""
+  "+ current(workspace) → Result<ProjectSnapshot>": ""
+  "+ forSource(workspace, uri) → Result<List<TargetModel>>": ""
   "+ preview(request) → Result<ScaffoldPlan>": ""
   "+ create(plan, grant) → Result<Uri>": ""
   "+ close(workspace) → Unit": ""

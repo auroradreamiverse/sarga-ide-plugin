@@ -9,6 +9,8 @@ ProjectClientApi: "«interface»\nProjectClientApi" {
   "+ open(root) → Result<ProjectSnapshot>": ""
   "+ refresh(workspace, grant) → Operation<ProjectSnapshot>": ""
   "+ select(target) → Result<TargetModel>": ""
+  "+ current(workspace) → Result<ProjectSnapshot>": ""
+  "+ forSource(workspace, uri) → Result<List<TargetModel>>": ""
   "+ preview(request) → Result<ScaffoldPlan>": ""
   "+ create(plan, grant) → Result<Uri>": ""
   "+ close(workspace) → Unit": ""
