@@ -57,7 +57,7 @@ publish: "" {
   width: 1140
   height: 109
   title: "publish" {class: heading}
-  details: "Stage the verified packages and checksums under immutable artefact identities." {class: details}
+  details: "Keep the verified archives, manifest and checksums\nin one immutable artifact for the release run." {class: details}
 }
 
 tag: "" {
@@ -67,7 +67,7 @@ tag: "" {
   width: 1140
   height: 109
   title: "tag" {class: heading}
-  details: "Tag the exact verified commit with the planned version." {class: details}
+  details: "Bind the planned Git tag to the exact verified commit.\nConfirm the target before reusing an existing tag." {class: details}
 }
 
 release: "" {
@@ -77,7 +77,7 @@ release: "" {
   width: 1140
   height: 109
   title: "release" {class: heading}
-  details: "Publish the staged packages to their configured destinations and record the release." {class: details}
+  details: "Reconcile the GitHub Release draft with the staged checksums.\nPublish after the tag and remote asset digests match." {class: details}
 }
 
 catalogue -> build: "Pinned release commit" {class: flow}

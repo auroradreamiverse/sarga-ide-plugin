@@ -15,6 +15,7 @@ from sarga_ci.release.catalogue_source import SARGA_REPOSITORY, SargaSource, Sar
 from sarga_ci.release.ci_evidence import ReleaseCiEvidence
 from sarga_ci.release.github import GitHubRepository
 from sarga_ci.release.packages import EditorPackageBuild
+from sarga_ci.release.publication import GitHubPublication, ReleaseIdentity, ReleaseStage, StagedRelease
 from sarga_ci.release.request import ReleaseRequest
 from sarga_ci.release.verification import PackageInspection
 from sarga_ci.release.version import ReleaseVersion
@@ -43,6 +44,18 @@ def catalogue_source(record: CatalogueCommit, github: GitHubRepository) -> None:
         source = SargaSourceResolver(upstream, PinnedExecutable.load(tools, "oras")).select()
         recovered = "false"
     write_workflow_output(f"source={source.revision}\ndistribution={source.distribution}\nrecovered={recovered}\n")
+
+
+
+def release_identity(base: str, version: str) -> ReleaseIdentity:
+    if os.environ.get("GITHUB_REF") != "refs/heads/main" or os.environ.get("GITHUB_ACTOR") != "github-actions[bot]":
+        raise ValueError("Publication requires a release-eligible CI dispatch on main")
+    return ReleaseIdentity(base, version, int(os.environ["GITHUB_RUN_ID"]))
+
+
+def artifact_identity(name: str) -> dict:
+    digest = os.environ[f"{name}_ARTIFACT_DIGEST"].removeprefix("sha256:")
+    return {"id": int(os.environ[f"{name}_ARTIFACT_ID"]), "digest": f"sha256:{digest}"}
 
 
 def main() -> int:
@@ -121,6 +134,23 @@ def main() -> int:
     verification.add_argument("sarga_source")
     verification.add_argument("packages", type=Path)
     verification.add_argument("evidence", type=Path)
+
+    lookup = commands.add_parser("find-staged-release")
+    stage = commands.add_parser("stage-release")
+    staged = commands.add_parser("use-staged-release")
+    for command in (lookup, stage, staged):
+        command.add_argument("base")
+        command.add_argument("version")
+    stage.add_argument("commit")
+    stage.add_argument("before")
+    stage.add_argument("catalogue_digest")
+    stage.add_argument("sarga_source")
+    stage.add_argument("distribution")
+    stage.add_argument("packages", type=Path)
+    stage.add_argument("evidence", type=Path)
+    stage.add_argument("directory", type=Path)
+    staged.add_argument("action", choices=["validate", "tag", "publish"])
+    staged.add_argument("directory", type=Path)
 
     select_runner = commands.add_parser("select-runner")
     select_runner.add_argument("choice")
@@ -210,6 +240,34 @@ def main() -> int:
                                            args.catalogue_digest, args.sarga_source)
                 components = PackageInspection(build).verify(args.packages, args.evidence)
                 DependencyScan(repository).scan_bom(args.evidence / "packaged.cdx.json", components, args.evidence)
+            case "find-staged-release":
+                github = GitHubRepository.from_environment()
+                identity = release_identity(args.base, args.version)
+                selected = identity.find_stage(github)
+                write_workflow_output(f"artifact-id={selected or ''}\n")
+            case "stage-release":
+                github = GitHubRepository.from_environment()
+                identity = release_identity(args.base, args.version)
+                history = GitHistory(repository)
+                build = EditorPackageBuild(history, args.commit, args.version, args.catalogue_digest, args.sarga_source)
+                ReleaseStage(identity, github, history).prepare(
+                    args.before, build, args.packages, args.evidence, args.directory, args.distribution,
+                    {"build": artifact_identity("BUILD"), "verification": artifact_identity("VERIFY")},
+                )
+            case "use-staged-release":
+                identity = release_identity(args.base, args.version)
+                release = StagedRelease.load(identity, args.directory)
+                if args.action == "validate":
+                    write_workflow_output(f"commit={release.commit}\n")
+                else:
+                    if GitHistory(repository).git("rev-parse", "HEAD") != release.commit:
+                        raise ValueError("The workflow checkout differs from the verified release commit")
+                    publication = GitHubPublication(GitHubRepository.from_environment(), release)
+                    if args.action == "tag":
+                        publication.tag()
+                    else:
+                        url = publication.publish()
+                        print(f"Published {identity.tag} at {url}")
             case "select-runner":
                 print(json.dumps(RunnerTarget(args.choice, args.event, args.ref).labels()))
             case "tool":
