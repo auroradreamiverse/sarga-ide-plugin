@@ -72,7 +72,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACJIAAAW+CAYAAAA27pghAAAABmJ
 === Complete and resolve
 
 . Fetch SDK-provided legal symbols for the current cursor.
-. Verify the catalogue manifest and the digest and schema of the file matching the active Sarga dialect. Decode its completion section and compare module fingerprints against the resolved target's public module identities.
+. Verify the catalogue manifest and the digest and schema of the file matching the dialect declared in the Sarga project settings. Decode its completion section and compare module fingerprints against the resolved target's public module identities.
 . On acceptance, confirm the current revision and resolve the import additions and placeholders.
 
 == Ownership rules

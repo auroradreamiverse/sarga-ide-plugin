@@ -52,7 +52,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAADYoAAAlqCAIAAACyrVZlAAAALWV
 |`SargaEditorHighlighterProvider`
 |Class
 |`adapter.intellij`
-|Selects the generated grammar for the active target and maps its scopes to IntelliJ theme attributes.
+|Selects the generated grammar for the owning project's configured dialect and maps scopes to IntelliJ theme attributes.
 |`getEditorHighlighter(project, fileType, virtualFile, colors) → EditorHighlighter`
 |`EditorHighlighterProvider`, Eclipse TM4E, generated TextMate resources, `EditorColorsScheme`
 
@@ -106,7 +106,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABpoAAAJACAIAAAASEiJjAAAALWV
 
 . Register `com.intellij.modules.lsp` and the native LSP integration provider. Target an IntelliJ IDEA build with the `LspIntegrationProvider` API from 2026.1.4 or later. Register the `.sarga` file type and start the packaged server over stdio.
 . Let the Platform LSP client handle applicable source features, document synchronization and edits. Use PSI for native ranges and editor integration where needed. Reuse SDK-provided semantic results and avoid duplicate native language providers for the same feature.
-. The registered `EditorHighlighterProvider` selects the TextMate payload projected from the active dialect catalogue. Tokenize with Eclipse TM4E and apply the native color scheme. Rebind the highlighter when the target dialect changes.
+. The registered `EditorHighlighterProvider` selects the TextMate payload projected from the active dialect catalogue. Tokenize with Eclipse TM4E and apply the native color scheme. Rebind all open source files for a project when its configured dialect changes.
 . Use native actions and supported LSP4J extension hooks for Sarga requests and relevant progress. Close project subscriptions and the server connection with the project lifecycle.
 
 === Run and review

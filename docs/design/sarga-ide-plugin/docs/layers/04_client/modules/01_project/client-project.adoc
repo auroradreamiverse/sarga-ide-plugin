@@ -59,7 +59,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABPgAAAQrCAYAAAAR7RIbAAAABmJ
 
 === Open or create
 
-. Read the available workspace model and present its active target, dialect, dependencies and capabilities.
+. Read the project snapshot and present its configured dialect alongside the active target, dependencies and capabilities. Publish a project settings refresh with the new snapshot revision for the host and Authoring client.
 . On creation, preview and confirm the same plan, then return the new project or module root for a separate authorized import.
 
 == Ownership rules

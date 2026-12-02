@@ -36,7 +36,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAB9oAAAaiCAIAAADi5WSZAAAALWV
 |`VsCodeSourceFeatures`
 |Class
 |`adapter.vscode`
-|Starts and owns the native language-client connection. Selects the editor language identifier and generated grammar for the active Sarga dialect.
+|Starts and owns the native language-client connection. Selects the VS Code language identifier and generated grammar using the resolved Sarga project setting.
 |`client: LanguageClient` +
 `start(context: ExtensionContext) → Promise<void>` +
 `selectDialect(document: TextDocument, dialect: SourceDialect) → Promise<void>` +
@@ -91,7 +91,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABpoAAAJACAIAAAASEiJjAAAALWV
 
 === Activate and edit
 
-. Register `.sarga` files and the Kotlin and Java grammar resources from the catalogue bundle. Select the matching VS Code language identifier when the resolved target declares its dialect, and reselect it when the target changes.
+. Register `.sarga` files and the Kotlin and Java grammar resources from the catalogue bundle. Select the matching VS Code language identifier from the owning project's settings. Reapply the mode to every affected open document when those settings change.
 . Start the server over stdio through `vscode-languageclient/node`. The library handles source synchronization, completion, diagnostics, hover, navigation, and versioned edits through the native editor. TextMate supplies immediate dialect highlighting in the active theme. LSP semantic tokens add SDK-backed classifications when available.
 . Route custom project, creative and inspection actions with typed requests on the same connection. Use virtual read-only documents for SDK-supplied artefact views. Start the shared DAP adapter through VS Code's Debug API and present tests through the native Testing API.
 
