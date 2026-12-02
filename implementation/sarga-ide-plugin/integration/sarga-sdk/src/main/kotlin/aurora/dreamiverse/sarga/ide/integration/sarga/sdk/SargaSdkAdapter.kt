@@ -5,6 +5,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AnalysisResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationEntry
@@ -21,6 +24,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkBuildAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkDebugAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkLanguageAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkProjectAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunAccess
@@ -35,7 +39,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 class SargaSdkAdapter(
     private val sessions: SdkBindings = SdkBindings(),
     private val reports: SdkResultMapper = SdkResultMapper(),
-) : SdkProjectAccess, SdkLanguageAccess, SdkBuildAccess, SdkRunAccess, AutoCloseable {
+) : SdkProjectAccess, SdkLanguageAccess, SdkBuildAccess, SdkRunAccess, SdkDebugAccess, AutoCloseable {
     override fun capabilities(target: TargetRef): Result<CapabilitySet> =
         when (val opened = sessions.open(target)) {
             is Result.Failure -> opened
@@ -112,6 +116,32 @@ class SargaSdkAdapter(
     override fun resumeInputs(run: RunRef): Result<LaunchRequest> =
         run.build.target?.let(sessions::find)?.runs?.resumeInputs(run)
             ?: sdkFailure("sdk.run-unknown", "The exact Sarga run is unknown.")
+
+    override fun attach(request: DebugRequest): Operation<DebugSnapshot> =
+        when (val opened = debugger(request.run)) {
+            is Result.Failure -> SdkOperation("debug.attach") { opened }
+            is Result.Success -> opened.value.attach(request)
+        }
+
+    override fun command(command: DebugCommand): Result<DebugSnapshot> =
+        when (val opened = debugger(command.run)) {
+            is Result.Failure -> opened
+            is Result.Success -> opened.value.command(command)
+        }
+
+    override fun detach(run: RunRef): Result<Unit> =
+        when (val opened = debugger(run)) {
+            is Result.Failure -> opened
+            is Result.Success -> opened.value.detach(run)
+        }
+
+    private fun debugger(run: RunRef): Result<SdkExecutionProvider> {
+        val target = run.build.target ?: return sdkFailure("sdk.run-unknown", "Choose a run with a bound Sarga target.")
+        return when (val opened = sessions.open(target)) {
+            is Result.Failure -> opened
+            is Result.Success -> Result.success(SdkExecutionProvider(opened.value, reports))
+        }
+    }
 
     fun bind(target: TargetRef): Result<SdkProviders> {
         return when (val opened = sessions.open(target)) {

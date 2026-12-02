@@ -1,0 +1,58 @@
+package aurora.dreamiverse.sarga.ide.service.execution.debugger
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebuggerPort
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkDebugAccess
+
+class DebuggerService(private val sdk: SdkDebugAccess) : DebuggerPort {
+    private val state = DebugSessions()
+    private val source = DebugSourceMapper()
+
+    override fun attach(request: DebugRequest): Operation<DebugSnapshot> {
+        val run = request.run
+        val target = run.build.target
+        val grant = request.grant
+        if (target == null || request.expectedBuild.isBlank() || request.expectedBuild != run.build.identity ||
+            run.id.isBlank() || run.destinationId.isBlank() || run.role.isBlank() || run.processId.isBlank() ||
+            request.world?.isBlank() == true || !grant.trusted || grant.action != "debug.attach" ||
+            grant.workspace != target.workspace || grant.confirmation.isBlank() || grant.selectionFingerprint.isBlank() ||
+            grant.selectionFingerprint != target.graphFingerprint) {
+            return DebugOperation.rejected(debugFailure("debug.unapproved", "Approve the exact run, build and debugger context."))
+        }
+        val started = state.begin(request)
+        if (started is Result.Failure) return DebugOperation.rejected(started)
+        val attachment = (started as Result.Success).value
+        return try {
+            DebugOperation(sdk.attach(request), attachment, state, source)
+        } catch (failure: Exception) {
+            state.remove(attachment)
+            DebugOperation.rejected(debugFailure("debug.provider", failure.message ?: failure.javaClass.simpleName))
+        }
+    }
+
+    override fun command(command: DebugCommand): Result<DebugSnapshot> = when (val selection = state.validate(command)) {
+        is Result.Failure -> selection
+        is Result.Success -> when (val result = sdk.command(command)) {
+            is Result.Failure -> result
+            is Result.Success -> {
+                val mapped = source.project(result.value)
+                when (val accepted = state.accept(selection.value, mapped)) {
+                    is Result.Failure -> accepted
+                    is Result.Success -> Result.success(mapped)
+                }
+            }
+        }
+    }
+
+    override fun detach(run: RunRef): Result<Unit> = when (val selection = state.active(run)) {
+        is Result.Failure -> selection
+        is Result.Success -> sdk.detach(run).also { result ->
+            if (result is Result.Success) state.remove(selection.value)
+        }
+    }
+}

@@ -29,6 +29,7 @@ DebugCommand: "«record»\nDebugCommand" {
   "+ breakpoint: BreakpointSpec?": ""
   "+ expression: String?": ""
   "+ scopeRevision: Long?": ""
+  "+ sessionId: String": ""
 }
 
 BreakpointSpec: "«record»\nBreakpointSpec" {
@@ -52,6 +53,8 @@ DebugSnapshot: "«record»\nDebugSnapshot" {
   "+ bindings: List<BreakpointBinding>": ""
   "+ events: List<GameplayEvent>": ""
   "+ diagnostics: List<Diagnostic>": ""
+  "+ sessionId: String": ""
+  "+ world: String?": ""
 }
 
 DebugFrame: "«record»\nDebugFrame" {
@@ -63,6 +66,7 @@ DebugFrame: "«record»\nDebugFrame" {
   "+ native: SourceSpan?": ""
   "+ authored: SourceSpan?": ""
   "+ values: List<InspectionValue>": ""
+  "+ mapping: DebugSourceMapping?": ""
 }
 
 BreakpointBinding: "«record»\nBreakpointBinding" {
@@ -72,6 +76,7 @@ BreakpointBinding: "«record»\nBreakpointBinding" {
   "+ state: String": ""
   "+ native: SourceSpan?": ""
   "+ diagnostic: Diagnostic?": ""
+  "+ mapping: DebugSourceMapping?": ""
 }
 
 DebuggerPort -> DebugRequest: "uses" {style.stroke-width: 2}
@@ -81,3 +86,13 @@ DebugCommand -> BreakpointSpec: "uses" {style.stroke-width: 2}
 DebugSnapshot -> DebugFrame: "uses" {style.stroke-width: 2}
 DebugSnapshot -> BreakpointBinding: "uses" {style.stroke-width: 2}
 BreakpointBinding -> BreakpointSpec: "uses" {style.stroke-width: 2}
+
+DebugSourceMapping: "DebugSourceMapping" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ buildIdentity: String": ""
+  "+ native: SourceSpan": ""
+  "+ authored: SourceSpan": ""
+}
+DebugFrame -> DebugSourceMapping: "has evidence"
+BreakpointBinding -> DebugSourceMapping: "has evidence"

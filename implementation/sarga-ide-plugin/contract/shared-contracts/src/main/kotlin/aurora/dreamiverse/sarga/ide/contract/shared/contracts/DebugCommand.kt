@@ -8,4 +8,5 @@ data class DebugCommand(
     val breakpoint: BreakpointSpec?,
     val expression: String?,
     val scopeRevision: Long?,
+    val sessionId: String,
 )

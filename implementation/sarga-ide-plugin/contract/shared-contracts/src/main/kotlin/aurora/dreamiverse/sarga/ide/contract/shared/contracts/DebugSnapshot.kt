@@ -10,4 +10,6 @@ data class DebugSnapshot(
     val bindings: List<BreakpointBinding>,
     val events: List<GameplayEvent>,
     val diagnostics: List<Diagnostic>,
+    val sessionId: String,
+    val world: String? = null,
 )

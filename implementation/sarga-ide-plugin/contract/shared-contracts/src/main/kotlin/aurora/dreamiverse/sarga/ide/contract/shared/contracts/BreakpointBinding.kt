@@ -6,4 +6,5 @@ data class BreakpointBinding(
     val state: String,
     val native: SourceSpan?,
     val diagnostic: Diagnostic?,
+    val mapping: DebugSourceMapping? = null,
 )

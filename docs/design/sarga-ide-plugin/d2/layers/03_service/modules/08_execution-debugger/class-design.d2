@@ -17,10 +17,12 @@ DebuggerService: "DebuggerService" {
 DebugSessions: "DebugSessions" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- sessions: Map<RunRef, DebugSnapshot>": ""
-  "+ accept(snapshot) → Result<Unit>": ""
-  "+ validate(command) → Result<Unit>": ""
-  "+ remove(run) → Unit": ""
+  "- sessions: Map<RunRef, DebugAttachment>": ""
+  "+ begin(request) → Result<DebugAttachment>": ""
+  "+ accept(attachment, snapshot) → Result<Unit>": ""
+  "+ validate(command) → Result<DebugAttachment>": ""
+  "+ active(run) → Result<DebugAttachment>": ""
+  "+ remove(attachment) → Unit": ""
 }
 
 DebugSourceMapper: "DebugSourceMapper" {
@@ -30,6 +32,23 @@ DebugSourceMapper: "DebugSourceMapper" {
   "+ projectBinding(binding, run) → BreakpointBinding": ""
 }
 
+DebugAttachment: "DebugAttachment" {
+  shape: class
+  style: {fill: "#f4e3fc"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ request: DebugRequest": ""
+  "+ snapshot: DebugSnapshot?": ""
+}
+
+DebugOperation: "DebugOperation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ events() → Stream<OperationEvent<DebugSnapshot>>": ""
+  "+ cancel() → Result<Unit>": ""
+}
+
+DebuggerService -> DebugOperation: "follows attach"
+DebugOperation -> DebugSessions: "records state"
+DebugSessions -> DebugAttachment: "owns"
 DebuggerPort: "«interface»\nDebuggerPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}

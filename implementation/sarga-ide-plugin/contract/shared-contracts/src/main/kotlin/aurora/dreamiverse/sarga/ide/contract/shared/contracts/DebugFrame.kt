@@ -8,4 +8,5 @@ data class DebugFrame(
     val native: SourceSpan?,
     val authored: SourceSpan?,
     val values: List<InspectionValue>,
+    val mapping: DebugSourceMapping? = null,
 )
