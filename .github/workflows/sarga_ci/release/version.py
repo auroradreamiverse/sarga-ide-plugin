@@ -42,6 +42,8 @@ class ReleaseDecision:
     before: str
     version: StableVersion | None
     status: str
+    published_commit: str | None = None
+    catalogue_only: bool = False
 
     def outputs(self) -> str:
         return f"commit={self.commit}\nbefore={self.before}\nversion={self.version or ''}\n"
@@ -90,7 +92,8 @@ class ReleaseVersion:
 
         changes = [*landed, *(self.history.change(revision) for revision in pending[landed_count:])]
         bump = max(change.bump for change in changes)
-        return ReleaseDecision(commit, before, baseline[0].next(bump), "Release eligible")
+        catalogue_only = all(change.bump is VersionBump.NONE or change.catalogue_fix for change in changes)
+        return ReleaseDecision(commit, before, baseline[0].next(bump), "Release eligible", published, catalogue_only)
 
     def _published(self) -> tuple[StableVersion, str] | None:
         stable = []

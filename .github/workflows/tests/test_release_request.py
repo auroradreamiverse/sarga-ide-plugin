@@ -64,7 +64,7 @@ class ReleaseRequestTest(GitReleaseFixture, unittest.TestCase):
 
     def test_dispatch_carries_the_exact_successful_build_identity(self) -> None:
         self.request.dispatch("refs/heads/main", self.git, self.github)
-        self.request.verify("refs/heads/main", self.git, self.github)
+        self.request.verify("refs/heads/main", self.git, self.github, 74)
         self.assertEqual(self.received, [(
             f"/repos/{self.github.name}/actions/workflows/release.yml/dispatches",
             {"ref": "main", "inputs": {
@@ -81,9 +81,9 @@ class ReleaseRequestTest(GitReleaseFixture, unittest.TestCase):
     def test_preflight_rejects_mismatched_ci_evidence(self) -> None:
         self.run["head_sha"] = self.root
         with self.assertRaisesRegex(ValueError, "expected CI run and attempt"):
-            self.request.verify("refs/heads/main", self.git, self.github)
+            self.request.verify("refs/heads/main", self.git, self.github, 74)
 
     def test_preflight_rejects_failed_ci_for_the_matching_revision(self) -> None:
         self.run["conclusion"] = "failure"
         with self.assertRaisesRegex(ValueError, "CI attempt did not succeed"):
-            self.request.verify("refs/heads/main", self.git, self.github)
+            self.request.verify("refs/heads/main", self.git, self.github, 74)

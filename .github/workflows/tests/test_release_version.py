@@ -51,6 +51,18 @@ class ReleaseVersionTest(GitReleaseFixture, unittest.TestCase):
         self.assertIsNone(self.version.plan(head).version)
         self.assertEqual(str(self.version.plan(head, self.root).version), "1.0.1")
 
+    def test_catalogue_only_uses_the_published_bundle_baseline(self) -> None:
+        self.mark_published("v1.0.0", self.root)
+        fix = self.commit("fix(catalogue): refresh authoring templates")
+        decision = self.version.plan(fix)
+        self.assertTrue(decision.catalogue_only)
+        self.assertEqual(decision.published_commit, self.root)
+        self.assertEqual(str(decision.version), "1.0.1")
+
+        self.commit("fix(completion): correct scope selection", "Release: no-release")
+        next_fix = self.commit("fix(catalogue): refresh highlighting")
+        self.assertFalse(self.version.plan(next_fix).catalogue_only)
+
     def test_head_trailer_defers_all_changes_in_same_push(self) -> None:
         self.mark_published("v1.0.0", self.root)
         self.commit("feat(completion): add pipeline support")

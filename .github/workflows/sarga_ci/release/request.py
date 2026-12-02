@@ -3,6 +3,7 @@ import re
 from time import monotonic, sleep
 
 from sarga_ci.commit.message import GitHistory
+from sarga_ci.release.catalogue import CatalogueCommit
 from sarga_ci.release.github import GitHubRepository
 from sarga_ci.release.version import ReleaseVersion, StableVersion
 
@@ -29,11 +30,10 @@ class ReleaseRequest:
             "ci-attempt": str(self.attempt),
         })
 
-    def verify(self, ref: str, history: GitHistory, github: GitHubRepository) -> None:
+    def verify(self, ref: str, history: GitHistory, github: GitHubRepository, release_run: int) -> None:
         self._verify_checkout(ref, history)
         self._wait_for_ci(github)
-        if github.main_commit() != self.commit:
-            raise ValueError("Release request was superseded by a newer main revision")
+        CatalogueCommit(history, self.commit, self.version, release_run).recover(github.main_commit())
         self._verify_version(history, github)
 
     def _verify_checkout(self, ref: str, history: GitHistory) -> None:

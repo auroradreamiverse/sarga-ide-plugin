@@ -39,6 +39,7 @@ class GitHistory:
 class ConventionalChange:
     bump: VersionBump
     deferred: bool
+    catalogue_fix: bool
 
     @classmethod
     def parse(cls, message: str, trailers: str) -> "ConventionalChange":
@@ -49,18 +50,19 @@ class ConventionalChange:
             raise ValueError("Use a single 'Release: no-release' trailer to defer release")
 
         subject = message.partition("\n")[0]
-        conventional = re.fullmatch(r"([a-z]+)(?:\([^)]+\))?(!)?: .+", subject)
+        conventional = re.fullmatch(r"([a-z]+)(?:\(([^)]+)\))?(!)?: .+", subject)
         breaking_footer = any(key == "BREAKING-CHANGE" and value.strip()
                               for key, _, value in fields)
         bump = VersionBump.NONE
         if conventional:
-            if conventional.group(2) or breaking_footer:
+            if conventional.group(3) or breaking_footer:
                 bump = VersionBump.MAJOR
             elif conventional.group(1) == "feat":
                 bump = VersionBump.MINOR
             elif conventional.group(1) == "fix":
                 bump = VersionBump.PATCH
-        return cls(bump, bool(release))
+        catalogue_fix = bump is VersionBump.PATCH and conventional is not None and conventional.group(2) == "catalogue"
+        return cls(bump, bool(release), catalogue_fix)
 
 
 @dataclass(frozen=True)

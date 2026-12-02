@@ -40,9 +40,12 @@ jobs:
     if: github.actor == 'github-actions[bot]' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      runner-labels: ${{ steps.runner.outputs.labels }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -59,3 +62,90 @@ jobs:
         run: >-
           python -m sarga_ci release-request verify "$GITHUB_REF"
           "$RELEASE_COMMIT" "$RELEASE_BEFORE" "$RELEASE_VERSION" "$CI_RUN" "$CI_ATTEMPT"
+      - name: Select the automatic release runner
+        id: runner
+        run: |
+          labels=$(python -m sarga_ci select-runner "Linux Docker (auto)" "$GITHUB_EVENT_NAME" "$GITHUB_REF")
+          echo "labels=$labels" >> "$GITHUB_OUTPUT"
+
+  update-catalogue:
+    needs: preflight
+    runs-on: ${{ fromJSON(needs.preflight.outputs.runner-labels) }}
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    outputs:
+      release-commit: ${{ steps.record.outputs.commit }}
+      catalogue-digest: ${{ steps.record.outputs.digest }}
+      sarga-source: ${{ steps.record.outputs.source }}
+      sarga-distribution: ${{ steps.record.outputs.distribution }}
+      release-required: ${{ steps.record.outputs.release }}
+    env:
+      RELEASE_COMMIT: ${{ inputs.commit }}
+      RELEASE_BEFORE: ${{ inputs.before }}
+      RELEASE_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14.7'
+      - name: Resolve the immutable Sarga source
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SARGA_READ_TOKEN: ${{ secrets.SARGA_READ_TOKEN }}
+        run: python -m sarga_ci catalogue-source "$RELEASE_COMMIT" "$RELEASE_VERSION" "$GITHUB_RUN_ID"
+      - name: Check out the selected Sarga source for the generator
+        if: steps.source.outputs.recovered != 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: auroradreamiverse/sarga
+          ref: ${{ steps.source.outputs.source }}
+          path: .sarga-release-input
+          fetch-depth: 0
+          persist-credentials: false
+          token: ${{ secrets.SARGA_READ_TOKEN }}
+      - name: Verify the selected Sarga checkout
+        if: steps.source.outputs.recovered != 'true'
+        env:
+          SARGA_SOURCE: ${{ steps.source.outputs.source }}
+          SARGA_DISTRIBUTION: ${{ steps.source.outputs.distribution }}
+        run: python -m sarga_ci verify-sarga-source "$SARGA_SOURCE" "$SARGA_DISTRIBUTION" .sarga-release-input
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        if: steps.source.outputs.recovered != 'true'
+        with:
+          distribution: temurin
+          java-version: '21.0.13+9.0.LTS'
+      - uses: gradle/actions/wrapper-validation@0723195856401067f7a2779048b490ace7a47d7c # v5
+        if: steps.source.outputs.recovered != 'true'
+        with:
+          allow-snapshots: false
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        if: steps.source.outputs.recovered != 'true'
+        with:
+          validate-wrappers: false
+      - name: Generate the Kotlin and Java bundles
+        if: steps.source.outputs.recovered != 'true'
+        working-directory: implementation
+        env:
+          SARGA_SOURCE: ${{ steps.source.outputs.source }}
+        run: |
+          python -m sarga_ci verify-wrapper
+          ./gradlew --no-daemon --console=plain :sarga-catalogue-generator:generation:generateCatalogue \
+            -PsargaCheckout="$GITHUB_WORKSPACE/.sarga-release-input" \
+            -PsargaRevision="$SARGA_SOURCE" \
+            -PcatalogueOutput="$RUNNER_TEMP/sarga-generated-catalogue"
+      - name: Validate and record the selected catalogue bundle
+        id: record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SARGA_SOURCE: ${{ steps.source.outputs.source }}
+          SARGA_DISTRIBUTION: ${{ steps.source.outputs.distribution }}
+        run: >-
+          python -m sarga_ci catalogue-record "$RELEASE_COMMIT" "$RELEASE_VERSION"
+          "$GITHUB_RUN_ID" "$RELEASE_BEFORE" "$SARGA_SOURCE" "$SARGA_DISTRIBUTION"
+          "$RUNNER_TEMP/sarga-generated-catalogue"

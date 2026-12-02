@@ -31,6 +31,27 @@ class GitHubRepository:
                 return
             page += 1
 
+    def owns_private_container(self, owner: str, package: str) -> bool:
+        if self._api_request("user")["login"].casefold() != owner:
+            raise ValueError(f"Sarga package discovery requires read access as {owner}")
+        page = 1
+        while True:
+            batch = self._api_request(
+                f"user/packages?package_type=container&visibility=private&per_page=100&page={page}"
+            )
+            if not isinstance(batch, list):
+                raise ValueError("GitHub returned an invalid private container list")
+            for item in batch:
+                if item["name"] == package:
+                    repository = item.get("repository") or {}
+                    linked = repository.get("full_name", self.name)
+                    if item["visibility"] != "private" or linked.casefold() != self.name.casefold():
+                        raise ValueError("The Sarga package must be private and belong to Sarga")
+                    return True
+            if len(batch) < 100:
+                return False
+            page += 1
+
     def main_commit(self) -> str:
         return self._request("git/ref/heads/main")["object"]["sha"]
 
@@ -41,8 +62,11 @@ class GitHubRepository:
         self._request("actions/workflows/release.yml/dispatches", {"ref": "main", "inputs": inputs})
 
     def _request(self, path: str, body: dict[str, Any] | None = None) -> Any:
+        return self._api_request(f"repos/{self.name}/{path}", body)
+
+    def _api_request(self, path: str, body: dict[str, Any] | None = None) -> Any:
         request = Request(
-            f"{self.api}/repos/{self.name}/{path}",
+            f"{self.api}/{path}",
             data=json.dumps(body).encode() if body is not None else None,
             headers={
                 "Accept": "application/vnd.github+json",

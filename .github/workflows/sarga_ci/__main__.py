@@ -10,6 +10,8 @@ from sarga_ci.build.coverage import CombinedCoverage
 from sarga_ci.build.gradle import GradleBuild, GradleStage, GradleWrapper
 from sarga_ci.commit.message import CommitMessageCheck, GitHistory
 from sarga_ci.quality.checks import KotlinQuality
+from sarga_ci.release.catalogue import CatalogueBundle, CatalogueCommit, CatalogueUpdate
+from sarga_ci.release.catalogue_source import SARGA_REPOSITORY, SargaSource, SargaSourceResolver
 from sarga_ci.release.github import GitHubRepository
 from sarga_ci.release.request import ReleaseRequest
 from sarga_ci.release.version import ReleaseVersion
@@ -18,6 +20,26 @@ from sarga_ci.security.dependencies import DependencyScan
 from sarga_ci.security.sast import StaticSecurityScan
 from sarga_ci.security.supply_chain import SupplyChainCheck
 from sarga_ci.tooling.executable import PinnedExecutable
+
+
+def write_workflow_output(text: str) -> None:
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        output.write(text)
+
+
+def catalogue_source(record: CatalogueCommit, github: GitHubRepository) -> None:
+    recording = record.recover(github.main_commit())
+    if recording:
+        source, recovered = recording.source, "true"
+    else:
+        token = os.environ.get("SARGA_READ_TOKEN")
+        if not token:
+            raise ValueError("SARGA_READ_TOKEN requires read access to the private Sarga repository and packages")
+        upstream = GitHubRepository(github.api, SARGA_REPOSITORY, token)
+        tools = record.history.repository / ".github/workflows/tools.toml"
+        source = SargaSourceResolver(upstream, PinnedExecutable.load(tools, "oras")).select()
+        recovered = "false"
+    write_workflow_output(f"source={source.revision}\ndistribution={source.distribution}\nrecovered={recovered}\n")
 
 
 def main() -> int:
@@ -56,6 +78,22 @@ def main() -> int:
     release.add_argument("version")
     release.add_argument("run_id", type=int)
     release.add_argument("attempt", type=int)
+
+    source = commands.add_parser("catalogue-source")
+    record = commands.add_parser("catalogue-record")
+    for command in (source, record):
+        command.add_argument("commit")
+        command.add_argument("version")
+        command.add_argument("run_id", type=int)
+    record.add_argument("before")
+    record.add_argument("source")
+    record.add_argument("distribution")
+    record.add_argument("generated", type=Path)
+
+    checkout = commands.add_parser("verify-sarga-source")
+    checkout.add_argument("source")
+    checkout.add_argument("distribution")
+    checkout.add_argument("checkout", type=Path)
 
     select_runner = commands.add_parser("select-runner")
     select_runner.add_argument("choice")
@@ -97,8 +135,7 @@ def main() -> int:
                     GitHistory(repository), lambda: GitHubRepository.from_environment().releases()
                 ).plan(args.commit, args.before)
                 print(decision.summary(), end="")
-                with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-                    output.write(decision.outputs())
+                write_workflow_output(decision.outputs())
                 with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
                     summary.write(decision.summary())
             case "release-request":
@@ -107,7 +144,27 @@ def main() -> int:
                 if args.action == "dispatch":
                     request.dispatch(args.ref, history, github)
                 else:
-                    request.verify(args.ref, history, github)
+                    request.verify(args.ref, history, github, int(os.environ["GITHUB_RUN_ID"]))
+            case "catalogue-source" | "catalogue-record":
+                github = GitHubRepository.from_environment()
+                record = CatalogueCommit(GitHistory(repository), args.commit, args.version, args.run_id)
+                if args.command == "catalogue-source":
+                    catalogue_source(record, github)
+                else:
+                    existing = record.recover(github.main_commit())
+                    if existing is None:
+                        source = SargaSource(args.source, args.distribution)
+                        existing = CatalogueUpdate(record, github).apply(
+                            args.before, source, CatalogueBundle.from_directory(args.generated),
+                            os.environ["GITHUB_SERVER_URL"],
+                        )
+                    write_workflow_output(existing.outputs())
+                    summary = ("Catalogue recorded for the selected release." if existing.release
+                               else "No catalogue update to release.")
+                    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as output:
+                        output.write(f"### {summary}\n\n`{existing.commit}` · `{existing.bundle.content_digest}`\n")
+            case "verify-sarga-source":
+                SargaSource(args.source, args.distribution).verify_checkout(args.checkout)
             case "select-runner":
                 print(json.dumps(RunnerTarget(args.choice, args.event, args.ref).labels()))
             case "tool":

@@ -9,7 +9,9 @@
 5. `security` runs the secrets, static analysis, dependency and supply-chain jobs in parallel. Each job retains its evidence. The resolved inputs use Gradle lockfiles, strict artifact verification and the pinned npm and Python inputs.
 6. `build` uploads the Gradle JARs for the checked revision. Its final step dispatches a separate release workflow when the version decision is still valid for the current `main`.
 
-`release.yml` accepts automatic dispatch from CI. Preflight waits for the recorded CI attempt, checks its successful conclusion for the exact revision and recalculates the version before any release work. Catalogue refresh from a job-local Sarga checkout, editor packaging, verification, publishing, tagging and release are pending.
+`release.yml` accepts automatic dispatch from CI. Preflight waits for the recorded CI attempt, checks its successful conclusion for the exact revision and recalculates the version before any release work. The `update-catalogue` job uses the private stable Sarga distribution in GHCR, or the approved bootstrap SHA before a stable release is available. It checks out Sarga separately, generates both dialects, and validates the bundle before recording catalogue updates on the checked `main` base. A catalogue-only release ends here if the canonical bundle matches the published one. Editor packaging, verification, publishing, tagging and release are pending.
+
+The release job reads Sarga code and package metadata through the `SARGA_READ_TOKEN` Actions secret. On the current personal account it needs repository read access and `read:packages` for the private distribution. The plugin's workflow token records catalogues in the plugin repository.
 
 Workflow orchestration lives in YAML. The Python entry point owns argument parsing, and the packages own commit checks, Gradle execution, tool verification and release inputs.
 
