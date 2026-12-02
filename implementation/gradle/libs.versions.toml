@@ -6,3 +6,5 @@ jacoco = "0.8.15"
 
 [libraries]
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
+kotlin-compiler-embeddable = { module = "org.jetbrains.kotlin:kotlin-compiler-embeddable", version.ref = "kotlin" }
+jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version = "2.21.8" }

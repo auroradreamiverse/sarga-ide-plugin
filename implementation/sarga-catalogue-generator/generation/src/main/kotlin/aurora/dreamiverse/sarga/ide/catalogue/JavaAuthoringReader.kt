@@ -1,0 +1,114 @@
+package aurora.dreamiverse.sarga.ide.catalogue
+
+import com.sun.source.tree.ClassTree
+import com.sun.source.tree.MethodTree
+import com.sun.source.tree.Tree
+import com.sun.source.tree.VariableTree
+import com.sun.source.util.JavacTask
+import java.net.URI
+import java.nio.file.Path
+import javax.lang.model.element.Modifier
+import javax.tools.Diagnostic
+import javax.tools.DiagnosticCollector
+import javax.tools.JavaFileObject
+import javax.tools.SimpleJavaFileObject
+import javax.tools.ToolProvider
+
+internal object JavaAuthoringReader {
+    fun read(module: String, files: Map<Path, String>): List<PublicDeclaration> {
+        if (files.isEmpty()) return emptyList()
+        val compiler = checkNotNull(ToolProvider.getSystemJavaCompiler()) { "Java catalogue generation requires a JDK." }
+        val diagnostics = DiagnosticCollector<JavaFileObject>()
+
+        return compiler.getStandardFileManager(diagnostics, null, Charsets.UTF_8).use { manager ->
+            val inputs = files.map { (path, text) -> Source(path, text) }
+            val task = compiler.getTask(null, manager, diagnostics, listOf("-proc:none"), null, inputs) as JavacTask
+            val units = task.parse().toList()
+            val error = diagnostics.diagnostics.firstOrNull { it.kind == Diagnostic.Kind.ERROR }
+            require(error == null) { "Cannot read Sarga Java declarations: $error" }
+            units.flatMap { unit ->
+                val scope = Scope(module, unit.packageName?.toString().orEmpty())
+                unit.typeDecls.filterIsInstance<ClassTree>().flatMap { readType(it, scope) }
+            }
+        }
+    }
+
+    private fun readType(type: ClassTree, scope: Scope): List<PublicDeclaration> {
+        if (!isPublic(type.modifiers.flags, scope)) return emptyList()
+        val name = type.simpleName.toString()
+        val qualified = listOf(scope.namespace, name).filter(String::isNotEmpty).joinToString(".")
+        val typeEntry = PublicDeclaration(
+            scope.module, CatalogueDialect.JAVA, qualified, DeclarationKind.TYPE, name,
+            qualified.takeIf { scope.namespace.isNotEmpty() }, null,
+        )
+        val interfaceType = type.kind == Tree.Kind.INTERFACE || type.kind == Tree.Kind.ANNOTATION_TYPE
+        val owner = Scope(scope.module, qualified, name, interfaceType)
+        val constructible = !interfaceType && type.kind != Tree.Kind.ENUM && Modifier.ABSTRACT !in type.modifiers.flags
+        val methods = type.members.filterIsInstance<MethodTree>()
+        val constructors = methods.filter { it.returnType == null }
+        val instanceNested = scope.parentClass != null && !scope.interfaceType && Modifier.STATIC !in type.modifiers.flags
+        val construction = typeEntry.copy(
+            kind = DeclarationKind.CONSTRUCTOR,
+            invocation = "new $name",
+            importPath = typeEntry.importPath.takeUnless { instanceNested },
+            receiver = scope.namespace.takeIf { instanceNested },
+            returnType = qualified,
+        )
+        val constructorSyntax = if (!constructible) {
+            emptyList()
+        } else if (constructors.isEmpty() && type.kind == Tree.Kind.CLASS) {
+            listOf(construction)
+        } else {
+            constructors.filter { isPublic(it.modifiers.flags, owner) }.map {
+                construction.copy(parameters = it.parameters.map(::parameter))
+            }
+        }
+        val memberSyntax = type.members.flatMap { member ->
+            when (member) {
+                is ClassTree -> readType(member, owner)
+                is MethodTree -> if (member.returnType == null || !isPublic(member.modifiers.flags, owner)) emptyList()
+                else listOf(owner.member(member.name.toString(), DeclarationKind.FUNCTION, member.modifiers.flags).copy(
+                    parameters = member.parameters.map(::parameter),
+                    returnType = member.returnType.toString(),
+                ))
+                is VariableTree -> if (!isPublic(member.modifiers.flags, owner)) emptyList()
+                else listOf(owner.member(member.name.toString(), DeclarationKind.VALUE, member.modifiers.flags).copy(
+                    returnType = member.type.toString(),
+                ))
+                else -> emptyList()
+            }
+        }
+        return listOf(typeEntry) + constructorSyntax + memberSyntax
+    }
+
+    private fun isPublic(flags: Set<Modifier>, scope: Scope): Boolean =
+        Modifier.PUBLIC in flags || scope.interfaceType && Modifier.PRIVATE !in flags
+
+    private fun parameter(value: VariableTree): ParameterSyntax {
+        val name = value.name.toString()
+        val vararg = value.toString().substringBeforeLast(" $name").endsWith("...")
+        return ParameterSyntax(name, value.type.toString(), vararg = vararg)
+    }
+
+    private data class Scope(
+        val module: String,
+        val namespace: String,
+        val parentClass: String? = null,
+        val interfaceType: Boolean = false,
+    ) {
+        fun member(name: String, kind: DeclarationKind, flags: Set<Modifier>): PublicDeclaration {
+            val static = Modifier.STATIC in flags || interfaceType && kind == DeclarationKind.VALUE
+            val importPath = namespace.takeIf { static && '.' in namespace }
+            val invocation = if (static) "$parentClass.$name" else name
+            return PublicDeclaration(
+                module, CatalogueDialect.JAVA, "$namespace.$name", kind, invocation, importPath,
+                namespace.takeUnless { static },
+            )
+        }
+    }
+
+    private class Source(path: Path, private val text: String) :
+        SimpleJavaFileObject(URI("memory", null, "/${path.toString().replace('\\', '/')}", null), JavaFileObject.Kind.SOURCE) {
+        override fun getCharContent(ignoreEncodingErrors: Boolean): CharSequence = text
+    }
+}
