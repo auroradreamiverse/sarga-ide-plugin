@@ -11,6 +11,9 @@ from sarga_ci.commit.message import CommitMessageCheck
 from sarga_ci.quality.checks import KotlinQuality
 from sarga_ci.release.request import ReleaseRequest
 from sarga_ci.scheduling.target import RunnerTarget
+from sarga_ci.security.dependencies import DependencyScan
+from sarga_ci.security.sast import StaticSecurityScan
+from sarga_ci.security.supply_chain import SupplyChainCheck
 from sarga_ci.tooling.executable import PinnedExecutable
 
 
@@ -27,6 +30,10 @@ def main() -> int:
     coverage.add_argument("unit", type=Path)
     coverage.add_argument("integration", type=Path)
     commands.add_parser("verify-coverage")
+
+    commands.add_parser("scan-dependencies")
+    commands.add_parser("scan-sast")
+    commands.add_parser("verify-supply-chain")
 
     adoption = commands.add_parser("record-quality-adoption")
     adoption.add_argument("revision")
@@ -64,6 +71,12 @@ def main() -> int:
                 CombinedCoverage(wrapper.directory).prepare(args.unit, args.integration)
             case "verify-coverage":
                 CombinedCoverage(wrapper.directory).verify()
+            case "scan-dependencies":
+                DependencyScan(repository).run()
+            case "scan-sast":
+                StaticSecurityScan(repository).run()
+            case "verify-supply-chain":
+                SupplyChainCheck(repository).run()
             case "record-quality-adoption":
                 KotlinQuality(repository).adopt(args.revision)
             case "commit-message":

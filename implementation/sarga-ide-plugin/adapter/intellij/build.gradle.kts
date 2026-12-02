@@ -10,6 +10,7 @@ dependencies {
     implementation(project(":sarga-ide-plugin:shared.contracts"))
     implementation(libs.tm4e.core)
     implementation(libs.joni)
+    testImplementation(platform(libs.jackson.bom))
     testImplementation("junit:junit:4.13.2")
     testRuntimeOnly("org.junit.vintage:junit-vintage-engine:${libs.versions.junit.get()}")
     "integrationTestImplementation"(libs.gson)

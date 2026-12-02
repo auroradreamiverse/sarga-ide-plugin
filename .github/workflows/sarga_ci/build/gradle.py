@@ -13,6 +13,7 @@ class GradleStage(Enum):
     COVERAGE_INPUTS = ("coverageInputs",)
     COMBINED_COVERAGE = ("jacocoCombinedReport",)
     QUALITY = ("coverageInputs", ":build-logic:stageQualityTools")
+    SECURITY_INPUTS = ("securityInputs", ":build-logic:securityToolInputs")
     BUILD = ("assemble",)
 
 
