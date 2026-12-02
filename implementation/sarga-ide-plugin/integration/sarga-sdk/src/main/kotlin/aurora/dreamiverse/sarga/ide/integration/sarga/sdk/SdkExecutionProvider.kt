@@ -7,6 +7,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
@@ -66,6 +67,8 @@ internal class SdkExecutionProvider(
         }
 
     override fun attach(request: DebugRequest): Operation<DebugSnapshot> = channel.unsupportedOperation("runtime debugging")
+    override fun observe(session: DebugSessionRef): Operation<DebugSnapshot> =
+        channel.unsupportedOperation("runtime debugger events")
     override fun command(command: DebugCommand): Result<DebugSnapshot> = channel.unsupported("runtime debugger commands")
     override fun detach(run: RunRef): Result<Unit> = channel.unsupported("runtime debugger detach")
     override fun inspect(query: InspectionQuery): Result<RuntimeObservation> = channel.unsupported("live runtime inspection")

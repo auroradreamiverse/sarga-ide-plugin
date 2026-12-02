@@ -15,6 +15,7 @@ ExecutionClientApi: "«interface»\nExecutionClientApi" {
   "+ stop(run) → Result<Unit>": ""
   "+ debugGame(request, role) → Operation<DebugSnapshot>": ""
   "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ observeDebug(session) → Operation<DebugSnapshot>": ""
   "+ debug(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
   "+ inspect(query) → Result<RuntimeObservation>": ""

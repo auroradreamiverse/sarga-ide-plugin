@@ -11,6 +11,7 @@ interface ExecutionClientApi {
     fun stop(run: RunRef): Result<Unit>
     fun debugGame(request: BuildRunRequest, role: String): Operation<DebugSnapshot>
     fun attach(request: DebugRequest): Operation<DebugSnapshot>
+    fun observeDebug(session: DebugSessionRef): Operation<DebugSnapshot>
     fun debug(command: DebugCommand): Result<DebugSnapshot>
     fun detach(run: RunRef): Result<Unit>
     fun inspect(query: InspectionQuery): Result<RuntimeObservation>

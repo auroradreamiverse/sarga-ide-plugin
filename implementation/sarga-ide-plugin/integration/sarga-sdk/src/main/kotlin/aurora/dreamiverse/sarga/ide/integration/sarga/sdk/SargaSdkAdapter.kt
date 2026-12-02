@@ -8,6 +8,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocQuery
@@ -133,6 +134,12 @@ class SargaSdkAdapter(
         when (val opened = execution(command.run)) {
             is Result.Failure -> opened
             is Result.Success -> opened.value.command(command)
+        }
+
+    override fun observe(session: DebugSessionRef): Operation<DebugSnapshot> =
+        when (val opened = execution(session.run)) {
+            is Result.Failure -> SdkOperation("debug.observe") { opened }
+            is Result.Success -> opened.value.observe(session)
         }
 
     override fun detach(run: RunRef): Result<Unit> =

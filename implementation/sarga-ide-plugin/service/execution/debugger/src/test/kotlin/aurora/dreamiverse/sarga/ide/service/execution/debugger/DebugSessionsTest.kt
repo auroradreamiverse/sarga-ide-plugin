@@ -4,12 +4,15 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BreakpointBinding
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BreakpointSpec
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BreakpointUpdate
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugFrame
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSourceMapping
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugThread
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
@@ -57,6 +60,34 @@ class DebugSessionsTest {
         assertEquals("debug.not-attached", failure(sessions.accept(attachment, snapshot.copy(revision = 8))))
         assertEquals("debug.stale-scope", failure(sessions.validate(current)))
         assertInstanceOf(Result.Success::class.java, sessions.validate(current.copy(sessionId = "debug-2")))
+    }
+
+    @Test
+    fun `a delayed observation cannot overwrite a newer paused frame or replace a different source`() {
+        val request = request()
+        val state = DebugSessions()
+        val attached = (state.begin(request) as Result.Success).value
+        val first = DebugSnapshot(request.run, "paused", 3,
+            CapabilitySet(setOf("debug.observe", "breakpoints.replace"), emptyMap(), "runner"),
+            emptyList(), emptyList(), emptyList(), emptyList(), "selected", request.world,
+            listOf(DebugThread("physics", "Physics worker")), stoppedThreadId = "physics")
+        assertEquals(Result.Success(Unit), state.accept(attached, first))
+        val ref = DebugSessionRef(request.run, first.sessionId)
+        assertEquals(Result.Success(attached), state.observation(ref))
+        val current = first.copy(revision = 8, stopReason = "breakpoint")
+        assertEquals(Result.Success(current), state.observe(attached, current))
+        assertEquals(Result.Success(null), state.observe(attached, first))
+        assertEquals(current, attached.snapshot)
+        assertEquals("debug.snapshot-mismatch", failure(state.observe(attached, first.copy(sessionId = "another"))))
+
+        val source = root.resolve("Arena.sarga").toUri()
+        val wrong = BreakpointSpec(SourceSpan(root.resolve("Other.sarga").toUri(), 1, Range(0, 0)), null, 2, null, null)
+        val change = DebugCommand(request.run, "breakpoints.replace", null, null, null, 8, ref.sessionId,
+            threadId = "physics", breakpointUpdate = BreakpointUpdate(source, "saved-content", listOf(wrong)))
+        assertEquals("debug.breakpoint", failure(state.validate(change)))
+        assertEquals(Result.Success(attached), state.validate(change.copy(
+            breakpointUpdate = BreakpointUpdate(source, "saved-content", emptyList()),
+        )))
     }
 
     @Test

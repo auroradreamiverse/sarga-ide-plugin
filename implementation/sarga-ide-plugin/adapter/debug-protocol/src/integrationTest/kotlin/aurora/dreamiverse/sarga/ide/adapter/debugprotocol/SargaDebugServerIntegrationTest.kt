@@ -1,0 +1,293 @@
+package aurora.dreamiverse.sarga.ide.adapter.debugprotocol
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BreakpointBinding
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BreakpointSpec
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugFrame
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugThread
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionValue
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationEvent
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkDebugAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import aurora.dreamiverse.sarga.ide.integration.gradle.GradleAdapter
+import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
+import org.eclipse.lsp4j.debug.ConfigurationDoneArguments
+import org.eclipse.lsp4j.debug.ContinueArguments
+import org.eclipse.lsp4j.debug.DisconnectArguments
+import org.eclipse.lsp4j.debug.InitializeRequestArguments
+import org.eclipse.lsp4j.debug.ScopesArguments
+import org.eclipse.lsp4j.debug.SetBreakpointsArguments
+import org.eclipse.lsp4j.debug.Source
+import org.eclipse.lsp4j.debug.SourceBreakpoint
+import org.eclipse.lsp4j.debug.StackTraceArguments
+import org.eclipse.lsp4j.debug.StoppedEventArguments
+import org.eclipse.lsp4j.debug.VariablesArguments
+import org.eclipse.lsp4j.debug.launch.DSPLauncher
+import org.eclipse.lsp4j.debug.services.IDebugProtocolClient
+import org.eclipse.lsp4j.debug.services.IDebugProtocolServer
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.io.TempDir
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.function.Function
+import java.util.stream.Stream
+
+@EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+class SargaDebugServerIntegrationTest {
+    @TempDir
+    lateinit var root: Path
+
+    @Test
+    fun `reports the installed SDK capability failure without building an unsupported debug destination`() {
+        val target = target()
+        session(target) { server, editor ->
+            val capabilities = server.initialize(initialize()).get(10, TimeUnit.SECONDS)
+            assertTrue(capabilities.supportsConfigurationDoneRequest)
+            assertFalse(capabilities.supportsConditionalBreakpoints)
+            assertFalse(capabilities.supportsEvaluateForHovers)
+
+            val build = BuildRequest(target, "main", "client", "jvm", "any", null, "compile", grant(target, "compile"))
+            val launch = LaunchRequest(target, null, "local", "main", null, null, emptyList(),
+                listOf("client"), true, grant(target, "run"))
+            val request = BuildRunRequest(build, launch, grant(target, "debug.attach"))
+            val failed = assertThrows(ExecutionException::class.java) {
+                server.launch(mapOf("sarga" to DapLaunchSelection(request, "client"))).get(25, TimeUnit.SECONDS)
+            }
+            assertTrue(failed.cause?.message.orEmpty().contains("sdk.unsupported"))
+            assertTrue(editor.initialized.isEmpty())
+            assertFalse(Files.exists(root.resolve("build")))
+            server.disconnect(DisconnectArguments()).get(10, TimeUnit.SECONDS)
+        }
+    }
+
+    @Test
+    fun `projects a collision breakpoint and changes frame handles after an observed native stop`() {
+        val target = target()
+        val source = Files.writeString(root.resolve("Ring.sarga"), "scene()\ncontact()\n").toRealPath()
+        val ref = ArtefactRef(root.resolve("ring-preview.jar").toUri(), "jar", "reviewed-ring", target, "compile", null)
+        val run = RunRef("client-run", ref, "local", "client", ProcessHandle.current().pid().toString())
+        val request = DebugRequest(run, "ring-preview", ref.identity, grant(target, "debug.attach"))
+        // The installed CLI has no native debugger. Only its SDK debug boundary is supplied by the fixture.
+        val provider = NativeDebugFixture(request, SourceSpan(source.toUri(), null, Range(8, 15)))
+        session(target, provider) { server, editor ->
+            server.initialize(initialize()).get(10, TimeUnit.SECONDS)
+            server.attach(mapOf("sarga" to request)).get(25, TimeUnit.SECONDS)
+            assertTrue(editor.initialized.poll(10, TimeUnit.SECONDS) == true)
+
+            val point = SourceBreakpoint().apply { line = 2; condition = "contactDepth > 0.1" }
+            val points = SetBreakpointsArguments().apply {
+                this.source = Source().apply { path = source.toString() }
+                breakpoints = arrayOf(point)
+            }
+            val installed = server.setBreakpoints(points).get(10, TimeUnit.SECONDS).breakpoints.single()
+            assertTrue(installed.isVerified)
+            assertEquals(2, installed.line)
+            assertEquals("contactDepth > 0.1", provider.replacements.single().single().condition)
+            server.configurationDone(ConfigurationDoneArguments()).get(10, TimeUnit.SECONDS)
+            assertEquals("entry", editor.stops.poll(10, TimeUnit.SECONDS)?.reason)
+            assertTrue(provider.watching.await(10, TimeUnit.SECONDS))
+            val thread = server.threads().get(10, TimeUnit.SECONDS).threads.single()
+            assertEquals("Game thread", thread.name)
+            val stackRequest = StackTraceArguments().apply { threadId = thread.id }
+            val before = server.stackTrace(stackRequest).get(10, TimeUnit.SECONDS).stackFrames.single()
+            assertEquals(2, before.line)
+            val oldScope = server.scopes(ScopesArguments().apply { frameId = before.id })
+                .get(10, TimeUnit.SECONDS).scopes.single().variablesReference
+            val oldValues = VariablesArguments().apply { variablesReference = oldScope }
+            assertEquals("0.05", server.variables(oldValues).get(10, TimeUnit.SECONDS).variables.single().value)
+
+            server.continue_(ContinueArguments().apply { threadId = thread.id }).get(10, TimeUnit.SECONDS)
+            provider.reportStoppedContact("0.22")
+            assertEquals("breakpoint", editor.stops.poll(10, TimeUnit.SECONDS)?.reason)
+            val stale = assertThrows(ExecutionException::class.java) { server.variables(oldValues).get(10, TimeUnit.SECONDS) }
+            assertTrue(stale.cause?.message.orEmpty().contains("stale"))
+            val current = server.stackTrace(stackRequest).get(10, TimeUnit.SECONDS).stackFrames.single()
+            assertNotEquals(before.id, current.id)
+            val scope = server.scopes(ScopesArguments().apply { frameId = current.id })
+                .get(10, TimeUnit.SECONDS).scopes.single().variablesReference
+            val values = server.variables(VariablesArguments().apply { variablesReference = scope }).get(10, TimeUnit.SECONDS)
+            assertEquals("0.22", values.variables.single().value)
+
+            points.breakpoints = emptyArray()
+            assertTrue(server.setBreakpoints(points).get(10, TimeUnit.SECONDS).breakpoints.isEmpty())
+            assertTrue(provider.replacements.last().isEmpty())
+            server.disconnect(DisconnectArguments()).get(10, TimeUnit.SECONDS)
+            assertEquals(run, provider.detached)
+        }
+    }
+
+    private fun session(
+        target: TargetRef,
+        native: SdkDebugAccess? = null,
+        action: (IDebugProtocolServer, DebugEditor) -> Unit,
+    ) {
+        Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+            SargaSdkAdapter().use { sdk ->
+                GradleAdapter().use { gradle ->
+                    val configuration = DapConfiguration(target)
+                    DebugAdapterMain.create(configuration, sdk, gradle, executor, native ?: sdk).use { server ->
+                        val loopback = InetAddress.getLoopbackAddress()
+                        ServerSocket(0, 1, loopback).use { listener ->
+                            Socket(loopback, listener.localPort).use { clientSocket ->
+                                listener.accept().use { serverSocket ->
+                                    val editor = DebugEditor()
+                                    val backend = DebugAdapterMain.launch(
+                                        server, serverSocket.getInputStream(), serverSocket.getOutputStream(), executor,
+                                    )
+                                    val client = DSPLauncher.createClientLauncher(editor, clientSocket.getInputStream(),
+                                        clientSocket.getOutputStream(), executor, Function.identity())
+                                    backend.startListening()
+                                    client.startListening()
+                                    action(client.remoteProxy, editor)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun initialize() = InitializeRequestArguments().apply {
+        adapterID = "sarga"
+        linesStartAt1 = true
+        columnsStartAt1 = true
+        pathFormat = "path"
+        supportsVariableType = true
+    }
+
+    private fun target() = TargetRef(WorkspaceRef("ring-preview", root.toRealPath().toUri(), 1), ":", "main",
+        System.getenv("SARGA_SDK_EXECUTABLE"), "reviewed-graph", SourceDialect.KOTLIN)
+
+    private fun grant(target: TargetRef, action: String) =
+        ActionGrant(target.workspace, action, true, target.graphFingerprint, "approved ring preview")
+}
+
+private class DebugEditor : IDebugProtocolClient {
+    val initialized = LinkedBlockingQueue<Boolean>()
+    val stops = LinkedBlockingQueue<StoppedEventArguments>()
+
+    override fun initialized() {
+        initialized.add(true)
+    }
+
+    override fun stopped(args: StoppedEventArguments) {
+        stops.add(args)
+    }
+}
+
+private class NativeDebugFixture(val request: DebugRequest, private val location: SourceSpan) : SdkDebugAccess {
+    val watching = CountDownLatch(1)
+    val replacements = mutableListOf<List<BreakpointSpec>>()
+    private val sequence = AtomicLong()
+    private val reports = LinkedBlockingQueue<OperationEvent<DebugSnapshot>>()
+    private val capabilities = CapabilitySet(setOf("breakpoints.replace", "breakpoints.conditional", "resume", "debug.observe"),
+        emptyMap(), "fixture-sdk")
+    private val thread = DebugThread("engine-game-thread", "Game thread")
+    @Volatile
+    private var current = paused(0, "0.05", "entry")
+
+    @Volatile
+    var detached: RunRef? = null
+        private set
+
+    override fun attach(request: DebugRequest): Operation<DebugSnapshot> {
+        assertEquals(this.request, request)
+        return object : Operation<DebugSnapshot> {
+            override val id = "debug-attach"
+            override fun events(): Stream<OperationEvent<DebugSnapshot>> = Stream.of(
+                OperationEvent(id, 0, "attach", OperationPhase.COMPLETED, 100, emptyList(), emptyList(), Result.success(current)),
+            )
+            override fun cancel(): Result<Unit> = Result.success(Unit)
+        }
+    }
+
+    override fun observe(session: DebugSessionRef): Operation<DebugSnapshot> {
+        assertEquals(DebugSessionRef(request.run, current.sessionId), session)
+        watching.countDown()
+        return object : Operation<DebugSnapshot> {
+            override val id = "debug-observe"
+            override fun events(): Stream<OperationEvent<DebugSnapshot>> = Stream.generate { reports.take() }
+            override fun cancel(): Result<Unit> {
+                val why = Diagnostic("fixture.cancelled", "info", "Stopped listening.", null, null, null)
+                reports.offer(OperationEvent(id, sequence.getAndIncrement(), "observe", OperationPhase.CANCELLED, null,
+                    emptyList(), emptyList(), Result.Failure(listOf(why))))
+                return Result.success(Unit)
+            }
+        }
+    }
+
+    @Synchronized
+    override fun command(command: DebugCommand): Result<DebugSnapshot> {
+        assertEquals(current.sessionId, command.sessionId)
+        assertEquals(current.revision, command.scopeRevision)
+        when (command.action) {
+            "breakpoints.replace" -> {
+                val selected = checkNotNull(command.breakpointUpdate)
+                assertEquals(location.uri, selected.source)
+                replacements += listOf(selected.breakpoints)
+                current = current.copy(bindings = selected.breakpoints.map { BreakpointBinding(it, "bound", it.location, null) })
+            }
+            "resume" -> {
+                assertEquals(thread.id, command.threadId)
+                current = current.copy(mode = "running", revision = current.revision + 1, frames = emptyList(),
+                    stoppedThreadId = null, stopReason = null, allThreadsStopped = false)
+            }
+            else -> error("Unexpected native command ${command.action}")
+        }
+        return Result.success(current)
+    }
+
+    @Synchronized
+    fun reportStoppedContact(depth: String) {
+        current = paused(current.revision + 1, depth, "breakpoint").copy(bindings = current.bindings)
+        reports.offer(OperationEvent("debug-observe", sequence.getAndIncrement(), "collision", OperationPhase.RUNNING, null,
+            emptyList(), emptyList(), null, current))
+    }
+
+    override fun detach(run: RunRef): Result<Unit> {
+        detached = run
+        return Result.success(Unit)
+    }
+
+    private fun paused(revision: Long, depth: String, reason: String) = DebugSnapshot(
+        request.run, "paused", revision, capabilities,
+        listOf(DebugFrame(thread.id, "contact-frame", "Resolve ring contact", null, location,
+            listOf(InspectionValue("contactDepth", "Float", depth, location)))),
+        emptyList(), emptyList(), emptyList(), "native-debug", request.world, listOf(thread),
+        stoppedThreadId = thread.id, stopReason = reason, allThreadsStopped = true,
+    )
+}

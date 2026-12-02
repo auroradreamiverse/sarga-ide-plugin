@@ -9,4 +9,8 @@ data class DebugCommand(
     val expression: String?,
     val scopeRevision: Long?,
     val sessionId: String,
+    val threadId: String? = null,
+    val singleThread: Boolean? = null,
+    val breakpointUpdate: BreakpointUpdate? = null,
+    val steppingGranularity: String? = null,
 )

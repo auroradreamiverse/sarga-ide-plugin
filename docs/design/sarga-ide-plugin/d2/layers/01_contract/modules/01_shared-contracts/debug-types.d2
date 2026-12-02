@@ -7,6 +7,7 @@ DebuggerPort: "«interface»\nDebuggerPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ observe(session) → Operation<DebugSnapshot>": ""
   "+ command(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
 }
@@ -30,6 +31,10 @@ DebugCommand: "«record»\nDebugCommand" {
   "+ expression: String?": ""
   "+ scopeRevision: Long?": ""
   "+ sessionId: String": ""
+  "+ threadId: String?": ""
+  "+ singleThread: Boolean?": ""
+  "+ breakpointUpdate: BreakpointUpdate?": ""
+  "+ steppingGranularity: String?": ""
 }
 
 BreakpointSpec: "«record»\nBreakpointSpec" {
@@ -55,6 +60,12 @@ DebugSnapshot: "«record»\nDebugSnapshot" {
   "+ diagnostics: List<Diagnostic>": ""
   "+ sessionId: String": ""
   "+ world: String?": ""
+  "+ threads: List<DebugThread>": ""
+  "+ evaluation: InspectionValue?": ""
+  "+ stoppedThreadId: String?": ""
+  "+ stopReason: String?": ""
+  "+ allThreadsStopped: Boolean?": ""
+  "+ exitCode: Int?": ""
 }
 
 DebugFrame: "«record»\nDebugFrame" {
@@ -96,3 +107,22 @@ DebugSourceMapping: "DebugSourceMapping" {
 }
 DebugFrame -> DebugSourceMapping: "has evidence"
 BreakpointBinding -> DebugSourceMapping: "has evidence"
+
+DebugSessionRef: "DebugSessionRef" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ run, sessionId": ""
+}
+BreakpointUpdate: "BreakpointUpdate" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ source, sourceFingerprint, breakpoints": ""
+}
+DebugThread: "DebugThread" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id, name": ""
+}
+DebuggerPort -> DebugSessionRef: "observes"
+DebugCommand -> BreakpointUpdate: "replaces"
+DebugSnapshot -> DebugThread: "reports"

@@ -12,6 +12,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocQuery
@@ -116,6 +119,28 @@ internal class SargaWorkflowRequests(
 
     @JsonRequest("run/stop")
     fun stop(request: RunRef) = operations.read { target(request.build.target) { clients.execution.stop(request) } }
+
+    @JsonRequest("debug/launch")
+    fun launchDebug(request: WorkflowRequest<DebugLaunchSelection>) = launch(request, { it.request.build.target }) {
+        clients.execution.debugGame(it.request, it.role)
+    }
+
+    @JsonRequest("debug/attach")
+    fun attachDebug(request: WorkflowRequest<DebugRequest>) = launch(request, { it.run.build.target }, clients.execution::attach)
+
+    @JsonRequest("debug/observe")
+    fun observeDebug(request: WorkflowRequest<DebugSessionRef>) =
+        launch(request, { it.run.build.target }, clients.execution::observeDebug)
+
+    @JsonRequest("debug/command")
+    fun debugCommand(request: DebugCommand) = operations.read {
+        target(request.run.build.target) { clients.execution.debug(request) }
+    }
+
+    @JsonRequest("debug/detach")
+    fun detachDebug(request: RunRef) = operations.read {
+        target(request.build.target) { clients.execution.detach(request) }
+    }
 
     @JsonRequest("runtime/inspect")
     fun inspect(request: InspectionQuery) = operations.read {
@@ -283,6 +308,7 @@ internal data class OpenProject(val root: URI)
 internal data class Confirmed<T>(val selection: T, val grant: ActionGrant)
 internal data class Comparison<T>(val before: T, val after: T)
 internal data class ExampleSelection(val query: DocQuery, val id: String)
+internal data class DebugLaunchSelection(val request: BuildRunRequest, val role: String)
 internal data class RuntimeToolSelection(val run: RunRef, val tool: String, val grant: ActionGrant)
 internal data class BoardList(val target: TargetRef, val cursor: String? = null)
 internal data class ShotSelection(val board: ArtefactRef, val id: String)

@@ -12,4 +12,10 @@ data class DebugSnapshot(
     val diagnostics: List<Diagnostic>,
     val sessionId: String,
     val world: String? = null,
+    val threads: List<DebugThread> = emptyList(),
+    val evaluation: InspectionValue? = null,
+    val stoppedThreadId: String? = null,
+    val stopReason: String? = null,
+    val allThreadsStopped: Boolean? = null,
+    val exitCode: Int? = null,
 )

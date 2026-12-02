@@ -10,6 +10,7 @@ DebuggerService: "DebuggerService" {
   "- state: DebugSessions": ""
   "- source: DebugSourceMapper": ""
   "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ observe(session) → Operation<DebugSnapshot>": ""
   "+ command(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
 }
@@ -21,6 +22,7 @@ DebugSessions: "DebugSessions" {
   "+ begin(request) → Result<DebugAttachment>": ""
   "+ accept(attachment, snapshot) → Result<Unit>": ""
   "+ validate(command) → Result<DebugAttachment>": ""
+  "+ observe(attachment, snapshot) → Result<DebugSnapshot?>": ""
   "+ active(run) → Result<DebugAttachment>": ""
   "+ remove(attachment) → Unit": ""
 }
@@ -53,6 +55,7 @@ DebuggerPort: "«interface»\nDebuggerPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ observe(session) → Operation<DebugSnapshot>": ""
   "+ command(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
 }
@@ -60,3 +63,11 @@ DebuggerPort: "«interface»\nDebuggerPort" {
 DebuggerService -> DebuggerPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
 DebuggerService -> DebugSessions: "uses" {style.stroke-width: 2}
 DebuggerService -> DebugSourceMapper: "uses" {style.stroke-width: 2}
+
+DebugObservationOperation: "DebugObservationOperation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ events(), cancel()": ""
+}
+DebuggerService -> DebugObservationOperation: "follows runtime events"
+DebugObservationOperation -> DebugSessions: "checks revision"

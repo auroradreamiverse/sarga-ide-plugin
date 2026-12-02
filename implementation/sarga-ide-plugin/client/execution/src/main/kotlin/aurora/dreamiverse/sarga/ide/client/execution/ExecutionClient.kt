@@ -7,6 +7,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ExecutionClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
@@ -32,6 +33,7 @@ class ExecutionClient(
     override fun stop(run: RunRef) = runs.stop(run)
     override fun debugGame(request: BuildRunRequest, role: String) = debugging.start(request, role)
     override fun attach(request: DebugRequest) = debugging.attach(request)
+    override fun observeDebug(session: DebugSessionRef) = debugging.observe(session)
     override fun debug(command: DebugCommand) = debugging.command(command)
     override fun detach(run: RunRef) = debugging.detach(run)
     override fun inspect(query: InspectionQuery) = inspectService.inspect(query)

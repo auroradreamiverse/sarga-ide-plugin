@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.service.execution.debugger
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebuggerPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
@@ -46,6 +47,15 @@ class DebuggerService(private val sdk: SdkDebugAccess) : DebuggerPort {
                     is Result.Success -> Result.success(mapped)
                 }
             }
+        }
+    }
+
+    override fun observe(session: DebugSessionRef): Operation<DebugSnapshot> = when (val selected = state.observation(session)) {
+        is Result.Failure -> DebugOperation.rejected(selected)
+        is Result.Success -> try {
+            DebugObservationOperation(sdk.observe(session), selected.value, state, source)
+        } catch (failure: Exception) {
+            DebugOperation.rejected(debugFailure("debug.provider", failure.message ?: failure.javaClass.simpleName))
         }
     }
 

@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.client.execution
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebuggerPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
@@ -37,6 +38,7 @@ class DebugAttachFlow(
     }
 
     fun attach(request: DebugRequest) = debugger.attach(request)
+    fun observe(session: DebugSessionRef) = debugger.observe(session)
     fun command(command: DebugCommand) = debugger.command(command)
     fun detach(run: RunRef) = debugger.detach(run)
 }

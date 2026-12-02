@@ -20,6 +20,7 @@ ExecutionClient: "ExecutionClient" {
   "+ stop(run) → Result<Unit>": ""
   "+ debugGame(request, role) → Operation<DebugSnapshot>": ""
   "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ observeDebug(session) → Operation<DebugSnapshot>": ""
   "+ debug(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
   "+ inspect(query) → Result<RuntimeObservation>": ""
@@ -46,6 +47,7 @@ DebugAttachFlow: "DebugAttachFlow" {
   "- debugger: DebuggerPort": ""
   "+ start(request, role) → Operation<DebugSnapshot>": ""
   "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ observe(session) → Operation<DebugSnapshot>": ""
   "+ command(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
 }
@@ -62,6 +64,7 @@ ExecutionClientApi: "«interface»\nExecutionClientApi" {
   "+ stop(run) → Result<Unit>": ""
   "+ debugGame(request, role) → Operation<DebugSnapshot>": ""
   "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ observeDebug(session) → Operation<DebugSnapshot>": ""
   "+ debug(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
   "+ inspect(query) → Result<RuntimeObservation>": ""
