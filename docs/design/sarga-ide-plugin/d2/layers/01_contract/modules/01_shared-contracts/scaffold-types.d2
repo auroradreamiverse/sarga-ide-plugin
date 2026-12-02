@@ -24,6 +24,7 @@ ScaffoldRequest: "«record»\nScaffoldRequest" {
   "+ capabilities: Set<String>": ""
   "+ targets: List<String>": ""
   "+ wrapper: Boolean": ""
+  "+ parentModule: String?": ""
 }
 
 ScaffoldPlan: "«record»\nScaffoldPlan" {
@@ -36,12 +37,20 @@ ScaffoldPlan: "«record»\nScaffoldPlan" {
   "+ diagnostics: List<Diagnostic>": ""
 }
 
+StarterFile: "StarterFile" {
+  shape: class
+  style: {fill: "#f4e3fc"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ relativePath: String": ""
+  "+ content: Bytes": ""
+  "+ executable: Boolean": ""
+}
 FileChange: "«record»\nFileChange" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ path: Uri": ""
   "+ before: FileHash?": ""
   "+ after: Bytes": ""
+  "+ executable: Boolean": ""
 }
 
 FileHash: "«record»\nFileHash" {

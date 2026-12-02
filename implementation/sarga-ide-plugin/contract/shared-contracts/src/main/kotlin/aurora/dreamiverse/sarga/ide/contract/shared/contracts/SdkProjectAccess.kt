@@ -4,5 +4,5 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 interface SdkProjectAccess {
     fun capabilities(target: TargetRef): Result<CapabilitySet>
     fun close(workspace: WorkspaceRef) = Unit
-    fun prepareScaffold(request: ScaffoldRequest): Result<ScaffoldPlan>
+    fun prepareScaffold(request: ScaffoldRequest): Result<List<StarterFile>>
 }

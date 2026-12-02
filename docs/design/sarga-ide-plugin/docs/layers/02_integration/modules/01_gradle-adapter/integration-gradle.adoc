@@ -105,7 +105,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAEbIAAA2ICAIAAADCplw/AAAALWV
 
 === Import project
 
-. Validate the requested workspace and trust grant, then open the project wrapper and request its supported model.
+. Validate the requested workspace and trust grant, then select the project wrapper or the Tooling API default distribution and request its supported model.
 . Map the Gradle project and task model to modules, declared tasks and output roots. Resolve the project's dialect from `sarga.dialect` in root `gradle.properties`. Existing projects using the Kotlin authoring frontend keep Kotlin when the setting is absent. SDK capabilities and richer authoring context are resolved through the SDK integration.
 . Ask each declared `sargaInspect__<target>` task for source roots, library references and native profile requests. Preserve custom roots and resource-only targets. For builds that expose only compile tasks, use their conventional roots and available task information.
 . Publish a new view only after import completes and retain the prior snapshot if refresh fails.

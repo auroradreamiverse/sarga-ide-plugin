@@ -5,4 +5,5 @@ data class FileChange(
     val path: Uri,
     val before: FileHash?,
     val after: Bytes,
+    val executable: Boolean = false,
 )

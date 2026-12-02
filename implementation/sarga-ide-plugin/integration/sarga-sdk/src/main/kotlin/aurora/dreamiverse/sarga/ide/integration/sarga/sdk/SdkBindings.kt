@@ -61,17 +61,24 @@ class SdkBindings : AutoCloseable {
         sessions.clear()
     }
 
-    private fun executable(selection: String): Path {
+    internal fun executable(selection: String): Path {
         val candidate = Path.of(selection)
         val primary = if (candidate.isAbsolute) {
-            if (Files.isDirectory(candidate)) candidate.resolve("bin/sarga") else candidate
+            if (Files.isDirectory(candidate)) {
+                listOf("bin/sarga", "MacOS/Sarga", "Contents/MacOS/Sarga").map(candidate::resolve).firstOrNull(Files::isExecutable)
+                    ?: error("No Sarga executable exists in the selected SDK directory: $candidate")
+            } else {
+                candidate
+            }
         } else {
             require(selection == "sarga") { "Select the installed Sarga executable or SDK directory." }
-            val installation = System.getenv("SARGA_HOME")?.let { Path.of(it, "bin", "sarga") }
+            val installation = System.getenv("SARGA_HOME")?.let { home ->
+                listOf(Path.of(home, "bin/sarga"), Path.of(home, "MacOS/Sarga"))
+            }.orEmpty()
             val local = Path.of(System.getProperty("user.home"), ".local", "bin", "sarga")
             val path = System.getenv("PATH").orEmpty().split(File.pathSeparator)
                 .filter(String::isNotBlank).map { Path.of(it, "sarga") }
-            (listOfNotNull(installation) + path + local).firstOrNull(Files::isExecutable)
+            (installation + path + local).firstOrNull(Files::isExecutable)
                 ?: error("Install the Sarga SDK or select its executable.")
         }
         check(Files.isRegularFile(primary) && Files.isExecutable(primary)) { "Sarga SDK is not executable: $primary" }

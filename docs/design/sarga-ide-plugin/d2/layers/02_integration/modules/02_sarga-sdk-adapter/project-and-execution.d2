@@ -8,7 +8,7 @@ SdkProjectProvider: "SdkProjectProvider" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- channel: SdkConnection": ""
   "+ capabilities(target) → Result<CapabilitySet>": ""
-  "+ prepareScaffold(request) → Result<ScaffoldPlan>": ""
+  "+ prepareScaffold(request) → Result<List<StarterFile>>": ""
   "+ analyse(source) → Result<AnalysisResult>": ""
   "+ symbols(source, offset) → Result<SemanticContext>": ""
   "+ navigate(query) → Result<Page<SourceMatch>>": ""

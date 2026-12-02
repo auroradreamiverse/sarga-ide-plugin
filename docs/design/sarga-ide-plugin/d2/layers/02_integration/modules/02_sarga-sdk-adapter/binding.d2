@@ -10,7 +10,7 @@ SargaSdkAdapter: "SargaSdkAdapter" {
   "- reports: SdkResultMapper": ""
   "+ bind(target) → Result<SdkProviders>": ""
   "+ capabilities(target) → Result<CapabilitySet>": ""
-  "+ prepareScaffold(request) → Result<ScaffoldPlan>": ""
+  "+ prepareScaffold(request) → Result<List<StarterFile>>": ""
   "+ close(workspace) → Unit": ""
 }
 
@@ -55,6 +55,12 @@ SdkResultMapper: "SdkResultMapper" {
   "+ diagnostic(nativeRecord, target) → Diagnostic": ""
 }
 
+SdkProjectStarter: "SdkProjectStarter" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ prepare(executable, name) → Result<List<StarterFile>>": ""
+}
+SargaSdkAdapter -> SdkProjectStarter: "initializes temporary starter" {style.stroke-width: 2}
 SargaSdkAdapter -> SdkBindings: "uses" {style.stroke-width: 2}
 SargaSdkAdapter -> SdkResultMapper: "uses" {style.stroke-width: 2}
 SargaSdkAdapter -> SdkProviders: "uses" {style.stroke-width: 2}

@@ -4,7 +4,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.gradle.tooling.GradleConnector
-import java.nio.file.Files
 import java.nio.file.Path
 
 class GradleConnections(internal val results: GradleResultMapper = GradleResultMapper()) : AutoCloseable {
@@ -17,8 +16,6 @@ class GradleConnections(internal val results: GradleResultMapper = GradleResultM
     fun acquire(workspace: WorkspaceRef): Result<GradleConnection> {
         return try {
             val root = Path.of(workspace.root).toRealPath()
-            val wrapper = root.resolve("gradle/wrapper/gradle-wrapper.properties")
-            check(Files.isRegularFile(wrapper)) { "No Gradle wrapper configuration exists at $wrapper." }
             Result.success(connections.getOrPut(workspace.copy(revision = 0)) {
                 val connection = GradleConnector.newConnector()
                     .forProjectDirectory(root.toFile())

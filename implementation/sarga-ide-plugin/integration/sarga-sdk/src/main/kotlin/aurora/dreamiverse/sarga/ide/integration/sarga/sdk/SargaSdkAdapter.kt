@@ -2,7 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StarterFile
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkProjectAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -18,8 +18,8 @@ class SargaSdkAdapter(
             is Result.Success -> SdkProjectProvider(opened.value).capabilities(target)
         }
 
-    override fun prepareScaffold(request: ScaffoldRequest): Result<ScaffoldPlan> =
-        sdkFailure("sdk.unsupported", "The installed Sarga SDK has no public CLI operation for scaffold preview.")
+    override fun prepareScaffold(request: ScaffoldRequest): Result<List<StarterFile>> =
+        SdkProjectStarter.prepare({ sessions.executable(request.sdk) }, request.name)
 
     fun bind(target: TargetRef): Result<SdkProviders> {
         return when (val opened = sessions.open(target)) {

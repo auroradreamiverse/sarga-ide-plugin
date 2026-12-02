@@ -13,4 +13,5 @@ data class ScaffoldRequest(
     val capabilities: Set<String>,
     val targets: List<String>,
     val wrapper: Boolean,
+    val parentModule: String? = null,
 )
