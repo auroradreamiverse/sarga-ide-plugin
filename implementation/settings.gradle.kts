@@ -10,6 +10,19 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         mavenCentral()
+        exclusiveContent {
+            forRepository {
+                ivy {
+                    name = "eclipseTm4eRelease"
+                    url = uri("https://download.eclipse.org/releases/2026-09/202609091000/plugins/")
+                    patternLayout {
+                        artifact("[artifact]_[revision].[ext]")
+                    }
+                    metadataSources { artifact() }
+                }
+            }
+            filter { includeModule("org.eclipse", "org.eclipse.tm4e.core") }
+        }
     }
 }
 
