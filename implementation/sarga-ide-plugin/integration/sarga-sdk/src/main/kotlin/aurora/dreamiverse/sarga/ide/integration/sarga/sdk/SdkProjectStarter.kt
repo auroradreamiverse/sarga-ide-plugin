@@ -16,8 +16,17 @@ internal object SdkProjectStarter {
             val root = scratch.resolve(name)
             val reply = SdkConnection.query(executable(), scratch, listOf("init", root.toString(), "--timeout-seconds", "90"))
             when (reply.exitCode) {
-                0 -> Result.success(read(root))
-                else -> sdkFailure("sdk.init", reply.errors.ifBlank { reply.output }.trim())
+                0 -> {
+                    Result.success(read(root))
+                }
+
+                else -> {
+                    val message =
+                        reply.errors.ifBlank { reply.output }.trim().ifEmpty {
+                            "The Sarga SDK initializer exited with code ${reply.exitCode}."
+                        }
+                    sdkFailure("sdk.init", message)
+                }
             }
         } finally {
             Files.walk(scratch).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }

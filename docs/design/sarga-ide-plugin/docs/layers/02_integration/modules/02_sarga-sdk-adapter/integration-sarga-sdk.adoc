@@ -264,6 +264,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACNoAAASACAIAAACs5iVLAAAALWV
 === Bind selected SDK
 
 . Resolve the requested SDK for the workspace and read its versioned capabilities.
+. Preserve native command diagnostics and report the process exit code when SDK discovery or initialization produces no diagnostic output.
 . Bind only the operations reported by the selected Sarga SDK CLI. Feed SDK-backed source context, diagnostics and verified edits to Authoring services. Use SDK views for compiled artefacts, plan and native output inspection. Where the CLI lacks a capability, report the prerequisite to the shared client so the IDE can disable that action.
 
 === Browse and verify saved outputs

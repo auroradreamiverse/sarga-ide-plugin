@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayInputStream
 import java.nio.file.Files
@@ -72,6 +74,20 @@ class SargaSdkStarterIntegrationTest {
                     .message
                     .contains("Sarga SDK is not executable"),
             )
+            assertEquals(0L, Files.list(root).use { it.count() })
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun reportsAnInitializerExitCodeWithoutWritingAProject() {
+        val executable = listOf("/usr/bin/false", "/bin/false").map(Path::of).first(Files::isExecutable)
+        val selected = request().copy(sdk = executable.toString())
+        SargaSdkAdapter().use { adapter ->
+            val failure = adapter.prepareScaffold(selected) as Result.Failure
+            val diagnostic = failure.diagnostics.single()
+            assertEquals("sdk.init", diagnostic.code)
+            assertEquals("The Sarga SDK initializer exited with code 1.", diagnostic.message)
             assertEquals(0L, Files.list(root).use { it.count() })
         }
     }

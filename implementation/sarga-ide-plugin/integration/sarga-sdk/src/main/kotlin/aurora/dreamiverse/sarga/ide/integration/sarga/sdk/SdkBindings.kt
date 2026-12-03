@@ -111,7 +111,11 @@ class SdkBindings : AutoCloseable {
 
     private fun request(executable: Path, root: Path, arguments: List<String>): String {
         val reply = SdkConnection.query(executable, root, arguments)
-        check(reply.exitCode == 0) { reply.errors.ifBlank { reply.output }.trim() }
+        check(reply.exitCode == 0) {
+            reply.errors.ifBlank { reply.output }.trim().ifEmpty {
+                "The selected Sarga SDK executable exited with code ${reply.exitCode}: $executable"
+            }
+        }
         return reply.output
     }
 

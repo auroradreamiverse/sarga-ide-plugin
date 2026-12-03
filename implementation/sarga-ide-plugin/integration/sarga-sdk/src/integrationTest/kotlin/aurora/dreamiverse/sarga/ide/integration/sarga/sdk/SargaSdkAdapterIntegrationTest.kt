@@ -11,6 +11,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -109,6 +111,22 @@ class SargaSdkAdapterIntegrationTest {
                 assertEquals("sdk.connection", diagnostic.code)
                 assertTrue(diagnostic.message.contains(message), diagnostic.message)
             }
+            assertTrue(sessions.pinnedSdk.isEmpty())
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.MAC)
+    fun explainsWhenTheSelectedExecutableExitsWithoutDiagnosticOutput() {
+        val executable = Path.of("/usr/bin/false").toRealPath()
+        val selected = target().copy(sdk = executable.toString())
+        val sessions = SdkBindings()
+        SargaSdkAdapter(sessions).use { adapter ->
+            val failure = adapter.bind(selected) as Result.Failure
+            val diagnostic = failure.diagnostics.single()
+            assertEquals("sdk.connection", diagnostic.code)
+            assertTrue(diagnostic.message.contains("exited with code 1"))
+            assertTrue(diagnostic.message.contains(executable.toString()))
             assertTrue(sessions.pinnedSdk.isEmpty())
         }
     }
