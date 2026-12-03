@@ -118,6 +118,53 @@ class JavaAuthoringSurfaceTest {
     }
 
     @Test
+    fun exposesRecordConstructorsAndAccessorsWithUnresolvedImports() {
+        val surface =
+            read(
+                "Preview.java",
+                """
+                package studio.preview;
+                import java.util.List;
+                import studio.engine.Profile;
+
+                public record Preview(Profile profile, List<String> tags, String... variants) {
+                    public Preview(String platform) { this(null, List.of(platform), new String[0]); }
+                    public Profile profile() { return profile; }
+                    public record Marker() {}
+                    private record Internal(int token) {}
+                }
+                """,
+            )
+        val constructorSyntax =
+            surface.filter {
+                it.qualifiedName == "studio.preview.Preview" && it.kind == DeclarationKind.CONSTRUCTOR
+            }
+        val canonical = constructorSyntax.single { it.parameters.size == 3 }
+        val naming = constructorSyntax.single { it.parameters.size == 1 }
+        assertEquals(
+            listOf(
+                ParameterSyntax("profile", "Profile"),
+                ParameterSyntax("tags", "List<String>"),
+                ParameterSyntax("variants", "String[]", vararg = true),
+            ),
+            canonical.parameters,
+        )
+        assertEquals(listOf(ParameterSyntax("platform", "String")), naming.parameters)
+        assertEquals("new Preview", canonical.invocation)
+        assertNull(canonical.receiver)
+        val completion = TemplateInputs().entries(listOf(canonical)).single()
+        assertEquals(listOf("studio.preview.Preview"), completion.insertion.imports)
+        val accessors = surface.filter { it.receiver == "studio.preview.Preview" }
+        assertEquals(setOf("profile", "tags", "variants"), accessors.map(PublicDeclaration::invocation).toSet())
+        assertEquals("Profile", accessors.single { it.invocation == "profile" }.returnType)
+        assertEquals("String[]", accessors.single { it.invocation == "variants" }.returnType)
+        val marker = surface.single { it.qualifiedName.endsWith(".Marker") && it.kind == DeclarationKind.CONSTRUCTOR }
+        assertEquals("new Marker", marker.invocation)
+        assertEquals(emptyList<ParameterSyntax>(), marker.parameters)
+        assertFalse(surface.any { ".Internal" in it.qualifiedName })
+    }
+
+    @Test
     fun reportsInvalidJavaAuthoringSourceByFileName() {
         val error =
             assertThrows<IllegalArgumentException> { read("BrokenPreview.java", "public class BrokenPreview {") }

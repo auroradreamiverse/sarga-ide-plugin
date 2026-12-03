@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -81,6 +82,21 @@ class CatalogueBundleWriterTest {
             assertEquals("The bundle must contain exactly one Kotlin catalogue and one Java catalogue.", error.message)
             assertFalse(Files.exists(destination))
         }
+    }
+
+    @Test
+    fun keepsExistingDataAndCleansScratchFilesWhenPublicationFails() {
+        val blocked = Files.createDirectory(directory.resolve("catalogue-kotlin.json"))
+        val existing = Files.writeString(blocked.resolve("local.txt"), "Keep this local file")
+        val grammar = HighlightingGrammarGenerator()
+        val catalogues = CatalogueDialect.entries.map { DialectCatalogue(it, emptyList(), grammar.generate(it)) }
+
+        assertThrows<IOException> { writer.write(catalogues, provenance, directory) }
+
+        assertEquals("Keep this local file", Files.readString(existing))
+        assertFalse(Files.exists(directory.resolve("catalogue-manifest.json")))
+        val actual = Files.list(directory).use { it.toList() }
+        assertEquals(listOf(blocked), actual)
     }
 
     private fun builderCall(name: String): PublicDeclaration {

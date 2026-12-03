@@ -152,6 +152,25 @@ class HighlightingGrammarGeneratorTest {
         }
     }
 
+    @Test
+    fun reportsWhenTextMateCannotFinishWithinTheHighlightingBudget() {
+        val grammar = generator.generate(CatalogueDialect.KOTLIN)
+        val patterns = grammar.payload.withArray("patterns")
+        val ruleCount = 5_000
+        repeat(ruleCount) { index ->
+            patterns
+                .insertObject(0)
+                .put("match", "\\bfixtureRule$index\\b")
+                .put("name", "keyword.other.preview")
+        }
+        val catalogue = DialectCatalogue(CatalogueDialect.KOTLIN, emptyList(), grammar)
+        val limited = CatalogueValidator(Duration.ofMillis(1))
+
+        val error = assertThrows<IllegalArgumentException> { limited.validate(catalogue, emptyList()) }
+
+        assertEquals("Timed out tokenizing representative kotlin source.", error.message)
+    }
+
     private fun writeInputs(source: String): Path {
         val directory = Files.createDirectories(resources.resolve("grammars"))
         val grammar = Files.writeString(directory.resolve("preview.tmLanguage.json"), source)

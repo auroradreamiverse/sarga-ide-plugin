@@ -10,14 +10,16 @@ classes: {
 CatalogueGenerator: {class: generator; "+ generate(checkoutPath, revision, inputs, outputDir)": ""}
 SargaCheckout: {class: generator; "+ open(root, expectedRevision)": ""; "+ trackedPaths()": ""}
 PublicSyntaxReader: {class: generator; "+ read(checkout)": ""}
+JavaAuthoringReader: {class: generator; "+ read(module, files)": ""}
 TemplateInputs: {class: generator; "+ entries(declarations, templates)": ""}
 HighlightingGrammarGenerator: {class: generator; "+ generate(dialect)": ""; "- resources": "ClassLoader"}
-CatalogueValidator: {class: generator; "+ validate(catalogue, declarations)": ""}
+CatalogueValidator: {class: generator; "+ validate(catalogue, declarations)": ""; "- highlightingTimeout": "Duration"}
 CatalogueBundleWriter: {class: generator; "+ write(catalogues, provenance, outputDirectory)": ""}
 
 CatalogueGenerator -> SargaCheckout: "verify"
 SargaCheckout -> PublicSyntaxReader: "pinned source"
 PublicSyntaxReader -> TemplateInputs: "declarations"
+PublicSyntaxReader -> JavaAuthoringReader: "Java sources"
 CatalogueGenerator -> HighlightingGrammarGenerator: "grammar inputs"
 TemplateInputs -> CatalogueValidator: "completion"
 HighlightingGrammarGenerator -> CatalogueValidator: "highlighting"

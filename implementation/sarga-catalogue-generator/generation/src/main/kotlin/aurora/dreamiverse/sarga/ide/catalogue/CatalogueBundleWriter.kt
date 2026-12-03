@@ -110,14 +110,13 @@ class CatalogueBundleWriter {
         val scratch = Files.createTempFile(file.parent, ".${file.fileName}.", ".tmp")
         try {
             Files.write(scratch, bytes)
-            check(json.readTree(scratch.toFile()).isObject) { "Invalid catalogue JSON at $file." }
             return Files.move(scratch, file, ATOMIC_MOVE, REPLACE_EXISTING)
         } finally {
             Files.deleteIfExists(scratch)
         }
     }
 
-    private fun prettify(value: Any): ByteArray {
+    private fun prettify(value: Map<String, Any>): ByteArray {
         val indent = DefaultIndenter("  ", "\n")
         val printer = DefaultPrettyPrinter().withObjectIndenter(indent).withArrayIndenter(indent)
         val output = ByteArrayOutputStream()

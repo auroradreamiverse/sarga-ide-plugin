@@ -5,9 +5,15 @@ import com.sun.source.tree.MethodTree
 import com.sun.source.tree.Tree
 import com.sun.source.tree.VariableTree
 import com.sun.source.util.JavacTask
+import com.sun.source.util.TreePath
+import com.sun.source.util.Trees
 import java.net.URI
 import java.nio.file.Path
+import javax.lang.model.element.ElementKind
+import javax.lang.model.element.ExecutableElement
 import javax.lang.model.element.Modifier
+import javax.lang.model.element.TypeElement
+import javax.lang.model.util.Elements
 import javax.tools.Diagnostic
 import javax.tools.DiagnosticCollector
 import javax.tools.JavaFileObject
@@ -15,9 +21,13 @@ import javax.tools.SimpleJavaFileObject
 import javax.tools.ToolProvider
 
 internal object JavaAuthoringReader {
-    fun read(module: String, files: Map<Path, String>): List<PublicDeclaration> {
+    fun read(
+        module: String,
+        files: Map<Path, String>,
+    ): List<PublicDeclaration> {
         if (files.isEmpty()) return emptyList()
-        val compiler = checkNotNull(ToolProvider.getSystemJavaCompiler()) { "Java catalogue generation requires a JDK." }
+        val compiler =
+            checkNotNull(ToolProvider.getSystemJavaCompiler()) { "Java catalogue generation requires a JDK." }
         val diagnostics = DiagnosticCollector<JavaFileObject>()
 
         return compiler.getStandardFileManager(diagnostics, null, Charsets.UTF_8).use { manager ->
@@ -26,11 +36,78 @@ internal object JavaAuthoringReader {
             val units = task.parse().toList()
             val error = diagnostics.diagnostics.firstOrNull { it.kind == Diagnostic.Kind.ERROR }
             require(error == null) { "Cannot read Sarga Java declarations: $error" }
-            units.flatMap { unit ->
-                val packageName = unit.packageName?.toString().orEmpty()
-                val scope = Scope(module, packageName, packageName.isNotEmpty())
-                unit.typeDecls.filterIsInstance<ClassTree>().flatMap { readType(it, scope) }
-            }
+            val declarations =
+                units.flatMap { unit ->
+                    val packageName = unit.packageName?.toString().orEmpty()
+                    val scope = Scope(module, packageName, packageName.isNotEmpty())
+                    unit.typeDecls.filterIsInstance<ClassTree>().flatMap { readType(it, scope) }
+                }
+            val records = units.flatMap { unit -> recordPaths(TreePath(unit), unit.typeDecls) }
+            declarations + implicitRecordMembers(task, records, declarations)
+        }
+    }
+
+    private fun recordPaths(
+        parent: TreePath,
+        declarations: List<Tree>,
+    ): List<TreePath> =
+        declarations.filterIsInstance<ClassTree>().flatMap { type ->
+            val path = TreePath(parent, type)
+            val nested = recordPaths(path, type.members)
+            if (type.kind == Tree.Kind.RECORD) listOf(path) + nested else nested
+        }
+
+    private fun implicitRecordMembers(
+        task: JavacTask,
+        records: List<TreePath>,
+        declarations: List<PublicDeclaration>,
+    ): List<PublicDeclaration> {
+        if (records.isEmpty()) return emptyList()
+
+        // Analysis exposes implicit record members through the language model. No class files are generated.
+        task.analyze()
+        val trees = Trees.instance(task)
+        val types =
+            declarations.filter { it.kind == DeclarationKind.TYPE }.associateBy(
+                PublicDeclaration::qualifiedName,
+            )
+        val declared = declarations.mapTo(HashSet(), PublicDeclaration::id)
+        return records.flatMap { path ->
+            val record = trees.getElement(path) as TypeElement
+            val entry = types[record.qualifiedName.toString()] ?: return@flatMap emptyList()
+            val headerTypes =
+                (path.leaf as ClassTree)
+                    .members
+                    .filterIsInstance<VariableTree>()
+                    .associate { it.name.toString() to it.type.toString() }
+            val accessors =
+                record.recordComponents.map { component ->
+                    val name = component.simpleName.toString()
+                    entry.copy(
+                        qualifiedName = "${entry.qualifiedName}.$name",
+                        kind = DeclarationKind.FUNCTION,
+                        invocation = name,
+                        importPath = null,
+                        receiver = entry.qualifiedName,
+                        returnType = headerTypes.getValue(name),
+                    )
+                }
+            val canonical =
+                record.enclosedElements
+                    .filterIsInstance<ExecutableElement>()
+                    .filter {
+                        it.kind == ElementKind.CONSTRUCTOR && task.elements.getOrigin(
+                            it,
+                        ) == Elements.Origin.MANDATED
+                    }.map { constructor ->
+                        entry.copy(
+                            kind = DeclarationKind.CONSTRUCTOR,
+                            invocation = "new ${entry.invocation}",
+                            parameters = trees.getTree(constructor).parameters.map(::parameter),
+                            returnType = entry.qualifiedName,
+                        )
+                    }
+            (canonical + accessors).filterNot { it.id in declared }
         }
     }
 

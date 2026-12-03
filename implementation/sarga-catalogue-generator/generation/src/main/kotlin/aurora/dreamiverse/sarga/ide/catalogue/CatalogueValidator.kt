@@ -8,7 +8,12 @@ data class DialectCatalogue(
     val highlighting: HighlightingGrammar,
 )
 
-class CatalogueValidator {
+/** Validates completion contents and runs the same TextMate tokenizer used for highlighting. */
+class CatalogueValidator internal constructor(
+    private val highlightingTimeout: Duration,
+) {
+    constructor() : this(Duration.ofSeconds(2))
+
     private val snippetPlaceholder = Regex("""\$\{([1-9][0-9]*):((?:\\.|[^\\}])*)}""")
     private val snippetEscape = Regex("""\\([\\$}])""")
 
@@ -72,10 +77,12 @@ class CatalogueValidator {
             CatalogueDialect.KOTLIN -> "val workflow = pipeline(\"example.review\", 1) { // review workflow"
             CatalogueDialect.JAVA -> "String message = \"Review workflow\"; // review workflow"
         }
-        val line = grammar.tokenizeLine(source, null, Duration.ofSeconds(2))
+        val line = grammar.tokenizeLine(source, null, highlightingTimeout)
+        require(!line.isStoppedEarly) { "Timed out tokenizing representative $dialect source." }
         val scopes = line.tokens.flatMap { it.scopes }
-        require(!line.isStoppedEarly && scopes.any { it.startsWith("string.") } &&
-            scopes.any { it.startsWith("comment.") }) {
+        require(
+            scopes.any { it.startsWith("string.") } && scopes.any { it.startsWith("comment.") },
+        ) {
             "The $dialect TextMate grammar cannot tokenize representative source."
         }
     }
