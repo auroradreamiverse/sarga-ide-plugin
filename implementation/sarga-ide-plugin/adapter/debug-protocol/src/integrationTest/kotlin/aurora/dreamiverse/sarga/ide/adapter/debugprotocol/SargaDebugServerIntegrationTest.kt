@@ -41,6 +41,7 @@ import org.eclipse.lsp4j.debug.Source
 import org.eclipse.lsp4j.debug.SourceBreakpoint
 import org.eclipse.lsp4j.debug.StackTraceArguments
 import org.eclipse.lsp4j.debug.StoppedEventArguments
+import org.eclipse.lsp4j.debug.TerminateArguments
 import org.eclipse.lsp4j.debug.VariablesArguments
 import org.eclipse.lsp4j.debug.launch.DSPLauncher
 import org.eclipse.lsp4j.debug.services.IDebugProtocolClient
@@ -106,18 +107,7 @@ class SargaDebugServerIntegrationTest {
     @Timeout(COURSE_TIMEOUT_SECONDS)
     @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_MULTIPLAYER_COURSE_PROJECT", matches = ".+")
     fun publishesLiveCourseNativeRoleThroughDap() {
-        val course = Path.of(checkNotNull(System.getenv("SARGA_UNREAL_MULTIPLAYER_COURSE_PROJECT"))).toRealPath()
-        val project = Files.readAllBytes(course.resolve("sarga.project.json"))
-        val graph = MessageDigest.getInstance("SHA-256").digest(project)
-        val target =
-            TargetRef(
-                WorkspaceRef("course-role", course.toUri(), 1),
-                ":",
-                "course",
-                checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE")),
-                HexFormat.of().formatHex(graph),
-                SourceDialect.KOTLIN,
-            )
+        val target = courseTarget("SARGA_UNREAL_MULTIPLAYER_COURSE_PROJECT")
         SargaSdkAdapter().use { sdk ->
             val build =
                 BuildRequest(
@@ -139,6 +129,50 @@ class SargaDebugServerIntegrationTest {
                     verifyCourseProcess(target, client, "client")
                 }
             }
+        }
+    }
+
+    @Test
+    @Timeout(COURSE_TIMEOUT_SECONDS)
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_DAP_COURSE_PROJECT", matches = ".+")
+    fun terminatesTheExactOwnedCourseGameAfterConfiguration() {
+        val target = courseTarget("SARGA_UNREAL_DAP_COURSE_PROJECT")
+        val selected = courseDebugLaunch(target)
+        session(target) { server, editor ->
+            server.initialize(initialize()).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            server.launch(mapOf("sarga" to selected)).get(COURSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val process = checkNotNull(editor.processes.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertEquals("game", process.name)
+            assertEquals(ProcessEventArgumentsStartMethod.LAUNCH, process.startMethod)
+            val running = ProcessHandle.of(process.systemProcessId.toLong()).orElseThrow()
+            assertTrue(running.isAlive)
+            server.configurationDone(ConfigurationDoneArguments()).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val unsupported = DisconnectArguments().apply { suspendDebuggee = true }
+            val rejected =
+                assertThrows(ExecutionException::class.java) {
+                    server.disconnect(unsupported).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                }
+            assertTrue(
+                rejected.cause
+                    ?.message
+                    .orEmpty()
+                    .contains("supported disconnect action"),
+            )
+            val detach = DisconnectArguments().apply { terminateDebuggee = false }
+            val detached =
+                assertThrows(ExecutionException::class.java) {
+                    server.disconnect(detach).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                }
+            assertTrue(
+                detached.cause
+                    ?.message
+                    .orEmpty()
+                    .contains("run managed by the editor"),
+            )
+            assertTrue(running.isAlive)
+            server.terminate(TerminateArguments()).get(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            running.onExit().get(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            assertFalse(running.isAlive)
         }
     }
 
@@ -197,6 +231,41 @@ class SargaDebugServerIntegrationTest {
             server.disconnect(DisconnectArguments()).get(10, TimeUnit.SECONDS)
             assertEquals(run, provider.detached)
         }
+    }
+
+    private fun courseDebugLaunch(target: TargetRef): DapLaunchSelection {
+        val action =
+            SargaSdkAdapter().use { sdk ->
+                val result = sdk.actions(target)
+                check(result is Result.Success) { result.toString() }
+                result.value.single { it.id == "plan-archive" }
+            }
+        val build =
+            BuildRequest(
+                target,
+                action.variant,
+                action.roles.single(),
+                action.platform,
+                action.architecture,
+                action.profile,
+                action.id,
+                grant(target, action.id).copy(selectionFingerprint = action.selectionFingerprint),
+                action,
+            )
+        val launch =
+            LaunchRequest(
+                target,
+                null,
+                "local-desktop",
+                action.variant,
+                ":course-play",
+                null,
+                emptyList(),
+                listOf("main"),
+                true,
+                grant(target, "run"),
+            )
+        return DapLaunchSelection(BuildRunRequest(build, launch, grant(target, "debug.attach")), "main")
     }
 
     private fun withCourseRole(
@@ -322,6 +391,20 @@ private class DebugEditor : IDebugProtocolClient {
     override fun stopped(args: StoppedEventArguments) {
         stops.add(args)
     }
+}
+
+private fun courseTarget(environment: String): TargetRef {
+    val course = Path.of(checkNotNull(System.getenv(environment))).toRealPath()
+    val project = Files.readAllBytes(course.resolve("sarga.project.json"))
+    val graph = MessageDigest.getInstance("SHA-256").digest(project)
+    return TargetRef(
+        WorkspaceRef("course-role", course.toUri(), 1),
+        ":",
+        "course",
+        checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE")),
+        HexFormat.of().formatHex(graph),
+        SourceDialect.KOTLIN,
+    )
 }
 
 private class NativeDebugFixture(val request: DebugRequest, private val location: SourceSpan) : SdkDebugAccess {

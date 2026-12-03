@@ -414,47 +414,64 @@ internal class SargaDebugServer(
         null
     }
 
-    override fun terminate(args: TerminateArguments): CompletableFuture<Void?> = request {
-        synchronized(lock) {
-            if (!ownsLaunch || args.restart == true) throw badRequest("Only the debug session's own launch can be stopped here.")
-            finish(terminate = true, suspend = false)
-        }
-        null
-    }
-
-    override fun disconnect(args: DisconnectArguments): CompletableFuture<Void?> = request {
-        synchronized(lock) {
-            val terminate = args.terminateDebuggee ?: ownsLaunch
-            if (args.restart == true || terminate && !ownsLaunch || terminate && args.suspendDebuggee == true) {
-                throw badRequest("Choose a supported disconnect action for the selected run.")
+    override fun terminate(args: TerminateArguments): CompletableFuture<Void?> =
+        request {
+            synchronized(lock) {
+                if (!ownsLaunch ||
+                    args.restart == true
+                ) {
+                    throw badRequest("Only the debug session's own launch can be stopped here.")
+                }
+                finish(terminate = true)
             }
-            finish(terminate, args.suspendDebuggee == true)
+            null
         }
-        null
-    }
+
+    override fun disconnect(args: DisconnectArguments): CompletableFuture<Void?> =
+        request {
+            synchronized(lock) {
+                val terminate = args.terminateDebuggee ?: ownsLaunch
+                if (ownsLaunch && args.terminateDebuggee == false) {
+                    throw badRequest("To detach and leave the game running, attach to a run managed by the editor.")
+                }
+                val stopsAttached = terminate && !ownsLaunch
+                if (args.restart == true || args.suspendDebuggee == true || stopsAttached) {
+                    throw badRequest("Choose a supported disconnect action for the selected run.")
+                }
+                finish(terminate)
+            }
+            null
+        }
 
     override fun close() {
         synchronized(lock) {
-            runCatching { finish(ownsLaunch, false, notify = false) }
+            runCatching { finish(ownsLaunch, notify = false) }
         }
     }
 
-    private fun finish(terminate: Boolean, suspend: Boolean, notify: Boolean = true) {
+    private fun finish(
+        terminate: Boolean,
+        notify: Boolean = true,
+    ) {
         if (closed) return
         val live = snapshot
-        if (suspend && live != null && !live.inspectable()) command(live, "pause")
+        if (live != null) {
+            if (terminate) execution.stop(live.run).accept()
+            val detached = execution.detach(live.run)
+            if (terminate) {
+                // The runtime has already stopped. A debugger cleanup diagnostic must not turn it into a failed stop.
+                (detached as? Result.Failure)?.diagnostics?.forEach(::output)
+            } else {
+                detached.accept()
+            }
+        }
         closed = true
         pending?.let(::cancelStartup)
         pending = null
         cancelObservation()
         snapshot = null
         handles.clear()
-        if (live == null) return
-        val detached = execution.detach(live.run)
-        val stopped = if (terminate) execution.stop(live.run) else Result.success(Unit)
-        if (notify) client?.terminated(TerminatedEventArguments())
-        val issues = listOf(detached, stopped).filterIsInstance<Result.Failure>().flatMap { it.diagnostics }
-        if (issues.isNotEmpty()) throw sdkError(issues)
+        if (notify && live != null) client?.terminated(TerminatedEventArguments())
     }
 
     private fun cancelStartup(start: DapStartup) {
@@ -650,7 +667,6 @@ internal class SargaDebugServer(
         supportsSingleThreadExecutionRequests = "single-thread" in available
         supportsSteppingGranularity = "stepping-granularity" in available
         supportsTerminateRequest = ownsRun
-        supportTerminateDebuggee = ownsRun
     }
 
     private fun <T> request(work: () -> T): CompletableFuture<T> = CompletableFuture.supplyAsync({
