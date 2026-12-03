@@ -8,6 +8,6 @@ data class SourceQuery(
     val selection: Range?,
     val text: String?,
     val cursor: String?,
-    /** Unsaved peer documents in the same workspace and project graph revision. */
+    /** Unsaved peer documents in the same selected target and project graph revision. */
     val relatedDocuments: List<SourceSnapshot> = emptyList(),
 )

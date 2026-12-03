@@ -9,7 +9,7 @@ import com.fasterxml.jackson.databind.JsonNode
 
 /** Projects the SDK's versioned UTF-16 annotations onto the exact editor snapshot. */
 internal class SdkEditorAnalysis(
-    private val session: SdkIdeSession,
+    private val channel: SdkConnection,
 ) {
     fun analyse(source: SourceSnapshot): Result<AnalysisResult> {
         val document = SdkEditorDocument(source).payload()
@@ -19,7 +19,7 @@ internal class SdkEditorAnalysis(
                 "documentUri" to document.getValue("uri"),
                 "topics" to listOf("diagnostics", "classifications", "outline", "folds", "hints"),
             )
-        return when (val reply = session.request(source.target, "editor.analyze", payload)) {
+        return when (val reply = channel.editorRequest(source.target, "editor.analyze", payload)) {
             is Result.Failure -> reply
             is Result.Success -> project(source, reply.value)
         }
@@ -30,12 +30,17 @@ internal class SdkEditorAnalysis(
         reply: JsonNode,
     ): Result<AnalysisResult> =
         try {
-            val document = requireNotNull(reply.sdkRecords("documents").singleOrNull())
             val snapshot = SdkEditorDocument(source)
+            val document =
+                requireNotNull(reply.sdkRecords("documents").singleOrNull(snapshot::owns)) {
+                    "Sarga must return exactly one record for the analyzed document."
+                }
             snapshot.verifyDocument(document)
             val diagnostics =
-                reply.sdkRecords("diagnostics").map { item ->
-                    val authored = item.get("range")?.let(snapshot::span)
+                reply.sdkRecords("diagnostics").mapNotNull { item ->
+                    val range = item.get("range")?.takeUnless(JsonNode::isNull)
+                    if (range != null && !snapshot.owns(range)) return@mapNotNull null
+                    val authored = range?.let(snapshot::span)
                     Diagnostic(
                         item.sdkText("code"),
                         item.sdkText("severity"),

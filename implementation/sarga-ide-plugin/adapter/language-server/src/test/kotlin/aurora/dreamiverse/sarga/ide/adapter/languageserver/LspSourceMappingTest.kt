@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CompletionItem
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range as SourceRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceEdit
@@ -8,6 +9,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.InsertTextFormat
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
@@ -17,7 +19,10 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
 
 class LspSourceMappingTest {
     @TempDir
@@ -90,5 +95,37 @@ class LspSourceMappingTest {
         val mapped = LspSourceMapping(documents).semantic(tokens, document, listOf("function", "property"))
         assertEquals(listOf(0, 0, 4, 0, 0, 1, 0, 4, 1, 0), mapped.data)
         assertEquals("3", mapped.resultId)
+    }
+
+    @Test
+    fun `keeps an SDK declaration link only while its reviewed saved contents still match`() {
+        val path = root.resolve("CourseProject.sarga")
+        Files.writeString(path, "val courseProject = project")
+        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)))
+        val span = SourceSpan(path.toUri(), null, SourceRange(4, 17), digest)
+        val workspace = root.toRealPath().toUri()
+        val mapper = LspSourceMapping(LspDocuments())
+
+        assertEquals(Range(Position(0, 4), Position(0, 17)), mapper.location(span, workspace)?.range)
+        Files.writeString(path, "val anotherValue = project")
+        assertNull(mapper.location(span, workspace))
+    }
+
+    @Test
+    fun `publishes a current SDK diagnostic without a source range`() {
+        val uri = root.resolve("CourseTarget.sarga").toUri()
+        val documents = LspDocuments()
+        val document = documents.open(uri, 9, "val courseTarget = editor")
+        val mapper = LspSourceMapping(documents)
+        val message = "The selected Sarga SDK could not answer."
+        val diagnostic = Diagnostic("sdk.ide-request", "error", message, null, null, null)
+        val mapped = checkNotNull(mapper.diagnostic(diagnostic, document))
+
+        assertEquals(DiagnosticSeverity.Error, mapped.severity)
+        assertEquals(diagnostic.code, mapped.code.left)
+        assertEquals(diagnostic.message, mapped.message)
+        assertEquals(Range(Position(0, 0), Position(0, 0)), mapped.range)
+        val stale = diagnostic.copy(authored = SourceSpan(uri, 8, SourceRange(4, 16)))
+        assertNull(mapper.diagnostic(stale, document))
     }
 }

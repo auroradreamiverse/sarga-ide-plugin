@@ -53,6 +53,7 @@ SdkEditorDocument: "SdkEditorDocument" {
   "- uri, revision, text, version": ""
   "+ payload() → Map<String, String>": ""
   "+ wireRange(range)": ""
+  "+ owns(record) → Boolean": ""
   "+ verifyDocument(record) → Unit": ""
   "+ span(record) → SourceSpan": ""
 }
@@ -80,6 +81,7 @@ Host: "SdkIdeSession.Host" {
 SdkConnection: "SdkConnection" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ editorRequest(target, operation, payload) → Result<JsonNode>": ""
   "+ start(arguments, expectsInput) → Process": ""
   "+ request(arguments, input, onRecord) → SdkReply": ""
   "+ close() → Unit": ""
@@ -112,6 +114,7 @@ SdkTargetCapabilities -> SdkIdeSession: "queries source and target operations se
 SdkIdeSession -> SdkIdeRequests: "uses the announced scope"
 SdkIdeRequests -> SdkCapabilityPage: "checks coverage and scope of the SDK reply"
 Editor -> SdkEditorDocument: "checks positions and document revisions"
-Editor -> SdkIdeSession: "calls the native editor operations"
+Editor -> SdkConnection: "routes through the project owning the target"
+SdkConnection -> SdkIdeSession: "selects its native IDE session"
 SdkIdeSession -> Host: "stores the native readiness identity"
 SdkIdeSession -> SdkConnection: "starts and calls the selected CLI"

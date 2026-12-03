@@ -32,6 +32,8 @@ internal class SdkEditorDocument(
 
     fun payload(): Map<String, String> = mapOf("uri" to uri.toASCIIString(), "revision" to revision, "text" to text)
 
+    fun owns(record: JsonNode): Boolean = URI.create(record.sdkText("uri")) == uri
+
     fun verifyDocument(record: JsonNode) = verifyDocument(URI.create(record.sdkText("uri")), record.sdkText("revision"))
 
     fun verifyDocument(
@@ -45,7 +47,12 @@ internal class SdkEditorDocument(
 
     fun span(record: JsonNode): SourceSpan {
         verifyDocument(record)
-        return SourceSpan(uri, version, Range(offset(record.required("start")), offset(record.required("end"))))
+        return SourceSpan(
+            uri,
+            version,
+            Range(offset(record.required("start")), offset(record.required("end"))),
+            contentDigest = revision.takeIf { version == null },
+        )
     }
 
     fun wireRange(range: Range): Map<String, Any> =

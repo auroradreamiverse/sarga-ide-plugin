@@ -10,7 +10,7 @@ import com.fasterxml.jackson.databind.JsonNode
 
 /** Preserves legal native proposals and their exact source edits through the completion service. */
 internal class SdkEditorCompletion(
-    private val session: SdkIdeSession,
+    private val channel: SdkConnection,
 ) {
     fun symbols(
         source: SourceSnapshot,
@@ -23,7 +23,7 @@ internal class SdkEditorCompletion(
                     "documents" to listOf(document.payload()),
                     "cursor" to document.wireRange(Range(offset, offset)),
                 )
-            when (val reply = session.request(source.target, "editor.complete", payload)) {
+            when (val reply = channel.editorRequest(source.target, "editor.complete", payload)) {
                 is Result.Failure -> reply
                 is Result.Success -> Result.success(context(source, offset, document, reply.value))
             }

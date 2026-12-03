@@ -12,7 +12,7 @@ import java.nio.file.Path
 
 /** Resolves editor locations using the SDK's compiler and revision-pinned ranges. */
 internal class SdkEditorNavigation(
-    private val session: SdkIdeSession,
+    private val channel: SdkConnection,
 ) {
     fun navigate(query: SourceQuery): Result<Page<SourceMatch>> =
         try {
@@ -50,7 +50,7 @@ internal class SdkEditorNavigation(
                 query.offset?.let { put("cursor", primary.wireRange(Range(it, it))) }
                 if (action == "symbols") query.text?.takeUnless(String::isBlank)?.let { put("search", it) }
             }
-        return when (val reply = session.request(query.source.target, "editor.navigate", payload)) {
+        return when (val reply = channel.editorRequest(query.source.target, "editor.navigate", payload)) {
             is Result.Failure -> reply
             is Result.Success -> Result.success(page(query, reply.value, documents))
         }
@@ -92,7 +92,7 @@ internal class SdkEditorNavigation(
                 "kind" to kind,
                 "cursor" to source.wireRange(Range(offset, offset)),
             )
-        return when (val reply = session.request(query.source.target, "editor.describe", payload)) {
+        return when (val reply = channel.editorRequest(query.source.target, "editor.describe", payload)) {
             is Result.Failure -> {
                 reply
             }

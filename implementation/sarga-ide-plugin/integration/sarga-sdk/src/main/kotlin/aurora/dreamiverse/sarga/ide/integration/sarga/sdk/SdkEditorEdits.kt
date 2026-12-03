@@ -10,7 +10,7 @@ import java.net.URI
 
 /** Requests edits from Sarga and only returns changes for snapshots supplied to that request. */
 internal class SdkEditorEdits(
-    private val session: SdkIdeSession,
+    private val channel: SdkConnection,
 ) {
     fun preview(query: SourceQuery): Result<EditPlan> =
         try {
@@ -46,7 +46,7 @@ internal class SdkEditorEdits(
                 "selection" to primary.wireRange(selection),
                 "action" to action,
             )
-        return when (val reply = session.request(query.source.target, "editor.edits.preview", payload)) {
+        return when (val reply = channel.editorRequest(query.source.target, "editor.edits.preview", payload)) {
             is Result.Failure -> {
                 reply
             }

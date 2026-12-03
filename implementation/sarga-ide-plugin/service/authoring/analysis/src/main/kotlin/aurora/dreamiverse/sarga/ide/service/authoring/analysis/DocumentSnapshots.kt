@@ -49,10 +49,7 @@ internal class DocumentSnapshots {
         current.values
             .filter { snapshot ->
                 snapshot.uri != source.uri &&
-                    snapshot.target.workspace == source.target.workspace &&
-                    snapshot.target.graphFingerprint == source.target.graphFingerprint &&
-                    snapshot.target.sdk == source.target.sdk &&
-                    snapshot.target.dialect == source.target.dialect
+                    snapshot.target == source.target
             }.sortedBy { it.uri.toASCIIString() }
 
     @Synchronized

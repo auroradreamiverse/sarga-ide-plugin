@@ -12,6 +12,7 @@ import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.InsertTextFormat
 import org.eclipse.lsp4j.Location
 import org.eclipse.lsp4j.MarkupContent
+import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.SemanticTokens
 import org.eclipse.lsp4j.TextDocumentEdit
@@ -20,7 +21,10 @@ import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.eclipse.lsp4j.WorkspaceEdit
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import java.net.URI
+import java.nio.ByteBuffer
 import java.nio.file.Files
+import java.security.MessageDigest
+import java.util.HexFormat
 
 internal class LspSourceMapping(private val documents: LspDocuments) {
     fun authored(span: SourceSpan): Range? {
@@ -30,27 +34,43 @@ internal class LspSourceMapping(private val documents: LspDocuments) {
 
     fun location(span: SourceSpan, root: URI): Location? {
         val open = documents.get(span.uri)
-        val positions = if (open != null) {
-            if (span.revision != open.version.toLong()) return null
-            open.positions
-        } else {
-            if (span.revision != null) return null
-            val boundary = localPath(root) ?: return null
-            val path = localPath(span.uri) ?: return null
-            val text = runCatching {
-                val resolved = path.toRealPath()
-                if (!resolved.startsWith(boundary) || !Files.isRegularFile(resolved)) return null
-                Files.readString(resolved)
-            }.getOrNull() ?: return null
-            Utf16Positions(text)
-        }
-        return positions.range(span.range)?.let { Location(span.uri.toString(), it) }
+        val positions =
+            when {
+                open != null -> open.positions.takeIf { span.revision == open.version.toLong() }
+                span.revision != null -> null
+                else -> savedPositions(span, root)
+            }
+        return positions?.range(span.range)?.let { Location(span.uri.toString(), it) }
     }
 
+    private fun savedPositions(
+        span: SourceSpan,
+        root: URI,
+    ): Utf16Positions? {
+        val boundary = localPath(root)
+        val path = localPath(span.uri)
+        if (boundary == null || path == null) return null
+        return runCatching {
+            val resolved = path.toRealPath()
+            if (!resolved.startsWith(boundary) || !Files.isRegularFile(resolved)) return@runCatching null
+            val content = Files.readAllBytes(resolved)
+            if (span.contentDigest != null && savedDigest(content) != span.contentDigest) return@runCatching null
+            val decoded = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(content))
+            Utf16Positions(decoded.toString())
+        }.getOrNull()
+    }
+
+    private fun savedDigest(content: ByteArray): String =
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content))
+
     fun diagnostic(diagnostic: SargaDiagnostic, current: LspDocument): Diagnostic? {
-        val source = diagnostic.authored ?: return null
-        if (source.uri != current.uri) return null
-        val range = authored(source) ?: return null
+        val source = diagnostic.authored
+        val range =
+            when {
+                source == null -> Range(Position(0, 0), Position(0, 0))
+                source.uri == current.uri -> authored(source)
+                else -> null
+            } ?: return null
         val severity = when (diagnostic.severity.lowercase()) {
             "error" -> DiagnosticSeverity.Error
             "warning" -> DiagnosticSeverity.Warning

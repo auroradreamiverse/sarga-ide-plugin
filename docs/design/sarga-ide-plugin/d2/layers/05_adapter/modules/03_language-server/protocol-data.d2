@@ -27,6 +27,8 @@ LspSourceMapping: "LspSourceMapping" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ authored(span), location(span, root)": ""
   "+ diagnostic(diagnostic, document)": ""
+  "- savedPositions(span, root) → Utf16Positions?": ""
+  "- savedDigest(content) → String": ""
   "+ workspaceEdit(changes), edit(change, document)": ""
   "+ completion(entry, document, target, offset, snippets, imports)": ""
   "+ semantic(matches, document, types)": ""

@@ -37,7 +37,7 @@ internal class SdkProjectProvider(
         if ("ide" in
             channel.commands
         ) {
-            SdkEditorAnalysis(channel.ide).analyse(source)
+            SdkEditorAnalysis(channel).analyse(source)
         } else {
             channel.unsupported("live source analysis")
         }
@@ -47,7 +47,7 @@ internal class SdkProjectProvider(
         offset: Int,
     ): Result<SemanticContext> =
         if ("ide" in channel.commands) {
-            SdkEditorCompletion(channel.ide).symbols(source, offset)
+            SdkEditorCompletion(channel).symbols(source, offset)
         } else {
             channel.unsupported("contextual symbol lookup")
         }
@@ -56,7 +56,7 @@ internal class SdkProjectProvider(
         if ("ide" in
             channel.commands
         ) {
-            SdkEditorNavigation(channel.ide).navigate(query)
+            SdkEditorNavigation(channel).navigate(query)
         } else {
             channel.unsupported("source navigation")
         }
@@ -65,7 +65,7 @@ internal class SdkProjectProvider(
         if ("ide" in
             channel.commands
         ) {
-            SdkEditorEdits(channel.ide).preview(query)
+            SdkEditorEdits(channel).preview(query)
         } else {
             channel.unsupported("source refactoring")
         }

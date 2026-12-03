@@ -53,7 +53,7 @@ class VersionedSourceTest {
     }
 
     @Test
-    fun forwardsOnlyOpenPeersOfTheSameWorkspaceAndProjectGraph() {
+    fun forwardsOnlyOpenPeersOfTheSameSelectedTarget() {
         val scene = source("Scene", "val lighting = keyLight()")
         val key = source("KeyLight", "fun keyLight() = 4")
         val fill = source("FillLight", "fun fillLight() = 2")
@@ -61,7 +61,9 @@ class VersionedSourceTest {
         val otherSdk = source("Preview", "val review = true")
         val mismatchedSdk = otherSdk.copy(target = otherSdk.target.copy(sdk = "another-sarga"))
         val snapshots = DocumentSnapshots()
-        listOf(scene, key, otherGraph, mismatchedSdk).forEach { snapshots.replace(it) }
+        val platform = source("Platform", "val mobile = true")
+        val sibling = platform.copy(target = platform.target.copy(module = ":gameplay", target = "editor"))
+        listOf(scene, key, otherGraph, mismatchedSdk, sibling).forEach { snapshots.replace(it) }
 
         assertEquals(listOf(key), snapshots.relatedTo(scene))
         val updated = key.copy(version = key.version + 1, text = "fun keyLight() = 5")

@@ -1,6 +1,10 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.fasterxml.jackson.databind.JsonNode
+import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -34,6 +38,24 @@ class SdkConnection internal constructor(
     internal fun ideAt(root: Path): SdkIdeSession {
         requireOpen()
         return ideSessions.getOrPut(root) { SdkIdeSession(this, root) }
+    }
+
+    internal fun editorRequest(
+        target: TargetRef,
+        operation: String,
+        payload: Map<String, Any>,
+    ): Result<JsonNode> {
+        if (target.workspace != workspace) {
+            return sdkFailure("sdk.workspace", "Select the active IDE workspace revision.")
+        }
+        return try {
+            val scope = SdkBuildScope.resolve(target)
+            ideAt(scope.root).request(scope.target, operation, payload)
+        } catch (failure: IllegalArgumentException) {
+            sdkFailure("sdk.editor-scope", failure)
+        } catch (failure: IOException) {
+            sdkFailure("sdk.editor-scope", failure)
+        }
     }
 
     @Synchronized
