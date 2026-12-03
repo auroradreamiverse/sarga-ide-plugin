@@ -45,7 +45,13 @@ internal class MediaRenderOperation(
         val last = request.lastFrame
         return result.request == request && result.outputs.all(::owns) &&
             result.missingFrames.distinct().size == result.missingFrames.size &&
-            (first == null || last == null || result.missingFrames.all { it in first..last })
+            (first == null || last == null || result.missingFrames.all { it in first..last }) &&
+            result.frameOutcomes.all { frame ->
+                frame.range.unit == "frames" &&
+                    (first == null || frame.range.start >= first) &&
+                    (last == null || frame.range.endExclusive - 1 <= last) &&
+                    (frame.receipt == null || frame.receipt in result.outputs)
+            }
     }
 
     private fun owns(ref: ArtefactRef): Boolean =

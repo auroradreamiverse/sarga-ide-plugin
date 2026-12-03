@@ -88,3 +88,27 @@ SdkStoryboardProduction: "SdkStoryboardProduction" {
 SdkCreativeProvider -> SdkStoryboards: "delegates board workflows"
 SdkStoryboards -> SdkStoryboardRecords: "maps exact catalogue rows"
 SdkStoryboards -> SdkStoryboardProduction: "runs reviewed actions"
+
+SdkMedia: "SdkMedia" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ preview(request) → Result<MediaView>": ""
+  "+ render(request) → Operation<RenderResult>": ""
+  "+ openNative(asset, grant) → Result<Uri>": ""
+}
+
+SdkMediaPresentation: "SdkMediaPresentation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ preview(request, current, range) → Result<MediaView>": ""
+}
+
+SdkMediaRender: "SdkMediaRender" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ run(operation, source) → Result<RenderResult>": ""
+}
+
+SdkCreativeProvider -> SdkMedia: "delegates media workflows"
+SdkMedia -> SdkMediaPresentation: "queries media"
+SdkMedia -> SdkMediaRender: "renders ranges"

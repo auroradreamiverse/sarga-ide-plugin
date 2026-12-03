@@ -19,7 +19,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSlot
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
@@ -164,25 +163,19 @@ internal class IntellijCreativeViews(
         }
     }
 
-    suspend fun media(file: VirtualFile?, render: Boolean) {
+    suspend fun media(
+        file: VirtualFile?,
+        render: Boolean,
+    ) {
         val target = projects.activeTarget(file) ?: return
         val ref = chooseRef("Sarga Media Source", artefacts(target)) ?: return
         val base = MediaRequest(target, ref, null, null, null, null, null)
-        if (!render) {
-            views.media("Sarga Media", requests.query<MediaView>(base, SargaWorkflowServer::preview))
-            return
+        val view = requests.query<MediaView>(base, SargaWorkflowServer::preview)
+        if (render) {
+            IntellijMediaViews(requests, views).render(base, view)
+        } else {
+            views.media("Sarga Media", view)
         }
-        val ranges = requests.text("Render Frame Range", "Enter the first and last frame, for example 10:20") ?: return
-        val parts = ranges.split(':')
-        val frames = parts.mapNotNull { it.trim().toLongOrNull() }
-        require(parts.size == 2 && frames.size == 2 && frames[0] >= 0 && frames[1] >= frames[0]) { "Enter two ordered whole frame numbers." }
-        val profile = requests.text("Render Profile", "Use the declared default if blank", "") ?: return
-        val grant = requests.review(target.workspace, "media.render", target.graphFingerprint,
-            "Render ${ref.identity}, $ranges, with ${profile.ifBlank { "the default profile" }}?") ?: return
-        val selection = base.copy(firstFrame = frames[0], lastFrame = frames[1], profile = profile.ifBlank { null }, grant = grant)
-        val output = requests.run<RenderResult>("Render Sarga Media", selection, send = SargaWorkflowServer::render)
-        views.show("Render Evidence", IntellijEvidenceViews.describe(ref,
-            mapOf("Missing frames" to output.missingFrames.joinToString()), output.diagnostics, output.outputs))
     }
 
     suspend fun openNative(file: VirtualFile?) {

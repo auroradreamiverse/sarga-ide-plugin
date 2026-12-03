@@ -16,4 +16,8 @@ data class MediaView(
     val settings: Map<String, String> = emptyMap(),
     val preview: ArtefactRef? = null,
     val profile: String? = null,
+    /** The native media timebase when the SDK publishes one. */
+    val timebase: MediaTimebase? = null,
+    /** Saved intervals on the reported timeline. */
+    val availableRanges: List<MediaRange> = emptyList(),
 )

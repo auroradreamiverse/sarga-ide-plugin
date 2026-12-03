@@ -11,6 +11,7 @@ IntellijCreativeViews: "IntellijCreativeViews" {
   "- selectPipeline(target) → PipelineRequest?": ""
   "+ asset(file, convert)": ""
   "+ storyboard(file, run)": ""
+  "+ media(file, render)": ""
 }
 
 IntellijEvidenceViews: "IntellijEvidenceViews" {
@@ -28,3 +29,13 @@ SargaToolWindow: "SargaToolWindow" {
 
 IntellijCreativeViews -> IntellijEvidenceViews: "shows evidence"
 IntellijEvidenceViews -> SargaToolWindow: "opens tab"
+
+IntellijMediaViews: "IntellijMediaViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ render(base, view)": ""
+  "- reviewedMediaRange(base, view) → MediaRequest?": ""
+}
+
+IntellijCreativeViews -> IntellijMediaViews: "renders selected frames"
+IntellijMediaViews -> IntellijEvidenceViews: "shows frame outcomes"

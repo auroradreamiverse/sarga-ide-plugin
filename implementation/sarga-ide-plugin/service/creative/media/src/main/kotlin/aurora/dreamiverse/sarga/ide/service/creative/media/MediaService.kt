@@ -22,17 +22,23 @@ class MediaService(private val sdk: SdkMediaAccess) : MediaPort {
     override fun preview(request: MediaRequest): Result<MediaView> {
         if (!selected(request)) return wrongSelection()
         val native = sdk.preview(request)
-        val result = if (native is Result.Failure && localSelection(request) &&
-            native.diagnostics.isNotEmpty() && native.diagnostics.all { it.code == "sdk.unsupported" }
-        ) saved.preview(request.source) else native
+        val result =
+            if (localSelection(request) && unavailablePreview(native)) {
+                saved.preview(request.source)
+            } else {
+                native
+            }
         return when (result) {
-            is Result.Failure -> result
+            is Result.Failure -> {
+                result
+            }
+
             is Result.Success -> {
                 val view = result.value
                 val time = request.time
                 when {
-                    !validView(view) || view.source != request.source || view.variant != request.variant ||
-                        (request.profile != null && view.profile != request.profile) -> wrongSelection()
+                    !validView(view) || !matchesMediaSelection(view, request) -> wrongSelection()
+                    view.kind == "media" -> saved.present(view, time, playback)
                     time != null && view.position != time -> playback.seek(view, time)
                     else -> result
                 }
@@ -68,7 +74,7 @@ class MediaService(private val sdk: SdkMediaAccess) : MediaPort {
         val last = request.lastFrame
         return validMediaRef(request.source) && request.source.target == request.target &&
             request.variant?.isBlank() != true && request.profile?.isBlank() != true && request.time?.isNegative != true &&
-            if (first == null) last == null else last != null && first <= last
+            if (first == null) last == null else last != null && first in 0..last && last < Long.MAX_VALUE
     }
 
     private fun localSelection(request: MediaRequest): Boolean =
@@ -93,6 +99,17 @@ class MediaService(private val sdk: SdkMediaAccess) : MediaPort {
 
     private fun unapproved() = mediaFailure("media.unapproved", "Approve the media action for the selected target.")
 }
+
+private fun unavailablePreview(result: Result<MediaView>): Boolean =
+    result is Result.Failure && result.diagnostics.isNotEmpty() &&
+        result.diagnostics.all { it.code == "sdk.unsupported" }
+
+private fun matchesMediaSelection(
+    view: MediaView,
+    request: MediaRequest,
+): Boolean =
+    view.source == request.source && view.variant == request.variant &&
+        (request.profile == null || view.profile == request.profile)
 
 internal fun validMediaRef(ref: ArtefactRef): Boolean =
     ref.target != null && ref.uri.isAbsolute && ref.identity.isNotBlank() && ref.format.isNotBlank()

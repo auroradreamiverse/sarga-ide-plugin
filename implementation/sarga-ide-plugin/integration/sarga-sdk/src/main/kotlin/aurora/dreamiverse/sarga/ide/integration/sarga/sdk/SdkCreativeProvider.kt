@@ -1,21 +1,20 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkAssetAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkMediaAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkStoryboardAccess
 
 internal class SdkCreativeProvider(
-    private val channel: SdkConnection,
-) : SdkAssetAccess by SdkAssets(channel),
+    channel: SdkConnection,
+    private val assets: SdkAssets = SdkAssets(channel),
+    private val media: SdkMedia = SdkMedia(channel),
+) : SdkAssetAccess by assets,
     SdkStoryboardAccess by SdkStoryboards(channel),
-    SdkMediaAccess {
-    override fun preview(request: MediaRequest): Result<MediaView> = channel.unsupported("typed media preview")
-
-    override fun render(request: MediaRequest): Operation<RenderResult> =
-        channel.unsupportedOperation("board or asset rendering with a selected frame range and profile")
+    SdkMediaAccess by media {
+    override fun openNative(
+        asset: ArtefactRef,
+        grant: ActionGrant,
+    ) = if (grant.action == "media.open-native") media.openNative(asset, grant) else assets.openNative(asset, grant)
 }

@@ -275,10 +275,14 @@ export class VsCodeCreativeViews {
         const target = await this.projects.activeTarget(location);
         const ref = target && await this.pickArtefact(target);
         if (!target || !ref) return;
+        const view = await this.requests.read<MediaView>("sarga/media/preview", { target, source: ref });
         if (!render) {
-            const view = await this.requests.read<MediaView>("sarga/media/preview", { target, source: ref });
             this.play("Sarga media", view);
             return;
+        }
+        if (!view.capabilities.available.includes("media.render")) {
+            throw new Error(view.capabilities.unavailable["media.render"]?.message ??
+                "The installed SDK has no reviewed render route for this media source.");
         }
         const range = await vscode.window.showInputBox({
             title: "Render frame range", prompt: "Enter the first and last frame, for example 10:20",
@@ -286,15 +290,33 @@ export class VsCodeCreativeViews {
         });
         const frames = range && frameRange(range);
         if (!frames) return;
-        const profile = await vscode.window.showInputBox({ title: "Render profile", placeHolder: "Use the declared default if blank" });
-        if (profile === undefined) return;
+        const pass = (await vscode.window.showInputBox({
+            title: "Declared render product", value: view.metadata.pass,
+        }))?.trim();
+        if (!pass) return;
+        const profile = (await vscode.window.showInputBox({
+            title: "Declared render profile", value: view.profile,
+        }))?.trim();
+        if (!profile) return;
         const grant = await reviewGrant(target.workspace, "media.render", target.graphFingerprint, "Render the selected range?",
-            `${ref.identity} · ${range} · ${profile || "default"}`);
+            `${ref.identity} · ${range} · ${pass} · ${profile}`);
         if (!grant) return;
-        const request: MediaRequest = { target, source: ref, firstFrame: frames[0], lastFrame: frames[1], profile: profile || undefined, grant };
-        const result = await this.requests.run<RenderResult>("sarga/media/render", request, "Rendering Sarga media");
-        await this.views.open("Sarga render evidence", summary(ref, { "Missing frames": result.missingFrames.join(", ") },
-            result.diagnostics, undefined, result.outputs));
+        const request: MediaRequest = {
+            target, source: ref, variant: pass, firstFrame: frames[0], lastFrame: frames[1], profile, grant,
+        };
+        let evidence: RenderResult | undefined;
+        try {
+            evidence = await this.requests.run<RenderResult>("sarga/media/render", request, "Rendering Sarga media", update => {
+                if (update.snapshot) evidence = update.snapshot;
+            });
+        } finally {
+            if (evidence) {
+                const frames = evidence.frameOutcomes.map(frame =>
+                    `${frame.range.start}–${frame.range.endExclusive - 1} · ${frame.state}`).join(", ");
+                await this.views.open("Sarga render evidence", summary(ref,
+                    { "Frame outcomes": frames || evidence.missingFrames.join(", ") }, evidence.diagnostics, undefined, evidence.outputs));
+            }
+        }
     }
 
     private play(title: string, view: MediaView): void {
@@ -304,7 +326,12 @@ export class VsCodeCreativeViews {
             const visual = !uri ? "" : view.kind === "image" ? `<img src="${uri}" alt="${escapeHtml(title)}">` :
                 view.kind === "video" ? `<video controls src="${uri}"></video>` :
                 view.kind === "audio" ? `<audio controls src="${uri}"></audio>` : "";
-            return `${visual}<p>${escapeHtml(view.source.uri)}</p><p>${escapeHtml(view.duration ?? "")}</p>${issues(view.diagnostics)}`;
+            const properties = { ...view.metadata, ...view.settings, ...(view.duration ? { Duration: view.duration } : {}) };
+            const facts = Object.entries(properties).map(([name, value]) =>
+                `<dt>${escapeHtml(name)}</dt><dd>${escapeHtml(value)}</dd>`).join("");
+            const outputs = view.variants.map(item =>
+                `<li>${escapeHtml(item.format)} · ${escapeHtml(item.receiptId ?? item.uri)}</li>`).join("");
+            return `${visual}<p>${escapeHtml(view.source.uri)}</p><dl>${facts}</dl>${outputs ? `<ul>${outputs}</ul>` : ""}${issues(view.diagnostics)}`;
         }, resource);
     }
 

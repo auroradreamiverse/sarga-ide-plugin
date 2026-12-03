@@ -42,6 +42,8 @@ MediaView: "«record»\nMediaView" {
   "+ metadata: Map<String, String>": ""
   "+ settings: Map<String, String>": ""
   "+ preview: ArtefactRef?": ""
+  "+ timebase: MediaTimebase?": ""
+  "+ availableRanges: List<MediaRange>": ""
   "+ profile: String?": ""
 }
 
@@ -51,9 +53,41 @@ RenderResult: "«record»\nRenderResult" {
   "+ request: MediaRequest": ""
   "+ outputs: List<ArtefactRef>": ""
   "+ missingFrames: List<Long>": ""
+  "+ frameOutcomes: List<MediaFrameOutcome>": ""
   "+ diagnostics: List<Diagnostic>": ""
 }
 
 MediaPort -> MediaView: "uses" {style.stroke-width: 2}
 MediaPort -> RenderResult: "uses" {style.stroke-width: 2}
 RenderResult -> MediaRequest: "uses" {style.stroke-width: 2}
+
+MediaTimebase: "MediaTimebase" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ timelineId: String": ""
+  "+ unit: String": ""
+  "+ numerator: Long": ""
+  "+ denominator: Long": ""
+}
+
+MediaRange: "MediaRange" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ unit: String": ""
+  "+ start: Long": ""
+  "+ endExclusive: Long": ""
+}
+
+MediaFrameOutcome: "MediaFrameOutcome" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ range: MediaRange": ""
+  "+ state: String": ""
+  "+ receipt: ArtefactRef?": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+
+MediaView -> MediaTimebase: "describes timing"
+MediaView -> MediaRange: "reports saved intervals"
+RenderResult -> MediaFrameOutcome: "reports outcomes"
+MediaFrameOutcome -> MediaRange: "bounds frames"

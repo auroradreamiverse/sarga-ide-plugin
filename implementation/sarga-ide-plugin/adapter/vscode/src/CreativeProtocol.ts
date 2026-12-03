@@ -163,6 +163,8 @@ export interface MediaView {
     readonly position?: string;
     readonly metadata: Readonly<Record<string, string>>;
     readonly settings: Readonly<Record<string, string>>;
+    readonly variants: readonly ArtefactRef[];
+    readonly profile?: string;
     readonly diagnostics: readonly Diagnostic[];
 }
 
@@ -180,6 +182,11 @@ export interface MediaRequest {
 export interface RenderResult {
     readonly outputs: readonly ArtefactRef[];
     readonly missingFrames: readonly number[];
+    readonly frameOutcomes: readonly {
+        range: { unit: string; start: number; endExclusive: number };
+        state: string;
+        receipt?: ArtefactRef;
+    }[];
     readonly diagnostics: readonly Diagnostic[];
 }
 

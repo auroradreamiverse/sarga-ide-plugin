@@ -6,4 +6,6 @@ data class RenderResult(
     val outputs: List<ArtefactRef>,
     val missingFrames: List<Long>,
     val diagnostics: List<Diagnostic>,
+    /** Exact native outcomes for the selected intervals. */
+    val frameOutcomes: List<MediaFrameOutcome> = emptyList(),
 )

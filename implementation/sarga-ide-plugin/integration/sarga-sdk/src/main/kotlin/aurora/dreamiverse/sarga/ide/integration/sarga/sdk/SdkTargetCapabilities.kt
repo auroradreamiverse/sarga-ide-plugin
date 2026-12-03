@@ -25,8 +25,6 @@ internal class SdkTargetCapabilities(
                 "native asset conversion",
                 "typed storyboard catalogue",
                 "board-scoped storyboard production",
-                "typed media preview",
-                "range rendering",
                 "device testing",
                 "delivery",
             ).plus(authoring.values).plus(execution.values).associateWith(::unavailable).toMutableMap()
@@ -124,6 +122,8 @@ internal class SdkTargetCapabilities(
                 "storyboards.query" to "typed storyboard catalogue",
                 "storyboards.actions.list" to "storyboard production actions",
                 "storyboards.produce" to "board-scoped storyboard production",
+                "media.query" to "typed media preview",
+                "media.render" to "range rendering",
                 NATIVE_EDITOR_OPEN to "native asset handoff",
             )
     }

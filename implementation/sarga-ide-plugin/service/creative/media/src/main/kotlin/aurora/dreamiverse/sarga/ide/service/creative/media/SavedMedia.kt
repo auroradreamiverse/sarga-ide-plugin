@@ -33,32 +33,106 @@ internal class SavedMedia {
         mediaFailure("media.location", failure.message ?: "The saved media location is invalid.")
     }
 
+    fun present(
+        view: MediaView,
+        time: Duration?,
+        playback: MediaPlayback,
+    ): Result<MediaView> {
+        val preview = view.preview ?: return Result.success(view)
+        return when (val local = preview(preview)) {
+            is Result.Failure -> {
+                local
+            }
+
+            is Result.Success -> {
+                val file = local.value
+                val media =
+                    view.copy(
+                        resource = file.resource,
+                        kind = file.kind,
+                        capabilities =
+                            view.capabilities.copy(
+                                available = view.capabilities.available + file.capabilities.available,
+                            ),
+                        duration = file.duration,
+                        position = file.position,
+                        metadata = file.metadata + view.metadata,
+                        preview = file.preview,
+                        diagnostics = view.diagnostics + file.diagnostics,
+                    )
+                if (time == null || time == media.position) {
+                    Result.success(media)
+                } else {
+                    playback.seek(media, time)
+                }
+            }
+        }
+    }
+
     private fun inspect(source: ArtefactRef): Result<MediaView> {
         val root = Path.of(requireNotNull(source.target).workspace.root).toRealPath()
         val file = Path.of(source.uri).toRealPath()
         if (!file.startsWith(root) || !Files.isRegularFile(file, NOFOLLOW_LINKS)) {
             return mediaFailure("media.location", "Select a saved media file inside the workspace.")
         }
-        if (digest(file) != source.identity) return mediaFailure("media.changed", "The saved media differs from the selected receipt.")
+        if (digest(file) !=
+            source.identity
+        ) {
+            return mediaFailure("media.changed", "The saved media differs from the selected receipt.")
+        }
         val format = source.format.lowercase()
-        val descriptor = when (format) {
+        val descriptor = describe(file, format)
+        if (digest(file) !=
+            source.identity
+        ) {
+            return mediaFailure("media.changed", "The saved media changed during preview inspection.")
+        }
+        val issue =
+            if (descriptor == null) {
+                mediaDiagnostic(
+                    "media.preview-unavailable",
+                    "No verified local preview is available for $format.",
+                    "info",
+                )
+            } else {
+                null
+            }
+        val issues = listOfNotNull(issue)
+        val capabilities =
+            CapabilitySet(
+                descriptor?.controls.orEmpty(),
+                issue?.let { mapOf("preview" to it) }.orEmpty(),
+                source.identity,
+            )
+        val metadata = mapOf("origin" to "saved-file", "format" to format) + descriptor?.metadata.orEmpty()
+        return Result.success(
+            MediaView(
+                source,
+                descriptor?.let { source.uri },
+                descriptor?.kind ?: format,
+                capabilities,
+                descriptor?.duration,
+                null,
+                emptyList(),
+                issues,
+                descriptor?.duration?.let { Duration.ZERO },
+                metadata = metadata,
+                preview = descriptor?.let { source },
+            ),
+        )
+    }
+
+    private fun describe(
+        file: Path,
+        format: String,
+    ): Descriptor? =
+        when (format) {
+            "sarga-unreal-frame" -> image(file, "png")
             "png", "jpg", "jpeg", "gif" -> image(file, format)
             "wav", "aiff", "aif" -> audio(file, format)
             "mp4", "webm", "glb" -> hosted(file, format)
             else -> null
         }
-        if (digest(file) != source.identity) return mediaFailure("media.changed", "The saved media changed during preview inspection.")
-        val issue = if (descriptor == null) mediaDiagnostic("media.preview-unavailable",
-            "The saved format $format has no verified local preview. A native preview requires a Sarga receipt.", "info") else null
-        val issues = listOfNotNull(issue)
-        val capabilities = CapabilitySet(descriptor?.controls.orEmpty(), issue?.let { mapOf("preview" to it) }.orEmpty(), source.identity)
-        val metadata = mapOf("origin" to "saved-file", "format" to format) + descriptor?.metadata.orEmpty()
-        return Result.success(MediaView(
-            source, descriptor?.let { source.uri }, descriptor?.kind ?: format, capabilities, descriptor?.duration,
-            null, emptyList(), issues, descriptor?.duration?.let { Duration.ZERO }, metadata = metadata,
-            preview = descriptor?.let { source },
-        ))
-    }
 
     private fun image(file: Path, format: String): Descriptor? = Files.newInputStream(file, NOFOLLOW_LINKS).use { input ->
         MemoryCacheImageInputStream(input).use imageStream@{ stream ->

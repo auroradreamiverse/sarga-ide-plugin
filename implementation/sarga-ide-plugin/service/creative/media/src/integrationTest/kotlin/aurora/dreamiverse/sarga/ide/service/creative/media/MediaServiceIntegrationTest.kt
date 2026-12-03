@@ -44,18 +44,24 @@ class MediaServiceIntegrationTest {
         val request = request()
         SargaSdkAdapter().use { sdk ->
             val providers = success(sdk.bind(request.target))
-            assertTrue("range rendering" in success(providers.project.capabilities(request.target)).unavailable)
+            assertTrue("media.render" in success(providers.project.capabilities(request.target)).available)
             val service = MediaService(providers.media)
             val variant = request.copy(variant = "depth", profile = "final")
             assertEquals("sdk.unsupported", (service.preview(variant) as Result.Failure).diagnostics.single().code)
             val target = request.target
             val grant = ActionGrant(target.workspace, "media.render", true, target.graphFingerprint, "approved")
-            val missing = service.render(variant.copy(firstFrame = 100, lastFrame = 105, grant = grant))
-                .events().use { it.toList().last() }
+            val missing =
+                service
+                    .render(variant.copy(firstFrame = 100, lastFrame = 105, grant = grant))
+                    .events()
+                    .use { it.toList().last() }
             assertEquals(OperationPhase.FAILED, missing.phase)
             assertEquals("sdk.unsupported", (missing.terminal as Result.Failure).diagnostics.single().code)
-            val invalid = service.render(variant.copy(firstFrame = 105, lastFrame = 100, grant = grant))
-                .events().use { it.toList().single() }
+            val invalid =
+                service
+                    .render(variant.copy(firstFrame = 105, lastFrame = 100, grant = grant))
+                    .events()
+                    .use { it.toList().single() }
             assertEquals("media.selection", (invalid.terminal as Result.Failure).diagnostics.single().code)
         }
     }
