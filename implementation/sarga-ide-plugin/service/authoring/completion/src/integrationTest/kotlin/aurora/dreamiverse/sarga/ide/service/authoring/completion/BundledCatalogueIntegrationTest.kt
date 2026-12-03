@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.service.authoring.completion
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PublishedCompletionExport
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CompletionItem
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -132,6 +133,30 @@ class BundledCatalogueIntegrationTest {
     private fun <T> success(result: Result<T>): T = when (result) {
         is Result.Success -> result.value
         is Result.Failure -> error(result.diagnostics.joinToString { it.message })
+    }
+
+    @Test
+    fun usesTheExactSdkExportWhenTheBundledModuleHasADifferentFingerprint() {
+        val bundled = success(service.bundledCatalogues().getValue(SourceDialect.KOTLIN))
+        val world = unrealContext(
+            "fun plan(world: UnrealWorldApi) = world.create",
+            "$UNREAL.UnrealWorldApi",
+            "UnrealAssetRef",
+            bundled.moduleFingerprints,
+        )
+        val original = success(service.complete(world)).items.single()
+        val sdkFingerprint = "b".repeat(64)
+        val current = world.copy(
+            moduleFingerprints = mapOf(UNREAL_MODULE to sdkFingerprint),
+            publishedExports = mapOf(WORLD_EXPORT to PublishedCompletionExport(
+                UNREAL_MODULE, sdkFingerprint, checkNotNull(original.signature), "$UNREAL.UnrealWorldApi",
+            )),
+        )
+        assertEquals(original, success(service.complete(current)).items.single())
+        val changed = current.publishedExports.getValue(WORLD_EXPORT).copy(signature = "createMap(input: Changed)")
+        assertTrue(success(service.complete(current.copy(
+            publishedExports = mapOf(WORLD_EXPORT to changed),
+        ))).items.isEmpty())
     }
 
     companion object {

@@ -106,7 +106,12 @@ class SdkUnrealEditorIntegrationTest {
         assertEquals(name, edit.replacement)
         assertEquals(name, source.text.substring(edit.span.range.start, edit.span.range.end))
         assertTrue(context.accessibleExports.any { it.contains(name) })
-        assertTrue(context.moduleFingerprints.isEmpty())
+        if (name == "project" || name == "createMap") {
+            val published = context.publishedExports.entries.single { (_, value) -> value.signature.startsWith("$name(") }
+            assertEquals(":authoring.unreal.core", published.value.moduleId)
+            assertEquals(context.moduleFingerprints[published.value.moduleId], published.value.moduleFingerprint)
+            assertTrue(published.key in context.accessibleExports)
+        }
     }
 
     private fun cursor(
@@ -164,6 +169,7 @@ class SdkUnrealEditorIntegrationTest {
                 "id": ":game-editor",
                 "kind": "MODEL",
                 "providerClass": "example.CourseModel",
+                "profileRequests": [{"choiceId": "unreal.plugin.PythonScriptPlugin", "candidateId": "enabled"}],
                 "sourceRoots": [{"id": "gameplay", "sargaRoot": "src/main/sarga", "kotlinRoot": "src/main/kotlin"}]
               }]
             }

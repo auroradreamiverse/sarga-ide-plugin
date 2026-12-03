@@ -63,7 +63,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAADCIAAA0GCAIAAABC1SiyAAAALWV
 |`TemplateFilter`
 |Class
 |`authoring.completion`
-|Filters templates using compatible public module fingerprints, visible exports, scope, dialect, expected type and receiver.
+|Matches available SDK exports by exact ID, module, signature and receiver. Uses bundled module fingerprints for contexts supplied without SDK export records. Both paths preserve dialect, expected type and cursor filters.
 |`applicable(catalogue: CatalogueRef, entries: Map<String, TemplateEntry>, context: SemanticContext) → List<CompletionItem>`
 |`CatalogueRef`, `TemplateEntry`, `SemanticContext`, `CompletionItem`
 

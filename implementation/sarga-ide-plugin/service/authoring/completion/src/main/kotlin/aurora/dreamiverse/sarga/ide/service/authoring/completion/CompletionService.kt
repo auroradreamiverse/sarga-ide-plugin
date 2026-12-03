@@ -45,8 +45,9 @@ class CompletionService internal constructor(private val loader: CatalogueReader
                             "The bundled ${catalogue.dialect.id} catalogue contains no public authoring entries.",
                         ))
                     }
+                    val exactModules = context.publishedExports.values.mapTo(mutableSetOf()) { it.moduleId }
                     val incompatible = context.moduleFingerprints.filter { (module, fingerprint) ->
-                        catalogue.moduleFingerprints[module]?.let { it != fingerprint } == true
+                        module !in exactModules && catalogue.moduleFingerprints[module]?.let { it != fingerprint } == true
                     }.keys.sorted()
                     if (incompatible.isNotEmpty()) {
                         add(catalogueDiagnostic(

@@ -31,6 +31,17 @@ SemanticContext: "«record»\nSemanticContext" {
   "+ symbols: List<CompletionItem>": ""
   "+ accessibleExports: Set<String>": ""
   "+ moduleFingerprints: Map<String, String>": ""
+  "+ incomplete: Boolean": ""
+  "+ publishedExports: Map<String, PublishedCompletionExport>": ""
+}
+
+PublishedCompletionExport: "«record»\nPublishedCompletionExport" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ moduleId: String": ""
+  "+ moduleFingerprint: String": ""
+  "+ signature: String": ""
+  "+ receiverType: String?": ""
 }
 
 CompletionItem: "«record»\nCompletionItem" {
@@ -55,5 +66,6 @@ CompletionResult: "«record»\nCompletionResult" {
 }
 
 CompletionPort -> CompletionResult: "uses" {style.stroke-width: 2}
+SemanticContext -> PublishedCompletionExport: "uses" {style.stroke-width: 2}
 SemanticContext -> CompletionItem: "uses" {style.stroke-width: 2}
 CompletionResult -> SemanticContext: "uses" {style.stroke-width: 2}

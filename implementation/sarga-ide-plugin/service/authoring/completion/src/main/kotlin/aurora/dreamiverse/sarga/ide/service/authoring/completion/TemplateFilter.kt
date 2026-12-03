@@ -19,7 +19,7 @@ internal class TemplateFilter {
         val withCompatibleModules = context.moduleFingerprints.filter { (module, fingerprint) ->
             catalogue.moduleFingerprints[module] == fingerprint
         }.keys
-        if (withCompatibleModules.isEmpty()) return emptyList()
+        if (withCompatibleModules.isEmpty() && context.publishedExports.isEmpty()) return emptyList()
 
         val text = context.source.text
         val range = tokenRange(text, context.offset)
@@ -42,9 +42,18 @@ internal class TemplateFilter {
                 qualified && '.' in item.label -> item.label.substringBeforeLast('.') + "."
                 else -> ""
             }
-            val compatibleReceiver = entry.receiver?.let { it.normalized() == receiver } ?: (!memberAccess || qualified && typed.isNotEmpty())
+            val published = context.publishedExports[export]
+            val stableExport = if (published == null) {
+                entry.moduleId in withCompatibleModules
+            } else {
+                published.moduleId == entry.moduleId && published.moduleFingerprint == context.moduleFingerprints[entry.moduleId] &&
+                    published.signature.normalized() == item.signature?.normalized()
+            }
+            val selectedReceiver = published?.receiverType?.normalized() ?: receiver
+            val compatibleReceiver = entry.receiver?.let { it.normalized() == selectedReceiver }
+                ?: (!memberAccess || qualified && typed.isNotEmpty())
             val compatibleType = expected == null || entry.requiredType == null || entry.requiredType.normalized() == expected
-            if (entry.moduleId !in withCompatibleModules || entry.exportId != export || entry.dialect != dialect ||
+            if (!stableExport || entry.exportId != export || entry.dialect != dialect ||
                 !compatibleReceiver || !compatibleType || !item.label.removePrefix(typed).trimStart('`').startsWith(prefix) ||
                 !item.insertion.startsWith(typed) || item.placeholders.any { it.start < typed.length }) {
                 return@mapNotNull null
