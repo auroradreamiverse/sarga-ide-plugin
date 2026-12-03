@@ -189,6 +189,14 @@ export interface RunRef {
     readonly nativeOperationId?: string;
     readonly entryId?: string;
     readonly sdkReview?: SdkRunReview;
+    readonly nativeBinding?: SdkRuntimeBinding;
+}
+
+export interface SdkRuntimeBinding {
+    readonly buildFingerprint: string;
+    readonly destinationId: string;
+    readonly roleId: string;
+    readonly worldId?: string;
 }
 
 export interface SdkRunReview {

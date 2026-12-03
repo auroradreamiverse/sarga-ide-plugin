@@ -10,13 +10,18 @@ import java.util.UUID
 internal class SdkRunBinding(
     channel: SdkConnection,
     val run: RunRef,
-    val world: String?,
+    world: String?,
 ) {
+    private val native = run.nativeBinding
+    val world: String? = native?.worldId ?: world
     val review: SdkRunReview = checkNotNull(run.sdkReview)
     val scope: SdkBuildScope
     val requests: SdkIdeRequests
 
     init {
+        require(native == null || world == null || world == native.worldId) {
+            "Select the world reported by Sarga for this run."
+        }
         val target = checkNotNull(run.build.target)
         require(target.workspace == channel.workspace && SESSION_NAME.matches(review.hostSession)) {
             "Select a reviewed SDK run in the active workspace."
@@ -47,9 +52,9 @@ internal class SdkRunBinding(
     fun binding(): Map<String, String> =
         buildMap {
             put("runId", checkNotNull(run.nativeRunId))
-            put("buildFingerprint", review.buildFingerprint)
-            put("roleId", run.role)
-            put("destinationId", run.destinationId)
+            put("buildFingerprint", native?.buildFingerprint ?: review.buildFingerprint)
+            put("roleId", native?.roleId ?: run.role)
+            put("destinationId", native?.destinationId ?: run.destinationId)
             put("processRef", run.processId)
             world?.let { put("worldId", it) }
         }

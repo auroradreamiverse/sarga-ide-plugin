@@ -6,6 +6,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRuntimeBinding
 import com.fasterxml.jackson.databind.JsonNode
 import java.net.URI
 import java.nio.file.Files
@@ -108,6 +109,9 @@ internal class SdkRunEvents(
         readiness: String,
         onRun: (RunRef) -> Unit,
     ) {
+        val previous = role
+        val runId = sdkIdeText(record, "runId")
+        val binding = record.get("debugBinding")?.let { nativeBinding(it, runId, process) }
         val current =
             RunRef(
                 operation.id,
@@ -115,14 +119,16 @@ internal class SdkRunEvents(
                 review.plan.destination.id,
                 review.role,
                 process,
-                sdkIdeText(record, "runId"),
+                runId,
                 reference.id,
                 review.entry,
                 review.review,
+                binding ?: previous?.nativeBinding,
             )
-        val previous = role
-        val readyProcess = !readyRole && readiness == "ready" && previous?.copy(processId = process) == current
-        require(previous == null || previous == current || readyProcess) {
+        val becameReady =
+            !readyRole && readiness == "ready" && previous?.nativeBinding == null &&
+                previous?.copy(processId = process, nativeBinding = binding) == current
+        require(previous == null || previous == current || becameReady) {
             "Sarga changed the identity of the launched role."
         }
         if (readiness == "ready") readyRole = true
@@ -130,6 +136,22 @@ internal class SdkRunEvents(
             role = current
             onRun(current)
         }
+    }
+
+    private fun nativeBinding(
+        record: JsonNode,
+        runId: String,
+        process: String,
+    ): SdkRuntimeBinding {
+        require(sdkIdeText(record, "runId") == runId && sdkIdeText(record, "processRef") == process) {
+            "Sarga reported runtime binding evidence for a different run or process."
+        }
+        return SdkRuntimeBinding(
+            sdkIdeText(record, "buildFingerprint"),
+            sdkIdeText(record, "destinationId"),
+            sdkIdeText(record, "roleId"),
+            record.get("worldId")?.let { sdkIdeText(record, "worldId") },
+        )
     }
 
     private fun output(record: JsonNode): ArtefactRef {

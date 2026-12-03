@@ -35,6 +35,16 @@ RunRef: "RunRef" {
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ id, role, destinationId, processId: String": ""
   "+ nativeRunId, nativeOperationId, entryId: String?": ""
+  "+ nativeBinding: SdkRuntimeBinding?": ""
 }
+
+SdkRuntimeBinding: "SdkRuntimeBinding" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ buildFingerprint, destinationId, roleId: String": ""
+  "+ worldId: String?": ""
+}
+
+RunRef -> SdkRuntimeBinding: "retains provider identity"
 
 RunSession -> RunRef: "records roles"
