@@ -5,6 +5,9 @@ interface ExecutionClientApi {
     /** Provides the available SDK build actions for an editor target. */
     val buildCatalogue: BuildActionAccess
 
+    /** Discovers destinations for the selected target and optional build receipt. */
+    val runCatalogue: RunDestinationAccess
+
     fun validate(request: BuildRequest): Result<List<Diagnostic>>
     fun build(request: BuildRequest): Operation<BuildOutput>
     fun destinations(target: TargetRef): Result<List<RunDestination>>

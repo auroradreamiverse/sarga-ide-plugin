@@ -26,6 +26,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACUAAAAv4CAIAAACq2B3uAAAALWV
 |`sdk: SdkRunAccess` +
 `sessions: RunSessions` +
 `destinations(target: TargetRef) → Result<List<RunDestination>>` +
+`destinationOptions(query: RunDestinationQuery) → Result<List<RunDestination>>` +
 `resolve(request: LaunchRequest) → Result<LaunchPlan>` +
 `launch(plan: LaunchPlan, grant: ActionGrant) → Operation<RunSession>` +
 `stop(run: RunRef) → Result<Unit>` +
@@ -75,8 +76,8 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACUAAAAv4CAIAAACq2B3uAAAALWV
 === Prepare and launch
 
 . Resolve the selected destination and prerequisites before a build exists. Review the exact built archive or standalone plan and the current authorization before starting.
-. Copy and verify the admitted output for the run, then invoke the selected SDK. Publish the managed process and live log locations as soon as the process starts. Preserve terminal diagnostics and fingerprinted logs at exit.
-. Stop only the matched role and operation. Rerun inputs preserve the original selection and require fresh authorization. The current CLI supports a local managed process. Device discovery, installation and game readiness require additional SDK operations.
+. For a registered build receipt, resolve the exact native entry, role, variant and destination. Publish the native process reference, readiness, logs and outputs from the admitted SDK operation.
+. Stop the selected role. Rerun the selected receipt and role with fresh authorization. Use the SDK prerequisites to explain unavailable launch options.
 
 == Ownership rules
 

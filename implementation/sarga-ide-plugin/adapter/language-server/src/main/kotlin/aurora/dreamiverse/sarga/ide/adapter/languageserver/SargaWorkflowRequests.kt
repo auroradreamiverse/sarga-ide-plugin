@@ -25,6 +25,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
@@ -90,6 +91,10 @@ internal class SargaWorkflowRequests(
 
     @JsonRequest("run/destinations")
     fun destinations(request: TargetRef) = operations.read { target(request) { clients.execution.destinations(request) } }
+
+    @JsonRequest("run/destinationOptions")
+    fun destinationOptions(query: RunDestinationQuery) =
+        operations.read { target(query.target) { clients.execution.runCatalogue.destinationOptions(query) } }
 
     @JsonRequest("run/buildAndRun")
     fun buildAndRun(request: WorkflowRequest<BuildRunRequest>) = launch(request, { it.build.target }, clients.execution::buildAndRun)

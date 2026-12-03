@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchArtefact
 import com.fasterxml.jackson.databind.JsonNode
 import java.net.URI
 import java.nio.file.Files
@@ -82,6 +83,14 @@ internal class SdkBuildReceipts(
                 null,
                 sdkIdeText(node, "receiptId"),
                 nativeId,
+                node.get("launch")?.let { launch ->
+                    LaunchArtefact(
+                        launch.strings("entryIds"),
+                        launch.strings("roleIds"),
+                        request.variant,
+                        sdkIdeText(node, "profileId"),
+                    )
+                },
             )
         return Receipt(ref, production == "reused")
     }

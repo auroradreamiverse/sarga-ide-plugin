@@ -5,6 +5,7 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
  *
  * @property receiptId Receipt identifier issued by the tool, when available.
  * @property nativeOperationId Tool-owned operation identifier associated with the receipt.
+ * @property launch The entry and role options for a launchable SDK receipt.
  */
 data class ArtefactRef(
     val uri: Uri,
@@ -15,4 +16,5 @@ data class ArtefactRef(
     val source: SourceSpan?,
     val receiptId: String? = null,
     val nativeOperationId: String? = null,
+    val launch: LaunchArtefact? = null,
 )

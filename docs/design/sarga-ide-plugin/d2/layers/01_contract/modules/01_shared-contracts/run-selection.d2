@@ -12,6 +12,10 @@ RunDestination: "«record»\nRunDestination" {
   "+ version: String": ""
   "+ architecture: String": ""
   "+ capabilities: CapabilitySet": ""
+  "+ launchFormats: List<String>": ""
+  "+ readiness: List<String>": ""
+  "+ acceptsArguments: Boolean": ""
+  "+ prerequisites: List<Diagnostic>": ""
 }
 
 LaunchRequest: "«record»\nLaunchRequest" {
@@ -27,6 +31,7 @@ LaunchRequest: "«record»\nLaunchRequest" {
   "+ roles: List<String>": ""
   "+ debug: Boolean": ""
   "+ grant: ActionGrant": ""
+  "+ restartOf: RunRef?": ""
 }
 
 LaunchPlan: "«record»\nLaunchPlan" {
@@ -40,3 +45,28 @@ LaunchPlan: "«record»\nLaunchPlan" {
 
 LaunchPlan -> LaunchRequest: "uses" {style.stroke-width: 2}
 LaunchPlan -> RunDestination: "uses" {style.stroke-width: 2}
+
+RunDestinationAccess: "RunDestinationAccess" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ destinationOptions(query) → Result<List<RunDestination>>": ""
+}
+
+RunDestinationQuery: "RunDestinationQuery" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ build: ArtefactRef?": ""
+  "+ legacyOnly: Boolean": ""
+}
+
+LaunchArtefact: "LaunchArtefact" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ entries, roles: List<String>": ""
+  "+ variant, profile: String": ""
+}
+
+RunDestinationAccess -> RunDestinationQuery: "reads"
+RunDestinationAccess -> RunDestination: "returns"
+LaunchRequest -> LaunchArtefact: "selects from its build receipt"

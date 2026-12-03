@@ -12,7 +12,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
@@ -31,11 +30,12 @@ internal class IntellijRunDebugViews(private val project: Project) {
     private val requests get() = project.service<IntellijRequests>()
     private val projects get() = project.service<IntellijProjectActions>()
     private val views get() = project.service<IntellijEvidenceViews>()
+    private val runInputs get() = IntellijRunSelection(requests)
     private val runs = ConcurrentHashMap<String, RunRef>()
 
     suspend fun build(file: VirtualFile?) {
         val target = projects.activeTarget(file) ?: return
-        val selection = IntellijBuildChoices(requests).choose(target) { buildRequest(target, null) } ?: return
+        val selection = IntellijBuildChoices(requests).choose(target) { runInputs.buildRequest(target, null) } ?: return
         val output = views.console("Build ${target.target}")
         val published = ConcurrentHashMap.newKeySet<ArtefactRef>()
         val result =
@@ -50,9 +50,9 @@ internal class IntellijRunDebugViews(private val project: Project) {
 
     suspend fun buildAndRun(file: VirtualFile?, debug: Boolean) {
         val target = projects.activeTarget(file) ?: return
-        val destination = destination(target) ?: return
-        val launch = launch(target, destination, debug) ?: return
-        val build = buildRequest(target, destination) ?: return
+        val destination = runInputs.destination(target, legacyOnly = debug) ?: return
+        val build = runInputs.buildRequest(target, destination) ?: return
+        val launch = runInputs.launch(target, destination, debug, action = build.declaredAction) ?: return
         if (debug) {
             val role = launch.roles.single()
             val debugGrant = requests.review(target.workspace, "debug.attach", target.graphFingerprint,
@@ -73,10 +73,18 @@ internal class IntellijRunDebugViews(private val project: Project) {
         check(candidates.isNotEmpty()) { "The configured Sarga module and target are unavailable." }
         val target = project.active?.takeIf { it in candidates } ?: candidates.singleOrNull()
             ?: requests.choose("Sarga Target", candidates) { "${it.module} · ${it.target}" } ?: return false
-        val destination = destination(target, selection.destination) ?: return false
-        val build = buildRequest(target, destination, selection.action) ?: return false
-        val launch = launch(target, destination, false, selectedRole = selection.role) ?: return false
-        val result = observeRun("Build and run ${target.target}", BuildRunRequest(build, launch), console, SargaWorkflowServer::buildAndRun)
+        val destination = runInputs.destination(target, selection.destination) ?: return false
+        val build = runInputs.buildRequest(target, destination, selection.action) ?: return false
+        val launch =
+            runInputs.launch(target, destination, false, selectedRole = selection.role, action = build.declaredAction)
+                ?: return false
+        val result =
+            observeRun(
+                "Build and run ${target.target}",
+                BuildRunRequest(build, launch),
+                console,
+                SargaWorkflowServer::buildAndRun,
+            )
         return result.phase == OperationPhase.COMPLETED
     }
 
@@ -130,10 +138,19 @@ internal class IntellijRunDebugViews(private val project: Project) {
     }
 
     private suspend fun launchSaved(target: TargetRef) {
-        val page = requests.query<Page<ArtefactView>>(ArtefactQuery(target, null, null, null), SargaWorkflowServer::artefacts)
-        val ref = requests.choose("Exact Saved Build", page.items.map { it.ref }) { "${it.format} · ${it.identity} · ${it.uri}" } ?: return
-        val destination = destination(target) ?: return
-        launch(target, destination, false, ref)?.let { selection ->
+        val page =
+            requests.query<Page<ArtefactView>>(
+                ArtefactQuery(target, null, null, null),
+                SargaWorkflowServer::artefacts,
+            )
+        val builds =
+            page.items.map { it.ref }.filter {
+                it.launch != null || (it.receiptId == null && it.format in setOf("jar", "splan"))
+            }
+        check(builds.isNotEmpty()) { "Build a launchable Sarga archive first." }
+        val ref = requests.choose("Exact Saved Build", builds) { "${it.format} · ${it.identity} · ${it.uri}" } ?: return
+        val destination = runInputs.destination(target, build = ref) ?: return
+        runInputs.launch(target, destination, false, ref)?.let { selection ->
             run("Run saved ${target.target}", selection, SargaWorkflowServer::runExisting)
         }
     }
@@ -180,48 +197,6 @@ internal class IntellijRunDebugViews(private val project: Project) {
         requests.choose("Sarga Runtime Role", runs.values.sortedBy { it.role }) {
             "${it.role} · ${it.destinationId} · ${it.processId}"
         }
-
-    private suspend fun destination(target: TargetRef, id: String = ""): RunDestination? {
-        val options = requests.query<List<RunDestination>>(target, SargaWorkflowServer::destinations)
-        if (id.isNotBlank()) return checkNotNull(options.firstOrNull { it.id == id }) {
-            "The configured Sarga run destination is unavailable."
-        }
-        return requests.choose("Sarga Run Destination", options) { "${it.id} · ${it.platform} · ${it.architecture}" }
-    }
-
-    private suspend fun buildRequest(target: TargetRef, destination: RunDestination?, configuredAction: String? = null): BuildRequest? {
-        val action = configuredAction?.ifBlank { "compile" }
-            ?: requests.text("Sarga Build Action", "SDK compile or a declared Gradle task path", "compile") ?: return null
-        require(action == "compile" || action.startsWith(":")) { "Enter compile or a declared Gradle task path." }
-        val platform = if (action == "compile") "jvm" else destination?.platform ?: "jvm"
-        val architecture = if (action == "compile") "any" else destination?.architecture ?: "any"
-        val grant = requests.review(target.workspace, action, target.graphFingerprint,
-            "Build ${target.module} · ${target.target} with $action for $platform · $architecture?") ?: return null
-        return BuildRequest(target, target.target, "client", platform, architecture, null, action, grant)
-    }
-
-    private suspend fun launch(
-        target: TargetRef, destination: RunDestination, debug: Boolean,
-        ref: ArtefactRef? = null,
-        selectedRole: String? = null,
-    ): LaunchRequest? {
-        val role = selectedRole?.ifBlank { "client" }
-            ?: requests.text("Runtime Role", "Role to launch", "client")?.trim()?.takeIf(String::isNotEmpty) ?: return null
-        val selection = listOfNotNull(target.target, destination.id, role, ref?.identity).joinToString("\n")
-        val grant = requests.review(target.workspace, "run", target.graphFingerprint, "Run this Sarga selection?\n$selection") ?: return null
-        return LaunchRequest(
-            target,
-            ref,
-            destination.id,
-            target.target,
-            null,
-            null,
-            emptyList(),
-            listOf(role),
-            debug,
-            grant,
-        )
-    }
 }
 
 internal data class DebugLaunch(val request: BuildRunRequest, val role: String)

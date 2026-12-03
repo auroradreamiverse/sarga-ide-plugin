@@ -1,11 +1,13 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
@@ -73,8 +75,8 @@ internal interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/build/start")
     fun build(request: JsonElement): CompletableFuture<JsonObject>
 
-    @JsonRequest("sarga/run/destinations")
-    fun destinations(request: JsonElement): CompletableFuture<JsonObject>
+    @JsonRequest("sarga/run/destinationOptions")
+    fun destinationOptions(query: RunDestinationQuery): CompletableFuture<SargaReply<List<RunDestination>>>
 
     @JsonRequest("sarga/run/buildAndRun")
     fun buildAndRun(request: JsonElement): CompletableFuture<JsonObject>

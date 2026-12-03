@@ -1,6 +1,11 @@
 package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
-/** Associates every launched role with one selected build, destination and operation. */
+/**
+ * Associates every launched role with one selected build, destination and operation.
+ *
+ * @property readiness The reported SDK readiness state, when available.
+ * @property outputs Published runtime artefacts.
+ */
 data class RunSession(
     val id: String,
     val launch: LaunchPlan,
@@ -8,4 +13,6 @@ data class RunSession(
     val phase: OperationPhase,
     val logs: List<ArtefactRef>,
     val liveLogs: List<Uri> = emptyList(),
+    val readiness: String? = null,
+    val outputs: List<ArtefactRef> = emptyList(),
 )

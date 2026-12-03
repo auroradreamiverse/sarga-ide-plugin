@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
@@ -36,7 +37,7 @@ internal class IntellijTesting(private val project: Project) {
         val tests = requests.query<List<TestCaseRef>>(target, SargaWorkflowServer::tests)
         val selected = requests.choose("Sarga Test Case", tests) { "${it.suite} · ${it.id}" } ?: return
         val destinations = if (selected.gradleTask != null) emptyList() else {
-            val available = requests.query<List<RunDestination>>(target, SargaWorkflowServer::destinations)
+            val available = requests.read { it.destinationOptions(RunDestinationQuery(target, legacyOnly = true)) }
             requests.chooseMultiple("Sarga Test Destinations", available) { "${it.id} · ${it.platform} · ${it.architecture}" }
                 .ifEmpty { return }
         }

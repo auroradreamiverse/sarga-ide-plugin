@@ -20,6 +20,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
@@ -93,6 +94,12 @@ class SargaSdkAdapter(
         when (val opened = sessions.open(request.target)) {
             is Result.Failure -> SdkOperation(request.action) { opened }
             is Result.Success -> SdkExecutionProvider(opened.value, reports).build(request)
+        }
+
+    override fun destinationOptions(query: RunDestinationQuery): Result<List<RunDestination>> =
+        when (val opened = sessions.open(query.target)) {
+            is Result.Failure -> opened
+            is Result.Success -> opened.value.runs.destinationOptions(query)
         }
 
     override fun destinations(target: TargetRef): Result<List<RunDestination>> =
@@ -171,9 +178,13 @@ class SargaSdkAdapter(
         }
     }
 
-    fun bind(target: TargetRef): Result<SdkProviders> {
-        return when (val opened = sessions.open(target)) {
-            is Result.Failure -> opened
+    /** Binds provider ports to the SDK selected for the target. */
+    fun bind(target: TargetRef): Result<SdkProviders> =
+        when (val opened = sessions.open(target)) {
+            is Result.Failure -> {
+                opened
+            }
+
             is Result.Success -> {
                 val channel = opened.value
                 val project = SdkProjectProvider(channel, scaffolds)
@@ -186,7 +197,6 @@ class SargaSdkAdapter(
                 )
             }
         }
-    }
 
     override fun close(workspace: WorkspaceRef) {
         scaffolds.release(workspace)

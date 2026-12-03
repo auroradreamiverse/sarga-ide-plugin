@@ -1,0 +1,130 @@
+package aurora.dreamiverse.sarga.ide.adapter.intellij
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+
+internal class IntellijRunSelection(
+    private val requests: IntellijRequests,
+) {
+    suspend fun destination(
+        target: TargetRef,
+        id: String = "",
+        build: ArtefactRef? = null,
+        legacyOnly: Boolean = false,
+    ): RunDestination? {
+        val options = requests.read { it.destinationOptions(RunDestinationQuery(target, build, legacyOnly)) }
+        val selected =
+            if (id.isNotBlank()) {
+                checkNotNull(
+                    options.firstOrNull { it.id == id },
+                ) { "The configured Sarga run destination is unavailable." }
+            } else {
+                requests.choose("Sarga Run Destination", options) { "${it.id} · ${it.platform} · ${it.architecture}" }
+            }
+        val errors = selected?.prerequisites.orEmpty().filter { it.severity == "error" }
+        check(errors.isEmpty()) { errors.joinToString("\n") { it.message } }
+        return selected
+    }
+
+    suspend fun buildRequest(
+        target: TargetRef,
+        destination: RunDestination?,
+        configuredAction: String? = null,
+    ): BuildRequest? {
+        if (destination != null && destination.launchFormats.isNotEmpty()) {
+            val selected = configuredAction?.takeUnless(String::isBlank)
+            return IntellijBuildChoices(requests).choose(target, destination, selected) { null }
+        }
+        return legacyBuildRequest(target, destination, configuredAction)
+    }
+
+    private suspend fun legacyBuildRequest(
+        target: TargetRef,
+        destination: RunDestination?,
+        configuredAction: String?,
+    ): BuildRequest? {
+        val action =
+            configuredAction?.ifBlank { "compile" }
+                ?: requests.text("Sarga Build Action", "SDK compile or a declared Gradle task path", "compile")
+                ?: return null
+        require(action == "compile" || action.startsWith(":")) { "Enter compile or a declared Gradle task path." }
+        val platform = if (action == "compile") "jvm" else destination?.platform ?: "jvm"
+        val architecture = if (action == "compile") "any" else destination?.architecture ?: "any"
+        val grant =
+            requests.review(
+                target.workspace,
+                action,
+                target.graphFingerprint,
+                "Build ${target.module} · ${target.target} with $action for $platform · $architecture?",
+            )
+        return grant?.let { BuildRequest(target, target.target, "client", platform, architecture, null, action, it) }
+    }
+
+    suspend fun launch(
+        target: TargetRef,
+        destination: RunDestination,
+        debug: Boolean,
+        ref: ArtefactRef? = null,
+        selectedRole: String? = null,
+        action: BuildAction? = null,
+    ): LaunchRequest? {
+        val roles = ref?.launch?.roles ?: action?.roles
+        val choice = chooseLaunchInputs(roles, ref?.launch?.entries, selectedRole, action != null) ?: return null
+        val selection =
+            listOfNotNull(target.target, destination.id, choice.role, choice.entry, ref?.identity)
+                .joinToString("\n")
+        val grant =
+            requests.review(
+                target.workspace,
+                "run",
+                target.graphFingerprint,
+                "Run this Sarga selection?\n$selection",
+            )
+        return grant?.let {
+            LaunchRequest(
+                target,
+                ref,
+                destination.id,
+                ref?.launch?.variant ?: action?.variant ?: target.target,
+                choice.entry,
+                null,
+                emptyList(),
+                listOf(choice.role),
+                debug,
+                it,
+            )
+        }
+    }
+
+    private suspend fun chooseLaunchInputs(
+        roles: List<String>?,
+        entries: List<String>?,
+        configuredRole: String?,
+        nativeBuild: Boolean,
+    ): LaunchInputs? {
+        val role =
+            when {
+                !configuredRole.isNullOrBlank() -> configuredRole
+                roles != null -> roles.singleOrNull() ?: requests.choose("Runtime Role", roles) { it }
+                else -> requests.text("Runtime Role", "Role to launch", "client")?.trim()?.takeIf(String::isNotEmpty)
+            } ?: return null
+        check(roles == null || role in roles) { "Choose a role offered by the SDK build." }
+        val entry =
+            when {
+                entries != null -> entries.singleOrNull() ?: requests.choose("Launch Entry", entries) { it }
+                nativeBuild -> requests.text("Launch Entry", "Leave empty to use the archive's single entry", "")
+                else -> ""
+            }
+        return entry?.let { LaunchInputs(role, it.trim().takeUnless(String::isBlank)) }
+    }
+
+    private data class LaunchInputs(
+        val role: String,
+        val entry: String?,
+    )
+}

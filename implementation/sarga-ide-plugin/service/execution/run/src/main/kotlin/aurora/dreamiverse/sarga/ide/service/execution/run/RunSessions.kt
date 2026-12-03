@@ -24,7 +24,9 @@ internal class RunSessions {
                 role.id != session.id || role.build != plan.resolvedBuild || role.destinationId != plan.destination.id ||
                     role.role.isBlank() || role.processId.isBlank() ||
                     (plan.request.roles.isNotEmpty() && role.role !in plan.request.roles)
-            } || session.logs.any { it.target != plan.request.target || it.producer != session.id }) {
+            } ||
+            (session.logs + session.outputs).any { it.target != plan.request.target || it.producer != session.id }
+        ) {
             return runFailure("run.session-mismatch", "The provider returned a different run, destination or artefact.")
         }
         sessions[event.operationId] = RecordedRun(event.sequence, session)

@@ -3,12 +3,19 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -86,6 +93,79 @@ class SdkNativeBuildIntegrationTest {
             assertEquals(validation, terminal.terminal)
             assertTrue(terminal.outputs.isEmpty())
         }
+    }
+
+    @Test
+    fun launchesTheReviewedLotusArchiveAndStopsAnExactRestartedRole() {
+        val build = request("plan-archive")
+        SargaSdkAdapter().use { adapter ->
+            val saved =
+                value(
+                    checkNotNull(
+                        adapter
+                            .build(build)
+                            .events()
+                            .use { it.toList().last() }
+                            .terminal,
+                    ),
+                )
+            val archive = checkNotNull(saved.primary)
+            assertEquals("sarga-plan-archive", archive.format)
+            val launch = checkNotNull(archive.launch)
+            val destination = value(adapter.destinationOptions(RunDestinationQuery(build.target, archive))).single()
+            val approval = build.grant.copy(action = "run")
+            val request =
+                LaunchRequest(
+                    build.target,
+                    archive,
+                    destination.id,
+                    launch.variant,
+                    launch.entries.single(),
+                    null,
+                    emptyList(),
+                    launch.roles,
+                    false,
+                    approval,
+                )
+            val plan = value(adapter.resolve(request))
+            assertEquals(destination, plan.destination)
+            assertTrue(plan.prerequisites.isEmpty())
+            val terminal = adapter.launch(plan, approval).events().use { it.toList().last() }
+            val session = value(checkNotNull(terminal.terminal))
+            val role = session.roles.single()
+            assertEquals(":band", role.entryId)
+            assertEquals("main", role.role)
+            assertEquals(archive, role.build)
+            assertEquals("unavailable", session.readiness)
+            assertTrue(session.logs.isNotEmpty())
+            val output = session.outputs.single { it.format == "sarga-run-output" }
+            assertEquals("final.blend", Path.of(output.uri).fileName.toString())
+            assertEquals(output.identity, digest(Path.of(output.uri)))
+
+            val remembered = value(adapter.resumeInputs(role))
+            assertFalse(remembered.grant.trusted)
+            val restart = value(adapter.resolve(remembered.copy(grant = approval, restartOf = role)))
+            stopRestartedRole(adapter, adapter.launch(restart, approval), role)
+        }
+    }
+
+    private fun stopRestartedRole(
+        adapter: SargaSdkAdapter,
+        run: Operation<RunSession>,
+        previous: RunRef,
+    ) {
+        val active =
+            run.events().use { stream ->
+                stream.filter { it.stage == "started" && it.snapshot != null }.findFirst().orElseThrow()
+            }
+        val role = checkNotNull(active.snapshot).roles.single()
+        assertNotEquals(checkNotNull(previous.nativeOperationId), checkNotNull(role.nativeOperationId))
+        assertNotEquals(previous.processId, role.processId)
+        assertTrue(adapter.stop(role.copy(role = "unavailable-role")) is Result.Failure)
+        value(adapter.stop(role))
+        val terminal = run.events().use { it.toList().last() }
+        assertEquals(OperationPhase.CANCELLED, terminal.phase)
+        assertTrue(terminal.terminal is Result.Failure)
     }
 
     private fun request(action: String): BuildRequest {

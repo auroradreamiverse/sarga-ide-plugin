@@ -93,6 +93,12 @@ export interface ArtefactRef {
     readonly producer?: string;
     readonly receiptId?: string;
     readonly nativeOperationId?: string;
+    readonly launch?: {
+        readonly entries: readonly string[];
+        readonly roles: readonly string[];
+        readonly variant: string;
+        readonly profile: string;
+    };
 }
 
 export interface ArtefactSummary {
@@ -139,6 +145,10 @@ export interface RunDestination {
     readonly version: string;
     readonly architecture: string;
     readonly capabilities: CapabilitySet;
+    readonly launchFormats: readonly string[];
+    readonly readiness: readonly string[];
+    readonly acceptsArguments: boolean;
+    readonly prerequisites: readonly Diagnostic[];
 }
 
 export interface LaunchRequest {
@@ -151,6 +161,7 @@ export interface LaunchRequest {
     readonly roles: readonly string[];
     readonly debug: boolean;
     readonly grant: ActionGrant;
+    readonly restartOf?: RunRef;
 }
 
 export interface BuildRunRequest {
@@ -165,6 +176,9 @@ export interface RunRef {
     readonly destinationId: string;
     readonly role: string;
     readonly processId: string;
+    readonly nativeRunId?: string;
+    readonly nativeOperationId?: string;
+    readonly entryId?: string;
 }
 
 export interface RunSession {
@@ -173,6 +187,8 @@ export interface RunSession {
     readonly roles: readonly RunRef[];
     readonly logs: readonly ArtefactRef[];
     readonly liveLogs: readonly string[];
+    readonly readiness?: string;
+    readonly outputs: readonly ArtefactRef[];
 }
 
 export interface TestCaseRef {

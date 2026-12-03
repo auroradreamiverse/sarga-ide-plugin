@@ -1,6 +1,10 @@
 package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
-/** Selects the target, optional exact build and requested runtime roles. */
+/**
+ * Selects the target, optional exact build and requested runtime roles.
+ *
+ * @property restartOf The exact recorded SDK run to restart, when selected by the user.
+ */
 data class LaunchRequest(
     val target: TargetRef,
     val build: ArtefactRef?,
@@ -12,4 +16,5 @@ data class LaunchRequest(
     val roles: List<String>,
     val debug: Boolean,
     val grant: ActionGrant,
+    val restartOf: RunRef? = null,
 )

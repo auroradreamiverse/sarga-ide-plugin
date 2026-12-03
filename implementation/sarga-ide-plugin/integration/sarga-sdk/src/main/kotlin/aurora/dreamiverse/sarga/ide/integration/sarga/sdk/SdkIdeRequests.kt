@@ -31,15 +31,17 @@ internal class SdkIdeRequests(
             }
 
             is Result.Success -> {
-                val reference = accepted.value
-                val id = sdkIdeText(reference, "operationId")
-                require(sdkIdeText(reference, "hostGeneration") == generation) {
-                    "Sarga admitted the operation in a different host generation."
-                }
-                val revision = sdkIdeText(reference, "admittedRevision")
-                Result.success(SdkIdeOperation(this, id, generation, revision))
+                Result.success(bindOperation(accepted.value))
             }
         }
+
+    fun bindOperation(reference: JsonNode): SdkIdeOperation {
+        val id = sdkIdeText(reference, "operationId")
+        require(sdkIdeText(reference, "hostGeneration") == generation) {
+            "Sarga admitted the operation in a different host generation."
+        }
+        return SdkIdeOperation(this, id, generation, sdkIdeText(reference, "admittedRevision"))
+    }
 
     fun observe(
         payload: Map<String, Any>,

@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 
 internal class IntellijBuildChoices(
@@ -9,14 +10,30 @@ internal class IntellijBuildChoices(
 ) {
     suspend fun choose(
         target: TargetRef,
+        destination: RunDestination? = null,
+        actionId: String? = null,
         fallback: suspend () -> BuildRequest?,
     ): BuildRequest? {
-        val actions = requests.read { it.buildActions(target) }
+        val catalogue = requests.read { it.buildActions(target) }
+        val actions =
+            if (destination == null) {
+                catalogue
+            } else {
+                catalogue
+                    .filter {
+                        it.id == "plan-archive" && (actionId == null || actionId == it.id) &&
+                            "sarga-plan-archive" in destination.launchFormats
+                    }.also {
+                        check(
+                            it.isNotEmpty(),
+                        ) { "Choose an SDK build action supported by the selected run destination." }
+                    }
+            }
         val choice =
             if (actions.isEmpty()) {
                 Choice(null)
             } else {
-                val options = actions.map(::Choice) + Choice(null)
+                val options = actions.map(::Choice) + listOfNotNull(Choice(null).takeIf { destination == null })
                 requests.choose("Sarga Build Action", options) { item ->
                     item.action?.let(::label)
                         ?: "SDK compile command or Gradle task"

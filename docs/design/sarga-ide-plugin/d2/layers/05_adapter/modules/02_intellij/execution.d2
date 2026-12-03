@@ -145,3 +145,24 @@ SargaRunConfiguration -> SargaRunSettingsEditor: "edits"
 SargaRunConfiguration -> SargaRunState: "starts"
 SargaRunState -> IntellijRunDebugViews: "runs selection"
 SargaRunState -> SargaOperationProcess: "reports lifetime"
+
+
+IntellijRunSelection: "IntellijRunSelection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ destination(target, id, build) → RunDestination?": ""
+  "+ buildRequest(target, destination, action) → BuildRequest?": ""
+  "+ launch(target, destination, …) → LaunchRequest?": ""
+}
+
+LaunchInputs: "«record»\nLaunchInputs" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ role: String": ""
+  "+ entry: String?": ""
+}
+
+
+IntellijRunDebugViews -> IntellijRunSelection: "reviews launch inputs"
+IntellijRunSelection -> LaunchInputs: "selects"
+IntellijRunSelection -> SargaWorkflowServer: "queries SDK destinations"

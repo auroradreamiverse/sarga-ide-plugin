@@ -17,36 +17,52 @@ class GameLaunchFlow(
     private val build: BuildPort,
     private val run: RunPort,
 ) {
-    fun buildAndRun(request: BuildRunRequest): Operation<RunSession> = ExecutionOperation("build-and-run") {
-        val launch = request.launch
-        val selection = request.build
-        if (selection.target != launch.target || selection.variant != launch.variant || launch.build != null) {
-            reject("execution.build-selection", "Choose a build and launch for the same target and variant.")
+    /** Builds the reviewed target and launches its verified primary receipt. */
+    fun buildAndRun(request: BuildRunRequest): Operation<RunSession> =
+        ExecutionOperation("build-and-run") {
+            val launch = request.launch
+            val selection = request.build
+            if (selection.target != launch.target || selection.variant != launch.variant || launch.build != null) {
+                reject("execution.build-selection", "Choose a build and launch for the same target and variant.")
+            }
+            approve(launch.grant, launch.target, "run")
+            val preview = review(launch)
+            val output = await(startChild { build.build(selection) })
+            evidence(
+                "build-output",
+                if (output.reused) OperationPhase.REUSED else OperationPhase.COMPLETED,
+                output.produced,
+                output.diagnostics,
+            )
+            val exact =
+                output.primary ?: reject("execution.build-output", "The build reported no primary launch artefact.")
+            val plan = review(launch.copy(build = exact))
+            if (plan.destination != preview.destination) {
+                reject("execution.destination-changed", "Review the updated destination before running the build.")
+            }
+            finishWith(startChild { run.launch(plan, launch.grant) })
         }
-        approve(launch.grant, launch.target, "run")
-        val preview = review(launch)
-        val output = await(startChild { build.build(selection) })
-        evidence("build-output", if (output.reused) OperationPhase.REUSED else OperationPhase.COMPLETED,
-            output.produced, output.diagnostics)
-        val exact = output.primary ?: reject("execution.build-output", "The build reported no primary launch artefact.")
-        val plan = review(launch.copy(build = exact))
-        if (plan.destination != preview.destination) {
-            reject("execution.destination-changed", "Review the updated destination before running the build.")
-        }
-        finishWith(startChild { run.launch(plan, launch.grant) })
-    }
 
-    fun exact(request: LaunchRequest): Operation<RunSession> = ExecutionOperation("run-existing") {
-        runExact(request)
-    }
-
-    fun rerun(ref: RunRef, grant: ActionGrant): Operation<RunSession> = ExecutionOperation("rerun") {
-        val saved = accept(run.resumeInputs(ref))
-        if (saved.build != ref.build || saved.destinationId != ref.destinationId || saved.target != ref.build.target) {
-            reject("execution.run-selection", "Select the original build and destination from the recorded run.")
+    /** Launches an existing artefact after verifying the approved selection. */
+    fun exact(request: LaunchRequest): Operation<RunSession> =
+        ExecutionOperation("run-existing") {
+            runExact(request)
         }
-        runExact(saved.copy(grant = grant))
-    }
+
+    /** Requests fresh approval for the original build and destination. */
+    fun rerun(
+        ref: RunRef,
+        grant: ActionGrant,
+    ): Operation<RunSession> =
+        ExecutionOperation("rerun") {
+            val saved = accept(run.resumeInputs(ref))
+            if (saved.build != ref.build || saved.destinationId != ref.destinationId ||
+                saved.target != ref.build.target
+            ) {
+                reject("execution.run-selection", "Select the original build and destination from the recorded run.")
+            }
+            runExact(saved.copy(grant = grant, restartOf = ref.takeIf { it.nativeRunId != null }))
+        }
 
     private fun ExecutionOperation<RunSession>.runExact(request: LaunchRequest) {
         approve(request.grant, request.target, "run")

@@ -110,6 +110,8 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAC2AAABa2CAIAAACOsjHtAAAALWV
 
 === Build and Run or exact run
 
+Both editor hosts query `execution.runCatalogue` with the active target and optional saved receipt. For a native destination, they present compatible archive builds and the entries and roles advertised on saved launch receipts. Build and Run checks the destination again after the primary receipt is published.
+
 . Check the launch approval, target, variant and destination before work starts. Build and Run uses the primary receipt from that build or the provider's verified reuse result. Run Existing Build verifies the selected saved receipt. Rerun loads the recorded inputs and uses a fresh run grant.
 . Resolve the launch again with the exact receipt and require the same destination. Relay available build and launch events, output receipts and native diagnostics with a single workflow ID and ordered sequence.
 
