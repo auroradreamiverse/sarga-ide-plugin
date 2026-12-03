@@ -1,0 +1,46 @@
+package aurora.dreamiverse.sarga.ide.contract.shared.contracts
+
+/**
+ * Queries SDK production choices for one exact board and optional entry.
+ *
+ * @property board Reviewed board identity and revision.
+ * @property shotId Selected entry when requesting shot production.
+ */
+data class StoryboardActionQuery(
+    val board: ArtefactRef,
+    val shotId: String? = null,
+)
+
+/**
+ * The SDK admission choice displayed for review.
+ *
+ * @property id Declared action ID.
+ * @property revision SDK digest of the board and production graph selection.
+ * @property boardRevision Board revision bound to the action.
+ * @property shotId The action's explicit shot, if selected.
+ * @property profile Tool profile used by this action.
+ * @property producingTarget SDK pipeline or target identity.
+ * @property prerequisites Diagnostics the SDK reported for this choice.
+ */
+data class StoryboardAction(
+    val id: String,
+    val revision: String,
+    val boardRevision: String,
+    val shotId: String?,
+    val profile: String,
+    val producingTarget: String,
+    val prerequisites: List<Diagnostic>,
+)
+
+/**
+ * Submits only the SDK action the user reviewed.
+ *
+ * @property board Exact board identity and revision.
+ * @property action Approved action and profile.
+ * @property grant Authorization for the requested production.
+ */
+data class StoryboardProductionRequest(
+    val board: ArtefactRef,
+    val action: StoryboardAction,
+    val grant: ActionGrant,
+)

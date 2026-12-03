@@ -18,6 +18,8 @@ SdkCreativeProvider: "SdkCreativeProvider" {
   "- channel: SdkConnection": ""
   "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
   "+ openBoard(board) → Result<StoryboardView>": ""
+  "+ actions(selection) → Result<List<StoryboardAction>>": ""
+  "+ produce(request) → Operation<List<ArtefactRef>>": ""
   "+ run(board, grant) → Operation<List<ArtefactRef>>": ""
   "+ preview(request) → Result<MediaView>": ""
   "+ render(request) → Operation<RenderResult>": ""
@@ -61,3 +63,28 @@ SdkCreativeProvider -> SdkAssets: "delegates asset workflows"
 SdkAssets -> SdkAssetRecords: "maps exact asset receipts"
 SdkAssets -> SdkAssetApplication: "starts a reviewed recipe"
 SdkAssetApplication -> SdkAssetRecords: "retains stage outputs"
+
+SdkStoryboards: "SdkStoryboards" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ boards(target, cursor)": ""
+  "+ openBoard(board)": ""
+  "+ actions(selection)": ""
+  "+ produce(request)": ""
+}
+
+SdkStoryboardRecords: "SdkStoryboardRecords" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ board(header, entries?) → StoryboardView": ""
+}
+
+SdkStoryboardProduction: "SdkStoryboardProduction" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ execute(operation, id) → Result<List<ArtefactRef>>": ""
+}
+
+SdkCreativeProvider -> SdkStoryboards: "delegates board workflows"
+SdkStoryboards -> SdkStoryboardRecords: "maps exact catalogue rows"
+SdkStoryboards -> SdkStoryboardProduction: "runs reviewed actions"

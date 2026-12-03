@@ -17,10 +17,13 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelinePort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardPort
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 
+@Suppress("TooManyFunctions") // Routes each creative request to its owning service.
 class CreativeClient(
     private val artefacts: ArtefactPort,
     private val pipelines: PipelinePort,
@@ -42,6 +45,10 @@ class CreativeClient(
     override fun board(ref: ArtefactRef) = boards.open(ref)
     override fun shot(board: ArtefactRef, id: String) = boards.shot(board, id)
     override fun shotAt(board: ArtefactRef, time: Duration) = boards.shotAt(board, time)
+
+    override fun storyboardActions(selection: StoryboardActionQuery) = boards.actions(selection)
+
+    override fun produceBoard(request: StoryboardProductionRequest) = boards.produce(request)
     override fun runBoard(board: ArtefactRef, grant: ActionGrant) = boards.run(board, grant)
     override fun preview(request: MediaRequest) = media.preview(request)
     override fun compareMedia(before: MediaView, after: MediaView) = media.compare(before, after)

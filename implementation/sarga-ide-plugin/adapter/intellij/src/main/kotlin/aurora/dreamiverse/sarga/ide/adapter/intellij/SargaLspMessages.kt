@@ -55,7 +55,9 @@ internal interface SargaRuntimeServer : SargaWorkflowServer {
     fun compareCaptures(request: JsonElement): CompletableFuture<JsonObject>
 }
 
-internal interface SargaWorkflowServer : Lsp4jServer {
+@Suppress("TooManyFunctions")
+internal // LSP4J declares each editor workflow request on this service.
+interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/project/open")
     fun openProject(request: OpenProject): CompletableFuture<SargaReply<ProjectSnapshot>>
 
@@ -136,6 +138,12 @@ internal interface SargaWorkflowServer : Lsp4jServer {
 
     @JsonRequest("sarga/storyboards/shotPreview")
     fun shotPreview(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/storyboards/actions")
+    fun storyboardActions(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/storyboards/produce")
+    fun produceBoard(request: JsonElement): CompletableFuture<JsonObject>
 
     @JsonRequest("sarga/storyboards/run")
     fun runBoard(request: JsonElement): CompletableFuture<JsonObject>

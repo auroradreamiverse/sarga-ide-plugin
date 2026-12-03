@@ -13,6 +13,8 @@ StoryboardService: "StoryboardService" {
   "+ open(board) → Result<StoryboardView>": ""
   "+ shot(board, id) → Result<StoryboardShot>": ""
   "+ shotAt(board, time) → Result<StoryboardShot>": ""
+  "+ actions(selection) → Result<List<StoryboardAction>>": ""
+  "+ produce(request) → Operation<List<ArtefactRef>>": ""
   "+ run(board, grant) → Operation<List<ArtefactRef>>": ""
 }
 
@@ -30,6 +32,8 @@ StoryboardPort: "«interface»\nStoryboardPort" {
   "+ open(board) → Result<StoryboardView>": ""
   "+ shot(board, id) → Result<StoryboardShot>": ""
   "+ shotAt(board, time) → Result<StoryboardShot>": ""
+  "+ actions(selection) → Result<List<StoryboardAction>>": ""
+  "+ produce(request) → Operation<List<ArtefactRef>>": ""
   "+ run(board, grant) → Operation<List<ArtefactRef>>": ""
 }
 

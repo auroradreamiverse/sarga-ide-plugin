@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.service.creative.storyboards
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
@@ -26,8 +27,11 @@ class StoryboardServiceIntegrationTest {
         SargaSdkAdapter().use { sdk ->
             val service = StoryboardService(success(sdk.bind(target)).storyboards)
             val page = success(service.boards(target, null))
-            val view = page.items.single()
-            assertTrue(page.revision.startsWith("saved-boards:"))
+            val entry = page.items.single()
+            val view = success(service.open(entry.board))
+            assertTrue(page.revision.isNotBlank())
+            assertEquals("sdk-storyboard", entry.board.format)
+            assertEquals(view.board.identity, view.sdkIdentity?.sourceDigest)
             assertNull(page.next)
             assertEquals("Lotus Diamond Ring Production", view.title)
             assertEquals(14, view.shots.size)
@@ -52,17 +56,35 @@ class StoryboardServiceIntegrationTest {
         val target = target()
         SargaSdkAdapter().use { sdk ->
             val providers = success(sdk.bind(target))
-            assertTrue("typed storyboard catalogue" in success(providers.project.capabilities(target)).unavailable)
+            assertTrue("typed storyboard catalogue" in success(providers.project.capabilities(target)).available)
             val service = StoryboardService(providers.storyboards)
             val view = success(service.boards(target, null)).items.single()
-            val alteredRef = view.board.copy(identity = digest(Path.of(target.workspace.root).resolve("sarga.project.json")))
-            assertEquals("storyboard.revision", (service.open(alteredRef) as Result.Failure).diagnostics.single().code)
-            assertEquals("storyboard.timeline-unavailable",
-                (service.shotAt(view.board, Duration.ZERO) as Result.Failure).diagnostics.single().code)
+            val alteredRef =
+                view.board.copy(
+                    identity = digest(Path.of(target.workspace.root).resolve("sarga.project.json")),
+                )
+            assertEquals(
+                "STORYBOARD_REVISION_CHANGED",
+                (service.open(alteredRef) as Result.Failure).diagnostics.single().code,
+            )
+            assertTrue(success(service.actions(StoryboardActionQuery(view.board))).isEmpty())
+            assertEquals(
+                "storyboard.timeline-unavailable",
+                (service.shotAt(view.board, Duration.ZERO) as Result.Failure).diagnostics.single().code,
+            )
             val approved = ActionGrant(target.workspace, "storyboard.run", true, target.graphFingerprint, "approved")
-            val missing = service.run(view.board, approved).events().use { it.toList().last().terminal } as Result.Failure
-            assertEquals("sdk.unsupported", missing.diagnostics.single().code)
-            val declined = service.run(view.board, approved.copy(trusted = false)).events().use { it.toList().single().terminal } as Result.Failure
+            val missing =
+                service
+                    .run(
+                        view.board,
+                        approved,
+                    ).events()
+                    .use { it.toList().last().terminal } as Result.Failure
+            assertEquals("storyboard.action-required", missing.diagnostics.single().code)
+            val declined =
+                service.run(view.board, approved.copy(trusted = false)).events().use {
+                    it.toList().single().terminal
+                } as Result.Failure
             assertEquals("storyboard.unapproved", declined.diagnostics.single().code)
         }
     }

@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import { readSavedArtefacts } from "./SavedArtefacts";
 import {
     ArtefactView, AssetView, DeliveryChannel, DeliveryPlan, DeliveryReceipt, MediaRequest, MediaView,
-    PipelineEntry, PipelineGraph, PipelineRun, PipelineSlot, RenderResult, StoryboardView,
+    PipelineEntry, PipelineGraph, PipelineRun, PipelineSlot, RenderResult, StoryboardAction, StoryboardView,
 } from "./CreativeProtocol";
 import { escapeHtml, ReadOnlyViews } from "./ReadOnlyViews";
 import { ArtefactRef, Diagnostic, Page, TargetRef } from "./SargaProtocol";
@@ -202,20 +202,27 @@ export class VsCodeCreativeViews {
     private async storyboard(location: unknown, run: boolean): Promise<void> {
         const target = await this.projects.activeTarget(location);
         if (!target) return;
-        const page = await this.requests.read<Page<StoryboardView>>("sarga/storyboards/list", { target });
-        const selected = await vscode.window.showQuickPick(page.items.map(item => ({
+        const boards: StoryboardView[] = [];
+        const seen = new Set<string>();
+        let cursor: string | undefined;
+        let revision: string | undefined;
+        do {
+            const page: Page<StoryboardView> = await this.requests.read("sarga/storyboards/list", { target, cursor });
+            revision ??= page.revision;
+            if (page.revision !== revision) throw new Error("The storyboard catalogue changed. Open the selection again.");
+            boards.push(...page.items);
+            cursor = page.next;
+            if (cursor && seen.has(cursor)) throw new Error("The SDK returned the same storyboard page twice.");
+            if (cursor) seen.add(cursor);
+        } while (cursor);
+        const selected = await vscode.window.showQuickPick(boards.map(item => ({
             label: item.title, description: item.revision, item,
         })), { title: "Sarga storyboard" });
         if (!selected) return;
         const board = await this.requests.read<StoryboardView>("sarga/storyboards/open", selected.item.board);
         this.views.panel(board.title, () => storyboardMarkup(board));
         if (run) {
-            const grant = await reviewGrant(target.workspace, "storyboard.run", target.graphFingerprint,
-                "Run the selected storyboard?", `${board.title}\n${board.revision}`);
-            if (!grant) return;
-            const outputs = await this.requests.run<readonly ArtefactRef[]>("sarga/storyboards/run",
-                { selection: board.board, grant }, "Producing storyboard output");
-            await this.views.open("Sarga storyboard output", summary(board.board, {}, [], undefined, outputs));
+            await this.produceStoryboard(target, board);
         } else {
             const shot = (await vscode.window.showQuickPick(board.shots.map(item => ({
                 label: item.title, description: item.length, item,
@@ -226,6 +233,41 @@ export class VsCodeCreativeViews {
             const view = await this.requests.read<MediaView>("sarga/storyboards/shotPreview",
                 { board: board.board, id: shot.id, media, time: shot.start ?? "PT0S" });
             this.play(shot.title, view);
+        }
+    }
+
+    private async produceStoryboard(target: TargetRef, board: StoryboardView): Promise<void> {
+        const scope = await vscode.window.showQuickPick([
+            { label: "Whole board", shotId: undefined },
+            ...board.shots.map(shot => ({ label: shot.title, shotId: shot.id })),
+        ], { title: "Storyboard production scope" });
+        if (!scope) return;
+        const choices = await this.requests.read<readonly StoryboardAction[]>("sarga/storyboards/actions",
+            { board: board.board, shotId: scope.shotId });
+        const eligible = choices.filter(action => !action.prerequisites.length);
+        if (!eligible.length) {
+            throw new Error(choices.flatMap(action => action.prerequisites).map(issue => issue.message).join("\n") ||
+                "The installed SDK has no production action for this storyboard selection.");
+        }
+        const picked = await vscode.window.showQuickPick(eligible.map(action => ({
+            label: action.id, description: action.profile, detail: action.producingTarget, action,
+        })), { title: "SDK storyboard action" });
+        if (!picked) return;
+        const action = picked.action;
+        const grant = await reviewGrant(target.workspace, "storyboard.run", target.graphFingerprint,
+            "Produce the selected storyboard output?",
+            [board.title, board.revision, scope.label, action.id, action.revision, action.profile, action.producingTarget].join("\n"));
+        if (!grant) return;
+        const evidence = new Map<string, ArtefactRef>();
+        try {
+            const outputs = await this.requests.run<readonly ArtefactRef[]>("sarga/storyboards/produce",
+                { board: board.board, action, grant }, "Producing storyboard output",
+                update => update.outputs.forEach(ref => evidence.set(ref.receiptId ?? ref.uri, ref)));
+            outputs.forEach(ref => evidence.set(ref.receiptId ?? ref.uri, ref));
+        } finally {
+            if (evidence.size) {
+                await this.views.open("Sarga storyboard output", summary(board.board, {}, [], undefined, [...evidence.values()]));
+            }
         }
     }
 
@@ -377,10 +419,20 @@ ${issues(graph.diagnostics)}`;
 }
 
 function storyboardMarkup(view: StoryboardView): string {
-    return `<p>${escapeHtml(view.revision)}</p><ol>${view.shots.map(shot => `<li><article><h2>${escapeHtml(shot.title)}</h2>
-<p>${escapeHtml([shot.start, shot.length].filter(Boolean).join(" · "))}</p>
-<p>${escapeHtml(shot.annotations.join(" · "))}</p><p>${escapeHtml(shot.cues.join(" · "))}</p></article></li>`).join("")}</ol>
-${issues(view.diagnostics)}`;
+    const identity = view.sdkIdentity;
+    const context = [identity?.kind, identity?.subject, identity?.source, view.revision].filter(Boolean).join(" · ");
+    const groups = new Map((view.groups ?? []).map(group => [group.id, group]));
+    const memberships = (id: string) => [...groups.values()].filter(group => group.entries.includes(id))
+        .map(group => [group.parent ? groups.get(group.parent)?.title : undefined, group.title].filter(Boolean).join(" / "));
+    const shots = view.shots.map(shot => {
+        const timing = [shot.start && `Start ${shot.start}`, shot.length && `Hold ${shot.length}`]
+            .filter((value): value is string => value !== undefined);
+        const facts = [...memberships(shot.id), ...timing, ...shot.annotations, ...shot.cues, ...(shot.cueTiming ?? [])];
+        const media = shot.media.map(ref => `${ref.format} · ${ref.receiptId ?? vscode.Uri.parse(ref.uri).path}`);
+        return `<li><article><h2>${escapeHtml(shot.title)}</h2>
+${[...facts, ...media].map(fact => `<p>${escapeHtml(fact)}</p>`).join("")}</article></li>`;
+    }).join("");
+    return `<p>${escapeHtml(context)}</p><ol>${shots}</ol>${issues(view.diagnostics)}`;
 }
 
 function issues(diagnostics: readonly Diagnostic[]): string {

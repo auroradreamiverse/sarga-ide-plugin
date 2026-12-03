@@ -20,6 +20,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSlot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.ide.BrowserUtil
@@ -136,31 +139,28 @@ internal class IntellijCreativeViews(
             }
     }
 
-    suspend fun storyboard(file: VirtualFile?, run: Boolean) {
+    suspend fun storyboard(
+        file: VirtualFile?,
+        run: Boolean,
+    ) {
         val target = projects.activeTarget(file) ?: return
-        val boards = pages { cursor ->
-            requests.query<Page<StoryboardView>>(BoardList(target, cursor), SargaWorkflowServer::storyboards)
-        }
+        val boards =
+            pages { cursor ->
+                requests.query<Page<StoryboardView>>(BoardList(target, cursor), SargaWorkflowServer::storyboards)
+            }
         val selection = requests.choose("Sarga Storyboard", boards) { "${it.title} · ${it.revision}" } ?: return
         val board = requests.query<StoryboardView>(selection.board, SargaWorkflowServer::storyboard)
-        val rows = board.shots.sortedBy { it.position }.joinToString("\n\n") { shot ->
-            listOf("${shot.position}  ${shot.title}", "Start ${shot.start ?: "—"}  Length ${shot.length ?: "—"}",
-                (shot.annotations + shot.cues).joinToString("\n"), shot.media.joinToString("\n") { it.uri.toString() })
-                .filter(String::isNotBlank).joinToString("\n")
-        }
-        views.show(board.title, IntellijEvidenceViews.describe(board.board, mapOf("Revision" to board.revision),
-            board.diagnostics, board.outputs) + "\n" + rows)
+        views.show(board.title, storyboardSummary(board))
         if (run) {
-            val grant = requests.review(target.workspace, "storyboard.run", target.graphFingerprint,
-                "Produce ${board.title} at ${board.revision}?") ?: return
-            val outputs = requests.run<List<ArtefactRef>>("Produce Storyboard", Confirmed(board.board, grant),
-                send = SargaWorkflowServer::runBoard)
-            views.show("Storyboard Outputs", IntellijEvidenceViews.describe(board.board, related = outputs))
+            produceStoryboard(board, target, requests, views)
         } else {
-            val shot = requests.choose("Preview Storyboard Shot", board.shots) { it.title } ?: return
-            val ref = shot.media.singleOrNull() ?: chooseRef("Shot Media", shot.media) ?: return
-            val preview = ShotPreview(board.board, shot.id, shot.start ?: Duration.ZERO, ref)
-            views.media(shot.title, requests.query<MediaView>(preview, SargaWorkflowServer::shotPreview))
+            requests.choose("Preview Storyboard Shot", board.shots) { it.title }?.let { shot ->
+                val selectedMedia = shot.media.singleOrNull() ?: chooseRef("Shot Media", shot.media)
+                selectedMedia?.let { ref ->
+                    val preview = ShotPreview(board.board, shot.id, shot.start ?: Duration.ZERO, ref)
+                    views.media(shot.title, requests.query<MediaView>(preview, SargaWorkflowServer::shotPreview))
+                }
+            }
         }
     }
 
@@ -458,3 +458,89 @@ private fun assetSummary(view: AssetView): String =
             if (!provenance.derivedVariantsComplete) appendLine("The SDK returned a partial derived output inventory.")
         }
     }
+
+private fun storyboardSummary(board: StoryboardView): String =
+    buildString {
+        val fields =
+            buildMap {
+                put("Revision", board.revision)
+                board.sdkIdentity?.let {
+                    put("Board", it.id)
+                    put("Type", it.kind)
+                    put("Subject", it.subject)
+                    it.source?.let { source -> put("Source", source.toString()) }
+                }
+            }
+        append(IntellijEvidenceViews.describe(board.board, fields, board.diagnostics, board.outputs))
+        val groups = board.groups.orEmpty().associateBy { it.id }
+        for (shot in board.shots) {
+            appendLine()
+            appendLine(shot.title)
+            val timing = listOfNotNull(shot.start?.let { "Start $it" }, shot.length?.let { "Hold $it" })
+            val memberships =
+                groups.values.filter { shot.id in it.entries }.map {
+                    listOfNotNull(groups[it.parent]?.title, it.title).joinToString(" / ")
+                }
+            val media = shot.media.map { "${it.format} · ${it.receiptId ?: it.uri}" }
+            val details = memberships + timing + shot.annotations + shot.cues + shot.cueTiming.orEmpty() + media
+            details.forEach { appendLine(it) }
+        }
+    }
+
+private suspend fun produceStoryboard(
+    board: StoryboardView,
+    target: TargetRef,
+    requests: IntellijRequests,
+    views: IntellijEvidenceViews,
+) {
+    val scopes = listOf(null to "Whole board") + board.shots.map { it.id to it.title }
+    val (shot, label) = requests.choose("Storyboard Production Scope", scopes) { it.second } ?: return
+    val choices =
+        requests.query<List<StoryboardAction>>(
+            StoryboardActionQuery(board.board, shot),
+            SargaWorkflowServer::storyboardActions,
+        )
+    val eligible = choices.filter { it.prerequisites.isEmpty() }
+    check(eligible.isNotEmpty()) {
+        choices
+            .flatMap { it.prerequisites }
+            .joinToString("\n") { it.message }
+            .ifBlank { "The installed SDK has no production action for this storyboard selection." }
+    }
+    val action =
+        requests.choose("SDK Storyboard Action", eligible) {
+            "${it.id} · ${it.profile} · ${it.producingTarget}"
+        } ?: return
+    val details =
+        listOf(board.title, board.revision, label, action.id, action.revision, action.profile, action.producingTarget)
+    requests.review(target.workspace, "storyboard.run", target.graphFingerprint, details.joinToString("\n"))?.let {
+        storyboardEvidence(StoryboardProductionRequest(board.board, action, it), requests, views)
+    }
+}
+
+private suspend fun storyboardEvidence(
+    request: StoryboardProductionRequest,
+    requests: IntellijRequests,
+    views: IntellijEvidenceViews,
+) {
+    val evidence = java.util.concurrent.ConcurrentHashMap<String, ArtefactRef>()
+    try {
+        val outputs =
+            requests.run<List<ArtefactRef>>(
+                "Produce Storyboard",
+                request,
+                observe = { event -> event.outputs.forEach { evidence[it.receiptId ?: it.uri.toString()] = it } },
+                send = SargaWorkflowServer::produceBoard,
+            )
+        outputs.forEach { evidence[it.receiptId ?: it.uri.toString()] = it }
+    } finally {
+        if (evidence.isNotEmpty()) {
+            withContext(NonCancellable) {
+                views.show(
+                    "Storyboard Outputs",
+                    IntellijEvidenceViews.describe(request.board, related = evidence.values.toList()),
+                )
+            }
+        }
+    }
+}

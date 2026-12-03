@@ -121,6 +121,8 @@ export interface StoryboardShot {
     readonly annotations: readonly string[];
     readonly cues: readonly string[];
     readonly media: readonly ArtefactRef[];
+    readonly directionDigests?: readonly string[];
+    readonly cueTiming?: readonly string[];
 }
 
 export interface StoryboardView {
@@ -129,6 +131,26 @@ export interface StoryboardView {
     readonly revision: string;
     readonly shots: readonly StoryboardShot[];
     readonly diagnostics: readonly Diagnostic[];
+    readonly outputs: readonly ArtefactRef[];
+    readonly groups: readonly { id: string; title: string; parent?: string; entries: readonly string[] }[];
+    readonly sdkIdentity?: {
+        readonly id: string;
+        readonly kind: string;
+        readonly subject: string;
+        readonly library?: string;
+        readonly source?: string;
+        readonly timelineDigest?: string;
+    };
+}
+
+export interface StoryboardAction {
+    readonly id: string;
+    readonly revision: string;
+    readonly boardRevision: string;
+    readonly shotId?: string;
+    readonly profile: string;
+    readonly producingTarget: string;
+    readonly prerequisites: readonly Diagnostic[];
 }
 
 export interface MediaView {

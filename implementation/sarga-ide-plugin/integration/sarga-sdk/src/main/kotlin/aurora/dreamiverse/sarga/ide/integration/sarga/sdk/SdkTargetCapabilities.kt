@@ -121,6 +121,9 @@ internal class SdkTargetCapabilities(
                 "assets.inspect" to "native asset inspection",
                 "assets.recipes.list" to "asset recipes",
                 "assets.apply" to "native asset conversion",
+                "storyboards.query" to "typed storyboard catalogue",
+                "storyboards.actions.list" to "storyboard production actions",
+                "storyboards.produce" to "board-scoped storyboard production",
                 NATIVE_EDITOR_OPEN to "native asset handoff",
             )
     }

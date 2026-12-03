@@ -10,6 +10,8 @@ StoryboardPort: "«interface»\nStoryboardPort" {
   "+ open(board) → Result<StoryboardView>": ""
   "+ shot(board, id) → Result<StoryboardShot>": ""
   "+ shotAt(board, time) → Result<StoryboardShot>": ""
+  "+ actions(selection) → Result<List<StoryboardAction>>": ""
+  "+ produce(request) → Operation<List<ArtefactRef>>": ""
   "+ run(board, grant) → Operation<List<ArtefactRef>>": ""
 }
 
@@ -22,6 +24,7 @@ StoryboardView: "«record»\nStoryboardView" {
   "+ shots: List<StoryboardShot>": ""
   "+ outputs: List<ArtefactRef>": ""
   "+ groups: List<StoryboardGroup>": ""
+  "+ sdkIdentity: StoryboardIdentity?": ""
   "+ diagnostics: List<Diagnostic>": ""
 }
 
@@ -37,6 +40,8 @@ StoryboardShot: "«record»\nStoryboardShot" {
   "+ cues: List<String>": ""
   "+ media: List<ArtefactRef>": ""
   "+ source: SourceSpan?": ""
+  "+ directionDigests: List<String>": ""
+  "+ cueTiming: List<String>": ""
 }
 
 StoryboardPort -> StoryboardView: "uses" {style.stroke-width: 2}
@@ -53,3 +58,39 @@ StoryboardGroup: "«record»\nStoryboardGroup" {
 }
 
 StoryboardView -> StoryboardGroup: "groups" {style.stroke-width: 2}
+
+StoryboardIdentity: "StoryboardIdentity" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id, kind, subject, library": ""
+  "+ sourceKind, source, sourceDigest": ""
+  "+ timelineDigest, profileDigest": ""
+}
+
+StoryboardActionQuery: "StoryboardActionQuery" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ board: ArtefactRef": ""
+  "+ shotId: String?": ""
+}
+
+StoryboardAction: "StoryboardAction" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id, revision, boardRevision, shotId": ""
+  "+ profile, producingTarget": ""
+  "+ prerequisites: List<Diagnostic>": ""
+}
+
+StoryboardProductionRequest: "StoryboardProductionRequest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ board: ArtefactRef": ""
+  "+ action: StoryboardAction": ""
+  "+ grant: ActionGrant": ""
+}
+
+StoryboardView -> StoryboardIdentity: "native identity"
+StoryboardProductionRequest -> StoryboardAction: "binds the review"
+StoryboardPort -> StoryboardActionQuery: "selects"
+StoryboardPort -> StoryboardProductionRequest: "produces"

@@ -34,59 +34,102 @@ class CreativeClientIntegrationTest {
     lateinit var sandbox: Path
 
     @Test
-    fun `opens the LotusRing hero shot against the exact board and media receipts`() = withClient { client, target ->
-        val view = success(client.boards(target, null)).items.single()
-        val board = view.board
-        val shot = success(client.shot(board, "entry-c9a05"))
-        val media = shot.media.single()
-        assertEquals(view, success(client.board(board)))
-        assertEquals("storyboard.timeline-unavailable", failure(client.shotAt(board, Duration.ZERO)))
+    fun opensLotusRingHeroWithExactBoardAndMediaReceipts() =
+        withClient { client, target ->
+            val header = success(client.boards(target, null)).items.single()
+            val view = success(client.board(header.board))
+            val board = view.board
+            val shot = success(client.shot(board, "entry-c9a05"))
+            val media = shot.media.single()
+            assertEquals(view, success(client.board(board)))
+            assertEquals("storyboard.timeline-unavailable", failure(client.shotAt(board, Duration.ZERO)))
 
-        val preview = success(client.shotPreview(board, shot.id, Duration.ZERO))
-        assertEquals(media, preview.source)
-        assertEquals(media, preview.preview)
-        assertEquals("product_hero_key.png", Path.of(checkNotNull(preview.resource)).fileName.toString())
-        assertEquals("image", preview.kind)
-        assertEquals(preview, success(client.shotPreview(board, shot.id, Duration.ZERO, media)))
-        val request = MediaRequest(target, media, null, null, null, null, null)
-        assertTrue(success(client.compareMedia(preview, success(client.preview(request)))).differences.isEmpty())
-        assertEquals("media.seek-unavailable", failure(client.seek(preview, Duration.ZERO)))
+            val preview = success(client.shotPreview(board, shot.id, Duration.ZERO))
+            assertEquals(media, preview.source)
+            assertEquals(media, preview.preview)
+            assertEquals("product_hero_key.png", Path.of(checkNotNull(preview.resource)).fileName.toString())
+            assertEquals("image", preview.kind)
+            assertEquals(preview, success(client.shotPreview(board, shot.id, Duration.ZERO, media)))
+            val request = MediaRequest(target, media, null, null, null, null, null)
+            val direct = success(client.preview(request))
+            assertEquals(shot.id, preview.metadata["shot"])
+            assertEquals(board.identity, preview.metadata["boardRevision"])
+            assertEquals(media.identity, preview.metadata["mediaRevision"])
+            assertTrue(
+                success(client.compareMedia(preview.copy(metadata = direct.metadata), direct)).differences.isEmpty(),
+            )
+            assertEquals("media.seek-unavailable", failure(client.seek(preview, Duration.ZERO)))
 
-        assertEquals("storyboard.revision", failure(client.shotPreview(
-            board.copy(identity = "0".repeat(64)), shot.id, Duration.ZERO,
-        )))
-        assertEquals("storyboard.shot", failure(client.shotPreview(board, "unknown-entry", Duration.ZERO)))
-        assertEquals("creative.shot-media", failure(client.shotPreview(
-            board, shot.id, Duration.ZERO, media.copy(identity = board.identity),
-        )))
-        assertEquals("creative.shot-time", failure(client.shotPreview(board, shot.id, Duration.ofMillis(-1))))
-        assertEquals("creative.shot-time", failure(client.shotPreview(board, shot.id, checkNotNull(shot.length))))
-    }
+            val stale = if (view.sdkIdentity == null) "storyboard.revision" else "STORYBOARD_REVISION_CHANGED"
+            assertEquals(
+                stale,
+                failure(
+                    client.shotPreview(
+                        board.copy(identity = "0".repeat(board.identity.length)),
+                        shot.id,
+                        Duration.ZERO,
+                    ),
+                ),
+            )
+            assertEquals("storyboard.shot", failure(client.shotPreview(board, "unknown-entry", Duration.ZERO)))
+            assertEquals(
+                "creative.shot-media",
+                failure(
+                    client.shotPreview(
+                        board,
+                        shot.id,
+                        Duration.ZERO,
+                        media.copy(identity = board.identity),
+                    ),
+                ),
+            )
+            assertEquals("creative.shot-time", failure(client.shotPreview(board, shot.id, Duration.ofMillis(-1))))
+            assertEquals("creative.shot-time", failure(client.shotPreview(board, shot.id, checkNotNull(shot.length))))
+        }
 
     @Test
-    fun `routes saved assets and keeps unsupported actions attributable to the selected output`() = withClient { client, target ->
-        val view = success(client.boards(target, null)).items.single()
-        val media = view.shots.first().media.single()
-        val known = success(client.assets(AssetQuery(target, "product_hero_key", null, null, null, listOf(media.uri))))
-        assertEquals(media.identity, known.items.single().asset.identity)
-        val asset = success(client.asset(media))
-        assertEquals(media, asset.asset)
-        assertTrue(success(client.compareAssets(asset, asset)).differences.isEmpty())
-        val browse = success(client.artefacts(ArtefactQuery(target, "jar", null, null)))
-        assertTrue(browse.items.isEmpty())
-        assertEquals(media, success(client.open(media)).ref)
+    fun routesSavedAssetsAndReportsUnsupportedActionsForSelection() =
+        withClient { client, target ->
+            val header = success(client.boards(target, null)).items.single()
+            val view = success(client.board(header.board))
+            val media =
+                view.shots
+                    .first()
+                    .media
+                    .single()
+            val known =
+                success(client.assets(AssetQuery(target, "product_hero_key", null, null, null, listOf(media.uri))))
+            assertEquals(
+                media.identity,
+                known.items
+                    .single()
+                    .asset.identity,
+            )
+            val asset = success(client.asset(media))
+            assertEquals(media, asset.asset)
+            assertTrue(success(client.compareAssets(asset, asset)).differences.isEmpty())
+            val browse = success(client.artefacts(ArtefactQuery(target, "jar", null, null)))
+            assertTrue(browse.items.isEmpty())
+            assertEquals(media, success(client.open(media)).ref)
 
-        val conversion = AssetConversion(media, target, "preview", sandbox.resolve("preview.png").toUri(),
-            grant(target, "asset.convert"))
-        assertEquals("sdk.unsupported", failure(terminal(client.convert(conversion))))
-        assertEquals("sdk.unsupported", failure(terminal(client.runBoard(view.board, grant(target, "storyboard.run")))))
-        val render = MediaRequest(target, media, null, 1, 2, null, grant(target, "media.render"))
-        assertEquals("sdk.unsupported", failure(terminal(client.render(render))))
-        assertEquals("sdk.unsupported", failure(client.openNative(media, grant(target, "asset.open-native"))))
-        assertEquals("sdk.unsupported", failure(client.openNative(media, grant(target, "media.open-native"))))
-        assertEquals("creative.unapproved", failure(client.openNative(media, grant(target, "asset.convert"))))
-        assertTrue(Files.notExists(Path.of(conversion.destination)))
-    }
+            val conversion =
+                AssetConversion(
+                    media,
+                    target,
+                    "preview",
+                    sandbox.resolve("preview.png").toUri(),
+                    grant(target, "asset.convert"),
+                )
+            assertEquals("sdk.unsupported", failure(terminal(client.convert(conversion))))
+            val boardRun = if (view.sdkIdentity == null) "sdk.unsupported" else "storyboard.action-required"
+            assertEquals(boardRun, failure(terminal(client.runBoard(view.board, grant(target, "storyboard.run")))))
+            val render = MediaRequest(target, media, null, 1, 2, null, grant(target, "media.render"))
+            assertEquals("sdk.unsupported", failure(terminal(client.render(render))))
+            assertEquals("sdk.unsupported", failure(client.openNative(media, grant(target, "asset.open-native"))))
+            assertEquals("sdk.unsupported", failure(client.openNative(media, grant(target, "media.open-native"))))
+            assertEquals("creative.unapproved", failure(client.openNative(media, grant(target, "asset.convert"))))
+            assertTrue(Files.notExists(Path.of(conversion.destination)))
+        }
 
     @Test
     fun `preserves the reviewed pipeline registration and rejects an unapproved run`() {

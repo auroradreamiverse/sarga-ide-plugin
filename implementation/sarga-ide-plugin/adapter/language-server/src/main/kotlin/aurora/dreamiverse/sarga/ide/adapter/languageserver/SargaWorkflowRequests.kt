@@ -31,6 +31,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
@@ -196,9 +198,22 @@ internal class SargaWorkflowRequests(
     fun shotAt(request: BoardTime) = operations.read { creative(request.board.target) { it.shotAt(request.board, request.time) } }
 
     @JsonRequest("storyboards/shotPreview")
-    fun shotPreview(request: ShotPreview) = operations.read {
-        creative(request.board.target) { it.shotPreview(request.board, request.id, request.time, request.media) }
-    }
+    fun shotPreview(request: ShotPreview) =
+        operations.read {
+            creative(request.board.target) { it.shotPreview(request.board, request.id, request.time, request.media) }
+        }
+
+    @JsonRequest("storyboards/actions")
+    fun storyboardActions(request: StoryboardActionQuery) =
+        operations.read {
+            creative(request.board.target) { it.storyboardActions(request) }
+        }
+
+    @JsonRequest("storyboards/produce")
+    fun produceBoard(request: WorkflowRequest<StoryboardProductionRequest>) =
+        operations.run(request.progressToken) {
+            creative(request.input.board.target) { Result.success(it.produceBoard(request.input)) }
+        }
 
     @JsonRequest("storyboards/run")
     fun runBoard(request: WorkflowRequest<Confirmed<ArtefactRef>>) = operations.run(request.progressToken) {

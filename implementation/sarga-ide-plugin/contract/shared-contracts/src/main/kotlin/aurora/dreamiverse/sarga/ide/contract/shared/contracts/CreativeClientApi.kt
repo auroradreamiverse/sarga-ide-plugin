@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
 /** Exposes creative browsing and explicit production requests to both editors. */
+@Suppress("TooManyFunctions") // The editor-facing interface groups the creative calls used by both hosts.
 interface CreativeClientApi {
     fun artefacts(query: ArtefactQuery): Result<Page<ArtefactView>>
     fun open(ref: ArtefactRef): Result<ArtefactView>
@@ -13,8 +14,24 @@ interface CreativeClientApi {
     fun compareAssets(before: AssetView, after: AssetView): Result<ComparisonView>
     fun boards(target: TargetRef, cursor: String?): Result<Page<StoryboardView>>
     fun board(ref: ArtefactRef): Result<StoryboardView>
-    fun shot(board: ArtefactRef, id: String): Result<StoryboardShot>
-    fun shotAt(board: ArtefactRef, time: Duration): Result<StoryboardShot>
+
+    /** Selects a shot by its exact entry identity. */
+    fun shot(
+        board: ArtefactRef,
+        id: String,
+    ): Result<StoryboardShot>
+
+    /** Selects the shot covering the supplied resolved timeline position. */
+    fun shotAt(
+        board: ArtefactRef,
+        time: Duration,
+    ): Result<StoryboardShot>
+
+    /** Lists production actions for the selected board revision and optional shot. */
+    fun storyboardActions(selection: StoryboardActionQuery): Result<List<StoryboardAction>>
+
+    /** Starts the approved SDK action and reports attributable stage outputs. */
+    fun produceBoard(request: StoryboardProductionRequest): Operation<List<ArtefactRef>>
     fun runBoard(board: ArtefactRef, grant: ActionGrant): Operation<List<ArtefactRef>>
     fun preview(request: MediaRequest): Result<MediaView>
     fun compareMedia(before: MediaView, after: MediaView): Result<ComparisonView>
