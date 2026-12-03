@@ -1,7 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.gradle
 
 import org.gradle.tooling.BuildLauncher
-import java.nio.ByteBuffer
+import java.nio.channels.Channels
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -26,12 +26,8 @@ internal class GradleTestLogs(private val root: Path, operationId: String) {
     fun errorTail(): String = if (Files.notExists(stderr)) "" else Files.newByteChannel(stderr).use { input ->
         val size = input.size()
         val start = (size - MAX_DIAGNOSTIC_BYTES).coerceAtLeast(0)
-        val buffer = ByteBuffer.allocate((size - start).toInt())
-        input.position(start)
-        while (buffer.hasRemaining()) {
-            if (input.read(buffer) < 0) break
-        }
-        String(buffer.array(), 0, buffer.position(), Charsets.UTF_8)
+        val tail = Channels.newInputStream(input.position(start)).readNBytes((size - start).toInt())
+        String(tail, Charsets.UTF_8)
     }
 
     private companion object {

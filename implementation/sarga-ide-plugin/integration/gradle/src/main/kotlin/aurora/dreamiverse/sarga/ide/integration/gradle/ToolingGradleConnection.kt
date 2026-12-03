@@ -12,17 +12,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.gradle.tooling.BuildException
 import org.gradle.tooling.ProjectConnection
 import org.gradle.tooling.events.OperationType
-import org.gradle.tooling.events.ProgressEvent
-import org.gradle.tooling.events.task.TaskFailureResult
-import org.gradle.tooling.events.task.TaskFinishEvent
-import org.gradle.tooling.events.task.TaskOperationResult
-import org.gradle.tooling.events.task.TaskSkippedResult
-import org.gradle.tooling.events.task.TaskStartEvent
-import org.gradle.tooling.events.task.TaskSuccessResult
 import org.gradle.tooling.model.GradleProject
 import java.io.ByteArrayOutputStream
 import java.nio.file.Path
-import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -82,7 +74,11 @@ internal class ToolingGradleConnection(
                     .withCancellationToken(cancellation)
                     .setStandardError(errors)
             launcher.addProgressListener(
-                { event -> reportTaskProgress(event, request, model, captured, reused) },
+                { event ->
+                    GradleTaskProgress.dispatch(event) { progress ->
+                        reportTaskProgress(progress, request, model, captured, reused)
+                    }
+                },
                 OperationType.TASK,
             )
             val testLogs =
@@ -115,7 +111,7 @@ internal class ToolingGradleConnection(
                 val message =
                     (testLogs?.errorTail() ?: errors.toString(Charsets.UTF_8))
                         .trim()
-                        .ifEmpty { failure.message.orEmpty() }
+                        .ifEmpty { gradleMessage(failure) }
                 Result.failure(listOf(gradleDiagnostic("gradle.task-failed", message)))
             } finally {
                 if (testLogs != null) publishTestLogs(testLogs, request)
@@ -133,69 +129,36 @@ internal class ToolingGradleConnection(
             publish(
                 "gradle.test-log",
                 OperationPhase.RUNNING,
-                diagnostics = listOf(gradleDiagnostic("gradle.log-read", failure.message.orEmpty())),
+                diagnostics = listOf(gradleDiagnostic("gradle.log-read", gradleMessage(failure))),
             )
         }
     }
 
     private fun GradleOperation<BuildOutput>.reportTaskProgress(
-        event: ProgressEvent,
+        progress: GradleTaskProgress,
         request: GradleTaskRequest,
         model: GradleBuildModel,
         captured: MutableMap<String, List<ArtefactRef>>,
         reused: AtomicBoolean,
     ) {
-        if (event is TaskStartEvent) {
-            publish(event.descriptor.taskPath, OperationPhase.RUNNING)
-            return
-        }
-        if (event !is TaskFinishEvent) return
-
-        val task = event.descriptor.taskPath
-        val result = event.result
-        val phase = taskPhase(result)
-        val diagnostics =
-            (result as? TaskFailureResult)
-                ?.failures
-                .orEmpty()
-                .map { failure ->
-                    gradleDiagnostic("gradle.stage-failed", failure.message ?: failure.description.orEmpty())
-                }.toMutableList()
-        if (task == request.taskPath) reused.set(phase == OperationPhase.REUSED)
+        val task = progress.taskPath
+        val phase = progress.phase
+        val diagnostics = progress.diagnostics.toMutableList()
+        if (task == request.taskPath && phase != OperationPhase.RUNNING) reused.set(phase == OperationPhase.REUSED)
         val outputs =
-            if (result is TaskSuccessResult && belongs(task, request)) {
+            if (progress.outputsReady && belongs(task, request)) {
                 try {
                     mapper.artefacts(model.outputsByTask[task].orEmpty(), request, id)
                 } catch (failure: Exception) {
-                    diagnostics += gradleDiagnostic("gradle.output-read", failure.message.orEmpty())
+                    diagnostics += gradleDiagnostic("gradle.output-read", gradleMessage(failure))
                     emptyList()
                 }
             } else {
                 emptyList()
             }
         if (outputs.isNotEmpty()) captured[task] = outputs
-        val elapsed = (result.endTime - result.startTime).takeIf { it >= 0 }?.let(Duration::ofMillis)
-        publish(task, phase, outputs = outputs, diagnostics = diagnostics, elapsed = elapsed)
+        publish(task, phase, outputs = outputs, diagnostics = diagnostics, elapsed = progress.elapsed)
     }
-
-    private fun taskPhase(result: TaskOperationResult): OperationPhase =
-        when (result) {
-            is TaskSkippedResult -> {
-                OperationPhase.SKIPPED
-            }
-
-            is TaskFailureResult -> {
-                OperationPhase.FAILED
-            }
-
-            is TaskSuccessResult -> {
-                if (result.isFromCache || result.isUpToDate) OperationPhase.REUSED else OperationPhase.COMPLETED
-            }
-
-            else -> {
-                OperationPhase.COMPLETED
-            }
-        }
 
     private fun select(request: GradleTaskRequest): Result<GradleBuildModel> {
         val model = imported.get()

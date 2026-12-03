@@ -36,6 +36,7 @@ GradleConnection: "«interface»\nGradleConnection" {
 GradleResultMapper: "GradleResultMapper" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- sdkHome: String?": ""
   "+ model(workspace, root, build, inspection) → GradleBuildModel": ""
   "+ artefacts(paths, request, operationId) → List<ArtefactRef>": ""
   "+ build(request, primary, outputs, reused) → BuildOutput": ""
@@ -94,6 +95,19 @@ GradleOperation: "GradleOperation<T>" {
 ToolingGradleConnection -> GradleConnection: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
 ToolingGradleConnection -> GradleResultMapper: "projects model and outputs"
 ToolingGradleConnection -> GradleOperation: "emits progress"
+
+GradleTaskProgress: "GradleTaskProgress" {
+  shape: class
+  style: {fill: "#f4e3fc"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ taskPath: String": ""
+  "+ phase: OperationPhase": ""
+  "+ outputsReady: Boolean": ""
+  "+ elapsed: Duration?": ""
+  "+ diagnostics: List<Diagnostic>": ""
+  "+ dispatch(event, publish)": ""
+}
+
+ToolingGradleConnection -> GradleTaskProgress: "projects task events"
 
 GradleTestLogs: "GradleTestLogs" {
   shape: class

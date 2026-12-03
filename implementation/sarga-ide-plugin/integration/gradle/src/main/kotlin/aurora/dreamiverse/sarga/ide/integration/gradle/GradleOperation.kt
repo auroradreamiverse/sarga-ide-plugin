@@ -39,7 +39,7 @@ internal class GradleOperation<T>(
                 val problem = gradleDiagnostic("gradle.cancelled", cancelled.message.orEmpty())
                 publish(stage, OperationPhase.CANCELLED, Result.failure(listOf(problem)))
             } catch (failure: Exception) {
-                val problem = gradleDiagnostic("gradle.failed", failure.message ?: failure.javaClass.simpleName)
+                val problem = gradleDiagnostic("gradle.failed", gradleMessage(failure))
                 publish(stage, OperationPhase.FAILED, Result.failure(listOf(problem)))
             }
         }
@@ -80,3 +80,5 @@ internal class GradleOperation<T>(
 
 internal fun gradleDiagnostic(code: String, message: String): Diagnostic =
     Diagnostic(code, "error", message, null, null, null)
+
+internal fun gradleMessage(failure: Throwable): String = failure.message ?: failure.javaClass.simpleName

@@ -22,7 +22,10 @@ import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.Properties
 
-class GradleResultMapper {
+/** Projects the selected Gradle model and task outputs into shared IDE contracts. */
+class GradleResultMapper(
+    private val sdkHome: String? = System.getenv("SARGA_HOME"),
+) {
     internal fun model(
         workspace: WorkspaceRef,
         root: Path,
@@ -115,7 +118,7 @@ class GradleResultMapper {
     ): TargetModel {
         val sourceSet = if (project.tasks.any { it.name == "sargaTest__$name" }) "test" else "main"
         val source = project.projectDirectory.toPath().resolve("src/$sourceSet/sarga")
-        val ref = TargetRef(workspace, project.path, name, System.getenv("SARGA_HOME") ?: "sarga", fingerprint, dialect)
+        val ref = TargetRef(workspace, project.path, name, sdkHome ?: "sarga", fingerprint, dialect)
         return TargetModel(
             ref,
             details?.sources ?: listOf(source.toUri()),

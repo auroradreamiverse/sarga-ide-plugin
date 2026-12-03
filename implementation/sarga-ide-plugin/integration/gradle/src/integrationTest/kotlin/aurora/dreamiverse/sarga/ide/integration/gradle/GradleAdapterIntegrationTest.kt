@@ -49,10 +49,12 @@ class GradleAdapterIntegrationTest {
         writeProject(withWrapper = false)
         val workspace = WorkspaceRef("review", directory.toUri(), 1L)
         val grant = ActionGrant(workspace, "gradle.import", true, "", "approved")
-        GradleAdapter().use { adapter ->
+        GradleAdapter(GradleConnections(GradleResultMapper(sdkHome = null))).use { adapter ->
             val model = value(adapter.readModel(workspace, grant))
             assertEquals(SourceDialect.KOTLIN, model.project.dialect)
             assertTrue(":sargaCompile__main" in model.taskPaths)
+            val target = model.project.targets.single()
+            assertEquals("sarga", target.ref.sdk)
         }
     }
 
