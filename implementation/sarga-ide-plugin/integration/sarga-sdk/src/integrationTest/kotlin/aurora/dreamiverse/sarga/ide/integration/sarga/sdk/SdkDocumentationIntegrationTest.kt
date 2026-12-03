@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationViewRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
@@ -75,6 +76,16 @@ class SdkDocumentationIntegrationTest {
             assertEquals("sdk.operation", rejected.code)
             assertTrue(rejected.message.contains("existing module directory"), rejected.message)
 
+            val file = project.root.resolve("sarga.build.json").toUri()
+            val invalidModule = terminal(adapter.browseDocs(DocumentationViewRequest(target, file)))
+            assertEquals("sdk.operation", (invalidModule as Result.Failure).diagnostics.single().code)
+            assertTrue(
+                invalidModule.diagnostics
+                    .single()
+                    .message
+                    .contains("existing module directory"),
+            )
+
             val language = value(adapter.bind(target)).language
             val stale = target.copy(workspace = target.workspace.copy(revision = target.workspace.revision + 1))
             val otherRevision = terminal(language.browseDocs(DocumentationViewRequest(stale)))
@@ -95,7 +106,7 @@ class SdkDocumentationIntegrationTest {
         SargaSdkAdapter().use { adapter ->
             HttpClient.newHttpClient().use { client ->
                 val request = DocumentationViewRequest(target)
-                for (mode in listOf("remote-address", "unusable-port", "credentials", "invalid-uri")) {
+                for (mode in listOf("remote-address", "unusable-port", "credentials", "wrong-scheme", "invalid-uri")) {
                     Files.deleteIfExists(address)
                     Files.writeString(fault, mode)
                     val result = terminal(adapter.browseDocs(request)) as Result.Failure
@@ -130,6 +141,67 @@ class SdkDocumentationIntegrationTest {
             val diagnostic = result.diagnostics.single()
             assertEquals("sdk.docs", diagnostic.code)
             assertEquals("Sarga did not publish a documentation site.", diagnostic.message)
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun reportsAnUnavailableDocumentationCommandWithoutStartingAView() {
+        val project = InstalledSdkProject(root)
+        val launcher = writeSdkLauncher(root, "/sdk-documentation-reply.sh")
+        val target = project.initialize().copy(sdk = launcher.toString())
+        Files.writeString(launcher.resolveSibling("fault"), "missing-docs-command")
+
+        SargaSdkAdapter().use { adapter ->
+            val operation = adapter.browseDocs(DocumentationViewRequest(target))
+            val failure = terminal(operation) as Result.Failure
+            val diagnostic = failure.diagnostics.single()
+            assertEquals("sdk.unsupported", diagnostic.code)
+            assertTrue(diagnostic.message.contains("documentation browser"), diagnostic.message)
+            assertTrue(
+                operation.events().use { events ->
+                    events.allMatch { it.outputs.isEmpty() && it.snapshot == null }
+                },
+            )
+            assertTrue("modules list" in value(adapter.capabilities(target)).available)
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun cancellingBeforeTheViewIsPublishedStopsItsNativeServer() {
+        val project = InstalledSdkProject(root)
+        val launcher = writeSdkLauncher(root, "/sdk-documentation-reply.sh")
+        val target = project.initialize().copy(sdk = launcher.toString())
+        val fault = launcher.resolveSibling("fault")
+        val address = launcher.resolveSibling("native-address")
+        project.generateDocumentation()
+        Files.writeString(fault, "hold-address")
+
+        SargaSdkAdapter().use { adapter ->
+            HttpClient.newHttpClient().use { client ->
+                val operation = adapter.browseDocs(DocumentationViewRequest(target))
+                val native =
+                    assertTimeoutPreemptively<URI>(OPEN_TIMEOUT) {
+                        while (!Files.exists(address) ||
+                            !Files.readString(address).endsWith("\n")
+                        ) {
+                            Thread.sleep(POLL_MILLIS)
+                        }
+                        URI(Files.readString(address).trim())
+                    }
+                assertEquals(HTTP_OK, fetch(client, native).statusCode())
+                assertEquals(Result.Success(Unit), operation.cancel())
+                val failure = terminal(operation) as Result.Failure
+                assertEquals("sdk.cancelled", failure.diagnostics.single().code)
+                assertEquals(OperationPhase.CANCELLED, operation.events().use { it.toList().last().phase })
+                awaitClosed(client, native)
+
+                Files.delete(fault)
+                val reopened = value(terminal(adapter.browseDocs(DocumentationViewRequest(target))))
+                assertEquals(HTTP_OK, fetch(client, reopened.url).statusCode())
+                assertEquals(Result.Success(Unit), adapter.closeDocs(reopened))
+            }
         }
     }
 

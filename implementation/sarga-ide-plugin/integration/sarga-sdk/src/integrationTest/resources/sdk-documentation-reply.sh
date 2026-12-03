@@ -3,9 +3,14 @@ set -eu
 
 directory=${0%/*}
 installed_sdk=$(cat "$directory/installed-sdk")
-[ "${3-}" = docs ] || exec "$installed_sdk" "$@"
 [ -f "$directory/fault" ] || exec "$installed_sdk" "$@"
 fault=$(cat "$directory/fault")
+
+if [ "$fault" = missing-docs-command ] && [ "${1-}" = --help ]; then
+    "$installed_sdk" "$@" | sed '/^  docs /d'
+    exit
+fi
+[ "${3-}" = docs ] || exec "$installed_sdk" "$@"
 
 case "$fault" in
     silent-failure)
@@ -20,6 +25,12 @@ case "$fault" in
     credentials)
         address='http://preview@127.0.0.1:8000'
         ;;
+    wrong-scheme)
+        address='https://127.0.0.1:8000'
+        ;;
+    hold-address)
+        address=''
+        ;;
     invalid-uri)
         address='http://[invalid'
         ;;
@@ -32,7 +43,7 @@ esac
     case "$line" in
         'Open: '*)
             printf '%s\n' "${line#Open: }" > "$directory/native-address"
-            printf 'Open: %s\n' "$address"
+            [ -z "$address" ] || printf 'Open: %s\n' "$address"
             ;;
         *)
             printf '%s\n' "$line"

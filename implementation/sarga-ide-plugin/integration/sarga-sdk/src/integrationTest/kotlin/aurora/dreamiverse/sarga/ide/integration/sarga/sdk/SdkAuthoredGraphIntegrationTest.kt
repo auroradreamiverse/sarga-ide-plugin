@@ -107,6 +107,54 @@ class SdkAuthoredGraphIntegrationTest {
         }
     }
 
+    @Test
+    fun showsAProjectTitleFontAsATypedInputToTheVideoTimeline() {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize()
+        val source = Files.writeString(project.root.resolve("timeline-with-titles.yaml"), titledTimeline)
+
+        SargaSdkAdapter().use { adapter ->
+            val pipelines = value(adapter.bind(target)).pipelines
+            val graph = value(pipelines.graph(inspection(pipelines, target, source)))
+            val stage = graph.nodes.single()
+            assertEquals("timeline (sarga.video.timeline@1)", stage.label)
+            assertEquals(
+                mapOf(
+                    "subject" to "sarga.video.timeline@1",
+                    "sequences" to "sarga.rendering.frame-sequence-files@1",
+                    "title-fonts" to "sarga.video.title-font@1",
+                ),
+                stage.inputTypes,
+            )
+            assertTrue(graph.handoffs.isEmpty())
+            assertFalse(graph.resolved)
+        }
+    }
+
+    @Test
+    fun leavesInheritedBlenderStagesUnexpandedInAnAuthoredReview() {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize()
+        val source = copyPipeline(project, "blender/acting/pipelines/review.yaml")
+
+        SargaSdkAdapter().use { adapter ->
+            val pipelines = value(adapter.bind(target)).pipelines
+            val graph = value(pipelines.graph(inspection(pipelines, target, source)))
+            assertFalse(graph.resolved)
+            assertTrue(graph.nodes.isEmpty())
+            assertTrue(graph.handoffs.isEmpty())
+            assertEquals("pipeline.authored-graph", graph.diagnostics.single().code)
+
+            val edited = Files.readString(source).trimEnd() + "\n" + authoredReviewPreview + "\n"
+            Files.writeString(source, edited)
+            val direct = value(pipelines.graph(inspection(pipelines, target, source)))
+            assertEquals("preview (sarga.acting.preview-frames@1)", direct.nodes.single().label)
+            assertEquals("sarga.acting.blender-preview@1", direct.nodes.single().inputTypes["subject"])
+            assertTrue(direct.handoffs.isEmpty())
+            assertTrue(direct.dependencies.isEmpty())
+        }
+    }
+
     private fun copyPipeline(
         project: InstalledSdkProject,
         example: String,
@@ -139,6 +187,56 @@ class SdkAuthoredGraphIntegrationTest {
         }
 
     private fun failure(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code
+
+    private val authoredReviewPreview =
+        """
+        inputs:
+          picture: {kind: component, contract: {kind: concrete, type: {id: sarga.acting.blender-preview, version: 1}}}
+          scene:
+            kind: artifact
+            contract: {kind: execution, contract: {id: sarga.blender.native-asset-bundle, version: 1, shape: DIRECTORY}}
+        tools:
+          renderer: {contract: {id: sarga.blender.render-tool, version: 1}}
+        steps:
+          preview:
+            uses: {id: sarga.acting.preview-frames, version: 1}
+            needs: [perform]
+            bindings:
+              subject: {input: picture}
+              blender: {input: renderer}
+              animation: {step: perform, output: animation}
+              scene: {input: scene}
+        outputs:
+          frames: {step: preview, output: frames}
+        """.trimIndent().prependIndent("  ")
+
+    private val titledTimeline =
+        """
+        schema_version: 1
+        pipeline:
+          id: example.production-title-timeline
+          version: 1
+          inputs:
+            subject: {kind: component, contract: {kind: concrete, type: {id: sarga.video.timeline, version: 1}}}
+            frames:
+              kind: artifact
+              contract: {kind: execution, contract: {id: sarga.rendering.frame-sequence-files, version: 1, shape: DIRECTORY}}
+            font:
+              kind: resource
+              contract:
+                kind: modelResource
+                resourceKind: FILE
+                portContract: {category: FILE, id: sarga.video.title-font, version: 1}
+          steps:
+            timeline:
+              uses: {id: sarga.video.timeline, version: 1}
+              bindings:
+                subject: {input: subject}
+                sequences: [{input: frames}]
+                title-fonts: [{input: font}]
+          outputs:
+            timeline: {step: timeline, output: bundle}
+        """.trimIndent()
 
     private val previewSource =
         """

@@ -103,7 +103,11 @@ internal class SdkPipelineGraphReader {
         (fields(pipeline.path("inputs")) + fields(pipeline.path("tools")))
             .mapNotNull { (id, value) ->
                 val contract = value.path("contract")
-                val signature = type(contract) ?: type(contract.path("type")) ?: type(contract.path("contract"))
+                val signature =
+                    type(contract)
+                        ?: type(contract.path("type"))
+                        ?: type(contract.path("contract"))
+                        ?: type(contract.path("portContract"))
                 signature?.let { id to it }
             }.toMap()
 
