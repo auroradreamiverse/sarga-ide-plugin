@@ -31,7 +31,7 @@ internal class SdkResolvedPipelineGraph(
             exports +=
                 PipelineExport(
                     sdkIdeText(export, "id"),
-                    producer(export.required("producer")),
+                    sdkPipelineProducer(export.required("producer")),
                     export.path("destination").textValue(),
                 )
         }
@@ -74,8 +74,8 @@ internal class SdkResolvedPipelineGraph(
                 stage.optionalInt("toolContractVersion"),
                 stage.path("profileId").textValue(),
                 stage.path("modelTarget").textValue(),
-                slots(stage, "inputs"),
-                slots(stage, "outputs"),
+                sdkPipelineSlots(stage, "inputs"),
+                sdkPipelineSlots(stage, "outputs"),
                 stage.get("source")?.takeUnless(JsonNode::isNull)?.let {
                     PipelineSource(sdkIdeText(it, "file"), it.optionalInt("line"), it.optionalInt("column"))
                 },
@@ -90,31 +90,31 @@ internal class SdkResolvedPipelineGraph(
             sdkStage = details,
         )
     }
-
-    private fun slots(
-        stage: JsonNode,
-        field: String,
-    ): List<PipelineSlot> =
-        stage
-            .items(field)
-            .map { slot ->
-                PipelineSlot(
-                    sdkIdeText(slot, "id"),
-                    sdkIdeText(slot, "typeId"),
-                    slot.optionalInt("version"),
-                    sdkIdeText(slot, "shape"),
-                    slot.get("producer")?.takeUnless(JsonNode::isNull)?.let(::producer),
-                )
-            }.also { slots ->
-                require(slots.distinctBy(PipelineSlot::id).size == slots.size) { "Sarga repeated a pipeline slot." }
-            }
-
-    private fun producer(value: JsonNode): PipelineProducer =
-        PipelineProducer(sdkIdeText(value, "kind"), sdkIdeText(value, "identity"), value.path("outputId").textValue())
-
-    private fun JsonNode.optionalInt(field: String): Int? =
-        get(field)?.takeUnless(JsonNode::isNull)?.let {
-            require(it.isInt) { "Sarga returned an invalid pipeline $field." }
-            it.intValue()
-        }
 }
+
+private fun JsonNode.optionalInt(field: String): Int? =
+    get(field)?.takeUnless(JsonNode::isNull)?.let {
+        require(it.isInt) { "Sarga returned an invalid pipeline $field." }
+        it.intValue()
+    }
+
+internal fun sdkPipelineSlots(
+    stage: JsonNode,
+    field: String,
+): List<PipelineSlot> =
+    stage
+        .items(field)
+        .map { slot ->
+            PipelineSlot(
+                sdkIdeText(slot, "id"),
+                sdkIdeText(slot, "typeId"),
+                slot.optionalInt("version"),
+                sdkIdeText(slot, "shape"),
+                slot.get("producer")?.takeUnless(JsonNode::isNull)?.let(::sdkPipelineProducer),
+            )
+        }.also { slots ->
+            require(slots.distinctBy(PipelineSlot::id).size == slots.size) { "Sarga repeated a pipeline slot." }
+        }
+
+private fun sdkPipelineProducer(value: JsonNode): PipelineProducer =
+    PipelineProducer(sdkIdeText(value, "kind"), sdkIdeText(value, "identity"), value.path("outputId").textValue())

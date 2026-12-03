@@ -75,6 +75,24 @@ export interface PipelineRun {
     readonly diagnostics: readonly Diagnostic[];
 }
 
+interface AssetReceiptLink {
+    readonly receiptId: string;
+    readonly digest?: string;
+    readonly availability: string;
+}
+
+export interface AssetRecipe {
+    readonly id: string;
+    readonly revision: string;
+    readonly action: string;
+    readonly profile: string;
+    readonly destination: string;
+    readonly inputs: readonly PipelineSlot[];
+    readonly outputs: readonly PipelineSlot[];
+    readonly settings: Readonly<Record<string, string>>;
+    readonly prerequisites: readonly Diagnostic[];
+}
+
 export interface AssetView {
     readonly asset: ArtefactRef;
     readonly dependencies: readonly ArtefactRef[];
@@ -84,6 +102,15 @@ export interface AssetView {
     readonly metadata: Readonly<Record<string, string>>;
     readonly settings: Readonly<Record<string, string>>;
     readonly diagnostics: readonly Diagnostic[];
+    readonly provenance?: {
+        readonly sources: readonly string[];
+        readonly graphUsages: readonly string[];
+        readonly dependencies: readonly AssetReceiptLink[];
+        readonly derivedVariants: readonly AssetReceiptLink[];
+        readonly dependencyCatalogueAvailable: boolean;
+        readonly derivedVariantsComplete: boolean;
+    };
+    readonly recipes?: readonly AssetRecipe[];
 }
 
 export interface StoryboardShot {

@@ -22,6 +22,11 @@ AssetQuery: "«record»\nAssetQuery" {
   "+ usedBy: ArtefactRef?": ""
   "+ cursor: String?": ""
   "+ locations: List<Uri>": ""
+  "+ graphUsage: String?": ""
+  "+ operationId: String?": ""
+  "+ version: Int?": ""
+  "+ profileId: String?": ""
+  "+ producerId: String?": ""
 }
 
 AssetView: "«record»\nAssetView" {
@@ -35,6 +40,8 @@ AssetView: "«record»\nAssetView" {
   "+ diagnostics: List<Diagnostic>": ""
   "+ metadata: Map<String, String>": ""
   "+ settings: Map<String, String>": ""
+  "+ provenance: AssetProvenance?": ""
+  "+ recipes: List<AssetRecipe>": ""
 }
 
 AssetConversion: "«record»\nAssetConversion" {
@@ -43,10 +50,48 @@ AssetConversion: "«record»\nAssetConversion" {
   "+ source: ArtefactRef": ""
   "+ target: TargetRef": ""
   "+ recipe: String": ""
-  "+ destination: Uri": ""
+  "+ destination: Uri?": ""
+  "+ reviewedRecipe: AssetRecipe?": ""
   "+ grant: ActionGrant": ""
 }
 
+AssetProvenance: "AssetProvenance" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ sources: List<Uri>": ""
+  "+ graphUsages: List<String>": ""
+  "+ dependencies: List<AssetReceiptLink>": ""
+  "+ derivedVariants: List<AssetReceiptLink>": ""
+  "+ dependencyCatalogueAvailable: Boolean": ""
+  "+ derivedVariantsComplete: Boolean": ""
+}
+
+AssetReceiptLink: "AssetReceiptLink" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ receiptId: String": ""
+  "+ digest: String?": ""
+  "+ availability: String": ""
+}
+
+AssetRecipe: "AssetRecipe" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ revision: String": ""
+  "+ action: String": ""
+  "+ profile: String": ""
+  "+ destination: String": ""
+  "+ inputs: List<PipelineSlot>": ""
+  "+ outputs: List<PipelineSlot>": ""
+  "+ settings: Map<String, String>": ""
+  "+ prerequisites: List<Diagnostic>": ""
+}
+
+AssetView -> AssetProvenance
+AssetView -> AssetRecipe
+AssetConversion -> AssetRecipe
+AssetProvenance -> AssetReceiptLink
 AssetPort -> AssetQuery: "uses" {style.stroke-width: 2}
 AssetPort -> AssetView: "uses" {style.stroke-width: 2}
 AssetPort -> AssetConversion: "uses" {style.stroke-width: 2}

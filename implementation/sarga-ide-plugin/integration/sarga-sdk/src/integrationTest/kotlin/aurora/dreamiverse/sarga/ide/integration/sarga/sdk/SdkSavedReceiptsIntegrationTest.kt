@@ -3,10 +3,13 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchArtefact
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkAssetAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -64,13 +67,59 @@ class SdkSavedReceiptsIntegrationTest {
             assertEquals(listOf(":band"), launch?.entries)
             assertEquals(launch, plan.ref.launch)
 
+            val asset = inspectAsset(value(reopened.bind(target)).assets, target, plan)
+
             val file = Path.of(plan.ref.uri)
             Files.writeString(file, "The selected archive has been replaced.")
             val historical = value(inventory.browse(query.copy(format = plan.ref.format))).items.single()
             assertEquals("replaced", historical.metadata["availability"])
             assertEquals(plan.ref.identity, historical.ref.identity)
             assertEquals("artefact.modified", code(inventory.open(historical.ref)))
+            val historicalAsset = value(value(reopened.bind(target)).assets.inspect(asset))
+            assertEquals("replaced", historicalAsset.metadata["availability"])
+            assertTrue(historicalAsset.previews.isEmpty())
+            assertTrue(historicalAsset.recipes.isEmpty())
         }
+    }
+
+    private fun inspectAsset(
+        assets: SdkAssetAccess,
+        target: TargetRef,
+        plan: ArtefactView,
+    ): ArtefactRef {
+        val assetQuery =
+            AssetQuery(
+                target,
+                Path.of(plan.ref.uri).fileName.toString(),
+                plan.ref.format,
+                null,
+                null,
+                operationId = plan.ref.nativeOperationId,
+                version = plan.metadata.getValue("formatVersion").toInt(),
+                producerId = plan.metadata.getValue("producerId"),
+            )
+        val item = value(assets.search(assetQuery)).items.single { it.asset.receiptId == plan.ref.receiptId }
+        val inspection = value(assets.inspect(item.asset))
+        assertEquals(plan.ref.identity, inspection.asset.identity)
+        assertEquals(plan.dependencyReceiptIds, inspection.provenance?.dependencies?.map { it.receiptId })
+        assertTrue(inspection.provenance?.dependencyCatalogueAvailable == true)
+        assertEquals("current", inspection.metadata["availability"])
+        assertEquals(
+            "ASSET_EDITOR_UNAVAILABLE",
+            code(
+                assets.openNative(
+                    item.asset,
+                    ActionGrant(
+                        target.workspace,
+                        "asset.open-native",
+                        true,
+                        target.graphFingerprint,
+                        "approved",
+                    ),
+                ),
+            ),
+        )
+        return item.asset
     }
 
     private fun buildLaunchArchive(target: TargetRef): List<ArtefactRef> =

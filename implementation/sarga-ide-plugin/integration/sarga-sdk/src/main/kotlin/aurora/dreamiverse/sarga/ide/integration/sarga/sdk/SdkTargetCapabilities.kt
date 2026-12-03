@@ -117,6 +117,10 @@ internal class SdkTargetCapabilities(
                 "runtime.capture" to "runtime capture",
                 "receipts.list" to "saved artefact inventory",
                 "receipts.open" to "saved artefact inspection",
+                "assets.search" to "typed asset catalogue",
+                "assets.inspect" to "native asset inspection",
+                "assets.recipes.list" to "asset recipes",
+                "assets.apply" to "native asset conversion",
                 NATIVE_EDITOR_OPEN to "native asset handoff",
             )
     }

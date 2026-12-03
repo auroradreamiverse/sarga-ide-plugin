@@ -112,27 +112,28 @@ internal class IntellijCreativeViews(
             }
     }
 
-    suspend fun asset(file: VirtualFile?, convert: Boolean) {
+    suspend fun asset(
+        file: VirtualFile?,
+        convert: Boolean,
+    ) {
         val target = projects.activeTarget(file) ?: return
         val term = requests.text("Search Sarga Assets", "Asset name or path") ?: return
-        val locations = file?.takeIf { it.isInLocalFileSystem }?.toNioPath()?.toUri()?.let(::listOf).orEmpty()
-        val assets = pages { cursor ->
-            requests.query<Page<AssetView>>(AssetQuery(target, term, null, null, cursor, locations), SargaWorkflowServer::assets)
-        }
-        val chosen = requests.choose("Sarga Asset", assets) { "${it.asset.format} · ${it.asset.uri}" } ?: return
-        val view = requests.query<AssetView>(chosen.asset, SargaWorkflowServer::asset)
-        val related = view.dependencies + view.usedBy + view.variants + view.previews
-        views.show("Sarga Asset", IntellijEvidenceViews.describe(view.asset, view.metadata + view.settings, view.diagnostics, related))
-        if (!convert) return
-        val recipe = requests.text("Convert Asset", "Declared SDK recipe")?.trim()?.takeIf(String::isNotEmpty) ?: return
-        val destination = requests.text("Convert Asset", "Absolute output path")?.let(Path::of)?.also {
-            require(it.isAbsolute) { "Select an absolute output path." }
-        }?.toUri() ?: return
-        val grant = requests.review(target.workspace, "asset.convert", target.graphFingerprint,
-            "Convert ${view.asset.identity} with $recipe to $destination?") ?: return
-        val result = requests.run<AssetView>("Convert Sarga asset", AssetConversion(view.asset, target, recipe, destination, grant),
-            send = SargaWorkflowServer::convert)
-        views.show("Converted Asset", IntellijEvidenceViews.describe(result.asset, result.metadata, result.diagnostics, result.variants))
+        val assets =
+            pages { cursor ->
+                requests.query<Page<AssetView>>(
+                    AssetQuery(target, term, null, null, cursor),
+                    SargaWorkflowServer::assets,
+                )
+            }
+        requests
+            .choose("Sarga Asset", assets) {
+                "${it.metadata["name"] ?: it.asset.format} · ${it.metadata["availability"].orEmpty()} · ${it.asset.uri}"
+            }?.let { chosen ->
+                val view = requests.query<AssetView>(chosen.asset, SargaWorkflowServer::asset)
+                views.show("Sarga Asset", assetSummary(view))
+                view.previews.firstOrNull { it.uri.scheme == "file" }?.let { views.open(it.uri) }
+                if (convert) applyAssetRecipe(view, target, requests, views)
+            }
     }
 
     suspend fun storyboard(file: VirtualFile?, run: Boolean) {
@@ -407,3 +408,53 @@ private fun slotSummary(slot: PipelineSlot): String {
         }
     return listOfNotNull(slot.id, type, slot.shape, producer).joinToString(" · ")
 }
+
+private suspend fun applyAssetRecipe(
+    view: AssetView,
+    target: TargetRef,
+    requests: IntellijRequests,
+    views: IntellijEvidenceViews,
+) {
+    val recipes = view.recipes.orEmpty()
+    val eligible = recipes.filter { it.prerequisites.isEmpty() }
+    check(eligible.isNotEmpty()) {
+        (recipes.flatMap { it.prerequisites } + view.diagnostics)
+            .joinToString("\n") { it.message }
+            .ifBlank { "The SDK has no eligible recipe for this saved asset." }
+    }
+    val recipe =
+        requests.choose("SDK Asset Recipe", eligible) { "${it.id} · ${it.profile} · ${it.destination}" } ?: return
+    val details =
+        listOf(view.asset.identity, "${recipe.id} · ${recipe.revision}", recipe.profile, recipe.destination) +
+            recipe.settings.map { (name, value) -> "$name = $value" }
+    val grant =
+        requests.review(target.workspace, "asset.convert", target.graphFingerprint, details.joinToString("\n"))
+            ?: return
+    val result =
+        requests.run<AssetView>(
+            "Apply Sarga asset recipe",
+            AssetConversion(view.asset, target, recipe.id, null, grant, recipe),
+            send = SargaWorkflowServer::convert,
+        )
+    views.show("Converted Asset", assetSummary(result))
+}
+
+private fun assetSummary(view: AssetView): String =
+    buildString {
+        val related = view.dependencies + view.usedBy + view.variants + view.previews
+        append(IntellijEvidenceViews.describe(view.asset, view.metadata + view.settings, view.diagnostics, related))
+        view.provenance?.let { provenance ->
+            provenance.sources.forEach { appendLine("Source · $it") }
+            provenance.graphUsages.forEach { appendLine("Workflow · $it") }
+            provenance.dependencies.forEach {
+                appendLine(
+                    "Input · ${it.receiptId} · ${it.availability} · ${it.digest.orEmpty()}",
+                )
+            }
+            provenance.derivedVariants.forEach {
+                appendLine("Derived output · ${it.receiptId} · ${it.availability} · ${it.digest.orEmpty()}")
+            }
+            if (!provenance.dependencyCatalogueAvailable) appendLine("Some dependency revisions are unavailable.")
+            if (!provenance.derivedVariantsComplete) appendLine("The SDK returned a partial derived output inventory.")
+        }
+    }

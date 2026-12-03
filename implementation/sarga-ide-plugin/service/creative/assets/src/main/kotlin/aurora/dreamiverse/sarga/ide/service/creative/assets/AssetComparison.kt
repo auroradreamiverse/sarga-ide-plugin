@@ -6,7 +6,10 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 
 internal class AssetComparison {
-    fun compare(before: AssetView, after: AssetView): Result<ComparisonView> {
+    fun compare(
+        before: AssetView,
+        after: AssetView,
+    ): Result<ComparisonView> {
         val left = before.asset
         val right = after.asset
         val leftTarget = left.target
@@ -15,7 +18,12 @@ internal class AssetComparison {
             return assetFailure("asset.comparison-selection", "Choose assets with attributable revision evidence.")
         }
         val changes = linkedMapOf<String, String>()
-        fun compareField(name: String, previous: Any?, current: Any?) {
+
+        fun compareField(
+            name: String,
+            previous: Any?,
+            current: Any?,
+        ) {
             if (previous != current) changes[name] = "${previous ?: "unreported"} → ${current ?: "unreported"}"
         }
         compareField("project", leftTarget.workspace.root, rightTarget.workspace.root)
@@ -35,14 +43,37 @@ internal class AssetComparison {
         compareField("dependencies", before.dependencies.toSet(), after.dependencies.toSet())
         compareField("usages", before.usedBy.toSet(), after.usedBy.toSet())
         compareField("variants", before.variants.toSet(), after.variants.toSet())
+        compareField("asset.sources", before.provenance?.sources?.toSet(), after.provenance?.sources?.toSet())
+        compareField(
+            "asset.graphUsages",
+            before.provenance?.graphUsages?.toSet(),
+            after.provenance?.graphUsages?.toSet(),
+        )
+        compareField(
+            "asset.inputReceipts",
+            before.provenance?.dependencies?.toSet(),
+            after.provenance?.dependencies?.toSet(),
+        )
+        compareField(
+            "asset.derivedReceipts",
+            before.provenance?.derivedVariants?.toSet(),
+            after.provenance?.derivedVariants?.toSet(),
+        )
         compareField("previews", before.previews.toSet(), after.previews.toSet())
         compareField("validation", before.diagnostics.toSet(), after.diagnostics.toSet())
-        val scope = assetDiagnostic("asset.metadata-comparison", "Comparison uses recorded metadata and receipts.", "info")
+        val scope =
+            assetDiagnostic("asset.metadata-comparison", "Comparison uses recorded metadata and receipts.", "info")
         return Result.success(ComparisonView(left, right, changes, listOf(scope)))
     }
 }
 
-internal fun assetDiagnostic(code: String, message: String, severity: String = "error") =
-    Diagnostic(code, severity, message, null, null, null)
+internal fun assetDiagnostic(
+    code: String,
+    message: String,
+    severity: String = "error",
+) = Diagnostic(code, severity, message, null, null, null)
 
-internal fun assetFailure(code: String, message: String) = Result.Failure(listOf(assetDiagnostic(code, message)))
+internal fun assetFailure(
+    code: String,
+    message: String,
+) = Result.Failure(listOf(assetDiagnostic(code, message)))

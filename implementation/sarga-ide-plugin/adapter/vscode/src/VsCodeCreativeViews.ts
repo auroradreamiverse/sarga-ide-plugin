@@ -127,30 +127,76 @@ export class VsCodeCreativeViews {
     private async asset(location: unknown, convert: boolean): Promise<void> {
         const target = await this.projects.activeTarget(location);
         if (!target) return;
-        const uri = location instanceof vscode.Uri ? location : vscode.window.activeTextEditor?.document.uri;
-        const text = await vscode.window.showInputBox({ title: "Search Sarga assets", placeHolder: "Asset name or path" });
+        const locations = !convert && location instanceof vscode.Uri && location.scheme === "file" ? [location.toString()] : [];
+        const text = await vscode.window.showInputBox({ title: "Search Sarga assets", placeHolder: "Asset name" });
         if (text === undefined) return;
-        const page = await this.requests.read<Page<AssetView>>("sarga/assets/search", {
-            target, text, locations: uri?.scheme === "file" ? [uri.toString()] : [],
-        });
-        const choice = await vscode.window.showQuickPick(page.items.map(item => ({
-            label: item.asset.format, detail: item.asset.uri, item,
+        const items = await this.assetPages(target, text, locations);
+        const choice = await vscode.window.showQuickPick(items.map(item => ({
+            label: item.metadata.name ?? item.asset.format,
+            description: item.metadata.availability,
+            detail: item.asset.uri,
+            item,
         })), { title: "Sarga asset" });
         if (!choice) return;
         const view = await this.requests.read<AssetView>("sarga/assets/inspect", choice.item.asset);
-        await this.views.open("Sarga asset", summary(view.asset, { ...view.metadata, ...view.settings }, view.diagnostics,
-            undefined, [...view.dependencies, ...view.usedBy, ...view.variants, ...view.previews]));
+        await this.presentAsset("Sarga asset", view);
         if (!convert) return;
-        const recipe = await vscode.window.showInputBox({ title: "SDK conversion recipe", prompt: "Enter the declared recipe name" });
-        if (!recipe?.trim()) return;
-        const output = await vscode.window.showSaveDialog({ title: "Conversion output" });
-        if (!output) return;
-        const grant = await reviewGrant(target.workspace, "asset.convert", target.graphFingerprint, "Convert this exact asset?",
-            `${view.asset.identity} · ${recipe.trim()}\n${output.fsPath}`);
+        const choices = (view.recipes ?? []).filter(recipe => !recipe.prerequisites.length);
+        if (!choices.length) {
+            const issues = (view.recipes ?? []).flatMap(recipe => recipe.prerequisites).concat(view.diagnostics);
+            throw new Error(issues.map(issue => issue.message).join("\n") || "The SDK has no eligible recipe for this saved asset.");
+        }
+        const selected = await vscode.window.showQuickPick(choices.map(recipe => ({
+            label: recipe.id, description: recipe.action, detail: `${recipe.profile} · ${recipe.destination}`, recipe,
+        })), { title: "SDK asset recipe" });
+        if (!selected) return;
+        const recipe = selected.recipe;
+        const settings = Object.entries(recipe.settings).map(([name, value]) => `${name} = ${value}`);
+        const grant = await reviewGrant(target.workspace, "asset.convert", target.graphFingerprint, "Apply this SDK asset recipe?",
+            [view.asset.identity, `${recipe.id} · ${recipe.revision}`, recipe.profile, recipe.destination, ...settings].join("\n"));
         if (!grant) return;
         const result = await this.requests.run<AssetView>("sarga/assets/convert",
-            { source: view.asset, target, recipe: recipe.trim(), destination: output.toString(), grant }, "Converting Sarga asset");
-        await this.views.open("Sarga converted asset", summary(result.asset, result.metadata, result.diagnostics));
+            { source: view.asset, target, recipe: recipe.id, reviewedRecipe: recipe, grant }, "Applying Sarga asset recipe");
+        await this.presentAsset("Sarga converted asset", result);
+    }
+
+    private async assetPages(target: TargetRef, text: string, locations: string[]): Promise<AssetView[]> {
+        const items: AssetView[] = [];
+        const seen = new Set<string>();
+        let revision: string | undefined;
+        let cursor: string | undefined;
+        do {
+            const page: Page<AssetView> = await this.requests.read("sarga/assets/search", { target, text, locations, cursor });
+            revision ??= page.revision;
+            if (page.revision !== revision) throw new Error("The SDK asset inventory changed. Open the selection again.");
+            items.push(...page.items);
+            cursor = page.next;
+            if (cursor && seen.has(cursor)) throw new Error("The SDK returned the same asset page twice.");
+            if (cursor) seen.add(cursor);
+        } while (cursor);
+        return items;
+    }
+
+    private async presentAsset(title: string, view: AssetView): Promise<void> {
+        const provenance = view.provenance;
+        const evidence = provenance ? [
+            ...provenance.sources.map(source => `Source · ${source}`),
+            ...provenance.graphUsages.map(usage => `Workflow · ${usage}`),
+            ...provenance.dependencies.map(link => `Input · ${link.receiptId} · ${link.availability} · ${link.digest ?? ""}`),
+            ...provenance.derivedVariants.map(link => `Derived output · ${link.receiptId} · ${link.availability} · ${link.digest ?? ""}`),
+            ...(!provenance.dependencyCatalogueAvailable ? ["Some dependency revisions are unavailable."] : []),
+            ...(!provenance.derivedVariantsComplete ? ["The SDK returned a partial derived output inventory."] : []),
+        ].join("\n") : undefined;
+        const description = summary(view.asset, { ...view.metadata, ...view.settings }, view.diagnostics,
+            evidence, [...view.dependencies, ...view.usedBy, ...view.variants, ...view.previews]);
+        const preview = view.previews.find(ref => vscode.Uri.parse(ref.uri).scheme === "file");
+        if (preview) {
+            const resource = vscode.Uri.parse(preview.uri);
+            this.views.panel(title, webview => `<img alt="Saved asset preview" src="${escapeHtml(webview.asWebviewUri(resource).toString())}">
+<pre>${escapeHtml(description)}</pre>`, resource);
+        } else {
+            await this.views.open(title, description);
+        }
     }
 
     private async storyboard(location: unknown, run: boolean): Promise<void> {

@@ -16,15 +16,33 @@ SdkCreativeProvider: "SdkCreativeProvider" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- channel: SdkConnection": ""
-  "+ search(query) → Result<Page<AssetView>>": ""
-  "+ inspect(asset) → Result<AssetView>": ""
-  "+ convert(request) → Operation<AssetView>": ""
-  "+ openNative(asset, grant) → Result<Uri>": ""
   "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
   "+ openBoard(board) → Result<StoryboardView>": ""
   "+ run(board, grant) → Operation<List<ArtefactRef>>": ""
   "+ preview(request) → Result<MediaView>": ""
   "+ render(request) → Operation<RenderResult>": ""
+}
+
+SdkAssets: "SdkAssets" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ search(query) → Result<Page<AssetView>>": ""
+  "+ inspect(asset) → Result<AssetView>": ""
+  "+ convert(request) → Operation<AssetView>": ""
+  "+ openNative(asset, grant) → Result<Uri>": ""
+}
+
+SdkAssetRecords: "SdkAssetRecords" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ asset(row, selected) → AssetView": ""
+  "+ receipt(record, availability, known) → ArtefactView": ""
+}
+
+SdkAssetApplication: "SdkAssetApplication" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ execute(operation) → Result<AssetView>": ""
 }
 
 SdkResultProvider: "SdkResultProvider" {
@@ -38,3 +56,8 @@ SdkResultProvider: "SdkResultProvider" {
   "+ prepare(request) → Result<DeliveryPlan>": ""
   "+ submit(plan, grant) → Operation<DeliveryReceipt>": ""
 }
+
+SdkCreativeProvider -> SdkAssets: "delegates asset workflows"
+SdkAssets -> SdkAssetRecords: "maps exact asset receipts"
+SdkAssets -> SdkAssetApplication: "starts a reviewed recipe"
+SdkAssetApplication -> SdkAssetRecords: "retains stage outputs"
