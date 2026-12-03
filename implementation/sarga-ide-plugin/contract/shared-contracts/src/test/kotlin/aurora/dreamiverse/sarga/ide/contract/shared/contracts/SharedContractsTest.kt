@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.net.URI
@@ -40,6 +41,33 @@ class SharedContractsTest {
     }
 
     @Test
+    fun keepsAnImportedWorkspaceWithNoCurrentTargetsAndItsDiagnostic() {
+        val failure = Diagnostic("missing-graph", "error", "Preview graph is unavailable.", null, null, null)
+        val project = ProjectSnapshot(workspace, SourceDialect.KOTLIN, emptyList(), null, listOf(failure))
+
+        assertNull(project.active)
+        assertEquals(emptyList<TargetModel>(), project.targets)
+        assertEquals(workspace, project.workspace)
+        assertEquals(listOf(failure), project.problems)
+    }
+
+    @Test
+    fun rejectsTargetsFromThePreviousWorkspaceRevision() {
+        val previous = workspace.copy(revision = workspace.revision - 1)
+        val staleTarget = target.copy(ref = reference.copy(workspace = previous))
+
+        val failure =
+            assertThrows<IllegalArgumentException> {
+                ProjectSnapshot(workspace, SourceDialect.KOTLIN, listOf(staleTarget), null, emptyList())
+            }
+
+        assertEquals(
+            "All targets must belong to this workspace revision and inherit its project dialect.",
+            failure.message,
+        )
+    }
+
+    @Test
     fun `rejects invalid half open ranges and permits insertion at a single offset`() {
         assertThrows<IllegalArgumentException> { Range(-1, 0) }
         assertThrows<IllegalArgumentException> { Range(4, 3) }
@@ -59,6 +87,7 @@ class SharedContractsTest {
         assertEquals(Bytes(exactContent), change.after)
         assertEquals(Bytes(exactContent).hashCode(), change.after.hashCode())
         assertNotEquals(Bytes("val review = false\n".toByteArray()), change.after)
+        assertNotEquals(change.after, exactContent)
     }
 
     @Test
