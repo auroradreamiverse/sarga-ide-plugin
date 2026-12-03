@@ -8,4 +8,6 @@ data class Diagnostic(
     val authored: SourceSpan?,
     val native: SourceSpan?,
     val log: ArtefactRef?,
+    val diagnosticId: String? = null,
+    val fixIds: List<String> = emptyList(),
 )

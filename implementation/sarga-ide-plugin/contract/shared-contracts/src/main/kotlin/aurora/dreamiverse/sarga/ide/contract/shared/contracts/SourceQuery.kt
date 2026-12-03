@@ -10,4 +10,5 @@ data class SourceQuery(
     val cursor: String?,
     /** Unsaved peer documents in the same selected target and project graph revision. */
     val relatedDocuments: List<SourceSnapshot> = emptyList(),
+    val editAction: SourceEditAction? = null,
 )

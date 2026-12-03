@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditActionAvailability
 import com.fasterxml.jackson.databind.JsonNode
 
 /** Checks that every availability result belongs to this request before exposing it to the editors. */
@@ -36,7 +37,15 @@ internal class SdkCapabilityPage(
                 }
             }
         }
-        return CapabilitySet(available, unavailable, revision)
+        val actions = records["editor.edits.preview"]?.get("features")?.get("actions")?.let { values ->
+            require(values.isArray)
+            values.map { action ->
+                val state = sdkIdeText(action, "state")
+                require(state in setOf("supported", "unsupported", "missingPrerequisites"))
+                EditActionAvailability(sdkIdeText(action, "kind"), state, sdkIdeDiagnostics(action, "prerequisites"))
+            }.also { require(it.map(EditActionAvailability::kind).distinct().size == it.size) }
+        }.orEmpty()
+        return CapabilitySet(available, unavailable, revision, actions)
     }
 
     private fun checkScope(

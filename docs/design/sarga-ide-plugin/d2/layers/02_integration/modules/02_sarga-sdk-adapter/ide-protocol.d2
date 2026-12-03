@@ -44,6 +44,8 @@ Editor: "Source tools" {
     shape: class
     style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
     "+ preview(query) → Result<EditPlan>": ""
+    "- action(action, snapshots, documents) → Map<String, Any>": ""
+    "- diagnostics(reply, documents) → List<Diagnostic>": ""
     "- changes(reply, documents) → List<SourceEdit>": ""
   }
 }

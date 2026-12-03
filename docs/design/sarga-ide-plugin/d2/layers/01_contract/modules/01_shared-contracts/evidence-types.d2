@@ -35,6 +35,8 @@ Diagnostic: "«record»\nDiagnostic" {
   "+ authored: SourceSpan?": ""
   "+ native: SourceSpan?": ""
   "+ log: ArtefactRef?": ""
+  "+ diagnosticId: String?": ""
+  "+ fixIds: List<String>": ""
 }
 
 CapabilitySet: "«record»\nCapabilitySet" {
@@ -43,8 +45,18 @@ CapabilitySet: "«record»\nCapabilitySet" {
   "+ available: Set<String>": ""
   "+ unavailable: Map<String, Diagnostic>": ""
   "+ revision: String": ""
+  "+ editActions: List<EditActionAvailability>": ""
+}
+
+EditActionAvailability: "«record»\nEditActionAvailability" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ kind: String": ""
+  "+ state: String": ""
+  "+ prerequisites: List<Diagnostic>": ""
 }
 
 RunRef -> ArtefactRef: "uses" {style.stroke-width: 2}
 Diagnostic -> ArtefactRef: "uses" {style.stroke-width: 2}
 CapabilitySet -> Diagnostic: "uses" {style.stroke-width: 2}
+CapabilitySet -> EditActionAvailability: "uses" {style.stroke-width: 2}

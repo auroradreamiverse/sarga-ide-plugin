@@ -22,6 +22,7 @@ AnalysisResult: "«record»\nAnalysisResult" {
   "+ folds: List<Range>": ""
   "+ outline: List<SourceMatch>": ""
   "+ hints: List<SourceMatch>": ""
+  "+ editCandidates: List<SourceEditCandidate>": ""
 }
 
 SourceQuery: "«record»\nSourceQuery" {
@@ -33,6 +34,25 @@ SourceQuery: "«record»\nSourceQuery" {
   "+ selection: Range?": ""
   "+ text: String?": ""
   "+ cursor: String?": ""
+  "+ relatedDocuments: List<SourceSnapshot>": ""
+  "+ editAction: SourceEditAction?": ""
+}
+
+SourceEditAction: "«sealed interface»\nSourceEditAction" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ QuickFix / Extract / Inline": ""
+  "+ Move / GenerateMembers / AddImports": ""
+}
+
+SourceEditCandidate: "«record»\nSourceEditCandidate" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ kind: String": ""
+  "+ id: String": ""
+  "+ label: String": ""
+  "+ range: SourceSpan": ""
+  "+ symbolId: String": ""
 }
 
 SourceMatch: "«record»\nSourceMatch" {
@@ -50,6 +70,7 @@ EditPlan: "«record»\nEditPlan" {
   "+ target: TargetRef": ""
   "+ changes: List<SourceEdit>": ""
   "+ diagnostics: List<Diagnostic>": ""
+  "+ previewRevision: String?": ""
 }
 
 SourceEdit: "«record»\nSourceEdit" {
@@ -64,3 +85,5 @@ AnalysisPort -> SourceQuery: "uses" {style.stroke-width: 2}
 AnalysisPort -> EditPlan: "uses" {style.stroke-width: 2}
 AnalysisResult -> SourceMatch: "uses" {style.stroke-width: 2}
 EditPlan -> SourceEdit: "uses" {style.stroke-width: 2}
+SourceQuery -> SourceEditAction: "uses" {style.stroke-width: 2}
+AnalysisResult -> SourceEditCandidate: "uses" {style.stroke-width: 2}

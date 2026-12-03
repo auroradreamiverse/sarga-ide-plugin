@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AnalysisResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceEditCandidate
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import com.fasterxml.jackson.databind.JsonNode
 
@@ -13,11 +14,16 @@ internal class SdkEditorAnalysis(
 ) {
     fun analyse(source: SourceSnapshot): Result<AnalysisResult> {
         val document = SdkEditorDocument(source).payload()
+        val actionSupport = channel.editorRequest(source.target, "capabilities.list",
+            mapOf("operationIds" to listOf("editor.edits.preview")))
+        val actions = (actionSupport as? Result.Success)?.value?.get("items")?.singleOrNull()
+            ?.get("features")?.get("actions")?.isArray == true
+        val topics = listOf("diagnostics", "classifications", "outline", "folds", "hints")
         val payload =
             mapOf(
                 "documents" to listOf(document),
                 "documentUri" to document.getValue("uri"),
-                "topics" to listOf("diagnostics", "classifications", "outline", "folds", "hints"),
+                "topics" to if (actions) topics + "editActions" else topics,
             )
         return when (val reply = channel.editorRequest(source.target, "editor.analyze", payload)) {
             is Result.Failure -> reply
@@ -48,6 +54,8 @@ internal class SdkEditorAnalysis(
                         authored,
                         null,
                         null,
+                        item.get("diagnosticId")?.textValue(),
+                        item.get("fixIds")?.map { requireNotNull(it.textValue()) }.orEmpty(),
                     )
                 }
             Result.success(
@@ -75,6 +83,10 @@ internal class SdkEditorAnalysis(
                     reply.sdkRecords("hints").map { item ->
                         SourceMatch(item.sdkText("label"), "hint", snapshot.span(item.required("range")), null)
                     },
+                    reply.get("editCandidates")?.map { candidate ->
+                        SourceEditCandidate(candidate.sdkText("kind"), candidate.sdkText("id"), candidate.sdkText("label"),
+                            snapshot.span(candidate.required("range")), candidate.sdkText("symbolId"))
+                    }.orEmpty(),
                 ),
             )
         } catch (failure: IllegalArgumentException) {

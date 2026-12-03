@@ -5,4 +5,5 @@ data class EditPlan(
     val target: TargetRef,
     val changes: List<SourceEdit>,
     val diagnostics: List<Diagnostic>,
+    val previewRevision: String? = null,
 )

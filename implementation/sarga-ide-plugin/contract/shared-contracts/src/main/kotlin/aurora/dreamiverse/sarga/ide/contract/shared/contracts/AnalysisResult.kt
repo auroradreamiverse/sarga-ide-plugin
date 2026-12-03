@@ -8,4 +8,5 @@ data class AnalysisResult(
     val folds: List<Range>,
     val outline: List<SourceMatch>,
     val hints: List<SourceMatch>,
+    val editCandidates: List<SourceEditCandidate> = emptyList(),
 )
