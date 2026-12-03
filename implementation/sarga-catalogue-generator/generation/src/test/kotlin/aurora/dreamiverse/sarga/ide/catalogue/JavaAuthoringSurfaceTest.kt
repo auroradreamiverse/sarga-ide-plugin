@@ -165,11 +165,19 @@ class JavaAuthoringSurfaceTest {
     }
 
     @Test
-    fun reportsInvalidJavaAuthoringSourceByFileName() {
+    fun reportsAllJavaSyntaxErrorsWithTheirSourceLocations() {
+        val source =
+            """
+            public class BrokenPreview {
+                public void first() { int one = ; }
+                public void second() { int two = ; }
+            }
+            """
         val error =
-            assertThrows<IllegalArgumentException> { read("BrokenPreview.java", "public class BrokenPreview {") }
-        assertTrue(error.message.orEmpty().contains("BrokenPreview.java"))
+            assertThrows<IllegalArgumentException> { read("BrokenPreview.java", source) }
         assertTrue(error.message.orEmpty().contains("Cannot read Sarga Java declarations"))
+        assertTrue(error.message.orEmpty().contains("BrokenPreview.java:2"))
+        assertTrue(error.message.orEmpty().contains("BrokenPreview.java:3"))
     }
 
     private val previewSource =

@@ -17,6 +17,7 @@ import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtEnumEntry
 import org.jetbrains.kotlin.psi.KtFunctionType
+import org.jetbrains.kotlin.psi.KtImportDirective
 import org.jetbrains.kotlin.psi.KtModifierListOwner
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
@@ -24,6 +25,7 @@ import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPsiFactory
+import org.jetbrains.kotlin.psi.KtPsiUtil
 import org.jetbrains.kotlin.psi.KtTypeAlias
 import java.nio.file.Path
 
@@ -37,6 +39,8 @@ internal class KotlinAuthoringReader : AutoCloseable {
     )
     private val factory = KtPsiFactory(environment.project)
     private val unitTypes = setOf("Unit", "kotlin.Unit")
+    private val deprecatedAnnotations = setOf("Deprecated", "kotlin.Deprecated")
+    private val hiddenLevels = setOf("DeprecationLevel.HIDDEN", "kotlin.DeprecationLevel.HIDDEN")
 
     fun read(module: String, path: Path, text: String): List<PublicDeclaration> {
         val file = factory.createFile(path.fileName.toString(), text)
@@ -46,14 +50,21 @@ internal class KotlinAuthoringReader : AutoCloseable {
                 "Cannot read Sarga authoring declarations in $path: ${error.errorDescription}",
             )
         }
-        val scope = Scope(module, file.packageFqName.asString())
+        // The parser has validated the required names and type tokens before extraction.
+        val imports =
+            file.importDirectives
+                .asSequence()
+                .mapNotNull(KtImportDirective::getImportPath)
+                .mapNotNull { path -> path.importedName?.let { it.asString() to path.fqName.asString() } }
+                .toMap()
+        val scope = Scope(module, file.packageFqName.asString(), imports)
         return file.declarations.flatMap { read(it, scope) }
     }
 
     override fun close() = Disposer.dispose(disposable)
 
     private fun read(declaration: KtDeclaration, scope: Scope): List<PublicDeclaration> {
-        if (!declaration.isPublicSyntax()) return emptyList()
+        if (!declaration.isPublicSyntax(scope)) return emptyList()
         if (declaration is KtObjectDeclaration && declaration.isCompanion()) {
             return declaration.declarations.flatMap { read(it, scope.copy(access = Access.QUALIFIED)) }
         }
@@ -67,7 +78,7 @@ internal class KotlinAuthoringReader : AutoCloseable {
                 is KtCallableDeclaration -> {
                     scope.symbol(qualified, name, kind, doc).copy(
                         receiver = declaration.receiverTypeReference?.text ?: scope.receiver,
-                        parameters = declaration.valueParameters.map(::parameter),
+                        parameters = declaration.valueParameters.map { parameter(it, scope) },
                         returnType = declaration.typeReference?.text,
                     )
                 }
@@ -97,7 +108,7 @@ internal class KotlinAuthoringReader : AutoCloseable {
         }
 
     private fun readType(type: KtClassOrObject, scope: Scope, entry: PublicDeclaration): List<PublicDeclaration> {
-        val child = Scope(scope.module, entry.qualifiedName, Access.INSTANCE)
+        val child = scope.copy(namespace = entry.qualifiedName, access = Access.INSTANCE)
         val members = type.declarations.flatMap { member ->
             val owner = if (type is KtObjectDeclaration || member is KtEnumEntry) {
                 child.copy(access = Access.QUALIFIED)
@@ -107,16 +118,16 @@ internal class KotlinAuthoringReader : AutoCloseable {
             read(member, owner)
         }
         val properties = type.primaryConstructorParameters
-            .filter { it.hasValOrVar() && it.isPublicSyntax() }
+            .filter { it.hasValOrVar() && it.isPublicSyntax(scope) }
             .map { value ->
-                val syntax = parameter(value)
+                val syntax = parameter(value, scope)
                 child.symbol("${entry.qualifiedName}.${syntax.name}", syntax.name, DeclarationKind.VALUE, null).copy(
                     returnType = syntax.type,
                 )
             }
         val constructors = if (type is KtClass && type.isConstructible()) {
             val inner = type.hasModifier(KtTokens.INNER_KEYWORD)
-            constructors(type).map { parameters ->
+            constructors(type, scope).map { parameters ->
                 entry.copy(
                     kind = DeclarationKind.CONSTRUCTOR,
                     importPath = entry.importPath.takeUnless { inner },
@@ -131,32 +142,43 @@ internal class KotlinAuthoringReader : AutoCloseable {
         return listOf(entry) + constructors + properties + members
     }
 
-    private fun constructors(type: KtClass): List<List<ParameterSyntax>> {
+    private fun constructors(
+        type: KtClass,
+        scope: Scope,
+    ): List<List<ParameterSyntax>> {
         val primary = type.primaryConstructor
         val primaryParameters = when {
-            primary != null && primary.isPublicSyntax() -> listOf(primary.valueParameters)
+            primary != null && primary.isPublicSyntax(scope) -> listOf(primary.valueParameters)
             primary == null && type.secondaryConstructors.isEmpty() -> listOf(emptyList())
             else -> emptyList()
         }
-        val secondaryParameters = type.secondaryConstructors.filter { it.isPublicSyntax() }.map { it.valueParameters }
-        return (primaryParameters + secondaryParameters).map { parameters -> parameters.map(::parameter) }
+        val secondaryParameters =
+            type.secondaryConstructors
+                .filter { it.isPublicSyntax(scope) }
+                .map { it.valueParameters }
+        return (primaryParameters + secondaryParameters).map { parameters ->
+            parameters.map { parameter(it, scope) }
+        }
     }
 
-    private fun parameter(value: KtParameter): ParameterSyntax {
+    private fun parameter(
+        value: KtParameter,
+        scope: Scope,
+    ): ParameterSyntax {
         val type =
             requireNotNull(value.typeReference) {
                 "Sarga authoring parameter '${value.name}' needs a type in ${value.containingFile.name}."
             }
         val function = type.typeElement as? KtFunctionType
         return ParameterSyntax(
-            name = checkNotNull(value.nameIdentifier?.text),
+            name = value.nameIdentifier!!.text,
             type = type.text,
             hasDefault = value.hasDefaultValue(),
             vararg = value.isVarArg,
             lambdaBody =
                 function != null &&
                     function.parameters.isEmpty() &&
-                    function.returnTypeReference?.text in unitTypes,
+                    scope.expandImport(function.returnTypeReference!!.text) in unitTypes,
         )
     }
 
@@ -164,12 +186,15 @@ internal class KotlinAuthoringReader : AutoCloseable {
         !isInterface() && !isEnum() && !isAnnotation() && !hasModifier(KtTokens.ABSTRACT_KEYWORD) &&
             !hasModifier(KtTokens.SEALED_KEYWORD)
 
-    private fun KtModifierListOwner.isPublicSyntax(): Boolean =
+    private fun KtModifierListOwner.isPublicSyntax(scope: Scope): Boolean =
         !hasModifier(KtTokens.PRIVATE_KEYWORD) && !hasModifier(KtTokens.PROTECTED_KEYWORD) &&
             !hasModifier(KtTokens.INTERNAL_KEYWORD) &&
             annotationEntries.none { annotation ->
-                annotation.shortName?.asString() == "Deprecated" &&
-                    annotation.valueArguments.any { it.getArgumentExpression()?.text?.endsWith("DeprecationLevel.HIDDEN") == true }
+                scope.expandImport(annotation.typeReference!!.text) in deprecatedAnnotations &&
+                    annotation.valueArguments
+                        .asSequence()
+                        .mapNotNull { it.getArgumentExpression() }
+                        .any { scope.expandImport(KtPsiUtil.safeDeparenthesize(it).text) in hiddenLevels }
             }
 
     private enum class Access { PACKAGE, QUALIFIED, INSTANCE }
@@ -177,9 +202,15 @@ internal class KotlinAuthoringReader : AutoCloseable {
     private data class Scope(
         val module: String,
         val namespace: String,
+        val imports: Map<String, String>,
         val access: Access = Access.PACKAGE,
     ) {
         val receiver: String? get() = namespace.takeIf { access == Access.INSTANCE }
+
+        fun expandImport(reference: String): String {
+            val head = reference.substringBefore('.')
+            return imports.getOrDefault(head, head) + reference.removePrefix(head)
+        }
 
         fun type(qualified: String, name: String, kind: DeclarationKind, doc: String?) = PublicDeclaration(
             module, CatalogueDialect.KOTLIN, qualified, kind, name,

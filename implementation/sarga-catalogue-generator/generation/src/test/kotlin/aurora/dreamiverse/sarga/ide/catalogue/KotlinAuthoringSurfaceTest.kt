@@ -51,6 +51,8 @@ class KotlinAuthoringSurfaceTest {
         val surface =
             read(
                 """
+                import kotlin.Unit as Done
+
                 object Preview {
                     val platform = "desktop"
                 }
@@ -60,6 +62,7 @@ class KotlinAuthoringSurfaceTest {
                 fun title(build: () -> String) = build()
                 fun pipeline(configure: () -> Unit) = configure()
                 fun layout(configure: () -> kotlin.Unit) = configure()
+                fun plan(configure: () -> Done) = configure()
                 """,
             )
         val scene = surface.single { it.qualifiedName == "Scene" && it.kind == DeclarationKind.CONSTRUCTOR }
@@ -75,15 +78,24 @@ class KotlinAuthoringSurfaceTest {
         assertEquals("title(${'$'}{1:build})", snippets["title"])
         assertEquals("pipeline { ${'$'}{1:configure} }", snippets["pipeline"])
         assertEquals("layout { ${'$'}{1:configure} }", snippets["layout"])
+        assertEquals("plan { ${'$'}{1:configure} }", snippets["plan"])
     }
 
     @Test
     fun reportsInvalidKotlinSourceWithTheFileNameAndParserError() {
-        val error = assertThrows<IllegalArgumentException> { read("fun pipeline( =") }
-        val message = error.message.orEmpty()
+        val invalidSources =
+            listOf(
+                "fun pipeline(: Int) {}",
+                "@ fun pipeline() {}",
+                "fun pipeline(block: () -> ) {}",
+            )
         val prefix = "Cannot read Sarga authoring declarations in Preview.kt: "
-        assertTrue(message.startsWith(prefix))
-        assertTrue(message.removePrefix(prefix).isNotBlank())
+        for (invalid in invalidSources) {
+            val error = assertThrows<IllegalArgumentException> { read(invalid) }
+            val message = error.message.orEmpty()
+            assertTrue(message.startsWith(prefix), invalid)
+            assertTrue(message.removePrefix(prefix).isNotBlank())
+        }
     }
 
     @Test
@@ -104,6 +116,43 @@ class KotlinAuthoringSurfaceTest {
             )
 
         assertEquals(listOf("preview"), surface.map(PublicDeclaration::invocation))
+    }
+
+    @Test
+    fun respectsKotlinDeprecationImportsForConstructorsPropertiesAndFunctions() {
+        val surface =
+            read(
+                """
+                package studio.preview
+
+                import kotlin.Deprecated as Retired
+                import kotlin.DeprecationLevel as NoticeLevel
+                import kotlin.DeprecationLevel.HIDDEN as Removed
+                import kotlin.collections.*
+
+                class Preview @Retired("Use the factory", level = Removed) constructor(
+                    @Retired("Use settings", level = Removed) val platform: String,
+                ) {
+                    @Retired("Removed", level = NoticeLevel.HIDDEN)
+                    fun openLegacy() {}
+
+                    @Retired("Replace during migration", level = NoticeLevel.WARNING)
+                    fun review() {}
+                }
+
+                @kotlin.Deprecated("Removed", level = (kotlin.DeprecationLevel.HIDDEN))
+                fun backwardCompatibility() {}
+                """,
+            )
+
+        assertEquals(
+            setOf("studio.preview.Preview", "studio.preview.Preview.review"),
+            surface.map(PublicDeclaration::qualifiedName).toSet(),
+        )
+        assertEquals(
+            setOf(DeclarationKind.TYPE, DeclarationKind.FUNCTION),
+            surface.map(PublicDeclaration::kind).toSet(),
+        )
     }
 
     @Test

@@ -34,8 +34,8 @@ internal object JavaAuthoringReader {
             val inputs = files.map { (path, text) -> Source(path, text) }
             val task = compiler.getTask(null, manager, diagnostics, listOf("-proc:none"), null, inputs) as JavacTask
             val units = task.parse().toList()
-            val error = diagnostics.diagnostics.firstOrNull { it.kind == Diagnostic.Kind.ERROR }
-            require(error == null) { "Cannot read Sarga Java declarations: $error" }
+            val errors = diagnostics.diagnostics.groupBy { it.kind }[Diagnostic.Kind.ERROR].orEmpty()
+            require(errors.isEmpty()) { "Cannot read Sarga Java declarations:\n${errors.joinToString("\n")}" }
             val declarations =
                 units.flatMap { unit ->
                     val packageName = unit.packageName?.toString().orEmpty()
