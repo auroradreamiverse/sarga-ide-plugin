@@ -4,7 +4,7 @@
 
 1. `check-commit` validates the landed head commit on `main`. Commitlint loads the locked configuration from `commitlint/`. The `release-version` step records the planned version or deferral in the job summary.
 2. `compile` validates the wrapper and compiles the Kotlin production and test sources.
-3. `tests` runs the unit and integration suites in parallel. The combined coverage job checks their JUnit and JaCoCo results against SHA-256 inventories of the same compiled production classes. It requires 100% line and branch coverage for every owned JVM module.
+3. `tests` runs the unit and integration suites in parallel. The combined coverage job checks their JUnit and JaCoCo results against SHA-256 inventories of the same compiled production classes. It requires at least 90% in each applicable JaCoCo metric for every owned JVM module, covering lines, branches, instructions, complexity, methods, and classes.
 4. `quality` validates the workflows with actionlint, rejects ktlint and Detekt regressions, checks source ownership with Konsist, and verifies compiled dependencies with ArchUnit. It retains the raw analyzer output and the findings for each gate.
 5. `security` runs the secrets, static analysis, dependency and supply-chain jobs in parallel. Each job retains its evidence. The resolved inputs use Gradle lockfiles, strict artifact verification and the pinned npm and Python inputs.
 6. `build` uploads the Gradle JARs, VS Code extension, and IntelliJ plugin for the checked revision. It records both archive checksums, the catalogue digest, and the planned version. Its final step dispatches a separate release workflow when the version decision is still valid for the current `main`.

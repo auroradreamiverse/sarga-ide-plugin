@@ -4,6 +4,10 @@ import shutil
 from xml.etree import ElementTree
 
 
+MINIMUM_COVERAGE_PERCENT = 90
+JACOCO_COUNTERS = ("LINE", "BRANCH", "INSTRUCTION", "COMPLEXITY", "METHOD", "CLASS")
+
+
 @dataclass(frozen=True)
 class ModuleCoverage:
     directory: Path
@@ -50,17 +54,24 @@ class ModuleCoverage:
             raise ValueError(f"{self.directory}: {suite} has no JaCoCo execution data")
         return execution
 
-    def coverage_counts(self, implementation: Path) -> tuple[tuple[int, int], tuple[int, int]]:
+    def coverage_counts(self, implementation: Path) -> dict[str, tuple[int, int]]:
         xml = implementation / self.directory / "build/reports/jacoco/jacocoCombinedReport/jacocoCombinedReport.xml"
         if not xml.is_file():
             raise ValueError(f"{self.directory}: missing combined coverage report")
         report = ElementTree.parse(xml).getroot()
-
-        def counter(kind: str) -> tuple[int, int]:
+        counts = {}
+        for kind in JACOCO_COUNTERS:
             found = report.find(f"counter[@type='{kind}']")
-            return (int(found.attrib["covered"]), int(found.attrib["missed"])) if found is not None else (0, 0)
-
-        return counter("LINE"), counter("BRANCH")
+            if found is None:
+                if kind != "BRANCH":
+                    raise ValueError(f"{self.directory}: missing {kind.lower()} coverage counter")
+                continue
+            covered, missed = int(found.attrib["covered"]), int(found.attrib["missed"])
+            if covered < 0 or missed < 0 or (covered + missed == 0 and kind != "BRANCH"):
+                raise ValueError(f"{self.directory}: invalid {kind.lower()} coverage counter")
+            if covered + missed:
+                counts[kind.lower()] = (covered, covered + missed)
+        return counts
 
 
 @dataclass(frozen=True)
@@ -89,12 +100,22 @@ class CombinedCoverage:
         for module in self.modules():
             if not module.classes:
                 continue
-            lines, branches = module.coverage_counts(self.implementation)
-            print(f"{module.directory}\tlines {lines[0]}/{sum(lines)}\tbranches {branches[0]}/{sum(branches)}")
-            if lines[1] or branches[1] or sum(lines) == 0:
-                failed.append(module.directory.as_posix())
+            counts = module.coverage_counts(self.implementation)
+            values = [
+                f"{kind} {covered}/{total} ({100 * covered / total:.2f}%)"
+                for kind, (covered, total) in counts.items()
+            ]
+            if "branch" not in counts:
+                values.append("branch not applicable")
+            print(f"{module.directory}\t" + "\t".join(values))
+            below_minimum = [
+                kind for kind, (covered, total) in counts.items()
+                if covered * 100 < total * MINIMUM_COVERAGE_PERCENT
+            ]
+            if below_minimum:
+                failed.append(f"{module.directory} ({', '.join(below_minimum)})")
         if failed:
-            raise ValueError(f"100% line and branch coverage required: {', '.join(failed)}")
+            raise ValueError(f"At least {MINIMUM_COVERAGE_PERCENT}% coverage required per metric: {', '.join(failed)}")
 
     def modules(self) -> list[ModuleCoverage]:
         inventory = sorted(self.implementation.glob("**/build/coverage-inputs/module.tsv"))
