@@ -76,8 +76,10 @@ internal class SdkBuildReceipts(
         ) { "Sarga returned a receipt for a different build selection." }
         val uri = URI(sdkIdeText(node, "uri"))
         val path = Path.of(uri).toRealPath()
-        require(path.startsWith(scope.root) && Files.isRegularFile(path)) {
-            "The build receipt must identify a file in its Sarga project."
+        val directory = node.path("directory").asBoolean(false) || node.path("workflow").path("directory").asBoolean(false)
+        require(path.startsWith(scope.root) && path == Path.of(uri) &&
+            (if (directory) Files.isDirectory(path) else Files.isRegularFile(path))) {
+            "The build receipt must identify the declared file or directory in its Sarga project."
         }
         val digest = sdkIdeText(node, "digest")
         require(digest.matches(sha256)) { "Sarga returned an invalid build receipt digest." }

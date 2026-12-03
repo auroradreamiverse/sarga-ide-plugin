@@ -23,4 +23,13 @@ data class AssetRecipe(
     val outputs: List<PipelineSlot>,
     val settings: Map<String, String>,
     val prerequisites: List<Diagnostic>,
+    val native: NativeAssetRecipeDetails? = null,
+)
+
+data class NativeAssetRecipeDetails(
+    val source: BuildInputReceipt,
+    val project: BuildInputReceipt,
+    val prior: BuildInputReceipt?,
+    val packagePath: String,
+    val settingsSchema: String,
 )

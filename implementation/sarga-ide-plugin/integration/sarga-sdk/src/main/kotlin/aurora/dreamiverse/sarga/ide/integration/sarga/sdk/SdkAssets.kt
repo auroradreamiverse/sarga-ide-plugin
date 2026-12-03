@@ -133,11 +133,13 @@ internal class SdkAssets(
             }
             when (val current = saved.open(scope, asset)) {
                 is Result.Failure -> current
-                is Result.Success -> editorAvailability(scope)
+                is Result.Success -> if (current.value.metadata["availability"] != "current") {
+                    sdkFailure("asset.unavailable", "The reviewed native asset is unavailable.")
+                } else openEditor(scope, asset)
             }
         }
 
-    private fun editorAvailability(scope: SdkBuildScope): Result<Uri> {
+    private fun openEditor(scope: SdkBuildScope, asset: ArtefactRef): Result<Uri> {
         val requests = channel.ideAt(scope.root).projectRequests(scope.target)
         val operation = "assets.editor.open"
         return when (val capabilities = requests.capabilities(setOf(operation))) {
@@ -147,10 +149,29 @@ internal class SdkAssets(
 
             is Result.Success -> {
                 val missing = capabilities.value.unavailable[operation]
-                if (missing == null) {
-                    channel.unsupported("a verified native editor handoff")
-                } else {
-                    Result.failure(listOf(missing))
+                if (missing != null) return Result.failure(listOf(missing))
+                val id = checkNotNull(asset.receiptId)
+                val payload = mapOf(
+                    "receiptId" to id, "expectedDigest" to asset.identity, "toolProfileId" to "unreal-editor",
+                    "review" to assetReview(id, asset.identity),
+                )
+                when (val started = requests.start(operation, payload)) {
+                    is Result.Failure -> started
+                    is Result.Success -> {
+                        val terminal = started.value.observe {}
+                        if (sdkIdeText(terminal, "status") != "ok") Result.failure(sdkIdeDiagnostics(terminal))
+                        else {
+                            val handoff = terminal.required("result")
+                            val receipt = handoff.required("receipt")
+                            require(sdkIdeText(receipt, "receiptId") == id && sdkIdeText(receipt, "digest") == asset.identity &&
+                                sdkIdeText(handoff, "operationId") == started.value.id &&
+                                sdkIdeText(handoff, "toolProfileId") == "unreal-editor")
+                            val uri = java.net.URI(sdkIdeText(handoff, "nativeUri"))
+                            val locator = java.nio.file.Path.of(uri)
+                            require(locator.startsWith(scope.root) && locator.toRealPath() == locator)
+                            Result.success(uri)
+                        }
+                    }
                 }
             }
         }

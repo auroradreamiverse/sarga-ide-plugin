@@ -32,6 +32,7 @@ SdkAssets: "SdkAssets" {
   "+ inspect(asset) → Result<AssetView>": ""
   "+ convert(request) → Operation<AssetView>": ""
   "+ openNative(asset, grant) → Result<Uri>": ""
+  "+ openEditor(scope, asset) → Result<Uri>": ""
 }
 
 SdkAssetRecords: "SdkAssetRecords" {
@@ -64,7 +65,7 @@ SdkResultProvider: "SdkResultProvider" {
 }
 
 SdkCreativeProvider -> SdkAssets: "delegates asset workflows"
-SdkAssets -> SdkAssetRecords: "maps exact asset receipts"
+SdkAssets -> SdkAssetRecords: "maps exact inputs and native diagnostics"
 SdkAssets -> SdkAssetApplication: "starts a reviewed recipe"
 SdkAssetApplication -> SdkAssetRecords: "retains stage outputs"
 

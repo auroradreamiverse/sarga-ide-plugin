@@ -181,7 +181,7 @@ internal class IntellijCreativeViews(
         val grant = requests.review(target.workspace, "${kind.lowercase()}.open-native", target.graphFingerprint,
             "Open ${ref.uri} in its configured native tool?") ?: return
         val returned = requests.query<URI>(Confirmed(ref, grant), SargaWorkflowServer::openNative)
-        withContext(Dispatchers.EDT) { BrowserUtil.browse(returned) }
+        if (kind == "Media") withContext(Dispatchers.EDT) { BrowserUtil.browse(returned) }
     }
 
     suspend fun delivery(file: VirtualFile?) = IntellijDelivery(projects, requests, views).open(file)

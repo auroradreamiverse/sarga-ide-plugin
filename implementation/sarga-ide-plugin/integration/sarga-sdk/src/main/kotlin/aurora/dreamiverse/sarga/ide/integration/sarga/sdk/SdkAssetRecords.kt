@@ -5,6 +5,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetProvenance
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetReceiptLink
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetRecipe
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildInputReceipt
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeAssetRecipeDetails
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.fasterxml.jackson.databind.JsonNode
 import java.net.URI
@@ -36,7 +38,7 @@ internal class SdkAssetRecords(
             emptyList(),
             emptyList(),
             preview(row, ref, availability),
-            emptyList(),
+            row.required("receipt").get("nativeAsset")?.let { sdkIdeDiagnostics(it) }.orEmpty().map { it.copy(severity = "warning") },
             metadata = item.metadata + ("name" to sdkIdeText(row, "name")),
             provenance =
                 AssetProvenance(
@@ -109,6 +111,11 @@ internal fun sdkAssetRecipe(row: JsonNode): AssetRecipe =
         sdkPipelineSlots(row, "outputs"),
         sdkAssetSettings(row.required("settings")),
         sdkIdeDiagnostics(row, "prerequisites"),
+        row.get("native")?.let { native ->
+            fun pin(value: JsonNode) = BuildInputReceipt(sdkIdeText(value, "receiptId"), sdkIdeText(value, "digest"))
+            NativeAssetRecipeDetails(pin(native.required("source")), pin(native.required("project")), native.get("prior")?.let(::pin),
+                sdkIdeText(native, "packagePath"), sdkIdeText(native, "settingsSchema"))
+        },
     )
 
 internal fun sdkAssetSettings(value: JsonNode): Map<String, String> {
