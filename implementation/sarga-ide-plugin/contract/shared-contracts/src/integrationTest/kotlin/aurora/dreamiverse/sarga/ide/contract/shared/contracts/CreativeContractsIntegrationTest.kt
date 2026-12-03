@@ -27,6 +27,7 @@ class CreativeContractsIntegrationTest {
             PipelineNode("lighting", "Lighting", mapOf("script" to "Text"), mapOf("scene" to "Scene"), null, null)
         val preview =
             PipelineNode("preview", "Preview", mapOf("scene" to "Scene"), mapOf("clip" to "Media"), converted.uri, null)
+                .copy(parameterTypes = mapOf("parameters" to "sarga.blender.preview-frame-parameters@1"))
         val transfer = PipelineHandoff(lighting.id, "scene", preview.id, "scene", "Scene")
         val graph = PipelineGraph(request.pipeline, registered.revision, listOf(lighting, preview), listOf(transfer))
         val run =
@@ -55,9 +56,11 @@ class CreativeContractsIntegrationTest {
                 emptyList(),
             )
         val results = Page(listOf(viewed), query.cursor, graph.revision)
-        val edge = run.graph!!.handoffs.single()
+        val runGraph = checkNotNull(run.graph)
+        val edge = runGraph.handoffs.single()
 
         assertEquals(lighting.outputTypes[edge.fromSlot], preview.inputTypes[edge.toSlot])
+        assertEquals(preview.parameterTypes, runGraph.nodes.single { it.id == edge.toNode }.parameterTypes)
         assertNull(selected.registration)
         assertEquals(registered.ref, request.registration?.ref)
         assertEquals(search.usedBy, asset.usedBy.single())

@@ -254,7 +254,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACNoAAASACAIAAACs5iVLAAAALWV
 |`SdkPipelineGraphReader`
 |Class
 |`integration.sarga-sdk`
-|Projects canonical CLI YAML into an authored graph of declared steps, compositions, ordering dependencies and typed handoffs.
+|Projects canonical CLI YAML into an authored graph of declared steps, compositions, ordering dependencies and typed handoffs. Keeps parameters separate from inputs. Shows the type of an ordered input when every member has the same known type.
 |`read(file: Path, ref: ArtefactRef) → PipelineGraph`
 |`Load`, `ObjectMapper`, `PipelineNode`, `PipelineHandoff`
 |===

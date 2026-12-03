@@ -205,6 +205,7 @@ internal class IntellijCreativeViews(private val project: Project) {
             appendLine()
             appendLine(stage.label)
             stage.inputTypes.forEach { (slot, type) -> appendLine("  Input $slot · $type") }
+            stage.parameterTypes.orEmpty().forEach { (slot, type) -> appendLine("  Parameter $slot · $type") }
             stage.outputTypes.forEach { (slot, type) -> appendLine("  Output $slot · $type") }
             stage.destination?.let { appendLine("  Output destination $it") }
         }

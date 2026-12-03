@@ -9,6 +9,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkPipelineAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
@@ -81,6 +82,31 @@ class SdkAuthoredGraphIntegrationTest {
         }
     }
 
+    @Test
+    fun keepsBlenderPreviewParametersSeparateFromItsArtifactAndToolInputs() {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize()
+        val source = Files.writeString(project.root.resolve("workspace-preview.yaml"), previewSource)
+
+        SargaSdkAdapter().use { adapter ->
+            val pipelines = value(adapter.bind(target)).pipelines
+            val graph = value(pipelines.graph(inspection(pipelines, target, source)))
+            assertEquals(setOf("sample", "alternate"), graph.nodes.map { it.id }.toSet())
+            for (stage in graph.nodes) {
+                assertEquals(
+                    mapOf(
+                        "subject" to "sarga.blender.render-request@1",
+                        "workspace" to "sarga.blender.workspace-blend@2",
+                        "blender" to "sarga.blender.render-tool@1",
+                    ),
+                    stage.inputTypes,
+                )
+                assertEquals(mapOf("parameters" to "sarga.blender.preview-frame-parameters@1"), stage.parameterTypes)
+            }
+            assertTrue(graph.handoffs.isEmpty())
+        }
+    }
+
     private fun copyPipeline(
         project: InstalledSdkProject,
         example: String,
@@ -113,4 +139,40 @@ class SdkAuthoredGraphIntegrationTest {
         }
 
     private fun failure(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code
+
+    private val previewSource =
+        """
+        schema_version: 1
+        pipeline:
+          id: example.workspace-preview
+          version: 1
+          parameters:
+            sample-options:
+              type: {id: sarga.blender.preview-frame-parameters, version: 1}
+              default: {options: null}
+          inputs:
+            request:
+              kind: component
+              contract: {kind: concrete, type: {id: sarga.blender.render-request, version: 1}}
+            prepared:
+              kind: artifact
+              contract: {kind: execution, contract: {id: sarga.blender.workspace-blend, version: 2, shape: DIRECTORY}}
+          tools:
+            blender: {contract: {id: sarga.blender.render-tool, version: 1}}
+          steps:
+            sample:
+              uses: {id: sarga.rendering.frames.preview-workspace, version: 1}
+              parameters: {parameter: sample-options}
+              bindings: {subject: {input: request}, workspace: {input: prepared}, blender: {input: blender}}
+            alternate:
+              uses: {id: sarga.rendering.frames.preview-workspace, version: 1}
+              parameters:
+                literal:
+                  type: {id: sarga.blender.preview-frame-parameters, version: 1}
+                  payload: {options: null}
+              bindings: {subject: {input: request}, workspace: {input: prepared}, blender: {input: blender}}
+          outputs:
+            frames: {step: sample, output: frames}
+            alternate-frames: {step: alternate, output: frames}
+        """.trimIndent()
 }

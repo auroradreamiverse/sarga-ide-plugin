@@ -24,6 +24,7 @@ export interface PipelineGraph {
         readonly id: string;
         readonly label: string;
         readonly inputTypes: Readonly<Record<string, string>>;
+        readonly parameterTypes?: Readonly<Record<string, string>>;
         readonly outputTypes: Readonly<Record<string, string>>;
         readonly destination?: string;
     }[];

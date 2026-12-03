@@ -125,6 +125,10 @@ class SdkPipelineIntegrationTest {
             )
             val preview = graph.nodes.single { it.id == "preview" }
             assertEquals("sarga.blender.render-tool@1", preview.inputTypes["blender"])
+            val performance = graph.nodes.single { it.id == "performance" }
+            assertEquals("sarga.blender.native-asset-bundle@1", performance.inputTypes["native-dependencies"])
+            assertEquals("sarga.audio.native-clip-bundle@1", performance.inputTypes["audio"])
+            assertTrue(performance.parameterTypes.isEmpty())
             assertEquals("pipeline.authored-graph", graph.diagnostics.single().code)
             assertEquals("pipeline.unapproved", failure(pipelines.graph(request.copy(grant = null))))
             assertFalse(Files.exists(project.root.resolve("build/sarga/ide")))

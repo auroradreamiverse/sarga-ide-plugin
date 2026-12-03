@@ -256,9 +256,12 @@ function pipelineMarkup(graph: PipelineGraph): string {
     };
     const slots = (fields: Readonly<Record<string, string>>) => Object.entries(fields)
         .map(([name, value]) => `${escapeHtml(name)} · ${escapeHtml(value)}`).join(", ");
-    const stages = graph.nodes.map((node, index) => `<article id="stage-${index}"><h3>${escapeHtml(node.label)}</h3>
-<p>Inputs ${slots(node.inputTypes)}</p><p>Outputs ${slots(node.outputTypes)}</p>
-<p>${escapeHtml(node.destination ?? "")}</p></article>`).join("");
+    const stages = graph.nodes.map((node, index) => {
+        const parameters = slots(node.parameterTypes ?? {});
+        return `<article id="stage-${index}"><h3>${escapeHtml(node.label)}</h3>
+<p>Inputs ${slots(node.inputTypes)}</p>${parameters ? `<p>Parameters ${parameters}</p>` : ""}<p>Outputs ${slots(node.outputTypes)}</p>
+<p>${escapeHtml(node.destination ?? "")}</p></article>`;
+    }).join("");
     const connections = Object.entries(graph.dependencies).flatMap(([consumer, producers]) =>
         producers.map(producer => `<li>${label(producer)} <span aria-label="precedes">→</span> ${label(consumer)}</li>`),
     ).join("");
