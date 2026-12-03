@@ -124,7 +124,17 @@ export class VsCodeProjectActions {
         const registrations = (plan.review?.registrations ?? []).map(registration =>
             `Register ${registration.moduleId} · ${registration.targetIds.join(", ")}`,
         );
-        return [...files, ...registrations].join("\n");
+        const selected = plan.review?.selection;
+        const starter = selected?.starter;
+        const context = starter && selected ? [
+            `${starter.id} (revision ${starter.revision})`,
+            `${selected.dialect === "JAVA" ? "Java" : "Kotlin"} syntax`,
+            starter.toolchainId,
+            starter.toolchain && `Gradle ${starter.toolchain.gradleVersion}`,
+            `${starter.wrapperMode} wrapper`,
+            selected.parentModuleId && `Parent ${selected.parentModuleId}`,
+        ].filter(Boolean).join(" · ") : undefined;
+        return [...(context ? [context] : []), ...files, ...registrations].join("\n");
     }
 
     private async project(folder: vscode.Uri): Promise<ProjectSnapshot> {

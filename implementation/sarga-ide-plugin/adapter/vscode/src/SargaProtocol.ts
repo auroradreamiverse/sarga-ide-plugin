@@ -329,6 +329,12 @@ export interface ScaffoldPlan {
     }[];
     readonly diagnostics: readonly Diagnostic[];
     readonly review?: {
+        readonly selection?: {
+            readonly kind: string;
+            readonly dialect: SourceDialect;
+            readonly starter: ScaffoldStarter;
+            readonly parentModuleId?: string;
+        };
         readonly files: readonly {
             readonly path: string;
             readonly before?: { readonly algorithm: string; readonly digest: string };

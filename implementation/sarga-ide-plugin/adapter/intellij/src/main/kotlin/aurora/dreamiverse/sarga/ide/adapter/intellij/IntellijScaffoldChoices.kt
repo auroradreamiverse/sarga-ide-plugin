@@ -55,7 +55,19 @@ internal class IntellijScaffoldChoices(
             review?.registrations.orEmpty().map {
                 "Register ${it.moduleId} · ${it.targetIds.joinToString(", ")}"
             }
-        return (files + registrations).joinToString("\n")
+        val context =
+            review?.selection?.let { choice ->
+                val starter = choice.starter
+                listOfNotNull(
+                    "${starter.id} (revision ${starter.revision})",
+                    "${choice.dialect.id.replaceFirstChar(Char::uppercaseChar)} syntax",
+                    starter.toolchainId,
+                    starter.toolchain?.let { "Gradle ${it.gradleVersion}" },
+                    "${starter.wrapperMode} wrapper",
+                    choice.parentModuleId?.let { "Parent $it" },
+                ).joinToString(" · ")
+            }
+        return (listOfNotNull(context) + files + registrations).joinToString("\n")
     }
 
     data class Choice(

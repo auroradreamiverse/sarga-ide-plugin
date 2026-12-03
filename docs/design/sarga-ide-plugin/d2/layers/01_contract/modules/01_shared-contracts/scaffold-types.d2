@@ -71,6 +71,7 @@ ScaffoldReview: "«record»\nScaffoldReview" {
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ files: List<ScaffoldFileReview>": ""
   "+ registrations: List<ScaffoldRegistration>": ""
+  "+ selection: ScaffoldSelection?": ""
 }
 
 ScaffoldFileReview: "«record»\nScaffoldFileReview" {
@@ -122,3 +123,16 @@ ScaffoldPlan -> ScaffoldReview: "carries SDK review"
 ScaffoldReview -> ScaffoldFileReview: "lists files"
 ScaffoldReview -> ScaffoldRegistration: "lists registrations"
 ScaffoldFileReview -> FileHash: "pins bytes"
+
+
+ScaffoldSelection: "«record»\nScaffoldSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ kind: String": ""
+  "+ dialect: SourceDialect": ""
+  "+ starter: ScaffoldStarter": ""
+  "+ parentModuleId: String?": ""
+}
+
+ScaffoldReview -> ScaffoldSelection: "retains reviewed choice"
+ScaffoldSelection -> ScaffoldStarter: "pins SDK starter and toolchain"

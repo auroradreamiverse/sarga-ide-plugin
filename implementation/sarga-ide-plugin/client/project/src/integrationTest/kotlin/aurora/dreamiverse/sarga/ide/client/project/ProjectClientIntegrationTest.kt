@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.integration.gradle.GradleAdapter
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
@@ -47,34 +48,95 @@ class ProjectClientIntegrationTest {
 
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
-    fun `imports the installed SDK starter and binds a source target to the new revision`() = useClient { client ->
-        val parent = success(client.open(root.toUri()))
-        val sdk = System.getenv("SARGA_SDK_EXECUTABLE")
-        val request = ScaffoldRequest(
-            parent.workspace, root.toUri(), "gallery", "project", sdk, SourceDialect.KOTLIN,
-            "default", emptyList(), emptySet(), emptyList(), true,
-        )
-        val preview = success(client.preview(request))
-        val created = success(client.create(preview, grant(preview)))
-        val opened = success(client.open(created))
-        val module = request.copy(workspace = opened.workspace, parent = created, name = "art", kind = "module", starter = "empty")
-        val oldPlan = success(client.preview(module))
-        val approval = ActionGrant(opened.workspace, "gradle.import", true, "", "approved")
-        val operation = client.refresh(opened.workspace, approval)
-        val events = operation.events().use { it.toList() }
-        val imported = success(checkNotNull(events.last().terminal))
-        assertEquals(opened.workspace.revision + 1, imported.workspace.revision)
+    fun importsTheReviewedStarterAndRejectsAnOldModulePlan() =
+        useClient { client ->
+            val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
+            val preview = nativeProjectPlan(client, sdk)
+            val review = checkNotNull(preview.review)
+            val created = success(client.create(preview, grant(preview)))
+            assertEquals(preview.destination, created)
+            assertTrue(Files.isExecutable(Path.of(created).resolve("gradlew")))
+            val opened = success(client.open(created))
+            assertEquals(checkNotNull(review.selection).dialect, opened.dialect)
+            val module =
+                ScaffoldRequest(
+                    opened.workspace,
+                    created,
+                    "art",
+                    "module",
+                    sdk,
+                    opened.dialect,
+                    "empty",
+                    emptyList(),
+                    emptySet(),
+                    emptyList(),
+                    false,
+                )
+            val oldPlan = success(client.preview(module))
+            val approval = ActionGrant(opened.workspace, "gradle.import", true, "", "approved")
+            val operation = client.refresh(opened.workspace, approval)
+            val events = operation.events().use { it.toList() }
+            val imported = success(checkNotNull(events.last().terminal))
+            assertEquals(opened.workspace.revision + 1, imported.workspace.revision)
+            assertEquals(
+                review.registrations
+                    .single()
+                    .targetIds
+                    .toSet(),
+                imported.targets.map { ":${it.ref.target}" }.toSet(),
+            )
 
-        val source = Path.of(created).resolve("src/main/sarga/example/Main.sarga").toUri()
-        val choices = success(client.forSource(imported.workspace, source))
-        val selected = success(client.select(choices.single().ref))
-        assertEquals("main", selected.ref.target)
-        assertTrue("gradle" in selected.capabilities.available)
-        assertTrue("compile" in selected.capabilities.available)
-        assertEquals(selected.ref, success(client.current(imported.workspace)).active)
-        val stale = client.create(oldPlan, grant(oldPlan)) as Result.Failure
-        assertEquals("project.stale", stale.diagnostics.single().code)
-        assertFalse(Files.exists(Path.of(oldPlan.destination)))
+            val source = Path.of(created).resolve("src/main/sarga/example/Main.sarga").toUri()
+            val choices = success(client.forSource(imported.workspace, source))
+            val selected = success(client.select(choices.single().ref))
+            assertEquals("main", selected.ref.target)
+            assertTrue("gradle" in selected.capabilities.available)
+            assertTrue("compile" in selected.capabilities.available)
+            assertEquals(selected.ref, success(client.current(imported.workspace)).active)
+            val stale = client.create(oldPlan, grant(oldPlan)) as Result.Failure
+            assertEquals("project.stale", stale.diagnostics.single().code)
+            assertFalse(Files.exists(Path.of(oldPlan.destination)))
+        }
+
+    private fun nativeProjectPlan(
+        client: ProjectClient,
+        sdk: String,
+    ): ScaffoldPlan {
+        val parent = success(client.open(root.toUri()))
+        val query =
+            ScaffoldStarterQuery(parent.workspace, root.toUri(), "project", sdk, SourceDialect.KOTLIN, listOf(":main"))
+        val starter = success(client.starters(query)).single { it.id == "model-test" }
+        val toolchain = checkNotNull(starter.toolchain)
+        val request =
+            ScaffoldRequest(
+                parent.workspace,
+                root.toUri(),
+                "gallery",
+                "project",
+                sdk,
+                SourceDialect.KOTLIN,
+                null,
+                emptyList(),
+                emptySet(),
+                emptyList(),
+                true,
+                selectedStarter = starter,
+            )
+        val preview = success(client.preview(request))
+        val review = checkNotNull(preview.review)
+        val reviewed = checkNotNull(review.selection)
+        assertEquals(starter, reviewed.starter)
+        assertEquals(SourceDialect.KOTLIN, reviewed.dialect)
+        assertEquals(listOf(":main", ":smoke"), review.registrations.single().targetIds)
+        val staleToolchain = toolchain.copy(releaseDigest = "0".repeat(toolchain.releaseDigest.length))
+        val changed =
+            preview.copy(
+                review = review.copy(selection = reviewed.copy(starter = starter.copy(toolchain = staleToolchain))),
+            )
+        val rejected = client.create(changed, grant(preview)) as Result.Failure
+        assertEquals("sdk.project-review", rejected.diagnostics.single().code)
+        assertFalse(Files.exists(Path.of(preview.destination)))
+        return preview
     }
 
     private fun useClient(run: (ProjectClient) -> Unit) {

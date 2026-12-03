@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkScaffoldAccess
@@ -109,12 +110,13 @@ internal class SdkNativeScaffolds(
             ) + listOfNotNull(parent?.let { "parentModuleId" to it })
         val requests = channel.ide.workspaceRequests(request.dialect)
         val available = catalogue.available(requests, query, starter)
+        val approvedSelection = ScaffoldSelection(request.kind, request.dialect, starter, parent)
         return if (available is Result.Failure) {
             available
         } else {
             when (val response = requests.query("project.plan", mapOf("selection" to selection))) {
                 is Result.Failure -> response
-                is Result.Success -> reviewed(channel, requests, request, response.value, selection)
+                is Result.Success -> reviewed(channel, requests, request, response.value, selection, approvedSelection)
             }
         }
     }
@@ -125,13 +127,14 @@ internal class SdkNativeScaffolds(
         request: ScaffoldRequest,
         reply: JsonNode,
         selection: Map<String, Any>,
+        approvedSelection: ScaffoldSelection,
     ): Result<ScaffoldPlan> {
         require(reply.required("selection") == sdkIdeJson.readTree(sdkIdeJson.writeValueAsBytes(selection))) {
             "The SDK returned a different starter selection."
         }
         val root = Path.of(channel.workspace.root).toRealPath()
         val manifest = SdkProjectManifest(root)
-        val review = manifest.read(reply, "files")
+        val review = manifest.read(reply, "files").copy(selection = approvedSelection)
         val destination = manifest.destination(review, request.name)
         val id = sdkIdeText(reply, "planId")
         val revision = sdkIdeText(reply, "planRevision")
@@ -156,7 +159,7 @@ internal class SdkNativeScaffolds(
         val expected = if (retained.kind == "project") destination else retained.root
         val manifest = SdkProjectManifest(retained.root)
         val written = manifest.read(result, "writtenFiles")
-        require(project == expected && written == retained.plan.review) {
+        require(project == expected && written == retained.plan.review?.copy(selection = null)) {
             "The result does not match the approved project and file manifest."
         }
         manifest.verifyWritten(written)
