@@ -24,52 +24,105 @@ internal class SdkPipelineProvider(
     private val root = Path.of(channel.workspace.root).toRealPath()
     private val catalogue = SdkPipelineCatalogue(channel, reports, root)
     private val graphReader = SdkPipelineGraphReader()
+    private val resolved = SdkResolvedPipeline(channel)
 
     override fun discover(query: PipelineQuery): Result<Page<PipelineEntry>> =
         if (approved(query.target, query.grant, "pipeline.discover")) {
             catalogue.page(query.target, query.term, query.cursor)
         } else {
-            unapproved()
+            unapprovedPipeline()
         }
 
-    override fun graph(request: PipelineRequest): Result<PipelineGraph> = try {
-        if (approved(request.target, request.grant, "pipeline.inspect")) {
-            graph(request) { channel.execute(it) }
-        } else {
-            unapproved()
+    override fun graph(request: PipelineRequest): Result<PipelineGraph> =
+        try {
+            if (approved(request.target, request.grant, "pipeline.inspect")) {
+                inspect(request)
+            } else {
+                unapprovedPipeline()
+            }
+        } catch (failure: Exception) {
+            sdkFailure("pipeline.graph", failure, "The saved pipeline could not be inspected.")
         }
-    } catch (failure: Exception) {
-        sdkFailure("pipeline.graph", failure, "The saved pipeline could not be inspected.")
+
+    override fun run(request: PipelineRequest): Operation<PipelineRun> =
+        SdkOperation("pipeline") {
+            val action = if (request.stageId == null) "pipeline.run" else "pipeline.stage"
+            if (!approved(request.target, request.grant, action)) return@SdkOperation unapprovedPipeline()
+            val current = registration(request) { execute(channel, it) }
+            if (current is Result.Failure) return@SdkOperation current
+            val scope = resolved.scope(request)
+            if (scope != null && request.graphRevision != null) {
+                return@SdkOperation resolved.run(scope, request, this) { selectedSource(request) != null }
+            }
+            if (scope != null || request.graphRevision != null) {
+                return@SdkOperation sdkFailure(
+                    "pipeline.graph-required",
+                    "Review the resolved SDK graph before running the pipeline.",
+                )
+            }
+            val unsupported = unsupportedRun(request)
+            if (unsupported != null) return@SdkOperation channel.unsupported(unsupported)
+            val logDir = channel.outputDirectory("build/sarga/ide")
+            val reply = execute(channel, projectCommand("run", "-pipeline", checkNotNull(request.registration).id))
+            val log = Files.createTempFile(logDir, "pipeline-$id-", ".log")
+            val text = listOf(reply.output, reply.errors).filter(String::isNotBlank).joinToString("\n")
+            Files.writeString(log, text)
+            val receipt = ArtefactRef(log.toUri(), "log", artefactDigest(log), request.target, id, null)
+            publish("pipeline", OperationPhase.RUNNING, outputs = listOf(receipt))
+            if (reply.exitCode != 0) {
+                return@SdkOperation reports.failure(reply, request.target, receipt.takeIf { text.isNotBlank() })
+            }
+            Result.success(PipelineRun(null, request.pipeline, emptyMap(), listOf(receipt), emptyList()))
+        }
+
+    private fun inspect(request: PipelineRequest): Result<PipelineGraph> {
+        val scope = resolved.scope(request) ?: return authoredGraph(request)
+        return when (val current = registration(request) { channel.execute(it) }) {
+            is Result.Failure -> {
+                current
+            }
+
+            is Result.Success -> {
+                val graph = resolved.graph(scope, request)
+                if (selectedSource(request) != null) {
+                    graph
+                } else {
+                    sdkFailure("pipeline.source-changed", "The saved pipeline changed during inspection.")
+                }
+            }
+        }
     }
 
-    override fun run(request: PipelineRequest): Operation<PipelineRun> = SdkOperation("pipeline") {
-        val action = if (request.stageId == null) "pipeline.run" else "pipeline.stage"
-        if (!approved(request.target, request.grant, action)) return@SdkOperation unapproved()
-        val unsupported = unsupportedRun(request)
-        if (unsupported != null) return@SdkOperation channel.unsupported(unsupported)
-        val selected = request.registration
-        if (selected == null || !selected.runnable || selected.ref != request.pipeline || !selected.id.startsWith(':')) {
-            return@SdkOperation sdkFailure("pipeline.registration", "Select an exact runnable project pipeline from the CLI catalogue.")
+    private fun registration(
+        request: PipelineRequest,
+        execute: (List<String>) -> SdkReply,
+    ): Result<Unit> {
+        val selected =
+            request.registration
+                ?.takeIf { it.ref == request.pipeline && it.runnable && it.id.startsWith(':') }
+                ?: return sdkFailure(
+                    "pipeline.registration",
+                    "Select an exact runnable project pipeline from the CLI catalogue.",
+                )
+        return when (val current = catalogue.find(request.target, selected.id, execute)) {
+            is Result.Failure -> {
+                current
+            }
+
+            is Result.Success -> {
+                if (current.value == selected && selectedSource(request) != null) {
+                    Result.success(Unit)
+                } else {
+                    sdkFailure(
+                        "pipeline.registration-changed",
+                        "Review the updated pipeline registration before launching.",
+                    )
+                }
+            }
         }
-        val current = catalogue.find(request.target, selected.id) { execute(channel, it) }
-        if (current is Result.Failure) return@SdkOperation current
-        if ((current as Result.Success).value != selected) {
-            return@SdkOperation sdkFailure("pipeline.registration-changed", "Review the updated pipeline registration before launching.")
-        }
-        val logDir = channel.outputDirectory("build/sarga/ide")
-        val reply = execute(channel, projectCommand("run", "-pipeline", selected.id))
-        val log = Files.createTempFile(logDir, "pipeline-$id-", ".log")
-        val text = listOf(reply.output, reply.errors).filter(String::isNotBlank).joinToString("\n")
-        Files.writeString(log, text)
-        val receipt = ArtefactRef(log.toUri(), "log", artefactDigest(log), request.target, id, null)
-        publish("pipeline", OperationPhase.RUNNING, outputs = listOf(receipt))
-        if (reply.exitCode != 0) {
-            return@SdkOperation reports.failure(reply, request.target, receipt.takeIf { text.isNotBlank() })
-        }
-        Result.success(PipelineRun(null, request.pipeline, emptyMap(), listOf(receipt), emptyList()))
     }
 
-    private fun graph(request: PipelineRequest, execute: (List<String>) -> SdkReply): Result<PipelineGraph> {
+    private fun authoredGraph(request: PipelineRequest): Result<PipelineGraph> {
         val unsupported =
             when {
                 "convert" !in channel.commands -> {
@@ -84,12 +137,33 @@ internal class SdkPipelineProvider(
                     null
                 }
             }
-        if (unsupported != null) return channel.unsupported(unsupported)
-        val origin = selectedSource(request) ?: return sdkFailure("pipeline.source", "Select a current pipeline source in the workspace.")
+        val origin = selectedSource(request)
+        return when {
+            unsupported != null -> channel.unsupported(unsupported)
+            origin == null -> sdkFailure("pipeline.source", "Select a current pipeline source in the workspace.")
+            else -> convertSource(request, origin)
+        }
+    }
+
+    private fun convertSource(
+        request: PipelineRequest,
+        origin: Path,
+    ): Result<PipelineGraph> {
         val scratch = Files.createTempDirectory("sarga-ide-pipeline-").toRealPath()
         val canonical = scratch.resolve("pipeline.yaml")
         return try {
-            val reply = execute(projectCommand("convert", "--pipeline", origin.toString(), "--to", "yaml", "--output", canonical.toString()))
+            val reply =
+                channel.execute(
+                    projectCommand(
+                        "convert",
+                        "--pipeline",
+                        origin.toString(),
+                        "--to",
+                        "yaml",
+                        "--output",
+                        canonical.toString(),
+                    ),
+                )
             when {
                 selectedSource(request) != origin -> {
                     sdkFailure("pipeline.source-changed", "The saved pipeline changed during inspection.")
@@ -128,7 +202,8 @@ internal class SdkPipelineProvider(
                 "registered pipeline execution with run -pipeline"
             }
 
-            request.stageId != null || request.profile != null || request.inputs.isNotEmpty() -> {
+            request.stageId != null || request.profile != null || request.inputs.isNotEmpty() ||
+                request.inputBindings.orEmpty().isNotEmpty() -> {
                 "pipeline stage execution or invocation-specific inputs and profiles"
             }
 
@@ -143,12 +218,12 @@ internal class SdkPipelineProvider(
         action: String,
     ): Boolean = target.workspace == channel.workspace && grant?.approvesSdkAction(target, action) == true
 
-    private fun unapproved(): Result<Nothing> =
-        sdkFailure("pipeline.unapproved", "Approve the pipeline action for the selected Sarga workspace.")
-
     private fun projectCommand(vararg arguments: String): List<String> = listOf("-C", root.toString(), *arguments)
 
     private companion object {
         val supportedFormats = setOf("yaml", "yml", "sarga")
     }
 }
+
+private fun unapprovedPipeline(): Result<Nothing> =
+    sdkFailure("pipeline.unapproved", "Approve the pipeline action for the selected Sarga workspace.")

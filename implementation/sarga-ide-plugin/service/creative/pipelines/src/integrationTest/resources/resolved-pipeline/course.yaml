@@ -1,0 +1,27 @@
+schema_version: 1
+pipeline:
+  id: course
+  version: 1
+  steps:
+    descriptor:
+      uses: {id: sarga.unreal.project, version: 1}
+      bindings:
+        plan:
+          literal:
+            type: {id: sarga.artifact.uri, version: 1}
+            payload: build/plans/course-descriptor.splan
+    map:
+      uses: {id: sarga.unreal.editor, version: 1}
+      bindings:
+        plan:
+          literal:
+            type: {id: sarga.artifact.uri, version: 1}
+            payload: build/plans/course-map.splan
+        project: {step: descriptor, output: project}
+  outputs:
+    descriptor:
+      binding: {step: descriptor, output: project}
+      destination: Course.uproject
+    map:
+      binding: {step: map, output: content}
+      destination: ReceiptCourse.umap

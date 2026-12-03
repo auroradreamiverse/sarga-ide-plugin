@@ -23,6 +23,9 @@ internal class SdkIdeRequests(
         payload: Map<String, Any>,
     ): Result<JsonNode> = exchange(operation, payload, expected = "ok")
 
+    fun matchesScope(reported: JsonNode): Boolean =
+        scope.all { (field, value) -> reported.path(field).textValue() == value }
+
     fun capabilities(operations: Set<String>): Result<CapabilitySet> =
         when (val reply = query("capabilities.list", mapOf("operationIds" to operations))) {
             is Result.Failure -> reply

@@ -74,6 +74,11 @@ internal class SdkReceiptRecord(
                 ?.let { put("pipelineRef", it) }
             record
                 .path("workflow")
+                .path("graphRevision")
+                .textValue()
+                ?.let { put("workflowGraphRevision", it) }
+            record
+                .path("workflow")
                 .path("outputId")
                 .textValue()
                 ?.let { put("workflowOutputId", it) }

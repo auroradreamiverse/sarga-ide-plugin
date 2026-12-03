@@ -14,9 +14,11 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineNode
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSlot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -27,13 +29,17 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.net.URI
 import java.nio.file.Path
 import java.time.Duration
+import java.util.concurrent.atomic.AtomicReference
 
 @Service(Service.Level.PROJECT)
-internal class IntellijCreativeViews(private val project: Project) {
+internal class IntellijCreativeViews(
+    private val project: Project,
+) {
     private val requests get() = project.service<IntellijRequests>()
     private val projects get() = project.service<IntellijProjectActions>()
     private val views get() = project.service<IntellijEvidenceViews>()
@@ -63,31 +69,47 @@ internal class IntellijCreativeViews(private val project: Project) {
         views.show(title, (listOf(summary) + provenance + artefact.representation.orEmpty()).joinToString("\n"))
     }
 
-    suspend fun pipeline(file: VirtualFile?, run: Boolean) {
+    suspend fun pipeline(
+        file: VirtualFile?,
+        run: Boolean,
+    ) {
         val target = projects.activeTarget(file) ?: return
-        val discover = requests.review(target.workspace, "pipeline.discover", target.graphFingerprint,
-            "Discover the SDK pipelines for ${target.target}?") ?: return
-        val entries = pages { cursor ->
-            requests.query<Page<PipelineEntry>>(PipelineQuery(target, null, cursor, discover), SargaWorkflowServer::pipelines)
-        }
-        val entry = requests.choose("Sarga Pipeline", entries.filter { it.ref != null }) { "${it.name} · ${it.revision}" } ?: return
-        val ref = checkNotNull(entry.ref)
-        val inspect = requests.review(target.workspace, "pipeline.inspect", target.graphFingerprint,
-            "Open ${entry.name} at ${ref.identity}?") ?: return
-        val selection = PipelineRequest(target, ref, null, emptyList(), null, inspect, entry)
+        val selection = selectPipeline(target) ?: return
         val graph = requests.query<PipelineGraph>(selection, SargaWorkflowServer::pipelineGraph)
-        views.show(entry.name, pipelineSummary(graph))
-        if (!run) return
-        check(entry.runnable) { "The selected SDK registration has no runnable pipeline." }
-        val stages = listOf(null to "Whole pipeline") + graph.nodes.map { it.id to it.label }
-        val (stageId, label) = requests.choose("Pipeline Execution Scope", stages) { it.second } ?: return
-        val action = if (stageId == null) "pipeline.run" else "pipeline.stage"
-        val grant = requests.review(target.workspace, action, target.graphFingerprint,
-            "Run $label at ${graph.revision}?") ?: return
-        val output = requests.run<PipelineRun>("Run ${entry.name}", selection.copy(stageId = stageId, grant = grant),
-            send = SargaWorkflowServer::runPipeline)
-        views.show("Pipeline Evidence", IntellijEvidenceViews.describe(ref, output.states.mapValues { it.value.name },
-            output.diagnostics, output.evidence))
+        views.show(checkNotNull(selection.registration).name, pipelineSummary(graph))
+        if (run) runPipeline(selection, graph, requests, views)
+    }
+
+    private suspend fun selectPipeline(target: TargetRef): PipelineRequest? {
+        val discover =
+            requests.review(
+                target.workspace,
+                "pipeline.discover",
+                target.graphFingerprint,
+                "Discover the SDK pipelines for ${target.target}?",
+            ) ?: return null
+        val entries =
+            pages { cursor ->
+                requests.query<Page<PipelineEntry>>(
+                    PipelineQuery(target, null, cursor, discover),
+                    SargaWorkflowServer::pipelines,
+                )
+            }
+        return requests
+            .choose(
+                "Sarga Pipeline",
+                entries.filter { it.ref != null },
+            ) { "${it.name} · ${it.revision}" }
+            ?.let {
+                val ref = checkNotNull(it.ref)
+                requests
+                    .review(
+                        target.workspace,
+                        "pipeline.inspect",
+                        target.graphFingerprint,
+                        "Open ${it.name} at ${ref.identity}?",
+                    )?.let { grant -> PipelineRequest(target, ref, null, emptyList(), null, grant, it) }
+            }
     }
 
     suspend fun asset(file: VirtualFile?, convert: Boolean) {
@@ -195,42 +217,193 @@ internal class IntellijCreativeViews(private val project: Project) {
     private suspend fun artefacts(target: TargetRef): List<ArtefactRef> =
         readSavedArtefacts(requests, target).filter(ArtefactView::isAvailable).map { it.ref }
 
-    private suspend fun chooseRef(title: String, refs: List<ArtefactRef>): ArtefactRef? =
-        requests.choose(title, refs) { "${it.format} · ${it.identity} · ${it.uri}" }
+    private suspend fun chooseRef(
+        title: String,
+        refs: List<ArtefactRef>,
+    ): ArtefactRef? = requests.choose(title, refs) { "${it.format} · ${it.identity} · ${it.uri}" }
 
-    private suspend fun <T> pages(query: suspend (String?) -> Page<T>): List<T> = buildList {
-        val first = query(null)
-        addAll(first.items)
-        val visited = mutableSetOf<String>()
-        var next = first.next
-        while (next != null) {
-            check(visited.add(next)) { "The Sarga provider repeated a catalogue cursor." }
-            val page = query(next)
-            check(page.revision == first.revision) { "The Sarga catalogue changed. Open the selection again." }
-            addAll(page.items)
-            next = page.next
+    private suspend fun <T> pages(query: suspend (String?) -> Page<T>): List<T> =
+        buildList {
+            val first = query(null)
+            addAll(first.items)
+            val visited = mutableSetOf<String>()
+            var next = first.next
+            while (next != null) {
+                check(visited.add(next)) { "The Sarga provider repeated a catalogue cursor." }
+                val page = query(next)
+                check(page.revision == first.revision) { "The Sarga catalogue changed. Open the selection again." }
+                addAll(page.items)
+                next = page.next
+            }
+        }
+}
+
+private suspend fun runPipeline(
+    selection: PipelineRequest,
+    graph: PipelineGraph,
+    requests: IntellijRequests,
+    views: IntellijEvidenceViews,
+) {
+    val entry = checkNotNull(selection.registration)
+    check(entry.runnable) { "The selected SDK registration has no runnable pipeline." }
+    val stages = listOf(null to "Whole pipeline") + graph.nodes.filter { it.sdkStage != null }.map { it.id to it.label }
+    val (stageId, label) = requests.choose("Pipeline Execution Scope", stages) { it.second } ?: return
+    val target = selection.target
+    val inputs = pipelineInputs(requests, target, entry.id, graph, stageId) ?: return
+    val action = if (stageId == null) "pipeline.run" else "pipeline.stage"
+    val review =
+        listOf("Run $label at ${graph.revision}?") +
+            inputs.map { (slot, receipt) -> "$slot · ${receipt.receiptId} · ${receipt.identity}" }
+    requests.review(target.workspace, action, target.graphFingerprint, review.joinToString("\n"))?.let { grant ->
+        val reviewed =
+            selection.copy(
+                stageId = stageId,
+                graphRevision = graph.revision.takeIf { graph.inputRevision != null },
+                inputBindings = inputs,
+                grant = grant,
+            )
+        showPipelineEvidence(reviewed, entry.name, requests, views)
+    }
+}
+
+private suspend fun showPipelineEvidence(
+    selection: PipelineRequest,
+    name: String,
+    requests: IntellijRequests,
+    views: IntellijEvidenceViews,
+) {
+    val last = AtomicReference<PipelineRun>()
+    try {
+        last.set(
+            requests.run<PipelineRun>(
+                "Run $name",
+                selection,
+                observe = { update -> update.snapshot?.let { last.set(decode<PipelineRun>(it)) } },
+                send = SargaWorkflowServer::runPipeline,
+            ),
+        )
+    } finally {
+        last.get()?.takeIf { it.states.isNotEmpty() || it.evidence.isNotEmpty() || it.diagnostics.isNotEmpty() }?.let {
+            val receipts =
+                (
+                    it.evidence +
+                        it.stageReceipts
+                            .orEmpty()
+                            .values
+                            .flatten()
+                ).distinctBy { receipt -> receipt.receiptId ?: receipt.uri.toString() }
+            val evidence =
+                IntellijEvidenceViews.describe(
+                    selection.pipeline,
+                    it.states.mapValues { state -> state.value.name },
+                    it.diagnostics,
+                    receipts,
+                )
+            withContext(NonCancellable) {
+                views.show("Pipeline Evidence", evidence)
+            }
         }
     }
+}
 
-    private fun pipelineSummary(graph: PipelineGraph): String = buildString {
+private suspend fun pipelineInputs(
+    requests: IntellijRequests,
+    target: TargetRef,
+    pipeline: String,
+    graph: PipelineGraph,
+    stageId: String?,
+): Map<String, ArtefactRef>? {
+    val required =
+        graph.nodes
+            .singleOrNull { it.id == stageId }
+            ?.sdkStage
+            ?.inputs
+            .orEmpty()
+            .filter { it.producer?.kind == "stage" }
+    val inventory = if (required.isEmpty()) emptyList() else readSavedArtefacts(requests, target)
+    val selected = linkedMapOf<String, ArtefactRef>()
+    for (port in required) {
+        val producer = checkNotNull(port.producer)
+        val expected =
+            mapOf(
+                "availability" to "current",
+                "pipelineRef" to pipeline,
+                "workflowGraphRevision" to graph.revision,
+                "stageId" to producer.identity,
+                "workflowOutputId" to producer.outputId,
+                "formatVersion" to port.version?.toString(),
+            )
+        val matching =
+            inventory
+                .filter { (ref, metadata) ->
+                    ref.receiptId != null && ref.format == port.type &&
+                        expected.all { (key, value) -> metadata[key] == value }
+                }.map { it.ref }
+        check(matching.isNotEmpty()) { "Run ${producer.identity} to save a matching receipt for ${port.id}." }
+        selected[port.id] =
+            requests.choose("Saved input for ${port.id}", matching) { "${it.format} · ${it.identity} · ${it.uri}" }
+                ?: return null
+    }
+    return selected
+}
+
+private fun pipelineSummary(graph: PipelineGraph): String =
+    buildString {
         appendLine("${if (graph.resolved) "Resolved" else "Authored"} graph · ${graph.revision}")
         val labels = graph.nodes.associate { it.id to it.label }
-        for (stage in graph.nodes) {
+        graph.nodes.forEach {
             appendLine()
-            appendLine(stage.label)
-            stage.inputTypes.forEach { (slot, type) -> appendLine("  Input $slot · $type") }
-            stage.parameterTypes.orEmpty().forEach { (slot, type) -> appendLine("  Parameter $slot · $type") }
-            stage.outputTypes.forEach { (slot, type) -> appendLine("  Output $slot · $type") }
-            stage.destination?.let { appendLine("  Output destination $it") }
+            appendLine(stageSummary(it))
         }
-        appendLine()
-        appendLine("Stage dependencies")
-        graph.dependencies.forEach { (node, parents) -> parents.forEach { appendLine("${labels[it] ?: it} → ${labels[node] ?: node}") } }
-        appendLine()
-        appendLine("Typed handoffs")
+        appendLine("\nStage dependencies")
+        graph.dependencies.forEach { (node, parents) ->
+            parents.forEach { appendLine("${labels[it] ?: it} → ${labels[node] ?: node}") }
+        }
+        appendLine("\nTyped handoffs")
         graph.handoffs.forEach {
-            appendLine("${labels[it.fromNode]}.${it.fromSlot} → ${labels[it.toNode]}.${it.toSlot} · ${it.contract.orEmpty()}")
+            val origin = "${labels[it.fromNode]}.${it.fromSlot}"
+            val destination = "${labels[it.toNode]}.${it.toSlot}"
+            appendLine("$origin → $destination · ${it.contract.orEmpty()}")
+        }
+        if (graph.exports.orEmpty().isNotEmpty()) appendLine("\nPipeline outputs")
+        graph.exports.orEmpty().forEach { export ->
+            val output = listOfNotNull(export.producer.identity, export.producer.outputId).joinToString(".")
+            appendLine(listOfNotNull(export.id, output, export.destination).joinToString(" · "))
         }
         graph.diagnostics.forEach { appendLine("${it.code} · ${it.message}") }
     }
+
+private fun stageSummary(stage: PipelineNode): String =
+    buildString {
+        appendLine(stage.label)
+        val native = stage.sdkStage
+        if (native == null) {
+            stage.inputTypes.forEach { (slot, type) -> appendLine("  Input $slot · $type") }
+            stage.outputTypes.forEach { (slot, type) -> appendLine("  Output $slot · $type") }
+        } else {
+            val tool =
+                listOfNotNull(
+                    "${native.operation}@${native.operationVersion}",
+                    native.executor,
+                    native.tool,
+                    native.profile,
+                )
+            appendLine("  " + tool.joinToString(" · "))
+            native.location?.let {
+                appendLine("  " + listOfNotNull(it.file, it.line, it.column).joinToString(":"))
+            }
+            native.inputs.forEach { appendLine("  Input ${slotSummary(it)}") }
+            native.outputs.forEach { appendLine("  Output ${slotSummary(it)}") }
+        }
+        stage.parameterTypes.orEmpty().forEach { (slot, type) -> appendLine("  Parameter $slot · $type") }
+        stage.destination?.let { appendLine("  Output destination $it") }
+    }
+
+private fun slotSummary(slot: PipelineSlot): String {
+    val type = slot.version?.let { "${slot.type}@$it" } ?: slot.type
+    val producer =
+        slot.producer?.let {
+            "${it.kind} " + listOfNotNull(it.identity, it.outputId).joinToString(".")
+        }
+    return listOfNotNull(slot.id, type, slot.shape, producer).joinToString(" · ")
 }

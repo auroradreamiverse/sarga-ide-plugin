@@ -19,9 +19,26 @@ export interface PipelineEntry {
     readonly ref?: ArtefactRef;
 }
 
+interface PipelineProducer {
+    readonly kind: string;
+    readonly identity: string;
+    readonly outputId?: string;
+}
+
+export interface PipelineSlot {
+    readonly id: string;
+    readonly type: string;
+    readonly version?: number;
+    readonly shape: string;
+    readonly producer?: PipelineProducer;
+}
+
 export interface PipelineGraph {
     readonly revision: string;
     readonly resolved: boolean;
+    readonly inputRevision?: string;
+    readonly profile?: string;
+    readonly exports?: readonly { id: string; producer: PipelineProducer; destination?: string }[];
     readonly nodes: readonly {
         readonly id: string;
         readonly label: string;
@@ -29,6 +46,16 @@ export interface PipelineGraph {
         readonly parameterTypes?: Readonly<Record<string, string>>;
         readonly outputTypes: Readonly<Record<string, string>>;
         readonly destination?: string;
+        readonly sdkStage?: {
+            readonly operation: string;
+            readonly operationVersion: number;
+            readonly executor: string;
+            readonly tool?: string;
+            readonly profile?: string;
+            readonly inputs: readonly PipelineSlot[];
+            readonly outputs: readonly PipelineSlot[];
+            readonly location?: { file: string; line?: number; column?: number };
+        };
     }[];
     readonly handoffs: readonly {
         readonly fromNode: string;
@@ -43,6 +70,7 @@ export interface PipelineGraph {
 
 export interface PipelineRun {
     readonly states: Readonly<Record<string, string>>;
+    readonly stageReceipts?: Readonly<Record<string, readonly ArtefactRef[]>>;
     readonly evidence: readonly ArtefactRef[];
     readonly diagnostics: readonly Diagnostic[];
 }

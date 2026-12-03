@@ -42,6 +42,8 @@ PipelineRequest: "«record»\nPipelineRequest" {
   "+ profile: String?": ""
   "+ grant: ActionGrant?": ""
   "+ registration: PipelineEntry?": ""
+  "+ graphRevision: String?": ""
+  "+ inputBindings: Map<String, ArtefactRef>": ""
 }
 
 PipelineGraph: "«record»\nPipelineGraph" {
@@ -53,6 +55,9 @@ PipelineGraph: "«record»\nPipelineGraph" {
   "+ handoffs: List<PipelineHandoff>": ""
   "+ resolved: Boolean": ""
   "+ dependencies: Map<String, List<String>>": ""
+  "+ inputRevision: String?": ""
+  "+ profile: String?": ""
+  "+ exports: List<PipelineExport>": ""
   "+ diagnostics: List<Diagnostic>": ""
 }
 
@@ -66,6 +71,7 @@ PipelineNode: "«record»\nPipelineNode" {
   "+ destination: Uri?": ""
   "+ source: SourceSpan?": ""
   "+ parameterTypes: Map<String, String>": ""
+  "+ sdkStage: PipelineStageDetails?": ""
 }
 
 PipelineHandoff: "«record»\nPipelineHandoff" {
@@ -85,9 +91,66 @@ PipelineRun: "«record»\nPipelineRun" {
   "+ pipeline: ArtefactRef": ""
   "+ states: Map<String, OperationPhase>": ""
   "+ evidence: List<ArtefactRef>": ""
+  "+ stageReceipts: Map<String, List<ArtefactRef>>": ""
   "+ diagnostics: List<Diagnostic>": ""
 }
 
+PipelineStageDetails: "PipelineStageDetails" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ task: String": ""
+  "+ operation: String": ""
+  "+ operationVersion: Int": ""
+  "+ executor: String": ""
+  "+ tool: String?": ""
+  "+ toolContractVersion: Int?": ""
+  "+ profile: String?": ""
+  "+ modelTarget: String?": ""
+  "+ inputs: List<PipelineSlot>": ""
+  "+ outputs: List<PipelineSlot>": ""
+  "+ location: PipelineSource?": ""
+}
+
+PipelineSlot: "PipelineSlot" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ type: String": ""
+  "+ version: Int?": ""
+  "+ shape: String": ""
+  "+ producer: PipelineProducer?": ""
+}
+
+PipelineExport: "PipelineExport" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ producer: PipelineProducer": ""
+  "+ destination: String?": ""
+}
+
+PipelineSource: "PipelineSource" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ file: String": ""
+  "+ line: Int?": ""
+  "+ column: Int?": ""
+}
+
+PipelineProducer: "PipelineProducer" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ kind: String": ""
+  "+ identity: String": ""
+  "+ outputId: String?": ""
+}
+
+PipelineNode -> PipelineStageDetails
+PipelineStageDetails -> PipelineSource
+PipelineStageDetails -> PipelineSlot
+PipelineSlot -> PipelineProducer
+PipelineGraph -> PipelineExport
+PipelineExport -> PipelineProducer
 PipelinePort -> PipelineRequest: "uses" {style.stroke-width: 2}
 PipelinePort -> PipelineRun: "uses" {style.stroke-width: 2}
 PipelineGraph -> PipelineNode: "uses" {style.stroke-width: 2}

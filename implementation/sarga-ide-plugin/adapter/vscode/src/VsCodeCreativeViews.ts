@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import { readSavedArtefacts } from "./SavedArtefacts";
 import {
     ArtefactView, AssetView, DeliveryChannel, DeliveryPlan, DeliveryReceipt, MediaRequest, MediaView,
-    PipelineEntry, PipelineGraph, PipelineRun, RenderResult, StoryboardView,
+    PipelineEntry, PipelineGraph, PipelineRun, PipelineSlot, RenderResult, StoryboardView,
 } from "./CreativeProtocol";
 import { escapeHtml, ReadOnlyViews } from "./ReadOnlyViews";
 import { ArtefactRef, Diagnostic, Page, TargetRef } from "./SargaProtocol";
@@ -75,15 +75,53 @@ export class VsCodeCreativeViews {
         if (!entry.runnable) throw new Error("The selected SDK registration has no runnable pipeline.");
         const stage = await vscode.window.showQuickPick([
             { label: "Whole pipeline" },
-            ...graph.nodes.map(node => ({ label: node.label, stageId: node.id })),
+            ...(graph.inputRevision ? graph.nodes.map(node => ({ label: node.label, stageId: node.id })) : []),
         ], { title: "Pipeline scope" });
         if (!stage) return;
         const stageId = "stageId" in stage ? stage.stageId : undefined;
+        const inputBindings = await this.pipelineInputs(target, entry.id, graph, stageId);
+        if (!inputBindings) return;
+        const reviewed = Object.entries(inputBindings).map(([slot, receipt]) => `${slot} · ${receipt.receiptId} · ${receipt.identity}`);
         const grant = await reviewGrant(target.workspace, stageId ? "pipeline.stage" : "pipeline.run", target.graphFingerprint,
-            "Run this pipeline selection?", `${entry.id} · ${stage.label}\n${graph.revision}`);
+            "Run this pipeline selection?", [`${entry.id} · ${stage.label}`, graph.revision, ...reviewed].join("\n"));
         if (!grant) return;
-        const result = await this.requests.run<PipelineRun>("sarga/pipelines/run", { ...selection, stageId, grant }, "Running Sarga pipeline");
-        await this.views.open("Sarga pipeline evidence", summary(entry.ref, result.states, result.diagnostics, undefined, result.evidence));
+        let result: PipelineRun | undefined;
+        try {
+            result = await this.requests.run<PipelineRun>("sarga/pipelines/run", {
+                ...selection, stageId, graphRevision: graph.inputRevision ? graph.revision : undefined, inputBindings, grant,
+            }, "Running Sarga pipeline", update => { result = update.snapshot ?? result; });
+        } finally {
+            if (result && (Object.keys(result.states).length || result.evidence.length || result.diagnostics.length)) {
+                const receipts = Object.values(result.stageReceipts ?? {}).flat();
+                await this.views.open("Sarga pipeline evidence", summary(entry.ref, result.states, result.diagnostics,
+                    undefined, [...new Map([...result.evidence, ...receipts].map(ref => [ref.receiptId ?? ref.uri, ref])).values()]));
+            }
+        }
+    }
+
+    private async pipelineInputs(
+        target: TargetRef, pipeline: string, graph: PipelineGraph, stageId?: string,
+    ): Promise<Record<string, ArtefactRef> | undefined> {
+        const ports = graph.nodes.find(node => node.id === stageId)?.sdkStage?.inputs ?? [];
+        const required = ports.filter(port => port.producer?.kind === "stage");
+        if (!required.length) return {};
+        const inventory = await readSavedArtefacts(this.requests, target);
+        const selected: [string, ArtefactRef][] = [];
+        for (const port of required) {
+            const matching = inventory.filter(({ ref, metadata }) =>
+                metadata.availability === "current" && metadata.pipelineRef === pipeline &&
+                metadata.workflowGraphRevision === graph.revision && metadata.stageId === port.producer?.identity &&
+                metadata.workflowOutputId === port.producer?.outputId && ref.receiptId &&
+                ref.format === port.type && metadata.formatVersion === String(port.version));
+            if (!matching.length) {
+                throw new Error(`Run ${port.producer?.identity} to save a matching receipt for ${port.id}.`);
+            }
+            const input = await vscode.window.showQuickPick(matching.map(({ ref }) => option(ref)),
+                { title: `Saved input for ${port.id}` });
+            if (!input) return undefined;
+            selected.push([port.id, input.ref]);
+        }
+        return Object.fromEntries(selected);
     }
 
     private async asset(location: unknown, convert: boolean): Promise<void> {
@@ -261,11 +299,19 @@ function pipelineMarkup(graph: PipelineGraph): string {
     };
     const slots = (fields: Readonly<Record<string, string>>) => Object.entries(fields)
         .map(([name, value]) => `${escapeHtml(name)} · ${escapeHtml(value)}`).join(", ");
+    const typed = (ports: readonly PipelineSlot[]) => ports.map(port =>
+        escapeHtml([port.id, port.version === undefined ? port.type : `${port.type}@${port.version}`, port.shape,
+            port.producer && `${port.producer.kind} ${port.producer.identity}${port.producer.outputId ? `.${port.producer.outputId}` : ""}`,
+        ].filter(Boolean).join(" · "))).join(", ");
     const stages = graph.nodes.map((node, index) => {
         const parameters = slots(node.parameterTypes ?? {});
-        return `<article id="stage-${index}"><h3>${escapeHtml(node.label)}</h3>
-<p>Inputs ${slots(node.inputTypes)}</p>${parameters ? `<p>Parameters ${parameters}</p>` : ""}<p>Outputs ${slots(node.outputTypes)}</p>
-<p>${escapeHtml(node.destination ?? "")}</p></article>`;
+        const native = node.sdkStage;
+        const action = native ? [`${native.operation}@${native.operationVersion}`, native.executor, native.tool, native.profile,
+            native.location && [native.location.file, native.location.line, native.location.column].filter(part => part != null).join(":"),
+        ].filter(Boolean).join(" · ") : node.destination ?? "";
+        return `<article id="stage-${index}"><h3>${escapeHtml(node.label)}</h3><p>${escapeHtml(action)}</p>
+<p>Inputs ${native ? typed(native.inputs) : slots(node.inputTypes)}</p>${parameters ? `<p>Parameters ${parameters}</p>` : ""}
+<p>Outputs ${native ? typed(native.outputs) : slots(node.outputTypes)}</p></article>`;
     }).join("");
     const connections = Object.entries(graph.dependencies).flatMap(([consumer, producers]) =>
         producers.map(producer => `<li>${label(producer)} <span aria-label="precedes">→</span> ${label(consumer)}</li>`),
@@ -273,11 +319,15 @@ function pipelineMarkup(graph: PipelineGraph): string {
     const conns = connections ? `<h2>Stage dependencies</h2><ul class="connections">${connections}</ul>` : "";
     const handoffs = graph.handoffs.map(edge => `<tr><td>${label(edge.fromNode, edge.fromSlot)}</td>
 <td>${label(edge.toNode, edge.toSlot)}</td><td>${escapeHtml(edge.contract ?? "")}</td></tr>`).join("");
+    const exports = graph.exports?.map(output =>
+        `<li>${escapeHtml(output.id)} · ${label(output.producer.identity, output.producer.outputId)}
+            ${output.destination ? ` → ${escapeHtml(output.destination)}` : ""}</li>`).join("");
     return `<p>${graph.resolved ? "Resolved graph" : "Authored graph"} · ${escapeHtml(graph.revision)}</p>
 <nav aria-label="Pipeline stages"><ol>${graph.nodes.map((node, index) =>
         `<li><a href="#stage-${index}">${escapeHtml(node.label)}</a></li>`).join("")}</ol></nav>
 ${conns}<h2>Stages</h2>${stages}<h2>Typed handoffs</h2><table><thead><tr><th>Producer</th><th>Consumer</th><th>Contract</th></tr></thead>
-<tbody>${handoffs}</tbody></table>${issues(graph.diagnostics)}`;
+<tbody>${handoffs}</tbody></table>${exports ? `<h2>Pipeline outputs</h2><ul>${exports}</ul>` : ""}
+${issues(graph.diagnostics)}`;
 }
 
 function storyboardMarkup(view: StoryboardView): string {

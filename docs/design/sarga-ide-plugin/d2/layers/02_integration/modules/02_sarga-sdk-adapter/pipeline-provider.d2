@@ -34,6 +34,31 @@ SdkCataloguePage: "«record»\nSdkCataloguePage" {
   "+ read(output, page, message) → SdkCataloguePage": ""
 }
 
+SdkResolvedPipeline: "SdkResolvedPipeline" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ scope(request) → SdkBuildScope?": ""
+  "+ graph(scope, request) → Result<PipelineGraph>": ""
+  "+ run(scope, request, operation, sourceCurrent) → Result<PipelineRun>": ""
+}
+
+SdkResolvedPipelineGraph: "SdkResolvedPipelineGraph" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ add(page)": ""
+  "+ build(revision, inputRevision, profile) → PipelineGraph": ""
+}
+
+SdkPipelineRunEvents: "SdkPipelineRunEvents" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ event(envelope)": ""
+  "+ finish(completion) → Result<PipelineRun>": ""
+}
+
+SdkPipelineProvider -> SdkResolvedPipeline: "loads and runs the reviewed graph"
+SdkResolvedPipeline -> SdkResolvedPipelineGraph: "projects SDK graph pages"
+SdkResolvedPipeline -> SdkPipelineRunEvents: "observes the admitted operation"
 SdkPipelineProvider -> SdkPipelineCatalogue: "lists and checks registrations"
 SdkPipelineProvider -> SdkPipelineGraphReader: "projects canonical YAML"
 SdkPipelineCatalogue -> SdkCataloguePage: "validates pagination"

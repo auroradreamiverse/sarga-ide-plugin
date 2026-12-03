@@ -93,28 +93,173 @@ class PipelineServiceIntegrationTest {
         }
     }
 
+    @Test
+    fun publishesReviewedCourseDescriptorReceipt() {
+        val target = target().copy(target = "course")
+        SargaSdkAdapter().use { sdk ->
+            writeIdentity(sdk, target)
+            writeCoursePipeline()
+            compileCoursePlan(target.sdk)
+            val providers = success(sdk.bind(target))
+            val service = PipelineService(providers.pipelines)
+            val entry =
+                success(service.discover(PipelineQuery(target, "course", null, grant(target, "pipeline.discover"))))
+                    .items
+                    .single()
+            val request =
+                PipelineRequest(
+                    target,
+                    checkNotNull(entry.ref),
+                    null,
+                    emptyList(),
+                    null,
+                    grant(target, "pipeline.inspect"),
+                    entry,
+                )
+            val graph = success(service.graph(request))
+            assertTrue(graph.resolved)
+            assertFalse(graph.inputRevision.isNullOrBlank())
+            assertEquals(
+                PipelineHandoff("descriptor", "project", "map", "project", "sarga.artifact.uri"),
+                graph.handoffs.single(),
+            )
+            val input =
+                checkNotNull(
+                    graph.nodes.single { it.id == "map" }.sdkStage,
+                ).inputs.single { it.id == "project" }
+            assertEquals(1, input.version)
+            assertEquals("descriptor", input.producer?.identity)
+            val stage =
+                request.copy(
+                    stageId = "descriptor",
+                    graphRevision = graph.revision,
+                    grant = grant(target, "pipeline.stage"),
+                )
+            rejectUnreviewedRuns(service, stage)
+
+            val operation = service.run(stage)
+            val events = operation.events().use { it.toList() }
+            assertTrue(events.any { it.stage == "descriptor" && it.phase == OperationPhase.RUNNING })
+            val complete = success(checkNotNull(events.last().terminal))
+            assertEquals(mapOf("descriptor" to OperationPhase.COMPLETED), complete.states)
+            val receipt = complete.stageReceipts.getValue("descriptor").single()
+            assertEquals(receipt, complete.evidence.single())
+            assertEquals(operation.id, receipt.producer)
+            val view = success(providers.artefacts.open(receipt))
+            assertEquals(graph.revision, view.metadata["workflowGraphRevision"])
+            assertEquals("project", view.metadata["workflowOutputId"])
+            assertTrue(Files.readString(Path.of(receipt.uri)).contains("EngineAssociation"))
+        }
+    }
+
+    private fun rejectUnreviewedRuns(
+        service: PipelineService,
+        stage: PipelineRequest,
+    ) {
+        val stale = service.run(stage.copy(graphRevision = "stale")).events().use { it.toList().last() }
+        assertEquals(
+            listOf("pipeline.graph-changed"),
+            (stale.terminal as Result.Failure).diagnostics.map { it.code },
+        )
+        val missing = service.run(stage.copy(stageId = "map")).events().use { it.toList().last() }
+        assertEquals(listOf("pipeline.inputs"), (missing.terminal as Result.Failure).diagnostics.map { it.code })
+    }
+
+    private fun writeCoursePipeline() {
+        Files.writeString(
+            root.resolve("sarga.project.json"),
+            """{
+              "schemaVersion":1,"projects":[{"projectPath":":","directory":""}],
+              "targets":[{"id":":course","kind":"MODEL","providerClass":"example.CoursePlan",
+                "sourceRoots":[{"id":"course","sargaRoot":"src/main/sarga","kotlinRoot":"src/main/kotlin"}]}]
+            }""",
+        )
+        Files.writeString(
+            root.resolve("sarga.run.json"),
+            """{"pipelines":[{"id":":course","source":"course.yaml","resultsRoot":"build/results",
+              "catalogues":[{"capabilityId":"sarga.unreal","id":"sarga.unreal.game","version":1}]}]}""",
+        )
+        for (resource in listOf(
+            "Course.sarga" to "src/main/sarga/example/Course.sarga",
+            "course.yaml" to "course.yaml",
+        )) {
+            val file = root.resolve(resource.second)
+            Files.createDirectories(file.parent)
+            checkNotNull(javaClass.getResourceAsStream("/resolved-pipeline/${resource.first}")).use {
+                Files.copy(it, file)
+            }
+        }
+    }
+
+    private fun compileCoursePlan(sdk: String) {
+        val log = root.resolve("compile.log")
+        val process =
+            ProcessBuilder(sdk, "compile", "src/main/sarga", "--output", "build/plans")
+                .directory(root.toFile())
+                .redirectErrorStream(true)
+                .redirectOutput(log.toFile())
+                .start()
+        try {
+            check(
+                process.waitFor(COURSE_COMPILE_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS) &&
+                    process.exitValue() == 0,
+            ) {
+                Files.readString(log)
+            }
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
+        }
+    }
+
     private fun register(id: String) {
-        Files.writeString(root.resolve("sarga.run.json"), """{"pipelines":[{"id":"$id","source":"pipelines/preview.yaml"}]}""")
+        Files.writeString(
+            root.resolve("sarga.run.json"),
+            """{"pipelines":[{"id":"$id","source":"pipelines/preview.yaml"}]}""",
+        )
     }
 
     private fun target(): TargetRef =
-        TargetRef(WorkspaceRef("pipeline", root.toUri(), 1), ":", "main",
-            System.getenv("SARGA_SDK_EXECUTABLE"), "project-revision", SourceDialect.KOTLIN)
-
-    private fun grant(target: TargetRef, action: String) =
-        ActionGrant(target.workspace, action, true, target.graphFingerprint, "approved")
-
-    private fun writeIdentity(sdk: SargaSdkAdapter, target: TargetRef) {
-        val request = ScaffoldRequest(
-            target.workspace, root.toUri(), "preview-studio", "project", target.sdk, target.dialect,
-            "default", emptyList(), emptySet(), emptyList(), true,
+        TargetRef(
+            WorkspaceRef("pipeline", root.toUri(), 1),
+            ":",
+            "main",
+            System.getenv("SARGA_SDK_EXECUTABLE"),
+            "project-revision",
+            SourceDialect.KOTLIN,
         )
+
+    private fun grant(
+        target: TargetRef,
+        action: String,
+    ) = ActionGrant(target.workspace, action, true, target.graphFingerprint, "approved")
+
+    private fun writeIdentity(
+        sdk: SargaSdkAdapter,
+        target: TargetRef,
+    ) {
+        val request =
+            ScaffoldRequest(
+                target.workspace,
+                root.toUri(),
+                "preview-studio",
+                "project",
+                target.sdk,
+                target.dialect,
+                "default",
+                emptyList(),
+                emptySet(),
+                emptyList(),
+                true,
+            )
         val identity = success(sdk.prepareScaffold(request)).single { it.relativePath == "sarga.build.json" }
         Files.write(root.resolve(identity.relativePath), identity.content.toByteArray())
     }
 
-    private fun <T> success(result: Result<T>): T = when (result) {
-        is Result.Success -> result.value
-        is Result.Failure -> error(result.diagnostics.joinToString { it.message })
-    }
+    private fun <T> success(result: Result<T>): T =
+        when (result) {
+            is Result.Success -> result.value
+            is Result.Failure -> error(result.diagnostics.joinToString { it.message })
+        }
 }
+
+private const val COURSE_COMPILE_TIMEOUT_SECONDS = 90L

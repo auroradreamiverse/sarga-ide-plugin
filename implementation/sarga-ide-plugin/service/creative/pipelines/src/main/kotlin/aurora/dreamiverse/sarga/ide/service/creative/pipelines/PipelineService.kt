@@ -13,19 +13,30 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkPipelineAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 
-class PipelineService(private val sdk: SdkPipelineAccess) : PipelinePort {
+/** Validates the approved pipeline selection before forwarding SDK requests and evidence. */
+class PipelineService(
+    private val sdk: SdkPipelineAccess,
+) : PipelinePort {
     private val projector = PipelineProjection()
 
     override fun discover(query: PipelineQuery): Result<Page<PipelineEntry>> {
         if (!approved(query.target, query.grant, "pipeline.discover")) return unapproved()
         return when (val result = sdk.discover(query.copy(term = query.term?.trim()?.takeIf(String::isNotBlank)))) {
-            is Result.Failure -> result
+            is Result.Failure -> {
+                result
+            }
+
             is Result.Success -> {
                 val page = result.value
-                if (page.revision.isBlank() || page.items.any {
-                    it.revision != page.revision || it.ref?.let { ref -> ref.target != query.target } == true
-                }) {
-                    pipelineFailure("pipeline.catalogue-scope", "The CLI catalogue does not match the selected project.")
+                if (page.revision.isBlank() ||
+                    page.items.any {
+                        it.revision != page.revision || it.ref?.let { ref -> ref.target != query.target } == true
+                    }
+                ) {
+                    pipelineFailure(
+                        "pipeline.catalogue-scope",
+                        "The CLI catalogue does not match the selected project.",
+                    )
                 } else {
                     result
                 }
@@ -37,30 +48,51 @@ class PipelineService(private val sdk: SdkPipelineAccess) : PipelinePort {
         if (!approved(request.target, request.grant, "pipeline.inspect")) return unapproved()
         if (!selected(request)) return wrongSelection()
         return when (val result = sdk.graph(request)) {
-            is Result.Failure -> result
-            is Result.Success -> if (result.value.pipeline == request.pipeline) projector.check(result.value) else wrongSelection()
+            is Result.Failure -> {
+                result
+            }
+
+            is Result.Success -> {
+                if (result.value.pipeline ==
+                    request.pipeline
+                ) {
+                    projector.check(result.value)
+                } else {
+                    wrongSelection()
+                }
+            }
         }
     }
 
     override fun run(request: PipelineRequest): Operation<PipelineRun> {
         val action = if (request.stageId == null) "pipeline.run" else "pipeline.stage"
         if (!approved(request.target, request.grant, action)) return PipelineOperation.rejected(unapproved())
-        if (!selected(request) || request.stageId?.isBlank() == true || request.profile?.isBlank() == true ||
-            request.inputs.any { it.target != request.target || it.identity.isBlank() }) {
-            return PipelineOperation.rejected(wrongSelection())
-        }
+        if (!selected(request) || !validRunSelection(request)) return PipelineOperation.rejected(wrongSelection())
         return PipelineOperation(sdk.run(request), request, projector)
+    }
+
+    private fun validRunSelection(request: PipelineRequest): Boolean {
+        val named = request.inputBindings.orEmpty()
+        val selectors = listOfNotNull(request.stageId, request.profile, request.graphRevision) + named.keys
+        val inputs = request.inputs + named.values
+        return selectors.none(String::isBlank) && inputs.all { it.target == request.target && it.identity.isNotBlank() }
     }
 
     private fun selected(request: PipelineRequest): Boolean =
         request.pipeline.target == request.target && request.pipeline.identity.isNotBlank()
 
-    private fun approved(target: TargetRef, grant: ActionGrant?, action: String): Boolean =
+    private fun approved(
+        target: TargetRef,
+        grant: ActionGrant?,
+        action: String,
+    ): Boolean =
         grant != null && grant.trusted && grant.action == action && grant.workspace == target.workspace &&
             grant.selectionFingerprint.isNotBlank() && grant.selectionFingerprint == target.graphFingerprint &&
             grant.confirmation.isNotBlank()
 
-    private fun wrongSelection() = pipelineFailure("pipeline.selection", "Choose the exact pipeline and inputs for this target.")
+    private fun wrongSelection() =
+        pipelineFailure("pipeline.selection", "Choose the exact pipeline and inputs for this target.")
 
-    private fun unapproved() = pipelineFailure("pipeline.unapproved", "Approve the pipeline action for the selected Sarga workspace.")
+    private fun unapproved() =
+        pipelineFailure("pipeline.unapproved", "Approve the pipeline action for the selected Sarga workspace.")
 }
