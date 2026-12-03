@@ -61,11 +61,20 @@ SdkOperation: "SdkOperation<BuildOutput>" {
   "+ cancelThrough(request)": ""
 }
 
+SdkBuildProgress: "SdkBuildProgress" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- reported: Map<String, OperationPhase>": ""
+  "+ publish(event)": ""
+  "+ reconcile(build)": ""
+}
+
 SdkBuildReceipts: "SdkBuildReceipts" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ outputs: List<ArtefactRef>": ""
   "+ record(event) → List<ArtefactRef>": ""
+  "+ stages(build) → List<JsonNode>": ""
   "+ result(build, diagnostics) → BuildOutput": ""
 }
 
@@ -81,7 +90,10 @@ SdkNativeBuild -> SdkBuildCatalogue: "reads and rechecks the approved catalogue 
 SdkNativeBuild -> SdkBuildScope: "pins the project that declares the target"
 SdkBuildCatalogue -> SdkIdeRequests: "lists the selected target's actions"
 SdkNativeBuild -> SdkIdeRequests: "starts the exact selection"
-SdkNativeBuild -> SdkOperation: "forwards native progress and outcome"
+SdkNativeBuild -> SdkOperation: "finishes the operation"
+SdkNativeBuild -> SdkBuildProgress: "forwards stream and terminal stages"
+SdkBuildProgress -> SdkOperation: "publishes stage states"
+SdkBuildProgress -> SdkBuildReceipts: "retains stage outputs"
 SdkNativeBuild -> SdkBuildReceipts: "retains published outputs"
 SdkIdeRequests -> SdkIdeOperation: "returns admission"
 SdkIdeOperation -> SdkIdeRequests: "observes and cancels in the pinned host"

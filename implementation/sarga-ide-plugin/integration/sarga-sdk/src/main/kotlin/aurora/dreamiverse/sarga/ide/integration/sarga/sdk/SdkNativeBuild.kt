@@ -7,7 +7,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
-import com.fasterxml.jackson.databind.JsonNode
 
 /** Selects a declared action and forwards its SDK-owned lifecycle. */
 internal class SdkNativeBuild(
@@ -136,14 +135,17 @@ internal class SdkNativeBuild(
         operation: SdkOperation<BuildOutput>,
     ): Result<BuildOutput> {
         val receipts = SdkBuildReceipts(channel, request, scope, operation.id, reference.id)
+        val progress = SdkBuildProgress(operation, receipts, request.action)
         operation.cancelThrough(reference::cancel)
         return try {
-            val terminal = reference.observe { event -> publish(operation, receipts, event, request.action) }
+            val terminal = reference.observe(progress::publish)
             receipts.record(terminal)
+            val build = terminal.get("result")?.takeUnless { it.isNull }
+            build?.let(progress::reconcile)
             val diagnostics = sdkIdeDiagnostics(terminal)
             when (sdkIdeText(terminal, "status")) {
                 "ok" -> {
-                    val result = Result.success(receipts.result(terminal.required("result"), diagnostics))
+                    val result = Result.success(receipts.result(requireNotNull(build), diagnostics))
                     result.also { operation.finishNative(OperationPhase.COMPLETED, it, receipts.outputs, diagnostics) }
                 }
 
@@ -163,42 +165,6 @@ internal class SdkNativeBuild(
         }
     }
 
-    private fun publish(
-        operation: SdkOperation<BuildOutput>,
-        receipts: SdkBuildReceipts,
-        event: JsonNode,
-        action: String,
-    ) {
-        val state =
-            when (val native = sdkIdeText(event, "state")) {
-                "started" -> OperationPhase.RUNNING
-                "completed" -> OperationPhase.COMPLETED
-                "reused" -> OperationPhase.REUSED
-                "unexecuted", "skipped" -> OperationPhase.SKIPPED
-                "failed" -> OperationPhase.FAILED
-                "cancelled" -> OperationPhase.CANCELLED
-                else -> error("Sarga returned unknown build stage state $native.")
-            }
-        operation.publish(
-            event.path("stageId").textValue() ?: action,
-            state,
-            outputs = receipts.record(event),
-            diagnostics = sdkIdeDiagnostics(event),
-            progress = progress(event.path("progress")),
-        )
-    }
-
-    private fun progress(record: JsonNode): Int? {
-        val total = record.path("total")
-        if (total.isMissingNode) return null
-        val completed = record.path("completed")
-        require(
-            total.isIntegralNumber && total.longValue() > 0 && completed.isIntegralNumber &&
-                completed.longValue() in 0..total.longValue(),
-        ) { "Sarga returned invalid build progress." }
-        return (completed.doubleValue() / total.doubleValue() * PERCENT_SCALE).toInt()
-    }
-
     private fun fail(
         operation: SdkOperation<BuildOutput>,
         receipts: SdkBuildReceipts,
@@ -209,9 +175,5 @@ internal class SdkNativeBuild(
         val result = Result.failure(diagnostics)
         operation.finishNative(phase, result, receipts.outputs, diagnostics)
         return result
-    }
-
-    private companion object {
-        const val PERCENT_SCALE = 100
     }
 }

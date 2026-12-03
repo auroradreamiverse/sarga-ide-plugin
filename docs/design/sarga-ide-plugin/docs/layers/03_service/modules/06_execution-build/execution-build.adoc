@@ -65,9 +65,9 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACNQAAAhGCAIAAACyPoIlAAAALWV
 . Discover the actions advertised by the installed SDK for the selected target. Show the variant, roles, platform, ABI, profile, toolchain, stages and prerequisites.
 . Validate the grant against the selected build action and input revision. For SDK builds, use the exact approved catalogue action. For a qualified Gradle task, verify the imported task and selected target.
 . Invoke the native provider and keep its progress, reuse, cancellation and diagnostic events. Gradle stages publish known compiled archives, validation data, stage snapshots and package resources as they finish.
-. Return artefacts correlated to the target and originating operation. Preserve partial outputs on failed or cancelled builds. A custom task can report completion without a primary artefact when its output receipt is unavailable.
+. Return artefacts correlated to the target and originating operation. Preserve partial outputs and skipped stages on failed or cancelled builds. A custom task can report completion without a primary artefact when its output receipt is unavailable.
 
 == Ownership rules
 
-* Build reuse and caching belong to Gradle and Sarga. Identify packages and binaries from native output receipts.
+* Build reuse and caching belong to Gradle and Sarga. Identify packages and binaries from native output receipts. An authored Unreal plan archive is labelled `sarga-plan-archive`. Show an Unreal game package when the SDK publishes its native package receipt.
 * Packaging support follows the selected toolchain and platform. Keep build and distribution outcomes distinct.

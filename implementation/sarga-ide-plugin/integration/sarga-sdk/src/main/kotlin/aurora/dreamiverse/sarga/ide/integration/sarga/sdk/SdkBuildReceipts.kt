@@ -27,21 +27,33 @@ internal class SdkBuildReceipts(
         return items.map { node ->
             val receipt = decode(node)
             val id = requireNotNull(receipt.ref.receiptId)
-            val previous = recorded.putIfAbsent(id, receipt)
+            val previous = recorded[id]
             require(previous == null || previous == receipt) { "Sarga changed an already published build receipt." }
-            if (previous == null) channel.artefacts.record(receipt.ref)
+            if (previous == null) {
+                val path = Path.of(receipt.ref.uri).toRealPath()
+                require(artefactDigest(path) == receipt.ref.identity) {
+                    "The build output differs from its SDK receipt."
+                }
+                recorded[id] = receipt
+                channel.artefacts.record(receipt.ref)
+            }
             receipt.ref
         }
+    }
+
+    fun stages(build: JsonNode): List<JsonNode> {
+        require(sdkIdeText(build, "operationId") == nativeId) { "Sarga returned a result for another build." }
+        val stages = build.sdkRecords("stages").toList()
+        require(stages.map { sdkIdeText(it, "stageId") }.distinct().size == stages.size) {
+            "Sarga returned duplicate build stages."
+        }
+        return stages
     }
 
     fun result(
         build: JsonNode,
         diagnostics: List<Diagnostic>,
     ): BuildOutput {
-        require(sdkIdeText(build, "operationId") == nativeId) { "Sarga returned a result for another build." }
-        val stages = build.required("stages")
-        require(stages.isArray) { "Sarga returned an invalid list of build stages." }
-        stages.forEach { record(it) }
         val primary = build.get("primaryLaunchReceipt")?.let(::launchReceipt) ?: outputs.singleOrNull()
         val reused = recorded.isNotEmpty() && recorded.values.all { it.reused }
         return BuildOutput(request, primary, outputs, reused, diagnostics)
