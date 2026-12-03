@@ -3,6 +3,7 @@ from dataclasses import asdict, dataclass
 import json
 from hashlib import sha256
 import os
+import re
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -27,6 +28,20 @@ class Finding:
         fields = (self.path, self.tool, self.rule, self.message, self.source)
         return sha256(json.dumps(fields, ensure_ascii=False).encode("utf-8")).hexdigest()
 
+
+    def counted_measure(self) -> tuple[tuple[str, ...], int] | None:
+        if self.tool != "detekt":
+            return None
+        pattern = {
+            "TooManyFunctions": r"with '(\d+)' functions detected",
+            "CyclomaticComplexMethod": r"\(complexity: (\d+)\)",
+        }.get(self.rule)
+        match = re.search(pattern, self.message) if pattern else None
+        if not match:
+            return None
+        start, end = match.span(1)
+        message = self.message[:start] + "N" + self.message[end:]
+        return (self.path, self.tool, self.rule, message, self.source), int(match.group(1))
 
 @dataclass(frozen=True)
 class KotlinQuality:
@@ -94,17 +109,57 @@ class KotlinQuality:
             else:
                 regressions.append(finding)
 
+        regressions, reductions = self.verify_reductions(regressions, remaining, revision)
         (self.reports / "kotlin-findings.json").write_text(json.dumps({
             "adoptionCommit": revision,
             "baselineFindings": total,
             "currentFindings": len(actual),
             "regressions": [asdict(finding) for finding in regressions],
+            "verifiedReductions": reductions,
         }, indent=2) + "\n", encoding="utf-8")
         print(f"ktlint and Detekt reported {len(actual)} findings, including {len(regressions)} regressions.")
         for finding in regressions:
             print(f"{finding.path}:{finding.line}:{finding.column}: {finding.tool}.{finding.rule}: {finding.message}")
         if regressions:
             raise ValueError(f"Kotlin quality found {len(regressions)} regressions")
+
+    def verify_reductions(
+        self, regressions: list[Finding], remaining: Counter, revision: str,
+    ) -> tuple[list[Finding], list[dict]]:
+        if not any(finding.counted_measure() for finding in regressions):
+            return regressions, []
+        with TemporaryDirectory(prefix="sarga-kotlin-adopted-measures-") as directory:
+            adopted = Path(directory)
+            if not KotlinSources(self.repository).baseline(revision, adopted):
+                raise ValueError(f"Could not read the pinned Kotlin quality baseline {revision}")
+            measured = self.analyze(adopted, "adopted-measures")
+
+        by_owner = {}
+        for prior in measured:
+            measure = prior.counted_measure()
+            fingerprint = prior.fingerprint()
+            if measure and remaining[fingerprint]:
+                owner, count = measure
+                by_owner.setdefault(owner, []).append((count, fingerprint))
+
+        unmatched = []
+        reductions = []
+        for finding in regressions:
+            measure = finding.counted_measure()
+            if measure is None:
+                unmatched.append(finding)
+                continue
+            owner, count = measure
+            prior = min(
+                (entry for entry in by_owner.get(owner, ()) if entry[0] > count and remaining[entry[1]]),
+                default=None,
+            )
+            if prior is None:
+                unmatched.append(finding)
+            else:
+                remaining[prior[1]] -= 1
+                reductions.append({"finding": asdict(finding), "adoptedCount": prior[0], "currentCount": count})
+        return unmatched, reductions
 
     def policy_digest(self) -> str:
         with (self.implementation / "gradle/libs.versions.toml").open("rb") as stream:
