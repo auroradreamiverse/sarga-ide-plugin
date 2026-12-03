@@ -236,7 +236,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACNoAAASACAIAAACs5iVLAAAALWV
 |`SdkPipelineProvider`
 |Class
 |`integration.sarga-sdk`
-|Checks the workspace and action and dispatches CLI discovery, inspection and execution.
+|Checks the workspace and action and dispatches CLI discovery, inspection and execution. Inspection requires the selected saved source to exist in the workspace at its reviewed revision.
 |`discover(query: PipelineQuery) → Result<Page<PipelineEntry>>` +
 `graph(request: PipelineRequest) → Result<PipelineGraph>` +
 `run(request: PipelineRequest) → Operation<PipelineRun>`
@@ -253,7 +253,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACNoAAASACAIAAACs5iVLAAAALWV
 |`SdkPipelineGraphReader`
 |Class
 |`integration.sarga-sdk`
-|Projects canonical CLI YAML into an authored graph of declared steps, compositions and handoffs.
+|Projects canonical CLI YAML into an authored graph of declared steps, compositions, ordering dependencies and typed handoffs.
 |`read(file: Path, ref: ArtefactRef) → PipelineGraph`
 |`Load`, `ObjectMapper`, `PipelineNode`, `PipelineHandoff`
 |===

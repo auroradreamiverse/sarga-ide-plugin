@@ -14,6 +14,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkPipelineAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 internal class SdkPipelineProvider(
@@ -91,8 +92,12 @@ internal class SdkPipelineProvider(
     private fun selectedSource(request: PipelineRequest): Path? {
         val ref = request.pipeline
         if (ref.target != request.target || ref.uri.scheme != "file") return null
-        val path = Path.of(ref.uri).toRealPath()
-        return path.takeIf { it.startsWith(root) && Files.isRegularFile(it) && artefactDigest(it) == ref.identity }
+        return try {
+            val path = Path.of(ref.uri).toRealPath()
+            path.takeIf { it.startsWith(root) && Files.isRegularFile(it) && artefactDigest(it) == ref.identity }
+        } catch (_: NoSuchFileException) {
+            null
+        }
     }
 
     private fun approved(target: TargetRef, grant: ActionGrant?, action: String): Boolean =
