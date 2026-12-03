@@ -145,6 +145,7 @@ class SdkLotusBandIntegrationTest {
         val artefacts = value(adapter.bind(target)).artefacts
         val query = ArtefactQuery(target, "jar", archive.producer, null)
         assertEquals(archive, value(artefacts.browse(query)).items.single().ref)
+        assertEquals(archive, value(artefacts.browse(query.copy(format = null, producer = null))).items.single().ref)
         assertTrue(value(artefacts.browse(query.copy(producer = "previous"))).items.isEmpty())
         assertTrue(value(artefacts.browse(query.copy(format = "splan"))).items.isEmpty())
         assertTrue(

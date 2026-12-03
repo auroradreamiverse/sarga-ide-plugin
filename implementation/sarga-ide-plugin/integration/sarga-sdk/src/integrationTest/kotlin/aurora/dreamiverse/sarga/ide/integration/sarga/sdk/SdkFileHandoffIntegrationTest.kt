@@ -111,6 +111,35 @@ class SdkFileHandoffIntegrationTest {
         }
     }
 
+    @Test
+    @Timeout(SDK_TIMEOUT_SECONDS)
+    @EnabledIfEnvironmentVariable(named = "SARGA_LOTUSRING_PROJECT", matches = ".+")
+    fun doesNotRecordANativeArchiveThatWasMovedOutsideTheWorkspace() {
+        val project = copyLotusProject(root, "lotus-band-with-relocated-output")
+        val workspace = WorkspaceRef("lotus-band", project.toUri(), 1L)
+        val launcher = writeSdkLauncher(root, "/sdk-file-handoff.sh")
+        val target = TargetRef(workspace, ":", "band", launcher.toString(), "lotus-band-graph", SourceDialect.KOTLIN)
+        val request = BuildRequest(target, "band", "component", "jvm", "any", null, "compile", grant(target, "compile"))
+        val external = root.resolve("published-band.jar")
+        Files.writeString(project.resolve("relocate-compile-output"), external.toString())
+
+        SargaSdkAdapter().use { adapter ->
+            val operation = adapter.build(request)
+            val events = operation.events().use { it.toList() }
+            val terminal = events.last()
+            assertEquals(OperationPhase.FAILED, terminal.phase)
+            val diagnostic = (terminal.terminal as Result.Failure).diagnostics.single()
+            assertEquals("sdk.build-output", diagnostic.code)
+            assertTrue(diagnostic.message.contains("published archive is outside the workspace"), diagnostic.message)
+            assertTrue(events.all { it.outputs.isEmpty() })
+            val artefacts = value(adapter.bind(target)).artefacts
+            assertTrue(value(artefacts.browse(ArtefactQuery(target, "jar", operation.id, null))).items.isEmpty())
+            ZipFile(external.toFile()).use { archive ->
+                assertTrue(archive.entries().asSequence().any { it.name.endsWith(".splan") })
+            }
+        }
+    }
+
     private fun grant(
         target: TargetRef,
         action: String,

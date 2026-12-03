@@ -134,6 +134,56 @@ class SdkCompileCatalogueIntegrationTest {
         }
     }
 
+    @Test
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun refusesCompileValidationWhenTheRegistrationChangesWithoutChangingTheCount() {
+        val project = copyLotusProject(root, "lotus-edited-catalogue")
+        val launcher = writeSdkLauncher(root, "/sdk-catalogue-reply.sh")
+        val fault = launcher.resolveSibling("fault")
+        val selected = target(project, "band").copy(sdk = launcher.toString())
+        val manifest = project.resolve("sarga.run.json")
+        val json = ObjectMapper()
+        val original = json.readTree(manifest.toFile())
+        val band =
+            original.path("operations").single {
+                it
+                    .path("declaration")
+                    .path("task")
+                    .path("localId")
+                    .asText() == "band"
+            } as ObjectNode
+        val edited = original.deepCopy<ObjectNode>()
+        val operations = edited.putArray("operations")
+        for (index in 1..INITIAL_BAND_VARIANTS) {
+            operations.add(bandVariant(band, index))
+        }
+        json.writeValue(manifest.toFile(), edited)
+        operations.remove(operations.size() - 1)
+        operations.add(band)
+        json.writeValue(project.resolve("sarga.run.updated.json").toFile(), edited)
+        Files.writeString(fault, "operation-registration-changed")
+
+        SargaSdkAdapter().use { adapter ->
+            val stale = adapter.check(compile(selected)) as Result.Failure
+            assertEquals("sdk.compile-selection", stale.diagnostics.single().code)
+            assertEquals(
+                "The CLI project declarations changed during compile validation.",
+                stale.diagnostics.single().message,
+            )
+            assertFalse(Files.exists(project.resolve("build/sarga/ide")))
+
+            Files.delete(fault)
+            assertTrue(value(adapter.check(compile(selected))).isEmpty())
+
+            operations.remove(operations.size() - 1)
+            operations.add(bandVariant(band, INITIAL_BAND_VARIANTS))
+            json.writeValue(project.resolve("sarga.run.updated.json").toFile(), edited)
+            Files.writeString(fault, "operation-registration-changed")
+            val invalidated = adapter.check(compile(selected)) as Result.Failure
+            assertEquals(stale.diagnostics, invalidated.diagnostics)
+        }
+    }
+
     private fun bandVariant(
         band: ObjectNode,
         index: Int,

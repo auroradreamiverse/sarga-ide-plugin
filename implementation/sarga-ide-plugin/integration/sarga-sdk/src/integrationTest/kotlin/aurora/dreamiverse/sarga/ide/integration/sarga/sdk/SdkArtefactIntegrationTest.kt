@@ -67,8 +67,11 @@ class SdkArtefactIntegrationTest {
             assertEquals(selected.identity, view.metadata["sha256"])
             assertNull(view.representation)
             assertEquals("artefact.workspace", failure(artefacts.open(selected.copy(target = stale))))
+            assertEquals("artefact.workspace", failure(artefacts.open(selected.copy(target = null))))
             assertEquals("artefact.workspace", failure(artefacts.browse(ArtefactQuery(stale, null, null, null))))
 
+            val remote = selected.copy(uri = URI.create("https://example.invalid/sarga.build.json"))
+            assertEquals("artefact.location", failure(artefacts.open(remote)))
             val unqualified = selected.copy(uri = URI.create("file:relative-archive"))
             assertEquals("artefact.location", failure(artefacts.open(unqualified)))
             assertEquals("artefact.location", failure(artefacts.open(selected.copy(uri = project.root.toUri()))))

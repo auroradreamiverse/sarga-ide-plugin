@@ -84,7 +84,7 @@ case "${1-}:${2-}:${3-}:${4-}:$fault" in
     -C:*:run:search:operation-wrong-size)
         transform='s/"pageSize":25,/"pageSize":50,/'
         ;;
-    -C:*:run:search:operation-total-changed)
+    -C:*:run:search:operation-total-changed|-C:*:run:search:operation-registration-changed)
         [ "${11-}" = 1 ] || exec "$installed_sdk" "$@"
         transform=''
         ;;
@@ -101,7 +101,7 @@ if [ "$fault" = module-total-changed ]; then
     new_total=$((total + 1))
     pages=$(((new_total + 24) / 25))
     transform="s/\"totalCount\":[0-9]+/\"totalCount\":$new_total/;s/\"pageCount\":[0-9]+/\"pageCount\":$pages/"
-elif [ "$fault" = operation-total-changed ]; then
+elif [ "$fault" = operation-total-changed ] || [ "$fault" = operation-registration-changed ]; then
     mv "$2/sarga.run.updated.json" "$2/sarga.run.json"
 fi
 sed -E "$transform" "$reply"

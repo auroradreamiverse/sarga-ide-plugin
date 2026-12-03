@@ -16,7 +16,13 @@ case "${3-}" in
         ;;
     compile)
         "$installed_sdk" "$@"
-        mv "$7" "$2/moved-code.jar"
+        if [ -f "$2/relocate-compile-output" ]; then
+            destination=$(cat "$2/relocate-compile-output")
+            mv "$7" "$destination"
+            ln -s "$destination" "$7"
+        else
+            mv "$7" "$2/moved-code.jar"
+        fi
         ;;
     *)
         exec "$installed_sdk" "$@"

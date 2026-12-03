@@ -58,7 +58,15 @@ internal class SdkExecutionProvider(
                 } else if (!Files.isRegularFile(output)) {
                     sdkFailure("sdk.build-output", "Sarga compilation did not publish the requested archive: $output")
                 } else {
-                    val artefact = ArtefactRef(output.toUri(), "jar", artefactDigest(output), request.target, id, null)
+                    val published = output.toRealPath()
+                    if (!published.startsWith(root.toRealPath())) {
+                        return@SdkOperation sdkFailure(
+                            "sdk.build-output",
+                            "The published archive is outside the workspace: $output",
+                        )
+                    }
+                    val artefact =
+                        ArtefactRef(output.toUri(), "jar", artefactDigest(published), request.target, id, null)
                     channel.artefacts.record(artefact)
                     Result.success(BuildOutput(request, artefact, listOf(artefact), false, emptyList()))
                 }

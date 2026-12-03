@@ -116,11 +116,19 @@ internal class SdkPipelineCatalogue(
         return cursor.substringAfter(':', "").toIntOrNull()?.takeIf { it > 1 && cursor.substringBefore(':') == queryPin }
     }
 
-    private fun revision(): String = hash(listOf("sarga.build.json", "sarga.run.json", "sarga.project.json")
-        .joinToString("|") { name ->
-            val file = root.resolve(name)
-            if (Files.notExists(file, NOFOLLOW_LINKS)) "$name:absent" else "$name:${artefactDigest(checkedFile(file))}"
-        })
+    /** Pins the project declarations used by the native catalogues. */
+    fun revision(): String {
+        val pins =
+            listOf("sarga.build.json", "sarga.run.json", "sarga.project.json").joinToString("|") { name ->
+                val file = root.resolve(name)
+                if (Files.notExists(file, NOFOLLOW_LINKS)) {
+                    "$name:absent"
+                } else {
+                    "$name:${artefactDigest(checkedFile(file))}"
+                }
+            }
+        return hash(pins)
+    }
 
     private fun requiredText(node: JsonNode, key: String): String =
         requireNotNull(node.path(key).takeIf(JsonNode::isTextual)?.textValue()?.takeIf(String::isNotBlank)) {

@@ -20,26 +20,38 @@ internal class SdkCompileSelection(
         if (!canSearchOperations && !canSearchPipelines) {
             return channel.unsupported("validation of the requested compile selection")
         }
+        val catalogue = SdkPipelineCatalogue(channel, reports, root.toRealPath())
+        val revision = catalogue.revision()
         val operation =
             if (canSearchOperations) findOperation(target, selector) else Result.success(false)
-        return when (operation) {
-            is Result.Failure -> {
-                operation
-            }
+        val result =
+            when (operation) {
+                is Result.Failure -> {
+                    operation
+                }
 
-            is Result.Success -> {
-                if (operation.value) Result.success(emptyList()) else checkPipeline(target, selector)
+                is Result.Success -> {
+                    if (operation.value) Result.success(emptyList()) else checkPipeline(target, selector, catalogue)
+                }
             }
+        return if (revision != catalogue.revision()) {
+            sdkFailure(
+                "sdk.compile-selection",
+                "The CLI project declarations changed during compile validation.",
+            )
+        } else {
+            result
         }
     }
 
     private fun checkPipeline(
         target: TargetRef,
         selector: String,
+        catalogue: SdkPipelineCatalogue,
     ): Result<List<Diagnostic>> {
         val pipeline =
             if ("run pipeline search" in channel.commands) {
-                SdkPipelineCatalogue(channel, reports, root.toRealPath()).find(target, selector)
+                catalogue.find(target, selector)
             } else {
                 Result.success(null)
             }
