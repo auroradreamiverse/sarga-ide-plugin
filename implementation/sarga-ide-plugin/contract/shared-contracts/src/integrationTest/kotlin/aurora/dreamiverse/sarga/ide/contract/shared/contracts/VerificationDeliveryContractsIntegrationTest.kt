@@ -64,5 +64,7 @@ class VerificationDeliveryContractsIntegrationTest {
         assertEquals("Preview scene opened.\n", Files.readString(Path.of(receipt.evidence.single().uri)))
         assertEquals("""{"delivered":"build-1"}""", Files.readString(Path.of(receipt.receipt!!.uri)))
         assertEquals("delivered", receipt.status)
+        assertEquals("build-identity", comparison.kind)
+        assertEquals(OperationPhase.COMPLETED, pass.taskPhase)
     }
 }

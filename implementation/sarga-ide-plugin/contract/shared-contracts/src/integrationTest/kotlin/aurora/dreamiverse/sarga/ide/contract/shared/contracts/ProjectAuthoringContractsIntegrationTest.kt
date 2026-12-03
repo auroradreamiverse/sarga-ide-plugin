@@ -38,7 +38,8 @@ class ProjectAuthoringContractsIntegrationTest {
         val previousSettings = Files.readAllBytes(settings)
         val updatedSettings = previousSettings.decodeToString() + "include(\":preview\")\n"
         val settingsChange = FileChange(settings.toUri(), hash(previousSettings), Bytes(updatedSettings.toByteArray()))
-        val sourceChange = FileChange(destination.resolve(starter.relativePath).toUri(), null, starter.content)
+        val sourceChange =
+            FileChange(destination.resolve(starter.relativePath).toUri(), null, starter.content, starter.executable)
         val plan =
             ScaffoldPlan(
                 request.workspace,
@@ -70,6 +71,9 @@ class ProjectAuthoringContractsIntegrationTest {
         assertNull(plan.changes.last().before)
         assertEquals(destination.resolve(starter.relativePath).toUri(), plan.changes.last().path)
         assertEquals(SourceDialect.KOTLIN, request.dialect)
+        assertEquals("scene-review", request.starter)
+        assertTrue(!request.wrapper && plan.changes.none(FileChange::executable))
+        assertEquals("sha256", checkNotNull(plan.changes.first().before).algorithm)
     }
 
     @Test
@@ -77,7 +81,8 @@ class ProjectAuthoringContractsIntegrationTest {
         val source = authoringSource("val preview = true\n")
         val target = source.target
         val sourceRoot = root.resolve("src/main/sarga").toUri()
-        val dependency = DependencyView("studio:review-assets:1.0", "library", sourceRoot, null)
+        val binary = ArtefactRef(root.resolve("review-assets.jar").toUri(), "jar", "assets-v1", target, "gradle", null)
+        val dependency = DependencyView("studio:review-assets:1.0", "library", sourceRoot, binary)
         val outputRoot = root.resolve("build/preview").toUri()
         val model =
             TargetModel(
@@ -87,25 +92,56 @@ class ProjectAuthoringContractsIntegrationTest {
                 listOf(dependency),
                 listOf("preview"),
                 CapabilitySet(setOf("authoring"), emptyMap(), target.graphFingerprint),
+                kind = "model",
+                resourceOnly = false,
             )
         val snapshot = ProjectSnapshot(target.workspace, target.dialect, listOf(model), target, emptyList())
         val grant = ActionGrant(target.workspace, "task.run", true, target.graphFingerprint, "check-preview")
         val task = GradleTaskRequest(target, ":preview:check", listOf("--offline"), grant)
         val imported = GradleBuildModel(snapshot, listOf(task.taskPath), listOf(outputRoot))
         val build = imported.copy(outputsByTask = mapOf(task.taskPath to model.outputs))
+        val preview =
+            BuildRequest(
+                target,
+                "preview",
+                "client",
+                "macos",
+                "arm64",
+                "preview",
+                "build",
+                ActionGrant(target.workspace, "build", true, target.graphFingerprint, "build-preview"),
+            )
+        val queued = task.copy(build = preview)
 
         assertTrue(imported.outputsByTask.isEmpty())
+        assertEquals(listOf("--offline"), queued.arguments)
+        assertEquals(target.workspace, queued.grant.workspace)
+        assertEquals(target, queued.target)
+        assertEquals(queued.target, queued.build?.target)
+        verifyImportedTarget(build, queued.taskPath, model)
+    }
+
+    private fun verifyImportedTarget(
+        build: GradleBuildModel,
+        taskPath: String,
+        expected: TargetModel,
+    ) {
+        val imported = build.project.targets.single()
+        assertEquals(expected.ref, build.project.active)
+        assertEquals("model", imported.kind)
+        assertEquals(false, imported.resourceOnly)
+        assertEquals(expected.sources, imported.sources)
+        assertEquals(listOf("preview"), imported.profileIds)
+        assertTrue("authoring" in imported.capabilities.available)
+        assertTrue(imported.buildActions.isEmpty() && imported.buildActionDiagnostics.isEmpty())
+        assertEquals(listOf(taskPath), build.taskPaths)
+        assertEquals(build.outputRoots, build.outputsByTask[taskPath])
+        val dependency = imported.dependencies.single()
+        assertEquals("studio:review-assets:1.0", dependency.coordinate)
+        assertEquals("library", dependency.kind)
+        assertEquals(imported.sources.single(), dependency.sources)
+        assertEquals("assets-v1", dependency.binary?.identity)
         assertNull(dependency.scope)
-        assertEquals(target.dialect, build.project.active?.dialect)
-        assertEquals(model.outputs, build.outputsByTask[task.taskPath])
-        assertEquals(
-            "studio:review-assets:1.0",
-            build.project.targets
-                .single()
-                .dependencies
-                .single()
-                .coordinate,
-        )
     }
 
     @Test
@@ -114,7 +150,10 @@ class ProjectAuthoringContractsIntegrationTest {
         val start = source.text.indexOf("inp")
         val selection = Range(start, start + "inp".length)
         val span = SourceSpan(source.uri, source.version, selection)
-        val query = SourceQuery(source, "complete", selection.end, selection, "inp", null)
+        val peer = source.copy(uri = source.uri.resolve("Scene.sarga"), text = "val scene = \"studio\"\n")
+        val singleDocument = SourceQuery(source, "complete", selection.end, selection, "inp", null)
+        assertTrue(singleDocument.relatedDocuments.isEmpty())
+        val query = singleDocument.copy(relatedDocuments = listOf(peer))
         val catalogue = catalogueFor(source.target)
         val entry = "input(\"scene\")"
         val item =
@@ -155,6 +194,44 @@ class ProjectAuthoringContractsIntegrationTest {
         assertEquals(source.version, edit.span.revision)
         assertEquals(catalogue.moduleFingerprints, completion.context.moduleFingerprints)
         assertTrue(item.id in completion.context.accessibleExports)
+        verifyCompletionContext(query, completion, catalogue)
+        assertEquals("function", analysis.outline.single().kind)
+        assertEquals(item.signature, analysis.outline.single().detail)
+        assertNull(edit.span.contentDigest)
+    }
+
+    private fun verifyCompletionContext(
+        query: SourceQuery,
+        completion: CompletionResult,
+        catalogue: CatalogueRef,
+    ) {
+        val context = completion.context
+        assertEquals("complete", query.action)
+        assertNull(query.cursor)
+        val selection = checkNotNull(query.selection)
+        assertEquals(query.text, query.source.text.substring(selection.start, selection.end))
+        assertEquals(query.source.target, query.relatedDocuments.single().target)
+        assertEquals(query.source, context.source)
+        assertEquals(selection.end, context.offset)
+        assertEquals("PipelineDocumentBuilder", context.receiver)
+        assertEquals("SourceBinding", context.expectedType)
+        assertTrue(!context.incomplete)
+        assertEquals(completion.items, context.symbols)
+        assertEquals(query.source.target.dialect, catalogue.dialect)
+        assertEquals("catalogue-kotlin.json", Path.of(catalogue.uri).fileName.toString())
+        assertEquals("2", catalogue.schema)
+        assertEquals("catalogue-v1", catalogue.fingerprint)
+        assertEquals("sdk-source-v1", catalogue.sourceRevision)
+        val item = completion.items.single()
+        assertTrue(item.label.startsWith(checkNotNull(query.text)))
+        val placeholder = item.placeholders.single()
+        assertEquals("scene", item.insertion.substring(placeholder.start, placeholder.end))
+        assertEquals(item.insertion, item.edit?.replacement)
+        assertTrue(item.imports.isEmpty() && item.additionalEdits.isEmpty())
+        assertEquals("Declare the scene binding.", item.doc)
+        val editPlan = EditPlan(query.source.target, listOf(checkNotNull(item.edit)), completion.diagnostics)
+        assertEquals(query.source.target, editPlan.target)
+        assertTrue(editPlan.diagnostics.isEmpty())
     }
 
     private fun authoringSource(text: String): SourceSnapshot {

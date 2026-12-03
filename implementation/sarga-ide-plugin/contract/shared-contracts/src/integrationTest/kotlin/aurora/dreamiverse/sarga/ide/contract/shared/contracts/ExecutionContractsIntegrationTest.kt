@@ -33,18 +33,18 @@ class ExecutionContractsIntegrationTest {
         val runOnly = BuildRunRequest(output.request, launch.request)
         val combined = runOnly.copy(debugGrant = debug)
         val run = RunRef("client-1", artifact, launch.destination.id, combined.build.role, "1422")
-        val session = RunSession("preview-1", launch, listOf(run), OperationPhase.RUNNING, emptyList())
-        val completion =
-            OperationEvent(
-                "build-preview",
-                2L,
-                "build",
-                OperationPhase.REUSED,
-                null,
-                output.produced,
-                output.diagnostics,
-                Result.success(output),
+        val log = Files.writeString(root.resolve("preview.log"), "Preview scene opened.\n")
+        val session =
+            RunSession(
+                "preview-1",
+                launch,
+                listOf(run),
+                OperationPhase.RUNNING,
+                emptyList(),
+                liveLogs = listOf(log.toUri()),
+                nativeState = "ready",
             )
+        val completion = reusedBuildEvent(output)
 
         assertTrue(output.reused)
         assertEquals(output.primary, session.roles.single().build)
@@ -56,6 +56,7 @@ class ExecutionContractsIntegrationTest {
         assertNull(completion.snapshot)
         assertNull(completion.elapsed)
         assertEquals("client", session.roles.single().role)
+        verifyReadyDestination(session)
         assertTrue(
             Files.isRegularFile(
                 Path.of(
@@ -65,6 +66,21 @@ class ExecutionContractsIntegrationTest {
                 ),
             ),
         )
+    }
+
+    private fun verifyReadyDestination(session: RunSession) {
+        val destination = session.launch.destination
+        val archive = checkNotNull(session.launch.resolvedBuild)
+        assertTrue(archive.format in destination.launchFormats)
+        assertTrue(
+            destination.acceptsArguments &&
+                session.launch.request.arguments
+                    .isNotEmpty(),
+        )
+        assertEquals("1", destination.version)
+        assertTrue(session.nativeState in destination.readiness)
+        assertNull(session.installReceiptId)
+        assertEquals("Preview scene opened.\n", Files.readString(Path.of(session.liveLogs.single())))
     }
 
     @Test
@@ -78,7 +94,7 @@ class ExecutionContractsIntegrationTest {
         val authored = spanOf(source, 5L, "rig")
         val native = spanOf(nativeFile, 2L, "MakeRig")
         val mapping = DebugSourceMapping(artifact.identity, native, authored)
-        val breakpoint = BreakpointSpec(authored, "camera.isActive", null, null, null)
+        val breakpoint = BreakpointSpec(authored, "camera.isActive", 2, null, null)
         val binding = BreakpointBinding(breakpoint, "verified", native, null, mapping)
         val update = BreakpointUpdate(source.toUri(), "camera-source-v5", listOf(breakpoint))
         val thread = DebugThread("game-thread", "Game Thread")
@@ -103,6 +119,7 @@ class ExecutionContractsIntegrationTest {
                 value,
                 thread.id,
                 "breakpoint",
+                allThreadsStopped = true,
             )
         val command = breakpointCommand(snapshot, update)
 
@@ -124,6 +141,32 @@ class ExecutionContractsIntegrationTest {
         )
         assertEquals("rig", textAt(requireNotNull(snapshot.frames.single().authored)))
         assertEquals("MakeRig", textAt(requireNotNull(snapshot.bindings.single().native)))
+        verifyBreakpointStop(snapshot, update)
+    }
+
+    private fun verifyBreakpointStop(
+        snapshot: DebugSnapshot,
+        update: BreakpointUpdate,
+    ) {
+        val binding = snapshot.bindings.single()
+        assertEquals("verified", binding.state)
+        assertNull(binding.diagnostic)
+        val spec = update.breakpoints.single()
+        val mapping = checkNotNull(binding.mapping)
+        assertEquals(update.source, mapping.authored.uri)
+        assertEquals(binding.native, mapping.native)
+        assertEquals("camera-source-v5", update.sourceFingerprint)
+        assertEquals("camera.isActive", spec.condition)
+        assertEquals(2, spec.hitCount)
+        assertTrue(spec.logMessage == null && spec.exception == null)
+        assertEquals("breakpoint", snapshot.stopReason)
+        assertEquals(true, snapshot.allThreadsStopped)
+        assertNull(snapshot.exitCode)
+        assertTrue(snapshot.diagnostics.isEmpty())
+        val frame = snapshot.frames.single()
+        assertEquals("Camera setup", frame.title)
+        assertEquals(checkNotNull(snapshot.evaluation).display, frame.values.single().display)
+        assertNull(binding.sourceEvidence)
     }
 
     @Test
@@ -145,10 +188,18 @@ class ExecutionContractsIntegrationTest {
                 listOf(value),
                 query.entity,
             )
-        val observed = initial.copy(settings = mapOf("camera" to value.display))
+        val observed =
+            initial.copy(
+                settings = mapOf("camera" to value.display),
+                revision = "observation-7",
+                profile = "preview",
+                captureKinds = listOf("snapshot"),
+            )
         val event = GameplayEvent(run, observed.sequence, "camera.changed", observed.entity, observed.values, authored)
         val grant = ActionGrant(target.workspace, "capture", true, artifact.identity, "capture-camera")
-        val request = CaptureRequest(query, "snapshot", Duration.ofSeconds(1), grant)
+        val pending = CaptureRequest(query, "snapshot", Duration.ofSeconds(1), grant)
+        assertNull(pending.reviewedObservation)
+        val request = pending.copy(reviewedObservation = observed)
         val file = Files.writeString(root.resolve("camera-capture.json"), """{"camera":"orbit"}""")
         val receipt =
             RuntimeCapture(
@@ -160,7 +211,13 @@ class ExecutionContractsIntegrationTest {
                 observed.settings,
                 request.kind,
             )
-        val result = receipt.copy(world = query.world, entity = query.entity, observationSequence = event.sequence)
+        val result =
+            receipt.copy(
+                world = query.world,
+                entity = query.entity,
+                observationSequence = event.sequence,
+                observationRevision = observed.revision,
+            )
 
         assertEquals(request.query.run, result.run)
         assertEquals(request.query.observedAt, result.observationSequence)
@@ -171,6 +228,31 @@ class ExecutionContractsIntegrationTest {
         assertEquals(event.values.single().display, result.settings["camera"])
         assertEquals("""{"camera":"orbit"}""", Files.readString(Path.of(result.artefact.uri)))
         assertEquals("orbit", textAt(requireNotNull(result.artefact.source)))
+        verifyReviewedCapture(request, result, event)
+    }
+
+    private fun verifyReviewedCapture(
+        request: CaptureRequest,
+        result: RuntimeCapture,
+        event: GameplayEvent,
+    ) {
+        val observation = checkNotNull(request.reviewedObservation)
+        val reading = observation.values.single()
+        assertEquals(observation.run, event.run)
+        assertEquals(result.run, observation.run)
+        assertEquals("live", observation.mode)
+        assertEquals(setOf("pose"), request.query.topics)
+        assertNull(request.query.recordedReceiptId)
+        assertEquals("String", reading.type)
+        assertEquals(reading.display, textAt(checkNotNull(reading.source)))
+        assertTrue(observation.sources.isEmpty())
+        assertTrue(result.kind in observation.captureKinds)
+        assertEquals(request.grant.selectionFingerprint, result.run.build.identity)
+        assertEquals(Duration.ofSeconds(1), request.duration)
+        assertEquals(observation.revision, result.observationRevision)
+        assertEquals(observation.profile, result.profile)
+        assertEquals("review", result.scene)
+        assertNull(result.frame)
     }
 
     @Test
@@ -184,6 +266,7 @@ class ExecutionContractsIntegrationTest {
         assertNull(frame.mapping)
         assertNull(binding.mapping)
         assertNull(binding.native)
+        assertNull(binding.authored)
         assertEquals("rig", textAt(binding.spec.location))
     }
 
@@ -210,7 +293,18 @@ class ExecutionContractsIntegrationTest {
         val path = Files.writeString(root.resolve("preview-build.json"), """{"variant":"preview","role":"client"}""")
         val build = ArtefactRef(path.toUri(), "json", "preview-build-1", target, "build", null)
         val capabilities = CapabilitySet(setOf("run", "debug", "inspect"), emptyMap(), target.graphFingerprint)
-        val destination = RunDestination("desktop", "macos", "local", "1", "arm64", capabilities)
+        val destination =
+            RunDestination(
+                "desktop",
+                "macos",
+                "local",
+                "1",
+                "arm64",
+                capabilities,
+                launchFormats = listOf("json"),
+                readiness = listOf("ready"),
+                acceptsArguments = true,
+            )
         val grant = ActionGrant(workspace, "run", true, build.identity, "launch-preview")
         val request =
             LaunchRequest(
@@ -240,3 +334,15 @@ class ExecutionContractsIntegrationTest {
     private fun textAt(span: SourceSpan): String =
         Files.readString(Path.of(span.uri)).substring(span.range.start, span.range.end)
 }
+
+private fun reusedBuildEvent(output: BuildOutput): OperationEvent<BuildOutput> =
+    OperationEvent(
+        "build-preview",
+        2L,
+        "build",
+        OperationPhase.REUSED,
+        null,
+        output.produced,
+        output.diagnostics,
+        Result.success(output),
+    )
