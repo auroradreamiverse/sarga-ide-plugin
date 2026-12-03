@@ -28,7 +28,7 @@ internal class SdkPipelineGraphReader {
         val raw = Files.newInputStream(file).use { Load(yaml).loadFromInputStream(it) }
         val document = json.valueToTree<JsonNode>(raw)
         val pipeline = document.path("pipeline")
-        require(document.path("schema_version").intValue() == 1 && type(pipeline) != null) {
+        require(positiveVersion(document.path("schema_version")) == 1 && type(pipeline) != null) {
             "The CLI returned an unsupported pipeline document."
         }
         val declared = fields(pipeline.path("steps")) + fields(pipeline.path("compose"))
@@ -141,8 +141,12 @@ internal class SdkPipelineGraphReader {
         if (binding.isArray) binding.toList() else listOf(binding)
 
     private fun type(value: JsonNode): String? {
-        val id = value.path("id").textValue() ?: return null
-        val version = value.path("version").intValue()
-        return if (id.isNotBlank() && version > 0) "$id@$version" else null
+        val id = value.path("id").textValue()?.takeIf(String::isNotBlank) ?: return null
+        return positiveVersion(value.path("version"))?.let { version -> "$id@$version" }
+    }
+
+    private fun positiveVersion(value: JsonNode): Int? {
+        if (!value.isIntegralNumber || !value.canConvertToInt()) return null
+        return value.intValue().takeIf { it > 0 }
     }
 }

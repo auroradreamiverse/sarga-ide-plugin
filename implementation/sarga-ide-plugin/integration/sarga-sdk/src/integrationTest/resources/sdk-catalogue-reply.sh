@@ -7,6 +7,14 @@ installed_sdk=$(cat "$directory/installed-sdk")
 fault=$(cat "$directory/fault")
 
 case "${1-}:${2-}:${3-}:${4-}:$fault" in
+    --version::::version-multiple-lines)
+        "$installed_sdk" "$@"
+        printf 'SDK launcher status\n'
+        exit
+        ;;
+    --version::::version-without-revision)
+        transform='s/^Sarga .*/Sarga /'
+        ;;
     --help::::missing-command)
         transform='/^  modules list /d'
         ;;
@@ -27,6 +35,18 @@ case "${1-}:${2-}:${3-}:${4-}:$fault" in
         ;;
     --help::::missing-search-commands)
         transform='/^  run search /d; /^  run pipeline search /d'
+        ;;
+    modules:list:--format:json:module-error-stderr)
+        exec "$installed_sdk" modules list --format json --page 0
+        ;;
+    modules:list:--format:json:module-error-stdout)
+        exec "$installed_sdk" modules list --format json --page 0 2>&1
+        ;;
+    modules:list:--format:json:module-error-silent)
+        exec "$installed_sdk" modules list --format json --page 0 >/dev/null 2>&1
+        ;;
+    modules:list:--format:json:module-empty-response)
+        exec "$installed_sdk" "$@" >/dev/null
         ;;
     modules:list:--format:json:module-missing-total)
         transform='s/,"totalCount":[0-9]+//'

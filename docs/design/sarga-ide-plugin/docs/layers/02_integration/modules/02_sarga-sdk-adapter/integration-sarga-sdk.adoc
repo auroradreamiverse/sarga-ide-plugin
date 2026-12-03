@@ -275,7 +275,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACNoAAAfkCAIAAAAOa3KaAAAABmJ
 
 === Bind selected SDK
 
-. Resolve the requested SDK for the workspace and read its versioned capabilities.
+. Resolve the requested SDK for the workspace. Require one version line identifying the SDK before reading its command and module catalogues.
 . Run starter initialization through the bound SDK when a workspace is selected. Closing that workspace stops its SDK processes and rejects new commands and output staging from retained providers.
 . Preserve native command diagnostics and report the process exit code when SDK discovery or initialization produces no diagnostic output.
 . Bind only the operations reported by the selected Sarga SDK CLI. Feed SDK-backed source context, diagnostics and verified edits to Authoring services. Use SDK views for compiled artefacts, plan and native output inspection. Where the CLI lacks a capability, report the prerequisite to the shared client so the IDE can disable that action.
@@ -296,7 +296,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACNoAAAfkCAIAAAAOa3KaAAAABmJ
 
 . Read `run pipeline list` or `run pipeline search` as JSON. A blank search lists registrations. Match the continuation to the selected target, search and observed project declaration revision. Reject pages beyond the catalogue. Recheck the declarations before interpreting the CLI result and after reading the saved receipts. Request a refresh when the registration changes during discovery.
 . Check the selected SDK's advertised command surface before inspecting or running a pipeline. Report missing conversion and registered execution separately so the editor can explain which action the installed SDK supports.
-. Check the selected file path and fingerprint before and after `convert --pipeline … --to yaml`. Report a changed or removed source and discard the temporary conversion even when the CLI exits with an error. Preserve the native diagnostic for an unchanged source. Display declared structure through the versioned conversion format.
+. Check the selected file path and fingerprint before and after `convert --pipeline … --to yaml`. Report a changed or removed source and discard the temporary conversion even when the CLI exits with an error. Preserve the native diagnostic for an unchanged source. Require supported integral schema and pipeline versions. Display declared structure and retain only type annotations with valid versions.
 . Resolve the reviewed registration again before calling `run -pipeline`. Use the native exit status for the operation outcome and attach its command log to the exact selection and any diagnostic supplied by that log. A native interruption ends the run as cancelled and retains its log receipt. Leave stage state absent when the CLI supplies whole-process status.
 
 === Dispatch and correlate

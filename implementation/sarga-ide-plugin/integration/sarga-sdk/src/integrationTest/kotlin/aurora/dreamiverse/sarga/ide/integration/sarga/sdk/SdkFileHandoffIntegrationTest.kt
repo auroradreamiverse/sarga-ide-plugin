@@ -7,6 +7,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkPipelineAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -39,28 +40,12 @@ class SdkFileHandoffIntegrationTest {
         val project = InstalledSdkProject(root)
         val installed = project.initialize()
         val target = installed.copy(sdk = writeSdkLauncher(root, "/sdk-file-handoff.sh").toString())
-        val reference = Path.of(checkNotNull(System.getenv("SARGA_REFERENCE_CHECKOUT")))
-        val authored = reference.resolve("examples/blender/acting/pipelines/preview.yaml")
-        val source = Files.copy(authored, project.root.resolve("preview.yaml"))
-        Files.writeString(
-            project.root.resolve("sarga.run.json"),
-            """{"pipelines":[{"id":":acting-preview","source":"preview.yaml"}]}""",
-        )
+        val source = registerPreview(project.root)
+        val authored = Files.readString(source)
 
         SargaSdkAdapter().use { adapter ->
             val pipelines = value(adapter.bind(target)).pipelines
-            val query = PipelineQuery(target, ":acting-preview", null, grant(target, "pipeline.discover"))
-            val entry = value(pipelines.discover(query)).items.single()
-            val inspection =
-                PipelineRequest(
-                    target,
-                    checkNotNull(entry.ref),
-                    null,
-                    emptyList(),
-                    null,
-                    grant(target, "pipeline.inspect"),
-                    entry,
-                )
+            val inspection = inspectPreview(pipelines, target)
 
             val moveBefore = project.root.resolve("move-before-conversion")
             if (moveBeforeConversion) Files.createFile(moveBefore)
@@ -68,13 +53,13 @@ class SdkFileHandoffIntegrationTest {
             assertEquals("pipeline.source-changed", changed.diagnostics.single().code)
             assertFalse(Files.exists(source))
             val moved = project.root.resolve("moved-preview.yaml")
-            assertEquals(Files.readString(authored), Files.readString(moved))
+            assertEquals(authored, Files.readString(moved))
             val scratch = Path.of(Files.readString(project.root.resolve("conversion-output-path")).trim()).parent
             assertFalse(Files.exists(scratch))
 
             Files.deleteIfExists(moveBefore)
             Files.move(moved, source)
-            val unsupported = Files.createFile(project.root.resolve("unsupported-conversion"))
+            val unsupported = Files.writeString(project.root.resolve("conversion-fault"), "unsupported-schema")
             val incompatible = pipelines.graph(inspection) as Result.Failure
             assertEquals("pipeline.graph", incompatible.diagnostics.single().code)
             assertEquals(
@@ -87,6 +72,64 @@ class SdkFileHandoffIntegrationTest {
 
             val restored = value(pipelines.graph(inspection))
             assertEquals(listOf("performance", "preview"), restored.nodes.map { it.id })
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "fractional-schema",
+            "oversized-schema",
+            "fractional-identity",
+            "oversized-identity",
+            "duplicate-node",
+        ],
+    )
+    @EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
+    fun rejectsInvalidNativeGraphIdentity(mode: String) {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize().copy(sdk = writeSdkLauncher(root, "/sdk-file-handoff.sh").toString())
+        val source = registerPreview(project.root)
+        val original = Files.readString(source)
+        Files.writeString(project.root.resolve("conversion-fault"), mode)
+
+        SargaSdkAdapter().use { adapter ->
+            val pipelines = value(adapter.bind(target)).pipelines
+            val inspection = inspectPreview(pipelines, target)
+            val diagnostic = (pipelines.graph(inspection) as Result.Failure).diagnostics.single()
+            val expected =
+                if (mode == "duplicate-node") {
+                    "The pipeline declaration contains duplicate node IDs."
+                } else {
+                    "The CLI returned an unsupported pipeline document."
+                }
+            assertEquals("pipeline.graph", diagnostic.code)
+            assertEquals(expected, diagnostic.message)
+            assertEquals(original, Files.readString(source))
+            val output = Path.of(Files.readString(project.root.resolve("conversion-output-path")).trim())
+            assertFalse(Files.exists(output.parent))
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
+    fun keepsValidBindingsVisibleWhenNativeTypesHaveInvalidVersions() {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize().copy(sdk = writeSdkLauncher(root, "/sdk-file-handoff.sh").toString())
+        registerPreview(project.root)
+        Files.writeString(project.root.resolve("conversion-fault"), "invalid-type-versions")
+
+        SargaSdkAdapter().use { adapter ->
+            val pipelines = value(adapter.bind(target)).pipelines
+            val graph = value(pipelines.graph(inspectPreview(pipelines, target)))
+            val performance = graph.nodes.single { it.id == "performance" }
+            val preview = graph.nodes.single { it.id == "preview" }
+            assertEquals("performance", performance.label)
+            assertFalse("native-dependencies" in performance.inputTypes)
+            assertFalse("blender" in preview.inputTypes)
+            assertEquals("sarga.acting.blender-preview@1", preview.inputTypes["subject"])
+            assertEquals("sarga.audio.native-clip-bundle@1", performance.inputTypes["audio"])
+            assertEquals("performance", graph.handoffs.single().fromNode)
         }
     }
 
@@ -144,6 +187,27 @@ class SdkFileHandoffIntegrationTest {
                 assertTrue(archive.entries().asSequence().any { it.name.endsWith(".splan") })
             }
         }
+    }
+
+    private fun registerPreview(project: Path): Path {
+        val reference = Path.of(checkNotNull(System.getenv("SARGA_REFERENCE_CHECKOUT")))
+        val authored = reference.resolve("examples/blender/acting/pipelines/preview.yaml")
+        val source = Files.copy(authored, project.resolve("preview.yaml"))
+        Files.writeString(
+            project.resolve("sarga.run.json"),
+            """{"pipelines":[{"id":":acting-preview","source":"preview.yaml"}]}""",
+        )
+        return source
+    }
+
+    private fun inspectPreview(
+        pipelines: SdkPipelineAccess,
+        target: TargetRef,
+    ): PipelineRequest {
+        val query = PipelineQuery(target, ":acting-preview", null, grant(target, "pipeline.discover"))
+        val entry = value(pipelines.discover(query)).items.single()
+        val approval = grant(target, "pipeline.inspect")
+        return PipelineRequest(target, checkNotNull(entry.ref), null, emptyList(), null, approval, entry)
     }
 
     private fun grant(

@@ -36,8 +36,14 @@ class SdkCatalogueReplyIntegrationTest {
         val sessions = SdkBindings()
         val cases =
             mapOf(
+                "version-multiple-lines" to "did not identify itself as the Sarga SDK",
+                "version-without-revision" to "did not identify itself as the Sarga SDK",
                 "missing-command" to "did not report its command catalogue",
                 "missing-version-command" to "did not report its command catalogue",
+                "module-error-stderr" to "--page requires a positive integer",
+                "module-error-stdout" to "--page requires a positive integer",
+                "module-error-silent" to "exited with code 2",
+                "module-empty-response" to "Invalid page 1 from the Sarga module catalogue",
                 "module-nonobject-document" to "Invalid page 1 from the Sarga module catalogue",
                 "module-missing-total" to "Invalid page 1 from the Sarga module catalogue",
                 "module-nonarray-rows" to "Invalid page 1 from the Sarga module catalogue",

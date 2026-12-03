@@ -2,6 +2,40 @@
 set -eu
 
 installed_sdk=$(cat "${0%/*}/installed-sdk")
+
+patch_conversion() {
+    case "$1" in
+        unsupported-schema)
+            sed 's/^schema_version: 1$/schema_version: 2/' "$2"
+            ;;
+        fractional-schema)
+            sed 's/^schema_version: 1$/schema_version: 1.5/' "$2"
+            ;;
+        oversized-schema)
+            sed 's/^schema_version: 1$/schema_version: 4294967297/' "$2"
+            ;;
+        fractional-identity)
+            sed 's/^  version: 1$/  version: 1.5/' "$2"
+            ;;
+        oversized-identity)
+            sed 's/^  version: 1$/  version: 4294967297/' "$2"
+            ;;
+        duplicate-node)
+            cat "$2"
+            printf '%s\n' '  compose:' '    "performance":' '      pipeline: {"id":"example.acting.review","version":1}'
+            ;;
+        invalid-type-versions)
+            sed '/sarga[.]acting[.]performance/s/"version":1/"version":0/
+                 /sarga[.]blender[.]render-tool/s/"version":1/"version":1.5/
+                 /sarga[.]blender[.]native-asset-bundle/s/"version":1/"version":4294967297/' "$2"
+            ;;
+        *)
+            printf 'Unknown conversion fixture mode %s\n' "$1" >&2
+            return 1
+            ;;
+    esac
+}
+
 case "${3-}" in
     convert)
         if [ -e "$2/move-before-conversion" ]; then
@@ -10,8 +44,8 @@ case "${3-}" in
             exec "$installed_sdk" "$@"
         fi
         "$installed_sdk" "$@"
-        if [ -e "$2/unsupported-conversion" ]; then
-            sed 's/^schema_version: 1$/schema_version: 2/' "$9" > "$9.updated"
+        if [ -f "$2/conversion-fault" ]; then
+            patch_conversion "$(cat "$2/conversion-fault")" "$9" > "$9.updated"
             mv "$9.updated" "$9"
             printf '%s\n' "$9" > "$2/conversion-output-path"
         elif [ ! -e "$2/conversion-output-path" ]; then

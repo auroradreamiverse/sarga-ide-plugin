@@ -14,6 +14,8 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
 import java.lang.management.ManagementFactory
 import java.nio.file.Files
@@ -26,12 +28,20 @@ class SdkExecutableDiscoveryIntegrationTest {
     @TempDir
     lateinit var root: Path
 
-    @Test
-    fun usesTheHomeInstallationWhenPathOnlyHasADirectoryNamedSarga() {
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun usesTheHomeInstallationWhenPathHasNoExecutableSarga(regularFile: Boolean) {
         val installed = installedSdk()
         val home = Files.createDirectories(root.resolve("home/.local/bin"))
         Files.createSymbolicLink(home.resolve("sarga"), installed)
-        Files.createDirectories(root.resolve("path/bin/sarga"))
+        val directory = Files.createDirectories(root.resolve("path/bin"))
+        val candidate = directory.resolve("sarga")
+        if (regularFile) {
+            Files.copy(installed, candidate)
+            assertTrue(candidate.toFile().setExecutable(false, false))
+        } else {
+            Files.createDirectory(candidate)
+        }
 
         assertEquals("bound $installed", discover())
     }

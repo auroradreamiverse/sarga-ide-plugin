@@ -22,8 +22,8 @@ class SdkBindings : AutoCloseable {
         return try {
             val root = Path.of(target.workspace.root).toRealPath()
             val executable = executable(target.sdk)
-            val version = request(executable, root, listOf("--version")).trim()
-            require(version.startsWith("Sarga ") && version.length > "Sarga ".length) {
+            val version = request(executable, root, listOf("--version")).trim().lineSequence().singleOrNull()
+            require(version != null && version.startsWith("Sarga ")) {
                 "The selected executable did not identify itself as the Sarga SDK."
             }
             val help = request(executable, root, listOf("--help"))
@@ -100,7 +100,7 @@ class SdkBindings : AutoCloseable {
         }
         val first = readPage(1)
         val result = linkedSetOf<String>()
-        for (page in 1..maxOf(1, first.pageCount)) {
+        for (page in 1..first.pageCount) {
             val response = if (page == 1) first else readPage(page)
             require(response.totalCount == first.totalCount) { "The Sarga module catalogue changed during discovery." }
             response.rows.forEach { module ->
