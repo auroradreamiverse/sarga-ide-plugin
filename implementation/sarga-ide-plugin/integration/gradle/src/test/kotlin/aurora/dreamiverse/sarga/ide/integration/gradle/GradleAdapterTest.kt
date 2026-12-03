@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -26,6 +27,24 @@ class GradleAdapterTest {
             Files.writeString(properties, "sarga.dialect=mixed\n")
             val failure = assertInstanceOf(Result.Failure::class.java, adapter.dialect(directory.toUri()))
             assertEquals("gradle.dialect", failure.diagnostics.single().code)
+        }
+    }
+
+    @Test
+    fun rejectsAnArchiveUriAsAWorkspace() {
+        val archive = URI.create("jar:" + directory.resolve("gallery.jar").toUri() + "!/")
+        val workspace = WorkspaceRef("review", archive, 1L)
+        val grant = ActionGrant(workspace, "gradle.import", true, "", "approved")
+        GradleAdapter().use { adapter ->
+            val dialect = assertInstanceOf(Result.Failure::class.java, adapter.dialect(archive))
+            assertEquals("gradle.dialect", dialect.diagnostics.single().code)
+            assertEquals("FileSystemNotFoundException", dialect.diagnostics.single().message)
+
+            val operation = adapter.readModel(workspace, grant)
+            val terminal = operation.events().use { it.toList().last().terminal }
+            val failure = assertInstanceOf(Result.Failure::class.java, terminal)
+            assertEquals("gradle.connection", failure.diagnostics.single().code)
+            assertEquals("FileSystemNotFoundException", failure.diagnostics.single().message)
         }
     }
 

@@ -33,7 +33,7 @@ class GradleTaskExecutionIntegrationTest {
         withBuild { adapter, target ->
             val task = request(target, ":sargaStageInputs__main")
             val build = BuildRequest(target, "main", "preview", "desktop", "arm64", null, task.taskPath, task.grant)
-            val approved = task.copy(build = build)
+            val approved = task.copy(arguments = listOf("--build-cache"), build = build)
             val initial = adapter.invoke(approved)
             val events = events(initial)
             val output = value(events)
@@ -54,6 +54,13 @@ class GradleTaskExecutionIntegrationTest {
             assertTrue(reused.reused)
             assertTrue(rerun.any { it.stage == task.taskPath && it.phase == OperationPhase.REUSED })
             assertEquals(output.produced.map { it.identity }, reused.produced.map { it.identity })
+
+            value(events(adapter.invoke(request(target, ":cleanStagedInputs"))))
+            assertFalse(Files.exists(Path.of(checkNotNull(output.primary).uri)))
+            val restored = value(events(adapter.invoke(approved)))
+            assertTrue(restored.reused)
+            assertEquals(output.produced.map { it.identity }, restored.produced.map { it.identity })
+            assertEquals("asset", Files.readString(Path.of(checkNotNull(restored.primary).uri).resolve("asset.txt")))
         }
 
     @Test
@@ -150,7 +157,13 @@ class GradleTaskExecutionIntegrationTest {
         }
 
     private fun withBuild(run: (GradleAdapter, TargetRef) -> Unit) {
-        Files.writeString(root.resolve("settings.gradle.kts"), "rootProject.name = \"preview\"")
+        Files.writeString(
+            root.resolve("settings.gradle.kts"),
+            """
+            rootProject.name = "preview"
+            buildCache { local { directory = rootDir.resolve(".preview-cache") } }
+            """.trimIndent(),
+        )
         Files.writeString(root.resolve("build.gradle.kts"), buildScript)
         val workspace = WorkspaceRef("preview", root.toRealPath().toUri(), 1L)
         val approval = ActionGrant(workspace, "gradle.import", true, "", "reviewed import")
@@ -197,6 +210,7 @@ class GradleTaskExecutionIntegrationTest {
             tasks.register("sargaStageInputs__main") {
                 val destination = layout.buildDirectory.dir("sarga/targets/main")
                 outputs.dir(destination)
+                outputs.cacheIf { true }
                 doLast {
                     val target = destination.get().asFile
                     target.resolve("inputs").mkdirs()
@@ -205,6 +219,7 @@ class GradleTaskExecutionIntegrationTest {
                     target.resolve(".stage-inputs").writeText("staged")
                 }
             }
+            tasks.register<Delete>("cleanStagedInputs") { delete(layout.buildDirectory.dir("sarga/targets/main")) }
             tasks.register("skipPreview") { onlyIf { false } }
             tasks.register("slowPreview") { doLast { Thread.sleep(25_000) } }
             tasks.register("reviewFailure") { doLast { error("Preview scene lacks a camera.") } }
