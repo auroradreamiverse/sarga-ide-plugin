@@ -1,0 +1,42 @@
+vars: {d2-config: {layout-engine: elk; pad: 24}}
+direction: down
+style.fill: "#f8faff"
+
+editor: "VS Code and IntelliJ" {
+  style: {fill: "#dce8ff"; stroke: "#435d77"}
+  project: "Project, authoring and creative views"
+  run: "Run, debugger and inspection views"
+  verify: "Testing and delivery views"
+}
+client: "Shared Kotlin clients" {
+  style: {fill: "#dce8ff"; stroke: "#435d77"}
+  author: "ProjectClient, AuthoringClient, CreativeClient"
+  run: "ExecutionClient"
+  verify: "VerificationClient, DeliveryClient"
+}
+service: "Feature services" {
+  style: {fill: "#d5eee8"; stroke: "#435d77"}
+  author: "Scaffolding, Analysis, Completion\nArtefacts, Pipelines, Assets, Media"
+  run: "Build, Run, Debugger, Runtime Inspection"
+  verify: "Testing, Distribution"
+}
+sdk: "Sarga SDK CLI integration" {
+  style: {fill: "#d5eee8"; stroke: "#435d77"}
+  author: "SdkProjectProvider, SdkEditorCompletion\nSdkPipelineProvider, SdkCreativeProvider, SdkSavedReceipts"
+  run: "SdkExecutionProvider, SdkNativeRuns\nSdkNativeDebugger, SdkNativeInspection"
+  verify: "SdkResultProvider"
+}
+native: "Selected Sarga SDK and installed toolchain" {
+  style: {fill: "#f5ead7"; stroke: "#435d77"}
+  runtime: "Unreal or Blender workflows • Devices and engine sessions\nVersioned results, source mappings and durable receipts"
+}
+editor.project -> client.author
+editor.run -> client.run
+editor.verify -> client.verify
+client.author -> service.author
+client.run -> service.run
+client.verify -> service.verify
+service.author -> sdk.author
+service.run -> sdk.run
+service.verify -> sdk.verify
+sdk -> native: "Versioned IDE protocol"
