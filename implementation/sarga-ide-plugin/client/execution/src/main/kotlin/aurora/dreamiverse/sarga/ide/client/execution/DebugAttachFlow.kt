@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.client.execution
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugAttachApproval
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
@@ -19,13 +20,16 @@ class DebugAttachFlow(
     fun start(
         request: BuildRunRequest,
         role: String,
+        approval: DebugAttachApproval?,
     ): Operation<DebugSnapshot> =
         ExecutionOperation("debug-game") {
             val selected = request.launch
             if (role.isBlank() || (selected.roles.isNotEmpty() && role !in selected.roles)) {
                 reject("execution.debug-role", "Choose a debugger role from the launch selection.")
             }
-            val grant = approve(request.debugGrant, selected.target, "debug.attach")
+            if (approval == null) {
+                reject("execution.debug-review-required", "Start Build and Attach from an editor that reviews the live SDK plan.")
+            }
             accept(debugger.checkManagedAttach(selected.target, selected.destinationId))
             val managed = selected.copy(debug = false, roles = selected.roles.ifEmpty { listOf(role) })
             val running = startChild { launch.buildAndRun(request.copy(launch = managed)) }
@@ -35,8 +39,8 @@ class DebugAttachFlow(
                 val ref =
                     managedRole(session, role)
                         ?: reject("execution.debug-role", "The launch exited before the selected role could attach.")
-                val attach = DebugRequest(ref, ref.nativeBinding?.worldId, ref.build.identity, grant)
-                attached = finishWith(startChild { debugger.attach(attach) })
+                val attach = DebugRequest(ref, ref.nativeBinding?.worldId, ref.build.identity)
+                attached = finishWith(startChild { debugger.attach(attach, approval) })
             } finally {
                 if (!attached) running.cancel()
                 keepRunTracked(running)
@@ -58,7 +62,7 @@ class DebugAttachFlow(
         }
     }
 
-    fun attach(request: DebugRequest) = debugger.attach(request)
+    fun attach(request: DebugRequest, approval: DebugAttachApproval?) = debugger.attach(request, approval)
     fun observe(session: DebugSessionRef) = debugger.observe(session)
     fun command(command: DebugCommand) = debugger.command(command)
     fun detach(run: RunRef) = debugger.detach(run)

@@ -29,8 +29,10 @@ internal class SdkIdeRequests(
     fun capabilities(operations: Set<String>): Result<CapabilitySet> =
         when (val reply = query("capabilities.list", mapOf("operationIds" to operations))) {
             is Result.Failure -> reply
-            is Result.Success -> Result.success(SdkCapabilityPage(scope, operations).decode(reply.value))
+            is Result.Success -> Result.success(capabilityPage(reply.value, operations))
         }
+
+    fun capabilityPage(page: JsonNode, operations: Set<String>): CapabilitySet = SdkCapabilityPage(scope, operations).decode(page)
 
     fun start(
         operation: String,

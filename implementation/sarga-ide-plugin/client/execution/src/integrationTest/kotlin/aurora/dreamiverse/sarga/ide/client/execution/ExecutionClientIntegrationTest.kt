@@ -83,9 +83,9 @@ class ExecutionClientIntegrationTest {
         assertTrue(success(client.validate(request.build)).isEmpty())
         val missing = events(client.buildAndRun(request.copy(launch = request.launch.copy(destinationId = "android"))))
         assertEquals("sdk.unsupported", failed(checkNotNull(missing.last().terminal)).code)
-        assertEquals("execution.unapproved", failed(terminal(client.debugGame(request, "client"))).code)
+        assertEquals("execution.debug-review-required", failed(terminal(client.debugGame(request, "client"))).code)
         val debug = request.copy(debugGrant = grant(request.build.target, "debug.attach"))
-        assertEquals("sdk.unsupported", failed(terminal(client.debugGame(debug, "client"))).code)
+        assertEquals("sdk.unsupported", failed(terminal(client.debugGame(debug, "client") { error("An unsupported target must not reach review.") })).code)
         assertFalse(Files.exists(root.resolve("build/sarga/ide")))
     }
 

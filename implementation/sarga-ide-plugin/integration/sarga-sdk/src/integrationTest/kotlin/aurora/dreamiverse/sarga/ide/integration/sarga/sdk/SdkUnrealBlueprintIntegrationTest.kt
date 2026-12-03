@@ -42,7 +42,7 @@ class SdkUnrealBlueprintIntegrationTest {
                 fixture.inspectRun(runner, fixture.launch(fixture.archive(runner))) { ref ->
                     assertTrue(checkNotNull(ref.nativeBinding?.worldId).contains("UEDPIE_0_Course"))
                     val request = DebugRequest(ref, null, ref.build.identity, fixture.grant("debug.attach"))
-                    val session = courseValue(courseTerminal(debugger.attach(request)))
+                    val session = courseValue(courseTerminal(debugger.attach(request, approveAttach(ref, "interactive"))))
                     val first = locations.first()
                     val breakpoint = BreakpointSpec(first, null, null, null, null)
                     val update = BreakpointUpdate(first.uri, checkNotNull(first.contentDigest), listOf(breakpoint))

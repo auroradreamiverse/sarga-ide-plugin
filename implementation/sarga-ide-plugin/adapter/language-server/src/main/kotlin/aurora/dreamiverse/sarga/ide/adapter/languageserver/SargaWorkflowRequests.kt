@@ -118,7 +118,7 @@ internal class SargaWorkflowRequests(
     }
 
     @JsonRequest("debug/attach")
-    fun attachDebug(request: WorkflowRequest<DebugRequest>) = launch(request, { it.run.build.target }, clients.execution::attach)
+    fun attachDebug(request: WorkflowRequest<DebugRequest>) = launch(request, { it.run.build.target }, { clients.execution.attach(it) })
 
     @JsonRequest("debug/observe")
     fun observeDebug(request: WorkflowRequest<DebugSessionRef>) =

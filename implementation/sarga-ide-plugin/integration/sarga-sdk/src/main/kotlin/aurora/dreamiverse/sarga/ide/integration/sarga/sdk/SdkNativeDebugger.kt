@@ -1,5 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugAttachApproval
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugAttachReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
@@ -18,43 +20,63 @@ internal class SdkNativeDebugger(
 ) : SdkDebugAccess {
     private val sessions = ConcurrentHashMap<RunRef, SdkDebugSession>()
 
-    override fun attach(request: DebugRequest): Operation<DebugSnapshot> =
+    override fun attach(request: DebugRequest, approval: DebugAttachApproval?): Operation<DebugSnapshot> =
         SdkOperation("debug.attach") {
             val run = request.run
             val target = run.build.target
             when {
-                target == null || request.expectedBuild != run.build.identity ||
-                    !request.grant.approvesSdkAction(target, "debug.attach") -> {
-                    sdkFailure("sdk.unapproved", "Approve the exact run, build and debugger context.")
-                }
-
-                run.sdkReview == null || "ide" !in channel.commands -> {
-                    channel.unsupported("runtime debugging")
-                }
-
-                else -> {
-                    attachNative(SdkRunBinding(channel, run, request.world))
-                }
+                target == null || request.expectedBuild != run.build.identity ->
+                    sdkFailure("sdk.debug-binding", "Select the exact live run and build.")
+                run.sdkReview == null || "ide" !in channel.commands -> channel.unsupported("runtime debugging")
+                approval == null -> sdkFailure("sdk.debug-review-required", "Approve the live debugger plan in a compatible editor.")
+                else -> attachNative(SdkRunBinding(channel, run, request.world), target, request.mode, approval)
             }
         }
 
-    private fun SdkOperation<DebugSnapshot>.attachNative(run: SdkRunBinding): Result<DebugSnapshot> {
-        if (isCancelled) return sdkCancelled()
+    private fun SdkOperation<DebugSnapshot>.attachNative(
+        run: SdkRunBinding,
+        target: TargetRef,
+        requestedMode: String?,
+        approval: DebugAttachApproval,
+    ): Result<DebugSnapshot> {
         val binding = run.binding()
-        return when (
-            val started =
-                run.requests.start(
-                    "debug.attach",
-                    mapOf(
-                        "binding" to binding,
-                        "review" to run.approval(),
-                    ),
-                )
-        ) {
-            is Result.Failure -> {
-                started
-            }
+        val mode = requestedMode ?: if (run.run.nativeBinding != null) "interactive" else "observe"
+        when (val capability = managedAttachCapability(run.requests, mode)) {
+            is Result.Failure -> return capability
+            is Result.Success -> Unit
+        }
+        if (isCancelled) return sdkCancelled()
+        val selection = mapOf("binding" to binding, "mode" to mode)
+        val plan = when (val reply = run.requests.query("run.plan", mapOf("debugAttach" to selection))) {
+            is Result.Failure -> return reply
+            is Result.Success -> reply.value
+        }
+        require(
+            sdkIdeText(plan, "ownerGeneration") == run.review.hostGeneration &&
+                sdkIdeText(plan, "mode") == mode && plan.required("binding") == sdkIdeJson.valueToTree<JsonNode>(binding),
+        ) { "Sarga reviewed a different live run, process, mode or SDK owner." }
+        val prerequisites = sdkIdeDiagnostics(plan, "prerequisites")
+        if (prerequisites.isNotEmpty()) return Result.failure(prerequisites)
+        if (isCancelled) return sdkCancelled()
 
+        val review =
+            DebugAttachReview(
+                sdkIdeText(plan, "planId"), sdkIdeText(plan, "planRevision"), run.review.hostGeneration,
+                binding.getValue("runId"), binding.getValue("buildFingerprint"), binding.getValue("roleId"),
+                binding.getValue("destinationId"), binding.getValue("processRef"), binding["worldId"], mode,
+            )
+        val grant = approval.review(review) ?: return sdkCancelled()
+        if (isCancelled) return sdkCancelled()
+        if (!grant.approvesSdkAction(target, "debug.attach", review.planRevision)) {
+            return sdkFailure("sdk.unapproved", "Approve the exact debugger plan revision before attaching.")
+        }
+        val authorization = mapOf(
+            "planId" to review.planId,
+            "planRevision" to review.planRevision,
+            "authorizationRef" to grant.confirmation,
+        )
+        return when (val started = run.requests.start("debug.attach", selection + ("review" to authorization))) {
+            is Result.Failure -> started
             is Result.Success -> {
                 val operation = started.value
                 cancelThrough(operation::cancel)
@@ -62,7 +84,7 @@ internal class SdkNativeDebugger(
                 if (sdkIdeText(completed, "status") != "ok") {
                     Result.failure(sdkIdeDiagnostics(completed))
                 } else {
-                    acceptAttachment(run, binding, completed.required("result"), isCancelled)
+                    acceptAttachment(run, binding, mode, completed.required("result"), isCancelled)
                 }
             }
         }
@@ -71,11 +93,13 @@ internal class SdkNativeDebugger(
     private fun acceptAttachment(
         run: SdkRunBinding,
         binding: Map<String, String>,
+        mode: String,
         result: JsonNode,
         cancelled: Boolean,
     ): Result<DebugSnapshot> {
         require(
             sdkIdeText(result, "ownerGeneration") == run.review.hostGeneration &&
+                sdkIdeText(result, "mode") == mode &&
                 result.required("binding") == sdkIdeJson.valueToTree<JsonNode>(binding),
         ) {
             "Sarga attached to a different run, process or SDK owner."
@@ -158,21 +182,32 @@ internal class SdkNativeDebugger(
     private fun managedAttachCapability(target: TargetRef): Result<Unit> {
         val scope = SdkBuildScope.resolve(target)
         val requests = channel.ideAt(scope.root).buildCatalogueRequests(scope.target)
-        return when (val result = requests.capabilities(setOf("debug.attach"))) {
-            is Result.Failure -> {
-                result
-            }
+        return managedAttachCapability(requests, null)
+    }
 
+    private fun managedAttachCapability(requests: SdkIdeRequests, mode: String?): Result<Unit> =
+        when (val result = requests.query("capabilities.list", mapOf("operationIds" to listOf("debug.attach")))) {
+            is Result.Failure -> result
             is Result.Success -> {
-                if ("debug.attach" in result.value.available) {
-                    Result.success(Unit)
-                } else {
-                    result.value.unavailable["debug.attach"]?.let { Result.failure(listOf(it)) }
-                        ?: channel.unsupported("attaching to a reviewed run on the selected destination")
+                val operation = "debug.attach"
+                val page = requests.capabilityPage(result.value, setOf(operation))
+                val entry = result.value.items("items").single { sdkIdeText(it, "operationId") == operation }
+                val features = entry.path("features")
+                val plan = features.path("reviewPlan")
+                when {
+                    operation !in page.available ->
+                        page.unavailable[operation]?.let { Result.failure(listOf(it)) }
+                            ?: channel.unsupported("attaching to a reviewed run")
+                    plan.path("operation").textValue() != "run.plan" || plan.path("kind").textValue() != "debugAttach" ||
+                        !plan.path("version").isInt || plan.path("version").intValue() != 1 ->
+                        sdkFailure("sdk.debug-upgrade-required", "Update the Sarga SDK to review the exact live attach plan.")
+                    mode != null && features.path("modes").none {
+                        it.path("mode").textValue() == mode && it.path("supported").booleanValue()
+                    } -> sdkFailure("sdk.debug-mode", "The selected SDK does not support $mode debugging.")
+                    else -> Result.success(Unit)
                 }
             }
         }
-    }
 
     @Suppress("TooGenericExceptionCaught")
     fun checkInteractiveLaunch(target: TargetRef): Result<Nothing> =

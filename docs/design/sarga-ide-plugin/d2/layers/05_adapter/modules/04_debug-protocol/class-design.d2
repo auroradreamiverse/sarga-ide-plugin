@@ -17,6 +17,7 @@ SargaDebugServer: "SargaDebugServer" {
   "+ initialize(params)": ""
   "+ launch(params)": ""
   "+ attach(params)": ""
+  "+ approveDebugAttach(decision)": ""
   "+ configurationDone(params)": ""
   "+ cancel(params)": ""
   "+ setBreakpoints(params)": ""
@@ -39,6 +40,19 @@ DapConfiguration: "DapConfiguration" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ fromArgs(args), launch(arguments), attach(arguments)": ""
 }
+DapAttachDecision: "DapAttachDecision" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ planId, planRevision, grant": ""
+}
+DapAttachReview: "DapAttachReview" {
+  shape: class
+  style: {fill: "#f4e3fc"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ plan: DebugAttachReview": ""
+  "+ decision: CompletableFuture<ActionGrant?>": ""
+}
+SargaDebugServer -> DapAttachReview: "keeps one pending live review"
+SargaDebugServer -> DapAttachDecision: "matches the editor decision"
 DapLaunchSelection: "DapLaunchSelection" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}

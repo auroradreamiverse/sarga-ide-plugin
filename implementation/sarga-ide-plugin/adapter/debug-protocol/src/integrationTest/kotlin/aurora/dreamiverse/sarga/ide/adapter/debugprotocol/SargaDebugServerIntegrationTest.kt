@@ -1,5 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.debugprotocol
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugAttachApproval
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugAttachReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BreakpointBinding
@@ -33,6 +35,7 @@ import org.eclipse.lsp4j.debug.ConfigurationDoneArguments
 import org.eclipse.lsp4j.debug.ContinueArguments
 import org.eclipse.lsp4j.debug.DisconnectArguments
 import org.eclipse.lsp4j.debug.InitializeRequestArguments
+import org.eclipse.lsp4j.debug.OutputEventArguments
 import org.eclipse.lsp4j.debug.ProcessEventArguments
 import org.eclipse.lsp4j.debug.ProcessEventArgumentsStartMethod
 import org.eclipse.lsp4j.debug.ScopesArguments
@@ -93,7 +96,7 @@ class SargaDebugServerIntegrationTest {
                 listOf("client"), true, grant(target, "run"))
             val request = BuildRunRequest(build, launch, grant(target, "debug.attach"))
             val failed = assertThrows(ExecutionException::class.java) {
-                server.launch(mapOf("sarga" to DapLaunchSelection(request, "client"))).get(25, TimeUnit.SECONDS)
+                server.launch(mapOf("sarga" to DapLaunchSelection(request, "client"), "reviewLivePlan" to true)).get(25, TimeUnit.SECONDS)
             }
             assertTrue(failed.cause?.message.orEmpty().contains("sdk.unsupported"))
             assertTrue(editor.initialized.isEmpty())
@@ -153,7 +156,11 @@ class SargaDebugServerIntegrationTest {
         val provider = NativeDebugFixture(request, SourceSpan(source.toUri(), null, Range(8, 15)))
         session(target, provider) { server, editor ->
             server.initialize(initialize()).get(10, TimeUnit.SECONDS)
-            server.attach(mapOf("sarga" to request)).get(25, TimeUnit.SECONDS)
+            server.attach(mapOf("sarga" to request, "reviewLivePlan" to true)).get(25, TimeUnit.SECONDS)
+            val review = checkNotNull(editor.reviews.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertEquals("interactive", review["mode"])
+            assertEquals(run.processId, review["processRef"])
+            assertEquals(ref.identity, review["buildFingerprint"])
             assertTrue(editor.initialized.poll(10, TimeUnit.SECONDS) == true)
             assertEquals(run.role, editor.processes.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)?.name)
 
@@ -248,7 +255,7 @@ class SargaDebugServerIntegrationTest {
         session(target) { server, editor ->
             server.initialize(initialize()).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             val request = DebugRequest(run, null, run.build.identity, grant(target, "debug.attach"))
-            server.attach(mapOf("sarga" to request)).get(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            server.attach(mapOf("sarga" to request, "reviewLivePlan" to true)).get(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             val process = checkNotNull(editor.processes.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
             assertEquals(nativeRole, process.name)
             assertEquals(run.processId.toInt(), process.systemProcessId)
@@ -273,12 +280,13 @@ class SargaDebugServerIntegrationTest {
                         ServerSocket(0, 1, loopback).use { listener ->
                             Socket(loopback, listener.localPort).use { clientSocket ->
                                 listener.accept().use { serverSocket ->
-                                    val editor = DebugEditor()
+                                    val editor = DebugEditor(target)
                                     val backend = DebugAdapterMain.launch(
                                         server, serverSocket.getInputStream(), serverSocket.getOutputStream(), executor,
                                     )
                                     val client = DSPLauncher.createClientLauncher(editor, clientSocket.getInputStream(),
                                         clientSocket.getOutputStream(), executor, Function.identity())
+                                    editor.sendDecision = { client.remoteEndpoint.request("sarga/approveDebugAttach", it) }
                                     backend.startListening()
                                     client.startListening()
                                     action(client.remoteProxy, editor)
@@ -306,7 +314,18 @@ class SargaDebugServerIntegrationTest {
         ActionGrant(target.workspace, action, true, target.graphFingerprint, "approved ring preview")
 }
 
-private class DebugEditor : IDebugProtocolClient {
+private class DebugEditor(private val target: TargetRef) : IDebugProtocolClient {
+    var sendDecision: (DapAttachDecision) -> Unit = {}
+    val reviews = LinkedBlockingQueue<Map<*, *>>()
+
+    override fun output(args: OutputEventArguments) {
+        val plan = (args.data as? Map<*, *>)?.get("sargaDebugAttachReview") as? Map<*, *> ?: return
+        reviews.add(plan)
+        val revision = plan["planRevision"] as String
+        val grant = ActionGrant(target.workspace, "debug.attach", true, revision, java.util.UUID.randomUUID().toString())
+        sendDecision(DapAttachDecision(plan["planId"] as String, revision, grant))
+    }
+
     val initialized = LinkedBlockingQueue<Boolean>()
     val stops = LinkedBlockingQueue<StoppedEventArguments>()
     val processes = LinkedBlockingQueue<ProcessEventArguments>()
@@ -344,13 +363,19 @@ private class NativeDebugFixture(val request: DebugRequest, private val location
         destinationId: String,
     ): Result<Unit> = error("This fixture exercises attachment to a run that already exists.")
 
-    override fun attach(request: DebugRequest): Operation<DebugSnapshot> {
+    override fun attach(request: DebugRequest, approval: DebugAttachApproval?): Operation<DebugSnapshot> {
         assertEquals(this.request, request)
         return object : Operation<DebugSnapshot> {
             override val id = "debug-attach"
-            override fun events(): Stream<OperationEvent<DebugSnapshot>> = Stream.of(
-                OperationEvent(id, 0, "attach", OperationPhase.COMPLETED, 100, emptyList(), emptyList(), Result.success(current)),
-            )
+            override fun events(): Stream<OperationEvent<DebugSnapshot>> {
+                val plan = DebugAttachReview(
+                    "fixture-attach-plan", "exact-plan-revision", "fixture-host", request.run.id, request.expectedBuild,
+                    request.run.role, request.run.destinationId, request.run.processId, request.world, "interactive",
+                )
+                assertEquals(plan.planRevision, checkNotNull(approval?.review(plan)).selectionFingerprint)
+                return Stream.of(OperationEvent(id, 0, "attach", OperationPhase.COMPLETED, 100,
+                    emptyList(), emptyList(), Result.success(current)))
+            }
             override fun cancel(): Result<Unit> = Result.success(Unit)
         }
     }

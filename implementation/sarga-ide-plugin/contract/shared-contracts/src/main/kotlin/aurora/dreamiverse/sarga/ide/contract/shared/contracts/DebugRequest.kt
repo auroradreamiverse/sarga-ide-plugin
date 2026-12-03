@@ -5,5 +5,6 @@ data class DebugRequest(
     val run: RunRef,
     val world: String?,
     val expectedBuild: String,
-    val grant: ActionGrant,
+    val grant: ActionGrant? = null,
+    val mode: String? = null,
 )

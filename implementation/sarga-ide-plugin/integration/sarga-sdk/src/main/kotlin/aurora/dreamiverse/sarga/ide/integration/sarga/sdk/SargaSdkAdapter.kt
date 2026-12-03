@@ -7,6 +7,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugAttachApproval
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
@@ -137,10 +138,10 @@ class SargaSdkAdapter(
             is Result.Success -> opened.value.debug.checkManagedAttach(target, destinationId)
         }
 
-    override fun attach(request: DebugRequest): Operation<DebugSnapshot> =
+    override fun attach(request: DebugRequest, approval: DebugAttachApproval?): Operation<DebugSnapshot> =
         when (val opened = execution(request.run)) {
             is Result.Failure -> SdkOperation("debug.attach") { opened }
-            is Result.Success -> opened.value.attach(request)
+            is Result.Success -> opened.value.attach(request, approval)
         }
 
     override fun command(command: DebugCommand): Result<DebugSnapshot> =

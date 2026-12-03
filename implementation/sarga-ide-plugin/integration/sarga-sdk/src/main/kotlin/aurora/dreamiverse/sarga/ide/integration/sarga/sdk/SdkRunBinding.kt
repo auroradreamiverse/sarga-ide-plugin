@@ -4,7 +4,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunReview
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
-import java.util.UUID
 
 /** Binds debugger and inspection requests to the reviewed run in its owning SDK session. */
 internal class SdkRunBinding(
@@ -58,13 +57,6 @@ internal class SdkRunBinding(
             put("processRef", run.processId)
             world?.let { put("worldId", it) }
         }
-
-    fun approval(): Map<String, String> =
-        mapOf(
-            "planId" to review.planId,
-            "planRevision" to review.planRevision,
-            "authorizationRef" to UUID.randomUUID().toString(),
-        )
 
     private companion object {
         val SESSION_NAME = Regex("vinyasa-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")

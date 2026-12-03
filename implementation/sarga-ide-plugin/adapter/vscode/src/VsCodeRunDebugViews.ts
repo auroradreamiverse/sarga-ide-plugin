@@ -3,7 +3,7 @@ import * as vscode from "vscode";
 import { readSavedArtefacts } from "./SavedArtefacts";
 import { serverCommand } from "./PackagedServers";
 import {
-    ActionGrant, ArtefactRef, BuildAction, BuildOutput, BuildRequest, BuildRunRequest,
+    ArtefactRef, BuildAction, BuildOutput, BuildRequest, BuildRunRequest,
     LaunchRequest, OperationProgress, RunDestination, RunRef, RunSession, TargetRef,
 } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
@@ -16,7 +16,12 @@ type LaunchInputs = { readonly role: string; readonly entry?: string };
 
 type DebugSelection =
     | { readonly request: BuildRunRequest; readonly role: string }
-    | { readonly run: RunRef; readonly expectedBuild: string; readonly grant: ActionGrant };
+    | { readonly run: RunRef; readonly expectedBuild: string; readonly mode: "observe" | "interactive" };
+
+type DebugAttachReview = {
+    planId: string; planRevision: string; mode: "observe" | "interactive"; buildFingerprint: string;
+    runId: string; roleId: string; destinationId: string; processRef: string; worldId?: string;
+};
 
 export class VsCodeRunDebugViews {
     private readonly approvals = new Map<string, { target: TargetRef; selection: DebugSelection }>();
@@ -57,6 +62,20 @@ export class VsCodeRunDebugViews {
                     }
                     const executable = serverCommand(this.context, "debug-protocol", ["--target", JSON.stringify(entered.target)]);
                     return new vscode.DebugAdapterExecutable(executable.command, executable.args);
+                },
+            }),
+            vscode.debug.registerDebugAdapterTrackerFactory("sarga", {
+                createDebugAdapterTracker: session => {
+                    const entered = this.approvals.get(session.configuration.sargaApproval);
+                    if (!entered) return;
+                    return {
+                        onDidSendMessage: message => {
+                            const plan = message.type === "event" && message.event === "output"
+                                ? message.body?.data?.sargaDebugAttachReview as DebugAttachReview | undefined : undefined;
+                            if (plan) void this.reviewAttach(session, entered.target, plan).catch(error =>
+                                this.output.error(String(error)));
+                        },
+                    };
                 },
             }),
             new VsCodeTesting(this.projects, this.requests, this.output),
@@ -127,9 +146,7 @@ export class VsCodeRunDebugViews {
         if (debug) {
             const role = launch.roles[0];
             if (!role) return;
-            const debugGrant = await reviewGrant(target.workspace, "debug.attach", target.graphFingerprint,
-                "Attach a debugger after the reviewed game starts?", `${target.target} · ${destination.id} · ${role}`);
-            if (debugGrant) await this.debug(target, "launch", { request: { build, launch, debugGrant }, role });
+            await this.debug(target, "launch", { request: { build, launch }, role });
         } else {
             const selection: BuildRunRequest = { build, launch };
             const session = await this.requests.run<RunSession>("sarga/run/buildAndRun", selection, "Building and running Sarga",
@@ -170,9 +187,10 @@ export class VsCodeRunDebugViews {
         const run = await this.pickRun();
         const target = run?.build.target;
         if (!run || !target) return;
-        const grant = await reviewGrant(target.workspace, "debug.attach", target.graphFingerprint,
-            "Attach to this Sarga process?", `${runLabel(run)} · ${runLocation(run)}`);
-        if (grant) await this.debug(target, "attach", { run, expectedBuild: run.build.identity, grant });
+        const mode = await vscode.window.showQuickPick(["observe", "interactive"] as const, { title: "Sarga debugger mode" });
+        if (mode === "observe" || mode === "interactive") {
+            await this.debug(target, "attach", { run, expectedBuild: run.build.identity, mode });
+        }
     }
 
     private async stop(): Promise<void> {
@@ -207,12 +225,24 @@ export class VsCodeRunDebugViews {
             const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.parse(target.workspace.root));
             const role = "run" in selection ? runLabel(selection.run) : selection.role;
             const started = await vscode.debug.startDebugging(folder, {
-                type: "sarga", name: `Sarga · ${target.target} · ${role}`, request, sarga: selection, sargaApproval: token,
+                type: "sarga", name: `Sarga · ${target.target} · ${role}`, request, sarga: selection, sargaApproval: token, reviewLivePlan: true,
             });
             if (!started) throw new Error("The Sarga debug session could not start.");
         } finally {
             this.approvals.delete(token);
         }
+    }
+
+    private async reviewAttach(session: vscode.DebugSession, target: TargetRef, plan: DebugAttachReview): Promise<void> {
+        const detail = [
+            `${plan.mode} · ${plan.roleId} · ${plan.destinationId}`,
+            `Run ${plan.runId} · process ${plan.processRef}`,
+            plan.worldId && `World ${plan.worldId}`,
+            `Build ${plan.buildFingerprint}`,
+        ].filter(Boolean).join("\n");
+        const grant = await reviewGrant(target.workspace, "debug.attach", plan.planRevision,
+            "Attach to this live Sarga process?", detail).catch(() => undefined);
+        await session.customRequest("sarga/approveDebugAttach", { planId: plan.planId, planRevision: plan.planRevision, grant });
     }
 
     private async buildRequest(target: TargetRef, destination?: RunDestination): Promise<BuildRequest | undefined> {

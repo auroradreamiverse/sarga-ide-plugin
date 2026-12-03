@@ -14,7 +14,11 @@ internal class SdkDebugSources(
     fun resolve(record: JsonNode): SdkDebugLocation {
         val evidence = sdkSourceEvidence(record, "authored")
         val authoredRange = record.get("authoredRange")
-        val native = native(evidence)
+        val build = record.path("buildFingerprint").textValue()
+        if (build != null && build != selected.binding().getValue("buildFingerprint")) {
+            return SdkDebugLocation(null, null, null, evidence)
+        }
+        val native = native(record, evidence)
         val authored =
             authoredRange
                 ?.let { range ->
@@ -29,7 +33,24 @@ internal class SdkDebugSources(
         return SdkDebugLocation(native, authored.takeIf { native == null || mapping != null }, mapping, evidence)
     }
 
-    private fun native(evidence: DebugSourceEvidence): SourceSpan? {
+    private fun native(record: JsonNode, evidence: DebugSourceEvidence): SourceSpan? {
+        val reported = record.path("nativeLocation")
+        if (!reported.isMissingNode) {
+            val file = reported.path("file").textValue() ?: return null
+            val line = reported.path("line").takeIf(JsonNode::isInt)?.intValue()?.takeIf { it > 0 } ?: return null
+            val column = reported.path("column").takeIf(JsonNode::isInt)?.intValue()?.minus(1)?.coerceAtLeast(0) ?: 0
+            return runCatching {
+                SdkEditorDocument.readSaved(selected.scope.root, localSourceUri(file), null).point(line - 1, column)
+            }.getOrNull()
+        }
+        val generated = record.path("generatedUri").textValue()
+        if (generated != null && evidence.generatedDigest != null) {
+            val line = evidence.firstLine?.takeIf { it > 0 } ?: return null
+            return runCatching {
+                SdkEditorDocument.readSaved(selected.scope.root, localSourceUri(generated), evidence.generatedDigest)
+                    .point(line - 1, 0)
+            }.getOrNull()
+        }
         val line = evidence.firstLine?.takeIf { it > 0 } ?: return null
         val nativePath =
             if (evidence.unitId == selected.run.nativeRunId && evidence.nativeInputId == selected.run.processId) {

@@ -1,7 +1,10 @@
 package aurora.dreamiverse.sarga.ide.adapter.debugprotocol
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BreakpointUpdate
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugAttachApproval
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugAttachReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugFrame
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
@@ -59,6 +62,7 @@ import org.eclipse.lsp4j.debug.VariablesResponse
 import org.eclipse.lsp4j.debug.services.IDebugProtocolClient
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer
 import org.eclipse.lsp4j.jsonrpc.MessageConsumer
+import org.eclipse.lsp4j.jsonrpc.services.JsonRequest
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.messages.RequestMessage
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError
@@ -117,16 +121,58 @@ internal class SargaDebugServer(
         }
     }
 
-    override fun launch(args: Map<String, Any>): CompletableFuture<Void?> = start("Launch Sarga game", true) {
+    override fun launch(args: Map<String, Any>): CompletableFuture<Void?> = start("Launch Sarga game", true, args) { approval ->
         val selected = selection.launch(args)
-        execution.debugGame(selected.request, selected.role)
+        execution.debugGame(selected.request, selected.role, approval)
     }
 
-    override fun attach(args: Map<String, Any>): CompletableFuture<Void?> = start("Attach to Sarga run", false) {
-        execution.attach(selection.attach(args))
+    override fun attach(args: Map<String, Any>): CompletableFuture<Void?> = start("Attach to Sarga run", false, args) { approval ->
+        execution.attach(selection.attach(args), approval)
     }
 
-    private fun start(title: String, ownsRun: Boolean, start: () -> Operation<DebugSnapshot>): CompletableFuture<Void?> {
+    @JsonRequest("sarga/approveDebugAttach")
+    fun approveDebugAttach(decision: DapAttachDecision): CompletableFuture<Void?> = request {
+        synchronized(lock) {
+            val review = pending?.review ?: throw badRequest("The debugger has no pending attach review.")
+            if (review.plan.planId != decision.planId || review.plan.planRevision != decision.planRevision ||
+                !review.decision.complete(decision.grant)
+            ) throw badRequest("The debugger attach review expired or does not match the live plan.")
+        }
+        null
+    }
+
+    private fun reviewAttach(attempt: DapStartup, plan: DebugAttachReview): ActionGrant? {
+        val review = synchronized(lock) {
+            if (pending !== attempt || closed || attempt.cancelled) throw cancelled()
+            val connection = client ?: throw badRequest("Connect an editor to review the live debugger plan.")
+            check(attempt.review == null)
+            DapAttachReview(plan).also {
+                attempt.review = it
+                connection.output(OutputEventArguments().apply {
+                    category = "console"
+                    output = "Review the live Sarga debugger plan.\n"
+                    data = mapOf("sargaDebugAttachReview" to plan)
+                })
+            }
+        }
+        return try {
+            review.decision.get()
+        } finally {
+            synchronized(lock) {
+                if (attempt.review === review) attempt.review = null
+            }
+        }
+    }
+
+    private fun start(
+        title: String,
+        ownsRun: Boolean,
+        args: Map<String, Any>,
+        start: (DebugAttachApproval) -> Operation<DebugSnapshot>,
+    ): CompletableFuture<Void?> {
+        if (args["reviewLivePlan"] != true) {
+            return CompletableFuture.failedFuture(badRequest("Update the editor to review the live Sarga debugger plan."))
+        }
         val attempt = synchronized(lock) {
             if (closed || sourceFiles == null || pending != null || snapshot != null) {
                 return CompletableFuture.failedFuture(badRequest("Initialize the adapter and select one debugging session."))
@@ -137,7 +183,7 @@ internal class SargaDebugServer(
             try {
                 val op = synchronized(lock) {
                     if (closed || attempt.cancelled) throw cancelled()
-                    start().also { attempt.operation = it }
+                    start(DebugAttachApproval { reviewAttach(attempt, it) }).also { attempt.operation = it }
                 }
                 if (progress) client?.progressStart(ProgressStartEventArguments().apply {
                     progressId = op.id
@@ -460,6 +506,7 @@ internal class SargaDebugServer(
     private fun cancelStartup(start: DapStartup) {
         if (start.cancelled) return
         start.cancelled = true
+        start.review?.decision?.complete(null)
         start.operation?.cancel()
     }
 
@@ -674,8 +721,15 @@ internal class SargaDebugServer(
 
     private class DapStartup(val requestId: Int?) {
         var operation: Operation<DebugSnapshot>? = null
+        var review: DapAttachReview? = null
         var cancelled = false
     }
+}
+
+internal data class DapAttachDecision(val planId: String, val planRevision: String, val grant: ActionGrant?)
+
+private class DapAttachReview(val plan: DebugAttachReview) {
+    val decision = CompletableFuture<ActionGrant?>()
 }
 
 private fun unavailableScope() = badRequest("The debugger frame or variable reference is stale. Inspect the current stopped revision.")

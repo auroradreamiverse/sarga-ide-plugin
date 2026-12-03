@@ -15,8 +15,8 @@ interface ExecutionClientApi {
     fun runExisting(request: LaunchRequest): Operation<RunSession>
     fun rerun(run: RunRef, grant: ActionGrant): Operation<RunSession>
     fun stop(run: RunRef): Result<Unit>
-    fun debugGame(request: BuildRunRequest, role: String): Operation<DebugSnapshot>
-    fun attach(request: DebugRequest): Operation<DebugSnapshot>
+    fun debugGame(request: BuildRunRequest, role: String, approval: DebugAttachApproval? = null): Operation<DebugSnapshot>
+    fun attach(request: DebugRequest, approval: DebugAttachApproval? = null): Operation<DebugSnapshot>
     fun observeDebug(session: DebugSessionRef): Operation<DebugSnapshot>
     fun debug(command: DebugCommand): Result<DebugSnapshot>
     fun detach(run: RunRef): Result<Unit>

@@ -8,7 +8,7 @@ interface SdkDebugAccess {
         destinationId: String,
     ): Result<Unit>
 
-    fun attach(request: DebugRequest): Operation<DebugSnapshot>
+    fun attach(request: DebugRequest, approval: DebugAttachApproval? = null): Operation<DebugSnapshot>
     fun observe(session: DebugSessionRef): Operation<DebugSnapshot>
     fun command(command: DebugCommand): Result<DebugSnapshot>
     fun detach(run: RunRef): Result<Unit>

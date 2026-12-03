@@ -22,6 +22,7 @@ import aurora.dreamiverse.sarga.ide.service.execution.runtime.inspection.Runtime
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -64,7 +65,15 @@ class NativeExecutionClientIntegrationTest {
     @Test
     fun attachesToTheManagedCourseRoleAndKeepsItRunningAfterDetach() =
         withCourse { client, request ->
-            val admission = client.debugGame(request, request.launch.roles.single())
+            val admission = client.debugGame(request, request.launch.roles.single()) { plan ->
+                assertEquals("interactive", plan.mode)
+                assertEquals("/Game/Course", plan.worldId)
+                assertTrue(plan.processRef.isNotBlank())
+                grant(request.build.target, "debug.attach").copy(
+                    selectionFingerprint = plan.planRevision,
+                    confirmation = java.util.UUID.randomUUID().toString(),
+                )
+            }
             val result = admission.events().use { success(checkNotNull(it.toList().last().terminal)) }
             val role = result.run
             try {

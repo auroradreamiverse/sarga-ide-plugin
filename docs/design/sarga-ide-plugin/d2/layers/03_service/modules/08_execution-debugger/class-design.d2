@@ -9,7 +9,7 @@ DebuggerService: "DebuggerService" {
   "- sdk: SdkDebugAccess": ""
   "- state: DebugSessions": ""
   "- source: DebugSourceMapper": ""
-  "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ attach(request, approval) → Operation<DebugSnapshot>": ""
   "+ observe(session) → Operation<DebugSnapshot>": ""
   "+ command(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
@@ -56,7 +56,7 @@ DebugSessions -> DebugAttachment: "owns"
 DebuggerPort: "«interface»\nDebuggerPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ attach(request, approval) → Operation<DebugSnapshot>": ""
   "+ observe(session) → Operation<DebugSnapshot>": ""
   "+ command(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""

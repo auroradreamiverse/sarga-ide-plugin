@@ -42,17 +42,17 @@ class SdkUnrealDebuggerIntegrationTest {
                     assertNotEquals(ref.sdkReview?.buildFingerprint, native.buildFingerprint)
 
                     val attach = DebugRequest(ref, null, ref.build.identity, fixture.grant("debug.attach"))
-                    val wrongWorld = courseTerminal(debugger.attach(attach.copy(world = "/Game/Other")))
+                    val wrongWorld = courseTerminal(debugger.attach(attach.copy(world = "/Game/Other")) { error("A different world must not reach review.") })
                     assertInstanceOf(Result.Failure::class.java, wrongWorld)
                     val otherRole = ref.copy(nativeBinding = native.copy(roleId = "server"))
                     val wrongRole =
                         assertInstanceOf(
                             Result.Failure::class.java,
-                            courseTerminal(debugger.attach(attach.copy(run = otherRole))),
+                            courseTerminal(debugger.attach(attach.copy(run = otherRole)) { error("A different role must not reach review.") }),
                         )
                     assertTrue(wrongRole.diagnostics.any { it.code == "DEBUG_BINDING_STALE" })
 
-                    val attached = courseValue(courseTerminal(debugger.attach(attach)))
+                    val attached = courseValue(courseTerminal(debugger.attach(attach, approveAttach(ref, "interactive"))))
                     assertEquals(ref, attached.run)
                     assertEquals("/Game/Course", attached.world)
                     verifyNativeStop(debugger, attached)
@@ -96,9 +96,9 @@ class SdkUnrealDebuggerIntegrationTest {
         assertNotEquals(server.processId, client.processId)
         val approval = fixture.grant("debug.attach")
         val serverSession =
-            courseValue(courseTerminal(debugger.attach(DebugRequest(server, null, server.build.identity, approval))))
+            courseValue(courseTerminal(debugger.attach(DebugRequest(server, null, server.build.identity, approval), approveAttach(server, "interactive"))))
         val clientSession =
-            courseValue(courseTerminal(debugger.attach(DebugRequest(client, null, client.build.identity, approval))))
+            courseValue(courseTerminal(debugger.attach(DebugRequest(client, null, client.build.identity, approval), approveAttach(client, "interactive"))))
         val wrongSession = debugger.command(command(clientSession, "threads").copy(run = server))
         assertEquals(
             "sdk.debug-stale",

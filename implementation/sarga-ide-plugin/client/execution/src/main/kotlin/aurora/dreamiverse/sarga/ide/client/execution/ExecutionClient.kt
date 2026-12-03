@@ -6,6 +6,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugAttachApproval
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
@@ -36,8 +37,9 @@ class ExecutionClient(
     override fun runExisting(request: LaunchRequest) = launchFlow.exact(request)
     override fun rerun(run: RunRef, grant: ActionGrant) = launchFlow.rerun(run, grant)
     override fun stop(run: RunRef) = runs.stop(run)
-    override fun debugGame(request: BuildRunRequest, role: String) = debugging.start(request, role)
-    override fun attach(request: DebugRequest) = debugging.attach(request)
+    override fun debugGame(request: BuildRunRequest, role: String, approval: DebugAttachApproval?) =
+        debugging.start(request, role, approval)
+    override fun attach(request: DebugRequest, approval: DebugAttachApproval?) = debugging.attach(request, approval)
     override fun observeDebug(session: DebugSessionRef) = debugging.observe(session)
     override fun debug(command: DebugCommand) = debugging.command(command)
     override fun detach(run: RunRef) = debugging.detach(run)

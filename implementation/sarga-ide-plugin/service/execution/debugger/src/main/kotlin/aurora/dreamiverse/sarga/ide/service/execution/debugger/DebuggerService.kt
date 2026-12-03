@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.service.execution.debugger
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugAttachApproval
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
@@ -20,22 +21,19 @@ class DebuggerService(private val sdk: SdkDebugAccess) : DebuggerPort {
         destinationId: String,
     ): Result<Unit> = sdk.checkManagedAttach(target, destinationId)
 
-    override fun attach(request: DebugRequest): Operation<DebugSnapshot> {
+    override fun attach(request: DebugRequest, approval: DebugAttachApproval?): Operation<DebugSnapshot> {
         val run = request.run
         val target = run.build.target
-        val grant = request.grant
         if (target == null || request.expectedBuild.isBlank() || request.expectedBuild != run.build.identity ||
             run.id.isBlank() || run.destinationId.isBlank() || run.role.isBlank() || run.processId.isBlank() ||
-            request.world?.isBlank() == true || !grant.trusted || grant.action != "debug.attach" ||
-            grant.workspace != target.workspace || grant.confirmation.isBlank() || grant.selectionFingerprint.isBlank() ||
-            grant.selectionFingerprint != target.graphFingerprint) {
+            request.world?.isBlank() == true || (request.mode != null && request.mode !in setOf("observe", "interactive"))) {
             return DebugOperation.rejected(debugFailure("debug.unapproved", "Approve the exact run, build and debugger context."))
         }
         val started = state.begin(request)
         if (started is Result.Failure) return DebugOperation.rejected(started)
         val attachment = (started as Result.Success).value
         return try {
-            DebugOperation(sdk.attach(request), attachment, state, source)
+            DebugOperation(sdk.attach(request, approval), attachment, state, source)
         } catch (failure: Exception) {
             state.remove(attachment)
             DebugOperation.rejected(debugFailure("debug.provider", failure.message ?: failure.javaClass.simpleName))

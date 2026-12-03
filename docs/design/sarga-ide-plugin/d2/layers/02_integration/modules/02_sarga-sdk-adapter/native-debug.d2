@@ -6,7 +6,7 @@ direction: down
 SdkNativeDebugger: "SdkNativeDebugger" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ attach(request, approval) → Operation<DebugSnapshot>": ""
   "+ observe(session) → Operation<DebugSnapshot>": ""
   "+ command(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
@@ -17,7 +17,6 @@ SdkRunBinding: "SdkRunBinding" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ binding() → Map<String, String>": ""
-  "+ approval() → Map<String, String>": ""
   "+ requests: SdkIdeRequests": ""
   "+ world: String?": ""
   "- native: SdkRuntimeBinding?": ""
@@ -66,6 +65,21 @@ DebugSourceEvidence: "DebugSourceEvidence" {
   "+ authoredFile, authoredLine, authoredColumn": ""
 }
 
+DebugAttachReview: "DebugAttachReview" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ planId, planRevision, ownerGeneration": ""
+  "+ runId, buildFingerprint, roleId, destinationId": ""
+  "+ processRef, worldId, mode": ""
+}
+SdkNativeDebugger -> DebugAttachReview: "requests and matches live run.plan"
+DebugAttachApproval: "«interface»\nDebugAttachApproval" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ review(plan) → ActionGrant?": ""
+}
+SdkNativeDebugger -> DebugAttachApproval: "requests editor decision before debug.attach"
+DebugAttachApproval -> DebugAttachReview: "presents"
 SdkNativeDebugger -> SdkRunBinding: "selects run"
 SdkNativeDebugger -> SdkDebugSession: "tracks session"
 SdkRunBinding -> SdkRunReview: "reuses owning CLI session"

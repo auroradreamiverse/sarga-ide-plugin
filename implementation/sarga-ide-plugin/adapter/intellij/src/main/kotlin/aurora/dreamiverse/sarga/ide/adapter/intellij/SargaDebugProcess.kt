@@ -1,11 +1,14 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugAttachReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.execution.ui.ConsoleViewContentType
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.editor.EditorFactory
+import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
@@ -24,6 +27,7 @@ import com.intellij.xdebugger.evaluation.XDebuggerEditorsProvider
 import com.intellij.xdebugger.frame.XExecutionStack
 import com.intellij.xdebugger.frame.XSuspendContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.eclipse.lsp4j.debug.CapabilitiesEventArguments
 import org.eclipse.lsp4j.debug.ConfigurationDoneArguments
@@ -65,6 +69,7 @@ internal class SargaDebugProcess(
     @Volatile private var thread: Int? = null
     @Volatile private var child: Process? = null
     @Volatile private var dap: IDebugProtocolServer? = null
+    @Volatile private var respondToReview: ((Map<String, Any?>) -> Unit)? = null
 
     override fun getEditorsProvider() = object : XDebuggerEditorsProvider() {
         override fun getFileType() = SargaFileType
@@ -101,6 +106,11 @@ internal class SargaDebugProcess(
                 val connection = DSPLauncher.createClientLauncher(this, process.inputStream, process.outputStream, executor) { it }
                 val server = connection.remoteProxy
                 dap = server
+                respondToReview = { decision ->
+                    connection.remoteEndpoint.request("sarga/approveDebugAttach", decision).whenComplete { _, problem ->
+                        if (problem != null && !closed.get()) report(problem)
+                    }
+                }
                 connection.startListening()
                 val options = InitializeRequestArguments().apply {
                     adapterID = "sarga"
@@ -111,7 +121,7 @@ internal class SargaDebugProcess(
                     supportsProgressReporting = true
                 }
                 server.initialize(options).thenCompose {
-                    val request = mapOf("sarga" to selection)
+                    val request = mapOf("sarga" to selection, "reviewLivePlan" to true)
                     if (mode == "launch") server.launch(request) else server.attach(request)
                 }.whenComplete { _, failure -> if (failure != null) fail(failure) }
                 process.onExit().thenAccept {
@@ -168,8 +178,33 @@ internal class SargaDebugProcess(
     }
 
     override fun output(args: OutputEventArguments) {
+        val review = (args.data as? Map<*, *>)?.get("sargaDebugAttachReview")
+        if (review != null) {
+            val plan = wireJson.fromJson(wireJson.toJsonTree(review), DebugAttachReview::class.java)
+            executor.execute { reviewAttach(plan) }
+            return
+        }
         val error = args.category == "stderr"
         print(args.output, if (error) ConsoleViewContentType.ERROR_OUTPUT else ConsoleViewContentType.NORMAL_OUTPUT)
+    }
+
+    private fun reviewAttach(plan: DebugAttachReview) {
+        if (closed.get()) return
+        val detail = listOfNotNull(
+            "${plan.mode} · ${plan.roleId} · ${plan.destinationId}",
+            "Run ${plan.runId} · process ${plan.processRef}", plan.worldId?.let { "World $it" },
+            "Build ${plan.buildFingerprint}",
+        ).joinToString("\n")
+        val grant: ActionGrant? = runCatching {
+            runBlocking {
+                project.service<IntellijRequests>().review(
+                    target.workspace, "debug.attach", plan.planRevision, "Attach to this live Sarga process?\n$detail",
+                )
+            }
+        }.onFailure(::report).getOrNull()
+        if (!closed.get()) respondToReview?.invoke(
+            mapOf("planId" to plan.planId, "planRevision" to plan.planRevision, "grant" to grant),
+        )
     }
 
     override fun startPausing() = control { server, id ->
