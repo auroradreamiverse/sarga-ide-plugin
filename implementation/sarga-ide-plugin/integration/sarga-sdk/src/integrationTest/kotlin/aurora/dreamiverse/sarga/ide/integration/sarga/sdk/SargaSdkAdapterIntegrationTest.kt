@@ -37,8 +37,21 @@ class SargaSdkAdapterIntegrationTest {
             val newer = target.copy(workspace = target.workspace.copy(revision = target.workspace.revision + 1))
             val refreshed = value(adapter.capabilities(newer))
             assertEquals(capabilities.revision, refreshed.revision)
-            assertEquals(setOf(target.workspace to target.sdk, newer.workspace to newer.sdk), sessions.pinnedSdk.keys)
+            val sibling = Files.createDirectory(directory.resolve("other-gallery"))
+            val other = target.copy(workspace = target.workspace.copy(root = sibling.toUri()))
+            assertEquals(capabilities.revision, value(adapter.capabilities(other)).revision)
+            val foreign = providers.project.capabilities(other) as Result.Failure
+            assertEquals("sdk.workspace", foreign.diagnostics.single().code)
+            val active =
+                setOf(
+                    target.workspace to target.sdk,
+                    newer.workspace to newer.sdk,
+                    other.workspace to other.sdk,
+                )
+            assertEquals(active, sessions.pinnedSdk.keys)
             adapter.close(target.workspace)
+            assertEquals(setOf(other.workspace to other.sdk), sessions.pinnedSdk.keys)
+            adapter.close()
             assertTrue(sessions.pinnedSdk.isEmpty())
         }
     }

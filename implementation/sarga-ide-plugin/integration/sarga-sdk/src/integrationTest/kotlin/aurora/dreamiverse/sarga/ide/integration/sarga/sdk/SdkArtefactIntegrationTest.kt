@@ -1,0 +1,98 @@
+package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.io.TempDir
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
+import java.util.jar.JarFile
+
+@EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+class SdkArtefactIntegrationTest {
+    @TempDir
+    lateinit var root: Path
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
+    fun boundsThePreviewOfTheInstalledGradlePluginArchive() {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize()
+        SargaSdkAdapter().use { adapter ->
+            val providers = value(adapter.bind(target))
+            val version = value(providers.project.capabilities(target)).revision
+            val installed =
+                Path
+                    .of(System.getenv("SARGA_HOME"))
+                    .resolve("build-support/maven/aurora/dreamiverse/sarga/sarga-gradle-plugin")
+                    .resolve(version)
+                    .resolve("sarga-gradle-plugin-$version.jar")
+            val saved = Files.copy(installed, project.root.resolve(installed.fileName))
+            val archive = reference(saved, target, "jar")
+            val view = value(providers.artefacts.open(archive))
+            val entries = checkNotNull(view.representation).lines()
+
+            JarFile(installed.toFile()).use { jar ->
+                val actual = jar.entries().asSequence().filterNot { it.isDirectory }
+                assertEquals(actual.take(PREVIEW_ENTRIES).map { it.name }.toList(), entries)
+                assertTrue(jar.size() > PREVIEW_ENTRIES)
+            }
+            assertEquals("artefact.preview-truncated", view.diagnostics.single().code)
+            assertEquals("warning", view.diagnostics.single().severity)
+            assertEquals("artefact.location", failure(providers.artefacts.open(archive.copy(uri = installed.toUri()))))
+        }
+    }
+
+    @Test
+    fun verifiesSavedMetadataAndRejectsReferencesOutsideTheSelectedWorkspaceRevision() {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize()
+        val declaration = project.root.resolve("sarga.build.json")
+        val selected = reference(declaration, target, "json")
+        val stale = target.copy(workspace = target.workspace.copy(revision = target.workspace.revision + 1))
+        SargaSdkAdapter().use { adapter ->
+            val artefacts = value(adapter.bind(target)).artefacts
+            val view = value(artefacts.open(selected))
+            assertEquals(selected, view.ref)
+            assertEquals(Files.size(declaration).toString(), view.metadata["bytes"])
+            assertEquals(selected.identity, view.metadata["sha256"])
+            assertNull(view.representation)
+            assertEquals("artefact.workspace", failure(artefacts.open(selected.copy(target = stale))))
+            assertEquals("artefact.workspace", failure(artefacts.browse(ArtefactQuery(stale, null, null, null))))
+
+            val unqualified = selected.copy(uri = URI.create("file:relative-archive"))
+            assertEquals("artefact.location", failure(artefacts.open(unqualified)))
+            assertEquals("artefact.location", failure(artefacts.open(selected.copy(uri = project.root.toUri()))))
+        }
+    }
+
+    private fun reference(
+        file: Path,
+        target: TargetRef,
+        format: String,
+    ): ArtefactRef {
+        val bytes = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file))
+        return ArtefactRef(file.toUri(), format, HexFormat.of().formatHex(bytes), target, null, null)
+    }
+
+    private fun failure(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code
+
+    private fun <T> value(result: Result<T>): T =
+        when (result) {
+            is Result.Success -> result.value
+            is Result.Failure -> error(result.diagnostics.joinToString { it.message })
+        }
+
+    private companion object {
+        const val PREVIEW_ENTRIES = 200
+    }
+}

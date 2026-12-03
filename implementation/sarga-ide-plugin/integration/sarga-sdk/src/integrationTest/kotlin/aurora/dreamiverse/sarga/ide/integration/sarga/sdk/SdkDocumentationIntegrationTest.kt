@@ -38,15 +38,17 @@ class SdkDocumentationIntegrationTest {
             assertEquals(target, view.target)
             assertTrue(view.sdkRevision.isNotBlank())
             assertEquals("http", view.url.scheme)
+            val second = value(terminal(adapter.browseDocs(DocumentationViewRequest(target, project.root.toUri()))))
             HttpClient.newHttpClient().use { client ->
+                assertEquals(Result.Success(Unit), operation.cancel())
                 val response = fetch(client, view.url)
                 assertEquals(HTTP_OK, response.statusCode())
                 assertTrue(response.body().contains("Sarga Docs"))
                 assertEquals(Result.Success(Unit), adapter.closeDocs(view))
-                assertTimeoutPreemptively(CLOSE_TIMEOUT) {
-                    while (reachable(client, view.url)) Thread.sleep(POLL_MILLIS)
-                }
+                awaitClosed(client, view.url)
+                assertEquals(HTTP_OK, fetch(client, second.url).statusCode())
                 adapter.close(target.workspace)
+                awaitClosed(client, second.url)
                 assertEquals(Result.Success(Unit), adapter.closeDocs(view))
             }
         }
@@ -100,6 +102,15 @@ class SdkDocumentationIntegrationTest {
         } catch (_: IOException) {
             false
         }
+
+    private fun awaitClosed(
+        client: HttpClient,
+        address: URI,
+    ) {
+        assertTimeoutPreemptively(CLOSE_TIMEOUT) {
+            while (reachable(client, address)) Thread.sleep(POLL_MILLIS)
+        }
+    }
 
     private companion object {
         val OPEN_TIMEOUT: Duration = Duration.ofSeconds(75)
