@@ -14,7 +14,8 @@ import javax.imageio.ImageIO
 /** Compares locally recorded image evidence using the exact bytes named by its receipt. */
 internal class CaptureImages {
     fun canCompare(before: RuntimeCapture, after: RuntimeCapture): Boolean =
-        before.kind == "screenshot" && listOf(before.artefact, after.artefact).all { it.format.lowercase() in imageFormats }
+        before.kind in imageKinds &&
+            listOf(before.artefact, after.artefact).all { it.format.lowercase() in imageFormats }
 
     fun compare(before: ArtefactRef, after: ArtefactRef): Result<Map<String, String>> = try {
         val left = read(before)
@@ -52,7 +53,8 @@ internal class CaptureImages {
     }
 
     private companion object {
-        val imageFormats = setOf("png", "jpeg", "jpg")
+        val imageKinds = setOf("screenshot", "unreal-frame")
+        val imageFormats = setOf("png", "jpeg", "jpg", "sarga-unreal-frame")
         val sha256 = Regex("[0-9a-f]{64}")
     }
 }

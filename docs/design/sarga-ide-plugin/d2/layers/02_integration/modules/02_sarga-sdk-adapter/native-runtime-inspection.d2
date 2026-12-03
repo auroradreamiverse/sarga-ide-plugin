@@ -1,4 +1,4 @@
-# SDK runtime observations and trace receipts
+# SDK runtime observations and capture receipts
 vars: {d2-config: {layout-engine: elk; pad: 26}}
 style.fill: "#f8faff"
 direction: down
@@ -27,7 +27,7 @@ SdkRuntimeObservation: "SdkRuntimeObservation" {
 SdkRuntimeCapture: "SdkRuntimeCapture" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ capture(reviewed, operation) → Result<RuntimeCapture>": ""
+  "+ capture(reviewed, kind, operation) → Result<RuntimeCapture>": ""
 }
 
 RuntimeObservation: "RuntimeObservation" {
@@ -35,6 +35,7 @@ RuntimeObservation: "RuntimeObservation" {
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ sequence, revision, profile": ""
   "+ values, sources, settings": ""
+  "+ world, captureKinds": ""
 }
 
 RuntimeCapture: "RuntimeCapture" {
@@ -47,7 +48,7 @@ RuntimeCapture: "RuntimeCapture" {
 
 SdkNativeInspection -> SdkRunBinding: "binds the reviewed run"
 SdkNativeInspection -> SdkRuntimeObservation: "reads live or saved"
-SdkNativeInspection -> SdkRuntimeCapture: "saves reviewed trace"
+SdkNativeInspection -> SdkRuntimeCapture: "saves the reviewed capture kind"
 SdkRuntimeObservation -> RuntimeObservation: "projects SDK evidence"
 SdkRuntimeCapture -> RuntimeCapture: "returns verified receipt"
 SdkRuntimeCapture -> RuntimeObservation: "pins approved checkpoint"

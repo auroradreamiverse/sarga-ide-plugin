@@ -26,6 +26,7 @@ internal class IntellijRunDebugViews(private val project: Project) {
     private val views get() = project.service<IntellijEvidenceViews>()
     private val runInputs get() = IntellijRunSelection(requests)
     private val runs = ConcurrentHashMap<Pair<String, String>, RunRef>()
+    private val inspection by lazy { IntellijRuntimeInspection(requests, views) }
 
     suspend fun build(file: VirtualFile?) {
         val target = projects.activeTarget(file) ?: return
@@ -121,9 +122,13 @@ internal class IntellijRunDebugViews(private val project: Project) {
         run("Rerun ${target.target}", Confirmed(run, grant), SargaWorkflowServer::rerun)
     }
 
-    suspend fun inspect(capture: Boolean) {
-        val run = chooseRun() ?: return
-        IntellijRuntimeInspection(requests, views).show(run, capture)
+    suspend fun inspect(
+        file: VirtualFile?,
+        capture: Boolean,
+    ) {
+        val run = if (capture || runs.isNotEmpty()) chooseRun() ?: return else null
+        val target = run?.build?.target ?: projects.activeTarget(file) ?: return
+        inspection.show(run, target, capture)
     }
 
     private suspend fun launchSaved(target: TargetRef) {

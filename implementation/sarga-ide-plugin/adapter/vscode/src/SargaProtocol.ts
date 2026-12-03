@@ -226,9 +226,13 @@ export interface RuntimeObservation {
     readonly sequence: number;
     readonly revision?: string;
     readonly profile?: string;
+    readonly world?: string;
+    readonly captureKinds?: readonly string[];
 }
 
 export interface RuntimeCapture {
+    readonly run: RunRef;
+    readonly kind: string;
     readonly artefact: ArtefactRef;
     readonly observationSequence?: number;
 }

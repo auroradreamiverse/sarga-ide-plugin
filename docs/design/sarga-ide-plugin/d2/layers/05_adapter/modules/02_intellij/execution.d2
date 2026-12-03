@@ -173,9 +173,18 @@ IntellijRunSelection -> SargaWorkflowServer: "queries SDK destinations"
 IntellijRuntimeInspection: "IntellijRuntimeInspection" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ show(run, capture)": ""
+  "+ show(run, target, capture)": ""
   "- inspect(run, savedReceipt)": ""
+  "- openCapture(ref)": ""
+  "- compare(captures)": ""
   "- capture(run, target)": ""
 }
 
+SargaRuntimeServer: "«interface»\nSargaRuntimeServer" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ compareCaptures(request)": ""
+}
+
 IntellijRunDebugViews -> IntellijRuntimeInspection: "opens runtime evidence"
+IntellijRuntimeInspection -> SargaRuntimeServer: "compares selected captures"

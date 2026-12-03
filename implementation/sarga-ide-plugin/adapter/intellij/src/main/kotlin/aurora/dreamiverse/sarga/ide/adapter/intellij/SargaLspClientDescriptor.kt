@@ -13,7 +13,7 @@ import com.intellij.util.SystemProperties
 import java.nio.file.Path
 
 internal class SargaLspClientDescriptor(project: Project) : ProjectWideLspClientDescriptor(project, "Sarga") {
-    override val lsp4jServerClass: Class<out Lsp4jServer> = SargaWorkflowServer::class.java
+    override val lsp4jServerClass: Class<out Lsp4jServer> = SargaRuntimeServer::class.java
 
     override fun createLsp4jClient(handler: LspServerNotificationsHandler) =
         SargaLspClient(handler, project.service(), project.service())

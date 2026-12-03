@@ -12,20 +12,21 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.util.UUID
 
-/** Admits a reviewed SDK trace and verifies the native capture receipt before publishing it. */
+/** Admits a reviewed SDK capture and verifies the native capture receipt before publishing it. */
 internal class SdkRuntimeCapture(
     private val channel: SdkConnection,
     private val selected: SdkRunBinding,
 ) {
     fun capture(
         reviewed: RuntimeObservation,
+        kind: String,
         operation: SdkOperation<RuntimeCapture>,
     ): Result<RuntimeCapture> {
         if (operation.isCancelled) return sdkCancelled()
         val payload =
             mapOf(
                 "binding" to selected.binding(),
-                "kind" to "trace",
+                "kind" to kind,
                 "observationSequence" to reviewed.sequence,
                 "profileId" to checkNotNull(reviewed.profile),
                 "settings" to emptyMap<String, String>(),
@@ -38,19 +39,20 @@ internal class SdkRuntimeCapture(
             )
         return when (val admitted = selected.requests.start("runtime.capture", payload)) {
             is Result.Failure -> admitted
-            is Result.Success -> complete(reviewed, operation, admitted.value)
+            is Result.Success -> complete(reviewed, kind, operation, admitted.value)
         }
     }
 
     private fun complete(
         reviewed: RuntimeObservation,
+        kind: String,
         operation: SdkOperation<RuntimeCapture>,
         native: SdkIdeOperation,
     ): Result<RuntimeCapture> {
         operation.cancelThrough(native::cancel)
         val terminal =
             native.observe { record ->
-                operation.publish("trace", OperationPhase.RUNNING, diagnostics = sdkIdeDiagnostics(record))
+                operation.publish(kind, OperationPhase.RUNNING, diagnostics = sdkIdeDiagnostics(record))
             }
         val status = sdkIdeText(terminal, "status")
         val diagnostics = sdkIdeDiagnostics(terminal)
@@ -64,7 +66,7 @@ internal class SdkRuntimeCapture(
             if (finished ==
                 OperationPhase.COMPLETED
             ) {
-                receipt(terminal, reviewed, operation.id, native.id)
+                receipt(terminal, reviewed, kind, operation.id, native.id)
             } else {
                 null
             }
@@ -77,6 +79,7 @@ internal class SdkRuntimeCapture(
     private fun receipt(
         terminal: JsonNode,
         reviewed: RuntimeObservation,
+        expectedKind: String,
         producer: String,
         operationId: String,
     ): RuntimeCapture {
@@ -88,12 +91,13 @@ internal class SdkRuntimeCapture(
         val settings = result.settings("effectiveSettings")
         val sequence = result.required("sequence")
         require(
-            kind == "trace" && sequence.isIntegralNumber && sequence.longValue() == reviewed.sequence &&
+            kind == expectedKind && sequence.isIntegralNumber && sequence.longValue() == reviewed.sequence &&
                 settings == reviewed.settings && profile == reviewed.profile,
         ) { "Sarga returned a capture of a different runtime checkpoint." }
+        val format = if (kind == "trace") RUNTIME_TRACE_FORMAT else "sarga-$kind"
         return RuntimeCapture(
             selected.run,
-            artefact(record, terminal, producer, operationId),
+            artefact(record, terminal, producer, operationId, format),
             null,
             null,
             profile,
@@ -111,6 +115,7 @@ internal class SdkRuntimeCapture(
         terminal: JsonNode,
         producer: String,
         operationId: String,
+        expectedFormat: String,
     ): ArtefactRef {
         val format = sdkIdeText(record, "format")
         val id = sdkIdeText(record, "receiptId")
@@ -118,7 +123,7 @@ internal class SdkRuntimeCapture(
         val uri = URI(sdkIdeText(record, "uri"))
         val buildReceipt = checkNotNull(selected.run.build.receiptId)
         require(
-            format == RUNTIME_TRACE_FORMAT && sdkIdeText(record, "operationId") == operationId &&
+            format == expectedFormat && sdkIdeText(record, "operationId") == operationId &&
                 sdkIdeText(record, "targetId") == selected.scope.target.sdkTargetId() &&
                 id in terminal.strings("receiptIds") && buildReceipt in record.strings("dependencyReceiptIds"),
         ) { "Sarga returned a receipt for a different runtime capture." }
@@ -127,7 +132,7 @@ internal class SdkRuntimeCapture(
         require(
             file == Path.of(uri) && file.parent == parent && Files.isRegularFile(file, NOFOLLOW_LINKS) &&
                 artefactDigest(file) == digest,
-        ) { "The runtime trace file does not match the SDK capture receipt." }
+        ) { "The runtime capture file does not match the SDK receipt." }
         return ArtefactRef(uri, format, digest, selected.run.build.target, producer, null, id, operationId)
     }
 }

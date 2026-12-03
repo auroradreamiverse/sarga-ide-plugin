@@ -35,8 +35,8 @@ internal object SdkArtefactPreview {
                 if (artefactDigest(file) == view.ref.identity) Result.success(preview) else modifiedArtefact()
             }
 
-            view.ref.format == RUNTIME_TRACE_FORMAT -> {
-                plainTrace(file, verified)
+            view.ref.format in setOf(RUNTIME_TRACE_FORMAT, "sarga-unreal-log") -> {
+                plainEvidence(file, verified)
             }
 
             else -> {
@@ -45,7 +45,7 @@ internal object SdkArtefactPreview {
         }
     }
 
-    private fun plainTrace(
+    private fun plainEvidence(
         file: Path,
         verified: ArtefactView,
     ): Result<ArtefactView> {

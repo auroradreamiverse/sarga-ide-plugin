@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.JsonNode
 
 internal val runtimeTraceTopics = setOf("boundary", "process", "source")
 internal const val RUNTIME_TRACE_FORMAT = "sarga-runtime-trace"
+private val unrealDesktopDestinations = setOf("desktop-standalone", "desktop-editor-play", "desktop-packaged")
 
 /** Reads native checkpoint values with the scope provided by the SDK. */
 internal class SdkRuntimeObservation(
@@ -55,7 +56,7 @@ internal class SdkRuntimeObservation(
         ) { "Sarga returned a different runtime observation." }
         return RuntimeObservation(
             query.run,
-            query.world,
+            selected.world,
             mode,
             sequence.longValue(),
             native.inspectionValues(),
@@ -64,7 +65,26 @@ internal class SdkRuntimeObservation(
             sdkIdeText(native, "revision"),
             profile,
             native.items("sourceLinks").map { sdkSourceEvidence(it, "source") },
+            captureKinds(query, mode, settings),
         )
+    }
+
+    private fun captureKinds(
+        query: InspectionQuery,
+        mode: String,
+        settings: Map<String, String>,
+    ): List<String> {
+        if (mode != "live" || query.entity != null) return emptyList()
+        val destination = query.run.nativeBinding?.destinationId
+        val traceChannels = settings["unrealTraceChannels"].orEmpty().split(',').filter(String::isNotBlank)
+        return buildList {
+            add("trace")
+            if (destination in unrealDesktopDestinations) {
+                add("unreal-log")
+                if (traceChannels.isNotEmpty()) add("unreal-insights")
+                if ("screenshot" in traceChannels) add("unreal-frame")
+            }
+        }
     }
 
     private fun JsonNode.inspectionValues(): List<InspectionValue> {

@@ -26,8 +26,8 @@ internal class CaptureComparator {
         compareField("module", left.build.target?.module, right.build.target?.module)
         compareField("target", left.build.target?.target, right.build.target?.target)
         compareField("build", left.build.identity, right.build.identity)
-        compareField("role", left.role, right.role)
-        compareField("destination", left.destinationId, right.destinationId)
+        compareField("role", left.observedRole, right.observedRole)
+        compareField("destination", left.observedDestination, right.observedDestination)
         compareField("world", before.world, after.world)
         compareField("entity", before.entity, after.entity)
         compareField("scene", before.scene, after.scene)
@@ -60,6 +60,9 @@ internal class CaptureComparator {
         val conditions = setOf("project", "module", "target", "role", "destination", "world", "entity", "scene", "frame", "profile")
     }
 }
+
+private val RunRef.observedRole: String get() = nativeBinding?.roleId ?: role
+private val RunRef.observedDestination: String get() = nativeBinding?.destinationId ?: destinationId
 
 internal fun validRun(run: RunRef): Boolean =
     run.id.isNotBlank() && run.role.isNotBlank() && run.processId.isNotBlank() && run.destinationId.isNotBlank() &&

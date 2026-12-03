@@ -50,6 +50,11 @@ internal class SargaLspClient(
     fun projectChanged(change: ProjectChange) = adapter.projectChanged(change)
 }
 
+internal interface SargaRuntimeServer : SargaWorkflowServer {
+    @JsonRequest("sarga/runtime/compare")
+    fun compareCaptures(request: JsonElement): CompletableFuture<JsonObject>
+}
+
 internal interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/project/open")
     fun openProject(request: OpenProject): CompletableFuture<SargaReply<ProjectSnapshot>>

@@ -194,8 +194,10 @@ export class VsCodeRunDebugViews {
     }
 
     private async runtime(capture: boolean): Promise<void> {
-        const run = await this.pickRun();
-        if (run?.build.target) await this.inspection.show(run, run.build.target, capture);
+        const run = capture || this.observed.size ? await this.pickRun() : undefined;
+        if (!run && (capture || this.observed.size)) return;
+        const target = run?.build.target ?? await this.projects.activeTarget();
+        if (target) await this.inspection.show(run, target, capture);
     }
 
     private async debug(target: TargetRef, request: "launch" | "attach", selection: DebugSelection): Promise<void> {

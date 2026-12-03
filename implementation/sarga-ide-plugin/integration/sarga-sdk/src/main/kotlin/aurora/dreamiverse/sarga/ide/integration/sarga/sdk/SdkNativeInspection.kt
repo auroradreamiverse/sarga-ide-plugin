@@ -11,7 +11,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkInspectionAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 
-/** Routes runtime trace inspection and capture to the installed SDK. */
+/** Routes checkpoint inspection and reviewed capture to the installed SDK. */
 internal class SdkNativeInspection(
     private val channel: SdkConnection,
 ) : SdkInspectionAccess {
@@ -40,26 +40,58 @@ internal class SdkNativeInspection(
                     channel.unsupported("runtime captures")
                 }
 
-                request.kind != "trace" || request.duration != null || query.recordedReceiptId != null -> {
+                request.duration != null || query.recordedReceiptId != null -> {
                     sdkFailure(
                         "sdk.runtime-capture-kind",
-                        "The installed runtime supports trace captures of live checkpoints.",
+                        "Choose an instantaneous capture from a live runtime checkpoint.",
                     )
                 }
 
                 !request.hasReview() -> {
                     sdkFailure(
                         "sdk.runtime-capture-review",
-                        "Review the exact live checkpoint before saving its trace.",
+                        "Review the exact live checkpoint before saving evidence.",
                     )
                 }
 
                 else -> {
-                    SdkRuntimeCapture(channel, SdkRunBinding(channel, query.run, query.world))
-                        .capture(checkNotNull(request.reviewedObservation), this)
+                    captureReviewed(request, this)
                 }
             }
         }
+
+    private fun captureReviewed(
+        request: CaptureRequest,
+        operation: SdkOperation<RuntimeCapture>,
+    ): Result<RuntimeCapture> {
+        val query = request.query
+        val selected = SdkRunBinding(channel, query.run, query.world)
+        val reviewed = checkNotNull(request.reviewedObservation)
+        return when (val live = SdkRuntimeObservation(selected).read(query)) {
+            is Result.Failure -> {
+                live
+            }
+
+            is Result.Success -> {
+                when {
+                    live.value != reviewed -> {
+                        sdkFailure("sdk.runtime-capture-review", "The reviewed runtime checkpoint changed.")
+                    }
+
+                    request.kind !in live.value.captureKinds -> {
+                        sdkFailure(
+                            "sdk.runtime-capture-kind",
+                            "The selected runtime does not support ${request.kind} capture.",
+                        )
+                    }
+
+                    else -> {
+                        SdkRuntimeCapture(channel, selected).capture(live.value, request.kind, operation)
+                    }
+                }
+            }
+        }
+    }
 
     override fun openNative(
         run: RunRef,
@@ -87,7 +119,8 @@ private fun CaptureRequest.hasReview(): Boolean =
     } == true
 
 private fun RuntimeObservation.matches(query: InspectionQuery): Boolean =
-    run == query.run && sequence == query.observedAt && world == query.world && entity == query.entity
+    run == query.run && sequence == query.observedAt &&
+        (query.world == null || world == query.world) && entity == query.entity
 
 private fun RuntimeObservation.hasSettings(): Boolean {
     val evidence =
