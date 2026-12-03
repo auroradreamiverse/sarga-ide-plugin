@@ -48,8 +48,8 @@ class GradleTargetInspectionIntegrationTest {
                 null -> error("Gradle import ended without a result.")
             }
             val main = model.project.targets.single { it.ref.target == "main" }
-            assertTrue(sargaSources.toUri() in main.sources)
-            assertTrue(kotlinSources.toUri() in main.sources)
+            val expected = listOf(sargaSources, kotlinSources).map { it.toRealPath().toUri() }
+            assertTrue(main.sources.containsAll(expected), main.sources.toString())
         }
     }
 }

@@ -44,6 +44,18 @@ class GradleAdapterIntegrationTest {
         }
     }
 
+    @Test
+    fun importsAProjectWithoutWrapperMetadataThroughTheToolingApi() {
+        writeProject(withWrapper = false)
+        val workspace = WorkspaceRef("review", directory.toUri(), 1L)
+        val grant = ActionGrant(workspace, "gradle.import", true, "", "approved")
+        GradleAdapter().use { adapter ->
+            val model = value(adapter.readModel(workspace, grant))
+            assertEquals(SourceDialect.KOTLIN, model.project.dialect)
+            assertTrue(":sargaCompile__main" in model.taskPaths)
+        }
+    }
+
     private fun <T> value(operation: Operation<T>): T {
         val terminal = operation.events().use { it.toList().last() }.terminal
         return when (terminal) {
@@ -53,10 +65,12 @@ class GradleAdapterIntegrationTest {
         }
     }
 
-    private fun writeProject() {
-        val gradle = Files.createDirectories(directory.resolve("gradle/wrapper"))
-        val wrapper = Path.of("../../../gradle/wrapper/gradle-wrapper.properties")
-        Files.copy(wrapper, gradle.resolve("gradle-wrapper.properties"))
+    private fun writeProject(withWrapper: Boolean = true) {
+        if (withWrapper) {
+            val gradle = Files.createDirectories(directory.resolve("gradle/wrapper"))
+            val wrapper = Path.of("../../../gradle/wrapper/gradle-wrapper.properties")
+            Files.copy(wrapper, gradle.resolve("gradle-wrapper.properties"))
+        }
         Files.writeString(directory.resolve("settings.gradle.kts"), "rootProject.name = \"review\"")
         Files.writeString(directory.resolve("gradle.properties"), "sarga.dialect=kotlin\n")
         val sources = Files.createDirectories(directory.resolve("src/main/sarga"))

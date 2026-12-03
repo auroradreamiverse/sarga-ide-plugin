@@ -28,8 +28,8 @@ class GradleAdapterTest {
     }
 
     @Test
-    fun `reports missing wrapper metadata for an approved import`() {
-        val workspace = WorkspaceRef("review", directory.toUri(), 1L)
+    fun `reports an unavailable project directory for an approved import`() {
+        val workspace = WorkspaceRef("review", directory.resolve("removed").toUri(), 1L)
         GradleAdapter().use { adapter ->
             val operation = adapter.readModel(workspace, ActionGrant(workspace, "gradle.import", true, "", "approved"))
             val terminal = operation.events().use { it.toList().last() }.terminal
