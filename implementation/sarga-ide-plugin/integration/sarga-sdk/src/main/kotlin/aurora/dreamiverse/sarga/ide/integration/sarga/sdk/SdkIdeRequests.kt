@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunReview
@@ -21,6 +22,12 @@ internal class SdkIdeRequests(
         operation: String,
         payload: Map<String, Any>,
     ): Result<JsonNode> = exchange(operation, payload, expected = "ok")
+
+    fun capabilities(operations: Set<String>): Result<CapabilitySet> =
+        when (val reply = query("capabilities.list", mapOf("operationIds" to operations))) {
+            is Result.Failure -> reply
+            is Result.Success -> Result.success(SdkCapabilityPage(scope, operations).decode(reply.value))
+        }
 
     fun start(
         operation: String,

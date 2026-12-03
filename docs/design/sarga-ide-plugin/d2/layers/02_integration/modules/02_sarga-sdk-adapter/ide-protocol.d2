@@ -62,6 +62,7 @@ SdkIdeSession: "SdkIdeSession" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- host: Host?": ""
   "+ request(target, operation, payload, projectScoped) → Result<JsonNode>": ""
+  "+ capabilities(target, operations, requireTarget) → Result<CapabilitySet>": ""
   "+ projectRequests(target) → SdkIdeRequests": ""
   "- open() → Host": ""
 }
@@ -85,7 +86,31 @@ SdkConnection: "SdkConnection" {
 }
 
 SdkProjectProvider -> Editor: "routes source requests"
-SdkProjectProvider -> SdkIdeSession: "queries specific capability IDs"
+SdkTargetCapabilities: "SdkTargetCapabilities" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ describe(target) → Result<CapabilitySet>": ""
+  "- resolve(target) → Result<SdkBuildScope>": ""
+  "- merge(scope, features, requireTarget, available, gaps)": ""
+}
+
+SdkIdeRequests: "SdkIdeRequests" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ capabilities(operations) → Result<CapabilitySet>": ""
+}
+
+SdkCapabilityPage: "SdkCapabilityPage" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ decode(page) → CapabilitySet": ""
+  "- checkScope(record, revision)": ""
+}
+
+SdkProjectProvider -> SdkTargetCapabilities: "reports target capabilities"
+SdkTargetCapabilities -> SdkIdeSession: "queries source and target operations separately"
+SdkIdeSession -> SdkIdeRequests: "uses the announced scope"
+SdkIdeRequests -> SdkCapabilityPage: "checks coverage and scope of the SDK reply"
 Editor -> SdkEditorDocument: "checks positions and document revisions"
 Editor -> SdkIdeSession: "calls the native editor operations"
 SdkIdeSession -> Host: "stores the native readiness identity"

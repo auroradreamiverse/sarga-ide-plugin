@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -37,20 +38,32 @@ internal class SdkIdeSession(
             }
 
             else -> {
-                exchange(target, operation, payload, projectScoped)
+                exchange(target, projectScoped) { requests, _ -> requests.query(operation, payload) }
+            }
+        }
+
+    fun capabilities(
+        target: TargetRef,
+        operations: Set<String>,
+        requireTarget: Boolean,
+    ): Result<CapabilitySet> =
+        exchange(target, projectScoped = true) { requests, graph ->
+            if (requireTarget && graph == null) {
+                sdkFailure("sdk.capability-target", "Select a target from the published Sarga project declarations.")
+            } else {
+                requests.capabilities(operations)
             }
         }
 
     @Suppress("TooGenericExceptionCaught")
-    private fun exchange(
+    private fun <T> exchange(
         target: TargetRef,
-        operation: String,
-        payload: Map<String, Any>,
         projectScoped: Boolean,
-    ): Result<JsonNode> =
+        action: (SdkIdeRequests, String?) -> Result<T>,
+    ): Result<T> =
         try {
             val graph = if (projectScoped) declarationsRevision() else null
-            val reply = targetRequests(target, graph).query(operation, payload)
+            val reply = action(targetRequests(target, graph), graph)
             if (projectScoped && graph != declarationsRevision()) {
                 sdkFailure("sdk.ide-stale", "The Sarga declarations changed during the IDE request.")
             } else {
