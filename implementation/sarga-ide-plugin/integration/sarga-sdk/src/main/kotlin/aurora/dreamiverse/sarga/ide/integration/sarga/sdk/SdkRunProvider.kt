@@ -131,7 +131,7 @@ internal class SdkRunProvider(private val channel: SdkConnection) : SdkRunAccess
                 listOf(stdout, stderr).filter(Files::isRegularFile).map {
                     ArtefactRef(it.toUri(), "log", digest(it), selection.target, id, null)
                 }
-            if (exit == INTERRUPTED_EXIT_CODE) cancel()
+            observeNativeExit(exit)
             val phase =
                 when {
                     isCancelled -> OperationPhase.CANCELLED
@@ -207,7 +207,6 @@ internal class SdkRunProvider(private val channel: SdkConnection) : SdkRunAccess
     }
 
     private companion object {
-        const val INTERRUPTED_EXIT_CODE = 130
         val sha256 = Regex("[0-9a-f]{64}")
     }
 }

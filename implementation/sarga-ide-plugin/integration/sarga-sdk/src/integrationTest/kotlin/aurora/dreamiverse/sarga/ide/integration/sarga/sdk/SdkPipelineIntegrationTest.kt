@@ -225,8 +225,12 @@ class SdkPipelineIntegrationTest {
             assertEquals(target, log.target)
             assertTrue(Files.readString(Path.of(log.uri)).contains("sarga.project.json"))
 
-            register(project.root, listOf(":updated-preview"))
-            assertEquals("pipeline.registration-changed", failure(terminal(pipelines.run(request))))
+            val replacements = (1..REGISTRATION_COUNT).map { ":acting-preview-$it" }
+            register(project.root, replacements)
+            assertTrue(value(pipelines.discover(query)).next != null)
+            val rejected = pipelines.run(request)
+            assertEquals("pipeline.registration-changed", failure(terminal(rejected)))
+            assertTrue(rejected.events().use { events -> events.allMatch { it.outputs.isEmpty() } })
         }
     }
 

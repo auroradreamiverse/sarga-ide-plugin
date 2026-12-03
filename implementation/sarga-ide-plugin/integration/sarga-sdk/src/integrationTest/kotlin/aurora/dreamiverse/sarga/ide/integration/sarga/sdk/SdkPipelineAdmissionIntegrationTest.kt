@@ -11,13 +11,17 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkPipelineAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
@@ -123,6 +127,54 @@ class SdkPipelineAdmissionIntegrationTest {
         }
     }
 
+    @Test
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun reportsANativeInterruptedPipelineAsCancelledAndRetainsItsReceipt() {
+        val target = previewTarget()
+        SargaSdkAdapter().use { adapter ->
+            val pipelines = value(adapter.bind(target)).pipelines
+            val run = request(pipelines, target).copy(grant = grant(target, "pipeline.run"))
+            val registration = checkNotNull(run.registration)
+            val operation = pipelines.run(run)
+            val native = awaitNativePipeline(Path.of(target.workspace.root), registration.id)
+            val signal = ProcessBuilder("/bin/kill", "-INT", native.pid().toString()).start()
+            assertEquals(0, signal.waitFor())
+            val events = operation.events().use { it.toList() }
+            val terminal = events.last()
+            assertEquals(OperationPhase.CANCELLED, terminal.phase, terminal.terminal.toString())
+            assertFailure("sdk.cancelled", checkNotNull(terminal.terminal))
+            val log = events.flatMap { it.outputs }.single()
+            assertEquals(operation.id, log.producer)
+            assertEquals(target, log.target)
+            assertTrue(Files.isRegularFile(Path.of(log.uri)))
+            assertFalse(native.isAlive)
+        }
+    }
+
+    private fun awaitNativePipeline(
+        project: Path,
+        id: String,
+    ): ProcessHandle =
+        assertTimeoutPreemptively<ProcessHandle>(NATIVE_START_TIMEOUT) {
+            val arguments = arrayOf("-C", project.toString(), "run", "-pipeline", id)
+
+            fun find(): ProcessHandle? =
+                ProcessHandle.current().children().use { children ->
+                    val processes = children.iterator().asSequence()
+                    processes.firstOrNull { child ->
+                        val actual = child.info().arguments().orElse(emptyArray())
+                        actual.contentEquals(arguments)
+                    }
+                }
+
+            var native = find()
+            while (native == null) {
+                Thread.sleep(NATIVE_POLL_MILLIS)
+                native = find()
+            }
+            native
+        }
+
     private fun previewTarget(): TargetRef {
         val project = InstalledSdkProject(root)
         val installed = project.initialize()
@@ -183,4 +235,9 @@ class SdkPipelineAdmissionIntegrationTest {
             is Result.Success -> result.value
             is Result.Failure -> error(result.diagnostics.joinToString { it.message })
         }
+
+    private companion object {
+        val NATIVE_START_TIMEOUT: Duration = Duration.ofSeconds(10)
+        const val NATIVE_POLL_MILLIS = 5L
+    }
 }

@@ -63,10 +63,17 @@ internal class SdkOperation<T>(
         onStart: (Process) -> Unit = {},
     ): SdkReply {
         check(!isCancelled) { "The Sarga SDK operation was cancelled." }
-        return connection.execute(arguments) { child ->
-            attach(child)
-            onStart(child)
-        }
+        val reply =
+            connection.execute(arguments) { child ->
+                attach(child)
+                onStart(child)
+            }
+        observeNativeExit(reply.exitCode)
+        return reply
+    }
+
+    fun observeNativeExit(exitCode: Int) {
+        if (exitCode == INTERRUPTED_EXIT_CODE) cancel()
     }
 
     fun attach(child: Process) {
@@ -119,5 +126,9 @@ internal class SdkOperation<T>(
         history +=
             OperationEvent(id, history.size.toLong(), name, phase, null, outputs, diagnostics, terminal, snapshot)
         changed.signalAll()
+    }
+
+    private companion object {
+        const val INTERRUPTED_EXIT_CODE = 130
     }
 }
