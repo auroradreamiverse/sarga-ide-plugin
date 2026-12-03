@@ -489,6 +489,7 @@ internal class SargaDebugServer(
         handles.update(next)
         next.diagnostics.forEach(::output)
         if (!configured) return
+        CheckpointOutput.publish(client, previous, next)
         if (previous?.capabilities != next.capabilities) client?.capabilities(CapabilitiesEventArguments().apply {
             capabilities = capabilities(next.capabilities.supported(), ownsLaunch)
         })

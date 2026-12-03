@@ -98,7 +98,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAEGYAAA1GCAIAAAB+MNMIAAAALWV
 . Bind the exact build, process, world and role through the SDK after validating the attach grant.
 . Accept commands only for the current debugger session and frame revision. Use the SDK's reported capabilities to enable controls and surface native diagnostics.
 . Observe only a session whose SDK advertises live events. Keep its stream tied to the bound run and session ID.
-. The installed CLI has no runtime debugger operations. Return its capability diagnostic and release the pending attachment. Live controls and workflow pause boundaries require corresponding SDK support.
+. The installed desktop SDK reports an observation session for the reviewed Blender run. Publish its ordered execution, translation and native checkpoints. Release the attachment on a terminal checkpoint or explicit detach. Surface the SDK diagnostic for unavailable controls.
 
 === Compare running roles
 

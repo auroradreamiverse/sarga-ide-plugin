@@ -7,6 +7,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunReview
 import com.fasterxml.jackson.databind.JsonNode
 
 /** Reads the SDK's destination and plan records without starting a launch. */
@@ -116,6 +117,11 @@ internal class SdkRunPlanning(
             destination.id == request.destinationId &&
                 response.required("selection") == sdkIdeJson.valueToTree<JsonNode>(selection),
         ) { "Sarga returned a different launch selection." }
+        val receipt = response.required("launchReceipt")
+        require(
+            sdkIdeText(receipt, "receiptId") == selection["buildReceiptId"] &&
+                sdkIdeText(receipt, "digest") == selection["digest"],
+        ) { "Sarga reviewed a different launch receipt." }
         val install = response.required("installRequired")
         require(install.isBoolean) { "Sarga did not report whether this launch needs installation." }
         val diagnostics = sdkIdeDiagnostics(response, "prerequisites") + destination.prerequisites
@@ -132,8 +138,11 @@ internal class SdkRunPlanning(
                 requests,
                 scope,
                 plan,
-                sdkIdeText(response, "planId"),
-                sdkIdeText(response, "planRevision"),
+                requests.runReview(
+                    sdkIdeText(response, "planId"),
+                    sdkIdeText(response, "planRevision"),
+                    sdkIdeText(receipt, "buildFingerprint"),
+                ),
                 sdkIdeText(response.required("selection"), "entryId"),
                 sdkIdeText(response.required("selection"), "roleId"),
             ),
@@ -164,8 +173,7 @@ internal data class SdkReviewedRun(
     val requests: SdkIdeRequests,
     val scope: SdkBuildScope,
     val plan: LaunchPlan,
-    val planId: String,
-    val revision: String,
+    val review: SdkRunReview,
     val entry: String,
     val role: String,
 )

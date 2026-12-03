@@ -179,6 +179,17 @@ export interface RunRef {
     readonly nativeRunId?: string;
     readonly nativeOperationId?: string;
     readonly entryId?: string;
+    readonly sdkReview?: SdkRunReview;
+}
+
+export interface SdkRunReview {
+    readonly hostSession: string;
+    readonly hostGeneration: string;
+    readonly sdkRevision: string;
+    readonly graphRevision: string;
+    readonly planId: string;
+    readonly planRevision: string;
+    readonly buildFingerprint: string;
 }
 
 export interface RunSession {

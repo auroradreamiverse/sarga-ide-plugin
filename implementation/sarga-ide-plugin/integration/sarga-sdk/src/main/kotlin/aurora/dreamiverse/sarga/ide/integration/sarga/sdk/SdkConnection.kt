@@ -27,6 +27,7 @@ class SdkConnection internal constructor(
 
     internal val artefacts = SdkArtefactProvider(workspace)
     internal val runs = SdkRunProvider(this)
+    internal val debugger = SdkNativeDebugger(this)
     internal val ide: SdkIdeSession get() = ideAt(Path.of(workspace.root).toRealPath())
 
     @Synchronized
@@ -108,6 +109,7 @@ class SdkConnection internal constructor(
         if (!closed) {
             closed = true
             runs.close()
+            debugger.clear()
             active.forEach(::terminate)
         }
     }

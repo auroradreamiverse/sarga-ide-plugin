@@ -65,8 +65,8 @@ internal class SdkNativeRuns(
                 if (isCancelled) return@sdkRunResult sdkCancelled()
                 val review =
                     mapOf(
-                        "planId" to retained.planId,
-                        "planRevision" to retained.revision,
+                        "planId" to retained.review.planId,
+                        "planRevision" to retained.review.planRevision,
                         "authorizationRef" to UUID.randomUUID().toString(),
                     )
                 when (val accepted = start(retained, review)) {

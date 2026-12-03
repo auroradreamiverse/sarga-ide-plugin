@@ -78,6 +78,7 @@ internal class SdkRunEvents(
                 sdkIdeText(record, "runId"),
                 reference.id,
                 review.entry,
+                review.review,
             )
         val previous = role
         require(previous == null || previous == current) { "Sarga changed the identity of the launched role." }

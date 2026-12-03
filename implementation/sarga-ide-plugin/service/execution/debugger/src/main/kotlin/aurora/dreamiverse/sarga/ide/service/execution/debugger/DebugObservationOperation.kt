@@ -34,6 +34,9 @@ internal class DebugObservationOperation(
                 if (terminal != null && value == null) {
                     failure(event, debugFailure("debug.stale-scope", "The session ended with an obsolete debugger snapshot."))
                 } else {
+                    if (terminal != null && value?.checkpoint?.kind in setOf("terminated", "detached")) {
+                        state.remove(attachment)
+                    }
                     event.copy(
                         snapshot = value.takeIf { terminal == null },
                         terminal = value?.takeIf { terminal != null }?.let { Result.success(it) },

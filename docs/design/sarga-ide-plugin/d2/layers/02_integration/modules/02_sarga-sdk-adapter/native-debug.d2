@@ -1,0 +1,68 @@
+# Debugger observation and editor handoff
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkNativeDebugger: "SdkNativeDebugger" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ observe(session) → Operation<DebugSnapshot>": ""
+  "+ command(command) → Result<DebugSnapshot>": ""
+  "+ detach(run) → Result<Unit>": ""
+}
+
+SdkDebugRun: "SdkDebugRun" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ binding() → Map<String, String>": ""
+  "+ approval() → Map<String, String>": ""
+  "+ requests: SdkIdeRequests": ""
+}
+
+SdkDebugSession: "SdkDebugSession" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ initial: DebugSnapshot": ""
+  "+ observe(operation, finished) → Result<DebugSnapshot>": ""
+  "+ detach() → Result<Unit>": ""
+}
+
+SdkDebugPage: "SdkDebugPage" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ events: List<JsonNode>": ""
+  "+ afterSequence: Long": ""
+  "+ terminal: Boolean": ""
+}
+
+SdkRunReview: "SdkRunReview" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ hostSession, hostGeneration, sdkRevision": ""
+  "+ graphRevision, planId, planRevision": ""
+  "+ buildFingerprint": ""
+}
+
+DebugCheckpoint: "DebugCheckpoint" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ sequence, kind, boundary": ""
+  "+ stage, invocation, phase": ""
+  "+ sources: List<DebugSourceEvidence>": ""
+}
+
+DebugSourceEvidence: "DebugSourceEvidence" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ unitId, nativeInputId, generatedDigest": ""
+  "+ firstLine, lastLine": ""
+  "+ authoredFile, authoredLine, authoredColumn": ""
+}
+
+SdkNativeDebugger -> SdkDebugRun: "selects run"
+SdkNativeDebugger -> SdkDebugSession: "tracks session"
+SdkDebugRun -> SdkRunReview: "reuses owning CLI session"
+SdkDebugSession -> SdkDebugPage: "validates ordered pages"
+SdkDebugPage -> DebugCheckpoint: "projects SDK evidence"
+DebugCheckpoint -> DebugSourceEvidence: "carries"

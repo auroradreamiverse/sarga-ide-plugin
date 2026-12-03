@@ -86,3 +86,11 @@ DapBreakpoints -> DapSourceFiles: "pin saved source"
 DapSourceFiles -> DapSavedSource: "read"
 DapSourceFiles -> DapSourceCoordinates: "translate"
 DapSourceCoordinates -> DapPosition: "bounds"
+
+CheckpointOutput: "CheckpointOutput" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ publish(client, prior, next)": ""
+}
+
+SargaDebugServer -> CheckpointOutput: "presents SDK checkpoints"

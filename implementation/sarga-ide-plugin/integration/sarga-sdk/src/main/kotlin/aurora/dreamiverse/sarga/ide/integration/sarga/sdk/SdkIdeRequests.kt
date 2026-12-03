@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunReview
 import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -10,7 +11,7 @@ import java.util.UUID
 /** Sends requests to the original CLI host with the scope captured at selection time. */
 internal class SdkIdeRequests(
     private val channel: SdkConnection,
-    session: String,
+    private val session: String,
     private val generation: String,
     private val scope: Map<String, String>,
 ) {
@@ -43,12 +44,33 @@ internal class SdkIdeRequests(
         return SdkIdeOperation(this, id, generation, sdkIdeText(reference, "admittedRevision"))
     }
 
+    fun runReview(
+        planId: String,
+        planRevision: String,
+        buildFingerprint: String,
+    ): SdkRunReview =
+        SdkRunReview(
+            session,
+            generation,
+            scope.getValue("sdkRevision"),
+            scope.getValue("graphRevision"),
+            planId,
+            planRevision,
+            buildFingerprint,
+        )
+
     fun observe(
+        payload: Map<String, Any>,
+        onRecord: (JsonNode) -> Unit,
+    ): SdkReply = stream("operation.observe", payload, onRecord)
+
+    fun stream(
+        operation: String,
         payload: Map<String, Any>,
         onRecord: (JsonNode) -> Unit,
     ): SdkReply {
         val id = UUID.randomUUID().toString()
-        val input = encode(id, "operation.observe", payload)
+        val input = encode(id, operation, payload)
         return channel.request(arguments + "--events", input) { line -> onRecord(decode(line, id)) }
     }
 

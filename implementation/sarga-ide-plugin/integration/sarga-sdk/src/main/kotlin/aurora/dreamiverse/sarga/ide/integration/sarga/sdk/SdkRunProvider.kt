@@ -25,7 +25,9 @@ import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.concurrent.ConcurrentHashMap
 
-internal class SdkRunProvider(private val channel: SdkConnection) : SdkRunAccess {
+internal class SdkRunProvider(
+    private val channel: SdkConnection,
+) : SdkRunAccess {
     private val active = ConcurrentHashMap<RunRef, SdkOperation<RunSession>>()
     private val inputs = ConcurrentHashMap<RunRef, LaunchRequest>()
     private val mapper = SdkResultMapper()
@@ -71,10 +73,19 @@ internal class SdkRunProvider(private val channel: SdkConnection) : SdkRunAccess
 
     override fun resolve(request: LaunchRequest): Result<LaunchPlan> {
         val target = request.target
-        if (target.workspace == channel.workspace && request.destinationId != "local" && "ide" in channel.commands) {
-            return native.resolve(request)
+        return when {
+            target.workspace == channel.workspace && "ide" in channel.commands && request.debug -> {
+                channel.debugger.checkInteractiveLaunch(target)
+            }
+
+            target.workspace == channel.workspace && request.destinationId != "local" && "ide" in channel.commands -> {
+                native.resolve(request)
+            }
+
+            else -> {
+                localRunRejection(channel, request) ?: resolveLocal(request, local())
+            }
         }
-        return localRunRejection(channel, request) ?: resolveLocal(request, local())
     }
 
     override fun launch(

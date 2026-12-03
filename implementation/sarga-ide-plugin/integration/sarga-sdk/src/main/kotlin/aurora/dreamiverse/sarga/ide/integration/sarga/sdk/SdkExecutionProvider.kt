@@ -96,11 +96,14 @@ internal class SdkExecutionProvider(
             }
         }
 
-    override fun attach(request: DebugRequest): Operation<DebugSnapshot> = channel.unsupportedOperation("runtime debugging")
-    override fun observe(session: DebugSessionRef): Operation<DebugSnapshot> =
-        channel.unsupportedOperation("runtime debugger events")
-    override fun command(command: DebugCommand): Result<DebugSnapshot> = channel.unsupported("runtime debugger commands")
-    override fun detach(run: RunRef): Result<Unit> = channel.unsupported("runtime debugger detach")
+    override fun attach(request: DebugRequest): Operation<DebugSnapshot> = channel.debugger.attach(request)
+
+    override fun observe(session: DebugSessionRef): Operation<DebugSnapshot> = channel.debugger.observe(session)
+
+    override fun command(command: DebugCommand): Result<DebugSnapshot> = channel.debugger.command(command)
+
+    override fun detach(run: RunRef): Result<Unit> = channel.debugger.detach(run)
+
     override fun inspect(query: InspectionQuery): Result<RuntimeObservation> = channel.unsupported("live runtime inspection")
     override fun capture(request: CaptureRequest): Operation<RuntimeCapture> = channel.unsupportedOperation("runtime captures")
     override fun openNative(run: RunRef, tool: String, grant: ActionGrant): Result<Uri> =
