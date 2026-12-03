@@ -15,6 +15,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -22,6 +24,9 @@ import java.nio.file.Path
 class GradleTaskExecutionIntegrationTest {
     @TempDir
     lateinit var root: Path
+
+    @TempDir
+    lateinit var externalLogs: Path
 
     @Test
     fun reportsStageReceiptsAndReusesAnUnchangedTask() =
@@ -52,8 +57,13 @@ class GradleTaskExecutionIntegrationTest {
         }
 
     @Test
-    fun distinguishesMissingReceiptsFromTasksWithNoDeclaredOutput() =
+    fun distinguishesNativeTaskFailureMissingReceiptsAndUnreportedOutput() =
         withBuild { adapter, target ->
+            val failed = events(adapter.invoke(request(target, ":reviewFailure")))
+            assertEquals("gradle.task-failed", failure(failed).code)
+            assertTrue(failure(failed).message.contains("Preview scene lacks a camera."))
+            assertFalse(failed.any { it.stage == "gradle.test-log" })
+
             val missing = events(adapter.invoke(request(target, ":sargaValidate__main")))
             assertEquals("gradle.output-missing", failure(missing).code)
 
@@ -63,6 +73,36 @@ class GradleTaskExecutionIntegrationTest {
             assertEquals(null, output.primary)
             assertEquals("gradle.output-unreported", output.diagnostics.single().code)
             assertEquals("warning", output.diagnostics.single().severity)
+        }
+
+    @Test
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun rejectsPackagedResourcesThatContainSymbolicLinks() =
+        withBuild { adapter, target ->
+            val resourceDirectory = Files.createDirectories(root.resolve("build/sarga/targets/main/resources"))
+            val externalAsset = Files.writeString(externalLogs.resolve("private-preview.blend"), "private preview")
+            Files.createSymbolicLink(resourceDirectory.resolve("preview.blend"), externalAsset)
+
+            val events = events(adapter.invoke(request(target, ":sargaPackage__main")))
+            val receiptFailure = events.flatMap { it.diagnostics }.single { it.code == "gradle.output-read" }
+            assertTrue(receiptFailure.message.contains("Native output contains a symbolic link"))
+            assertEquals("gradle.output-missing", failure(events).code)
+            assertTrue(events.all { it.outputs.isEmpty() })
+        }
+
+    @Test
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun refusesToWriteNativeTestLogsOutsideTheWorkspace() =
+        withBuild { adapter, target ->
+            val logParent = Files.createDirectories(root.resolve("build/sarga/ide"))
+            Files.createSymbolicLink(logParent.resolve("test-runs"), externalLogs)
+
+            val events = events(adapter.invoke(request(target, ":sargaTest__main")))
+            val diagnostic = failure(events)
+            assertEquals("gradle.failed", diagnostic.code)
+            assertTrue(diagnostic.message.contains("The test log directory must be inside the Gradle workspace."))
+            assertTrue(events.all { it.outputs.isEmpty() })
+            assertEquals(0L, Files.list(externalLogs).use { it.count() })
         }
 
     @Test
@@ -167,6 +207,8 @@ class GradleTaskExecutionIntegrationTest {
             }
             tasks.register("skipPreview") { onlyIf { false } }
             tasks.register("slowPreview") { doLast { Thread.sleep(25_000) } }
+            tasks.register("reviewFailure") { doLast { error("Preview scene lacks a camera.") } }
+            tasks.register("sargaPackage__main") { doLast { println("Package preview resources") } }
             tasks.register("sargaTest__main") {
                 doLast {
                     println("Checking preview scene")
