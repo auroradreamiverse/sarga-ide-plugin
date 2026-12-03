@@ -79,6 +79,8 @@ class SdkAuthoredGraphIntegrationTest {
             assertEquals("pipeline.source", failure(pipelines.graph(outside)))
             Files.delete(source)
             assertEquals("pipeline.source", failure(pipelines.graph(request)))
+            Files.createDirectory(source)
+            assertEquals("pipeline.source", failure(pipelines.graph(request)))
         }
     }
 

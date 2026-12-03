@@ -108,7 +108,9 @@ class SdkPipelineIntegrationTest {
             val declaration = project.root.resolve("sarga.run.json")
             Files.delete(declaration)
             Files.createDirectory(declaration)
-            assertEquals("pipeline.catalogue", failure(pipelines.discover(query)))
+            val invalidFile = (pipelines.discover(query) as Result.Failure).diagnostics.single()
+            assertEquals("pipeline.catalogue", invalidFile.code)
+            assertTrue(invalidFile.message.contains("Select a regular pipeline file"), invalidFile.message)
             assertFalse(Files.exists(project.root.resolve("build/sarga/ide")))
         }
     }

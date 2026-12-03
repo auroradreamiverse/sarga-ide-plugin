@@ -156,7 +156,8 @@ class SdkCatalogueReplyIntegrationTest {
         val ids = listOf(":acting-preview", ":acting-preview-alternate")
         registerPreview(project.root, ids)
         val declarations = project.root.resolve("sarga.run.json")
-        val changed = Files.readString(declarations).replace(":acting-preview-alternate", ":acting-preview-updated")
+        val saved = Files.readString(declarations)
+        val replacement = project.root.resolve("sarga.run.updated.json")
 
         SargaSdkAdapter().use { adapter ->
             val pipelines = value(adapter.bind(target)).pipelines
@@ -166,13 +167,29 @@ class SdkCatalogueReplyIntegrationTest {
 
             Files.writeString(fault, "pipeline-duplicate-id")
             assertFailure(pipelines.discover(query), "pipeline.catalogue", "duplicate pipeline IDs")
-            Files.writeString(project.root.resolve("sarga.run.updated.json"), changed)
+
+            Files.writeString(fault, "pipeline-source-relocated")
+            assertFailure(pipelines.discover(query), "pipeline.catalogue", "outside the workspace")
+            val source = project.root.resolve("preview.yaml")
+            Files.delete(source)
+            Files.move(launcher.resolveSibling("relocated-preview.yaml"), source)
+
+            Files.writeString(replacement, saved.replace(":acting-preview-alternate", ":acting-preview"))
+            Files.writeString(fault, "pipeline-registration-invalid")
+            assertFailure(pipelines.discover(query), "pipeline.catalogue-changed", "changed pipeline registration")
+            Files.writeString(declarations, saved)
+
+            val updatedSource = Files.copy(source, project.root.resolve("updated-preview.yaml")).toRealPath()
+            val changed = saved.replace(":acting-preview-alternate", ":acting-preview-updated")
+            Files.writeString(replacement, changed.replace("preview.yaml", updatedSource.fileName.toString()))
             Files.writeString(fault, "pipeline-registration-changed")
             assertFailure(pipelines.discover(query), "pipeline.catalogue-changed", "changed pipeline registration")
+            assertFalse(Files.exists(source))
 
             Files.delete(fault)
             val refreshed = value(pipelines.discover(query))
             assertEquals(listOf(":acting-preview", ":acting-preview-updated"), refreshed.items.map { it.id })
+            assertTrue(refreshed.items.all { it.ref?.uri == updatedSource.toUri() })
             assertNotEquals(original.revision, refreshed.revision)
         }
     }

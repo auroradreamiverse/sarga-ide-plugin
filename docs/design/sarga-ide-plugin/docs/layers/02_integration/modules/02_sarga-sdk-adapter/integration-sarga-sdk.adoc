@@ -294,9 +294,9 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACNoAAAfkCAIAAAAOa3KaAAAABmJ
 
 === Discover, inspect and run pipelines
 
-. Read `run pipeline list` or `run pipeline search` as JSON. A blank search lists registrations. Match the continuation to the selected target, search and observed project declaration revision. Reject pages beyond the catalogue.
+. Read `run pipeline list` or `run pipeline search` as JSON. A blank search lists registrations. Match the continuation to the selected target, search and observed project declaration revision. Reject pages beyond the catalogue. Recheck the declarations before interpreting the CLI result and after reading the saved receipts. Request a refresh when the registration changes during discovery.
 . Check the selected SDK's advertised command surface before inspecting or running a pipeline. Report missing conversion and registered execution separately so the editor can explain which action the installed SDK supports.
-. Check the selected file path and fingerprint before and after `convert --pipeline … --to yaml`. Report a changed or removed source and discard the temporary conversion. Display declared structure through the versioned conversion format.
+. Check the selected file path and fingerprint before and after `convert --pipeline … --to yaml`. Report a changed or removed source and discard the temporary conversion even when the CLI exits with an error. Preserve the native diagnostic for an unchanged source. Display declared structure through the versioned conversion format.
 . Resolve the reviewed registration again before calling `run -pipeline`. Use the native exit status for the operation outcome and attach its command log to the exact selection and any diagnostic supplied by that log. A native interruption ends the run as cancelled and retains its log receipt. Leave stage state absent when the CLI supplies whole-process status.
 
 === Dispatch and correlate

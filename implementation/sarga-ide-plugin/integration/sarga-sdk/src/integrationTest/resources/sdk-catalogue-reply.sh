@@ -93,7 +93,11 @@ case "${1-}:${2-}:${3-}:${4-}:$fault" in
     -C:*:run:pipeline:pipeline-duplicate-id)
         transform='s/"id":":acting-preview-alternate"/"id":":acting-preview"/'
         ;;
-    -C:*:run:pipeline:pipeline-registration-changed)
+    -C:*:run:pipeline:pipeline-registration-invalid)
+        mv "$2/sarga.run.updated.json" "$2/sarga.run.json"
+        exec "$installed_sdk" "$@"
+        ;;
+    -C:*:run:pipeline:pipeline-registration-changed|-C:*:run:pipeline:pipeline-source-relocated)
         transform=''
         ;;
     modules:list:--format:json:module-trailing-document|-C:*:run:pipeline:pipeline-trailing-document)
@@ -119,7 +123,13 @@ if [ "$fault" = module-total-changed ]; then
     new_total=$((total + 1))
     pages=$(((new_total + 24) / 25))
     transform="s/\"totalCount\":[0-9]+/\"totalCount\":$new_total/;s/\"pageCount\":[0-9]+/\"pageCount\":$pages/"
-elif [ "$fault" = operation-total-changed ] || [ "$fault" = operation-registration-changed ] || [ "$fault" = pipeline-registration-changed ]; then
+elif [ "$fault" = pipeline-registration-changed ]; then
+    mv "$2/sarga.run.updated.json" "$2/sarga.run.json"
+    mv "$2/preview.yaml" "$2/previous-preview.yaml"
+elif [ "$fault" = pipeline-source-relocated ]; then
+    mv "$2/preview.yaml" "$directory/relocated-preview.yaml"
+    ln -s "$directory/relocated-preview.yaml" "$2/preview.yaml"
+elif [ "$fault" = operation-total-changed ] || [ "$fault" = operation-registration-changed ]; then
     mv "$2/sarga.run.updated.json" "$2/sarga.run.json"
 fi
 sed -E "$transform" "$reply"

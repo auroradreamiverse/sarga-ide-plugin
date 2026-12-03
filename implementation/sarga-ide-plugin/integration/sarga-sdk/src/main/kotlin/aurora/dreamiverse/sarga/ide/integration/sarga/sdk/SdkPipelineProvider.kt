@@ -90,11 +90,18 @@ internal class SdkPipelineProvider(
         val canonical = scratch.resolve("pipeline.yaml")
         return try {
             val reply = execute(projectCommand("convert", "--pipeline", origin.toString(), "--to", "yaml", "--output", canonical.toString()))
-            if (reply.exitCode != 0) reports.failure(reply, request.target)
-            else if (selectedSource(request) != origin) {
-                sdkFailure("pipeline.source-changed", "The saved pipeline changed during inspection.")
-            } else {
-                Result.success(graphReader.read(canonical, request.pipeline))
+            when {
+                selectedSource(request) != origin -> {
+                    sdkFailure("pipeline.source-changed", "The saved pipeline changed during inspection.")
+                }
+
+                reply.exitCode != 0 -> {
+                    reports.failure(reply, request.target)
+                }
+
+                else -> {
+                    Result.success(graphReader.read(canonical, request.pipeline))
+                }
             }
         } finally {
             Files.deleteIfExists(canonical)

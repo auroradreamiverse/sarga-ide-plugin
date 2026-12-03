@@ -19,6 +19,8 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipFile
@@ -29,10 +31,11 @@ class SdkFileHandoffIntegrationTest {
     @TempDir
     lateinit var root: Path
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
     @Timeout(SDK_TIMEOUT_SECONDS)
     @EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
-    fun discardsTheConversionWhenItsSourceMovesOrItsOutputFormatIsUnsupported() {
+    fun discardsTheConversionWhenItsSourceMovesOrItsOutputFormatIsUnsupported(moveBeforeConversion: Boolean) {
         val project = InstalledSdkProject(root)
         val installed = project.initialize()
         val target = installed.copy(sdk = writeSdkLauncher(root, "/sdk-file-handoff.sh").toString())
@@ -59,6 +62,8 @@ class SdkFileHandoffIntegrationTest {
                     entry,
                 )
 
+            val moveBefore = project.root.resolve("move-before-conversion")
+            if (moveBeforeConversion) Files.createFile(moveBefore)
             val changed = pipelines.graph(inspection) as Result.Failure
             assertEquals("pipeline.source-changed", changed.diagnostics.single().code)
             assertFalse(Files.exists(source))
@@ -67,6 +72,7 @@ class SdkFileHandoffIntegrationTest {
             val scratch = Path.of(Files.readString(project.root.resolve("conversion-output-path")).trim()).parent
             assertFalse(Files.exists(scratch))
 
+            Files.deleteIfExists(moveBefore)
             Files.move(moved, source)
             val unsupported = Files.createFile(project.root.resolve("unsupported-conversion"))
             val incompatible = pipelines.graph(inspection) as Result.Failure

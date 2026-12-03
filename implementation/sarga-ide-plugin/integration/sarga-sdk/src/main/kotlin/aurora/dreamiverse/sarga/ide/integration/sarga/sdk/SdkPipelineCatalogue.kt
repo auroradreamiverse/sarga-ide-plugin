@@ -74,10 +74,16 @@ internal class SdkPipelineCatalogue(
         val arguments = listOf("-C", root.toString(), "run", "pipeline", command) + listOfNotNull(term) +
             listOf("--format", "json", "--sort", "id", "--page-size", pageSize, "--page", page.toString())
         val reply = execute(arguments)
-        return if (reply.exitCode == 0) {
-            projectPage(target, reply.output, page, queryPin, revision)
+        val result =
+            when {
+                revision != revision() -> null
+                reply.exitCode != 0 -> reports.failure(reply, target)
+                else -> projectPage(target, reply.output, page, queryPin, revision)
+            }
+        return if (result != null && revision == revision()) {
+            result
         } else {
-            reports.failure(reply, target)
+            sdkFailure("pipeline.catalogue-changed", "Refresh the changed pipeline registration.")
         }
     }
 
@@ -94,12 +100,8 @@ internal class SdkPipelineCatalogue(
         }
         val entries = response.rows.map { entry(it, target, revision) }
         require(entries.distinctBy(PipelineEntry::id).size == entries.size) { "The CLI returned duplicate pipeline IDs." }
-        return if (revision == revision()) {
-            val next = if (page < response.pageCount) "$queryPin:${page + 1}" else null
-            Result.success(Page(entries, next, revision))
-        } else {
-            sdkFailure("pipeline.catalogue-changed", "Refresh the changed pipeline registration.")
-        }
+        val next = if (page < response.pageCount) "$queryPin:${page + 1}" else null
+        return Result.success(Page(entries, next, revision))
     }
 
     private fun entry(row: JsonNode, target: TargetRef, revision: String): PipelineEntry {
@@ -131,7 +133,8 @@ internal class SdkPipelineCatalogue(
 
     private fun checkedFile(file: Path): Path {
         val path = root.resolve(file).toRealPath()
-        require(path.startsWith(root) && Files.isRegularFile(path, NOFOLLOW_LINKS)) { "The pipeline file is outside the workspace: $file" }
+        require(path.startsWith(root)) { "The pipeline file is outside the workspace: $file" }
+        require(Files.isRegularFile(path, NOFOLLOW_LINKS)) { "Select a regular pipeline file: $file" }
         return path
     }
 
