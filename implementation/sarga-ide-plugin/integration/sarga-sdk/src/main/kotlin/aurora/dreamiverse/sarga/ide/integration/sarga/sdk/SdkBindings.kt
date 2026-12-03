@@ -67,7 +67,8 @@ class SdkBindings : AutoCloseable {
         val candidate = Path.of(selection)
         val primary = if (candidate.isAbsolute) {
             if (Files.isDirectory(candidate)) {
-                listOf("bin/sarga", "MacOS/Sarga", "Contents/MacOS/Sarga").map(candidate::resolve).firstOrNull(Files::isExecutable)
+                val locations = listOf("bin/sarga", "MacOS/Sarga", "Contents/MacOS/Sarga")
+                locations.map(candidate::resolve).firstOrNull(::isExecutableFile)
                     ?: error("No Sarga executable exists in the selected SDK directory: $candidate")
             } else {
                 candidate
@@ -80,12 +81,14 @@ class SdkBindings : AutoCloseable {
             val local = Path.of(System.getProperty("user.home"), ".local", "bin", "sarga")
             val path = System.getenv("PATH").orEmpty().split(File.pathSeparator)
                 .filter(String::isNotBlank).map { Path.of(it, "sarga") }
-            (installation + path + local).firstOrNull(Files::isExecutable)
+            (installation + path + listOf(local)).firstOrNull(::isExecutableFile)
                 ?: error("Install the Sarga SDK or select its executable.")
         }
-        check(Files.isRegularFile(primary) && Files.isExecutable(primary)) { "Sarga SDK is not executable: $primary" }
+        check(isExecutableFile(primary)) { "Sarga SDK is not executable: $primary" }
         return primary.toRealPath()
     }
+
+    private fun isExecutableFile(file: Path): Boolean = Files.isRegularFile(file) && Files.isExecutable(file)
 
     private fun installedModules(executable: Path, root: Path): Set<String> {
         val pageSize = SdkCataloguePage.PAGE_SIZE.toString()

@@ -20,7 +20,7 @@ class CreativeContractsIntegrationTest {
         val converted = writeArtifact("lighting-review.json", "json", target, "lighting-v2", """{"lighting":"wide"}""")
         val grant = ActionGrant(target.workspace, "pipeline.run", true, pipeline.identity, "review-pipeline")
         val discovery = PipelineQuery(target, "review", null, grant)
-        val registered = PipelineEntry("review", "Review", 1, "workspace", true, pipeline, "graph-1")
+        val registered = PipelineEntry("review", "Review", "1", "workspace", true, pipeline, "graph-1")
         val selected = PipelineRequest(discovery.target, pipeline, null, listOf(source), "preview", grant)
         val request = selected.copy(registration = registered)
         val lighting =

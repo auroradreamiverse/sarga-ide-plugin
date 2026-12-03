@@ -64,7 +64,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAEuwAABOsCAIAAABXRSx2AAAALWV
 |`SdkBindings`
 |Class
 |`integration.sarga-sdk`
-|Binds an SDK executable to a workspace revision and retains its separate session while other targets or SDKs are selected.
+|Binds an SDK executable to a workspace revision and retains its separate session while other targets or SDKs are selected. Default discovery checks `SARGA_HOME`, `PATH` and `~/.local/bin/sarga` in order and selects an executable file.
 |`pinnedSdk: Map<Pair<WorkspaceRef, String>, String>` +
 `open(target: TargetRef) → Result<SdkConnection>` +
 `release(workspace: WorkspaceRef) → Unit`
@@ -246,7 +246,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACNoAAAeWCAIAAABIgd5QAAAALWV
 |`SdkPipelineCatalogue`
 |Class
 |`integration.sarga-sdk`
-|Validates JSON pages and attaches source receipts and a revision of the project declarations.
+|Validates JSON pages and retains the exact pipeline version and project declaration revision. Project pipelines carry a workspace source receipt. Packaged library entries can appear as discovery-only selectors without a workspace source.
 |`page(target, term, cursor, execute) → Result<Page<PipelineEntry>>` +
 `find(target, id, execute) → Result<PipelineEntry?>`
 |`SdkConnection`, `SdkResultMapper`, `SdkCataloguePage`, `PipelineEntry`

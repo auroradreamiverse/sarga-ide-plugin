@@ -81,9 +81,17 @@ internal class SdkPipelineCatalogue(
     private fun entry(row: JsonNode, target: TargetRef, revision: String): PipelineEntry {
         val id = requiredText(row, "id")
         val origin = requiredText(row, "origin")
-        val version = row.path("version").intValue()
-        require(row.path("runnable").isBoolean && version > 0) { "The pipeline $id lacks a version or runnable status." }
-        val runnable = row.path("runnable").booleanValue()
+        val status = row.path("runnable")
+        require(status.isBoolean) { "The pipeline $id lacks a runnable status." }
+        val runnable = status.booleanValue()
+        val reportedVersion = row.path("version")
+        val version =
+            if (!runnable && reportedVersion.isTextual) {
+                reportedVersion.textValue().takeUnless(String::isBlank)
+            } else {
+                reportedVersion.takeIf { it.isIntegralNumber && it.canConvertToInt() && it.intValue() > 0 }?.asText()
+            }
+        requireNotNull(version) { "The pipeline $id lacks a valid version." }
         val reported = row.path("source")
         val path = when {
             reported.isTextual -> checkedFile(Path.of(reported.textValue()))

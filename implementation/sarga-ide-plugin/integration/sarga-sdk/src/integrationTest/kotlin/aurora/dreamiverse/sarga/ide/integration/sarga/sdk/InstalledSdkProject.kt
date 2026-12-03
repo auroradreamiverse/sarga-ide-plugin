@@ -36,10 +36,12 @@ internal class InstalledSdkProject(
         )
     }
 
+    fun sdkCommand(arguments: List<String>): String = run(root, listOf(sdk.toString()) + arguments)
+
     private fun run(
         directory: Path,
         arguments: List<String>,
-    ) {
+    ): String {
         val transcript = Files.createTempFile(temporary, "sdk-fixture-", ".log")
         val builder =
             ProcessBuilder(arguments)
@@ -53,7 +55,9 @@ internal class InstalledSdkProject(
             child.destroyForcibly()
             error("Preparing the SDK project timed out. ${Files.readString(transcript)}")
         }
-        check(child.exitValue() == 0) { Files.readString(transcript) }
+        val output = Files.readString(transcript)
+        check(child.exitValue() == 0) { output }
+        return output
     }
 
     private companion object {
