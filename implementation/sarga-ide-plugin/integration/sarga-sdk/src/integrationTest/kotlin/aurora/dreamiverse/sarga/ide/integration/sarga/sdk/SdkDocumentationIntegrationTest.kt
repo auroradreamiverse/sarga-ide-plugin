@@ -38,7 +38,9 @@ class SdkDocumentationIntegrationTest {
             assertEquals(target, view.target)
             assertTrue(view.sdkRevision.isNotBlank())
             assertEquals("http", view.url.scheme)
-            val second = value(terminal(adapter.browseDocs(DocumentationViewRequest(target, project.root.toUri()))))
+            val language = value(adapter.bind(target)).language
+            val second =
+                value(terminal(language.browseDocs(DocumentationViewRequest(target, project.root.toUri()))))
             HttpClient.newHttpClient().use { client ->
                 assertEquals(Result.Success(Unit), operation.cancel())
                 val response = fetch(client, view.url)
@@ -49,6 +51,7 @@ class SdkDocumentationIntegrationTest {
                 assertEquals(HTTP_OK, fetch(client, second.url).statusCode())
                 adapter.close(target.workspace)
                 awaitClosed(client, second.url)
+                assertEquals(Result.Success(Unit), language.closeDocs(second))
                 assertEquals(Result.Success(Unit), adapter.closeDocs(view))
             }
         }

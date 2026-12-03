@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -24,7 +25,9 @@ class SargaSdkStarterIntegrationTest {
     fun preparesTheSdkProjectSourcesAndGradleWrapperWithoutWritingToTheWorkspace() {
         val request = request()
         SargaSdkAdapter().use { adapter ->
-            val result = adapter.prepareScaffold(request)
+            val target = TargetRef(request.workspace, ":", "main", request.sdk, "starter", request.dialect)
+            val project = (adapter.bind(target) as Result.Success).value.project
+            val result = project.prepareScaffold(request)
             val starter =
                 when (result) {
                     is Result.Success -> result.value

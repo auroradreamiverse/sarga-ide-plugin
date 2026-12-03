@@ -4,9 +4,12 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.FutureTask
-import java.util.concurrent.atomic.AtomicBoolean
 
-internal data class SdkReply(val exitCode: Int, val output: String, val errors: String)
+internal data class SdkReply(
+    val exitCode: Int,
+    val output: String,
+    val errors: String,
+)
 
 class SdkConnection internal constructor(
     private val executable: Path,
@@ -17,25 +20,29 @@ class SdkConnection internal constructor(
 ) : AutoCloseable {
     val handle: String get() = executable.toString()
     private val active = ConcurrentHashMap.newKeySet<Process>()
-    private val closed = AtomicBoolean()
+    private var closed = false
 
     internal val documentation = SdkDocumentationBrowser(this)
     internal val artefacts = SdkArtefactProvider(workspace)
     internal val runs = SdkRunProvider(this)
 
-    internal fun start(arguments: List<String>, stdout: Path? = null, stderr: Path? = null): Process {
-        check(!closed.get()) { "The Sarga SDK workspace connection is closed." }
+    @Synchronized
+    internal fun start(
+        arguments: List<String>,
+        stdout: Path? = null,
+        stderr: Path? = null,
+    ): Process {
+        check(!closed) { "The Sarga SDK workspace connection is closed." }
         val process = spawn(executable, Path.of(workspace.root), arguments, stdout, stderr)
         active.add(process)
         process.onExit().thenAccept { active.remove(it) }
-        if (closed.get()) {
-            terminate(process)
-            error("The Sarga SDK workspace connection is closed.")
-        }
         return process
     }
 
-    internal fun execute(arguments: List<String>, onStart: (Process) -> Unit = {}): SdkReply {
+    internal fun execute(
+        arguments: List<String>,
+        onStart: (Process) -> Unit = {},
+    ): SdkReply {
         val process = start(arguments)
         try {
             onStart(process)
@@ -45,15 +52,21 @@ class SdkConnection internal constructor(
         }
     }
 
+    @Synchronized
     override fun close() {
-        if (closed.compareAndSet(false, true)) {
+        if (!closed) {
+            closed = true
             runs.close()
             active.forEach(::terminate)
         }
     }
 
     companion object {
-        internal fun query(executable: Path, root: Path, arguments: List<String>): SdkReply {
+        internal fun query(
+            executable: Path,
+            root: Path,
+            arguments: List<String>,
+        ): SdkReply {
             val process = spawn(executable, root, arguments)
             return try {
                 collect(process)
@@ -81,8 +94,7 @@ class SdkConnection internal constructor(
                 .apply {
                     stdout?.let { redirectOutput(it.toFile()) }
                     stderr?.let { redirectError(it.toFile()) }
-                }
-                .start()
+                }.start()
                 .also { it.outputStream.close() }
 
         private fun collect(process: Process): SdkReply {

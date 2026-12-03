@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import java.util.stream.Stream
 import kotlin.concurrent.withLock
+import kotlin.streams.asStream
 
 internal class SdkOperation<T>(
     private val stage: String,
@@ -30,29 +31,37 @@ internal class SdkOperation<T>(
         publish(stage, OperationPhase.QUEUED)
         Thread.startVirtualThread {
             publish(stage, OperationPhase.RUNNING)
-            val result = try {
-                action()
-            } catch (failure: Exception) {
-                sdkFailure("sdk.operation", failure.message ?: failure.javaClass.simpleName)
-            }
+            val result =
+                try {
+                    action()
+                } catch (failure: Exception) {
+                    sdkFailure("sdk.operation", failure.message ?: failure.javaClass.simpleName)
+                }
             finish(result)
         }
     }
 
     override fun cancel(): Result<Unit> {
-        val child = lock.withLock {
-            if (done) return Result.success(Unit)
-            cancelled.set(true)
-            process.get()
-        }
+        val child =
+            lock.withLock {
+                if (done) return Result.success(Unit)
+                cancelled.set(true)
+                process.get()
+            }
         child?.let(SdkConnection::terminate)
         return Result.success(Unit)
     }
 
-    override fun events(): Stream<OperationEvent<T>> =
-        Stream.iterate(0) { it + 1 }.map(::eventAt).takeWhile { it != null }.map { checkNotNull(it) }
+    override fun events(): Stream<OperationEvent<T>> {
+        var index = 0
+        return generateSequence { eventAt(index++) }.asStream()
+    }
 
-    fun execute(connection: SdkConnection, arguments: List<String>, onStart: (Process) -> Unit = {}): SdkReply {
+    fun execute(
+        connection: SdkConnection,
+        arguments: List<String>,
+        onStart: (Process) -> Unit = {},
+    ): SdkReply {
         check(!isCancelled) { "The Sarga SDK operation was cancelled." }
         return connection.execute(arguments) { child ->
             attach(child)
@@ -75,25 +84,29 @@ internal class SdkOperation<T>(
         if (!done) append(name, phase, snapshot, outputs, diagnostics, null)
     }
 
-    private fun finish(result: Result<T>) = lock.withLock {
-        val phase = when {
-            isCancelled -> OperationPhase.CANCELLED
-            result is Result.Success -> OperationPhase.COMPLETED
-            else -> OperationPhase.FAILED
+    private fun finish(result: Result<T>) =
+        lock.withLock {
+            val phase =
+                when {
+                    isCancelled -> OperationPhase.CANCELLED
+                    result is Result.Success -> OperationPhase.COMPLETED
+                    else -> OperationPhase.FAILED
+                }
+            val final =
+                if (phase == OperationPhase.CANCELLED) {
+                    sdkFailure("sdk.cancelled", "The Sarga SDK operation was cancelled.")
+                } else {
+                    result
+                }
+            append(stage, phase, null, emptyList(), (final as? Result.Failure)?.diagnostics.orEmpty(), final)
+            done = true
         }
-        val final = if (phase == OperationPhase.CANCELLED) {
-            sdkFailure("sdk.cancelled", "The Sarga SDK operation was cancelled.")
-        } else {
-            result
-        }
-        append(stage, phase, null, emptyList(), (final as? Result.Failure)?.diagnostics.orEmpty(), final)
-        done = true
-    }
 
-    private fun eventAt(index: Int): OperationEvent<T>? = lock.withLock {
-        while (history.size <= index && !done) changed.await()
-        history.getOrNull(index)
-    }
+    private fun eventAt(index: Int): OperationEvent<T>? =
+        lock.withLock {
+            while (history.size <= index && !done) changed.await()
+            history.getOrNull(index)
+        }
 
     private fun append(
         name: String,
@@ -103,7 +116,8 @@ internal class SdkOperation<T>(
         diagnostics: List<Diagnostic>,
         terminal: Result<T>?,
     ) {
-        history += OperationEvent(id, history.size.toLong(), name, phase, null, outputs, diagnostics, terminal, snapshot)
+        history +=
+            OperationEvent(id, history.size.toLong(), name, phase, null, outputs, diagnostics, terminal, snapshot)
         changed.signalAll()
     }
 }

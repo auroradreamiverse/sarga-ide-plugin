@@ -73,7 +73,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAEuwAABNeCAIAAAAPH5RkAAAALWV
 |`SdkConnection`
 |Class
 |`integration.sarga-sdk`
-|Pins one workspace’s selected SDK session and closes its underlying handle.
+|Pins one workspace’s selected SDK session. Process admission and workspace closure share a lock so closure stops registered processes and rejects new commands.
 |`handle: String` +
 `workspace: WorkspaceRef` +
 `revision: String` +
