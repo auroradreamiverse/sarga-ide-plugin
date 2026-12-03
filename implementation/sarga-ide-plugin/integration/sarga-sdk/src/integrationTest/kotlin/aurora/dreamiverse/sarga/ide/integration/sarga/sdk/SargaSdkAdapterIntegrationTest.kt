@@ -20,7 +20,8 @@ class SargaSdkAdapterIntegrationTest {
     @Test
     fun `binds the installed SDK and exposes discovered commands`() {
         val target = target()
-        SargaSdkAdapter().use { adapter ->
+        val sessions = SdkBindings()
+        SargaSdkAdapter(sessions).use { adapter ->
             val providers = value(adapter.bind(target))
             val capabilities = value(providers.project.capabilities(target))
 
@@ -29,6 +30,13 @@ class SargaSdkAdapterIntegrationTest {
             assertTrue("compile" in capabilities.available)
             assertTrue("run pipeline list" in capabilities.available)
             assertTrue(capabilities.available.any { it.startsWith("sarga.") })
+
+            val newer = target.copy(workspace = target.workspace.copy(revision = target.workspace.revision + 1))
+            val refreshed = value(adapter.capabilities(newer))
+            assertEquals(capabilities.revision, refreshed.revision)
+            assertEquals(setOf(target.workspace to target.sdk, newer.workspace to newer.sdk), sessions.pinnedSdk.keys)
+            adapter.close(target.workspace)
+            assertTrue(sessions.pinnedSdk.isEmpty())
         }
     }
 

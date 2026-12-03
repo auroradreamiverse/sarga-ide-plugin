@@ -1,0 +1,90 @@
+package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayInputStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.zip.ZipInputStream
+
+@EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+class SargaSdkStarterIntegrationTest {
+    @TempDir
+    lateinit var root: Path
+
+    @Test
+    fun preparesTheSdkProjectSourcesAndGradleWrapperWithoutWritingToTheWorkspace() {
+        val request = request()
+        SargaSdkAdapter().use { adapter ->
+            val result = adapter.prepareScaffold(request)
+            val starter =
+                when (result) {
+                    is Result.Success -> result.value
+                    is Result.Failure -> error(result.diagnostics.joinToString { it.message })
+                }
+            val files = starter.associateBy { it.relativePath }
+            val build = files.getValue("build.gradle.kts")
+            val wrapper = files.getValue("gradle/wrapper/gradle-wrapper.jar")
+
+            assertTrue(
+                build.content
+                    .toByteArray()
+                    .decodeToString()
+                    .contains("alias(libs.plugins.sarga)"),
+            )
+            assertFalse(build.executable)
+            assertTrue("src/main/sarga/example/Main.sarga" in files)
+            assertTrue("src/test/sarga/example/Smoke.sarga" in files)
+            assertTrue("gradlew" in files && "gradlew.bat" in files)
+            ZipInputStream(ByteArrayInputStream(wrapper.content.toByteArray())).use { jar ->
+                val entries = generateSequence { jar.nextEntry }
+                assertTrue(entries.any { it.name == "org/gradle/wrapper/GradleWrapperMain.class" })
+            }
+            assertEquals(0L, Files.list(root).use { it.count() })
+        }
+    }
+
+    @Test
+    fun explainsAnInvalidStarterNameAndAnUnavailableSelectedSdk() {
+        val request = request()
+        SargaSdkAdapter().use { adapter ->
+            val invalid = adapter.prepareScaffold(request.copy(name = "Gallery Preview")) as Result.Failure
+            assertEquals("sdk.init", invalid.diagnostics.single().code)
+            assertEquals("Invalid Sarga starter name.", invalid.diagnostics.single().message)
+
+            val missing = root.resolve("missing-sdk")
+            val unavailable = adapter.prepareScaffold(request.copy(sdk = missing.toString())) as Result.Failure
+            assertEquals("sdk.init", unavailable.diagnostics.single().code)
+            assertTrue(
+                unavailable.diagnostics
+                    .single()
+                    .message
+                    .contains("Sarga SDK is not executable"),
+            )
+            assertEquals(0L, Files.list(root).use { it.count() })
+        }
+    }
+
+    private fun request(): ScaffoldRequest =
+        ScaffoldRequest(
+            workspace = WorkspaceRef("gallery", root.toRealPath().toUri(), 1L),
+            parent = root.toUri(),
+            name = "gallery",
+            kind = "project",
+            sdk = System.getenv("SARGA_SDK_EXECUTABLE"),
+            dialect = SourceDialect.KOTLIN,
+            starter = null,
+            modules = emptyList(),
+            capabilities = emptySet(),
+            targets = emptyList(),
+            wrapper = true,
+        )
+}
