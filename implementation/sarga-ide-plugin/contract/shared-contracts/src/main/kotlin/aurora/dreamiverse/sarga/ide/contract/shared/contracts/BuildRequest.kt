@@ -15,7 +15,8 @@ data class BuildRequest(
     val action: String,
     val grant: ActionGrant,
     val declaredAction: BuildAction? = null,
+    val inputReceipts: Map<String, BuildInputReceipt> = emptyMap(),
 ) {
     /** The input identity the editor reviewed for this build. */
-    val approvalFingerprint: String get() = declaredAction?.selectionFingerprint ?: target.graphFingerprint
+    val approvalFingerprint: String get() = declaredAction?.approvalFingerprint(inputReceipts) ?: target.graphFingerprint
 }

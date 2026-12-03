@@ -68,12 +68,16 @@ internal class SdkNativeBuild(
                 Result.failure(action.prerequisites)
             }
 
+            action.native != null && !nativeBuildApproved(action, request) -> {
+                sdkFailure("sdk.native-build-review", "Approve the native build action with each required saved input receipt.")
+            }
+
             operation.isCancelled -> {
                 sdkCancelled()
             }
 
             else -> {
-                when (val admitted = requests.start("build.start", payload)) {
+                when (val admitted = requests.start("build.start", payload + nativeBuildPayload(action, request))) {
                     is Result.Failure -> admitted
                     is Result.Success -> observe(admitted.value, request, scope, operation)
                 }
@@ -176,4 +180,29 @@ internal class SdkNativeBuild(
         operation.finishNative(phase, result, receipts.outputs, diagnostics)
         return result
     }
+}
+
+
+internal fun nativeBuildApproved(action: BuildAction, request: BuildRequest): Boolean =
+    request.declaredAction == action && action.native?.inputIds?.toSet() == request.inputReceipts.keys &&
+        request.grant.trusted && request.grant.action == action.id && request.grant.workspace == request.target.workspace &&
+        request.grant.confirmation.isNotBlank() && request.grant.selectionFingerprint == request.approvalFingerprint
+
+internal fun nativeBuildPayload(action: BuildAction, request: BuildRequest): Map<String, Any> {
+    val native = action.native ?: return emptyMap()
+    val identities = request.inputReceipts.toSortedMap().map { (slot, pin) -> listOf(slot, pin.receiptId, pin.digest) }
+    val hash = java.security.MessageDigest.getInstance("SHA-256")
+    hash.update("sarga.ide.unreal.build.review.v1".toByteArray(Charsets.UTF_8))
+    hash.update(0.toByte())
+    val revision = java.util.HexFormat.of().formatHex(
+        hash.digest(sdkIdeJson.writeValueAsBytes(listOf(action.inputRevision, identities))),
+    )
+    return mapOf(
+        "toolchainId" to action.toolchain,
+        "toolchainRevision" to native.toolchainRevision,
+        "inputReceipts" to request.inputReceipts.mapValues { (_, pin) ->
+            mapOf("receiptId" to pin.receiptId, "digest" to pin.digest)
+        },
+        "review" to mapOf("planId" to action.id, "planRevision" to revision, "authorizationRef" to request.grant.confirmation),
+    )
 }
