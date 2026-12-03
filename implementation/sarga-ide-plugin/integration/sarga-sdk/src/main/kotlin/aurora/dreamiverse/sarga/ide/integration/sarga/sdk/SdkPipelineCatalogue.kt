@@ -32,6 +32,29 @@ internal class SdkPipelineCatalogue(
         sdkFailure("pipeline.catalogue", failure.message ?: "The CLI catalogue could not be read.")
     }
 
+    fun find(
+        target: TargetRef,
+        id: String,
+        execute: (List<String>) -> SdkReply = { channel.execute(it) },
+    ): Result<PipelineEntry?> {
+        var cursor: String? = null
+        var found: PipelineEntry?
+        do {
+            when (val result = page(target, id, cursor, execute)) {
+                is Result.Failure -> {
+                    return result
+                }
+
+                is Result.Success -> {
+                    val page = result.value
+                    found = page.items.firstOrNull { it.id == id }
+                    cursor = page.next
+                }
+            }
+        } while (found == null && cursor != null)
+        return Result.success(found)
+    }
+
     private fun load(
         target: TargetRef,
         term: String?,

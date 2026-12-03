@@ -45,6 +45,7 @@ class SdkLotusBandIntegrationTest {
                     "compile",
                     grant(target, "compile"),
                 )
+            assertTrue(value(adapter.check(approvedBuild)).isEmpty())
             val compile = adapter.build(approvedBuild)
             val output = complete(compile)
             val archive = checkNotNull(output.primary)

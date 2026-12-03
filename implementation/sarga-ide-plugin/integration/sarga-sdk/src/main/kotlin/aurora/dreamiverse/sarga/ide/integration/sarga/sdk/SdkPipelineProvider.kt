@@ -51,7 +51,7 @@ internal class SdkPipelineProvider(
         if (selected == null || !selected.runnable || selected.ref != request.pipeline || !selected.id.startsWith(':')) {
             return@SdkOperation sdkFailure("pipeline.registration", "Select an exact runnable project pipeline from the CLI catalogue.")
         }
-        val current = find(request.target, selected.id) { execute(channel, it) }
+        val current = catalogue.find(request.target, selected.id) { execute(channel, it) }
         if (current is Result.Failure) return@SdkOperation current
         if ((current as Result.Success).value != selected) {
             return@SdkOperation sdkFailure("pipeline.registration-changed", "Review the updated pipeline registration before launching.")
@@ -93,20 +93,6 @@ internal class SdkPipelineProvider(
         if (ref.target != request.target || ref.uri.scheme != "file") return null
         val path = Path.of(ref.uri).toRealPath()
         return path.takeIf { it.startsWith(root) && Files.isRegularFile(it) && artefactDigest(it) == ref.identity }
-    }
-
-    private fun find(target: TargetRef, id: String, execute: (List<String>) -> SdkReply): Result<PipelineEntry?> {
-        var cursor: String? = null
-        do {
-            when (val result = catalogue.page(target, id, cursor, execute)) {
-                is Result.Failure -> return result
-                is Result.Success -> {
-                    result.value.items.firstOrNull { it.id == id }?.let { return Result.success(it) }
-                    cursor = result.value.next
-                }
-            }
-        } while (cursor != null)
-        return Result.success(null)
     }
 
     private fun approved(target: TargetRef, grant: ActionGrant?, action: String): Boolean =

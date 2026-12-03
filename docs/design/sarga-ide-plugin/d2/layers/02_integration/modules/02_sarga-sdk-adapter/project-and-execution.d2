@@ -41,3 +41,11 @@ SdkRunProvider: "SdkRunProvider" {
   "+ stop(run) → Result<Unit>": ""
   "+ resumeInputs(run) → Result<LaunchRequest>": ""
 }
+
+SdkCompileSelection: "SdkCompileSelection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ check(target, selector) → Result<List<Diagnostic>>": ""
+}
+
+SdkExecutionProvider -> SdkCompileSelection: "checks runnable selector"

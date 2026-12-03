@@ -15,6 +15,7 @@ SdkPipelineCatalogue: "SdkPipelineCatalogue" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ page(target, term, cursor, execute) → Result<Page<PipelineEntry>>": ""
+  "+ find(target, id, execute) → Result<PipelineEntry?>": ""
 }
 
 SdkPipelineGraphReader: "SdkPipelineGraphReader" {

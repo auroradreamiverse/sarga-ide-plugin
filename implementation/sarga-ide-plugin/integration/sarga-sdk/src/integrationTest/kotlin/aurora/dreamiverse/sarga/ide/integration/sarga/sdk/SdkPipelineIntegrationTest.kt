@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineHandoff
@@ -84,6 +85,34 @@ class SdkPipelineIntegrationTest {
 
             Files.writeString(source, "\n# Updated preview description\n", APPEND)
             assertEquals("pipeline.source", failure(pipelines.graph(request)))
+        }
+    }
+
+    @Test
+    fun acceptsTheExactRegisteredPipelineForCompileValidation() {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize().copy(target = "acting-preview")
+        copyPreview(project.root)
+        register(project.root, listOf(":acting-preview"))
+
+        SargaSdkAdapter().use { adapter ->
+            val request =
+                BuildRequest(
+                    target,
+                    target.target,
+                    "pipeline",
+                    "jvm",
+                    "any",
+                    null,
+                    "compile",
+                    grant(target, "compile"),
+                )
+            assertTrue(value(adapter.check(request)).isEmpty())
+
+            val partial = target.copy(target = "acting")
+            val approximate = request.copy(target = partial, variant = partial.target)
+            assertEquals("sdk.compile-selection", failure(adapter.check(approximate)))
+            assertFalse(Files.exists(project.root.resolve("build/sarga/ide")))
         }
     }
 

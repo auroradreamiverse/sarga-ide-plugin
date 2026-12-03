@@ -141,15 +141,17 @@ class SdkCompilationIntegrationTest {
     }
 
     @Test
-    fun retainsTheNativeDiagnosticsForAnUndeclaredTargetAndMissingRunDeclaration() {
+    fun explainsMissingRunnableSelectionsAndRetainsNativeBuildDiagnostics() {
         SargaSdkAdapter().use { adapter ->
             val request = request()
             writeProject(adapter, request.target)
-            assertTrue(value(adapter.check(request)).isEmpty())
+            val model = (adapter.check(request) as Result.Failure).diagnostics.single()
+            assertEquals("sdk.compile-selection", model.code)
+            assertTrue(model.message.contains("declared Gradle compile task"), model.message)
             val missing = request.copy(target = request.target.copy(target = "preview"), variant = "preview")
-            val inspect = (adapter.check(missing) as Result.Failure).diagnostics.single()
-            assertEquals("sdk.command", inspect.code)
-            assertTrue(inspect.message.contains("preview"), inspect.message)
+            val selection = (adapter.check(missing) as Result.Failure).diagnostics.single()
+            assertEquals("sdk.compile-selection", selection.code)
+            assertTrue(selection.message.contains(":preview"), selection.message)
 
             val operation = adapter.build(request)
             val terminal = operation.events().use { it.toList().last() }
@@ -158,6 +160,11 @@ class SdkCompilationIntegrationTest {
             assertEquals("sdk.command", error.code)
             assertTrue(error.message.contains("sarga.run.json"), error.message)
             assertFalse(Files.exists(root.resolve("build/sarga/ide/${operation.id}/code.jar")))
+
+            Files.writeString(root.resolve("sarga.run.json"), """{"operations":[{"role":"component"}]}""")
+            val malformed = (adapter.check(request) as Result.Failure).diagnostics.single()
+            assertEquals("sdk.command", malformed.code)
+            assertTrue(malformed.message.contains("execution declaration"), malformed.message)
         }
     }
 

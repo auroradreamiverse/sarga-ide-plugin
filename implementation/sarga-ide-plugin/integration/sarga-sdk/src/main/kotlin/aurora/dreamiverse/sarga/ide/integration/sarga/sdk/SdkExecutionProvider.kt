@@ -30,18 +30,18 @@ internal class SdkExecutionProvider(
     private val mapper: SdkResultMapper,
 ) : SdkBuildAccess, SdkDebugAccess, SdkInspectionAccess {
     private val root = Path.of(channel.workspace.root)
+    private val compileSelection = SdkCompileSelection(channel, mapper, root)
 
     override fun check(request: BuildRequest): Result<List<Diagnostic>> = try {
         if (!approved(request.grant, request.target) || request.grant.action != request.action) {
-            sdkFailure("sdk.unapproved", "Select and approve the exact target inspection.")
-        } else if (!supportsCompile(request) || "inspect" !in channel.commands) {
-            channel.unsupported("inspection of the requested build selection")
+            sdkFailure("sdk.unapproved", "Select and approve the exact Sarga compile request.")
+        } else if (!supportsCompile(request)) {
+            channel.unsupported("validation of the requested compile selection")
         } else {
-            val reply = channel.execute(projectCommand("inspect", "--target", selector(request.target)))
-            if (reply.exitCode == 0) Result.success(emptyList()) else mapper.failure(reply, request.target)
+            compileSelection.check(request.target, selector(request.target))
         }
     } catch (failure: Exception) {
-        sdkFailure("sdk.inspect", failure.message.orEmpty())
+        sdkFailure("sdk.compile-selection", failure.message ?: failure.javaClass.simpleName)
     }
 
     override fun build(request: BuildRequest): Operation<BuildOutput> =
