@@ -59,7 +59,7 @@ class CompletionFlowTest {
 
     private fun analysis(sdk: SargaSdkAdapter): AnalysisService =
         AnalysisService(object : SdkLanguageAccess by sdk {
-            // Supply the published cursor-context contract because the installed CLI has no cursor-context operation.
+            // The SDK does not yet publish independent export pins for these catalogue template cases.
             override fun symbols(source: SourceSnapshot, offset: Int): Result<SemanticContext> {
                 val symbols = if (source.target.dialect == SourceDialect.JAVA) listOf(
                     CompletionItem("local.gallery", "Gallery", null, "Gallery", emptyList(), emptyList(), null, null),
