@@ -1,8 +1,5 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
-import aurora.dreamiverse.sarga.ide.client.creative.CreativeClient
-import aurora.dreamiverse.sarga.ide.client.delivery.DeliveryClient
-import aurora.dreamiverse.sarga.ide.client.verification.VerificationClient
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
@@ -12,9 +9,11 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CreativeClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocQuery
@@ -36,6 +35,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.VerificationClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.eclipse.lsp4j.jsonrpc.services.JsonRequest
 import org.eclipse.lsp4j.jsonrpc.services.JsonSegment
@@ -285,23 +285,20 @@ internal class SargaWorkflowRequests(
         }
     }
 
-    private inline fun <T> creative(ref: TargetRef?, work: (CreativeClient) -> Result<T>): Result<T> =
-        target(ref) { when (val client = clients.creative(it)) {
-            is Result.Failure -> client
-            is Result.Success -> work(client.value)
-        } }
+    private inline fun <T> creative(
+        ref: TargetRef?,
+        crossinline work: (CreativeClientApi) -> Result<T>,
+    ): Result<T> = target(ref) { selected -> clients.useClients(selected) { work(it.creative) } }
 
-    private inline fun <T> testing(ref: TargetRef?, work: (VerificationClient) -> Result<T>): Result<T> =
-        target(ref) { when (val client = clients.verification(it)) {
-            is Result.Failure -> client
-            is Result.Success -> work(client.value)
-        } }
+    private inline fun <T> testing(
+        ref: TargetRef?,
+        crossinline work: (VerificationClientApi) -> Result<T>,
+    ): Result<T> = target(ref) { selected -> clients.useClients(selected) { work(it.verification) } }
 
-    private inline fun <T> delivery(ref: TargetRef?, work: (DeliveryClient) -> Result<T>): Result<T> =
-        target(ref) { when (val client = clients.delivery(it)) {
-            is Result.Failure -> client
-            is Result.Success -> work(client.value)
-        } }
+    private inline fun <T> delivery(
+        ref: TargetRef?,
+        crossinline work: (DeliveryClientApi) -> Result<T>,
+    ): Result<T> = target(ref) { selected -> clients.useClients(selected) { work(it.delivery) } }
 }
 
 internal data class OpenProject(val root: URI)

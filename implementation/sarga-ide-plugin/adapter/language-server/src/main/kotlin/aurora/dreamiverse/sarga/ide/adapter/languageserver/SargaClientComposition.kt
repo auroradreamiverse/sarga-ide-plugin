@@ -13,6 +13,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.IdeClients
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.integration.gradle.GradleAdapter
@@ -35,15 +36,17 @@ import aurora.dreamiverse.sarga.ide.service.project.model.ProjectModelService
 import aurora.dreamiverse.sarga.ide.service.project.scaffolding.ScaffoldingService
 import aurora.dreamiverse.sarga.ide.service.verification.testing.TestingService
 
-/** Owns the editor connection's shared clients and the providers bound to selected targets. */
-internal class SargaClientComposition(
-    private val gradle: GradleAdapter = GradleAdapter(),
-    private val sdk: SargaSdkAdapter = SargaSdkAdapter(),
+/** Owns one editor connection and binds its typed clients to the selected target. */
+class SargaClientComposition internal constructor(
+    private val gradle: GradleAdapter,
+    private val sdk: SargaSdkAdapter,
 ) : AutoCloseable {
-    val project = ProjectClient(ProjectModelService(gradle, sdk), ScaffoldingService(sdk, gradle))
+    constructor() : this(GradleAdapter(), SargaSdkAdapter())
+
+    internal val project = ProjectClient(ProjectModelService(gradle, sdk), ScaffoldingService(sdk, gradle))
     private val completion = CompletionService()
-    val catalogues = completion.bundledCatalogues()
-    val authoring = AuthoringClient(AnalysisService(sdk), completion, DocumentationService(sdk))
+    internal val catalogues = completion.bundledCatalogues()
+    internal val authoring = AuthoringClient(AnalysisService(sdk), completion, DocumentationService(sdk))
     private val artefacts = object : ArtefactPort {
         override fun browse(query: ArtefactQuery) = bind(query.target) { ArtefactService(it.artefacts).browse(query) }
 
@@ -52,7 +55,7 @@ internal class SargaClientComposition(
                 ?: Result.failure(listOf(Diagnostic("artefact.scope", "error", "Choose a target for this artefact.", null, null, null)))
     }
 
-    val execution: ExecutionClient
+    internal val execution: ExecutionClient
 
     init {
         val build = BuildService(gradle, sdk)
@@ -61,18 +64,40 @@ internal class SargaClientComposition(
         execution = ExecutionClient(build, run, launch, DebugAttachFlow(launch, DebuggerService(sdk)), RuntimeInspectionService(sdk))
     }
 
-    fun creative(target: TargetRef) = bind(target) {
-        val boards = StoryboardService(it.storyboards)
-        val media = MediaService(it.media)
-        Result.success(CreativeClient(
-            ArtefactService(it.artefacts), PipelineService(it.pipelines), AssetService(it.assets),
-            boards, media, ShotPreviewFlow(boards, media),
-        ))
-    }
+    /** Resolves all target-scoped providers through the same SDK connection. */
+    fun bindClients(target: TargetRef): Result<IdeClients> =
+        bind(target) { providers ->
+            val boards = StoryboardService(providers.storyboards)
+            val media = MediaService(providers.media)
+            val creative =
+                CreativeClient(
+                    ArtefactService(providers.artefacts),
+                    PipelineService(providers.pipelines),
+                    AssetService(providers.assets),
+                    boards,
+                    media,
+                    ShotPreviewFlow(boards, media),
+                )
+            Result.success(
+                IdeClients(
+                    project,
+                    authoring,
+                    execution,
+                    creative,
+                    VerificationClient(TestingService(providers.testing, gradle)),
+                    DeliveryClient(DistributionService(providers.delivery)),
+                ),
+            )
+        }
 
-    fun verification(target: TargetRef) = bind(target) { Result.success(VerificationClient(TestingService(it.testing, gradle))) }
-
-    fun delivery(target: TargetRef) = bind(target) { Result.success(DeliveryClient(DistributionService(it.delivery))) }
+    internal inline fun <T> useClients(
+        target: TargetRef,
+        work: (IdeClients) -> Result<T>,
+    ): Result<T> =
+        when (val binding = bindClients(target)) {
+            is Result.Failure -> binding
+            is Result.Success -> work(binding.value)
+        }
 
     override fun close() {
         try {

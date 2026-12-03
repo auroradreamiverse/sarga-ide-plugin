@@ -3,12 +3,14 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryChannel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.google.gson.JsonObject
 import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidChangeWatchedFilesCapabilities
@@ -140,19 +142,33 @@ class LanguageServerIntegrationTest {
             val target = graph.targets.single { it.ref.target == "main" }.ref
             val destinations = server.destinations(target).get(20, TimeUnit.SECONDS)
             assertEquals(listOf("local"), checkNotNull(destinations.value).map { it.id })
+            assertBoundDeliveryTarget(server, target)
             val action = ":reviewPlayback"
             val grant = ActionGrant(graph.workspace, action, true, target.graphFingerprint, "approved playback build")
             val request = BuildRequest(target, "main", "review", "jvm", "any", null, action, grant)
             val build = server.build(WorkflowRequest(request, "playback-build"))
             val progress = editor.untilToken("playback-build")
-            val payload = progress.value.right as Map<*, *>
-            val operationId = payload["operationId"] as String
+            val payload = progress.value.right as JsonObject
+            val operationId = payload.get("operationId").asString
             val cancellation = server.cancel(CancelOperation(operationId)).get(20, TimeUnit.SECONDS)
             assertTrue(cancellation.diagnostics.isEmpty())
             val cancelled = build.get(30, TimeUnit.SECONDS)
             assertEquals(operationId, cancelled.operationId)
             assertEquals(OperationPhase.CANCELLED, cancelled.phase)
         }
+    }
+
+    private fun assertBoundDeliveryTarget(
+        server: TestServer,
+        target: TargetRef,
+    ) {
+        val timeoutSeconds = 20L
+        val channels = server.channels(target).get(timeoutSeconds, TimeUnit.SECONDS)
+        val local = checkNotNull(channels.value).single { it.id == "local-package-review" }
+        assertEquals(target, local.target)
+        val stale = target.copy(graphFingerprint = "previous-selection")
+        val rejected = server.channels(stale).get(timeoutSeconds, TimeUnit.SECONDS)
+        assertEquals("workspace.target", rejected.diagnostics.single().code)
     }
 
     private fun initialize(vararg folders: Path) = InitializeParams().apply {
@@ -178,6 +194,7 @@ class LanguageServerIntegrationTest {
                                 )
                                 val clientLauncher = Launcher.Builder<TestServer>()
                                     .setLocalService(editor).setRemoteInterface(TestServer::class.java)
+                                    .setClassLoader(TestServer::class.java.classLoader)
                                     .setInput(clientSocket.getInputStream()).setOutput(clientSocket.getOutputStream())
                                     .setExecutorService(executor).configureGson(::configureSargaJson).create()
                                 serverLauncher.startListening()
@@ -204,6 +221,9 @@ internal interface TestServer : LanguageServer {
 
     @JsonRequest("sarga/run/destinations")
     fun destinations(target: TargetRef): CompletableFuture<WorkflowReply<List<RunDestination>>>
+
+    @JsonRequest("sarga/delivery/channels")
+    fun channels(target: TargetRef): CompletableFuture<WorkflowReply<List<DeliveryChannel>>>
 
     @JsonRequest("sarga/build/start")
     fun build(request: WorkflowRequest<BuildRequest>): CompletableFuture<WorkflowReply<BuildOutput>>

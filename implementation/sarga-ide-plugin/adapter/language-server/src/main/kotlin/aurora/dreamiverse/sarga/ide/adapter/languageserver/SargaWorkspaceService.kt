@@ -12,6 +12,7 @@ import org.eclipse.lsp4j.DidChangeWatchedFilesParams
 import org.eclipse.lsp4j.DidChangeWorkspaceFoldersParams
 import org.eclipse.lsp4j.services.WorkspaceService
 import java.net.URI
+import java.nio.file.Files
 import java.nio.file.Path
 
 internal class SargaWorkspaceService(
@@ -106,7 +107,15 @@ internal class SargaWorkspaceService(
 
     @Synchronized
     override fun didChangeWatchedFiles(params: DidChangeWatchedFilesParams) {
-        val watched = params.changes.mapNotNull { file -> uri(file.uri)?.let(::localPath) }
+        val watched =
+            params.changes
+                .mapNotNull { file -> uri(file.uri)?.let(::localPath) }
+                .map { path ->
+                    runCatching {
+                        val parent = generateSequence(path, Path::getParent).first { Files.exists(it) }
+                        parent.toRealPath().resolve(parent.relativize(path))
+                    }.getOrDefault(path)
+                }
         for (root in roots.toList()) {
             val directory = localPath(root) ?: continue
             if (directory.resolve("gradle.properties") in watched) open(root)
