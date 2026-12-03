@@ -55,6 +55,50 @@ class SdkPipelineIntegrationTest {
     }
 
     @Test
+    fun preservesTheNativeCatalogueDiagnosticAndRejectsAnUnavailableDeclaration() {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize()
+        copyPreview(project.root)
+        val id = ":acting-preview"
+        register(project.root, listOf(id))
+
+        SargaSdkAdapter().use { adapter ->
+            val pipelines = value(adapter.bind(target)).pipelines
+            val query = PipelineQuery(target, id, null, grant(target, "pipeline.discover"))
+            val untrusted = query.copy(grant = query.grant.copy(trusted = false))
+            assertEquals("pipeline.unapproved", failure(pipelines.discover(untrusted)))
+            val entry = value(pipelines.discover(query)).items.single()
+            val request =
+                PipelineRequest(
+                    target,
+                    checkNotNull(entry.ref),
+                    null,
+                    emptyList(),
+                    null,
+                    grant(target, "pipeline.run"),
+                    entry,
+                )
+
+            register(project.root, listOf(id, id))
+            val catalogue = pipelines.discover(query) as Result.Failure
+            assertEquals("sdk.command", catalogue.diagnostics.single().code)
+            assertTrue(
+                catalogue.diagnostics
+                    .single()
+                    .message
+                    .contains("Duplicate project pipeline selector"),
+            )
+            assertEquals(catalogue, terminal(pipelines.run(request)))
+
+            val declaration = project.root.resolve("sarga.run.json")
+            Files.delete(declaration)
+            Files.createDirectory(declaration)
+            assertEquals("pipeline.catalogue", failure(pipelines.discover(query)))
+            assertFalse(Files.exists(project.root.resolve("build/sarga/ide")))
+        }
+    }
+
+    @Test
     fun convertsTheAuthoredPreviewAndKeepsItsTypedHandoff() {
         val project = InstalledSdkProject(root)
         val target = project.initialize()

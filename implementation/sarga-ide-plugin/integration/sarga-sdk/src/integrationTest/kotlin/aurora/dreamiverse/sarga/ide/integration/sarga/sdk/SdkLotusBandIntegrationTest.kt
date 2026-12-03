@@ -26,9 +26,13 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.time.Duration
+import java.util.HexFormat
 import java.util.zip.ZipFile
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
@@ -37,9 +41,10 @@ class SdkLotusBandIntegrationTest {
     @TempDir
     lateinit var root: Path
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(strings = ["jar", "splan"])
     @Timeout(NATIVE_TIMEOUT_SECONDS)
-    fun compilesAndLaunchesTheDeclaredLotusBandOperation() {
+    fun compilesAndLaunchesTheDeclaredLotusBandOperation(format: String) {
         val project = copyLotusProject()
         val target = target(project)
         SargaSdkAdapter().use { adapter ->
@@ -53,8 +58,10 @@ class SdkLotusBandIntegrationTest {
             assertEquals(listOf(archive), output.produced)
             assertRegisteredArchive(adapter, target, archive)
 
-            val request = localRequest(target, archive)
+            val selected = if (format == "splan") savePlan(project, archive) else archive
+            val request = localRequest(target, selected)
             val plan = value(adapter.resolve(request))
+            assertEquals(selected, plan.resolvedBuild)
             val launched = adapter.launch(plan, request.grant)
             val finished = complete(launched)
             assertEquals(plan, finished.launch)
@@ -66,6 +73,7 @@ class SdkLotusBandIntegrationTest {
             val blend = publishedBand(project)
             assertTrue(Files.size(blend) > 0L)
             assertTrue(Files.readString(Path.of(stdout.uri)).contains(blend.toString()))
+            assertFalse(Files.exists(Path.of(stdout.uri).resolveSibling("selected.$format")))
         }
     }
 
@@ -217,6 +225,19 @@ class SdkLotusBandIntegrationTest {
             return name.equals("blender", ignoreCase = true) || name.equals("blender.exe", ignoreCase = true)
         }
     }
+}
+
+private fun savePlan(
+    project: Path,
+    archive: ArtefactRef,
+): ArtefactRef {
+    val saved = project.resolve("band.splan")
+    ZipFile(Path.of(archive.uri).toFile()).use { jar ->
+        val entry = jar.entries().asSequence().single { it.name.endsWith(".splan") }
+        jar.getInputStream(entry).use { Files.copy(it, saved) }
+    }
+    val digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(saved))
+    return archive.copy(uri = saved.toUri(), format = "splan", identity = HexFormat.of().formatHex(digest))
 }
 
 private fun checkRuntimeCapabilities(
