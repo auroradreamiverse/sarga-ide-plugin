@@ -91,8 +91,13 @@ internal class IntellijRunDebugViews(private val project: Project) {
     suspend fun attach() {
         val run = chooseRun() ?: return
         val target = checkNotNull(run.build.target)
-        val grant = requests.review(target.workspace, "debug.attach", target.graphFingerprint,
-            "Attach to ${run.role} on ${run.destinationId} (process ${run.processId})?") ?: return
+        val grant =
+            requests.review(
+                target.workspace,
+                "debug.attach",
+                target.graphFingerprint,
+                "Attach to ${runLabel(run)}?",
+            ) ?: return
         SargaDebugProcess.start(project, target, DebugRequest(run, null, run.build.identity, grant), "attach")
     }
 
@@ -100,14 +105,19 @@ internal class IntellijRunDebugViews(private val project: Project) {
         requests.requireTrust()
         val run = chooseRun() ?: return
         requests.query<Unit>(run, SargaWorkflowServer::stop)
-        runs.remove(runKey(run))
+        runs.remove(run.id to run.role)
     }
 
     suspend fun rerun() {
         val run = chooseRun() ?: return
         val target = checkNotNull(run.build.target)
-        val grant = requests.review(target.workspace, "run", target.graphFingerprint,
-            "Rerun ${run.build.identity} on ${run.destinationId} as ${run.role}?") ?: return
+        val grant =
+            requests.review(
+                target.workspace,
+                "run",
+                target.graphFingerprint,
+                "Rerun ${run.build.identity} on ${runLabel(run)}?",
+            ) ?: return
         run("Rerun ${target.target}", Confirmed(run, grant), SargaWorkflowServer::rerun)
     }
 
@@ -154,8 +164,8 @@ internal class IntellijRunDebugViews(private val project: Project) {
 
     private fun record(console: ConsoleView, session: RunSession) {
         for (role in session.roles) {
-            if (runs.put(runKey(role), role) != role) {
-                console.print("${role.role} on ${role.destinationId} · process ${role.processId}\n", ConsoleViewContentType.SYSTEM_OUTPUT)
+            if (runs.put(role.id to role.role, role) != role) {
+                console.print("${runLabel(role)}\n", ConsoleViewContentType.SYSTEM_OUTPUT)
             }
         }
         session.installReceiptId?.let { console.print("Install receipt · $it\n", ConsoleViewContentType.SYSTEM_OUTPUT) }
@@ -173,12 +183,18 @@ internal class IntellijRunDebugViews(private val project: Project) {
         }
     }
 
-    private fun runKey(run: RunRef): Pair<String, String> = run.id to run.role
+    private fun runLabel(run: RunRef): String {
+        val native = run.nativeBinding
+        return listOfNotNull(
+            native?.roleId ?: run.role,
+            native?.destinationId ?: run.destinationId,
+            native?.worldId,
+            "process ${run.processId}",
+        ).joinToString(" · ")
+    }
 
     private suspend fun chooseRun(): RunRef? =
-        requests.choose("Sarga Runtime Role", runs.values.sortedBy { it.role }) {
-            "${it.role} · ${it.destinationId} · ${it.processId}"
-        }
+        requests.choose("Sarga Runtime Role", runs.values.sortedBy(::runLabel), ::runLabel)
 }
 
 internal data class DebugLaunch(val request: BuildRunRequest, val role: String)

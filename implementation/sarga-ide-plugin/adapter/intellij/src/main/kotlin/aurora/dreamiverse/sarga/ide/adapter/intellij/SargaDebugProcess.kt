@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.execution.ui.ConsoleViewContentType
 import com.intellij.openapi.application.ApplicationManager
@@ -285,8 +286,28 @@ internal class SargaDebugProcess(
             val starter = object : XDebugProcessStarter() {
                 override fun start(session: XDebugSession): XDebugProcess = SargaDebugProcess(session, target, selection, mode)
             }
-            XDebuggerManager.getInstance(project).newSessionBuilder(starter).sessionName("Sarga ${target.target}")
-                .showTab(true).startSession()
+            val runtime =
+                when (selection) {
+                    is DebugRequest -> {
+                        val run = selection.run
+                        "${run.nativeBinding?.roleId ?: run.role} · process ${run.processId}"
+                    }
+
+                    is DebugLaunch -> {
+                        selection.role
+                    }
+
+                    else -> {
+                        null
+                    }
+                }
+            val name = listOfNotNull("Sarga ${target.target}", runtime).joinToString(" · ")
+            XDebuggerManager
+                .getInstance(project)
+                .newSessionBuilder(starter)
+                .sessionName(name)
+                .showTab(true)
+                .startSession()
         }
     }
 }

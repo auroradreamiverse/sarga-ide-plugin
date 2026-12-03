@@ -80,6 +80,13 @@ DapPosition: "DapPosition" {
 
 DebugAdapterMain -> SargaDebugServer: "launch" {style.stroke-width: 2}
 SargaDebugServer -> DapConfiguration: "verify selection"
+DebugProtocolClient: "«interface»\nIDebugProtocolClient" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ process(args)": ""
+  "+ initialized()": ""
+}
+SargaDebugServer -> DebugProtocolClient: "reports native role and process ID"
 DapConfiguration -> DapLaunchSelection: "decodes"
 SargaDebugServer -> DapHandles: "track revision handles"
 SargaDebugServer -> DapBreakpoints: "replace source set"

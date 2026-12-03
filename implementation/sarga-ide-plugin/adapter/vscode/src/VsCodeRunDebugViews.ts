@@ -171,7 +171,7 @@ export class VsCodeRunDebugViews {
         const target = run?.build.target;
         if (!run || !target) return;
         const grant = await reviewGrant(target.workspace, "debug.attach", target.graphFingerprint,
-            "Attach to this Sarga process?", `${run.id} · ${run.role} · ${run.processId}`);
+            "Attach to this Sarga process?", `${runLabel(run)} · ${runLocation(run)}`);
         if (grant) await this.debug(target, "attach", { run, expectedBuild: run.build.identity, grant });
     }
 
@@ -186,7 +186,7 @@ export class VsCodeRunDebugViews {
         const target = run?.build.target;
         if (!run || !target) return;
         const grant = await reviewGrant(target.workspace, "run", target.graphFingerprint,
-            "Rerun the recorded Sarga build?", `${run.build.identity} · ${run.destinationId} · ${run.role}`);
+            "Rerun the recorded Sarga build?", `${run.build.identity} · ${runLabel(run)} · ${runLocation(run)}`);
         if (!grant) return;
         const session = await this.requests.run<RunSession>("sarga/run/rerun", { selection: run, grant }, "Rerunning Sarga",
             update => this.observe(update));
@@ -203,8 +203,9 @@ export class VsCodeRunDebugViews {
         this.approvals.set(token, { target, selection });
         try {
             const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.parse(target.workspace.root));
+            const role = "run" in selection ? runLabel(selection.run) : selection.role;
             const started = await vscode.debug.startDebugging(folder, {
-                type: "sarga", name: `Sarga · ${target.target}`, request, sarga: selection, sargaApproval: token,
+                type: "sarga", name: `Sarga · ${target.target} · ${role}`, request, sarga: selection, sargaApproval: token,
             });
             if (!started) throw new Error("The Sarga debug session could not start.");
         } finally {
@@ -297,11 +298,20 @@ export class VsCodeRunDebugViews {
         const runs = [...this.observed.values()];
         if (!runs.length) throw new Error("Choose a Sarga process from a recorded run.");
         return (await vscode.window.showQuickPick(runs.map(run => ({
-            label: `${run.role} · ${run.processId}`, description: run.destinationId, detail: run.id, run,
+            label: runLabel(run), description: runLocation(run), detail: run.entryId ?? run.id, run,
         })), { title: "Exact Sarga run" }))?.run;
     }
 
     private receipts(receipts: readonly ArtefactRef[]): void {
         for (const result of receipts) this.output.info(`${result.format} · ${result.uri} · ${result.identity}`);
     }
+}
+
+function runLabel(run: RunRef): string {
+    return `${run.nativeBinding?.roleId ?? run.role} · process ${run.processId}`;
+}
+
+function runLocation(run: RunRef): string {
+    const native = run.nativeBinding;
+    return [native?.destinationId ?? run.destinationId, native?.worldId].filter(Boolean).join(" · ");
 }

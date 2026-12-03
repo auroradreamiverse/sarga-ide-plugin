@@ -33,6 +33,8 @@ import org.eclipse.lsp4j.debug.ConfigurationDoneArguments
 import org.eclipse.lsp4j.debug.ContinueArguments
 import org.eclipse.lsp4j.debug.DisconnectArguments
 import org.eclipse.lsp4j.debug.InitializeRequestArguments
+import org.eclipse.lsp4j.debug.ProcessEventArguments
+import org.eclipse.lsp4j.debug.ProcessEventArgumentsStartMethod
 import org.eclipse.lsp4j.debug.ScopesArguments
 import org.eclipse.lsp4j.debug.SetBreakpointsArguments
 import org.eclipse.lsp4j.debug.Source
@@ -49,6 +51,7 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
 import java.net.InetAddress
@@ -56,6 +59,8 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -64,6 +69,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.function.Function
 import java.util.stream.Stream
+
+private const val COURSE_TIMEOUT_SECONDS = 180L
+private const val ATTACH_TIMEOUT_SECONDS = 25L
+private const val DAP_TIMEOUT_SECONDS = 10L
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
 class SargaDebugServerIntegrationTest {
@@ -94,6 +103,46 @@ class SargaDebugServerIntegrationTest {
     }
 
     @Test
+    @Timeout(COURSE_TIMEOUT_SECONDS)
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_MULTIPLAYER_COURSE_PROJECT", matches = ".+")
+    fun publishesLiveCourseNativeRoleThroughDap() {
+        val course = Path.of(checkNotNull(System.getenv("SARGA_UNREAL_MULTIPLAYER_COURSE_PROJECT"))).toRealPath()
+        val project = Files.readAllBytes(course.resolve("sarga.project.json"))
+        val graph = MessageDigest.getInstance("SHA-256").digest(project)
+        val target =
+            TargetRef(
+                WorkspaceRef("course-role", course.toUri(), 1),
+                ":",
+                "course",
+                checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE")),
+                HexFormat.of().formatHex(graph),
+                SourceDialect.KOTLIN,
+            )
+        SargaSdkAdapter().use { sdk ->
+            val build =
+                BuildRequest(
+                    target,
+                    "jvm",
+                    "main",
+                    "macos",
+                    "aarch64",
+                    "local-jvm",
+                    "plan-archive",
+                    grant(target, "plan-archive"),
+                )
+            val result = sdk.build(build).events().use { it.toList().last().terminal }
+            check(result is Result.Success) { result.toString() }
+            val receipt = checkNotNull(result.value.primary)
+            withCourseRole(sdk, target, receipt, "server") { dedicatedServer ->
+                withCourseRole(sdk, target, receipt, "client") { client ->
+                    verifyCourseProcess(target, dedicatedServer, "server")
+                    verifyCourseProcess(target, client, "client")
+                }
+            }
+        }
+    }
+
+    @Test
     fun `projects a collision breakpoint and changes frame handles after an observed native stop`() {
         val target = target()
         val source = Files.writeString(root.resolve("Ring.sarga"), "scene()\ncontact()\n").toRealPath()
@@ -106,6 +155,7 @@ class SargaDebugServerIntegrationTest {
             server.initialize(initialize()).get(10, TimeUnit.SECONDS)
             server.attach(mapOf("sarga" to request)).get(25, TimeUnit.SECONDS)
             assertTrue(editor.initialized.poll(10, TimeUnit.SECONDS) == true)
+            assertEquals(run.role, editor.processes.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)?.name)
 
             val point = SourceBreakpoint().apply { line = 2; condition = "contactDepth > 0.1" }
             val points = SetBreakpointsArguments().apply {
@@ -147,6 +197,66 @@ class SargaDebugServerIntegrationTest {
             server.disconnect(DisconnectArguments()).get(10, TimeUnit.SECONDS)
             assertEquals(run, provider.detached)
         }
+    }
+
+    private fun withCourseRole(
+        sdk: SargaSdkAdapter,
+        target: TargetRef,
+        receipt: ArtefactRef,
+        nativeRole: String,
+        action: (RunRef) -> Unit,
+    ) {
+        val launch =
+            LaunchRequest(
+                target,
+                receipt,
+                "local-desktop",
+                "jvm",
+                ":course-$nativeRole",
+                null,
+                emptyList(),
+                listOf("main"),
+                false,
+                grant(target, "run"),
+            )
+        val resolved = sdk.resolve(launch)
+        check(resolved is Result.Success) { resolved.toString() }
+        val operation = sdk.launch(resolved.value, launch.grant)
+        try {
+            val ready =
+                operation.events().use { events ->
+                    events
+                        .map { it.snapshot }
+                        .filter { it?.readiness == "ready" }
+                        .findFirst()
+                        .orElseThrow()
+                }
+            action(checkNotNull(ready).roles.single())
+        } finally {
+            operation.cancel()
+            operation.events().use { it.toList() }
+        }
+    }
+
+    private fun verifyCourseProcess(
+        target: TargetRef,
+        run: RunRef,
+        nativeRole: String,
+    ) {
+        assertEquals("main", run.role)
+        assertEquals(nativeRole, run.nativeBinding?.roleId)
+        session(target) { server, editor ->
+            server.initialize(initialize()).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val request = DebugRequest(run, null, run.build.identity, grant(target, "debug.attach"))
+            server.attach(mapOf("sarga" to request)).get(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val process = checkNotNull(editor.processes.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertEquals(nativeRole, process.name)
+            assertEquals(run.processId.toInt(), process.systemProcessId)
+            assertEquals(ProcessEventArgumentsStartMethod.ATTACH, process.startMethod)
+            val detach = DisconnectArguments().apply { terminateDebuggee = false }
+            server.disconnect(detach).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        }
+        assertTrue(ProcessHandle.of(run.processId.toLong()).orElseThrow().isAlive)
     }
 
     private fun session(
@@ -199,6 +309,11 @@ class SargaDebugServerIntegrationTest {
 private class DebugEditor : IDebugProtocolClient {
     val initialized = LinkedBlockingQueue<Boolean>()
     val stops = LinkedBlockingQueue<StoppedEventArguments>()
+    val processes = LinkedBlockingQueue<ProcessEventArguments>()
+
+    override fun process(args: ProcessEventArguments) {
+        processes.add(args)
+    }
 
     override fun initialized() {
         initialized.add(true)

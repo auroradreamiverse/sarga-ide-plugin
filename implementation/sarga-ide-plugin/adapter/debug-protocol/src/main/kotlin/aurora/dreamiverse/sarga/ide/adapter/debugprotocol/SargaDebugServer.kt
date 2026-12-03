@@ -11,6 +11,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ExecutionClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import org.eclipse.lsp4j.debug.CancelArguments
 import org.eclipse.lsp4j.debug.Capabilities
 import org.eclipse.lsp4j.debug.CapabilitiesEventArguments
@@ -162,11 +163,7 @@ internal class SargaDebugServer(
                         client?.capabilities(CapabilitiesEventArguments().apply {
                             capabilities = capabilities(live.capabilities.supported(), ownsLaunch)
                         })
-                        client?.process(ProcessEventArguments().apply {
-                            name = live.run.role
-                            startMethod = if (ownsRun) ProcessEventArgumentsStartMethod.LAUNCH else ProcessEventArgumentsStartMethod.ATTACH
-                            systemProcessId = live.run.processId.toIntOrNull()?.takeIf { it > 0 }
-                        })
+                        client?.process(processEvent(live.run, ownsRun))
                         client?.initialized()
                     }
                 } finally {
@@ -696,3 +693,13 @@ private fun sdkError(diagnostics: List<Diagnostic>) = ResponseErrorException(Res
     diagnostics.joinToString("\n") { "${it.code}: ${it.message}" }.ifBlank { "The Sarga SDK rejected the debugger request." },
     diagnostics,
 ))
+
+private fun processEvent(
+    run: RunRef,
+    ownsRun: Boolean,
+): ProcessEventArguments =
+    ProcessEventArguments().apply {
+        name = run.nativeBinding?.roleId ?: run.role
+        startMethod = if (ownsRun) ProcessEventArgumentsStartMethod.LAUNCH else ProcessEventArgumentsStartMethod.ATTACH
+        systemProcessId = run.processId.toIntOrNull()?.takeIf { it > 0 }
+    }
