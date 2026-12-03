@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -34,9 +35,8 @@ class SdkCompilationIntegrationTest {
         SargaSdkAdapter().use { adapter ->
             val request = request()
             writeProject(adapter, request.target)
-            val file = compilePreviewArchive(request.target.sdk)
-            val digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file))
-            val archive = ArtefactRef(file.toUri(), "jar", HexFormat.of().formatHex(digest), request.target, null, null)
+            val archive = compilePreviewArchive(request.target)
+            val file = Path.of(archive.uri)
 
             val artefacts = value(adapter.bind(request.target)).artefacts
             val query = ArtefactQuery(request.target, "jar", null, null)
@@ -50,6 +50,52 @@ class SdkCompilationIntegrationTest {
             assertEquals("artefact.modified", errorCode(artefacts.open(archive)))
             Files.delete(file)
             assertEquals("artefact.read", errorCode(artefacts.open(archive)))
+        }
+    }
+
+    @Test
+    fun retainsProcessAndLogEvidenceWhenTheSdkRejectsAClassArchiveForLaunch() {
+        SargaSdkAdapter().use { adapter ->
+            val target = request().target
+            writeProject(adapter, target)
+            val archive = compilePreviewArchive(target)
+            val grant = ActionGrant(target.workspace, "run", true, target.graphFingerprint, "approved")
+            val request =
+                LaunchRequest(
+                    target,
+                    archive,
+                    "local",
+                    target.target,
+                    null,
+                    null,
+                    emptyList(),
+                    listOf("preview"),
+                    false,
+                    grant,
+                )
+            assertEquals("local", value(adapter.destinations(target)).single().id)
+            val plan = value(adapter.resolve(request))
+            assertEquals(archive, plan.resolvedBuild)
+            val operation = adapter.launch(plan, grant)
+            val events = operation.events().use { it.toList() }
+            val started = checkNotNull(events.single { it.stage == "process-started" }.snapshot)
+            val completed = checkNotNull(events.single { it.stage == "process-exited" }.snapshot)
+            val role = started.roles.single()
+            val terminal = events.last()
+
+            assertEquals("preview", role.role)
+            assertTrue(role.processId.toLong() > 0)
+            assertEquals(OperationPhase.FAILED, terminal.phase)
+            assertEquals(OperationPhase.FAILED, completed.phase)
+            val diagnostic = (terminal.terminal as Result.Failure).diagnostics.single()
+            assertEquals("sdk.command", diagnostic.code)
+            assertTrue(diagnostic.message.contains("JAR has no Sarga plan index"), diagnostic.message)
+            val errorLog = checkNotNull(diagnostic.log)
+            assertEquals(operation.id, errorLog.producer)
+            assertTrue(Files.readString(Path.of(errorLog.uri)).contains("JAR has no Sarga plan index"))
+            assertEquals("sdk.run-inactive", errorCode(adapter.stop(role)))
+            val disarmed = request.copy(grant = grant.copy(trusted = false, confirmation = ""))
+            assertEquals(disarmed, value(adapter.resumeInputs(role)))
         }
     }
 
@@ -167,7 +213,7 @@ class SdkCompilationIntegrationTest {
         )
     }
 
-    private fun compilePreviewArchive(sdk: String): Path {
+    private fun compilePreviewArchive(target: TargetRef): ArtefactRef {
         val source =
             Files.writeString(
                 root.resolve("PreviewCaption.sarga"),
@@ -183,7 +229,7 @@ class SdkCompilationIntegrationTest {
         val transcript = root.resolve("compile.log")
         val process =
             ProcessBuilder(
-                sdk,
+                target.sdk,
                 "-C",
                 root.toRealPath().toString(),
                 "compile",
@@ -198,7 +244,8 @@ class SdkCompilationIntegrationTest {
             error("Sarga compilation timed out.")
         }
         check(process.exitValue() == 0) { Files.readString(transcript) }
-        return output
+        val digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(output))
+        return ArtefactRef(output.toUri(), "jar", HexFormat.of().formatHex(digest), target, null, null)
     }
 
     private fun <T> result(operation: Operation<T>): Result<T> =

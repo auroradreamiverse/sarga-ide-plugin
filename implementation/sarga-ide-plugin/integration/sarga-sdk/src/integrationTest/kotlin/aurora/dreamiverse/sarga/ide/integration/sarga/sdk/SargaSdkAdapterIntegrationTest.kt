@@ -1,7 +1,9 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -10,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
@@ -52,13 +55,97 @@ class SargaSdkAdapterIntegrationTest {
         }
     }
 
-    private fun target(): TargetRef {
-        val workspace = WorkspaceRef("review", directory.toUri(), 1L)
-        return TargetRef(workspace, ":", "main", System.getenv("SARGA_SDK_EXECUTABLE"), "review-1", SourceDialect.KOTLIN)
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
+    fun discoversTheSameInstalledSdkFromItsDirectoryAndDefaultName() {
+        SargaSdkAdapter().use { adapter ->
+            val installed = target().copy(sdk = System.getenv("SARGA_HOME"))
+            val explicit = value(adapter.capabilities(installed))
+            val selected = value(adapter.capabilities(installed.copy(sdk = "sarga")))
+            assertEquals(explicit, selected)
+            assertTrue("modules list" in selected.available)
+
+            val java = value(adapter.capabilities(installed.copy(dialect = SourceDialect.JAVA)))
+            assertEquals(explicit.available, java.available)
+            assertEquals("sdk.unsupported", java.unavailable.getValue("java authoring").code)
+        }
     }
 
-    private fun <T> value(result: Result<T>): T = when (result) {
-        is Result.Success -> result.value
-        is Result.Failure -> error(result.diagnostics.joinToString { it.message })
+    @Test
+    fun rejectsInvalidSdkSelectionsWithoutPinningAnExecutable() {
+        val sessions = SdkBindings()
+        val target = target()
+        val emptyInstall = Files.createDirectory(directory.resolve("empty-sdk"))
+        val javaBin = Path.of(System.getProperty("java.home"), "bin")
+        val java = listOf("java", "java.exe").map(javaBin::resolve).first(Files::isExecutable)
+        val cases =
+            mapOf(
+                "sdk/preview" to "Select the installed Sarga executable or SDK directory.",
+                emptyInstall.toString() to "No Sarga executable exists",
+                directory.resolve("missing-sdk").toString() to "Sarga SDK is not executable",
+                java.toString() to "did not identify itself as the Sarga SDK",
+            )
+        SargaSdkAdapter(sessions).use { adapter ->
+            for ((selection, message) in cases) {
+                val diagnostic =
+                    (
+                        adapter.capabilities(
+                            target.copy(sdk = selection),
+                        ) as Result.Failure
+                    ).diagnostics.single()
+                assertEquals("sdk.connection", diagnostic.code)
+                assertTrue(diagnostic.message.contains(message), diagnostic.message)
+            }
+            assertTrue(sessions.pinnedSdk.isEmpty())
+        }
     }
+
+    @Test
+    fun distinguishesMissingLanguageCommandsFromAnUnavailableSelectedSdk() {
+        val project = target()
+        val source = SourceSnapshot(project, directory.resolve("Review.sarga").toUri(), 1L, "val review = true")
+        val missing = project.copy(sdk = directory.resolve("missing-sdk").toString())
+        SargaSdkAdapter().use { adapter ->
+            for ((feature, result) in languageCalls(adapter, source)) {
+                val diagnostic = (result as Result.Failure).diagnostics.single()
+                assertEquals("sdk.unsupported", diagnostic.code)
+                assertTrue(diagnostic.message.contains(feature), diagnostic.message)
+            }
+            for ((_, result) in languageCalls(adapter, source.copy(target = missing))) {
+                assertEquals("sdk.connection", (result as Result.Failure).diagnostics.single().code)
+            }
+        }
+    }
+
+    private fun languageCalls(
+        adapter: SargaSdkAdapter,
+        source: SourceSnapshot,
+    ): Map<String, Result<*>> {
+        val definition = SourceQuery(source, "definition", 0, null, null, null)
+        return mapOf(
+            "live source analysis" to adapter.analyse(source),
+            "contextual symbol lookup" to adapter.symbols(source, 0),
+            "source navigation" to adapter.navigate(definition),
+            "source refactoring" to adapter.edit(definition.copy(action = "rename", text = "preview")),
+            "structured documentation lookup" to adapter.docs(DocQuery(source.target, null, "preview", null)),
+        )
+    }
+
+    private fun target(): TargetRef {
+        val workspace = WorkspaceRef("review", directory.toUri(), 1L)
+        return TargetRef(
+            workspace,
+            ":",
+            "main",
+            System.getenv("SARGA_SDK_EXECUTABLE"),
+            "review-1",
+            SourceDialect.KOTLIN,
+        )
+    }
+
+    private fun <T> value(result: Result<T>): T =
+        when (result) {
+            is Result.Success -> result.value
+            is Result.Failure -> error(result.diagnostics.joinToString { it.message })
+        }
 }
