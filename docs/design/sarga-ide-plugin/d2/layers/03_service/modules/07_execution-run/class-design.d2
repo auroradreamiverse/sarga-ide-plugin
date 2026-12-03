@@ -20,6 +20,7 @@ RunSessions: "RunSessions" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- sessions: Map<String, RecordedRun>": ""
   "+ update(event, plan) → Result<Unit>": ""
+  "- validRoles(session, plan) → Boolean": ""
   "+ read(run) → Result<RunSession>": ""
 }
 

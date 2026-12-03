@@ -24,6 +24,8 @@ SdkRunPlanning: "SdkRunPlanning" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ destinations(query) → Result<List<RunDestination>>": ""
   "+ preview(request) → Result<SdkReviewedRun>": ""
+  "+ recheckDestination(retained) → Result<Unit>": ""
+  "- currentReceipt(requests, scope, build) → Result<JsonNode>": ""
 }
 
 SdkReviewedRun: "SdkReviewedRun" {
@@ -38,6 +40,8 @@ SdkRunEvents: "SdkRunEvents" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ observe(onRun) → Result<RunSession>": ""
+  "- installReceiptId: String?": ""
+  "- retainRole(record, process, readiness, onRun)": ""
 }
 
 SdkIdeRequests: "SdkIdeRequests" {

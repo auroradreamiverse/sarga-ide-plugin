@@ -11,26 +11,67 @@ internal class RunSessions {
     private val sessions = mutableMapOf<String, RecordedRun>()
 
     @Synchronized
-    fun update(event: OperationEvent<RunSession>, plan: LaunchPlan): Result<Unit> {
+    fun update(
+        event: OperationEvent<RunSession>,
+        plan: LaunchPlan,
+    ): Result<Unit> {
         val previous = sessions[event.operationId]
-        if (previous != null && previous.sequence >= event.sequence) return Result.success(Unit)
-        val session = (event.terminal as? Result.Success)?.value ?: event.snapshot
-            ?: previous?.session?.takeIf { event.terminal is Result.Failure }
-                ?.copy(phase = event.phase, liveLogs = emptyList())
-            ?: return Result.success(Unit)
-        if (session.id != event.operationId || session.launch != plan || session.phase != event.phase ||
-            session.roles.isEmpty() || session.roles.distinctBy(RunRef::role).size != session.roles.size ||
-            session.roles.any { role ->
-                role.id != session.id || role.build != plan.resolvedBuild || role.destinationId != plan.destination.id ||
-                    role.role.isBlank() || role.processId.isBlank() ||
-                    (plan.request.roles.isNotEmpty() && role.role !in plan.request.roles)
-            } ||
-            (session.logs + session.outputs).any { it.target != plan.request.target || it.producer != session.id }
-        ) {
-            return runFailure("run.session-mismatch", "The provider returned a different run, destination or artefact.")
+        val session =
+            if (previous != null && previous.sequence >= event.sequence) {
+                null
+            } else {
+                (event.terminal as? Result.Success)?.value ?: event.snapshot
+                    ?: previous?.session?.takeIf { event.terminal is Result.Failure }
+                        ?.copy(phase = event.phase, liveLogs = emptyList())
+            }
+        return when {
+            session == null -> {
+                Result.success(Unit)
+            }
+
+            !validSession(session, event, plan) -> {
+                runFailure("run.session-mismatch", "The provider returned a different run, destination or artefact.")
+            }
+
+            else -> {
+                sessions[event.operationId] = RecordedRun(event.sequence, session)
+                Result.success(Unit)
+            }
         }
-        sessions[event.operationId] = RecordedRun(event.sequence, session)
-        return Result.success(Unit)
+    }
+
+    private fun validSession(
+        session: RunSession,
+        event: OperationEvent<RunSession>,
+        plan: LaunchPlan,
+    ): Boolean {
+        val ownedSession = session.id == event.operationId && session.launch == plan && session.phase == event.phase
+        val ownedOutputs =
+            (session.logs + session.outputs).all {
+                it.target == plan.request.target && it.producer == session.id
+            }
+        return ownedSession && ownedOutputs && validRoles(session, plan)
+    }
+
+    private fun validRoles(
+        session: RunSession,
+        plan: LaunchPlan,
+    ): Boolean {
+        val recorded = session.roles.isNotEmpty() || session.nativeState != null
+        val unique = session.roles.distinctBy(RunRef::role).size == session.roles.size
+        return recorded && unique && session.roles.all { matches(it, session.id, plan) }
+    }
+
+    private fun matches(
+        role: RunRef,
+        sessionId: String,
+        plan: LaunchPlan,
+    ): Boolean {
+        val selected =
+            role.id == sessionId && role.build == plan.resolvedBuild && role.destinationId == plan.destination.id
+        val identified = role.role.isNotBlank() && role.processId.isNotBlank()
+        val accepted = plan.request.roles.isEmpty() || role.role in plan.request.roles
+        return selected && identified && accepted
     }
 
     @Synchronized
@@ -40,8 +81,13 @@ internal class RunSessions {
             ?: runFailure("run.unknown", "Select the exact recorded run and role.")
     }
 
-    private data class RecordedRun(val sequence: Long, val session: RunSession)
+    private data class RecordedRun(
+        val sequence: Long,
+        val session: RunSession,
+    )
 }
 
-internal fun runFailure(code: String, message: String): Result.Failure =
-    Result.Failure(listOf(Diagnostic(code, "error", message, null, null, null)))
+internal fun runFailure(
+    code: String,
+    message: String,
+): Result.Failure = Result.Failure(listOf(Diagnostic(code, "error", message, null, null, null)))

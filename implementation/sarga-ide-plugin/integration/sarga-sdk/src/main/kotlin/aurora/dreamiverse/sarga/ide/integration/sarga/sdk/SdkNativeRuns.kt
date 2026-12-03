@@ -26,7 +26,9 @@ internal class SdkNativeRuns(
     fun resolve(request: LaunchRequest): Result<LaunchPlan> =
         sdkRunResult {
             if (request.build == null) {
-                when (val options = planning.destinations(RunDestinationQuery(request.target))) {
+                val selection =
+                    RunDestinationQuery(request.target, entry = request.entry, role = request.roles.singleOrNull())
+                when (val options = planning.destinations(selection)) {
                     is Result.Failure -> {
                         options
                     }
@@ -62,6 +64,10 @@ internal class SdkNativeRuns(
                     return@sdkRunResult sdkFailure("sdk.unapproved", "Approve the exact Sarga run selection.")
                 }
                 val retained = consume(plan)
+                when (val verified = planning.recheckDestination(retained)) {
+                    is Result.Failure -> return@sdkRunResult verified
+                    is Result.Success -> Unit
+                }
                 if (isCancelled) return@sdkRunResult sdkCancelled()
                 val review =
                     mapOf(
@@ -137,6 +143,7 @@ internal class SdkNativeRuns(
                 sdkRunResult {
                     SdkRunEvents(channel, retained, reference, operation).observe { role ->
                         synchronized(runs) {
+                            runs.keys.removeIf { it.nativeRunId == role.nativeRunId && it.role == role.role }
                             runs[role] = retained
                             if (runs.size > RETAINED) runs.remove(runs.keys.first())
                         }

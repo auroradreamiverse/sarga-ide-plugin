@@ -210,6 +210,7 @@ export interface RunSession {
     readonly readiness?: string;
     readonly outputs: readonly ArtefactRef[];
     readonly installReceiptId?: string;
+    readonly nativeState?: string;
 }
 
 export interface RuntimeObservation {

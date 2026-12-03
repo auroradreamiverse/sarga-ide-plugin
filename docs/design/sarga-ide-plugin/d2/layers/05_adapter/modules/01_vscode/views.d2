@@ -9,9 +9,18 @@ VsCodeRunDebugViews: "VsCodeRunDebugViews" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ bind()": ""
   "- buildAndRun(location, debug)": ""
-  "- launchSaved(target, entry)": ""
+  "- launchSaved(target)": ""
+  "- launchInputs(build, action) → LaunchInputs?": ""
+  "- destination(target, build, legacyOnly, inputs)": ""
   "- attach()": ""
   "- runtime(capture)": ""
+}
+
+LaunchInputs: "«record»\nLaunchInputs" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ role: string": ""
+  "+ entry?: string": ""
 }
 
 VsCodeTesting: "VsCodeTesting" {
@@ -65,3 +74,5 @@ VsCodeRuntimeInspection: "VsCodeRuntimeInspection" {
 }
 
 VsCodeRunDebugViews -> VsCodeRuntimeInspection: "opens runtime evidence"
+
+VsCodeRunDebugViews -> LaunchInputs: "selects entry and role"

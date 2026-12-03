@@ -20,6 +20,8 @@ internal class SdkRunEvents(
 ) {
     private val build = requireNotNull(review.plan.resolvedBuild)
     private var role: RunRef? = null
+    private var readyRole = false
+    private var installReceiptId: String? = null
 
     fun observe(onRun: (RunRef) -> Unit): Result<RunSession> {
         operation.cancelThrough(reference::cancel)
@@ -35,7 +37,11 @@ internal class SdkRunEvents(
         val output = snapshot?.outputs.orEmpty() + snapshot?.logs.orEmpty()
         val result =
             if (phase == OperationPhase.COMPLETED) {
-                Result.success(requireNotNull(snapshot) { "Sarga ended without returning the launched role." })
+                Result.success(
+                    requireNotNull(snapshot?.takeIf { it.roles.isNotEmpty() }) {
+                        "Sarga ended without returning the launched role."
+                    },
+                )
             } else {
                 require(diagnostics.isNotEmpty()) { "Sarga ended the run without a diagnostic." }
                 Result.failure(diagnostics)
@@ -59,7 +65,7 @@ internal class SdkRunEvents(
         record: JsonNode,
         phase: OperationPhase,
         onRun: (RunRef) -> Unit,
-    ): RunSession? {
+    ): RunSession {
         require(
             sdkIdeText(record, "buildReceiptId") == build.receiptId &&
                 sdkIdeText(record, "inputDigest") == build.identity &&
@@ -67,7 +73,41 @@ internal class SdkRunEvents(
                 sdkIdeText(record, "entryId") == review.entry && sdkIdeText(record, "roleId") == review.role &&
                 sdkIdeText(record.required("operation"), "operationId") == reference.id,
         ) { "Sarga returned a run for a different launch selection." }
-        val process = record.path("processRef").textValue() ?: return null
+        val state = sdkIdeText(record, "state")
+        val readiness = sdkIdeText(record, "readiness")
+        val process = record.path("processRef").textValue()
+        if (process != null) retainRole(record, process, readiness, onRun)
+        val installation = record.path("installReceiptId").textValue()
+        if (installation != null) {
+            require(installReceiptId == null || installReceiptId == installation) {
+                "Sarga changed the install receipt of the launched role."
+            }
+            installReceiptId = installation
+        }
+        val logUris = record.strings("logReferences").map(::URI)
+        val running = phase == OperationPhase.RUNNING
+        val logs = if (running) emptyList() else logUris.map(::log)
+        val outputs = record.items("receipts").map(::output)
+        return RunSession(
+            operation.id,
+            review.plan,
+            listOfNotNull(role),
+            phase,
+            logs,
+            if (running) logUris.map { workspaceFile(it).toUri() } else emptyList(),
+            readiness,
+            outputs,
+            installReceiptId,
+            state,
+        )
+    }
+
+    private fun retainRole(
+        record: JsonNode,
+        process: String,
+        readiness: String,
+        onRun: (RunRef) -> Unit,
+    ) {
         val current =
             RunRef(
                 operation.id,
@@ -81,26 +121,15 @@ internal class SdkRunEvents(
                 review.review,
             )
         val previous = role
-        require(previous == null || previous == current) { "Sarga changed the identity of the launched role." }
-        if (previous == null) {
+        val readyProcess = !readyRole && readiness == "ready" && previous?.copy(processId = process) == current
+        require(previous == null || previous == current || readyProcess) {
+            "Sarga changed the identity of the launched role."
+        }
+        if (readiness == "ready") readyRole = true
+        if (previous != current) {
             role = current
             onRun(current)
         }
-        val logUris = record.strings("logReferences").map(::URI)
-        val running = phase == OperationPhase.RUNNING
-        val logs = if (running) emptyList() else logUris.map(::log)
-        val outputs = record.items("receipts").map(::output)
-        return RunSession(
-            operation.id,
-            review.plan,
-            listOf(current),
-            phase,
-            logs,
-            if (running) logUris.map { workspaceFile(it).toUri() } else emptyList(),
-            sdkIdeText(record, "readiness"),
-            outputs,
-            record.path("installReceiptId").textValue(),
-        )
     }
 
     private fun output(record: JsonNode): ArtefactRef {

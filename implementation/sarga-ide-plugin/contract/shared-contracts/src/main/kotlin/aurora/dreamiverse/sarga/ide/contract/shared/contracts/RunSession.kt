@@ -6,6 +6,7 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
  * @property readiness The reported SDK readiness state, when available.
  * @property outputs Published runtime artefacts.
  * @property installReceiptId The SDK installation receipt bound to this run, when reported.
+ * @property nativeState The SDK launch state, independent of world readiness.
  */
 data class RunSession(
     val id: String,
@@ -17,4 +18,5 @@ data class RunSession(
     val readiness: String? = null,
     val outputs: List<ArtefactRef> = emptyList(),
     val installReceiptId: String? = null,
+    val nativeState: String? = null,
 )

@@ -45,6 +45,30 @@ class RunSessionsTest {
         assertEquals(Result.Success(finished), sessions.read(role))
     }
 
+    @Test
+    fun `accepts an SDK installation snapshot before a process can be controlled`() {
+        val sessions = RunSessions()
+        val plan = plan()
+        val role = RunRef("run-1", checkNotNull(plan.resolvedBuild), "local", "preview", "123")
+        val installed =
+            RunSession(
+                role.id,
+                plan,
+                emptyList(),
+                OperationPhase.RUNNING,
+                emptyList(),
+                readiness = "pending",
+                installReceiptId = "installed-preview",
+                nativeState = "installed",
+            )
+        assertEquals(Result.Success(Unit), sessions.update(event(installed, 1), plan))
+        assertInstanceOf(Result.Failure::class.java, sessions.read(role))
+
+        val ready = installed.copy(roles = listOf(role), readiness = "ready", nativeState = "ready")
+        assertEquals(Result.Success(Unit), sessions.update(event(ready, 2), plan))
+        assertEquals(Result.Success(ready), sessions.read(role))
+    }
+
     private fun event(session: RunSession, sequence: Long): OperationEvent<RunSession> =
         OperationEvent(session.id, sequence, "process", session.phase, null, emptyList(), emptyList(), null, session)
 

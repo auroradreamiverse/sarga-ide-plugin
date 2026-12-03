@@ -112,7 +112,12 @@ class SdkNativeBuildIntegrationTest {
             val archive = checkNotNull(saved.primary)
             assertEquals("sarga-plan-archive", archive.format)
             val launch = checkNotNull(archive.launch)
-            val destination = value(adapter.destinationOptions(RunDestinationQuery(build.target, archive))).single()
+            val query = RunDestinationQuery(build.target, archive, entry = launch.entries.single(), role = "main")
+            val destination = value(adapter.destinationOptions(query)).single()
+            assertTrue(value(adapter.destinationOptions(query.copy(role = "unavailable-role"))).isEmpty())
+            assertTrue(value(adapter.destinationOptions(query.copy(entry = ":missing"))).isEmpty())
+            val changed = archive.copy(identity = "0".repeat(64))
+            assertTrue(adapter.destinationOptions(query.copy(build = changed)) is Result.Failure)
             val approval = build.grant.copy(action = "run")
             val request =
                 LaunchRequest(
@@ -130,7 +135,11 @@ class SdkNativeBuildIntegrationTest {
             val plan = value(adapter.resolve(request))
             assertEquals(destination, plan.destination)
             assertTrue(plan.prerequisites.isEmpty())
-            val terminal = adapter.launch(plan, approval).events().use { it.toList().last() }
+            val events = adapter.launch(plan, approval).events().use { it.toList() }
+            val starting = checkNotNull(events.single { it.stage == "starting" }.snapshot)
+            assertEquals("starting", starting.nativeState)
+            assertTrue(starting.roles.isEmpty())
+            val terminal = events.last()
             val session = value(checkNotNull(terminal.terminal))
             val role = session.roles.single()
             assertEquals(":band", role.entryId)

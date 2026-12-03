@@ -16,8 +16,15 @@ internal class IntellijRunSelection(
         id: String = "",
         build: ArtefactRef? = null,
         legacyOnly: Boolean = false,
+        entry: String? = null,
+        role: String? = null,
     ): RunDestination? {
-        val options = requests.read { it.destinationOptions(RunDestinationQuery(target, build, legacyOnly)) }
+        val options =
+            requests.read {
+                it.destinationOptions(
+                    RunDestinationQuery(target, build, legacyOnly, entry, role),
+                )
+            }
         val selected =
             if (id.isNotBlank()) {
                 checkNotNull(
@@ -72,9 +79,9 @@ internal class IntellijRunSelection(
         ref: ArtefactRef? = null,
         selectedRole: String? = null,
         action: BuildAction? = null,
+        inputs: LaunchInputs? = null,
     ): LaunchRequest? {
-        val roles = ref?.launch?.roles ?: action?.roles
-        val choice = chooseLaunchInputs(roles, ref?.launch?.entries, selectedRole, action != null) ?: return null
+        val choice = inputs ?: launchInputs(ref, selectedRole, action) ?: return null
         val selection =
             listOfNotNull(target.target, destination.id, choice.role, choice.entry, ref?.identity)
                 .joinToString("\n")
@@ -101,6 +108,13 @@ internal class IntellijRunSelection(
         }
     }
 
+    suspend fun launchInputs(
+        ref: ArtefactRef?,
+        selectedRole: String? = null,
+        action: BuildAction? = null,
+    ): LaunchInputs? =
+        chooseLaunchInputs(ref?.launch?.roles ?: action?.roles, ref?.launch?.entries, selectedRole, action != null)
+
     private suspend fun chooseLaunchInputs(
         roles: List<String>?,
         entries: List<String>?,
@@ -123,7 +137,7 @@ internal class IntellijRunSelection(
         return entry?.let { LaunchInputs(role, it.trim().takeUnless(String::isBlank)) }
     }
 
-    private data class LaunchInputs(
+    data class LaunchInputs(
         val role: String,
         val entry: String?,
     )

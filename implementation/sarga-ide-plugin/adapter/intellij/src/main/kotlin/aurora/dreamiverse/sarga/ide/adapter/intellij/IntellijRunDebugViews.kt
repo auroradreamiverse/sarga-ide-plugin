@@ -25,7 +25,7 @@ internal class IntellijRunDebugViews(private val project: Project) {
     private val projects get() = project.service<IntellijProjectActions>()
     private val views get() = project.service<IntellijEvidenceViews>()
     private val runInputs get() = IntellijRunSelection(requests)
-    private val runs = ConcurrentHashMap<String, RunRef>()
+    private val runs = ConcurrentHashMap<Pair<String, String>, RunRef>()
 
     suspend fun build(file: VirtualFile?) {
         val target = projects.activeTarget(file) ?: return
@@ -67,7 +67,8 @@ internal class IntellijRunDebugViews(private val project: Project) {
         check(candidates.isNotEmpty()) { "The configured Sarga module and target are unavailable." }
         val target = project.active?.takeIf { it in candidates } ?: candidates.singleOrNull()
             ?: requests.choose("Sarga Target", candidates) { "${it.module} · ${it.target}" } ?: return false
-        val destination = runInputs.destination(target, selection.destination) ?: return false
+        val selectedRole = selection.role.takeUnless(String::isBlank)
+        val destination = runInputs.destination(target, selection.destination, role = selectedRole) ?: return false
         val build = runInputs.buildRequest(target, destination, selection.action) ?: return false
         val launch =
             runInputs.launch(target, destination, false, selectedRole = selection.role, action = build.declaredAction)
@@ -99,7 +100,7 @@ internal class IntellijRunDebugViews(private val project: Project) {
         requests.requireTrust()
         val run = chooseRun() ?: return
         requests.query<Unit>(run, SargaWorkflowServer::stop)
-        runs.remove(run.id)
+        runs.remove(runKey(run))
     }
 
     suspend fun rerun() {
@@ -122,9 +123,12 @@ internal class IntellijRunDebugViews(private val project: Project) {
             }
         check(builds.isNotEmpty()) { "Build a launchable Sarga archive first." }
         val ref = requests.choose("Exact Saved Build", builds) { "${it.format} · ${it.identity} · ${it.uri}" } ?: return
-        val destination = runInputs.destination(target, build = ref) ?: return
-        runInputs.launch(target, destination, false, ref)?.let { selection ->
-            run("Run saved ${target.target}", selection, SargaWorkflowServer::runExisting)
+        val inputs = runInputs.launchInputs(ref) ?: return
+        val destination = runInputs.destination(target, build = ref, entry = inputs.entry, role = inputs.role)
+        if (destination != null) {
+            runInputs.launch(target, destination, false, ref, inputs = inputs)?.let { selection ->
+                run("Run saved ${target.target}", selection, SargaWorkflowServer::runExisting)
+            }
         }
     }
 
@@ -150,10 +154,13 @@ internal class IntellijRunDebugViews(private val project: Project) {
 
     private fun record(console: ConsoleView, session: RunSession) {
         for (role in session.roles) {
-            if (runs.put(role.id, role) != role) {
+            if (runs.put(runKey(role), role) != role) {
                 console.print("${role.role} on ${role.destinationId} · process ${role.processId}\n", ConsoleViewContentType.SYSTEM_OUTPUT)
             }
         }
+        session.installReceiptId?.let { console.print("Install receipt · $it\n", ConsoleViewContentType.SYSTEM_OUTPUT) }
+        session.nativeState?.let { console.print("Runtime state · $it\n", ConsoleViewContentType.SYSTEM_OUTPUT) }
+        session.readiness?.let { console.print("Runtime readiness · $it\n", ConsoleViewContentType.SYSTEM_OUTPUT) }
         session.liveLogs.forEach { console.print("$it\n", ConsoleViewContentType.NORMAL_OUTPUT) }
         session.logs.forEach { views.receipt(console, it) }
     }
@@ -165,6 +172,8 @@ internal class IntellijRunDebugViews(private val project: Project) {
             console.print("${it.code} · ${it.message}\n", ConsoleViewContentType.ERROR_OUTPUT)
         }
     }
+
+    private fun runKey(run: RunRef): Pair<String, String> = run.id to run.role
 
     private suspend fun chooseRun(): RunRef? =
         requests.choose("Sarga Runtime Role", runs.values.sortedBy { it.role }) {

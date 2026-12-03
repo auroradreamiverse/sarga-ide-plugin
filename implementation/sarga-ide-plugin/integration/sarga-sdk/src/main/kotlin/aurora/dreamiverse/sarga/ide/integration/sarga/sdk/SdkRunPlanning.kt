@@ -17,8 +17,57 @@ internal class SdkRunPlanning(
     fun destinations(query: RunDestinationQuery): Result<List<RunDestination>> {
         val scope = SdkBuildScope.resolve(query.target)
         val requests = channel.ideAt(scope.root).buildCatalogueRequests(scope.target)
-        val receipt = query.build?.receiptId
-        val filter = if (receipt == null) emptyMap() else mapOf("buildReceiptId" to receipt)
+        val build = query.build ?: return listDestinations(requests, query)
+        return when (val opened = currentReceipt(requests, scope, build)) {
+            is Result.Failure -> {
+                opened
+            }
+
+            is Result.Success -> {
+                val launch = opened.value.get("launch")
+                val entryMatches = query.entry == null || query.entry in launch?.strings("entryIds").orEmpty()
+                if (launch != null && entryMatches) listDestinations(requests, query) else Result.success(emptyList())
+            }
+        }
+    }
+
+    fun recheckDestination(retained: SdkReviewedRun): Result<Unit> {
+        val plan = retained.plan
+        val query =
+            RunDestinationQuery(
+                plan.request.target,
+                plan.resolvedBuild,
+                entry = retained.entry,
+                role = retained.role,
+            )
+        return when (val options = destinations(query)) {
+            is Result.Failure -> {
+                options
+            }
+
+            is Result.Success -> {
+                val current = options.value.singleOrNull { it.id == plan.destination.id }
+                if (current == plan.destination) {
+                    Result.success(Unit)
+                } else {
+                    sdkFailure(
+                        "sdk.run-destination-stale",
+                        "The reviewed run destination changed. Select and review a current destination.",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun listDestinations(
+        requests: SdkIdeRequests,
+        query: RunDestinationQuery,
+    ): Result<List<RunDestination>> {
+        val filter =
+            listOfNotNull(
+                query.build?.receiptId?.let { "buildReceiptId" to it },
+                query.role?.let { "roleId" to it },
+            ).toMap()
         val options = mutableListOf<RunDestination>()
         val cursors = mutableSetOf<String>()
         var cursor: String? = null
@@ -41,24 +90,41 @@ internal class SdkRunPlanning(
 
     fun preview(request: LaunchRequest): Result<SdkReviewedRun> {
         val build = requireNotNull(request.build) { "Select the exact SDK build before reviewing the launch." }
-        val receipt = requireNotNull(build.receiptId) { "Select a launchable SDK build receipt." }
         require(build.target == request.target && !request.debug && request.map == null && request.roles.size <= 1) {
             "Select a supported launch entry and one role for the SDK build."
         }
         val scope = SdkBuildScope.resolve(request.target)
         val requests = channel.ideAt(scope.root).projectRequests(scope.target)
-        return when (
-            val opened =
-                requests.query(
-                    "receipts.open",
-                    mapOf(
-                        "receiptId" to receipt,
-                        "expectedDigest" to build.identity,
-                    ),
-                )
-        ) {
+        return when (val opened = currentReceipt(requests, scope, build)) {
             is Result.Failure -> opened
             is Result.Success -> review(requests, scope, request, build, opened.value)
+        }
+    }
+
+    private fun currentReceipt(
+        requests: SdkIdeRequests,
+        scope: SdkBuildScope,
+        build: ArtefactRef,
+    ): Result<JsonNode> {
+        val id = requireNotNull(build.receiptId) { "Select a launchable SDK build receipt." }
+        val selection = mapOf("receiptId" to id, "expectedDigest" to build.identity)
+        return when (val opened = requests.query("receipts.open", selection)) {
+            is Result.Failure -> {
+                opened
+            }
+
+            is Result.Success -> {
+                val record = opened.value.required("receipt")
+                val verified =
+                    sdkIdeText(opened.value, "availability") == "current" &&
+                        sdkIdeText(record, "digest") == build.identity && sdkIdeText(record, "receiptId") == id
+                val selected =
+                    sdkIdeText(record, "format") == build.format &&
+                        sdkIdeText(record, "targetId") == scope.target.sdkTargetId() &&
+                        java.net.URI(sdkIdeText(record, "uri")) == build.uri
+                require(verified && selected) { "Select the current SDK receipt for the exact build." }
+                Result.success(record)
+            }
         }
     }
 
@@ -67,15 +133,8 @@ internal class SdkRunPlanning(
         scope: SdkBuildScope,
         request: LaunchRequest,
         build: ArtefactRef,
-        opened: JsonNode,
+        record: JsonNode,
     ): Result<SdkReviewedRun> {
-        val record = opened.required("receipt")
-        require(
-            sdkIdeText(opened, "availability") == "current" && sdkIdeText(record, "digest") == build.identity &&
-                sdkIdeText(record, "receiptId") == build.receiptId && sdkIdeText(record, "format") == build.format &&
-                sdkIdeText(record, "targetId") == scope.target.sdkTargetId() &&
-                java.net.URI(sdkIdeText(record, "uri")) == build.uri,
-        ) { "Select the current SDK receipt for the exact build." }
         val launch = requireNotNull(record.get("launch")) { "The selected SDK receipt is not a launchable archive." }
         val entries = launch.strings("entryIds")
         val roles = launch.strings("roleIds")
