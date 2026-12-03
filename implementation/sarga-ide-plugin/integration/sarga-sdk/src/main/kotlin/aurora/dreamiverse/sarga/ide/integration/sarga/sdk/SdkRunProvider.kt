@@ -15,8 +15,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import java.io.OutputStream
-import java.nio.ByteBuffer
+import java.nio.channels.Channels
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.security.DigestInputStream
 import java.security.MessageDigest
@@ -195,18 +196,20 @@ internal class SdkRunProvider(private val channel: SdkConnection) : SdkRunAccess
         return HexFormat.of().formatHex(hash.digest())
     }
 
-    private fun tail(path: Path): String = Files.newByteChannel(path).use { file ->
-        val size = file.size()
-        val start = (size - 65_536).coerceAtLeast(0)
-        val buffer = ByteBuffer.allocate((size - start).toInt())
-        file.position(start)
-        while (buffer.hasRemaining()) {
-            if (file.read(buffer) < 0) break
+    private fun tail(path: Path): String =
+        try {
+            Files.newByteChannel(path).use { file ->
+                val size = file.size()
+                val start = (size - LOG_TAIL_BYTES).coerceAtLeast(0)
+                file.position(start)
+                Channels.newInputStream(file).readNBytes((size - start).toInt()).toString(Charsets.UTF_8)
+            }
+        } catch (_: NoSuchFileException) {
+            ""
         }
-        String(buffer.array(), 0, buffer.position(), Charsets.UTF_8)
-    }
 
     private companion object {
+        const val LOG_TAIL_BYTES = 65_536
         val sha256 = Regex("[0-9a-f]{64}")
     }
 }

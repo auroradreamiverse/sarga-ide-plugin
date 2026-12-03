@@ -15,6 +15,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import java.util.jar.JarFile
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
@@ -78,6 +80,29 @@ class SdkArtefactIntegrationTest {
         }
     }
 
+    @Test
+    fun preservesCancellationWhenAnInterruptedEditorReadsASavedArtefact() {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize()
+        val declaration = project.root.resolve("sarga.build.json")
+        val selected = reference(declaration, target, "json")
+        SargaSdkAdapter().use { adapter ->
+            val artefacts = value(adapter.bind(target)).artefacts
+            val request =
+                FutureTask {
+                    Thread.currentThread().interrupt()
+                    val reply = artefacts.open(selected)
+                    reply to Thread.currentThread().isInterrupted
+                }
+            Thread.startVirtualThread(request)
+            val (reply, interrupted) = request.get(IO_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            assertEquals("sdk.cancelled", failure(reply))
+            assertTrue(interrupted)
+            val recovered = value(artefacts.open(selected))
+            assertEquals(selected.identity, recovered.metadata["sha256"])
+        }
+    }
+
     private fun reference(
         file: Path,
         target: TargetRef,
@@ -97,5 +122,6 @@ class SdkArtefactIntegrationTest {
 
     private companion object {
         const val PREVIEW_ENTRIES = 200
+        const val IO_TIMEOUT_SECONDS = 10L
     }
 }

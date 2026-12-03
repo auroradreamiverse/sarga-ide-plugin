@@ -146,7 +146,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAADWAAAAZACAIAAADCEp1kAAAALWV
 |`SdkRunProvider`
 |Class
 |`integration.sarga-sdk`
-|Resolves local launch inputs, verifies the copied build, and registers the SDK process under the workspace closure lock. Captures both streams and links a failure diagnostic to the stream that supplied it. Reports the native exit status when both streams are blank. Closing a workspace cancels its runs and clears their retained launch inputs.
+|Resolves local launch inputs, verifies the copied build, and registers the SDK process under the workspace closure lock. Captures both streams and links a failure diagnostic to the available log that supplied it. Reports the native exit status when neither log supplies a diagnostic. Closing a workspace cancels its runs and clears their retained launch inputs.
 |`destinations(target) → Result<List<RunDestination>>` +
 `resolve(request) → Result<LaunchPlan>` +
 `launch(plan, grant) → Operation<RunSession>` +
@@ -247,7 +247,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACNoAAAfkCAIAAAAOa3KaAAAABmJ
 |`SdkPipelineCatalogue`
 |Class
 |`integration.sarga-sdk`
-|Validates JSON pages and retains the exact pipeline version and project declaration revision. Project pipelines carry a workspace source receipt. Packaged library entries can appear as discovery-only selectors without a workspace source.
+|Validates JSON pages and retains the exact pipeline version and project declaration revision. Runnable pipelines carry a receipt for their saved source or project registration. Discovery-only selectors can appear without a workspace source.
 |`page(target, term, cursor, execute) → Result<Page<PipelineEntry>>` +
 `find(target, id, execute) → Result<PipelineEntry?>` +
 `revision() → String`
@@ -285,7 +285,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACNoAAAfkCAIAAAAOa3KaAAAABmJ
 
 . Record the CLI compiler's exact JAR receipt on the workspace connection before completing its build operation.
 . Filter those receipts by target, producer and format. The `ide-session` revision identifies this receipt set. Session browse exposes no continuation or historical inventory.
-. Resolve a selected regular file inside the workspace, check its SHA-256, and return a bounded archive entry listing or file metadata. Report stale receipts and unreadable files.
+. Resolve a selected regular file inside the workspace, check its SHA-256, and return a bounded archive entry listing or file metadata. Report stale receipts, unreadable files, and cancellation of an interrupted read.
 
 === Validate and compile a runnable selection
 

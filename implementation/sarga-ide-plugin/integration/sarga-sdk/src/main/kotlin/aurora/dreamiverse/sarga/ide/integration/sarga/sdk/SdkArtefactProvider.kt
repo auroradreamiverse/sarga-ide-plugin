@@ -36,29 +36,42 @@ internal class SdkArtefactProvider(private val workspace: WorkspaceRef) : SdkArt
         return Result.success(Page(matches.map { metadata(it) }, null, "ide-session:${receipts.size}"))
     }
 
-    override fun open(ref: ArtefactRef): Result<ArtefactView> {
-        if (ref.target?.workspace != workspace) return wrongWorkspace()
-        if (ref.uri.scheme != "file") return sdkFailure("artefact.location", "Select a saved file in the workspace.")
-        return try {
+    override fun open(ref: ArtefactRef): Result<ArtefactView> =
+        when {
+            Thread.currentThread().isInterrupted -> sdkCancelled()
+            ref.target?.workspace != workspace -> wrongWorkspace()
+            ref.uri.scheme != "file" -> sdkFailure("artefact.location", "Select a saved file in the workspace.")
+            else -> openSavedFile(ref)
+        }
+
+    private fun openSavedFile(ref: ArtefactRef): Result<ArtefactView> =
+        try {
             val root = Path.of(workspace.root).toRealPath()
             val path = Path.of(ref.uri).toRealPath()
-            if (!path.startsWith(root) || !Files.isRegularFile(path)) {
-                return sdkFailure("artefact.location", "Select a regular saved file in the workspace.")
+            when {
+                !path.startsWith(root) || !Files.isRegularFile(path) -> {
+                    sdkFailure("artefact.location", "Select a regular saved file in the workspace.")
+                }
+
+                artefactDigest(path) != ref.identity -> {
+                    modified()
+                }
+
+                else -> {
+                    val verified = metadata(ref, Files.size(path))
+                    if (ref.format.equals("jar", ignoreCase = true)) {
+                        val view = jar(path, verified)
+                        if (artefactDigest(path) == ref.identity) Result.success(view) else modified()
+                    } else {
+                        Result.success(verified)
+                    }
+                }
             }
-            if (artefactDigest(path) != ref.identity) return modified()
-            val verified = metadata(ref, Files.size(path))
-            if (ref.format.equals("jar", ignoreCase = true)) {
-                val view = jar(path, verified)
-                if (artefactDigest(path) == ref.identity) Result.success(view) else modified()
-            } else {
-                Result.success(verified)
-            }
-        } catch (_: IOException) {
-            sdkFailure("artefact.read", "The saved artefact could not be read.")
+        } catch (failure: IOException) {
+            sdkFailure("artefact.read", failure, "The saved artefact could not be read.")
         } catch (_: IllegalArgumentException) {
             sdkFailure("artefact.location", "The saved artefact has an invalid local file location.")
         }
-    }
 
     private fun jar(path: Path, verified: ArtefactView): ArtefactView =
         JarFile(path.toFile(), false).use { archive ->

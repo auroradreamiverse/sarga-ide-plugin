@@ -32,7 +32,7 @@ internal data class SdkCataloguePage(
                 } catch (failure: JsonProcessingException) {
                     throw IllegalArgumentException(message, failure)
                 }
-            require(document?.isObject == true) { message }
+            require(document.isObject) { message }
             val total = document.path("totalCount")
             require(total.isIntegralNumber && total.canConvertToLong() && total.longValue() >= 0L) { message }
             val totalCount = total.longValue()

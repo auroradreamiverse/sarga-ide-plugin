@@ -48,6 +48,12 @@ case "${1-}:${2-}:${3-}:${4-}:$fault" in
     modules:list:--format:json:module-empty-response)
         exec "$installed_sdk" "$@" >/dev/null
         ;;
+    modules:list:--format:json:module-null-response)
+        transform='s/^.*$/null/'
+        ;;
+    modules:list:--format:json:module-empty-catalogue)
+        exec "$installed_sdk" modules search vinyasa-unconfigured-module --format json --page-size 25 --page 1
+        ;;
     modules:list:--format:json:module-missing-total)
         transform='s/,"totalCount":[0-9]+//'
         ;;
@@ -109,6 +115,18 @@ case "${1-}:${2-}:${3-}:${4-}:$fault" in
         ;;
     -C:*:run:pipeline:pipeline-empty-library-version)
         transform='s/"runnable":true/"runnable":false/;s/"version":1/"version":""/'
+        ;;
+    -C:*:run:pipeline:pipeline-invalid-source)
+        transform='s/"source":"[^"]*"/"source":false/'
+        ;;
+    -C:*:run:pipeline:pipeline-missing-registration)
+        transform='s/"source":"[^"]*"/"source":null/;s/"origin":"sarga.run.json"/"origin":"unknown-registration"/'
+        ;;
+    -C:*:run:pipeline:pipeline-null-source)
+        transform='s/"source":"[^"]*"/"source":null/'
+        ;;
+    -C:*:run:pipeline:pipeline-source-only)
+        exec "$installed_sdk" "$@" --from "$2/preview.yaml"
         ;;
     -C:*:run:pipeline:pipeline-blank-origin)
         transform='s/"origin":"[^"]*"/"origin":""/'

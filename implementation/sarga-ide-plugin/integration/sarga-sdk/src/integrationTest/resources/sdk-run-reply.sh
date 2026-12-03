@@ -17,6 +17,12 @@ case "${1-}:$mode" in
         printf '%s\n' "$status" > "$directory/native-exit-status"
         exit "$status"
         ;;
+    run:relocated-run-log)
+        status=0
+        "$installed_sdk" "$@" || status=$?
+        mv "${3%/*}/stdout.log" "$directory/relocated-stdout.log"
+        exit "$status"
+        ;;
     --help:missing-run-command)
         "$installed_sdk" "$@" | sed '/^  run  /d'
         ;;

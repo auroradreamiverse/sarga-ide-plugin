@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -44,6 +45,7 @@ class SdkCatalogueReplyIntegrationTest {
                 "module-error-stdout" to "--page requires a positive integer",
                 "module-error-silent" to "exited with code 2",
                 "module-empty-response" to "Invalid page 1 from the Sarga module catalogue",
+                "module-null-response" to "Invalid page 1 from the Sarga module catalogue",
                 "module-nonobject-document" to "Invalid page 1 from the Sarga module catalogue",
                 "module-missing-total" to "Invalid page 1 from the Sarga module catalogue",
                 "module-nonarray-rows" to "Invalid page 1 from the Sarga module catalogue",
@@ -65,6 +67,12 @@ class SdkCatalogueReplyIntegrationTest {
                 assertFailure(adapter.bind(target), "sdk.connection", message)
                 assertTrue(sessions.pinnedSdk.isEmpty())
             }
+
+            Files.writeString(fault, "module-empty-catalogue")
+            val limited = value(adapter.capabilities(target))
+            assertTrue("modules list" in limited.available)
+            assertFalse(limited.available.any { it.startsWith("sarga.") })
+            adapter.close(workspace)
 
             Files.delete(fault)
             val providers = value(adapter.bind(target))
@@ -98,11 +106,28 @@ class SdkCatalogueReplyIntegrationTest {
                     "pipeline-blank-origin" to "catalogue row lacks origin",
                     "pipeline-overflowing-version" to "lacks a valid version",
                     "pipeline-empty-library-version" to "lacks a valid version",
+                    "pipeline-invalid-source" to "has an invalid source location",
+                    "pipeline-missing-registration" to "lacks a project registration receipt",
                 )
             for ((mode, message) in faults) {
                 Files.writeString(fault, mode)
                 assertFailure(providers.pipelines.discover(query), "pipeline.catalogue", message)
             }
+
+            Files.writeString(fault, "pipeline-null-source")
+            val template = value(providers.pipelines.discover(query)).items.single()
+            val registration = checkNotNull(template.ref)
+            assertEquals("pipeline-registration", registration.format)
+            val declarations = project.root.resolve("sarga.run.json").toRealPath()
+            assertEquals(declarations.toUri(), registration.uri)
+
+            Files.writeString(fault, "pipeline-source-only")
+            val sourceQuery = query.copy(term = "example.acting.preview")
+            val sourceOnly = value(providers.pipelines.discover(sourceQuery)).items.single()
+            assertEquals("example.acting.preview@1", sourceOnly.id)
+            assertEquals("1", sourceOnly.version)
+            assertFalse(sourceOnly.runnable)
+            assertNull(sourceOnly.ref)
 
             val build =
                 BuildRequest(target, target.target, "pipeline", "jvm", "any", null, "compile", grant(target, "compile"))

@@ -63,6 +63,26 @@ class SdkRunFailureIntegrationTest {
     }
 
     @Test
+    fun preservesTheNativeFailureWhenTheOtherRunLogIsMoved() {
+        val project = InstalledSdkProject(root)
+        val target = selectSdk(project, "relocated-run-log")
+        val selected = sdkLocalLaunchRequest(target).copy(build = sdkStarterWrapperArchive(project.root, target))
+
+        SargaSdkAdapter().use { adapter ->
+            val operation = adapter.launch(value(adapter.resolve(selected)), selected.grant)
+            val events = operation.events().use { it.toList() }
+            val diagnostic = (events.last().terminal as Result.Failure).diagnostics.single()
+            assertEquals("sdk.command", diagnostic.code)
+            assertTrue(diagnostic.message.contains("JAR has no Sarga plan index"), diagnostic.message)
+            val stderr = checkNotNull(diagnostic.log)
+            assertEquals("stderr.log", Path.of(stderr.uri).fileName.toString())
+            val receipt = checkNotNull(events.single { it.stage == "process-exited" }.snapshot)
+            assertEquals(listOf(stderr), receipt.logs)
+            assertTrue(Files.isRegularFile(Path.of(target.sdk).resolveSibling("relocated-stdout.log")))
+        }
+    }
+
+    @Test
     fun offersNoDestinationsWhenTheSelectedSdkDoesNotAdvertiseRun() {
         val project = InstalledSdkProject(root)
         val target = selectSdk(project, "missing-run-command")

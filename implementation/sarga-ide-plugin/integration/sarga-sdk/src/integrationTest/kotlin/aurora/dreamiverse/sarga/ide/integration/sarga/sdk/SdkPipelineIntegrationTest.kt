@@ -57,6 +57,8 @@ class SdkPipelineIntegrationTest {
             assertEquals(last, value(pipelines.discover(query.copy(term = " ", cursor = cursor))))
 
             val prefix = cursor.substringBefore(':')
+            val invalid = query.copy(cursor = "$prefix:unavailable")
+            assertEquals("pipeline.cursor", failure(pipelines.discover(invalid)))
             assertEquals("pipeline.cursor", failure(pipelines.discover(query.copy(cursor = "$prefix:1"))))
             val pastEnd = query.copy(cursor = "$prefix:$REGISTRATION_COUNT")
             assertEquals("pipeline.cursor", failure(pipelines.discover(pastEnd)))

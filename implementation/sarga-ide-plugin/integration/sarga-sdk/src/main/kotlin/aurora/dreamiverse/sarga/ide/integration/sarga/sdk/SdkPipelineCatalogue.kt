@@ -119,11 +119,20 @@ internal class SdkPipelineCatalogue(
             }
         requireNotNull(version) { "The pipeline $id lacks a valid version." }
         val reported = row.path("source")
-        val path = when {
-            reported.isTextual -> checkedFile(Path.of(reported.textValue()))
-            runnable && origin == declarations.fileName.toString() -> checkedFile(declarations)
-            else -> null
+        require(reported.isTextual || reported.isMissingNode || reported.isNull) {
+            "The pipeline $id has an invalid source location."
         }
+        val path =
+            if (reported.isTextual) {
+                checkedFile(Path.of(reported.textValue()))
+            } else if (runnable) {
+                require(origin == declarations.fileName.toString()) {
+                    "The runnable pipeline $id lacks a project registration receipt."
+                }
+                checkedFile(declarations)
+            } else {
+                null
+            }
         val ref = path?.let {
             val format = if (it == declarations) "pipeline-registration" else it.fileName.toString().substringAfterLast('.')
             ArtefactRef(it.toUri(), format, artefactDigest(it), target, null, null)
