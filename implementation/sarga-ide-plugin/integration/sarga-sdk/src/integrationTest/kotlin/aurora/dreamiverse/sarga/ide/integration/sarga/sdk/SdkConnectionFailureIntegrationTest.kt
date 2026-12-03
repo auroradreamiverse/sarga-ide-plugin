@@ -5,6 +5,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationViewRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -81,6 +83,59 @@ class SdkConnectionFailureIntegrationTest {
         }
     }
 
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
+    fun refusesCommandsOnReleasedProvidersAndInspectsAgainAfterRebinding() {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize().copy(target = "acting-preview")
+        val reference = Path.of(checkNotNull(System.getenv("SARGA_REFERENCE_CHECKOUT")))
+        Files.copy(
+            reference.resolve("examples/blender/acting/pipelines/preview.yaml"),
+            project.root.resolve("preview.yaml"),
+        )
+        Files.writeString(
+            project.root.resolve("sarga.run.json"),
+            """{"pipelines":[{"id":":acting-preview","source":"preview.yaml"}]}""",
+        )
+        val build =
+            BuildRequest(target, target.target, "pipeline", "jvm", "any", null, "compile", grant(target, "compile"))
+
+        SargaSdkAdapter().use { adapter ->
+            val providers = value(adapter.bind(target))
+            val query = PipelineQuery(target, ":acting-preview", null, grant(target, "pipeline.discover"))
+            val entry = value(providers.pipelines.discover(query)).items.single()
+            val inspection =
+                PipelineRequest(
+                    target,
+                    checkNotNull(entry.ref),
+                    null,
+                    emptyList(),
+                    null,
+                    grant(target, "pipeline.inspect"),
+                    entry,
+                )
+            val original = value(providers.pipelines.graph(inspection))
+            assertTrue(value(providers.build.check(build)).isEmpty())
+
+            adapter.close(target.workspace)
+            assertReleased(providers.build.check(build), "sdk.compile-selection")
+            assertReleased(providers.pipelines.graph(inspection), "pipeline.graph")
+            val event =
+                providers.build
+                    .build(build)
+                    .events()
+                    .use { it.toList().last() }
+            assertEquals(OperationPhase.FAILED, event.phase)
+            assertReleased(checkNotNull(event.terminal), "sdk.operation")
+            assertFalse(Files.exists(project.root.resolve("build/sarga/ide")))
+
+            val rebound = value(adapter.bind(target))
+            assertEquals(original, value(rebound.pipelines.graph(inspection)))
+            assertTrue(value(rebound.build.check(build)).isEmpty())
+            assertReleased(providers.pipelines.graph(inspection), "pipeline.graph")
+        }
+    }
+
     private fun grant(
         target: TargetRef,
         action: String,
@@ -94,4 +149,19 @@ class SdkConnectionFailureIntegrationTest {
         assertEquals("sdk.connection", diagnostic.code)
         assertTrue(diagnostic.message.contains(missing.toString()), diagnostic.message)
     }
+
+    private fun assertReleased(
+        result: Result<*>,
+        code: String,
+    ) {
+        val diagnostic = (result as Result.Failure).diagnostics.single()
+        assertEquals(code, diagnostic.code)
+        assertEquals("The Sarga SDK workspace connection is closed.", diagnostic.message)
+    }
+
+    private fun <T> value(result: Result<T>): T =
+        when (result) {
+            is Result.Success -> result.value
+            is Result.Failure -> error(result.diagnostics.joinToString { it.message })
+        }
 }

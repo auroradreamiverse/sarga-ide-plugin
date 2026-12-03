@@ -79,6 +79,28 @@ class SargaSdkStarterIntegrationTest {
     }
 
     @Test
+    fun usesTheBoundWorkspaceLifecycleForStarterInitialization() {
+        val request = request()
+        val target = TargetRef(request.workspace, ":", "main", request.sdk, "starter", request.dialect)
+        SargaSdkAdapter().use { adapter ->
+            val project = (adapter.bind(target) as Result.Success).value.project
+            val stale = request.copy(workspace = request.workspace.copy(revision = request.workspace.revision + 1))
+            val foreign = project.prepareScaffold(stale) as Result.Failure
+            assertEquals("sdk.workspace", foreign.diagnostics.single().code)
+
+            adapter.close(request.workspace)
+            val released = project.prepareScaffold(request) as Result.Failure
+            assertEquals("sdk.init", released.diagnostics.single().code)
+            assertEquals("The Sarga SDK workspace connection is closed.", released.diagnostics.single().message)
+
+            val reopened = (adapter.bind(target) as Result.Success).value.project
+            val starter = (reopened.prepareScaffold(request) as Result.Success).value
+            assertTrue(starter.any { it.relativePath == "gradle/wrapper/gradle-wrapper.jar" })
+            assertEquals(0L, Files.list(root).use { it.count() })
+        }
+    }
+
+    @Test
     @EnabledOnOs(OS.LINUX, OS.MAC)
     fun reportsAnInitializerExitCodeWithoutWritingAProject() {
         val executable = listOf("/usr/bin/false", "/bin/false").map(Path::of).first(Files::isExecutable)

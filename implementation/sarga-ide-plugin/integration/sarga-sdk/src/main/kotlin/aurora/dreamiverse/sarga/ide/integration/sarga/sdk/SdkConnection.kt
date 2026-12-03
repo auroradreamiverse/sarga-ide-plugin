@@ -28,7 +28,9 @@ class SdkConnection internal constructor(
     internal val artefacts = SdkArtefactProvider(workspace)
     internal val runs = SdkRunProvider(this)
 
+    @Synchronized
     internal fun outputDirectory(relative: String): Path {
+        requireOpen()
         val root = Path.of(workspace.root).toRealPath()
         var directory = root
         for (segment in Path.of(relative)) {
@@ -51,9 +53,10 @@ class SdkConnection internal constructor(
         arguments: List<String>,
         stdout: Path? = null,
         stderr: Path? = null,
+        directory: Path = Path.of(workspace.root),
     ): Process {
-        check(!closed) { "The Sarga SDK workspace connection is closed." }
-        val process = spawn(executable, Path.of(workspace.root), arguments, stdout, stderr)
+        requireOpen()
+        val process = spawn(executable, directory, arguments, stdout, stderr)
         active.add(process)
         process.onExit().thenAccept { active.remove(it) }
         return process
@@ -61,15 +64,20 @@ class SdkConnection internal constructor(
 
     internal fun execute(
         arguments: List<String>,
+        directory: Path = Path.of(workspace.root),
         onStart: (Process) -> Unit = {},
     ): SdkReply {
-        val process = start(arguments)
+        val process = start(arguments, directory = directory)
         try {
             onStart(process)
             return collect(process)
         } finally {
             terminate(process)
         }
+    }
+
+    private fun requireOpen() {
+        check(!closed) { "The Sarga SDK workspace connection is closed." }
     }
 
     @Synchronized

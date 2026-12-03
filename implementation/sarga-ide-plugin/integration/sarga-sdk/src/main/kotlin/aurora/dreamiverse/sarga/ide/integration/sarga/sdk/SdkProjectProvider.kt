@@ -38,7 +38,14 @@ internal class SdkProjectProvider(private val channel: SdkConnection) : SdkProje
         return Result.success(CapabilitySet(available, gaps, channel.revision))
     }
 
-    override fun prepareScaffold(request: ScaffoldRequest): Result<List<StarterFile>> = SdkProjectStarter.prepare({ java.nio.file.Path.of(channel.handle) }, request.name)
+    override fun prepareScaffold(request: ScaffoldRequest): Result<List<StarterFile>> {
+        if (request.workspace != channel.workspace) {
+            return sdkFailure("sdk.workspace", "Prepare the starter from the active workspace.")
+        }
+        return SdkProjectStarter.prepare(request.name) { scratch, arguments ->
+            channel.execute(arguments, directory = scratch)
+        }
+    }
 
     override fun analyse(source: SourceSnapshot): Result<AnalysisResult> = channel.unsupported("live source analysis")
 

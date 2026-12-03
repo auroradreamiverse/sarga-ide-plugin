@@ -74,7 +74,7 @@ SdkResultMapper: "SdkResultMapper" {
 SdkProjectStarter: "SdkProjectStarter" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ prepare(executable, name) → Result<List<StarterFile>>": ""
+  "+ prepare(name, initialize) → Result<List<StarterFile>>": ""
 }
 SargaSdkAdapter -> SdkProjectStarter: "initializes temporary starter" {style.stroke-width: 2}
 SdkDocumentationBrowser: "SdkDocumentationBrowser" {

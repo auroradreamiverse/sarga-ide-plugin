@@ -54,7 +54,9 @@ class SargaSdkAdapter(
         }
 
     override fun prepareScaffold(request: ScaffoldRequest): Result<List<StarterFile>> =
-        SdkProjectStarter.prepare({ sessions.executable(request.sdk) }, request.name)
+        SdkProjectStarter.prepare(request.name) { scratch, arguments ->
+            SdkConnection.query(sessions.executable(request.sdk), scratch, arguments)
+        }
 
     override fun analyse(source: SourceSnapshot): Result<AnalysisResult> =
         language(source.target) { it.analyse(source) }
