@@ -46,13 +46,13 @@ class ShotPreviewFlow(
         return if (offset.isNegative || beyondHold) {
             outsideShot()
         } else {
-            preview(board, shot.id, target, ref, offset)
+            preview(board, shot, target, ref, offset)
         }
     }
 
     private fun preview(
         board: ArtefactRef,
-        id: String,
+        shot: StoryboardShot,
         target: TargetRef,
         ref: ArtefactRef,
         offset: Duration,
@@ -76,20 +76,29 @@ class ShotPreviewFlow(
 
             is Result.Success -> {
                 Result.success(
-                    preview.value.copy(
-                        metadata =
-                            preview.value.metadata +
-                                mapOf(
-                                    "board" to board.uri.toASCIIString(),
-                                    "boardRevision" to board.identity,
-                                    "shot" to id,
-                                    "mediaRevision" to ref.identity,
-                                ),
-                    ),
+                    preview.value.copy(metadata = preview.value.metadata + editorialEvidence(board, shot, ref)),
                 )
             }
         }
     }
+
+    private fun editorialEvidence(
+        board: ArtefactRef,
+        shot: StoryboardShot,
+        media: ArtefactRef,
+    ): Map<String, String> =
+        buildMap {
+            put("board", board.uri.toASCIIString())
+            put("boardRevision", board.identity)
+            put("shot", shot.id)
+            put("mediaRevision", media.identity)
+            board.receiptId?.let { put("boardReceiptId", it) }
+            media.receiptId?.let { put("mediaReceiptId", it) }
+            shot.source?.let { source ->
+                put("shotSource", source.uri.toASCIIString())
+                source.contentDigest?.let { put("shotSourceDigest", it) }
+            }
+        }
 
     private fun outsideShot() = creativeFailure("creative.shot-time", "Choose a time within the selected shot.")
 }

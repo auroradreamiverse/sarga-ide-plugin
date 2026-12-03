@@ -2,12 +2,15 @@ package aurora.dreamiverse.sarga.ide.client.creative
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -24,51 +27,175 @@ class ShotPreviewFlowTest {
 
     @Test
     fun `preserves the selected production version and converts board time to the matching output offset`() {
-        val workspace = WorkspaceRef("animatic-review", root.toUri(), 1)
-        val boardTarget = TargetRef(workspace, ":editorial", "storyboards", "sarga", "review", SourceDialect.KOTLIN)
-        val board = ArtefactRef(root.resolve("board.yaml").toUri(), "storyboard-yaml", "board-2", boardTarget, null, null)
-        val renderTarget = boardTarget.copy(module = ":animation", target = "preview")
-        val color = ArtefactRef(root.resolve("shot-color.mov").toUri(), "mov", "color-3", renderTarget, "render-3", null)
-        val masked = color.copy(uri = root.resolve("shot-mask.mov").toUri(), identity = "mask-3")
-        val start = Duration.ofSeconds(12)
-        val shot = StoryboardShot("ring-turn", "Ring rotates into the key light", 5, start, Duration.ofSeconds(3),
-            emptyList(), emptyList(), listOf(color, masked), null)
+        val (board, shot, masked) = reviewedShot()
+        val start = checkNotNull(shot.start)
+        val renderTarget = checkNotNull(masked.target)
 
         // The installed CLI has no resolved timeline or typed media endpoint for a multi-output shot.
         // Exercise that provider handoff here. The real saved-board and media services are covered in integration.
-        val boards = object : StoryboardPort {
-            override fun boards(target: TargetRef, cursor: String?) = unexpected()
-            override fun open(board: ArtefactRef) = unexpected()
-            override fun shotAt(board: ArtefactRef, time: Duration) = unexpected()
-            override fun run(board: ArtefactRef, grant: ActionGrant) = unexpected()
+        val requests = mutableListOf<MediaRequest>()
+        val nativeFailure =
+            Result.Failure(
+                listOf(
+                    Diagnostic(
+                        "fixture.preview-unavailable",
+                        "error",
+                        "The mask is still rendering.",
+                        null,
+                        null,
+                        null,
+                    ),
+                ),
+            )
+        var previewResult: Result<MediaView> = nativeFailure
+        val flow =
+            ShotPreviewFlow(
+                boardPort(shot),
+                mediaPort { request ->
+                    requests += request
+                    previewResult
+                },
+            )
+        assertEquals("creative.shot-media", failure(flow.open(board, shot.id, start)))
+        assertEquals("creative.shot-time", failure(flow.open(board, shot.id, start.minusMillis(1), masked)))
+        assertEquals("creative.shot-time", failure(flow.open(board, shot.id, start.plusSeconds(3), masked)))
+        assertEquals(nativeFailure, flow.open(board, shot.id, start.plusMillis(850), masked))
+        assertEquals(
+            listOf(MediaRequest(renderTarget, masked, null, null, null, Duration.ofMillis(850), null)),
+            requests,
+        )
+        val rendered =
+            MediaView(
+                masked,
+                masked.uri,
+                "video",
+                CapabilitySet(emptySet(), emptyMap(), "mask-3"),
+                Duration.ofSeconds(3),
+                null,
+                emptyList(),
+                emptyList(),
+                preview = masked,
+            )
+        previewResult = Result.success(rendered)
+        val preserved = (flow.open(board, shot.id, start, masked) as Result.Success).value
+        assertEditorialEvidence(preserved, masked, checkNotNull(shot.source))
+    }
 
-            override fun shot(board: ArtefactRef, id: String): Result<StoryboardShot> {
+    private fun reviewedShot(): ReviewedShot {
+        val workspace = WorkspaceRef("animatic-review", root.toUri(), 1)
+        val boardTarget = TargetRef(workspace, ":editorial", "storyboards", "sarga", "review", SourceDialect.KOTLIN)
+        val board =
+            ArtefactRef(
+                root.resolve("board.yaml").toUri(),
+                "storyboard-yaml",
+                "board-2",
+                boardTarget,
+                null,
+                null,
+                receiptId = "board-receipt",
+            )
+        val renderTarget = boardTarget.copy(module = ":animation", target = "preview")
+        val color =
+            ArtefactRef(
+                root.resolve("shot-color.mov").toUri(),
+                "mov",
+                "color-3",
+                renderTarget,
+                "render-3",
+                null,
+                receiptId = "color-receipt",
+            )
+        val masked =
+            color.copy(
+                uri = root.resolve("shot-mask.mov").toUri(),
+                identity = "mask-3",
+                receiptId = "mask-receipt",
+            )
+        val start = Duration.ofSeconds(12)
+        val origin = SourceSpan(root.resolve("RingTurn.sarga").toUri(), null, Range(12, 31), "ring-turn-digest")
+        val shot =
+            StoryboardShot(
+                "ring-turn",
+                "Ring rotates into the key light",
+                5,
+                start,
+                Duration.ofSeconds(3),
+                emptyList(),
+                emptyList(),
+                listOf(color, masked),
+                origin,
+            )
+        return ReviewedShot(board, shot, masked)
+    }
+
+    private data class ReviewedShot(
+        val board: ArtefactRef,
+        val shot: StoryboardShot,
+        val masked: ArtefactRef,
+    )
+
+    private fun boardPort(shot: StoryboardShot) =
+        object : StoryboardPort {
+            override fun boards(
+                target: TargetRef,
+                cursor: String?,
+            ) = unexpected()
+
+            override fun open(board: ArtefactRef) = unexpected()
+
+            override fun shotAt(
+                board: ArtefactRef,
+                time: Duration,
+            ) = unexpected()
+
+            override fun run(
+                board: ArtefactRef,
+                grant: ActionGrant,
+            ) = unexpected()
+
+            override fun shot(
+                board: ArtefactRef,
+                id: String,
+            ): Result<StoryboardShot> {
                 assertEquals("board-2", board.identity)
                 assertEquals(shot.id, id)
                 return Result.success(shot)
             }
         }
-        val requests = mutableListOf<MediaRequest>()
-        val nativeFailure = Result.Failure(listOf(
-            Diagnostic("fixture.preview-unavailable", "error", "The mask is still rendering.", null, null, null),
-        ))
-        val media = object : MediaPort {
-            override fun seek(view: MediaView, time: Duration) = unexpected()
-            override fun compare(before: MediaView, after: MediaView) = unexpected()
-            override fun render(request: MediaRequest) = unexpected()
-            override fun openNative(asset: ArtefactRef, grant: ActionGrant) = unexpected()
 
-            override fun preview(request: MediaRequest): Result<MediaView> {
-                requests += request
-                return nativeFailure
-            }
+    private fun mediaPort(onPreview: (MediaRequest) -> Result<MediaView>) =
+        object : MediaPort {
+            override fun seek(
+                view: MediaView,
+                time: Duration,
+            ) = unexpected()
+
+            override fun compare(
+                before: MediaView,
+                after: MediaView,
+            ) = unexpected()
+
+            override fun render(request: MediaRequest) = unexpected()
+
+            override fun openNative(
+                asset: ArtefactRef,
+                grant: ActionGrant,
+            ) = unexpected()
+
+            override fun preview(request: MediaRequest): Result<MediaView> = onPreview(request)
         }
-        val flow = ShotPreviewFlow(boards, media)
-        assertEquals("creative.shot-media", failure(flow.open(board, shot.id, start)))
-        assertEquals("creative.shot-time", failure(flow.open(board, shot.id, start.minusMillis(1), masked)))
-        assertEquals("creative.shot-time", failure(flow.open(board, shot.id, start.plusSeconds(3), masked)))
-        assertEquals(nativeFailure, flow.open(board, shot.id, start.plusMillis(850), masked))
-        assertEquals(listOf(MediaRequest(renderTarget, masked, null, null, null, Duration.ofMillis(850), null)), requests)
+
+    private fun assertEditorialEvidence(
+        view: MediaView,
+        media: ArtefactRef,
+        source: SourceSpan,
+    ) {
+        assertEquals(media, view.source)
+        assertEquals(media, view.preview)
+        assertEquals("board-receipt", view.metadata["boardReceiptId"])
+        assertEquals("mask-receipt", view.metadata["mediaReceiptId"])
+        assertEquals(source.uri.toASCIIString(), view.metadata["shotSource"])
+        assertEquals(source.contentDigest, view.metadata["shotSourceDigest"])
     }
 
     private fun failure(result: Result<*>) = (result as Result.Failure).diagnostics.single().code
