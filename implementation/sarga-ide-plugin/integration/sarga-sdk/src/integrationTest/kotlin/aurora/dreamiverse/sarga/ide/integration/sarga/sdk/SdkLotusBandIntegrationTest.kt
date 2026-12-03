@@ -45,7 +45,7 @@ class SdkLotusBandIntegrationTest {
     @ValueSource(strings = ["jar", "splan"])
     @Timeout(NATIVE_TIMEOUT_SECONDS)
     fun compilesAndLaunchesTheDeclaredLotusBandOperation(format: String) {
-        val project = copyLotusProject()
+        val project = copyLotusProject(root, "lotus-band")
         val target = target(project)
         SargaSdkAdapter().use { adapter ->
             val approvedBuild = buildRequest(target)
@@ -80,7 +80,7 @@ class SdkLotusBandIntegrationTest {
     @Test
     @Timeout(NATIVE_TIMEOUT_SECONDS)
     fun stopsTheExactLotusBandRunWhileBlenderIsActive() {
-        val project = copyLotusProject()
+        val project = copyLotusProject(root, "lotus-band")
         val target = target(project)
         SargaSdkAdapter().use { adapter ->
             val archive = checkNotNull(complete(adapter.build(buildRequest(target))).primary)
@@ -143,19 +143,6 @@ class SdkLotusBandIntegrationTest {
             value(artefacts.browse(query.copy(target = target.copy(graphFingerprint = "older")))).items.isEmpty(),
         )
         assertEquals(archive, value(artefacts.open(archive)).ref)
-    }
-
-    private fun copyLotusProject(): Path {
-        val repository = Path.of(checkNotNull(System.getenv("SARGA_LOTUSRING_PROJECT")))
-        val original = repository.resolve("lotus-ring")
-        val project = Files.createDirectory(root.resolve("lotus-band")).toRealPath()
-        val files =
-            listOf("sarga.build.json", "sarga.run.json", "sarga.project.json", "blender-package.local.properties")
-        files.forEach { name -> Files.copy(original.resolve(name), project.resolve(name)) }
-        Files.walk(original.resolve("src")).use { paths ->
-            paths.forEach { path -> Files.copy(path, project.resolve(original.relativize(path))) }
-        }
-        return project
     }
 
     private fun publishedBand(project: Path): Path =
