@@ -28,6 +28,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeInsightsPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
@@ -132,6 +133,16 @@ internal class SargaWorkflowRequests(
     @JsonRequest("debug/detach")
     fun detachDebug(request: RunRef) = operations.read {
         target(request.build.target) { clients.execution.detach(request) }
+    }
+
+    @JsonRequest("runtime/insightsPlan")
+    fun insightsPlan(ref: ArtefactRef) = operations.read {
+        target(ref.target) { clients.execution.insightsPlan(ref) }
+    }
+
+    @JsonRequest("runtime/insightsOpen")
+    fun insightsOpen(request: WorkflowRequest<Confirmed<RuntimeInsightsPlan>>) = launch(request, { it.selection.receipt.target }) {
+        clients.execution.openInsights(it.selection, it.grant)
     }
 
     @JsonRequest("runtime/inspect")

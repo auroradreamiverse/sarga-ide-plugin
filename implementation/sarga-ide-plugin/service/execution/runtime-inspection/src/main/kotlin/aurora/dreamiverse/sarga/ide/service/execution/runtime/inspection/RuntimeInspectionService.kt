@@ -1,5 +1,7 @@
 package aurora.dreamiverse.sarga.ide.service.execution.runtime.inspection
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeInsightsPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ComparisonView
@@ -16,6 +18,10 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.reviewFingerprint
 
 class RuntimeInspectionService(private val sdk: SdkInspectionAccess) : RuntimeInspectionPort {
     private val comparison = CaptureComparator()
+
+    override fun insightsPlan(ref: ArtefactRef) = sdk.insightsPlan(ref)
+
+    override fun openInsights(plan: RuntimeInsightsPlan, grant: ActionGrant) = sdk.openInsights(plan, grant)
 
     override fun inspect(query: InspectionQuery): Result<RuntimeObservation> {
         if (!valid(query)) return inspectionFailure("inspection.selection", "Choose an exact run and observation scope.")

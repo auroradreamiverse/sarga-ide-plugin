@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeInsightsPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
@@ -94,6 +95,10 @@ internal class SdkExecutionProvider(
                 }
             }
         }
+
+    override fun insightsPlan(ref: ArtefactRef) = inspection.insightsPlan(ref)
+
+    override fun openInsights(plan: RuntimeInsightsPlan, grant: ActionGrant) = inspection.openInsights(plan, grant)
 
     override fun inspect(query: InspectionQuery): Result<RuntimeObservation> = inspection.inspect(query)
 

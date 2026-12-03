@@ -1,5 +1,7 @@
 package aurora.dreamiverse.sarga.ide.client.execution
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeInsightsPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildActionAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildPort
@@ -43,6 +45,8 @@ class ExecutionClient(
     override fun observeDebug(session: DebugSessionRef) = debugging.observe(session)
     override fun debug(command: DebugCommand) = debugging.command(command)
     override fun detach(run: RunRef) = debugging.detach(run)
+    override fun insightsPlan(ref: ArtefactRef) = inspectService.insightsPlan(ref)
+    override fun openInsights(plan: RuntimeInsightsPlan, grant: ActionGrant) = inspectService.openInsights(plan, grant)
     override fun inspect(query: InspectionQuery) = inspectService.inspect(query)
     override fun capture(request: CaptureRequest) = inspectService.capture(request)
     override fun compareCaptures(before: RuntimeCapture, after: RuntimeCapture) = inspectService.compare(before, after)

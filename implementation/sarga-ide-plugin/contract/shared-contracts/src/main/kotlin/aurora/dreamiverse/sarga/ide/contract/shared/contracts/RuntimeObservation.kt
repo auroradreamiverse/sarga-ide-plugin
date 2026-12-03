@@ -23,6 +23,8 @@ data class RuntimeObservation(
     val observation: RuntimeObservationRef? = null,
     val availability: String? = null,
     val captureReviewRevisions: Map<String, String> = emptyMap(),
+    val availableTopics: Set<String> = emptySet(),
+    val gameRecords: List<RuntimeGameRecord> = emptyList(),
 )
 
 data class RuntimeObservationRef(
@@ -31,4 +33,12 @@ data class RuntimeObservationRef(
     val sequence: Long,
     val profileId: String,
     val revision: String,
+)
+
+data class RuntimeGameRecord(
+    val topic: String,
+    val ordinal: Long,
+    val entityId: String?,
+    val values: Map<String, String>,
+    val source: String?,
 )

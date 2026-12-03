@@ -1,5 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeInsightsPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
@@ -16,6 +18,12 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.reviewFingerprint
 internal class SdkNativeInspection(
     private val channel: SdkConnection,
 ) : SdkInspectionAccess {
+    private val insights = SdkRuntimeInsights(channel)
+
+    override fun insightsPlan(ref: ArtefactRef) = insights.plan(ref)
+
+    override fun openInsights(plan: RuntimeInsightsPlan, grant: ActionGrant) = insights.open(plan, grant)
+
     @Suppress("TooGenericExceptionCaught")
     override fun inspect(query: InspectionQuery): Result<RuntimeObservation> =
         if (supports(query.run)) {

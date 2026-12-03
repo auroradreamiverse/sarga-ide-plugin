@@ -1,5 +1,8 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeInsightsPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeInsightsHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AnalysisResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
@@ -160,6 +163,18 @@ class SargaSdkAdapter(
         when (val opened = execution(run)) {
             is Result.Failure -> opened
             is Result.Success -> opened.value.detach(run)
+        }
+
+    override fun insightsPlan(ref: ArtefactRef): Result<RuntimeInsightsPlan> =
+        when (val opened = sessions.open(checkNotNull(ref.target))) {
+            is Result.Failure -> opened
+            is Result.Success -> SdkNativeInspection(opened.value).insightsPlan(ref)
+        }
+
+    override fun openInsights(plan: RuntimeInsightsPlan, grant: ActionGrant): Operation<RuntimeInsightsHandoff> =
+        when (val opened = sessions.open(checkNotNull(plan.receipt.target))) {
+            is Result.Failure -> SdkOperation("unreal-insights.open") { opened }
+            is Result.Success -> SdkNativeInspection(opened.value).openInsights(plan, grant)
         }
 
     override fun inspect(query: InspectionQuery): Result<RuntimeObservation> =

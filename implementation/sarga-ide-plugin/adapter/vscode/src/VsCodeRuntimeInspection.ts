@@ -5,9 +5,16 @@ import { ReadOnlyViews } from "./ReadOnlyViews";
 import { ArtefactRef, RunRef, RuntimeCapture, RuntimeObservation, TargetRef } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 
-const topics = ["boundary", "process", "source"];
+const baseTopics = ["boundary", "process", "source"];
+const topicsFor = (run: RunRef) => run.nativeBinding
+    ? [...baseTopics, "world", "entity", "visual", "gameplay", "replication"] : baseTopics;
+
+type RuntimeInsightsPlan = {
+    readonly receipt: ArtefactRef; readonly reviewRevision: string;
+    readonly observation: { readonly binding: Readonly<Record<string, string>>; readonly sequence: number };
+};
 const traceFormat = "sarga-runtime-trace";
-const formats = new Set([traceFormat, "sarga-unreal-log", "sarga-unreal-insights", "sarga-unreal-frame"]);
+const formats = new Set([traceFormat, "sarga-unreal-log", "sarga-unreal-insights", "sarga-unreal-frame", "sarga-unreal-screenshot"]);
 
 export class VsCodeRuntimeInspection {
     private readonly recent = new Map<string, RuntimeCapture>();
@@ -70,7 +77,18 @@ export class VsCodeRuntimeInspection {
     private async openCapture(ref: ArtefactRef): Promise<void> {
         if (!ref.receiptId) throw new Error("The SDK did not return a capture receipt.");
         const capture = await this.requests.read<ArtefactView>("sarga/artefacts/open", ref);
-        if (capture.ref.format === "sarga-unreal-frame") {
+        if (capture.ref.format === "sarga-unreal-insights") {
+            const target = ref.target;
+            if (!target) throw new Error("Select the target that owns the saved trace.");
+            const plan = await this.requests.read<RuntimeInsightsPlan>("sarga/runtime/insightsPlan", ref);
+            const { binding, sequence } = plan.observation;
+            const grant = await reviewGrant(target.workspace, "unreal-insights.open", plan.reviewRevision,
+                "Open this saved trace in Unreal Insights?", `${ref.receiptId} · ${ref.identity}\n` +
+                    `${binding.roleId} · ${binding.worldId ?? ""} · checkpoint ${sequence}`);
+            if (!grant) return;
+            const handoff = await this.requests.run("sarga/runtime/insightsOpen", { selection: plan, grant }, "Opening Unreal Insights");
+            await this.views.open("Unreal Insights", JSON.stringify(handoff, null, 2));
+        } else if (["sarga-unreal-frame", "sarga-unreal-screenshot"].includes(capture.ref.format)) {
             const uri = vscode.Uri.parse(capture.ref.uri, true);
             if (uri.scheme !== "file") throw new Error("The SDK did not return a local capture file.");
             await vscode.commands.executeCommand("vscode.open", uri);
@@ -81,12 +99,13 @@ export class VsCodeRuntimeInspection {
 
     private async inspect(run: RunRef, recordedReceiptId?: string): Promise<void> {
         const observation = await this.requests.read<RuntimeObservation>("sarga/runtime/inspect", {
-            run, topics, recordedReceiptId,
+            run, topics: topicsFor(run), recordedReceiptId,
         });
         await this.views.open("Sarga runtime observation", JSON.stringify(observation, null, 2));
     }
 
     private async capture(run: RunRef, target: TargetRef): Promise<void> {
+        const topics = topicsFor(run);
         const observation = await this.requests.read<RuntimeObservation>("sarga/runtime/inspect", { run, topics });
         if (!observation.revision) throw new Error("The SDK did not return a checkpoint revision to review.");
         const kinds = observation.captureKinds ?? [];

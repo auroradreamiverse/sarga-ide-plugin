@@ -97,6 +97,12 @@ interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/run/stop")
     fun stop(request: JsonElement): CompletableFuture<JsonObject>
 
+    @JsonRequest("sarga/runtime/insightsPlan")
+    fun insightsPlan(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/runtime/insightsOpen")
+    fun insightsOpen(request: JsonElement): CompletableFuture<JsonObject>
+
     @JsonRequest("sarga/runtime/inspect")
     fun inspect(request: JsonElement): CompletableFuture<JsonObject>
 

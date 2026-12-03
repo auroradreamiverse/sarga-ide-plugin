@@ -36,7 +36,7 @@ RuntimeObservation: "RuntimeObservation" {
   "+ sequence, revision, profile": ""
   "+ values, sources, settings": ""
   "+ world, captureKinds, captureReviewRevisions": ""
-  "+ availability, observation": ""
+  "+ availability, observation, availableTopics, gameRecords": ""
 }
 
 RuntimeObservationRef: "RuntimeObservationRef" {
@@ -54,6 +54,31 @@ RuntimeCapture: "RuntimeCapture" {
   "+ profile, settings": ""
 }
 
+SdkRuntimeInsights: "SdkRuntimeInsights" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ plan(ref) → Result<RuntimeInsightsPlan>": ""
+  "+ open(plan, grant) → Operation<RuntimeInsightsHandoff>": ""
+}
+RuntimeInsightsPlan: "RuntimeInsightsPlan" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ receipt, observation, reviewRevision": ""
+}
+RuntimeInsightsHandoff: "RuntimeInsightsHandoff" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ receipt, uri, processRef": ""
+}
+RuntimeGameRecord: "RuntimeGameRecord" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ topic, ordinal, entityId, values, source": ""
+}
+RuntimeObservation -> RuntimeGameRecord: "reports emitted role evidence"
+SdkNativeInspection -> SdkRuntimeInsights: "opens exact saved trace"
+SdkRuntimeInsights -> RuntimeInsightsPlan: "reviews"
+SdkRuntimeInsights -> RuntimeInsightsHandoff: "returns"
 SdkNativeInspection -> SdkRunBinding: "binds the reviewed run"
 SdkNativeInspection -> SdkRuntimeObservation: "reads live, retained or saved"
 SdkNativeInspection -> SdkRuntimeCapture: "saves the reviewed capture kind"

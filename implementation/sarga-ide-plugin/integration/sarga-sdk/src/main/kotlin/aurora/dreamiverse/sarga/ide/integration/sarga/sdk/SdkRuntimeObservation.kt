@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeGameRecord
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionValue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -8,6 +9,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
 import com.fasterxml.jackson.databind.JsonNode
 
 internal val runtimeTraceTopics = setOf("boundary", "process", "source")
+private val gameTopics = setOf("world", "entity", "visual", "gameplay", "replication")
 internal const val RUNTIME_TRACE_FORMAT = "sarga-runtime-trace"
 private val unrealDesktopDestinations = setOf("desktop-standalone", "desktop-editor-play", "desktop-packaged")
 
@@ -18,10 +20,10 @@ internal class SdkRuntimeObservation(
 ) {
     fun read(query: InspectionQuery): Result<RuntimeObservation> {
         val topics = query.topics.ifEmpty { runtimeTraceTopics }
-        if (!runtimeTraceTopics.containsAll(topics)) {
+        if (!(runtimeTraceTopics + gameTopics).containsAll(topics)) {
             return sdkFailure(
                 "sdk.runtime-topic",
-                "The installed runtime reports boundary, process and generated source checkpoints.",
+                "Choose topics reported by the selected runtime.",
             )
         }
         val payload =
@@ -87,6 +89,15 @@ internal class SdkRuntimeObservation(
             native.items("sourceLinks").map { sdkSourceEvidence(it, "source") },
             captureReviews?.keys?.toList() ?: captureKinds(query, mode, settings),
             reference, availability, captureReviews.orEmpty(),
+            native.get("availableTopics")?.let { native.strings("availableTopics").toSet() } ?: runtimeTraceTopics,
+            native.get("gameRecords")?.map { record ->
+                val topic = sdkIdeText(record, "topic")
+                require(topic in topics && topic in gameTopics)
+                val ordinal = record.required("ordinal")
+                require(ordinal.isIntegralNumber && ordinal.canConvertToLong() && ordinal.longValue() >= 0)
+                RuntimeGameRecord(topic, ordinal.longValue(), record.path("entityId").textValue(),
+                    record.settings("values"), record.path("source").path("file").textValue())
+            }.orEmpty(),
         )
     }
 

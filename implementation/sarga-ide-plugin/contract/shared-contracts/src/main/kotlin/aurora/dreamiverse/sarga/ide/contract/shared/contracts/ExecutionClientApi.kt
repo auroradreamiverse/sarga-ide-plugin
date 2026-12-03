@@ -20,6 +20,8 @@ interface ExecutionClientApi {
     fun observeDebug(session: DebugSessionRef): Operation<DebugSnapshot>
     fun debug(command: DebugCommand): Result<DebugSnapshot>
     fun detach(run: RunRef): Result<Unit>
+    fun insightsPlan(ref: ArtefactRef): Result<RuntimeInsightsPlan>
+    fun openInsights(plan: RuntimeInsightsPlan, grant: ActionGrant): Operation<RuntimeInsightsHandoff>
     fun inspect(query: InspectionQuery): Result<RuntimeObservation>
     fun capture(request: CaptureRequest): Operation<RuntimeCapture>
     fun compareCaptures(before: RuntimeCapture, after: RuntimeCapture): Result<ComparisonView>

@@ -8,6 +8,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeInsightsPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeInsightsHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import java.util.concurrent.ConcurrentHashMap
 
@@ -85,7 +87,17 @@ internal class IntellijRuntimeInspection(
     private suspend fun openCapture(ref: ArtefactRef) {
         checkNotNull(ref.receiptId) { "The SDK did not return a capture receipt." }
         val capture = requests.query<ArtefactView>(ref, SargaWorkflowServer::artefact)
-        if (capture.ref.format == "sarga-unreal-frame") {
+        if (capture.ref.format == "sarga-unreal-insights") {
+            val plan = requests.query<RuntimeInsightsPlan>(ref, SargaWorkflowServer::insightsPlan)
+            val target = checkNotNull(ref.target)
+            val binding = plan.observation.binding
+            val grant = requests.review(target.workspace, "unreal-insights.open", plan.reviewRevision,
+                "Open this saved trace in Unreal Insights?\n${ref.receiptId}\n${ref.identity}\n" +
+                    "${binding["roleId"]} · ${binding["worldId"].orEmpty()} · checkpoint ${plan.observation.sequence}") ?: return
+            val opened = requests.run<RuntimeInsightsHandoff>("Opening Unreal Insights", Confirmed(plan, grant),
+                send = SargaWorkflowServer::insightsOpen)
+            views.show("Unreal Insights", wireJson.toJson(opened))
+        } else if (capture.ref.format in setOf("sarga-unreal-frame", "sarga-unreal-screenshot")) {
             views.open(capture.ref.uri)
         } else {
             views.show("Sarga runtime evidence", capture.representation ?: wireJson.toJson(capture))
@@ -134,10 +146,11 @@ internal class IntellijRuntimeInspection(
     private fun query(
         run: RunRef,
         receipt: String? = null,
-    ): InspectionQuery = InspectionQuery(run, null, null, setOf("boundary", "process", "source"), null, receipt)
+    ): InspectionQuery = InspectionQuery(run, null, null, setOf("boundary", "process", "source") +
+        if (run.nativeBinding == null) emptySet() else setOf("world", "entity", "visual", "gameplay", "replication"), null, receipt)
 
     private companion object {
         const val TRACE_FORMAT = "sarga-runtime-trace"
-        val formats = setOf(TRACE_FORMAT, "sarga-unreal-log", "sarga-unreal-insights", "sarga-unreal-frame")
+        val formats = setOf(TRACE_FORMAT, "sarga-unreal-log", "sarga-unreal-insights", "sarga-unreal-frame", "sarga-unreal-screenshot")
     }
 }

@@ -28,6 +28,9 @@ class SdkUnrealRuntimeCaptureIntegrationTest {
                 val query = InspectionQuery(run, null, null, setOf("boundary", "process", "source"), null)
                 val live = courseValue(adapter.inspect(query))
                 assertEquals("/Game/Course", live.world)
+                val game = courseValue(adapter.inspect(query.copy(topics = setOf("world", "entity", "visual", "gameplay", "replication"))))
+                assertEquals("/Game/Course", game.gameRecords.single { it.topic == "world" }.values["world"])
+                assertTrue("world" in game.availableTopics)
                 assertTrue("unreal-log" in live.captureKinds)
                 val approved =
                     CaptureRequest(
@@ -42,6 +45,10 @@ class SdkUnrealRuntimeCaptureIntegrationTest {
                 val unsupported = adapter.capture(approved.copy(kind = "unsupported-capture"))
                 assertTrue(courseTerminal(unsupported) is Result.Failure)
                 val captured = courseValue(courseTerminal(adapter.capture(approved)))
+                val saved = courseValue(adapter.inspect(query.copy(observedAt = live.sequence,
+                    recordedReceiptId = checkNotNull(captured.artefact.receiptId))))
+                assertEquals("saved", saved.availability)
+                assertEquals(live.observation, saved.observation)
                 assertEquals(live.revision, captured.observationRevision)
                 assertEquals(live.world, captured.world)
                 assertEquals("sarga-unreal-log", captured.artefact.format)
