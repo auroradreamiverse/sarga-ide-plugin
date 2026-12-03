@@ -57,8 +57,7 @@ internal class SdkPipelineProvider(
         if ((current as Result.Success).value != selected) {
             return@SdkOperation sdkFailure("pipeline.registration-changed", "Review the updated pipeline registration before launching.")
         }
-        val logDir = root.resolve("build/sarga/ide").also { Files.createDirectories(it) }.toRealPath()
-        require(logDir.startsWith(root)) { "The pipeline log directory must be inside the workspace." }
+        val logDir = channel.outputDirectory("build/sarga/ide")
         val reply = execute(channel, projectCommand("run", "-pipeline", selected.id))
         val log = Files.createTempFile(logDir, "pipeline-$id-", ".log")
         Files.writeString(log, listOf(reply.output, reply.errors).filter(String::isNotBlank).joinToString("\n"))

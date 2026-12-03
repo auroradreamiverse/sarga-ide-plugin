@@ -72,6 +72,11 @@ class SdkDocumentationIntegrationTest {
             val rejected = (external as Result.Failure).diagnostics.single()
             assertEquals("sdk.operation", rejected.code)
             assertTrue(rejected.message.contains("existing module directory"), rejected.message)
+
+            val language = value(adapter.bind(target)).language
+            val stale = target.copy(workspace = target.workspace.copy(revision = target.workspace.revision + 1))
+            val otherRevision = terminal(language.browseDocs(DocumentationViewRequest(stale)))
+            assertEquals("sdk.workspace", (otherRevision as Result.Failure).diagnostics.single().code)
         }
     }
 

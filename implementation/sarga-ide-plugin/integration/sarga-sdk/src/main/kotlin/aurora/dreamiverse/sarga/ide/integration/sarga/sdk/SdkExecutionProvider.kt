@@ -51,8 +51,7 @@ internal class SdkExecutionProvider(
             } else if (!supportsCompile(request)) {
                 channel.unsupported("compilation for the requested dialect, variant, platform or profile")
             } else {
-                val output = root.resolve("build/sarga/ide/$id/code.jar")
-                Files.createDirectories(output.parent)
+                val output = channel.outputDirectory("build/sarga/ide/$id").resolve("code.jar")
                 val reply = execute(channel, projectCommand("compile", "--target", selector(request.target), "--jar", output.toString()))
                 if (reply.exitCode != 0) {
                     mapper.failure(reply, request.target)

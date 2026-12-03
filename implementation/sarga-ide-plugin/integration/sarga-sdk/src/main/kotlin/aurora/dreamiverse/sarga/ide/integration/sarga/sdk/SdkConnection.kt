@@ -1,6 +1,8 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.FutureTask
@@ -25,6 +27,24 @@ class SdkConnection internal constructor(
     internal val documentation = SdkDocumentationBrowser(this)
     internal val artefacts = SdkArtefactProvider(workspace)
     internal val runs = SdkRunProvider(this)
+
+    internal fun outputDirectory(relative: String): Path {
+        val root = Path.of(workspace.root).toRealPath()
+        var directory = root
+        for (segment in Path.of(relative)) {
+            val child = directory.resolve(segment)
+            try {
+                Files.createDirectory(child)
+            } catch (_: FileAlreadyExistsException) {
+                // Another operation may have created this directory.
+            }
+            directory = child.toRealPath()
+            require(directory.startsWith(root) && Files.isDirectory(directory)) {
+                "The SDK output directory must be inside the workspace: $child"
+            }
+        }
+        return directory
+    }
 
     @Synchronized
     internal fun start(

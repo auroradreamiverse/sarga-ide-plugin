@@ -76,7 +76,7 @@ internal class SdkRunProvider(private val channel: SdkConnection) : SdkRunAccess
         if (!Files.isRegularFile(source)) {
             return@SdkOperation sdkFailure("sdk.stale-artefact", "The selected launch artefact is unavailable: $source")
         }
-        val dir = Files.createDirectories(Path.of(target.workspace.root).resolve("build/sarga/ide/runs/$id"))
+        val dir = channel.outputDirectory("build/sarga/ide/runs/$id")
         val input = dir.resolve("selected.${build.format}")
         try {
             Files.copy(source, input)

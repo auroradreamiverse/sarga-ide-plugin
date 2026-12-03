@@ -19,6 +19,8 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
+import java.security.MessageDigest
+import java.util.HexFormat
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
@@ -129,6 +131,19 @@ class SdkPipelineIntegrationTest {
 
             Files.writeString(source, "\n# Updated preview description\n", APPEND)
             assertEquals("pipeline.source", failure(pipelines.graph(request)))
+
+            val newerSchema = Files.readString(source).replace("schema_version: 1", "schema_version: 2")
+            Files.writeString(source, newerSchema)
+            val digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(source))
+            val saved = request.copy(pipeline = ref.copy(identity = HexFormat.of().formatHex(digest)))
+            val rejected = pipelines.graph(saved) as Result.Failure
+            assertEquals("sdk.command", rejected.diagnostics.single().code)
+            assertTrue(
+                rejected.diagnostics
+                    .single()
+                    .message
+                    .contains("Unsupported pipeline schema version"),
+            )
         }
     }
 
@@ -177,6 +192,10 @@ class SdkPipelineIntegrationTest {
             assertEquals("pipeline.unapproved", failure(terminal(pipelines.run(request.copy(grant = null)))))
             assertEquals("pipeline.registration", failure(terminal(pipelines.run(request.copy(registration = null)))))
             assertEquals("sdk.unsupported", failure(terminal(pipelines.run(request.copy(profile = "studio")))))
+            val stage = request.copy(stageId = "preview")
+            assertEquals("pipeline.unapproved", failure(terminal(pipelines.run(stage))))
+            val approvedStage = stage.copy(grant = grant(target, "pipeline.stage"))
+            assertEquals("sdk.unsupported", failure(terminal(pipelines.run(approvedStage))))
 
             val operation = pipelines.run(request)
             val events = operation.events().use { it.toList() }
