@@ -1,0 +1,109 @@
+package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import com.fasterxml.jackson.databind.JsonNode
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
+
+/** Holds the exact text that corresponds to one native or editor document revision. */
+internal class SdkEditorDocument(
+    private val uri: URI,
+    private val revision: String,
+    private val text: String,
+    private val version: Long?,
+) {
+    constructor(source: SourceSnapshot) : this(source.uri, source.version.toString(), source.text, source.version)
+
+    private val lines = text.splitToSequence("\r\n", "\n", "\r").toList()
+    private val lineStarts =
+        buildList {
+            add(0)
+            for (index in text.indices) {
+                val char = text[index]
+                val loneCarriageReturn = char == '\r' && text.getOrNull(index + 1) != '\n'
+                if (char == '\n' || loneCarriageReturn) add(index + 1)
+            }
+        }
+
+    fun payload(): Map<String, String> = mapOf("uri" to uri.toASCIIString(), "revision" to revision, "text" to text)
+
+    fun verifyDocument(record: JsonNode) = verifyDocument(URI.create(record.sdkText("uri")), record.sdkText("revision"))
+
+    fun verifyDocument(
+        responseUri: URI,
+        responseRevision: String,
+    ) {
+        require(responseUri == uri && responseRevision == revision) {
+            "Sarga returned a different source URI or document version."
+        }
+    }
+
+    fun span(record: JsonNode): SourceSpan {
+        verifyDocument(record)
+        return SourceSpan(uri, version, Range(offset(record.required("start")), offset(record.required("end"))))
+    }
+
+    fun wireRange(range: Range): Map<String, Any> =
+        mapOf(
+            "uri" to uri.toASCIIString(),
+            "revision" to revision,
+            "start" to position(range.start),
+            "end" to position(range.end),
+        )
+
+    private fun offset(position: JsonNode): Int {
+        val line = position.required("line")
+        val column = position.required("character")
+        require(
+            line.isInt && column.isInt && line.intValue() in lines.indices,
+        ) { "Sarga returned an invalid source position." }
+        val index = line.intValue()
+        require(
+            column.intValue() in 0..lines[index].length,
+        ) { "Sarga returned a source position beyond the end of its line." }
+        return lineStarts[index] + column.intValue()
+    }
+
+    private fun position(offset: Int): Map<String, Int> {
+        require(offset in 0..text.length) { "Choose a source position within the current document." }
+        val boundary = lineStarts.binarySearch(offset)
+        val line = if (boundary >= 0) boundary else -boundary - 2
+        val column = offset - lineStarts[line]
+        require(column <= lines[line].length) { "Choose a source position outside a line ending." }
+        return mapOf("line" to line, "character" to column)
+    }
+
+    companion object {
+        fun readSaved(
+            root: Path,
+            range: JsonNode,
+        ): SdkEditorDocument {
+            val uri = URI.create(range.sdkText("uri"))
+            require(
+                uri.scheme == "file" && uri.rawAuthority == null,
+            ) { "Sarga did not return a local saved source URI." }
+            val revision = range.sdkText("revision")
+            val file = Path.of(uri).toRealPath()
+            require(
+                file.startsWith(root) && Files.isRegularFile(file),
+            ) { "Choose a saved source in the active workspace." }
+            val content = Files.readAllBytes(file)
+            val actual = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content))
+            require(actual == revision) { "The saved location changed after Sarga resolved it." }
+            return SdkEditorDocument(uri, revision, content.toString(Charsets.UTF_8), null)
+        }
+    }
+}
+
+internal fun JsonNode.sdkText(field: String): String =
+    requireNotNull(required(field).textValue()) { "The Sarga SDK response requires text for $field." }
+
+internal fun JsonNode.sdkRecords(field: String): JsonNode =
+    required(field).also {
+        require(it.isArray) { "The Sarga SDK response requires an array for $field." }
+    }

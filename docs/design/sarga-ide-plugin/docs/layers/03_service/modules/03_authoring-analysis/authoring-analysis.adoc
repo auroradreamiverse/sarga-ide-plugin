@@ -22,7 +22,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACPgAAAqiCAIAAAD9FSnGAAAALWV
 |`AnalysisService`
 |Class
 |`authoring.analysis`
-|Requests dialect-aware semantics and validates source-linked results.
+|Requests dialect-aware semantics and validates source-linked results. Supplies tracked peer snapshots for navigation and edit requests.
 |`language: SdkLanguageAccess` +
 `snapshots: DocumentSnapshots` +
 `edits: EditValidator` +
@@ -41,6 +41,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACPgAAAqiCAIAAAD9FSnGAAAALWV
 `replace(source: SourceSnapshot) → Result<Unit>` +
 `accepts(source: SourceSnapshot) → Boolean` +
 `read(workspace, uri) → SourceSnapshot?` +
+`relatedTo(source: SourceSnapshot) → List<SourceSnapshot>` +
 `matches(workspace, span) → Boolean` +
 `remove(source: SourceSnapshot) → Unit`
 |`SourceSnapshot`, `Result`

@@ -82,7 +82,10 @@ class SargaSdkAdapterIntegrationTest {
             assertTrue("modules list" in selected.available)
 
             val java = value(adapter.capabilities(installed.copy(dialect = SourceDialect.JAVA)))
-            assertEquals(explicit.available - "editor.analyze", java.available)
+            val editorFeatures =
+                setOf("source analysis", "source navigation", "source descriptions", "editor edit previews")
+            val common = explicit.available.filterNot { it.startsWith("editor.") || it in editorFeatures }.toSet()
+            assertEquals(common, java.available)
             assertEquals("sdk.unsupported", java.unavailable.getValue("java authoring").code)
         }
     }

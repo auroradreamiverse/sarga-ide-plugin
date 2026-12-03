@@ -8,6 +8,8 @@ SdkProjectProvider: "SdkProjectProvider" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ capabilities(target) → Result<CapabilitySet>": ""
   "+ analyse(source) → Result<AnalysisResult>": ""
+  "+ navigate(query) → Result<Page<SourceMatch>>": ""
+  "+ edit(query) → Result<EditPlan>": ""
 }
 
 SdkEditorAnalysis: "SdkEditorAnalysis" {
@@ -17,10 +19,27 @@ SdkEditorAnalysis: "SdkEditorAnalysis" {
   "- project(source, reply) → Result<AnalysisResult>": ""
 }
 
-Snapshot: "SdkEditorAnalysis.Snapshot" {
+SdkEditorNavigation: "SdkEditorNavigation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ navigate(query) → Result<Page<SourceMatch>>": ""
+  "- search(query, primary, documents)": ""
+  "- describe(query, kind, source, documents)": ""
+}
+
+SdkEditorEdits: "SdkEditorEdits" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ preview(query) → Result<EditPlan>": ""
+  "- changes(reply, documents) → List<SourceEdit>": ""
+}
+
+SdkEditorDocument: "SdkEditorDocument" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- source: SourceSnapshot": ""
+  "- uri, revision, text, version": ""
+  "+ payload() → Map<String, String>": ""
+  "+ wireRange(range)": ""
   "+ verifyDocument(record) → Unit": ""
   "+ span(record) → SourceSpan": ""
 }
@@ -52,7 +71,13 @@ SdkConnection: "SdkConnection" {
 
 SdkProjectProvider -> SdkEditorAnalysis: "analyses unsaved text"
 SdkProjectProvider -> SdkIdeSession: "queries specific capability IDs"
-SdkEditorAnalysis -> Snapshot: "validates the source revision"
+SdkProjectProvider -> SdkEditorNavigation: "resolves locations and descriptions"
+SdkProjectProvider -> SdkEditorEdits: "previews edits"
+SdkEditorAnalysis -> SdkEditorDocument: "validates the source revision"
+SdkEditorNavigation -> SdkEditorDocument: "checks location revisions"
+SdkEditorEdits -> SdkEditorDocument: "checks edit revisions"
+SdkEditorNavigation -> SdkIdeSession: "calls native queries"
+SdkEditorEdits -> SdkIdeSession: "requests native previews"
 SdkEditorAnalysis -> SdkIdeSession: "requests compiler analysis"
 SdkIdeSession -> Host: "stores the native readiness identity"
 SdkIdeSession -> SdkConnection: "starts and calls the selected CLI"

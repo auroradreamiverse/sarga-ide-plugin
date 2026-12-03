@@ -47,7 +47,8 @@ class AnalysisService(private val language: SdkLanguageAccess) : AnalysisPort {
     override fun navigate(query: SourceQuery): Result<Page<SourceMatch>> {
         if (!validQuery(query)) return invalidPosition()
         val source = query.source
-        return evaluate(source, { language.navigate(query) }) { page ->
+        val scoped = query.copy(relatedDocuments = snapshots.relatedTo(source))
+        return evaluate(source, { language.navigate(scoped) }) { page ->
             Result.success(page.copy(items = page.items.filter { snapshots.matches(source.target.workspace, it.source) }))
         }
     }
@@ -55,7 +56,8 @@ class AnalysisService(private val language: SdkLanguageAccess) : AnalysisPort {
     override fun edit(query: SourceQuery): Result<EditPlan> {
         if (!validQuery(query)) return invalidPosition()
         val source = query.source
-        return evaluate(source, { language.edit(query) }) { plan ->
+        val scoped = query.copy(relatedDocuments = snapshots.relatedTo(source))
+        return evaluate(source, { language.edit(scoped) }) { plan ->
             if (plan.target == source.target) edits.validate(plan, snapshots) else invalid()
         }
     }

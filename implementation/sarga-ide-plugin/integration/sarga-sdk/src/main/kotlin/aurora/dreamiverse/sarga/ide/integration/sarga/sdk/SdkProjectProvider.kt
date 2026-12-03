@@ -59,22 +59,32 @@ internal class SdkProjectProvider(
             gaps["java authoring"] =
                 sdkDiagnostic("sdk.unsupported", "The installed Sarga SDK has no public Java authoring command.")
         }
-        val analysis = if ("ide" in channel.commands) editorAnalysisCapability(target) else null
-        if (analysis is Result.Success && analysis.value) {
-            gaps.remove("source analysis")
-            available.add("editor.analyze")
+        if ("ide" in channel.commands) {
+            when (val editor = editorCapabilities(target)) {
+                is Result.Failure -> {
+                    editorFeatures.values.forEach { gaps[it] = editor.diagnostics.first() }
+                }
+
+                is Result.Success -> {
+                    editor.value.forEach { operation ->
+                        available.add(operation)
+                        val feature = editorFeatures.getValue(operation)
+                        available.add(feature)
+                        gaps.remove(feature)
+                    }
+                }
+            }
         }
-        if (analysis is Result.Failure) gaps["source analysis"] = analysis.diagnostics.first()
         return Result.success(CapabilitySet(available, gaps, channel.revision))
     }
 
-    private fun editorAnalysisCapability(target: TargetRef): Result<Boolean> =
+    private fun editorCapabilities(target: TargetRef): Result<Set<String>> =
         when (
             val reply =
                 channel.ide.request(
                     target,
                     "capabilities.list",
-                    mapOf("operationIds" to listOf("editor.analyze")),
+                    mapOf("operationIds" to editorFeatures.keys.toList()),
                 )
         ) {
             is Result.Failure -> {
@@ -82,11 +92,12 @@ internal class SdkProjectProvider(
             }
 
             is Result.Success -> {
-                val entry = reply.value.path("items").singleOrNull()
-                Result.success(
-                    entry?.path("operationId")?.asText() == "editor.analyze" &&
-                        entry.path("state").asText() == "supported",
-                )
+                val supported =
+                    reply.value.path("items").mapNotNull { item ->
+                        val id = item.path("operationId").asText()
+                        id.takeIf { it in editorFeatures && item.path("state").asText() == "supported" }
+                    }
+                Result.success(supported.toSet())
             }
         }
 
@@ -113,9 +124,23 @@ internal class SdkProjectProvider(
         offset: Int,
     ): Result<SemanticContext> = channel.unsupported("contextual symbol lookup")
 
-    override fun navigate(query: SourceQuery): Result<Page<SourceMatch>> = channel.unsupported("source navigation")
+    override fun navigate(query: SourceQuery): Result<Page<SourceMatch>> =
+        if ("ide" in
+            channel.commands
+        ) {
+            SdkEditorNavigation(channel.ide).navigate(query)
+        } else {
+            channel.unsupported("source navigation")
+        }
 
-    override fun edit(query: SourceQuery): Result<EditPlan> = channel.unsupported("source refactoring")
+    override fun edit(query: SourceQuery): Result<EditPlan> =
+        if ("ide" in
+            channel.commands
+        ) {
+            SdkEditorEdits(channel.ide).preview(query)
+        } else {
+            channel.unsupported("source refactoring")
+        }
 
     override fun docs(query: DocQuery): Result<Page<DocumentationEntry>> =
         channel.unsupported("structured documentation lookup")
@@ -124,4 +149,14 @@ internal class SdkProjectProvider(
         channel.documentation.browse(request)
 
     override fun closeDocs(view: DocumentationView): Result<Unit> = channel.documentation.close(view)
+
+    private companion object {
+        val editorFeatures =
+            mapOf(
+                "editor.analyze" to "source analysis",
+                "editor.navigate" to "source navigation",
+                "editor.describe" to "source descriptions",
+                "editor.edits.preview" to "editor edit previews",
+            )
+    }
 }

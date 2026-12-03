@@ -53,6 +53,25 @@ class VersionedSourceTest {
     }
 
     @Test
+    fun forwardsOnlyOpenPeersOfTheSameWorkspaceAndProjectGraph() {
+        val scene = source("Scene", "val lighting = keyLight()")
+        val key = source("KeyLight", "fun keyLight() = 4")
+        val fill = source("FillLight", "fun fillLight() = 2")
+        val otherGraph = fill.copy(target = fill.target.copy(graphFingerprint = "graph-2"))
+        val otherSdk = source("Preview", "val review = true")
+        val mismatchedSdk = otherSdk.copy(target = otherSdk.target.copy(sdk = "another-sarga"))
+        val snapshots = DocumentSnapshots()
+        listOf(scene, key, otherGraph, mismatchedSdk).forEach { snapshots.replace(it) }
+
+        assertEquals(listOf(key), snapshots.relatedTo(scene))
+        val updated = key.copy(version = key.version + 1, text = "fun keyLight() = 5")
+        snapshots.replace(updated)
+        assertEquals(listOf(updated), snapshots.relatedTo(scene))
+        snapshots.remove(updated)
+        assertTrue(snapshots.relatedTo(scene).isEmpty())
+    }
+
+    @Test
     fun `accepts an atomic review across current documents and rejects stale versions and overlapping edits`() {
         val model = source("Model", "model🌸()")
         val scene = source("Scene", "model()")

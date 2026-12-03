@@ -28,6 +28,7 @@ class SdkEditorAnalysisIntegrationTest {
             val providers = value(adapter.bind(target))
             val capabilities = value(providers.project.capabilities(target))
             assertTrue("editor.analyze" in capabilities.available)
+            assertTrue("source analysis" in capabilities.available)
             val analysis = value(providers.language.analyse(snapshot))
             assertEquals(snapshot, analysis.source)
             assertTrue(analysis.semanticTokens.isNotEmpty())

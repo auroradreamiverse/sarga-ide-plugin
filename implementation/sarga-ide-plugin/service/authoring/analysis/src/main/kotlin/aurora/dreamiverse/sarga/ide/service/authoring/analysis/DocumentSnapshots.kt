@@ -45,6 +45,17 @@ internal class DocumentSnapshots {
     }
 
     @Synchronized
+    fun relatedTo(source: SourceSnapshot): List<SourceSnapshot> =
+        current.values
+            .filter { snapshot ->
+                snapshot.uri != source.uri &&
+                    snapshot.target.workspace == source.target.workspace &&
+                    snapshot.target.graphFingerprint == source.target.graphFingerprint &&
+                    snapshot.target.sdk == source.target.sdk &&
+                    snapshot.target.dialect == source.target.dialect
+            }.sortedBy { it.uri.toASCIIString() }
+
+    @Synchronized
     fun remove(source: SourceSnapshot) {
         val workspace = scope(source.target.workspace)
         val key = workspace to source.uri
