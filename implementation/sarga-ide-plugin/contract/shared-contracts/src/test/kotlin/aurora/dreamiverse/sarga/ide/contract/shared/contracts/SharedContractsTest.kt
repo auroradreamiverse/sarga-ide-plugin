@@ -101,4 +101,30 @@ class SharedContractsTest {
         assertEquals(Result.Failure(listOf(diagnostic)), failed)
         assertEquals(Result.Success(reference), Result.success(reference))
     }
+
+    @Test
+    fun aFrameSelectionUsesTheSameHalfOpenBoundsAsTheNativeTimeline() {
+        val film = MediaTimebase("lotus-orbit-24fps", "frames", 1, 24)
+        val shot = MediaRange(film.unit, 24, 72)
+        val outcome =
+            MediaFrameOutcome(
+                shot,
+                "failed",
+                null,
+                listOf(
+                    Diagnostic("PIPELINE_START", "error", "The frame producer failed.", null, null, null),
+                ),
+            )
+
+        assertEquals(2L, (outcome.range.endExclusive - outcome.range.start) * film.numerator / film.denominator)
+        assertEquals("PIPELINE_START", outcome.diagnostics.single().code)
+        assertNull(outcome.receipt)
+        assertThrows<IllegalArgumentException> { film.copy(timelineId = "") }
+        assertThrows<IllegalArgumentException> { film.copy(unit = "seconds") }
+        assertThrows<IllegalArgumentException> { film.copy(numerator = 0) }
+        assertThrows<IllegalArgumentException> { film.copy(denominator = 0) }
+        assertThrows<IllegalArgumentException> { shot.copy(unit = "seconds") }
+        assertThrows<IllegalArgumentException> { shot.copy(start = -1) }
+        assertThrows<IllegalArgumentException> { shot.copy(endExclusive = shot.start) }
+    }
 }
