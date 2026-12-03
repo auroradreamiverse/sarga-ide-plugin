@@ -64,6 +64,20 @@ class DistributionService(private val sdk: SdkDeliveryAccess) : DistributionPort
         return DeliveryOperation(sdk.submit(plan, grant), plan, preflight)
     }
 
+    override fun status(receipt: DeliveryReceipt): Result<DeliveryReceipt> {
+        val plan = receipt.plan
+        val reviewed = preflight.review(plan.request, plan)
+        if (reviewed is Result.Failure) return reviewed
+        return if ((reviewed as Result.Success).value != plan || plan.native == null || receipt.native == null) {
+            deliveryFailure("delivery.receipt", "Select a retained receipt from the original SDK delivery.")
+        } else {
+            when (val current = sdk.status(receipt)) {
+                is Result.Failure -> current
+                is Result.Success -> preflight.identify(plan, current.value)
+            }
+        }
+    }
+
     private fun localReview(target: TargetRef): DeliveryChannel = DeliveryChannel(
         LOCAL_REVIEW, "local-review", "Review saved packages", target,
         CapabilitySet(

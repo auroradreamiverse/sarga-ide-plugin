@@ -45,4 +45,6 @@ internal class SdkResultProvider(
         plan: DeliveryPlan,
         grant: ActionGrant,
     ): Operation<DeliveryReceipt> = deliverySubmission.submit(plan, grant)
+
+    override fun status(receipt: DeliveryReceipt): Result<DeliveryReceipt> = deliverySubmission.status(receipt)
 }

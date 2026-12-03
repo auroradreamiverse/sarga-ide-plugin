@@ -30,7 +30,7 @@ internal class SdkDeliverySubmission(
             val scope =
                 saved.scope(target) ?: return@SdkOperation channel.unsupported("approved platform delivery submission")
             val requests = channel.ideAt(scope.root).projectRequests(scope.target)
-            val key = "ide-${plan.approvalFingerprint}"
+            val key = key(plan)
             if (isCancelled) return@SdkOperation sdkCancelled()
             val payload =
                 mapOf(
@@ -47,6 +47,39 @@ internal class SdkDeliverySubmission(
                 is Result.Success -> observe(this, plan, key, requests, start.value)
             }
         }
+
+    @Suppress("TooGenericExceptionCaught")
+    fun status(receipt: DeliveryReceipt): Result<DeliveryReceipt> {
+        val pin = receipt.native
+        val plan = receipt.plan
+        return try {
+            when {
+                plan.native == null || pin == null -> {
+                    missingReceipt()
+                }
+
+                pin.id.isBlank() || pin.idempotencyKey != key(plan) -> {
+                    missingReceipt()
+                }
+
+                else -> {
+                    val scope = saved.scope(plan.request.target)
+                    if (scope == null) {
+                        channel.unsupported("platform delivery status")
+                    } else {
+                        status(channel.ideAt(scope.root).projectRequests(scope.target), receipt, pin)
+                    }
+                }
+            }
+        } catch (failure: Exception) {
+            sdkFailure("sdk.delivery", failure, "The selected SDK could not read delivery status.")
+        }
+    }
+
+    private fun missingReceipt() =
+        sdkFailure("delivery.receipt", "Select a receipt from the original SDK delivery review.")
+
+    private fun key(plan: DeliveryPlan) = "ide-${plan.approvalFingerprint}"
 
     private fun observe(
         operation: SdkOperation<DeliveryReceipt>,
@@ -73,8 +106,18 @@ internal class SdkDeliverySubmission(
                 else -> sdkFailure("delivery.receipt", "The SDK returned no confirmed delivery receipt.")
             }
         }
-        val state = status(requests, receipt)
-        val observed = state.copy(diagnostics = (state.diagnostics + diagnostics).distinct())
+        val observed =
+            when (val state = status(requests, receipt, checkNotNull(receipt.native))) {
+                is Result.Failure -> {
+                    receipt.copy(
+                        diagnostics = (receipt.diagnostics + state.diagnostics + diagnostics).distinct(),
+                    )
+                }
+
+                is Result.Success -> {
+                    state.value.copy(diagnostics = (state.value.diagnostics + diagnostics).distinct())
+                }
+            }
         val result = Result.success(observed)
         val phase =
             when (observed.status) {
@@ -89,18 +132,18 @@ internal class SdkDeliverySubmission(
     private fun status(
         requests: SdkIdeRequests,
         receipt: DeliveryReceipt,
-    ): DeliveryReceipt {
-        val pin = checkNotNull(receipt.native)
+        pin: NativeDeliveryReceipt,
+    ): Result<DeliveryReceipt> {
         val payload = mapOf("receiptId" to pin.id, "idempotencyKey" to pin.idempotencyKey)
         return when (val answer = requests.query("delivery.status", payload)) {
             is Result.Failure -> {
-                receipt.copy(diagnostics = (receipt.diagnostics + answer.diagnostics).distinct())
+                answer
             }
 
             is Result.Success -> {
                 val current = decode(receipt.plan, pin.idempotencyKey, answer.value)
                 require(current.native?.id == pin.id) { "Sarga reported status for a different delivery receipt." }
-                current
+                Result.success(current)
             }
         }
     }

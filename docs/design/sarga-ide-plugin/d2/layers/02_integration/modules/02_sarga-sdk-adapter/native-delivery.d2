@@ -9,6 +9,7 @@ SdkResultProvider: "SdkResultProvider" {
   "+ channels(target)": ""
   "+ prepare(request)": ""
   "+ submit(plan, grant)": ""
+  "+ status(receipt) → Result<DeliveryReceipt>": ""
 }
 
 SdkDeliveryPlanning: "SdkDeliveryPlanning" {
@@ -25,8 +26,9 @@ SdkDeliverySubmission: "SdkDeliverySubmission" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ submit(plan, grant) → Operation<DeliveryReceipt>": ""
+  "+ status(receipt) → Result<DeliveryReceipt>": ""
   "- observe(operation, plan, key, requests, native)": ""
-  "- status(requests, receipt) → DeliveryReceipt": ""
+  "- status(requests, receipt, pin) → Result<DeliveryReceipt>": ""
 }
 
 SdkSavedReceipts: "SdkSavedReceipts" {
@@ -42,8 +44,8 @@ SdkIdeRequests: "SdkIdeRequests" {
   "+ start(operation, payload)": ""
 }
 
-SdkResultProvider -> SdkDeliveryPlanning: "discovery and review"
-SdkResultProvider -> SdkDeliverySubmission: "approved submission"
+SdkResultProvider -> SdkDeliveryPlanning: "planning"
+SdkResultProvider -> SdkDeliverySubmission: "submission and status"
 SdkDeliveryPlanning -> SdkSavedReceipts: "exact package digests and variant"
 SdkDeliveryPlanning -> SdkIdeRequests: "channels and plan"
 SdkDeliverySubmission -> SdkIdeRequests: "submit and status"

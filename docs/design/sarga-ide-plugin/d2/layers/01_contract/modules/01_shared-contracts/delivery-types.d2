@@ -9,6 +9,7 @@ DistributionPort: "«interface»\nDistributionPort" {
   "+ channels(target) → Result<List<DeliveryChannel>>": ""
   "+ prepare(request) → Result<DeliveryPlan>": ""
   "+ submit(plan, grant) → Operation<DeliveryReceipt>": ""
+  "+ status(receipt) → Result<DeliveryReceipt>": ""
 }
 
 DeliveryChannel: "«record»\nDeliveryChannel" {
