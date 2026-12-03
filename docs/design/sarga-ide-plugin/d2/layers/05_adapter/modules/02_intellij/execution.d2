@@ -166,3 +166,13 @@ LaunchInputs: "«record»\nLaunchInputs" {
 IntellijRunDebugViews -> IntellijRunSelection: "reviews launch inputs"
 IntellijRunSelection -> LaunchInputs: "selects"
 IntellijRunSelection -> SargaWorkflowServer: "queries SDK destinations"
+
+IntellijRuntimeInspection: "IntellijRuntimeInspection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ show(run, capture)": ""
+  "- inspect(run, savedReceipt)": ""
+  "- capture(run, target)": ""
+}
+
+IntellijRunDebugViews -> IntellijRuntimeInspection: "opens runtime evidence"

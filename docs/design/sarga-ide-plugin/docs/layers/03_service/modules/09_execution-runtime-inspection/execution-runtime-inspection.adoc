@@ -70,6 +70,8 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAADUIAAAiACAIAAADIbStgAAAALWV
 
 === Inspect and capture
 
+The installed desktop SDK returns boundary, process and generated source evidence for managed Blender runs. The editor reviews the exact live checkpoint and profile before saving a trace. Capture returns a verified receipt. Opening that receipt reads the same checkpoint after the active process has ended.
+
 . Resolve the selected run, role, world, entity and observation sequence. Accept observations with their reported runtime mode and effective settings.
 . Route an authorized capture or native tool handoff to the selected SDK. Validate the returned scope and preserve progress and failure diagnostics.
 . Compare saved captures of the same kind. Highlight runtime condition differences. For recorded PNG and JPEG screenshots, verify the bytes and report the dimension change or differing pixel count.

@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** Reads ordered SDK checkpoints and releases an observation independently of the underlying run. */
 internal class SdkDebugSession(
-    private val selected: SdkDebugRun,
+    private val selected: SdkRunBinding,
     native: JsonNode,
 ) {
     private val watching = AtomicBoolean()

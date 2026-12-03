@@ -9,6 +9,7 @@ import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
 import { VsCodeTesting } from "./VsCodeTesting";
 import { ReadOnlyViews } from "./ReadOnlyViews";
+import { VsCodeRuntimeInspection } from "./VsCodeRuntimeInspection";
 
 type DebugSelection =
     | { readonly request: BuildRunRequest; readonly role: string }
@@ -17,14 +18,17 @@ type DebugSelection =
 export class VsCodeRunDebugViews {
     private readonly approvals = new Map<string, { target: TargetRef; selection: DebugSelection }>();
     private readonly observed = new Map<string, RunRef>();
+    private readonly inspection: VsCodeRuntimeInspection;
 
     constructor(
         private readonly context: vscode.ExtensionContext,
         private readonly requests: SargaRequests,
         private readonly projects: VsCodeProjectActions,
         private readonly output: vscode.LogOutputChannel,
-        private readonly views: ReadOnlyViews,
-    ) {}
+        views: ReadOnlyViews,
+    ) {
+        this.inspection = new VsCodeRuntimeInspection(requests, views);
+    }
 
     bind(): vscode.Disposable[] {
         return [
@@ -183,30 +187,7 @@ export class VsCodeRunDebugViews {
 
     private async runtime(capture: boolean): Promise<void> {
         const run = await this.pickRun();
-        const target = run?.build.target;
-        if (!run || !target) return;
-        if (!vscode.workspace.isTrusted) throw new Error("Trust the workspace before querying a running Sarga process.");
-        const world = await vscode.window.showInputBox({ title: "Runtime world", placeHolder: "Use the selected run's active world" });
-        if (world === undefined) return;
-        const topics = await vscode.window.showQuickPick([
-            "camera", "mesh", "material", "lighting", "animation", "effects", "ui", "gameplay",
-        ], { title: "Runtime inspection scope", canPickMany: true });
-        if (!topics) return;
-        const query = { run, world: world || undefined, topics };
-        if (!capture) {
-            const observation = await this.requests.read("sarga/runtime/inspect", query);
-            await this.views.open("Sarga runtime observation", JSON.stringify(observation, null, 2));
-            return;
-        }
-        const kind = await vscode.window.showQuickPick(["screenshot", "recording", "frame-capture", "profile"], {
-            title: "Runtime evidence",
-        });
-        if (!kind) return;
-        const grant = await reviewGrant(target.workspace, "inspection.capture", target.graphFingerprint,
-            "Capture evidence for this runtime?", `${run.id} · ${run.role} · ${kind}`);
-        if (!grant) return;
-        const evidence = await this.requests.run("sarga/runtime/capture", { query, kind, grant }, "Capturing runtime evidence");
-        await this.views.open("Sarga runtime evidence", JSON.stringify(evidence, null, 2));
+        if (run?.build.target) await this.inspection.show(run, run.build.target, capture);
     }
 
     private async debug(target: TargetRef, request: "launch" | "attach", selection: DebugSelection): Promise<void> {

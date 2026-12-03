@@ -6,16 +6,12 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.execution.ui.ConsoleView
 import com.intellij.execution.ui.ConsoleViewContentType
@@ -118,23 +114,7 @@ internal class IntellijRunDebugViews(private val project: Project) {
 
     suspend fun inspect(capture: Boolean) {
         val run = chooseRun() ?: return
-        val target = checkNotNull(run.build.target)
-        val world = requests.text("Runtime World", "World name, if required", "") ?: return
-        val topic = requests.choose("Runtime Inspection", listOf("camera", "mesh", "material", "lighting", "animation", "effects", "ui", "gameplay")) { it }
-            ?: return
-        val query = InspectionQuery(run, world.ifBlank { null }, null, setOf(topic), null)
-        if (!capture) {
-            val view = requests.query<RuntimeObservation>(query, SargaWorkflowServer::inspect)
-            views.show("Inspect ${run.role}", "${view.mode} · observation ${view.sequence}\n${wireJson.toJson(view.values)}")
-        } else {
-            val kind = requests.choose("Sarga Runtime Capture", listOf("screenshot", "recording", "frame", "profile")) { it }
-                ?: return
-            val grant = requests.review(target.workspace, "inspection.capture", target.graphFingerprint,
-                "Capture $kind for $topic from ${run.role} on ${run.destinationId}?") ?: return
-            val output = requests.run<RuntimeCapture>("Capture Sarga $kind", CaptureRequest(query, kind, null, grant),
-                send = SargaWorkflowServer::capture)
-            views.show("Runtime capture", IntellijEvidenceViews.describe(output.artefact, output.settings))
-        }
+        IntellijRuntimeInspection(requests, views).show(run, capture)
     }
 
     private suspend fun launchSaved(target: TargetRef) {

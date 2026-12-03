@@ -42,6 +42,7 @@ internal class CaptureOperation(
             (request.query.world == null || request.query.world == capture.world) &&
             (request.query.entity == null || request.query.entity == capture.entity) &&
             (request.query.observedAt == null || request.query.observedAt == capture.observationSequence) &&
+            (request.reviewedObservation?.revision?.let { it == capture.observationRevision } != false) &&
             capture.artefact.producer == id
 
     companion object {

@@ -33,12 +33,12 @@ internal class SdkNativeDebugger(
                 }
 
                 else -> {
-                    attachNative(SdkDebugRun(channel, run, request.world))
+                    attachNative(SdkRunBinding(channel, run, request.world))
                 }
             }
         }
 
-    private fun SdkOperation<DebugSnapshot>.attachNative(run: SdkDebugRun): Result<DebugSnapshot> {
+    private fun SdkOperation<DebugSnapshot>.attachNative(run: SdkRunBinding): Result<DebugSnapshot> {
         if (isCancelled) return sdkCancelled()
         val binding = run.binding()
         return when (
@@ -69,7 +69,7 @@ internal class SdkNativeDebugger(
     }
 
     private fun acceptAttachment(
-        run: SdkDebugRun,
+        run: SdkRunBinding,
         binding: Map<String, String>,
         result: JsonNode,
         cancelled: Boolean,

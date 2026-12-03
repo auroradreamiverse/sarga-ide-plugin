@@ -1,0 +1,53 @@
+# SDK runtime observations and trace receipts
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkNativeInspection: "SdkNativeInspection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ inspect(query) → Result<RuntimeObservation>": ""
+  "+ capture(request) → Operation<RuntimeCapture>": ""
+}
+
+SdkRunBinding: "SdkRunBinding" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ scope: SdkBuildScope": ""
+  "+ requests: SdkIdeRequests": ""
+  "+ binding() → Map<String, String>": ""
+}
+
+SdkRuntimeObservation: "SdkRuntimeObservation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(query) → Result<RuntimeObservation>": ""
+}
+
+SdkRuntimeCapture: "SdkRuntimeCapture" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ capture(reviewed, operation) → Result<RuntimeCapture>": ""
+}
+
+RuntimeObservation: "RuntimeObservation" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ sequence, revision, profile": ""
+  "+ values, sources, settings": ""
+}
+
+RuntimeCapture: "RuntimeCapture" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ artefact: ArtefactRef": ""
+  "+ observationSequence, observationRevision": ""
+  "+ profile, settings": ""
+}
+
+SdkNativeInspection -> SdkRunBinding: "binds the reviewed run"
+SdkNativeInspection -> SdkRuntimeObservation: "reads live or saved"
+SdkNativeInspection -> SdkRuntimeCapture: "saves reviewed trace"
+SdkRuntimeObservation -> RuntimeObservation: "projects SDK evidence"
+SdkRuntimeCapture -> RuntimeCapture: "returns verified receipt"
+SdkRuntimeCapture -> RuntimeObservation: "pins approved checkpoint"

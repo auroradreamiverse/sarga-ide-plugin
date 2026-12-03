@@ -6,21 +6,22 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.util.UUID
 
-/** Reuses the recorded SDK owner when the DAP adapter and language server run in separate processes. */
-internal class SdkDebugRun(
+/** Binds debugger and inspection requests to the reviewed run in its owning SDK session. */
+internal class SdkRunBinding(
     channel: SdkConnection,
     val run: RunRef,
     val world: String?,
 ) {
     val review: SdkRunReview = checkNotNull(run.sdkReview)
+    val scope: SdkBuildScope
     val requests: SdkIdeRequests
 
     init {
         val target = checkNotNull(run.build.target)
         require(target.workspace == channel.workspace && SESSION_NAME.matches(review.hostSession)) {
-            "The debugger requires a reviewed run in the selected workspace."
+            "Select a reviewed SDK run in the active workspace."
         }
-        val scope = SdkBuildScope.resolve(target)
+        scope = SdkBuildScope.resolve(target)
         val declarations = scope.root.resolve("sarga.project.json")
         require(
             Files.isRegularFile(declarations, NOFOLLOW_LINKS) && artefactDigest(declarations) == review.graphRevision,

@@ -2,7 +2,6 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCheckpoint
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSourceEvidence
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import com.fasterxml.jackson.databind.JsonNode
 
@@ -68,28 +67,11 @@ internal fun DebugSnapshot.applyCheckpoint(
     }
     val evidence =
         event
-            .get("sourceMap")
-            ?.also { require(it.isArray) }
-            ?.map { record ->
-                DebugSourceEvidence(
-                    sdkIdeText(record, "unitId"),
-                    sdkIdeText(record, "nativeInputId"),
-                    record.path("generatedDigest").textValue(),
-                    record.path("firstLine").takeIf(JsonNode::isInt)?.intValue(),
-                    record.path("lastLine").takeIf(JsonNode::isInt)?.intValue(),
-                    record.path("authored").path("file").textValue(),
-                    record
-                        .path("authored")
-                        .path("line")
-                        .takeIf(JsonNode::isInt)
-                        ?.intValue(),
-                    record
-                        .path("authored")
-                        .path("column")
-                        .takeIf(JsonNode::isInt)
-                        ?.intValue(),
-                )
-            }.orEmpty()
+            .get(
+                "sourceMap",
+            )?.also { require(it.isArray) }
+            ?.map { sdkSourceEvidence(it, "authored") }
+            .orEmpty()
     val checkpoint =
         DebugCheckpoint(
             event.long("sequence"),

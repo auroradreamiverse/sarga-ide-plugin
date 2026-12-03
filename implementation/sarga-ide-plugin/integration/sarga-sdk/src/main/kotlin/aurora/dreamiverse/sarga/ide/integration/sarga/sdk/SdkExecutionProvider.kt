@@ -33,6 +33,7 @@ internal class SdkExecutionProvider(
     private val root = Path.of(channel.workspace.root)
     private val compileSelection = SdkCompileSelection(channel, mapper, root)
     private val declaredBuild = SdkNativeBuild(channel)
+    private val inspection = SdkNativeInspection(channel)
     private val missingCompileCommand = if ("compile" in channel.commands) null else "the native compile command"
 
     @Suppress("TooGenericExceptionCaught")
@@ -104,10 +105,12 @@ internal class SdkExecutionProvider(
 
     override fun detach(run: RunRef): Result<Unit> = channel.debugger.detach(run)
 
-    override fun inspect(query: InspectionQuery): Result<RuntimeObservation> = channel.unsupported("live runtime inspection")
-    override fun capture(request: CaptureRequest): Operation<RuntimeCapture> = channel.unsupportedOperation("runtime captures")
+    override fun inspect(query: InspectionQuery): Result<RuntimeObservation> = inspection.inspect(query)
+
+    override fun capture(request: CaptureRequest): Operation<RuntimeCapture> = inspection.capture(request)
+
     override fun openNative(run: RunRef, tool: String, grant: ActionGrant): Result<Uri> =
-        channel.unsupported("opening a native runtime inspector")
+        inspection.openNative(run, tool, grant)
 
     private fun supportsCompile(request: BuildRequest): Boolean =
         request.action == "compile" && missingCompileCommand == null &&

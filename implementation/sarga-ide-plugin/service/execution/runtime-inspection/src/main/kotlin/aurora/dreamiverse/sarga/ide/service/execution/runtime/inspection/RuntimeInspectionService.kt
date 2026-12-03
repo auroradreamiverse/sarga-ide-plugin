@@ -34,8 +34,8 @@ class RuntimeInspectionService(private val sdk: SdkInspectionAccess) : RuntimeIn
     }
 
     override fun capture(request: CaptureRequest): Operation<RuntimeCapture> {
-        if (!valid(request.query) || request.kind.isBlank() ||
-            request.duration?.let { it.isZero || it.isNegative } == true) {
+        val live = valid(request.query) && request.query.recordedReceiptId == null
+        if (!live || request.kind.isBlank() || request.duration?.isPositive == false) {
             return CaptureOperation.rejected(inspectionFailure("inspection.capture-selection", "Choose a capture kind and valid run scope."))
         }
         if (!authorized(request.grant, request.query.run, "inspection.capture")) {
@@ -59,7 +59,8 @@ class RuntimeInspectionService(private val sdk: SdkInspectionAccess) : RuntimeIn
 
     private fun valid(query: InspectionQuery): Boolean =
         validRun(query.run) && query.world?.isBlank() != true && query.entity?.isBlank() != true &&
-            query.topics.none(String::isBlank) && query.observedAt?.let { it >= 0 } != false
+            query.topics.none(String::isBlank) && query.observedAt?.let { it >= 0 } != false &&
+            query.recordedReceiptId?.isBlank() != true
 
     private fun authorized(grant: ActionGrant, run: RunRef, action: String): Boolean {
         val target = run.build.target ?: return false

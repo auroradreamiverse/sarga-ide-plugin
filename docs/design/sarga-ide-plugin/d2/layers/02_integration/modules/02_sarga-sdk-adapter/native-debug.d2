@@ -12,7 +12,7 @@ SdkNativeDebugger: "SdkNativeDebugger" {
   "+ detach(run) → Result<Unit>": ""
 }
 
-SdkDebugRun: "SdkDebugRun" {
+SdkRunBinding: "SdkRunBinding" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ binding() → Map<String, String>": ""
@@ -60,9 +60,9 @@ DebugSourceEvidence: "DebugSourceEvidence" {
   "+ authoredFile, authoredLine, authoredColumn": ""
 }
 
-SdkNativeDebugger -> SdkDebugRun: "selects run"
+SdkNativeDebugger -> SdkRunBinding: "selects run"
 SdkNativeDebugger -> SdkDebugSession: "tracks session"
-SdkDebugRun -> SdkRunReview: "reuses owning CLI session"
+SdkRunBinding -> SdkRunReview: "reuses owning CLI session"
 SdkDebugSession -> SdkDebugPage: "validates ordered pages"
 SdkDebugPage -> DebugCheckpoint: "projects SDK evidence"
 DebugCheckpoint -> DebugSourceEvidence: "carries"

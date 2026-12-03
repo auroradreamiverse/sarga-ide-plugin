@@ -202,6 +202,18 @@ export interface RunSession {
     readonly outputs: readonly ArtefactRef[];
 }
 
+export interface RuntimeObservation {
+    readonly mode: string;
+    readonly sequence: number;
+    readonly revision?: string;
+    readonly profile?: string;
+}
+
+export interface RuntimeCapture {
+    readonly artefact: ArtefactRef;
+    readonly observationSequence?: number;
+}
+
 export interface TestCaseRef {
     readonly id: string;
     readonly suite: string;
