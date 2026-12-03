@@ -14,7 +14,7 @@ internal object SdkArtefactPreview {
     fun receipt(view: ArtefactView): Result<ArtefactView> {
         val file = Path.of(view.ref.uri)
         return when {
-            view.metadata["directory"] == "true" -> Result.success(view)
+            view.metadata["directory"] == "true" -> SdkUnrealArtefactPreview.open(file, view) ?: Result.success(view)
             artefactDigest(file) != view.ref.identity -> modifiedArtefact()
             else -> showSavedFile(file, view)
         }
@@ -40,7 +40,7 @@ internal object SdkArtefactPreview {
             }
 
             else -> {
-                Result.success(verified)
+                SdkUnrealArtefactPreview.open(file, verified) ?: Result.success(verified)
             }
         }
     }

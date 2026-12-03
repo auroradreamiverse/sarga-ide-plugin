@@ -67,6 +67,16 @@ internal class SdkReceiptRecord(
             put("formatVersion", version.asText())
             for (field in fields) record.path(field).textValue()?.let { put(field, it) }
             for (field in extensions) record.get(field)?.let { put(field, it.toString()) }
+            record
+                .path("workflow")
+                .path("pipelineRef")
+                .textValue()
+                ?.let { put("pipelineRef", it) }
+            record
+                .path("workflow")
+                .path("outputId")
+                .textValue()
+                ?.let { put("workflowOutputId", it) }
         }
 
     private companion object {

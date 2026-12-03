@@ -43,15 +43,19 @@ internal class IntellijCreativeViews(private val project: Project) {
         val selected =
             requests.choose("Saved Artefact", readSavedArtefacts(requests, target)) { view ->
                 listOfNotNull(
+                    view.ref.uri.path
+                        ?.trimEnd('/')
+                        ?.substringAfterLast('/'),
                     view.ref.format,
                     view.metadata["availability"],
                     view.metadata["stageId"],
                     view.ref.receiptId,
-                    view.ref.uri.toString(),
+                    view.metadata["pipelineRef"],
                 ).joinToString(" · ")
             } ?: return
         val artefact = requests.query<ArtefactView>(selected.ref, SargaWorkflowServer::artefact)
-        val title = if (artefact.reconstructed) "Reconstructed Artefact" else "Saved Artefact"
+        val defaultTitle = if (artefact.reconstructed) "Reconstructed Artefact" else "Saved Artefact"
+        val title = artefact.metadata["nativeKind"] ?: defaultTitle
         val summary =
             IntellijEvidenceViews.describe(artefact.ref, artefact.metadata, artefact.diagnostics, artefact.entries)
         val provenance =

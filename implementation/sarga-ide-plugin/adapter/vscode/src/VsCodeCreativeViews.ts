@@ -38,12 +38,13 @@ export class VsCodeCreativeViews {
         const choices = await readSavedArtefacts(this.requests, target);
         const selected = await vscode.window.showQuickPick(choices.map(view => ({
             ...option(view.ref),
-            label: [view.ref.format, view.metadata.availability, view.metadata.stageId].filter(Boolean).join(" · "),
-            detail: [view.ref.receiptId, view.ref.identity].filter(Boolean).join(" · "),
+            label: vscode.Uri.parse(view.ref.uri).path.replace(/\/$/, "").split("/").pop() || view.ref.format,
+            description: [view.ref.format, view.metadata.availability, view.metadata.stageId].filter(Boolean).join(" · "),
+            detail: [view.metadata.pipelineRef, view.ref.receiptId].filter(Boolean).join(" · "),
         })), { title: "Saved Sarga artefact" });
         if (!selected) return;
         const view = await this.requests.read<ArtefactView>("sarga/artefacts/open", selected.ref);
-        const heading = view.reconstructed ? "Sarga reconstructed view" : "Sarga saved artefact";
+        const heading = view.metadata.nativeKind ?? (view.reconstructed ? "Sarga reconstructed view" : "Sarga saved artefact");
         const provenance = [
             ...view.sources.map(source => `Source · ${source}`),
             ...view.dependencyReceiptIds.map(receipt => `Input receipt · ${receipt}`),

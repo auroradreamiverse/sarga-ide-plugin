@@ -46,3 +46,15 @@ SdkArtefactPreview: "SdkArtefactPreview" {
   "+ receipt(view) → Result<ArtefactView>": ""
   "+ archive(path, view) → ArtefactView": ""
 }
+
+SdkUnrealArtefactPreview: "SdkUnrealArtefactPreview" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ open(path, view) → Result<ArtefactView>?": ""
+  "- document(path, view)": ""
+  "- binary(path, view)": ""
+  "- directory(path, view)": ""
+}
+
+SdkArtefactPreview -> SdkUnrealArtefactPreview: "reads verified native artefacts"
+SdkUnrealArtefactPreview -> ArtefactView: "adds native metadata"
