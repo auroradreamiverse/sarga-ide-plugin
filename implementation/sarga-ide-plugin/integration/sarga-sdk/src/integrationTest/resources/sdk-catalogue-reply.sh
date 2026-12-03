@@ -13,6 +13,9 @@ case "${1-}:${2-}:${3-}:${4-}:$fault" in
     --help::::missing-version-command)
         transform='/^  --version /d'
         ;;
+    --help::::missing-compile-command)
+        transform='/^  compile  /d'
+        ;;
     --help::::missing-operation-search)
         transform='/^  run search /d'
         ;;

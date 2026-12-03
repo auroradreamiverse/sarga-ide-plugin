@@ -56,7 +56,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAE3AAABOsCAIAAABNXJvRAAAALWV
 |`SdkDocumentationBrowser`
 |Class
 |`integration.sarga-sdk`
-|Runs the SDK's public documentation command without opening an external browser. Publishes an HTTP loopback address with a valid port and without credentials. Releases the child process on an invalid reply, view close or workspace close.
+|Runs the SDK's public documentation command without opening an external browser. Publishes an HTTP loopback address with a valid port and without credentials. When startup ends before an address is available, preserves stderr, falls back to stdout or the exit status, and treats a native interruption as cancellation. Releases the child process on an invalid reply, view close or workspace close.
 |`browse(request: DocumentationViewRequest) → Operation<DocumentationView>` +
 `close(view: DocumentationView) → Result<Unit>`
 |`SdkConnection`, `SdkOperation`
@@ -288,7 +288,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACNoAAAfkCAIAAAAOa3KaAAAABmJ
 
 === Validate and compile a runnable selection
 
-. Verify the approved action and workspace against the current graph revision. Require a confirmation and a nonblank graph revision. Check the dialect, variant, platform and profile before compiling.
+. Verify the approved action and workspace against the current graph revision. Require a confirmation and a nonblank graph revision. Report when the selected SDK lacks the compile command. Check the dialect, variant, platform and profile before compiling.
 . Search the SDK's runnable operation and pipeline catalogues for the exact selector. Report native catalogue failures. If the selection has no runnable declaration, identify the declared Gradle compile task as the build route for a model target.
 . Invoke `compile --target` for the reviewed runnable selector. Verify that the published JAR resolves inside the workspace before recording its receipt.
 

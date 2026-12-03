@@ -31,12 +31,13 @@ internal class SdkExecutionProvider(
 ) : SdkBuildAccess, SdkDebugAccess, SdkInspectionAccess {
     private val root = Path.of(channel.workspace.root)
     private val compileSelection = SdkCompileSelection(channel, mapper, root)
+    private val missingCompileCommand = if ("compile" in channel.commands) null else "the native compile command"
 
     override fun check(request: BuildRequest): Result<List<Diagnostic>> = try {
         if (!approved(request)) {
             sdkFailure("sdk.unapproved", "Select and approve the exact Sarga compile request.")
         } else if (!supportsCompile(request)) {
-            channel.unsupported("validation of the requested compile selection")
+            channel.unsupported(missingCompileCommand ?: "validation of the requested compile selection")
         } else {
             compileSelection.check(request.target, selector(request.target))
         }
@@ -49,7 +50,9 @@ internal class SdkExecutionProvider(
             if (!approved(request)) {
                 sdkFailure("sdk.unapproved", "Approve the Sarga build for this target.")
             } else if (!supportsCompile(request)) {
-                channel.unsupported("compilation for the requested dialect, variant, platform or profile")
+                val feature =
+                    missingCompileCommand ?: "compilation for the requested dialect, variant, platform or profile"
+                channel.unsupported(feature)
             } else {
                 val output = channel.outputDirectory("build/sarga/ide/$id").resolve("code.jar")
                 val reply = execute(channel, projectCommand("compile", "--target", selector(request.target), "--jar", output.toString()))
@@ -84,8 +87,9 @@ internal class SdkExecutionProvider(
         channel.unsupported("opening a native runtime inspector")
 
     private fun supportsCompile(request: BuildRequest): Boolean =
-        request.action == "compile" && "compile" in channel.commands && request.target.dialect == SourceDialect.KOTLIN &&
-            request.variant == request.target.target && request.profile == null &&
+        request.action == "compile" && missingCompileCommand == null &&
+            request.target.dialect == SourceDialect.KOTLIN && request.variant == request.target.target &&
+            request.profile == null &&
             request.platform in setOf("jvm", System.getProperty("os.name")) &&
             request.architecture in setOf("any", System.getProperty("os.arch"))
 

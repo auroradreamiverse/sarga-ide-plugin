@@ -12,6 +12,8 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.IOException
 import java.net.HttpURLConnection.HTTP_OK
 import java.net.URI
@@ -106,7 +108,16 @@ class SdkDocumentationIntegrationTest {
         SargaSdkAdapter().use { adapter ->
             HttpClient.newHttpClient().use { client ->
                 val request = DocumentationViewRequest(target)
-                for (mode in listOf("remote-address", "unusable-port", "credentials", "wrong-scheme", "invalid-uri")) {
+                val modes =
+                    listOf(
+                        "remote-address",
+                        "missing-authority",
+                        "unusable-port",
+                        "credentials",
+                        "wrong-scheme",
+                        "invalid-uri",
+                    )
+                for (mode in modes) {
                     Files.deleteIfExists(address)
                     Files.writeString(fault, mode)
                     val result = terminal(adapter.browseDocs(request)) as Result.Failure
@@ -129,18 +140,25 @@ class SdkDocumentationIntegrationTest {
         }
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(strings = ["silent-failure", "stdout-failure"])
     @EnabledOnOs(OS.LINUX, OS.MAC)
-    fun explainsWhenTheNativeDocumentationCommandExitsWithoutAnAddressOrErrorText() {
+    fun preservesTheDocumentationStartupFailureWhenNoAddressIsPublished(mode: String) {
         val project = InstalledSdkProject(root)
         val launcher = writeSdkLauncher(root, "/sdk-documentation-reply.sh")
         val target = project.initialize().copy(sdk = launcher.toString())
-        Files.writeString(launcher.resolveSibling("fault"), "silent-failure")
+        Files.writeString(launcher.resolveSibling("fault"), mode)
         SargaSdkAdapter().use { adapter ->
             val result = terminal(adapter.browseDocs(DocumentationViewRequest(target))) as Result.Failure
             val diagnostic = result.diagnostics.single()
             assertEquals("sdk.docs", diagnostic.code)
-            assertEquals("Sarga did not publish a documentation site.", diagnostic.message)
+            if (mode == "silent-failure") {
+                val status = Files.readString(launcher.resolveSibling("native-exit-status")).trim()
+                val message = "The Sarga documentation command exited with code $status without publishing a site."
+                assertEquals(message, diagnostic.message)
+            } else {
+                assertTrue(diagnostic.message.contains("No documentation plans"), diagnostic.message)
+            }
         }
     }
 
@@ -167,9 +185,10 @@ class SdkDocumentationIntegrationTest {
         }
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
     @EnabledOnOs(OS.LINUX, OS.MAC)
-    fun cancellingBeforeTheViewIsPublishedStopsItsNativeServer() {
+    fun cancellingBeforeTheViewIsPublishedStopsItsNativeServer(nativeInterrupt: Boolean) {
         val project = InstalledSdkProject(root)
         val launcher = writeSdkLauncher(root, "/sdk-documentation-reply.sh")
         val target = project.initialize().copy(sdk = launcher.toString())
@@ -191,8 +210,25 @@ class SdkDocumentationIntegrationTest {
                         URI(Files.readString(address).trim())
                     }
                 assertEquals(HTTP_OK, fetch(client, native).statusCode())
-                assertEquals(Result.Success(Unit), operation.cancel())
+                if (nativeInterrupt) {
+                    val arguments = listOf("-C", Path.of(target.workspace.root).toString(), "docs", "--no-open")
+                    val process =
+                        ProcessHandle.current().descendants().use { children ->
+                            val handles = children.iterator().asSequence()
+                            handles.first { handle ->
+                                val actual = handle.info().arguments().orElse(emptyArray())
+                                actual.asList() == arguments
+                            }
+                        }
+                    assertEquals(0, ProcessBuilder("/bin/kill", "-INT", process.pid().toString()).start().waitFor())
+                } else {
+                    assertEquals(Result.Success(Unit), operation.cancel())
+                }
                 val failure = terminal(operation) as Result.Failure
+                if (nativeInterrupt) {
+                    val status = Files.readString(launcher.resolveSibling("native-exit-status")).trim()
+                    assertEquals("130", status)
+                }
                 assertEquals("sdk.cancelled", failure.diagnostics.single().code)
                 assertEquals(OperationPhase.CANCELLED, operation.events().use { it.toList().last().phase })
                 awaitClosed(client, native)

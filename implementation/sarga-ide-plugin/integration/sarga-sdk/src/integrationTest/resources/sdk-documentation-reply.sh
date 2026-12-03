@@ -14,10 +14,19 @@ fi
 
 case "$fault" in
     silent-failure)
-        exec "$installed_sdk" "$@" >/dev/null 2>&1
+        status=0
+        "$installed_sdk" "$@" >/dev/null 2>&1 || status=$?
+        printf '%s\n' "$status" > "$directory/native-exit-status"
+        exit "$status"
+        ;;
+    stdout-failure)
+        exec "$installed_sdk" "$@" 2>&1
         ;;
     remote-address)
         address='http://example.invalid:8000'
+        ;;
+    missing-authority)
+        address='http:/127.0.0.1:8000'
         ;;
     unusable-port)
         address='http://127.0.0.1:65536'
@@ -39,7 +48,11 @@ case "$fault" in
         ;;
 esac
 
-"$installed_sdk" "$@" | while IFS= read -r line; do
+(
+    status=0
+    "$installed_sdk" "$@" || status=$?
+    printf '%s\n' "$status" > "$directory/native-exit-status"
+) | while IFS= read -r line; do
     case "$line" in
         'Open: '*)
             printf '%s\n' "${line#Open: }" > "$directory/native-address"
@@ -50,3 +63,4 @@ esac
             ;;
     esac
 done
+exit "$(cat "$directory/native-exit-status")"

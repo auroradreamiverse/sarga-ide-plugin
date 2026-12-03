@@ -47,30 +47,35 @@ internal class SdkDocumentationBrowser(private val channel: SdkConnection) {
         return Result.success(Unit)
     }
 
-    private fun awaitAddress(child: Process): Result<URI> {
+    private fun SdkOperation<DocumentationView>.awaitAddress(child: Process): Result<URI> {
         val address = CompletableFuture<Result<URI>>()
         val errorOutput = FutureTask { child.errorStream.bufferedReader(Charsets.UTF_8).use { it.readText().trim() } }
         Thread.startVirtualThread(errorOutput)
         Thread.startVirtualThread {
             try {
+                val stdout = StringBuilder()
                 child.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
                     lines.forEach { line ->
-                        if (!address.isDone && line.startsWith("Open: ")) {
-                            val uri = URI(line.removePrefix("Open: ").trim())
-                            require(
-                                uri.scheme == "http" && uri.host?.removeSurrounding("[", "]") in localHosts &&
-                                    uri.userInfo == null && uri.port in 1..MAX_TCP_PORT,
-                            ) {
-                                "The SDK documentation process did not return a valid HTTP loopback address."
+                        if (!address.isDone) {
+                            val uri = readAddress(line)
+                            if (uri == null) {
+                                stdout.appendLine(line)
+                            } else {
+                                address.complete(Result.success(uri))
                             }
-                            address.complete(Result.success(uri))
                         }
                     }
                 }
                 if (!address.isDone) {
                     SdkConnection.terminate(child)
-                    val error = errorOutput.get()
-                    address.complete(sdkFailure("sdk.docs", error.ifBlank { "Sarga did not publish a documentation site." }))
+                    val exit = child.waitFor()
+                    observeNativeExit(exit)
+                    val diagnostic = errorOutput.get().ifBlank { stdout.toString().trim() }
+                    val message =
+                        diagnostic.ifBlank {
+                            "The Sarga documentation command exited with code $exit without publishing a site."
+                        }
+                    address.complete(sdkFailure("sdk.docs", message))
                 }
             } catch (failure: Exception) {
                 address.complete(sdkFailure("sdk.docs", failure.message ?: failure.javaClass.simpleName))
@@ -79,7 +84,20 @@ internal class SdkDocumentationBrowser(private val channel: SdkConnection) {
         return address.get()
     }
 
+    private fun readAddress(line: String): URI? {
+        if (!line.startsWith(ADDRESS_PREFIX)) return null
+        val uri = URI(line.removePrefix(ADDRESS_PREFIX).trim())
+        require(
+            uri.scheme == "http" && uri.host?.removeSurrounding("[", "]") in localHosts &&
+                uri.userInfo == null && uri.port in 1..MAX_TCP_PORT,
+        ) {
+            "The SDK documentation process did not return a valid HTTP loopback address."
+        }
+        return uri
+    }
+
     private companion object {
+        const val ADDRESS_PREFIX = "Open: "
         const val MAX_TCP_PORT = 65_535
         val localHosts = setOf("127.0.0.1", "::1", "localhost")
     }

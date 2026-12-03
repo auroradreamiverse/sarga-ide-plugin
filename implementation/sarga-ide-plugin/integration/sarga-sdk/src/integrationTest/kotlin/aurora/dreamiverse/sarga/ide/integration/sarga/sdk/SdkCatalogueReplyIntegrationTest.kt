@@ -122,6 +122,13 @@ class SdkCatalogueReplyIntegrationTest {
             BuildRequest(target, target.target, "pipeline", "jvm", "any", null, "compile", grant(target, "compile"))
 
         SargaSdkAdapter().use { adapter ->
+            Files.writeString(fault, "missing-compile-command")
+            assertFailure(adapter.check(build), "sdk.unsupported", "the native compile command")
+            val terminal = adapter.build(build).events().use { events -> checkNotNull(events.toList().last().terminal) }
+            assertFailure(terminal, "sdk.unsupported", "the native compile command")
+            assertFalse(Files.exists(project.root.resolve("build/sarga/ide")))
+            adapter.close(target.workspace)
+
             Files.writeString(fault, "missing-search-commands")
             assertFailure(adapter.check(build), "sdk.unsupported", "validation of the requested compile selection")
             adapter.close(target.workspace)
