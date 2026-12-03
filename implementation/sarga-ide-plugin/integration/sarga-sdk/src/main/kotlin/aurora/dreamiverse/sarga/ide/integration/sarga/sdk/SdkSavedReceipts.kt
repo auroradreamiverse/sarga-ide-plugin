@@ -4,6 +4,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReceiptProjectionSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReceiptProjectionValue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.fasterxml.jackson.databind.JsonNode
@@ -72,13 +74,31 @@ internal class SdkSavedReceipts(
         }
     }
 
-    private fun verified(
-        scope: SdkBuildScope,
-        ref: ArtefactRef,
-        reply: JsonNode,
-    ): Result<ArtefactView> {
-        val state = sdkIdeText(reply, "availability")
-        val receipt = SdkReceiptRecord(reply.required("receipt"), scope, state)
+    fun project(
+        scope: SdkBuildScope, ref: ArtefactRef, selection: ReceiptProjectionSelection,
+    ): Result<Page<ReceiptProjectionValue>> {
+        val request = buildMap {
+            put("receiptId", checkNotNull(ref.receiptId))
+            put("expectedDigest", ref.identity)
+            put("projection", buildMap {
+                put("kind", selection.kind.wireId)
+                put("version", selection.version)
+                put("limit", selection.limit)
+                selection.cursor?.let { put("cursor", it) }
+            })
+        }
+        val requests = channel.ideAt(scope.root).projectRequests(scope.target)
+        return when (val result = requests.query("receipts.open", request)) {
+            is Result.Failure -> result
+            is Result.Success -> {
+                verifyIdentity(scope, ref, result.value)
+                Result.success(SdkReceiptProjection.decode(ref, selection, result.value.required("projection")))
+            }
+        }
+    }
+
+    private fun verifyIdentity(scope: SdkBuildScope, ref: ArtefactRef, reply: JsonNode): ArtefactView {
+        val receipt = SdkReceiptRecord(reply.required("receipt"), scope, sdkIdeText(reply, "availability"))
         val view = receipt.summary(checkNotNull(ref.target), listOf(ref))
         val returned = view.ref
         require(
@@ -86,6 +106,16 @@ internal class SdkSavedReceipts(
                 returned.format == ref.format &&
                 (ref.nativeOperationId == null || returned.nativeOperationId == ref.nativeOperationId),
         ) { "Sarga returned a different saved output." }
+        return view
+    }
+
+    private fun verified(
+        scope: SdkBuildScope,
+        ref: ArtefactRef,
+        reply: JsonNode,
+    ): Result<ArtefactView> {
+        val state = sdkIdeText(reply, "availability")
+        val view = verifyIdentity(scope, ref, reply)
         if (state != "current") return unavailable(state)
         val content = URI(sdkIdeText(reply, "contentUri"))
         require(content == ref.uri && content.scheme == "file") { "Sarga returned an unrelated local output path." }

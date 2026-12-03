@@ -4,6 +4,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReceiptProjectionSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReceiptProjectionValue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkArtefactAccess
 import java.io.IOException
@@ -90,6 +92,21 @@ internal class SdkArtefactProvider(
             ref.receiptId != null -> openReceipt(ref)
             else -> openSavedFile(ref)
         }
+
+    @Suppress("TooGenericExceptionCaught")
+    override fun project(ref: ArtefactRef, selection: ReceiptProjectionSelection): Result<Page<ReceiptProjectionValue>> {
+        if (Thread.currentThread().isInterrupted) return sdkCancelled()
+        val selected = ref.target ?: return wrongWorkspace()
+        if (selected.workspace != workspace) return wrongWorkspace()
+        if (ref.receiptId == null) return sdkFailure("artefact.receipt", "Select an output with a durable SDK receipt.")
+        return try {
+            val scope = native.scope(selected)
+                ?: return sdkFailure("artefact.inventory", "Select the SDK project that published this receipt.")
+            native.project(scope, ref, selection)
+        } catch (failure: Exception) {
+            sdkFailure("artefact.projection", failure, "The SDK returned invalid saved output evidence.")
+        }
+    }
 
     @Suppress("TooGenericExceptionCaught")
     private fun openReceipt(ref: ArtefactRef): Result<ArtefactView> =

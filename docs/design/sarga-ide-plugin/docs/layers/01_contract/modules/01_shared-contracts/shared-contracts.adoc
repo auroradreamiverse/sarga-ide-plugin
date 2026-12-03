@@ -369,7 +369,8 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAC+YAAAJACAIAAAA18wpyAAAALWV
 |`shared.contracts`
 |Reads supported outputs using their actual format and recorded provenance.
 |`browse(query: ArtefactQuery) → Result<Page<ArtefactView>>` +
-`open(ref: ArtefactRef) → Result<ArtefactView>`
+`open(ref: ArtefactRef) → Result<ArtefactView>` +
+`project(ref: ArtefactRef, selection: ReceiptProjectionSelection) → Result<Page<ReceiptProjectionValue>>`
 |`ArtefactQuery`, `Result`, `Page`, `ArtefactView`, `ArtefactRef`
 
 |`SdkPipelineAccess`

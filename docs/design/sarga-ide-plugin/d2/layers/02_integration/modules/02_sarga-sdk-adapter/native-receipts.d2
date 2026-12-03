@@ -8,6 +8,7 @@ SdkArtefactProvider: "SdkArtefactProvider" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ browse(query) → Result<Page<ArtefactView>>": ""
   "+ open(ref) → Result<ArtefactView>": ""
+  "+ project(ref, selection) → Result<Page<ReceiptProjectionValue>>": ""
   "+ record(ref)": ""
 }
 
@@ -17,6 +18,7 @@ SdkSavedReceipts: "SdkSavedReceipts" {
   "+ scope(target) → SdkBuildScope?": ""
   "+ list(scope, query, known) → Result<Page<ArtefactView>>": ""
   "+ open(scope, ref) → Result<ArtefactView>": ""
+  "+ project(scope, ref, selection) → Result<Page<ReceiptProjectionValue>>": ""
 }
 
 SdkReceiptRecord: "SdkReceiptRecord" {
@@ -58,3 +60,10 @@ SdkUnrealArtefactPreview: "SdkUnrealArtefactPreview" {
 
 SdkArtefactPreview -> SdkUnrealArtefactPreview: "reads verified native artefacts"
 SdkUnrealArtefactPreview -> ArtefactView: "adds native metadata"
+
+SdkReceiptProjection: "SdkReceiptProjection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ decode(ref, selection, page) → Page<ReceiptProjectionValue>": ""
+}
+SdkSavedReceipts -> SdkReceiptProjection: "decodes typed, pinned evidence"

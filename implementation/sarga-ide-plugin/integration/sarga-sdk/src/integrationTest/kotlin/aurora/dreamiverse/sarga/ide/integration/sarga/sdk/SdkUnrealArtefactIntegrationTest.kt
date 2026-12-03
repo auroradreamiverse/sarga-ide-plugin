@@ -1,5 +1,8 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReceiptProjectionKind
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReceiptProjectionSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReceiptProjectionValue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -59,6 +62,11 @@ class SdkUnrealArtefactIntegrationTest {
                 if (stage == "descriptor") {
                     assertTrue(opened.representation.orEmpty().contains("PythonScriptPlugin"))
                 }
+                val projection = courseValue(provider.project(receipt.ref,
+                    ReceiptProjectionSelection(ReceiptProjectionKind.NATIVE_INVENTORY, limit = 1)))
+                val member = projection.items.single() as ReceiptProjectionValue.NativeEntry
+                assertEquals(receipt.ref.identity, member.digest)
+                assertEquals(Path.of(receipt.ref.uri).fileName.toString(), member.relativeLocator)
                 val unknownDigest = "0".repeat(receipt.ref.identity.length)
                 assertTrue(provider.open(receipt.ref.copy(identity = unknownDigest)) is Result.Failure)
             }
