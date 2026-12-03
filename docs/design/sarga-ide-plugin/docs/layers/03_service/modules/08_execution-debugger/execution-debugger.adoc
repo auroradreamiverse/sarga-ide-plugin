@@ -105,6 +105,12 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAEGYAAA1GCAIAAAB+MNMIAAAALWV
 . Use the server or client session to follow input, gameplay state, AI, physics or replication observations.
 . Preserve native coordinates and expose matched authored ranges when the mapping carries the exact build identity. Accept native locations in the same saved source and verified authored locations associated with a provider binding. Leave an unverified cross-source breakpoint pending. Detach releases the debugger binding and leaves a separately launched process running.
 
+=== Course runtime examples
+
+The Course Blueprint editor session binds the saved `Course.sarga` source to a node in `/Game/Beacon.Beacon`. At the first node, `self.BeaconCount` returns the authored `int32` value `41`. Step In reports the second node with a new stop revision and its own source range.
+
+The standalone Course client and dedicated server use one archive with the `:course-client` and `:course-server` entries. The SDK reports distinct native run IDs and process IDs for the two roles. The client's debugger session cannot issue commands to the server. Detaching and stopping the client leaves the server debugger usable.
+
 == Ownership rules
 
 * Keep live, paused and recorded data distinguishable. Use the actual provider’s supported controls and report limitations.
