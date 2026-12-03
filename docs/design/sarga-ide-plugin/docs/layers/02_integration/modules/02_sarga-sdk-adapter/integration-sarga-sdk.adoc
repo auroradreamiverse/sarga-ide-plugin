@@ -145,7 +145,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAADWAAAAZACAIAAADCEp1kAAAALWV
 |`SdkRunProvider`
 |Class
 |`integration.sarga-sdk`
-|Resolves local launch inputs, verifies the copied build, tracks the SDK process and captures its output and errors.
+|Resolves local launch inputs, verifies the copied build, and registers the SDK process under the workspace closure lock. Captures both streams and links a failure diagnostic to the stream that supplied it. Reports the native exit status when both streams are blank. Closing a workspace cancels its runs and clears their retained launch inputs.
 |`destinations(target) → Result<List<RunDestination>>` +
 `resolve(request) → Result<LaunchPlan>` +
 `launch(plan, grant) → Operation<RunSession>` +

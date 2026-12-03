@@ -77,15 +77,17 @@ class SdkLotusBandIntegrationTest {
         }
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
     @Timeout(NATIVE_TIMEOUT_SECONDS)
-    fun stopsTheExactLotusBandRunWhileBlenderIsActive() {
+    fun stopsTheExactLotusBandRunWhileBlenderIsActive(closeWorkspace: Boolean) {
         val project = copyLotusProject(root, "lotus-band")
         val target = target(project)
         SargaSdkAdapter().use { adapter ->
             val archive = checkNotNull(complete(adapter.build(buildRequest(target))).primary)
             val request = localRequest(target, archive)
             val plan = value(adapter.resolve(request))
+            val retainedRuns = value(adapter.bind(target)).run
             val operation = adapter.launch(plan, request.grant)
             val started =
                 operation.events().use { events ->
@@ -106,7 +108,12 @@ class SdkLotusBandIntegrationTest {
 
             val wrongRole = adapter.stop(run.copy(role = "unrelated")) as Result.Failure
             assertEquals("sdk.run-inactive", wrongRole.diagnostics.single().code)
-            assertEquals(Result.Success(Unit), adapter.stop(run))
+            assertSdkRunUnknown(adapter.resumeInputs(run.copy(role = "unrelated")))
+            if (closeWorkspace) {
+                adapter.close(target.workspace)
+            } else {
+                assertEquals(Result.Success(Unit), adapter.stop(run))
+            }
             val events = operation.events().use { it.toList() }
             val terminal = events.last()
             assertEquals(OperationPhase.CANCELLED, terminal.phase)
@@ -122,6 +129,7 @@ class SdkLotusBandIntegrationTest {
             adapter.close(target.workspace)
             assertSdkRunUnknown(adapter.stop(run))
             assertSdkRunUnknown(adapter.resumeInputs(run))
+            assertSdkRunUnknown(retainedRuns.resumeInputs(run))
         }
     }
 

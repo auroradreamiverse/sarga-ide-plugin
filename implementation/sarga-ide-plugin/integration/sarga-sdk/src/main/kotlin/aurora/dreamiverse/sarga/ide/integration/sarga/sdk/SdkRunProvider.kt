@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
@@ -103,10 +104,17 @@ internal class SdkRunProvider(private val channel: SdkConnection) : SdkRunAccess
             }
         val stdout = input.resolveSibling("stdout.log")
         val stderr = input.resolveSibling("stderr.log")
-        val child = channel.start(arguments, stdout, stderr)
-        attach(child)
         val selectedRole = selection.roles.singleOrNull() ?: "local"
-        val role = RunRef(id, build, plan.destination.id, selectedRole, child.pid().toString())
+        // Workspace closure cancels registered runs under the same lock.
+        val (child, role) =
+            synchronized(channel) {
+                val process = channel.start(arguments, stdout, stderr)
+                val run = RunRef(id, build, plan.destination.id, selectedRole, process.pid().toString())
+                attach(process)
+                inputs[run] = selection
+                active[run] = this
+                process to run
+            }
         val running =
             RunSession(
                 id,
@@ -116,8 +124,6 @@ internal class SdkRunProvider(private val channel: SdkConnection) : SdkRunAccess
                 emptyList(),
                 listOf(stdout.toUri(), stderr.toUri()),
             )
-        inputs[role] = selection
-        active[role] = this
         return try {
             publish("process-started", OperationPhase.RUNNING, snapshot = running)
             val exit = child.waitFor()
@@ -137,8 +143,7 @@ internal class SdkRunProvider(private val channel: SdkConnection) : SdkRunAccess
                 if (exit == 0 || isCancelled) {
                     emptyList()
                 } else {
-                    val failure = mapper.failure(SdkReply(exit, tail(stdout), tail(stderr)), selection.target)
-                    failure.diagnostics.map { it.copy(log = it.log ?: logs.lastOrNull()) }
+                    failureDiagnostics(exit, selection.target, stdout, stderr, logs)
                 }
             publish("process-exited", phase, snapshot = ended, outputs = logs, diagnostics = diagnostics)
             if (exit == 0 || isCancelled) Result.success(ended) else Result.Failure(diagnostics)
@@ -146,6 +151,24 @@ internal class SdkRunProvider(private val channel: SdkConnection) : SdkRunAccess
             active.remove(role)
             SdkConnection.terminate(child)
         }
+    }
+
+    private fun failureDiagnostics(
+        exitCode: Int,
+        target: TargetRef,
+        stdout: Path,
+        stderr: Path,
+        logs: List<ArtefactRef>,
+    ): List<Diagnostic> {
+        val reply = SdkReply(exitCode, tail(stdout), tail(stderr))
+        val source =
+            when {
+                reply.errors.isNotBlank() -> stderr
+                reply.output.isNotBlank() -> stdout
+                else -> null
+            }?.toUri()
+        val log = logs.firstOrNull { it.uri == source }
+        return mapper.failure(reply, target).diagnostics.map { it.copy(log = log) }
     }
 
     override fun stop(run: RunRef): Result<Unit> =
@@ -158,6 +181,7 @@ internal class SdkRunProvider(private val channel: SdkConnection) : SdkRunAccess
 
     fun close() {
         active.values.forEach { it.cancel() }
+        inputs.clear()
     }
 
     private fun local(): RunDestination = RunDestination(

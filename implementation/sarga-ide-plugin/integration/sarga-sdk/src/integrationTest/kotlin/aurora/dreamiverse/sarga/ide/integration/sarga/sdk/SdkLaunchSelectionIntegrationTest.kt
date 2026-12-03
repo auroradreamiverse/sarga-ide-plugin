@@ -28,7 +28,7 @@ class SdkLaunchSelectionIntegrationTest {
     fun exposesLocalRunPrerequisitesAndRejectsUnsupportedSelections() {
         val project = InstalledSdkProject(root)
         val target = project.initialize()
-        val selected = request(target)
+        val selected = sdkLocalLaunchRequest(target)
         SargaSdkAdapter().use { adapter ->
             val run = value(adapter.bind(target)).run
             val plan = value(run.resolve(selected))
@@ -61,8 +61,8 @@ class SdkLaunchSelectionIntegrationTest {
     fun requiresAnExactReviewedPlanAndCurrentArchiveBeforeStartingAProcess() {
         val project = InstalledSdkProject(root)
         val target = project.initialize()
-        val archive = wrapperArchive(project.root, target)
-        val request = request(target).copy(build = archive)
+        val archive = sdkStarterWrapperArchive(project.root, target)
+        val request = sdkLocalLaunchRequest(target).copy(build = archive)
         val grant = request.grant
         SargaSdkAdapter().use { adapter ->
             val run = value(adapter.bind(target)).run
@@ -97,8 +97,8 @@ class SdkLaunchSelectionIntegrationTest {
     fun admitsOnlyBuildReferencesForTheSelectedTargetAndSupportedLocalFormats() {
         val project = InstalledSdkProject(root)
         val target = project.initialize()
-        val archive = wrapperArchive(project.root, target)
-        val request = request(target).copy(build = archive)
+        val archive = sdkStarterWrapperArchive(project.root, target)
+        val request = sdkLocalLaunchRequest(target).copy(build = archive)
         SargaSdkAdapter().use { adapter ->
             val offered =
                 listOf(
@@ -111,31 +111,6 @@ class SdkLaunchSelectionIntegrationTest {
                 assertEquals("sdk.run-build", failure(adapter.resolve(request.copy(build = build))))
             }
         }
-    }
-
-    private fun request(target: TargetRef): LaunchRequest {
-        val grant = ActionGrant(target.workspace, "run", true, target.graphFingerprint, "approved")
-        return LaunchRequest(
-            target,
-            null,
-            "local",
-            target.target,
-            null,
-            null,
-            emptyList(),
-            emptyList(),
-            false,
-            grant,
-        )
-    }
-
-    private fun wrapperArchive(
-        root: Path,
-        target: TargetRef,
-    ): ArtefactRef {
-        val archive = root.resolve("gradle/wrapper/gradle-wrapper.jar")
-        val fingerprint = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(archive))
-        return ArtefactRef(archive.toUri(), "jar", HexFormat.of().formatHex(fingerprint), target, null, null)
     }
 
     private fun rejected(
@@ -154,4 +129,29 @@ class SdkLaunchSelectionIntegrationTest {
             is Result.Success -> result.value
             is Result.Failure -> error(result.diagnostics.joinToString { it.message })
         }
+}
+
+internal fun sdkLocalLaunchRequest(target: TargetRef): LaunchRequest {
+    val grant = ActionGrant(target.workspace, "run", true, target.graphFingerprint, "approved")
+    return LaunchRequest(
+        target,
+        null,
+        "local",
+        target.target,
+        null,
+        null,
+        emptyList(),
+        emptyList(),
+        false,
+        grant,
+    )
+}
+
+internal fun sdkStarterWrapperArchive(
+    root: Path,
+    target: TargetRef,
+): ArtefactRef {
+    val archive = root.resolve("gradle/wrapper/gradle-wrapper.jar")
+    val fingerprint = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(archive))
+    return ArtefactRef(archive.toUri(), "jar", HexFormat.of().formatHex(fingerprint), target, null, null)
 }
