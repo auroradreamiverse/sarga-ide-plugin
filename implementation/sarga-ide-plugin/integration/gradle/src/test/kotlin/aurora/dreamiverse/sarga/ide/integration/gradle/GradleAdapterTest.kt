@@ -3,16 +3,31 @@ package aurora.dreamiverse.sarga.ide.integration.gradle
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 
 class GradleAdapterTest {
     @TempDir
     lateinit var directory: Path
+
+    @Test
+    fun readsTheProjectDialectAndReportsInvalidSettings() {
+        GradleAdapter().use { adapter ->
+            assertEquals(Result.Success(SourceDialect.KOTLIN), adapter.dialect(directory.toUri()))
+            val properties = Files.writeString(directory.resolve("gradle.properties"), "sarga.dialect= java \n")
+            assertEquals(Result.Success(SourceDialect.JAVA), adapter.dialect(directory.toUri()))
+
+            Files.writeString(properties, "sarga.dialect=mixed\n")
+            val failure = assertInstanceOf(Result.Failure::class.java, adapter.dialect(directory.toUri()))
+            assertEquals("gradle.dialect", failure.diagnostics.single().code)
+        }
+    }
 
     @Test
     fun `rejects an untrusted import without acquiring a connection`() {
