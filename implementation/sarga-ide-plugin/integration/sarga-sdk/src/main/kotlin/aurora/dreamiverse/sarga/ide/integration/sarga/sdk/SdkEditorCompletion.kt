@@ -62,8 +62,10 @@ internal class SdkEditorCompletion(
             expectedTypes.singleOrNull(),
             symbols,
             records.mapNotNull { it.get("exportId")?.textValue() }.toSet(),
-            emptyMap(),
-            page.get("nextCursor")?.textValue() != null,
+            // The wire fingerprint identifies a compiler snapshot.
+            // Match generated templates only with a public API fingerprint.
+            moduleFingerprints = emptyMap(),
+            incomplete = page.get("nextCursor")?.textValue() != null,
         )
     }
 

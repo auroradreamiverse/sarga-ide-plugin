@@ -67,6 +67,62 @@ class BundledCatalogueIntegrationTest {
         assertFalse(response.items.any { it.id == pipeline })
     }
 
+    @Test
+    fun offersUnrealTemplatesForCompatibleModuleExportsAndTheExactReceivers() {
+        val bundled = success(service.bundledCatalogues().getValue(SourceDialect.KOTLIN))
+        val fingerprints = mapOf(UNREAL_MODULE to bundled.moduleFingerprints.getValue(UNREAL_MODULE))
+        val world =
+            unrealContext(
+                "fun plan(world: UnrealWorldApi) = world.create",
+                "$UNREAL.UnrealWorldApi",
+                "UnrealAssetRef",
+                fingerprints,
+            )
+        val project =
+            unrealContext(
+                "fun define(api: UnrealProjectApi) = api.proj",
+                "$UNREAL.UnrealProjectApi",
+                "UnrealProjectRef",
+                fingerprints,
+            )
+        val map = success(service.complete(world)).items.single()
+        assertEquals(WORLD_EXPORT, map.id)
+        assertEquals("createMap(spec, source)", map.insertion)
+        assertEquals(listOf("spec", "source"), map.placeholders.map { map.insertion.substring(it.start, it.end) })
+        assertEquals(world.source.version, map.edit?.span?.revision)
+        val declaration = success(service.complete(project)).items.single()
+        assertEquals(PROJECT_EXPORT, declaration.id)
+        assertEquals("project(spec, source)", declaration.insertion)
+        assertEquals(declaration, success(service.resolve(project, PROJECT_EXPORT)))
+
+        val wrongReceiver = world.copy(receiver = project.receiver)
+        assertTrue(success(service.complete(wrongReceiver)).items.isEmpty())
+        assertTrue(success(service.complete(world.copy(accessibleExports = setOf(PROJECT_EXPORT)))).items.isEmpty())
+        assertTrue(success(service.complete(world.copy(moduleFingerprints = emptyMap()))).items.isEmpty())
+        val changedApi = world.copy(moduleFingerprints = mapOf(UNREAL_MODULE to "0".repeat(64)))
+        val incompatible = success(service.complete(changedApi))
+        assertTrue(incompatible.items.isEmpty())
+        assertEquals("catalogue.incompatible", incompatible.diagnostics.single().code)
+    }
+
+    private fun unrealContext(
+        text: String,
+        receiver: String,
+        returns: String,
+        fingerprints: Map<String, String>,
+    ): SemanticContext {
+        val authored = source(text, SourceDialect.KOTLIN)
+        return SemanticContext(
+            authored,
+            authored.text.length,
+            receiver,
+            returns,
+            emptyList(),
+            setOf(WORLD_EXPORT, PROJECT_EXPORT),
+            fingerprints,
+        )
+    }
+
     private fun source(text: String, dialect: SourceDialect): SourceSnapshot {
         val workspace = WorkspaceRef("render-workflows", root.toUri(), 1)
         val target = TargetRef(workspace, ":", "main", "sarga", "rendering-graph", dialect)
@@ -80,6 +136,14 @@ class BundledCatalogueIntegrationTest {
 
     companion object {
         private val service = CompletionService()
+        private const val UNREAL_MODULE = ":authoring.unreal.core"
+        private const val UNREAL = "aurora.dreamiverse.sarga.authoring.unreal.core"
+        private const val WORLD_EXPORT =
+            "kotlin:$UNREAL_MODULE:function:$UNREAL.UnrealWorldApi.createMap:" +
+                "$UNREAL.UnrealWorldApi(UnrealMapSpec,SourceLocation,List<UnrealPlanned>)"
+        private const val PROJECT_EXPORT =
+            "kotlin:$UNREAL_MODULE:function:$UNREAL.UnrealProjectApi.project:" +
+                "$UNREAL.UnrealProjectApi(UnrealProjectSpec,SourceLocation)"
         private const val module = ":orchestration.pipeline"
         private const val fingerprint = "1b9f13033360592ad0a0c88b865b8b8780cbffb6c8a7ee8e549573b3a6f31af2"
         private const val authoring = "aurora.dreamiverse.sarga.orchestration.pipeline.source.authoring"

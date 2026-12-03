@@ -37,32 +37,41 @@ internal class CatalogueTable(payload: JsonNode, private val dialect: SourceDial
 
     private fun entry(moduleId: String, row: JsonNode): TemplateEntry {
         val owner = row.string("owner")
-        val name = row.at("name").textValue() ?: error("Missing completion name.")
-        val labelNode = row.at("label")
+        val name = row.column("name").textValue() ?: error("Missing completion name.")
+        val labelNode = row.column("label")
         val label = if (labelNode.isNull) name else labelNode.textValue() ?: error("Invalid completion label for $name.")
-        val kind = row.at("kind").textValue()
+        val kind = row.column("kind").textValue()
         require(kind in kinds) { "Invalid completion kind for $name." }
 
-        val input = parameters.indexed(row.at("parameters"))?.map { parameter ->
-            require(parameter.isArray && parameter.size() == 3 && parameter[2].isInt && parameter[2].intValue() in 0..3) {
-                "Invalid parameter for $name."
-            }
-            val type = strings.indexed(parameter[1])?.textValue() ?: error("Missing parameter type for $name.")
-            val argument = if (parameter[2].intValue() and 2 != 0) "vararg:$type" else type
-            val parameterName = parameter[0].textValue() ?: error("Missing parameter name for $name.")
-            argument to parameterName
-        }.orEmpty()
+        val input =
+            parameters
+                .indexed(row.column("parameters"))
+                ?.map { parameter ->
+                    require(
+                        parameter.isArray && parameter.size() == 3 &&
+                            parameter[2].isInt && parameter[2].intValue() in 0..3,
+                    ) {
+                        "Invalid parameter for $name."
+                    }
+                    val type = strings.indexed(parameter[1])?.textValue() ?: error("Missing parameter type for $name.")
+                    val argument = if (parameter[2].intValue() and 2 != 0) "vararg:$type" else type
+                    val parameterName = parameter[0].textValue() ?: error("Missing parameter name for $name.")
+                    argument to parameterName
+                }.orEmpty()
         val qualifiedName = listOfNotNull(owner, name).joinToString(".")
         val receiver = row.string("receiver")
         val arguments = input.joinToString(",") { whitespace.replace(it.first, "") }
         val id = "${dialect.id}:$moduleId:$kind:$qualifiedName:${receiver.orEmpty()}($arguments)"
         val declaredType = row.string("returnType")
         val call = row.string("insertion") ?: label
-        val markers = placeholders.indexed(row.at("placeholders"))
+        val markers = placeholders.indexed(row.column("placeholders"))
         val (text, ranges) = snippet(call, markers)
-        val importPaths = imports.indexed(row.at("imports"))?.map { index ->
-            strings.indexed(index)?.textValue() ?: error("Missing import for $name.")
-        }.orEmpty()
+        val importPaths =
+            imports
+                .indexed(row.column("imports"))
+                ?.map { index ->
+                    strings.indexed(index)?.textValue() ?: error("Missing import for $name.")
+                }.orEmpty()
 
         val signature = if (kind == "function" || kind == "constructor") {
             label + input.joinToString(", ", "(", ")") { (type, parameter) -> "$parameter: $type" } +
@@ -97,10 +106,10 @@ internal class CatalogueTable(payload: JsonNode, private val dialect: SourceDial
         return output.toString() to ranges
     }
 
-    private fun JsonNode.at(name: String): JsonNode = get(columns.getValue(name))
+    private fun JsonNode.column(name: String): JsonNode = get(columns.getValue(name))
 
     private fun JsonNode.string(name: String): String? =
-        strings.indexed(at(name))?.let { value -> value.textValue() ?: error("Invalid string index for $name.") }
+        strings.indexed(column(name))?.let { value -> value.textValue() ?: error("Invalid string index for $name.") }
 
     private fun JsonNode.indexed(index: JsonNode): JsonNode? {
         if (index.isNull) return null

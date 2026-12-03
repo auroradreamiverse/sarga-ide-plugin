@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkLanguageAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
@@ -8,7 +9,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
@@ -22,27 +25,10 @@ class SdkUnrealEditorIntegrationTest {
 
     @Test
     fun analysesAndNavigatesUnrealAuthoringInAnIndependentlyDeclaredGameModule() {
-        val project = root.toRealPath()
-        val module = project.resolve("gameplay")
-        val sources = Files.createDirectories(module.resolve("src/main/sarga/example"))
-        val declaration = sources.resolve("CourseProject.sarga")
-        val authored = sources.resolve("CourseTarget.sarga")
-        Files.writeString(project.resolve("sarga.project.json"), workspaceDeclarations)
-        Files.writeString(module.resolve("sarga.project.json"), moduleDeclarations)
-        Files.writeString(declaration, courseProject)
-        Files.writeString(authored, courseTarget)
-
-        val target =
-            TargetRef(
-                WorkspaceRef("course-review", project.toUri(), 1),
-                ":gameplay",
-                "game-editor",
-                checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE")),
-                "course-review-model",
-                SourceDialect.KOTLIN,
-                module.toUri(),
-            )
-        val saved = SourceSnapshot(target, authored.toUri(), 8, courseTarget)
+        val saved = unrealSource()
+        val authored = Path.of(saved.uri)
+        val declaration = authored.resolveSibling("CourseProject.sarga")
+        val target = saved.target
         val changed = saved.copy(version = 9, text = courseTarget.replace("UnrealTargetSpec.Kind.EDITOR", "17"))
 
         SargaSdkAdapter().use { adapter ->
@@ -69,6 +55,90 @@ class SdkUnrealEditorIntegrationTest {
         }
     }
 
+    @Test
+    fun completesNativeUnrealAndBlenderMembersForTheirActualReceivers() {
+        val saved = unrealSource()
+        val source = saved.copy(version = 11, text = completionSource)
+        SargaSdkAdapter().use { adapter ->
+            val provider = value(adapter.bind(source.target)).language
+            assertNativeCompletion(provider, source, "api.project", "proj", "UnrealProjectApi")
+            assertNativeCompletion(provider, source, "world.createMap", "crea", "UnrealWorldApi")
+            assertNativeCompletion(provider, source, "origin.component", "comp", "BlenderScriptOrigin")
+            assertNativeCompletion(provider, source, "shadeValue()", "sh", null)
+
+            val unavailable = value(provider.symbols(source, cursor(source, "api.createMap", "crea")))
+            assertFalse(unavailable.symbols.any { it.label == "createMap" })
+            assertEquals(saved.text, Files.readString(Path.of(saved.uri)))
+        }
+    }
+
+    @Test
+    fun reportsTheInstalledSdkMissingJavaAuthoringProvider() {
+        val saved = unrealSource()
+        val source = saved.copy(target = saved.target.copy(dialect = SourceDialect.JAVA), text = completionSource)
+        SargaSdkAdapter().use { adapter ->
+            val provider = value(adapter.bind(source.target)).language
+            val result = provider.symbols(source, cursor(source, "world.createMap", "crea"))
+            assertTrue(
+                assertInstanceOf(Result.Failure::class.java, result).diagnostics.any {
+                    it.code ==
+                        "PROVIDER_MISSING"
+                },
+            )
+        }
+    }
+
+    private fun assertNativeCompletion(
+        provider: SdkLanguageAccess,
+        source: SourceSnapshot,
+        expression: String,
+        prefix: String,
+        receiver: String?,
+    ) {
+        val context = value(provider.symbols(source, cursor(source, expression, prefix)))
+        val name = expression.substringAfterLast('.').substringBefore('(')
+        val item = context.symbols.single { it.label == name }
+        val edit = checkNotNull(item.edit)
+        assertEquals(source, context.source)
+        assertEquals(receiver, context.receiver)
+        assertEquals(source.uri, edit.span.uri)
+        assertEquals(source.version, edit.span.revision)
+        assertEquals(name, edit.replacement)
+        assertEquals(name, source.text.substring(edit.span.range.start, edit.span.range.end))
+        assertTrue(context.accessibleExports.any { it.contains(name) })
+        assertTrue(context.moduleFingerprints.isEmpty())
+    }
+
+    private fun cursor(
+        source: SourceSnapshot,
+        expression: String,
+        prefix: String,
+    ): Int = source.text.lastIndexOf(expression) + expression.indexOf(prefix) + prefix.length
+
+    private fun unrealSource(): SourceSnapshot {
+        val project = root.toRealPath()
+        val module = project.resolve("gameplay")
+        val sources = Files.createDirectories(module.resolve("src/main/sarga/example"))
+        val declaration = sources.resolve("CourseProject.sarga")
+        val authored = sources.resolve("CourseTarget.sarga")
+        Files.writeString(project.resolve("sarga.project.json"), workspaceDeclarations)
+        Files.writeString(module.resolve("sarga.project.json"), moduleDeclarations)
+        Files.writeString(declaration, courseProject)
+        Files.writeString(authored, courseTarget)
+
+        val target =
+            TargetRef(
+                WorkspaceRef("course-review", project.toUri(), 1),
+                ":gameplay",
+                "game-editor",
+                checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE")),
+                "course-review-model",
+                SourceDialect.KOTLIN,
+                module.toUri(),
+            )
+        return SourceSnapshot(target, authored.toUri(), SAVED_VERSION, courseTarget)
+    }
+
     private fun <T> value(result: Result<T>): T =
         when (result) {
             is Result.Success -> result.value
@@ -76,6 +146,7 @@ class SdkUnrealEditorIntegrationTest {
         }
 
     private companion object {
+        const val SAVED_VERSION = 8L
         val workspaceDeclarations =
             """
             {
@@ -104,6 +175,21 @@ class SdkUnrealEditorIntegrationTest {
             import aurora.dreamiverse.sarga.authoring.unreal.core.UnrealProjectSpec
 
             val courseProject = UnrealProjectSpec("CourseReview", "5.8", setOf("PythonScriptPlugin"))
+            """.trimIndent() + "\n"
+        val completionSource =
+            """
+            package example
+
+            import aurora.dreamiverse.sarga.authoring.blender.core.execution.BlenderScriptOrigin
+            import aurora.dreamiverse.sarga.authoring.unreal.core.UnrealProjectApi
+            import aurora.dreamiverse.sarga.authoring.unreal.core.UnrealWorldApi
+
+            fun makeProject(api: UnrealProjectApi) = api.project
+            fun makeWorld(world: UnrealWorldApi) = world.createMap
+            fun wrongReceiver(api: UnrealProjectApi) = api.createMap
+            fun inspect(origin: BlenderScriptOrigin) = origin.component
+            fun shadeValue() = 1
+            fun frameShade() = shadeValue()
             """.trimIndent() + "\n"
         val courseTarget =
             """
