@@ -9,10 +9,16 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkDebugAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 
 class DebuggerService(private val sdk: SdkDebugAccess) : DebuggerPort {
     private val state = DebugSessions()
     private val source = DebugSourceMapper()
+
+    override fun checkManagedAttach(
+        target: TargetRef,
+        destinationId: String,
+    ): Result<Unit> = sdk.checkManagedAttach(target, destinationId)
 
     override fun attach(request: DebugRequest): Operation<DebugSnapshot> {
         val run = request.run

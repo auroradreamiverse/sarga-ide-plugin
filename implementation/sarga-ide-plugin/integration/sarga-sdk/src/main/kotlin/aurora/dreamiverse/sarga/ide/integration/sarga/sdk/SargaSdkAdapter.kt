@@ -128,6 +128,15 @@ class SargaSdkAdapter(
         run.build.target?.let(sessions::find)?.runs?.resumeInputs(run)
             ?: sdkFailure("sdk.run-unknown", "The exact Sarga run is unknown.")
 
+    override fun checkManagedAttach(
+        target: TargetRef,
+        destinationId: String,
+    ): Result<Unit> =
+        when (val opened = bind(target)) {
+            is Result.Failure -> opened
+            is Result.Success -> opened.value.debug.checkManagedAttach(target, destinationId)
+        }
+
     override fun attach(request: DebugRequest): Operation<DebugSnapshot> =
         when (val opened = execution(request.run)) {
             is Result.Failure -> SdkOperation("debug.attach") { opened }

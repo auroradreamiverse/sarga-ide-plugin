@@ -8,6 +8,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
@@ -36,11 +37,7 @@ class GameLaunchFlow(
             )
             val exact =
                 output.primary ?: reject("execution.build-output", "The build reported no primary launch artefact.")
-            val plan = review(launch.copy(build = exact))
-            if (plan.destination != preview.destination) {
-                reject("execution.destination-changed", "Review the updated destination before running the build.")
-            }
-            finishWith(startChild { run.launch(plan, launch.grant) })
+            runExact(launch.copy(build = exact), preview.destination)
         }
 
     /** Launches an existing artefact after verifying the approved selection. */
@@ -64,11 +61,20 @@ class GameLaunchFlow(
             runExact(saved.copy(grant = grant, restartOf = ref.takeIf { it.nativeRunId != null }))
         }
 
-    private fun ExecutionOperation<RunSession>.runExact(request: LaunchRequest) {
+    private fun ExecutionOperation<RunSession>.runExact(
+        request: LaunchRequest,
+        expected: RunDestination? = null,
+    ) {
         approve(request.grant, request.target, "run")
         val selected = request.build ?: reject("run.build-required", "Select the exact built artefact before launch.")
+        val opened = accept(artefacts.open(selected))
+        if (opened.ref != selected) {
+            reject("execution.run-selection", "The provider reopened a different build receipt.")
+        }
         val plan = review(request)
-        accept(artefacts.open(selected))
+        if (expected != null && plan.destination != expected) {
+            reject("execution.destination-changed", "Review the updated destination before running the build.")
+        }
         finishWith(startChild { run.launch(plan, request.grant) })
     }
 

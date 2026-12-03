@@ -154,10 +154,11 @@ SargaRunState -> SargaOperationProcess: "reports lifetime"
 IntellijRunSelection: "IntellijRunSelection" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ destination(target, id, build, legacyOnly, entry, role) → RunDestination?": ""
+  "+ destination(target, id, build, managedOnly, entry, role) → RunDestination?": ""
   "+ launchInputs(ref, selectedRole, action) → LaunchInputs?": ""
   "+ buildRequest(target, destination, action) → BuildRequest?": ""
   "+ launch(target, destination, …) → LaunchRequest?": ""
+  "+ buildAndLaunch(target, configured?, managedOnly)": ""
 }
 
 LaunchInputs: "«record»\nLaunchInputs" {

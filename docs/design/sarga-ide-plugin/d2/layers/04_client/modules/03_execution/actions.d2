@@ -39,6 +39,7 @@ GameLaunchFlow: "GameLaunchFlow" {
   "+ buildAndRun(request) → Operation<RunSession>": ""
   "+ exact(request) → Operation<RunSession>": ""
   "+ rerun(run, grant) → Operation<RunSession>": ""
+  "- runExact(request, expectedDestination?)": ""
 }
 
 DebugAttachFlow: "DebugAttachFlow" {
@@ -51,6 +52,7 @@ DebugAttachFlow: "DebugAttachFlow" {
   "+ observe(session) → Operation<DebugSnapshot>": ""
   "+ command(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
+  "- managedRole(session, selectedRole) → RunRef?": ""
 }
 
 ExecutionClientApi: "«interface»\nExecutionClientApi" {

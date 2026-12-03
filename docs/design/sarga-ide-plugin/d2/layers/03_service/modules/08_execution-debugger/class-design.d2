@@ -13,6 +13,7 @@ DebuggerService: "DebuggerService" {
   "+ observe(session) → Operation<DebugSnapshot>": ""
   "+ command(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
+  "+ checkManagedAttach(target, destinationId) → Result<Unit>": ""
 }
 
 DebugSessions: "DebugSessions" {
@@ -59,6 +60,7 @@ DebuggerPort: "«interface»\nDebuggerPort" {
   "+ observe(session) → Operation<DebugSnapshot>": ""
   "+ command(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
+  "+ checkManagedAttach(target, destinationId) → Result<Unit>": ""
 }
 
 DebuggerService -> DebuggerPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}

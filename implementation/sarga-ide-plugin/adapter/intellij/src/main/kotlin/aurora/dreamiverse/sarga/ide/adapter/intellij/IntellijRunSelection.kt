@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
@@ -15,16 +16,17 @@ internal class IntellijRunSelection(
         target: TargetRef,
         id: String = "",
         build: ArtefactRef? = null,
-        legacyOnly: Boolean = false,
+        managedOnly: Boolean = false,
         entry: String? = null,
         role: String? = null,
     ): RunDestination? {
         val options =
-            requests.read {
-                it.destinationOptions(
-                    RunDestinationQuery(target, build, legacyOnly, entry, role),
-                )
-            }
+            requests
+                .read {
+                    it.destinationOptions(
+                        RunDestinationQuery(target, build, entry = entry, role = role),
+                    )
+                }.filter { !managedOnly || it.launchFormats.isNotEmpty() }
         val selected =
             if (id.isNotBlank()) {
                 checkNotNull(
@@ -36,6 +38,22 @@ internal class IntellijRunSelection(
         val errors = selected?.prerequisites.orEmpty().filter { it.severity == "error" }
         check(errors.isEmpty()) { errors.joinToString("\n") { it.message } }
         return selected
+    }
+
+    suspend fun buildAndLaunch(
+        target: TargetRef,
+        configured: ConfiguredRun? = null,
+        managedOnly: Boolean = false,
+    ): BuildRunRequest? {
+        val role = configured?.role?.takeUnless(String::isBlank)
+        val destination =
+            destination(target, configured?.destination.orEmpty(), managedOnly = managedOnly, role = role)
+                ?: return null
+        return buildRequest(target, destination, configured?.action)?.let { build ->
+            launch(target, destination, selectedRole = role, action = build.declaredAction)?.let {
+                BuildRunRequest(build, it)
+            }
+        }
     }
 
     suspend fun buildRequest(
@@ -75,7 +93,6 @@ internal class IntellijRunSelection(
     suspend fun launch(
         target: TargetRef,
         destination: RunDestination,
-        debug: Boolean,
         ref: ArtefactRef? = null,
         selectedRole: String? = null,
         action: BuildAction? = null,
@@ -102,7 +119,7 @@ internal class IntellijRunSelection(
                 null,
                 emptyList(),
                 listOf(choice.role),
-                debug,
+                false,
                 it,
             )
         }

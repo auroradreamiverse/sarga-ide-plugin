@@ -11,7 +11,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -103,38 +102,72 @@ class ExecutionClientIntegrationTest {
     }
 
     private fun withClient(run: (ExecutionClient, BuildRunRequest) -> Unit) {
-        val target = TargetRef(WorkspaceRef("launch-review", root.toUri(), 1), ":", "main",
-            System.getenv("SARGA_SDK_EXECUTABLE"), "reviewed-graph", SourceDialect.KOTLIN)
+        val target =
+            TargetRef(
+                WorkspaceRef("launch-review", root.toUri(), 1),
+                ":",
+                "main",
+                System.getenv("SARGA_SDK_EXECUTABLE"),
+                "reviewed-graph",
+                SourceDialect.KOTLIN,
+            )
         GradleAdapter().use { gradle ->
             SargaSdkAdapter().use { sdk ->
-                scaffold(sdk, target)
+                writeModel()
                 val build = BuildService(gradle, sdk)
                 val runs = RunService(sdk)
                 val launch = GameLaunchFlow(ArtefactService(success(sdk.bind(target)).artefacts), build, runs)
-                val client = ExecutionClient(build, runs, launch, DebugAttachFlow(launch, DebuggerService(sdk)),
-                    RuntimeInspectionService(sdk))
-                val buildRequest = BuildRequest(target, "main", "model", "jvm", "any", null, "compile", grant(target, "compile"))
-                val launchRequest = LaunchRequest(target, null, "local", "main", null, null, emptyList(),
-                    listOf("client"), false, grant(target, "run"))
+                val client =
+                    ExecutionClient(
+                        build,
+                        runs,
+                        launch,
+                        DebugAttachFlow(launch, DebuggerService(sdk)),
+                        RuntimeInspectionService(sdk),
+                    )
+                val buildRequest =
+                    BuildRequest(target, "main", "model", "jvm", "any", null, "compile", grant(target, "compile"))
+                val launchRequest =
+                    LaunchRequest(
+                        target,
+                        null,
+                        "local",
+                        "main",
+                        null,
+                        null,
+                        emptyList(),
+                        listOf("client"),
+                        false,
+                        grant(target, "run"),
+                    )
                 run(client, BuildRunRequest(buildRequest, launchRequest))
             }
         }
     }
 
-    private fun scaffold(sdk: SargaSdkAdapter, target: TargetRef) {
-        val request = ScaffoldRequest(target.workspace, root.toUri(), "launch-review", "project", target.sdk, target.dialect,
-            "default", emptyList(), emptySet(), emptyList(), true)
-        val model = success(sdk.prepareScaffold(request)).single { it.relativePath == "src/main/sarga/example/Main.sarga" }
-        val source = root.resolve(model.relativePath)
+    private fun writeModel() {
+        val source = root.resolve("src/main/sarga/example/Main.sarga")
         Files.createDirectories(source.parent)
-        Files.write(source, model.content.toByteArray())
-        Files.writeString(root.resolve("sarga.project.json"), """
-            {
-              "schemaVersion": 1,
-              "projects": [{"projectPath": ":", "directory": ""}],
-              "targets": [{"id": ":main", "kind": "MODEL", "providerClass": "example.MainModel"}]
+        Files.writeString(
+            source,
+            """
+            package example
+
+            import aurora.dreamiverse.sarga.libraries.foundation.model.CreativeContext
+            import aurora.dreamiverse.sarga.libraries.foundation.model.CreativeModel
+            import aurora.dreamiverse.sarga.libraries.foundation.model.CreativeModelProvider
+
+            class MainModel : CreativeModelProvider {
+                override fun buildModel(context: CreativeContext): CreativeModel =
+                    context.model("launch-review") {}
             }
-        """.trimIndent())
+            """.trimIndent(),
+        )
+        Files.writeString(
+            root.resolve("sarga.project.json"),
+            """{"projects":[{"directory":"","projectPath":":"}],"schemaVersion":1,"targets":[""" +
+                """{"id":":main","kind":"MODEL","providerClass":"example.MainModel"}]}""",
+        )
     }
 
     private fun grant(target: TargetRef, action: String) =

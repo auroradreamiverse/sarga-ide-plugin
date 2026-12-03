@@ -122,13 +122,13 @@ export class VsCodeRunDebugViews {
         if (!build) return;
         const inputs = await this.launchInputs(undefined, build.declaredAction);
         if (!inputs) return;
-        const launch = await this.launchRequest(target, destination, debug, inputs, undefined, build.declaredAction);
+        const launch = await this.launchRequest(target, destination, inputs, undefined, build.declaredAction);
         if (!launch) return;
         if (debug) {
             const role = launch.roles[0];
             if (!role) return;
             const debugGrant = await reviewGrant(target.workspace, "debug.attach", target.graphFingerprint,
-                "Attach a debugger to this launch?", `${target.target} · ${destination.id} · ${role}`);
+                "Attach a debugger after the reviewed game starts?", `${target.target} · ${destination.id} · ${role}`);
             if (debugGrant) await this.debug(target, "launch", { request: { build, launch, debugGrant }, role });
         } else {
             const selection: BuildRunRequest = { build, launch };
@@ -159,7 +159,7 @@ export class VsCodeRunDebugViews {
         if (!inputs) return;
         const destination = await this.destination(target, chosen.ref, false, inputs);
         if (!destination) return;
-        const request = await this.launchRequest(target, destination, false, inputs, chosen.ref);
+        const request = await this.launchRequest(target, destination, inputs, chosen.ref);
         if (!request) return;
         const session = await this.requests.run<RunSession>("sarga/run/existing", request, "Running saved Sarga build",
             update => this.observe(update));
@@ -244,7 +244,7 @@ export class VsCodeRunDebugViews {
     }
 
     private async launchRequest(
-        target: TargetRef, destination: RunDestination, debug: boolean, inputs: LaunchInputs,
+        target: TargetRef, destination: RunDestination, inputs: LaunchInputs,
         build?: ArtefactRef, action?: BuildAction,
     ): Promise<LaunchRequest | undefined> {
         const { role, entry } = inputs;
@@ -253,7 +253,7 @@ export class VsCodeRunDebugViews {
         if (!grant) return undefined;
         return {
             target, build, destinationId: destination.id, variant: build?.launch?.variant ?? action?.variant ?? target.target,
-            entry, arguments: [], roles: [role], debug, grant,
+            entry, arguments: [], roles: [role], debug: false, grant,
         };
     }
 
@@ -262,11 +262,11 @@ export class VsCodeRunDebugViews {
     }
 
     private async destination(
-        target: TargetRef, build?: ArtefactRef, legacyOnly = false, inputs?: LaunchInputs,
+        target: TargetRef, build?: ArtefactRef, managedOnly = false, inputs?: LaunchInputs,
     ): Promise<RunDestination | undefined> {
-        const choices = legacyOnly
-            ? await this.requests.read<readonly RunDestination[]>("sarga/run/destinations", target)
-            : await this.requests.read<readonly RunDestination[]>("sarga/run/destinationOptions", { target, build, role: inputs?.role, entry: inputs?.entry });
+        const offered = await this.requests.read<readonly RunDestination[]>(
+            "sarga/run/destinationOptions", { target, build, role: inputs?.role, entry: inputs?.entry });
+        const choices = managedOnly ? offered.filter(destination => destination.launchFormats.length > 0) : offered;
         if (!choices.length) throw new Error("The installed SDK has no run destinations for this target.");
         const selected = (await vscode.window.showQuickPick(choices.map(destination => ({
             label: destination.id, description: `${destination.platform} · ${destination.kind}`,

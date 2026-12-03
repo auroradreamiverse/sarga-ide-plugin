@@ -43,41 +43,51 @@ internal class IntellijRunDebugViews(private val project: Project) {
         result.produced.filter(published::add).forEach { views.receipt(output, it) }
     }
 
-    suspend fun buildAndRun(file: VirtualFile?, debug: Boolean) {
+    suspend fun buildAndRun(
+        file: VirtualFile?,
+        debug: Boolean,
+    ) {
         val target = projects.activeTarget(file) ?: return
-        val destination = runInputs.destination(target, legacyOnly = debug) ?: return
-        val build = runInputs.buildRequest(target, destination) ?: return
-        val launch = runInputs.launch(target, destination, debug, action = build.declaredAction) ?: return
+        val selection = runInputs.buildAndLaunch(target, managedOnly = debug) ?: return
         if (debug) {
+            val launch = selection.launch
             val role = launch.roles.single()
-            val debugGrant = requests.review(target.workspace, "debug.attach", target.graphFingerprint,
-                "Debug ${target.target} on ${destination.id} as $role?") ?: return
-            val request = DebugLaunch(BuildRunRequest(build, launch, debugGrant), role)
-            SargaDebugProcess.start(project, target, request, "launch")
+            val detail = "${target.target} · ${launch.destinationId} · $role"
+            val grant =
+                requests.review(
+                    target.workspace,
+                    "debug.attach",
+                    target.graphFingerprint,
+                    "Attach a debugger after this reviewed launch?\n$detail",
+                )
+            grant?.let {
+                val request = DebugLaunch(selection.copy(debugGrant = it), role)
+                SargaDebugProcess.start(project, target, request, "launch")
+            }
         } else {
-            run("Build and run ${target.target}", BuildRunRequest(build, launch), SargaWorkflowServer::buildAndRun)
+            run("Build and run ${target.target}", selection, SargaWorkflowServer::buildAndRun)
         }
     }
 
-    suspend fun configured(selection: ConfiguredRun, console: ConsoleView): Boolean {
+    suspend fun configured(
+        selection: ConfiguredRun,
+        console: ConsoleView,
+    ): Boolean {
         val project = projects.currentProject(null)
-        val candidates = project.targets.map { it.ref }.filter {
-            (selection.module.isBlank() || it.module == selection.module) &&
-                (selection.target.isBlank() || it.target == selection.target)
-        }
+        val candidates =
+            project.targets.map { it.ref }.filter {
+                (selection.module.isBlank() || it.module == selection.module) &&
+                    (selection.target.isBlank() || it.target == selection.target)
+            }
         check(candidates.isNotEmpty()) { "The configured Sarga module and target are unavailable." }
-        val target = project.active?.takeIf { it in candidates } ?: candidates.singleOrNull()
-            ?: requests.choose("Sarga Target", candidates) { "${it.module} · ${it.target}" } ?: return false
-        val selectedRole = selection.role.takeUnless(String::isBlank)
-        val destination = runInputs.destination(target, selection.destination, role = selectedRole) ?: return false
-        val build = runInputs.buildRequest(target, destination, selection.action) ?: return false
-        val launch =
-            runInputs.launch(target, destination, false, selectedRole = selection.role, action = build.declaredAction)
-                ?: return false
+        val target =
+            project.active?.takeIf { it in candidates } ?: candidates.singleOrNull()
+                ?: requests.choose("Sarga Target", candidates) { "${it.module} · ${it.target}" }
+        val request = target?.let { runInputs.buildAndLaunch(it, configured = selection) } ?: return false
         val result =
             observeRun(
                 "Build and run ${target.target}",
-                BuildRunRequest(build, launch),
+                request,
                 console,
                 SargaWorkflowServer::buildAndRun,
             )
@@ -141,7 +151,7 @@ internal class IntellijRunDebugViews(private val project: Project) {
         val inputs = runInputs.launchInputs(ref) ?: return
         val destination = runInputs.destination(target, build = ref, entry = inputs.entry, role = inputs.role)
         if (destination != null) {
-            runInputs.launch(target, destination, false, ref, inputs = inputs)?.let { selection ->
+            runInputs.launch(target, destination, ref, inputs = inputs)?.let { selection ->
                 run("Run saved ${target.target}", selection, SargaWorkflowServer::runExisting)
             }
         }

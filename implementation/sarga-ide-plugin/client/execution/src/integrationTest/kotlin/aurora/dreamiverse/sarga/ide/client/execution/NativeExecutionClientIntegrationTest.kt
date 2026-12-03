@@ -1,0 +1,180 @@
+package aurora.dreamiverse.sarga.ide.client.execution
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import aurora.dreamiverse.sarga.ide.integration.gradle.GradleAdapter
+import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
+import aurora.dreamiverse.sarga.ide.service.creative.artefacts.ArtefactService
+import aurora.dreamiverse.sarga.ide.service.execution.build.BuildService
+import aurora.dreamiverse.sarga.ide.service.execution.debugger.DebuggerService
+import aurora.dreamiverse.sarga.ide.service.execution.run.RunService
+import aurora.dreamiverse.sarga.ide.service.execution.runtime.inspection.RuntimeInspectionService
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
+
+@EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_COURSE_PROJECT", matches = ".+")
+@Timeout(COURSE_RUN_TIMEOUT_SECONDS)
+class NativeExecutionClientIntegrationTest {
+    @Test
+    fun buildsAndRunsThenReopensTheExactCourseReceipt() =
+        withCourse { client, request ->
+            val first =
+                withRun(client, client.buildAndRun(request)) { role ->
+                    val launch = checkNotNull(role.build.launch)
+                    val native = checkNotNull(role.nativeBinding)
+                    assertEquals(request.launch.variant, launch.variant)
+                    assertEquals(request.launch.destinationId, role.destinationId)
+                    assertEquals(request.launch.roles.single(), role.role)
+                    assertEquals(request.launch.entry, role.entryId)
+                    assertNotNull(role.sdkReview)
+                    val inspection =
+                        success(client.inspect(InspectionQuery(role, native.worldId, null, setOf("boundary"), null)))
+                    assertEquals(role, inspection.run)
+                    assertEquals("/Game/Course", inspection.world)
+                    role
+                }
+            val replay = request.launch.copy(build = first.build, entry = first.entryId)
+            withRun(client, client.runExisting(replay)) { role ->
+                assertEquals(first.build, role.build)
+                assertEquals(first.role, role.role)
+                assertEquals(first.destinationId, role.destinationId)
+                assertNotEquals(first.nativeRunId, role.nativeRunId)
+            }
+        }
+
+    @Test
+    fun attachesToTheManagedCourseRoleAndKeepsItRunningAfterDetach() =
+        withCourse { client, request ->
+            val admission = client.debugGame(request, request.launch.roles.single())
+            val result = admission.events().use { success(checkNotNull(it.toList().last().terminal)) }
+            val role = result.run
+            try {
+                val native = checkNotNull(role.nativeBinding)
+                assertEquals(request.launch.roles.single(), role.role)
+                assertEquals(request.launch.entry, role.entryId)
+                assertEquals("/Game/Course", native.worldId)
+                assertNotNull(role.sdkReview)
+                success(client.detach(role))
+                val inspection =
+                    success(client.inspect(InspectionQuery(role, native.worldId, null, setOf("process"), null)))
+                assertEquals(role, inspection.run)
+            } finally {
+                success(client.stop(role))
+            }
+        }
+
+    private fun <T> withRun(
+        client: ExecutionClient,
+        operation: Operation<RunSession>,
+        verify: (RunRef) -> T,
+    ): T {
+        try {
+            val event =
+                operation.events().use { stream ->
+                    stream.filter { it.terminal != null || it.snapshot?.readiness == "ready" }.findFirst().orElseThrow()
+                }
+            val session = event.terminal?.let(::success) ?: checkNotNull(event.snapshot)
+            val role = session.roles.single()
+            return try {
+                verify(role)
+            } finally {
+                success(client.stop(role))
+            }
+        } finally {
+            operation.cancel()
+            operation.events().use { it.toList() }
+        }
+    }
+
+    private fun withCourse(run: (ExecutionClient, BuildRunRequest) -> Unit) {
+        val root = Path.of(checkNotNull(System.getenv("SARGA_UNREAL_COURSE_PROJECT"))).toRealPath()
+        val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
+        val graph = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(root.resolve("sarga.project.json")))
+        val target =
+            TargetRef(
+                WorkspaceRef("course-launch", root.toUri(), 1),
+                ":",
+                "course",
+                sdk,
+                HexFormat.of().formatHex(graph),
+                SourceDialect.KOTLIN,
+            )
+        SargaSdkAdapter().use { adapter ->
+            GradleAdapter().use { gradle ->
+                val artefacts = ArtefactService(success(adapter.bind(target)).artefacts)
+                val build = BuildService(gradle, adapter)
+                val runs = RunService(adapter)
+                val launch = GameLaunchFlow(artefacts, build, runs)
+                val debug = DebugAttachFlow(launch, DebuggerService(adapter))
+                val client = ExecutionClient(build, runs, launch, debug, RuntimeInspectionService(adapter))
+                run(client, courseRequest(client, target))
+            }
+        }
+    }
+
+    private fun courseRequest(
+        client: ExecutionClient,
+        target: TargetRef,
+    ): BuildRunRequest {
+        val action = success(client.buildCatalogue.actions(target)).single { it.id == "plan-archive" }
+        val build =
+            BuildRequest(
+                target,
+                action.variant,
+                action.roles.single(),
+                action.platform,
+                action.architecture,
+                action.profile,
+                action.id,
+                grant(target, action.id, action.selectionFingerprint),
+                action,
+            )
+        val launch =
+            LaunchRequest(
+                target,
+                null,
+                "local-desktop",
+                action.variant,
+                ":course-play",
+                null,
+                emptyList(),
+                listOf("main"),
+                false,
+                grant(target, "run"),
+            )
+        return BuildRunRequest(build, launch, grant(target, "debug.attach"))
+    }
+
+    private fun grant(
+        target: TargetRef,
+        action: String,
+        pin: String = target.graphFingerprint,
+    ): ActionGrant = ActionGrant(target.workspace, action, true, pin, "reviewed Unreal Course execution")
+
+    private fun <T> success(result: Result<T>): T =
+        when (result) {
+            is Result.Success -> result.value
+            is Result.Failure -> error(result.diagnostics.joinToString { "${it.code}: ${it.message}" })
+        }
+}
+
+private const val COURSE_RUN_TIMEOUT_SECONDS = 300L

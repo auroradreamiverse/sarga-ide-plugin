@@ -6,10 +6,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
@@ -29,7 +25,9 @@ import java.nio.file.Path
 internal class SdkExecutionProvider(
     private val channel: SdkConnection,
     private val mapper: SdkResultMapper,
-) : SdkBuildAccess, SdkDebugAccess, SdkInspectionAccess {
+) : SdkBuildAccess,
+    SdkDebugAccess by channel.debugger,
+    SdkInspectionAccess {
     private val root = Path.of(channel.workspace.root)
     private val compileSelection = SdkCompileSelection(channel, mapper, root)
     private val declaredBuild = SdkNativeBuild(channel)
@@ -96,14 +94,6 @@ internal class SdkExecutionProvider(
                 }
             }
         }
-
-    override fun attach(request: DebugRequest): Operation<DebugSnapshot> = channel.debugger.attach(request)
-
-    override fun observe(session: DebugSessionRef): Operation<DebugSnapshot> = channel.debugger.observe(session)
-
-    override fun command(command: DebugCommand): Result<DebugSnapshot> = channel.debugger.command(command)
-
-    override fun detach(run: RunRef): Result<Unit> = channel.debugger.detach(run)
 
     override fun inspect(query: InspectionQuery): Result<RuntimeObservation> = inspection.inspect(query)
 

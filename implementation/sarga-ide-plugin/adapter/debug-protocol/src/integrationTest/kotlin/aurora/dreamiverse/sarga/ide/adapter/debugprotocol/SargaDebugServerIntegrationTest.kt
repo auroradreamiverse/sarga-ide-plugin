@@ -339,6 +339,11 @@ private class NativeDebugFixture(val request: DebugRequest, private val location
     var detached: RunRef? = null
         private set
 
+    override fun checkManagedAttach(
+        target: TargetRef,
+        destinationId: String,
+    ): Result<Unit> = error("This fixture exercises attachment to a run that already exists.")
+
     override fun attach(request: DebugRequest): Operation<DebugSnapshot> {
         assertEquals(this.request, request)
         return object : Operation<DebugSnapshot> {

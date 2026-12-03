@@ -133,6 +133,48 @@ internal class SdkNativeDebugger(
     }
 
     @Suppress("TooGenericExceptionCaught")
+    override fun checkManagedAttach(
+        target: TargetRef,
+        destinationId: String,
+    ): Result<Unit> =
+        try {
+            when {
+                target.workspace != channel.workspace -> {
+                    sdkFailure("sdk.workspace", "Select the active IDE workspace revision.")
+                }
+
+                destinationId == "local" || "ide" !in channel.commands -> {
+                    channel.unsupported("attaching to a reviewed run on the selected destination")
+                }
+
+                else -> {
+                    managedAttachCapability(target)
+                }
+            }
+        } catch (failure: Exception) {
+            sdkFailure("sdk.debug-capabilities", failure)
+        }
+
+    private fun managedAttachCapability(target: TargetRef): Result<Unit> {
+        val scope = SdkBuildScope.resolve(target)
+        val requests = channel.ideAt(scope.root).buildCatalogueRequests(scope.target)
+        return when (val result = requests.capabilities(setOf("debug.attach"))) {
+            is Result.Failure -> {
+                result
+            }
+
+            is Result.Success -> {
+                if ("debug.attach" in result.value.available) {
+                    Result.success(Unit)
+                } else {
+                    result.value.unavailable["debug.attach"]?.let { Result.failure(listOf(it)) }
+                        ?: channel.unsupported("attaching to a reviewed run on the selected destination")
+                }
+            }
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
     fun checkInteractiveLaunch(target: TargetRef): Result<Nothing> =
         try {
             val scope = SdkBuildScope.resolve(target)
