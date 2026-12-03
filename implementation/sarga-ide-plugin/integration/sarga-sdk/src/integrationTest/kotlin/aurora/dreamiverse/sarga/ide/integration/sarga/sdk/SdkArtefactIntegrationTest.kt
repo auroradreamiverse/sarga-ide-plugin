@@ -11,8 +11,12 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
 import java.net.URI
+import java.nio.channels.Channels
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardOpenOption.CREATE_NEW
+import java.nio.file.StandardOpenOption.WRITE
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.concurrent.FutureTask
@@ -81,6 +85,30 @@ class SdkArtefactIntegrationTest {
     }
 
     @Test
+    fun discardsTheArchivePreviewWhenAnotherBuildReplacesTheSelectedFileDuringRead() {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize()
+        val archive = largeSdkWrapperArchive(project.root, target)
+        val selected = Path.of(archive.uri)
+        val wrapper = project.root.resolve("gradle/wrapper/gradle-wrapper.jar")
+        val replacement = Files.copy(wrapper, project.root.resolve("new-build.jar"))
+
+        SargaSdkAdapter().use { adapter ->
+            val artefacts = value(adapter.bind(target)).artefacts
+            val read = FutureTask { artefacts.open(archive) }
+            val reader = Thread.ofPlatform().start(read)
+            awaitSdkDigestRead(reader, "SdkArtefactProvider", "openSavedFile")
+            Files.move(replacement, selected, ATOMIC_MOVE)
+            assertEquals("artefact.modified", failure(read.get(SDK_CONCURRENT_TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)))
+
+            val current = reference(selected, target, "jar")
+            val view = value(artefacts.open(current))
+            assertTrue(checkNotNull(view.representation).contains("org/gradle/wrapper/GradleWrapperMain.class"))
+            assertEquals(Files.size(wrapper).toString(), view.metadata["bytes"])
+        }
+    }
+
+    @Test
     fun preservesCancellationWhenAnInterruptedEditorReadsASavedArtefact() {
         val project = InstalledSdkProject(root)
         val target = project.initialize()
@@ -125,3 +153,19 @@ class SdkArtefactIntegrationTest {
         const val IO_TIMEOUT_SECONDS = 10L
     }
 }
+
+internal fun largeSdkWrapperArchive(
+    root: Path,
+    target: TargetRef,
+): ArtefactRef {
+    val wrapper = root.resolve("gradle/wrapper/gradle-wrapper.jar")
+    val archive = root.resolve("previous-build.jar")
+    // A ZIP allows a leading stub. Keep a large archive sparse while preserving the SDK's real wrapper entries.
+    Files.newByteChannel(archive, CREATE_NEW, WRITE).use { channel ->
+        channel.position(SPARSE_ARCHIVE_PREFIX_BYTES)
+        Files.copy(wrapper, Channels.newOutputStream(channel))
+    }
+    return ArtefactRef(archive.toUri(), "jar", sdkFixtureDigest(archive), target, null, null)
+}
+
+private const val SPARSE_ARCHIVE_PREFIX_BYTES = 256L * 1024 * 1024

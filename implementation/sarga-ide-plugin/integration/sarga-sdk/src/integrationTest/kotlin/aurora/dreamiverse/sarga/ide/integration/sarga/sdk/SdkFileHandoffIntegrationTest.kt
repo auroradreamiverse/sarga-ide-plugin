@@ -134,6 +134,27 @@ class SdkFileHandoffIntegrationTest {
     }
 
     @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
+    fun keepsValidGraphDetailsWhenOptionalBindingsAreIncomplete() {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize().copy(sdk = writeSdkLauncher(root, "/sdk-file-handoff.sh").toString())
+        val source = registerPreview(project.root)
+        val original = Files.readString(source)
+        Files.writeString(project.root.resolve("conversion-fault"), "untyped-graph-bindings")
+
+        SargaSdkAdapter().use { adapter ->
+            val pipelines = value(adapter.bind(target)).pipelines
+            val graph = value(pipelines.graph(inspectPreview(pipelines, target)))
+            val preview = graph.nodes.single { it.id == "preview" }
+            assertEquals("preview", preview.label)
+            assertTrue(preview.parameterTypes.isEmpty())
+            assertEquals("sarga.acting.blender-preview@1", preview.inputTypes["subject"])
+            assertEquals("performance", graph.handoffs.single().fromNode)
+            assertEquals(original, Files.readString(source))
+        }
+    }
+
+    @Test
     @Timeout(SDK_TIMEOUT_SECONDS)
     @EnabledIfEnvironmentVariable(named = "SARGA_LOTUSRING_PROJECT", matches = ".+")
     fun reportsWhenTheNativeCompilerArchiveMovesBeforeTheBuildReceiptIsRecorded() {

@@ -29,6 +29,17 @@ patch_conversion() {
                  /sarga[.]blender[.]render-tool/s/"version":1/"version":1.5/
                  /sarga[.]blender[.]native-asset-bundle/s/"version":1/"version":4294967297/' "$2"
             ;;
+        untyped-graph-bindings)
+            sed '/^  steps:/i\
+  parameters:\
+    "caption": {"required":false}
+            /sarga[.]acting[.]preview-frames/s/"id":"sarga.acting.preview-frames"/"id":" "/
+            /"animation": {"output":/a\
+        "unresolved": {"step":"performance"}
+            /        "scene": {"input":/a\
+      parameters: {"parameter":"caption"}
+            ' "$2"
+            ;;
         *)
             printf 'Unknown conversion fixture mode %s\n' "$1" >&2
             return 1

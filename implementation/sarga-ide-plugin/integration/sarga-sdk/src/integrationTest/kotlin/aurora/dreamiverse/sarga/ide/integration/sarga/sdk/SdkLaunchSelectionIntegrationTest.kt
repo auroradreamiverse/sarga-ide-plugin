@@ -4,10 +4,12 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -17,12 +19,41 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
 import java.security.MessageDigest
+import java.time.Duration
 import java.util.HexFormat
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
 class SdkLaunchSelectionIntegrationTest {
     @TempDir
     lateinit var root: Path
+
+    @Test
+    fun cancellationDuringArchiveStagingPreventsNativeLaunchAndRemovesTheStagedBuild() {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize()
+        val archive = largeSdkWrapperArchive(project.root, target)
+        val request = sdkLocalLaunchRequest(target).copy(build = archive)
+
+        SargaSdkAdapter().use { adapter ->
+            val plan = value(adapter.resolve(request))
+            val operation = adapter.launch(plan, request.grant)
+            val liveRun = project.root.resolve("build/sarga/ide/runs/${operation.id}")
+            try {
+                assertTimeoutPreemptively(Duration.ofSeconds(SDK_CONCURRENT_TEST_TIMEOUT_SECONDS)) {
+                    while (Files.notExists(liveRun.resolve("selected.jar"))) Thread.sleep(SDK_FILE_POLL_MILLIS)
+                    assertEquals(Result.Success(Unit), operation.cancel())
+                    val events = operation.events().use { it.toList() }
+                    assertEquals(OperationPhase.CANCELLED, events.last().phase)
+                    assertEquals("sdk.cancelled", (events.last().terminal as Result.Failure).diagnostics.single().code)
+                    assertTrue(events.none { it.stage == "process-started" })
+                    assertTrue(Files.notExists(liveRun))
+                    assertEquals(archive.identity, sdkFixtureDigest(Path.of(archive.uri)))
+                }
+            } finally {
+                operation.cancel()
+            }
+        }
+    }
 
     @Test
     fun exposesLocalRunPrerequisitesAndRejectsUnsupportedSelections() {

@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -20,6 +21,10 @@ import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardOpenOption.APPEND
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
 @EnabledOnOs(OS.LINUX, OS.MAC)
@@ -134,6 +139,17 @@ class SdkCatalogueReplyIntegrationTest {
             Files.writeString(fault, "operation-wrong-size")
             assertFailure(providers.build.check(build), "sdk.compile-selection", "invalid operation catalogue page")
 
+            Files.writeString(fault, "pipeline-nonrunnable-selection")
+            val disabled = value(providers.pipelines.discover(query)).items.single()
+            assertEquals(":acting-preview", disabled.id)
+            assertFalse(disabled.runnable)
+            assertFailure(
+                providers.build.check(build),
+                "sdk.compile-selection",
+                "Select a runnable operation or pipeline",
+            )
+            assertFalse(Files.exists(project.root.resolve("build/sarga/ide")))
+
             Files.delete(fault)
             val recovered = value(providers.pipelines.discover(query)).items.single()
             assertEquals(":acting-preview", recovered.id)
@@ -181,6 +197,25 @@ class SdkCatalogueReplyIntegrationTest {
                 ":acting-preview",
                 value(pipelines.discover(blank.copy(term = ":acting-preview"))).items.single().id,
             )
+
+            adapter.close(target.workspace)
+            Files.writeString(fault, "missing-pipeline-run")
+            val discoveryOnly = value(adapter.bind(target)).pipelines
+            val entry = value(discoveryOnly.discover(blank.copy(term = ":acting-preview"))).items.single()
+            val request =
+                PipelineRequest(
+                    target,
+                    checkNotNull(entry.ref),
+                    null,
+                    emptyList(),
+                    null,
+                    grant(target, "pipeline.run"),
+                    entry,
+                )
+            val operation = discoveryOnly.run(request)
+            val rejected = operation.events().use { events -> checkNotNull(events.toList().last().terminal) }
+            assertFailure(rejected, "sdk.unsupported", "registered pipeline execution")
+            assertFalse(Files.exists(project.root.resolve("build/sarga/ide")))
         }
     }
 
@@ -232,6 +267,47 @@ class SdkCatalogueReplyIntegrationTest {
         }
     }
 
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
+    fun discardsThePageWhenPipelineDeclarationsChangeDuringSourceVerification() {
+        val project = InstalledSdkProject(root)
+        val launcher = writeSdkLauncher(root, "/sdk-catalogue-reply.sh")
+        val fault = launcher.resolveSibling("fault")
+        val target = project.initialize().copy(sdk = launcher.toString())
+        registerPreview(project.root, listOf(":acting-preview"))
+        val source = project.root.resolve("preview.yaml")
+        val originalSource = Files.readString(source)
+        val declarations = project.root.resolve("sarga.run.json")
+        val previous = Files.readString(declarations)
+        val updated = Files.writeString(root.resolve("updated-registration.json"), "$previous\n")
+        val expanded = Files.copy(source, project.root.resolve("expanded-preview.yaml"))
+        Files.newOutputStream(expanded, APPEND).use { output ->
+            val whitespace = ByteArray(WHITESPACE_BLOCK_BYTES) { ' '.code.toByte() }
+            repeat(WHITESPACE_BLOCKS) { output.write(whitespace) }
+        }
+        Files.writeString(fault, "pipeline-projecting-source")
+
+        SargaSdkAdapter().use { adapter ->
+            val pipelines = value(adapter.bind(target)).pipelines
+            val query = PipelineQuery(target, ":acting-preview", null, grant(target, "pipeline.discover"))
+            val read = FutureTask { pipelines.discover(query) }
+            val reader = Thread.ofPlatform().start(read)
+            awaitSdkDigestRead(reader, "SdkPipelineCatalogue", "entry")
+            Files.move(updated, declarations, ATOMIC_MOVE)
+            assertFailure(
+                read.get(SDK_CONCURRENT_TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS),
+                "pipeline.catalogue-changed",
+                "Refresh the changed pipeline registration.",
+            )
+
+            Files.delete(fault)
+            Files.writeString(source, originalSource)
+            val current = value(pipelines.discover(query)).items.single()
+            assertEquals(":acting-preview", current.id)
+            assertEquals(source.toRealPath().toUri(), checkNotNull(current.ref).uri)
+        }
+    }
+
     private fun registerPreview(
         project: Path,
         ids: List<String> = listOf(":acting-preview"),
@@ -270,4 +346,9 @@ class SdkCatalogueReplyIntegrationTest {
             is Result.Success -> result.value
             is Result.Failure -> error(result.diagnostics.joinToString { it.message })
         }
+
+    private companion object {
+        const val WHITESPACE_BLOCK_BYTES = 1024 * 1024
+        const val WHITESPACE_BLOCKS = 192
+    }
 }

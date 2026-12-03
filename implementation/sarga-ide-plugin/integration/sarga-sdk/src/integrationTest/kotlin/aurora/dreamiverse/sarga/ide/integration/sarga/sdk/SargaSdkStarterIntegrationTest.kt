@@ -150,14 +150,15 @@ class SargaSdkStarterIntegrationTest {
         }
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
     @EnabledOnOs(OS.LINUX, OS.MAC)
-    fun keepsExecutableProjectFilesAndExcludesTransientFilesAndLinks() {
-        val launcher = starterLauncher("transient-files")
+    fun preservesTheWrapperModeAndExcludesTransientFilesAndLinks(executable: Boolean) {
+        val launcher = starterLauncher(if (executable) "transient-files" else "nonexecutable-wrapper")
         SargaSdkAdapter().use { adapter ->
             val result = adapter.prepareScaffold(request().copy(sdk = launcher.toString())) as Result.Success
             val files = result.value.associateBy { it.relativePath }
-            assertTrue(files.getValue("gradlew").executable)
+            assertEquals(executable, files.getValue("gradlew").executable)
             assertFalse(files.getValue("gradlew.bat").executable)
             assertTrue("build.gradle.kts" in files)
             assertTrue(files.keys.none { it.startsWith(".sarga/") || it == "linked.gradle.kts" })

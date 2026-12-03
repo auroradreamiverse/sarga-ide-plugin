@@ -28,7 +28,10 @@ case "$mode" in
         mkdir "$2"
         mv "$2-authored" "$2/build"
         ;;
-    transient-files)
+    transient-files|nonexecutable-wrapper)
+        if [ "$mode" = nonexecutable-wrapper ]; then
+            chmod a-x "$2/gradlew"
+        fi
         mkdir -p "$2/.sarga"
         printf 'SDK build state\n' > "$2/.sarga/review-cache"
         ln -s build.gradle.kts "$2/linked.gradle.kts"

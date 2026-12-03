@@ -53,6 +53,7 @@ class SdkDocumentationIntegrationTest {
                 assertTrue(response.body().contains("Sarga Docs"))
                 assertEquals(Result.Success(Unit), adapter.closeDocs(view))
                 awaitClosed(client, view.url)
+                assertEquals(Result.Success(Unit), language.closeDocs(view))
                 assertEquals(HTTP_OK, fetch(client, second.url).statusCode())
                 adapter.close(target.workspace)
                 awaitClosed(client, second.url)
@@ -113,6 +114,7 @@ class SdkDocumentationIntegrationTest {
                         "remote-address",
                         "missing-authority",
                         "unusable-port",
+                        "missing-port",
                         "credentials",
                         "wrong-scheme",
                         "invalid-uri",
@@ -131,8 +133,9 @@ class SdkDocumentationIntegrationTest {
                     awaitClosed(client, URI(Files.readString(address).trim()))
                 }
 
-                Files.delete(fault)
+                Files.writeString(fault, "continued-output")
                 val recovered = value(terminal(adapter.browseDocs(request)))
+                assertEquals(URI(Files.readString(address).trim()), recovered.url)
                 assertEquals(HTTP_OK, fetch(client, recovered.url).statusCode())
                 assertEquals(Result.Success(Unit), adapter.closeDocs(recovered))
                 awaitClosed(client, recovered.url)

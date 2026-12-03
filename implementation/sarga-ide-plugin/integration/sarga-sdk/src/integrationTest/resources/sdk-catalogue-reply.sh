@@ -24,6 +24,9 @@ case "${1-}:${2-}:${3-}:${4-}:$fault" in
     --help::::missing-compile-command)
         transform='/^  compile  /d'
         ;;
+    --help::::missing-pipeline-run)
+        transform='/^  run  /d'
+        ;;
     --help::::missing-operation-search)
         transform='/^  run search /d'
         ;;
@@ -113,6 +116,9 @@ case "${1-}:${2-}:${3-}:${4-}:$fault" in
     -C:*:run:pipeline:pipeline-overflowing-version)
         transform='s/"version":1/"version":2147483648/'
         ;;
+    -C:*:run:pipeline:pipeline-nonrunnable-selection)
+        transform='s/"runnable":true/"runnable":false/'
+        ;;
     -C:*:run:pipeline:pipeline-empty-library-version)
         transform='s/"runnable":true/"runnable":false/;s/"version":1/"version":""/'
         ;;
@@ -138,7 +144,7 @@ case "${1-}:${2-}:${3-}:${4-}:$fault" in
         mv "$2/sarga.run.updated.json" "$2/sarga.run.json"
         exec "$installed_sdk" "$@"
         ;;
-    -C:*:run:pipeline:pipeline-registration-changed|-C:*:run:pipeline:pipeline-source-relocated)
+    -C:*:run:pipeline:pipeline-registration-changed|-C:*:run:pipeline:pipeline-source-relocated|-C:*:run:pipeline:pipeline-projecting-source)
         transform=''
         ;;
     modules:list:--format:json:module-trailing-document|-C:*:run:pipeline:pipeline-trailing-document)
@@ -167,6 +173,8 @@ if [ "$fault" = module-total-changed ]; then
 elif [ "$fault" = pipeline-registration-changed ]; then
     mv "$2/sarga.run.updated.json" "$2/sarga.run.json"
     mv "$2/preview.yaml" "$2/previous-preview.yaml"
+elif [ "$fault" = pipeline-projecting-source ]; then
+    mv "$2/expanded-preview.yaml" "$2/preview.yaml"
 elif [ "$fault" = pipeline-source-relocated ]; then
     mv "$2/preview.yaml" "$directory/relocated-preview.yaml"
     ln -s "$directory/relocated-preview.yaml" "$2/preview.yaml"

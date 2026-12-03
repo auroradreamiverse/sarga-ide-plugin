@@ -56,7 +56,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAE3AAABOsCAIAAABNXJvRAAAALWV
 |`SdkDocumentationBrowser`
 |Class
 |`integration.sarga-sdk`
-|Runs the SDK's public documentation command without opening an external browser. Publishes an HTTP loopback address with a valid port and without credentials. When startup ends before an address is available, preserves stderr, falls back to stdout or the exit status, and treats a native interruption as cancellation. Releases the child process on an invalid reply, view close or workspace close.
+|Runs the SDK's public documentation command without opening an external browser. Publishes the HTTP loopback address from the first `Open:` reply after validating the port and absence of credentials. Continues draining output for the lifetime of the view. When startup ends before an address is available, preserves stderr, falls back to stdout or the exit status, and treats a native interruption as cancellation. Releases the child process on an invalid reply, view close or workspace close. Closing the same view again succeeds without affecting other open views.
 |`browse(request: DocumentationViewRequest) → Operation<DocumentationView>` +
 `close(view: DocumentationView) → Result<Unit>`
 |`SdkConnection`, `SdkOperation`

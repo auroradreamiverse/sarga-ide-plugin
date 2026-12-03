@@ -37,7 +37,10 @@ case "$fault" in
     wrong-scheme)
         address='https://127.0.0.1:8000'
         ;;
-    hold-address)
+    missing-port)
+        address='http://127.0.0.1/'
+        ;;
+    hold-address|continued-output)
         address=''
         ;;
     invalid-uri)
@@ -56,7 +59,11 @@ esac
     case "$line" in
         'Open: '*)
             printf '%s\n' "${line#Open: }" > "$directory/native-address"
-            [ -z "$address" ] || printf 'Open: %s\n' "$address"
+            if [ "$fault" = continued-output ]; then
+                printf '%s\n' "$line" 'Open: http://example.invalid:8000'
+            elif [ -n "$address" ]; then
+                printf 'Open: %s\n' "$address"
+            fi
             ;;
         *)
             printf '%s\n' "$line"
