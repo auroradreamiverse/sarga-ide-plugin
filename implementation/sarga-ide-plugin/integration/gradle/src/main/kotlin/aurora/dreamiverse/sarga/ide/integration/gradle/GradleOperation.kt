@@ -14,6 +14,7 @@ import java.util.UUID
 import java.util.concurrent.locks.ReentrantLock
 import java.util.stream.Stream
 import kotlin.concurrent.withLock
+import kotlin.streams.asStream
 
 internal class GradleOperation<T>(
     private val stage: String,
@@ -49,8 +50,10 @@ internal class GradleOperation<T>(
         return Result.success(Unit)
     }
 
-    override fun events(): Stream<OperationEvent<T>> =
-        Stream.iterate(0) { it + 1 }.map(::eventAt).takeWhile { it != null }.map { checkNotNull(it) }
+    override fun events(): Stream<OperationEvent<T>> {
+        var index = 0
+        return generateSequence { eventAt(index++) }.asStream()
+    }
 
     private fun eventAt(index: Int): OperationEvent<T>? = lock.withLock {
         while (history.size <= index && !done) changed.await()

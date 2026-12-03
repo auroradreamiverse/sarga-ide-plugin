@@ -136,6 +136,7 @@ class GradleTaskSelectionIntegrationTest {
             assertRejected("gradle.not-imported", adapter.taskPaths(updated))
             assertRejected("gradle.not-imported", adapter.validateTask(approved))
             assertRejected("gradle.stale-task", terminal(adapter.invoke(approved)))
+            assertRejected("gradle.stale-task", adapter.taskPaths(updated))
             val reopened = importedTarget(adapter, updated.workspace)
             assertEquals(updated, reopened)
         }
