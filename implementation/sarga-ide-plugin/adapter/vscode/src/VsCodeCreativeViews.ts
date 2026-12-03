@@ -353,26 +353,51 @@ export class VsCodeCreativeViews {
         if (!target) return;
         const channels = await this.requests.read<readonly DeliveryChannel[]>("sarga/delivery/channels", target);
         const channel = (await vscode.window.showQuickPick(channels.map(item => ({
-            label: item.label, description: item.destination, item,
+            label: item.label,
+            description: item.destination ?? item.kind,
+            detail: [...item.formats, ...item.prerequisites.map(diagnostic => diagnostic.message)].join(" · "),
+            item,
         })), { title: "Distribution channel" }))?.item;
         if (!channel) return;
-        const refs = await this.artefacts(target);
+        if (channel.prerequisites.length) {
+            await this.views.open(channel.label, channel.prerequisites.map(diagnostic => diagnostic.message).join("\n"));
+            return;
+        }
+        const action = channel.actions.length > 1
+            ? await vscode.window.showQuickPick([...channel.actions], { title: "Delivery action" })
+            : channel.actions[0];
+        if (channel.actions.length && !action) return;
+        const refs = (await this.artefacts(target, channel.variantId)).filter(ref =>
+            (!channel.formats.length || channel.formats.includes(ref.format)) &&
+            (!channel.actions.length || !!ref.receiptId));
         const picked = await vscode.window.showQuickPick(refs.map(option), { title: "Exact delivery outputs", canPickMany: true });
         if (!picked?.length) return;
         const plan = await this.requests.read<DeliveryPlan>("sarga/delivery/prepare",
-            { target, channelId: channel.id, outputs: picked.map(item => item.ref) });
-        const detail = `${plan.channel.destination ?? plan.channel.label}\n${plan.request.outputs.map(ref => `${ref.uri} · ${ref.identity}`).join("\n")}`;
-        await this.views.open("Sarga delivery review", `${detail}\n${plan.diagnostics.map(item => item.message).join("\n")}`);
-        if (!plan.channel.capabilities.available.includes("submit")) return;
+            { target, channelId: channel.id, outputs: picked.map(item => item.ref), actionId: action });
+        const detail = [
+            plan.channel.destination ?? plan.channel.label,
+            plan.native && `Action · ${plan.native.actionId} · Build variant · ${plan.native.variantId}`,
+            ...plan.request.outputs.map((ref, index) => {
+                const artifact = plan.native?.packages[index];
+                return [artifact?.artifactName, ref.format, ref.uri, ref.identity, ref.receiptId].filter(Boolean).join(" · ");
+            }),
+        ].filter(Boolean).join("\n");
+        await this.views.open("Sarga delivery review", [detail, ...plan.diagnostics.map(item => item.message)].join("\n"));
+        if (!plan.channel.capabilities.available.includes("submit") || plan.diagnostics.some(item => item.severity === "error")) return;
         const grant = await reviewGrant(target.workspace, "delivery.submit", plan.approvalFingerprint, "Submit the reviewed outputs?", detail);
         if (!grant) return;
         const receipt = await this.requests.run<DeliveryReceipt>("sarga/delivery/submit", { selection: plan, grant }, "Submitting reviewed outputs");
-        await this.views.open("Sarga delivery receipt", `${receipt.status}\n${[receipt.receipt, ...receipt.evidence].flatMap(ref => ref ? [ref.uri] : []).join("\n")}`);
+        const evidence = [receipt.receipt, ...receipt.evidence].flatMap(ref => ref ? [ref.uri] : []);
+        await this.views.open("Sarga delivery receipt", [
+            receipt.status, receipt.native?.destination, receipt.native?.id, receipt.native?.providerReceiptId,
+            ...evidence, ...receipt.diagnostics.map(item => item.message),
+        ].filter(Boolean).join("\n"));
     }
 
-    private async artefacts(target: TargetRef): Promise<ArtefactRef[]> {
+    private async artefacts(target: TargetRef, variantId?: string): Promise<ArtefactRef[]> {
         return (await readSavedArtefacts(this.requests, target))
             .filter(view => !view.metadata.availability || view.metadata.availability === "current")
+            .filter(view => !variantId || view.metadata.variantId === variantId)
             .map(view => view.ref);
     }
 

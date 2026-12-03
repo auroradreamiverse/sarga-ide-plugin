@@ -20,46 +20,105 @@ internal class DeliveryPreflight {
     private val json = JsonMapper.builder().enable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY)
         .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS).build()
 
-    fun review(request: DeliveryRequest, plan: DeliveryPlan): Result<DeliveryPlan> {
-        if (plan.request != request || plan.channel.id != request.channelId || !channel(plan.channel, request.target) ||
-            plan.fingerprint.isBlank() || !selection(request)) return wrongPlan()
-        if (plan.channel.formats.isNotEmpty() && request.outputs.any { it.format !in plan.channel.formats }) {
-            return deliveryFailure("delivery.package-format", "The selected channel does not accept a package format in this plan.")
+    fun review(
+        request: DeliveryRequest,
+        plan: DeliveryPlan,
+    ): Result<DeliveryPlan> {
+        val matchesRequest = plan.request == request && plan.channel.id == request.channelId
+        val validSelection = selection(request) && channel(plan.channel, request.target)
+        return when {
+            !matchesRequest || !validSelection || plan.fingerprint.isBlank() -> {
+                wrongPlan()
+            }
+
+            plan.channel.formats.isNotEmpty() && request.outputs.any { it.format !in plan.channel.formats } -> {
+                deliveryFailure(
+                    "delivery.package-format",
+                    "The selected channel does not accept a package format in this plan.",
+                )
+            }
+
+            else -> {
+                freeze(request, plan)
+            }
         }
+    }
+
+    private fun freeze(
+        request: DeliveryRequest,
+        plan: DeliveryPlan,
+    ): Result<DeliveryPlan> {
         val channel = plan.channel
-        val reviewed = plan.copy(
-            request = request.copy(outputs = request.outputs.toList()),
-            channel = channel.copy(
-                formats = channel.formats.toSet(),
-                capabilities = channel.capabilities.copy(
-                    available = channel.capabilities.available.toSet(),
-                    unavailable = channel.capabilities.unavailable.toMap(),
-                ),
-            ),
-            diagnostics = plan.diagnostics.toList(),
-        )
+        val reviewed =
+            plan.copy(
+                request = request.copy(outputs = request.outputs.toList()),
+                channel =
+                    channel.copy(
+                        formats = channel.formats.toSet(),
+                        actions = channel.actions.toList(),
+                        prerequisites = channel.prerequisites.toList(),
+                        capabilities =
+                            channel.capabilities.copy(
+                                available = channel.capabilities.available.toSet(),
+                                unavailable = channel.capabilities.unavailable.toMap(),
+                            ),
+                    ),
+                diagnostics = plan.diagnostics.toList(),
+                native = plan.native?.let { it.copy(packages = it.packages.toList()) },
+            )
         return Result.success(reviewed.copy(approvalFingerprint = reviewFingerprint(reviewed)))
     }
 
-    fun approve(plan: DeliveryPlan, grant: ActionGrant): Result<Unit> {
-        val request = plan.request
-        val review = review(request, plan)
-        if (review is Result.Failure) return review
-        if (plan != (review as Result.Success).value || !grant.trusted || grant.action != "delivery.submit" ||
-            grant.workspace != request.target.workspace || grant.confirmation.isBlank() ||
-            grant.selectionFingerprint != plan.approvalFingerprint) {
-            return deliveryFailure("delivery.unapproved", "Approve this exact delivery plan before submitting it.")
+    fun approve(
+        plan: DeliveryPlan,
+        grant: ActionGrant,
+    ): Result<Unit> =
+        when (val review = review(plan.request, plan)) {
+            is Result.Failure -> review
+            is Result.Success -> admit(plan, grant, review.value)
         }
-        if ("submit" !in plan.channel.capabilities.available) {
-            return deliveryFailure("delivery.read-only", "The selected channel only reviews saved packages.")
+
+    private fun admit(
+        plan: DeliveryPlan,
+        grant: ActionGrant,
+        reviewed: DeliveryPlan,
+    ): Result<Unit> =
+        when {
+            plan != reviewed || !matchesGrant(plan, grant) -> {
+                deliveryFailure("delivery.unapproved", "Approve this exact delivery plan before submitting it.")
+            }
+
+            "submit" !in plan.channel.capabilities.available -> {
+                deliveryFailure("delivery.read-only", "The selected channel only reviews saved packages.")
+            }
+
+            plan.channel.destination == null -> {
+                deliveryFailure(
+                    "delivery.destination",
+                    "Resolve the exact provider destination before submitting a delivery.",
+                )
+            }
+
+            plan.diagnostics.any { it.severity.equals("error", ignoreCase = true) } -> {
+                Result.failure(plan.diagnostics)
+            }
+
+            plan.native == null -> {
+                verifyLocalOutputs(plan.request)
+            }
+
+            else -> {
+                Result.success(Unit)
+            }
         }
-        if (plan.channel.destination == null) {
-            return deliveryFailure("delivery.destination", "Resolve the exact provider destination before submitting a delivery.")
-        }
-        if (plan.diagnostics.any { it.severity.equals("error", ignoreCase = true) }) {
-            return Result.failure(plan.diagnostics)
-        }
-        return verifyLocalOutputs(request)
+
+    private fun matchesGrant(
+        plan: DeliveryPlan,
+        grant: ActionGrant,
+    ): Boolean {
+        val authorized = grant.trusted && grant.action == "delivery.submit" && grant.confirmation.isNotBlank()
+        return authorized && grant.workspace == plan.request.target.workspace &&
+            grant.selectionFingerprint == plan.approvalFingerprint
     }
 
     fun identify(plan: DeliveryPlan, receipt: DeliveryReceipt): Result<DeliveryReceipt> {

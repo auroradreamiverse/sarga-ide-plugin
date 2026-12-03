@@ -1,0 +1,49 @@
+# SDK delivery plan and provider reconciliation
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkResultProvider: "SdkResultProvider" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ channels(target)": ""
+  "+ prepare(request)": ""
+  "+ submit(plan, grant)": ""
+}
+
+SdkDeliveryPlanning: "SdkDeliveryPlanning" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ channels(target) → Result<List<DeliveryChannel>>": ""
+  "+ prepare(request) → Result<DeliveryPlan>": ""
+  "- readChannels(scope, target, requests, variant?)": ""
+  "- readPackageVariant(scope, request)": ""
+  "- requestPlan(scope, request, requests, variant, channel)": ""
+}
+
+SdkDeliverySubmission: "SdkDeliverySubmission" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ submit(plan, grant) → Operation<DeliveryReceipt>": ""
+  "- observe(operation, plan, key, requests, native)": ""
+  "- status(requests, receipt) → DeliveryReceipt": ""
+}
+
+SdkSavedReceipts: "SdkSavedReceipts" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ open(scope, ref) → Result<ArtefactView>": ""
+}
+
+SdkIdeRequests: "SdkIdeRequests" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ query(operation, payload)": ""
+  "+ start(operation, payload)": ""
+}
+
+SdkResultProvider -> SdkDeliveryPlanning: "discovery and review"
+SdkResultProvider -> SdkDeliverySubmission: "approved submission"
+SdkDeliveryPlanning -> SdkSavedReceipts: "exact package digests and variant"
+SdkDeliveryPlanning -> SdkIdeRequests: "channels and plan"
+SdkDeliverySubmission -> SdkIdeRequests: "submit and status"

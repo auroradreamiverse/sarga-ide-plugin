@@ -21,6 +21,10 @@ DeliveryChannel: "«record»\nDeliveryChannel" {
   "+ capabilities: CapabilitySet": ""
   "+ formats: Set<String>": ""
   "+ destination: Uri?": ""
+  "+ actions: List<String>": ""
+  "+ prerequisites: List<Diagnostic>": ""
+  "+ variantId: String?": ""
+  "+ requirementsRevision: String?": ""
 }
 
 DeliveryRequest: "«record»\nDeliveryRequest" {
@@ -29,6 +33,7 @@ DeliveryRequest: "«record»\nDeliveryRequest" {
   "+ target: TargetRef": ""
   "+ channelId: String": ""
   "+ outputs: List<ArtefactRef>": ""
+  "+ actionId: String?": ""
 }
 
 DeliveryPlan: "«record»\nDeliveryPlan" {
@@ -39,6 +44,7 @@ DeliveryPlan: "«record»\nDeliveryPlan" {
   "+ fingerprint: String": ""
   "+ approvalFingerprint: String": ""
   "+ diagnostics: List<Diagnostic>": ""
+  "+ native: NativeDeliveryPlan?": ""
 }
 
 DeliveryReceipt: "«record»\nDeliveryReceipt" {
@@ -49,9 +55,41 @@ DeliveryReceipt: "«record»\nDeliveryReceipt" {
   "+ receipt: ArtefactRef?": ""
   "+ evidence: List<ArtefactRef>": ""
   "+ diagnostics: List<Diagnostic>": ""
+  "+ native: NativeDeliveryReceipt?": ""
 }
 
 DistributionPort -> DeliveryReceipt: "uses" {style.stroke-width: 2}
 DeliveryPlan -> DeliveryRequest: "uses" {style.stroke-width: 2}
 DeliveryPlan -> DeliveryChannel: "uses" {style.stroke-width: 2}
 DeliveryReceipt -> DeliveryPlan: "uses" {style.stroke-width: 2}
+
+NativeDeliveryPlan: "«record»\nNativeDeliveryPlan" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ actionId: String": ""
+  "+ variantId: String": ""
+  "+ packages: List<DeliveryPackage>": ""
+}
+
+DeliveryPackage: "«record»\nDeliveryPackage" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ receiptId: String": ""
+  "+ digest: String": ""
+  "+ format: String": ""
+  "+ artifactName: String": ""
+}
+
+NativeDeliveryReceipt: "«record»\nNativeDeliveryReceipt" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ idempotencyKey: String": ""
+  "+ providerReceiptId: String?": ""
+  "+ destination: Uri?": ""
+}
+
+DeliveryPlan -> NativeDeliveryPlan: "SDK review"
+NativeDeliveryPlan -> DeliveryPackage: "exact inputs"
+DeliveryReceipt -> NativeDeliveryReceipt: "journal and provider IDs"

@@ -5,10 +5,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryChannel
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPlan
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryReceipt
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
@@ -188,25 +184,7 @@ internal class IntellijCreativeViews(
         withContext(Dispatchers.EDT) { BrowserUtil.browse(returned) }
     }
 
-    suspend fun delivery(file: VirtualFile?) {
-        val target = projects.activeTarget(file) ?: return
-        val channels = requests.query<List<DeliveryChannel>>(target, SargaWorkflowServer::channels)
-        val channel = requests.choose("Distribution Channel", channels) { "${it.label} · ${it.destination ?: it.kind}" } ?: return
-        val refs = artefacts(target)
-        val outputs = requests.chooseMultiple("Select Delivery Outputs", refs) { "${it.format} · ${it.identity} · ${it.uri}" }
-        if (outputs.isEmpty()) return
-        val plan = requests.query<DeliveryPlan>(DeliveryRequest(target, channel.id, outputs), SargaWorkflowServer::prepareDelivery)
-        val details = "${plan.channel.destination ?: plan.channel.label}\n" +
-            plan.request.outputs.joinToString("\n") { "${it.identity} · ${it.uri}" }
-        views.show("Delivery Review", details + "\n" + plan.diagnostics.joinToString("\n") { it.message })
-        if ("submit" !in plan.channel.capabilities.available) return
-        val grant = requests.review(target.workspace, "delivery.submit", plan.approvalFingerprint, "Submit reviewed outputs?\n$details")
-            ?: return
-        val receipt = requests.run<DeliveryReceipt>("Submit Reviewed Outputs", Confirmed(plan, grant),
-            send = SargaWorkflowServer::submitDelivery)
-        views.show("Delivery Receipt", receipt.status + "\n" +
-            listOfNotNull(receipt.receipt).plus(receipt.evidence).joinToString("\n") { it.uri.toString() })
-    }
+    suspend fun delivery(file: VirtualFile?) = IntellijDelivery(projects, requests, views).open(file)
 
     private suspend fun artefacts(target: TargetRef): List<ArtefactRef> =
         readSavedArtefacts(requests, target).filter(ArtefactView::isAvailable).map { it.ref }

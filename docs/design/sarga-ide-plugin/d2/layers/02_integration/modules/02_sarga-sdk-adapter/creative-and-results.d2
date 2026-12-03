@@ -50,9 +50,13 @@ SdkAssetApplication: "SdkAssetApplication" {
 SdkResultProvider: "SdkResultProvider" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- channel: SdkConnection": ""
+  "- tests: SdkTesting": ""
+  "- evidence: SdkTestEvidence": ""
+  "- deliveryPlanning: SdkDeliveryPlanning": ""
+  "- deliverySubmission: SdkDeliverySubmission": ""
   "+ discover(target) → Result<List<TestCaseRef>>": ""
   "+ run(request) → Operation<TestRunResult>": ""
+  "+ retry(request, previous) → Operation<TestRunResult>": ""
   "+ compare(request) → Result<ComparisonView>": ""
   "+ channels(target) → Result<List<DeliveryChannel>>": ""
   "+ prepare(request) → Result<DeliveryPlan>": ""

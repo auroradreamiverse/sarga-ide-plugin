@@ -192,10 +192,14 @@ export interface RenderResult {
 
 export interface DeliveryChannel {
     readonly id: string;
+    readonly kind: string;
     readonly label: string;
     readonly destination?: string;
     readonly formats: readonly string[];
     readonly capabilities: CapabilitySet;
+    readonly actions: readonly string[];
+    readonly prerequisites: readonly Diagnostic[];
+    readonly variantId?: string;
 }
 
 export interface DeliveryPlan {
@@ -204,6 +208,17 @@ export interface DeliveryPlan {
     readonly fingerprint: string;
     readonly approvalFingerprint: string;
     readonly diagnostics: readonly Diagnostic[];
+    readonly native?: {
+        readonly id: string;
+        readonly actionId: string;
+        readonly variantId: string;
+        readonly packages: readonly {
+            readonly receiptId: string;
+            readonly digest: string;
+            readonly format: string;
+            readonly artifactName: string;
+        }[];
+    };
 }
 
 export interface DeliveryReceipt {
@@ -211,4 +226,5 @@ export interface DeliveryReceipt {
     readonly receipt?: ArtefactRef;
     readonly evidence: readonly ArtefactRef[];
     readonly diagnostics: readonly Diagnostic[];
+    readonly native?: { readonly id: string; readonly providerReceiptId?: string; readonly destination?: string };
 }

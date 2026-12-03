@@ -17,10 +17,14 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
 
-internal class SdkResultProvider(private val channel: SdkConnection) :
-    SdkTestAccess, SdkDeliveryAccess {
+internal class SdkResultProvider(
+    channel: SdkConnection,
+) : SdkTestAccess,
+    SdkDeliveryAccess {
     private val tests = SdkTesting(channel)
     private val evidence = SdkTestEvidence(channel)
+    private val deliveryPlanning = SdkDeliveryPlanning(channel)
+    private val deliverySubmission = SdkDeliverySubmission(channel)
 
     override fun discover(target: TargetRef): Result<List<TestCaseRef>> = tests.discover(target)
 
@@ -33,12 +37,12 @@ internal class SdkResultProvider(private val channel: SdkConnection) :
 
     override fun compare(request: ResultComparison): Result<ComparisonView> = evidence.compare(request)
 
-    override fun channels(target: TargetRef): Result<List<DeliveryChannel>> =
-        channel.unsupported("distribution channel discovery")
+    override fun channels(target: TargetRef): Result<List<DeliveryChannel>> = deliveryPlanning.channels(target)
 
-    override fun prepare(request: DeliveryRequest): Result<DeliveryPlan> =
-        channel.unsupported("platform delivery planning")
+    override fun prepare(request: DeliveryRequest): Result<DeliveryPlan> = deliveryPlanning.prepare(request)
 
-    override fun submit(plan: DeliveryPlan, grant: ActionGrant): Operation<DeliveryReceipt> =
-        channel.unsupportedOperation("approved platform delivery submission")
+    override fun submit(
+        plan: DeliveryPlan,
+        grant: ActionGrant,
+    ): Operation<DeliveryReceipt> = deliverySubmission.submit(plan, grant)
 }

@@ -26,7 +26,6 @@ internal class SdkTargetCapabilities(
                 "typed storyboard catalogue",
                 "board-scoped storyboard production",
                 "device testing",
-                "delivery",
             ).plus(authoring.values).plus(execution.values).associateWith(::unavailable).toMutableMap()
         if (target.dialect == SourceDialect.JAVA) {
             gaps["java authoring"] =
@@ -128,6 +127,10 @@ internal class SdkTargetCapabilities(
                 "tests.start" to "native test cases and destination matrix execution",
                 "tests.retry" to "native test cell retry",
                 "evidence.compare" to "structured test or performance evidence comparison",
+                "delivery.channels.list" to "delivery channels",
+                "delivery.plan" to "delivery planning",
+                "delivery.submit" to "reviewed delivery submission",
+                "delivery.status" to "delivery status",
                 NATIVE_EDITOR_OPEN to "native asset handoff",
             )
     }

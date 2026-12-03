@@ -1,0 +1,148 @@
+package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryReceipt
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeDeliveryReceipt
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import com.fasterxml.jackson.databind.JsonNode
+import java.net.URI
+import java.nio.file.Path
+
+/** Submits one reviewed SDK plan and reconciles the receipt using its original delivery key. */
+internal class SdkDeliverySubmission(
+    private val channel: SdkConnection,
+) {
+    private val saved = SdkSavedReceipts(channel)
+
+    fun submit(
+        plan: DeliveryPlan,
+        grant: ActionGrant,
+    ): Operation<DeliveryReceipt> =
+        SdkOperation("delivery.submit") {
+            val target = plan.request.target
+            val review = plan.native
+            if (review == null || !grant.approvesSdkAction(target, "delivery.submit", plan.approvalFingerprint)) {
+                return@SdkOperation sdkFailure("delivery.unapproved", "Approve the exact SDK delivery plan.")
+            }
+            val scope =
+                saved.scope(target) ?: return@SdkOperation channel.unsupported("approved platform delivery submission")
+            val requests = channel.ideAt(scope.root).projectRequests(scope.target)
+            val key = "ide-${plan.approvalFingerprint}"
+            if (isCancelled) return@SdkOperation sdkCancelled()
+            val payload =
+                mapOf(
+                    "review" to
+                        mapOf(
+                            "planId" to review.id,
+                            "planRevision" to plan.fingerprint,
+                            "authorizationRef" to plan.approvalFingerprint,
+                        ),
+                    "idempotencyKey" to key,
+                )
+            when (val start = requests.start("delivery.submit", payload)) {
+                is Result.Failure -> start
+                is Result.Success -> observe(this, plan, key, requests, start.value)
+            }
+        }
+
+    private fun observe(
+        operation: SdkOperation<DeliveryReceipt>,
+        plan: DeliveryPlan,
+        key: String,
+        requests: SdkIdeRequests,
+        native: SdkIdeOperation,
+    ): Result<DeliveryReceipt> {
+        operation.cancelThrough(native::cancel)
+        val terminal =
+            native.observe { record ->
+                operation.publish(
+                    sdkIdeText(record, "stageId"),
+                    OperationPhase.RUNNING,
+                    diagnostics = sdkIdeDiagnostics(record),
+                )
+            }
+        val diagnostics = sdkIdeDiagnostics(terminal)
+        val receipt = terminal.get("result")?.let { decode(plan, key, it) }
+        if (receipt == null) {
+            return when {
+                diagnostics.isNotEmpty() -> Result.failure(diagnostics)
+                sdkIdeText(terminal, "status") == "cancelled" -> sdkCancelled()
+                else -> sdkFailure("delivery.receipt", "The SDK returned no confirmed delivery receipt.")
+            }
+        }
+        val state = status(requests, receipt)
+        val observed = state.copy(diagnostics = (state.diagnostics + diagnostics).distinct())
+        val result = Result.success(observed)
+        val phase =
+            when (observed.status) {
+                "cancelled" -> OperationPhase.CANCELLED
+                "rejected", "unknown" -> OperationPhase.FAILED
+                else -> OperationPhase.COMPLETED
+            }
+        operation.finishNative(phase, result, observed.evidence, observed.diagnostics)
+        return result
+    }
+
+    private fun status(
+        requests: SdkIdeRequests,
+        receipt: DeliveryReceipt,
+    ): DeliveryReceipt {
+        val pin = checkNotNull(receipt.native)
+        val payload = mapOf("receiptId" to pin.id, "idempotencyKey" to pin.idempotencyKey)
+        return when (val answer = requests.query("delivery.status", payload)) {
+            is Result.Failure -> {
+                receipt.copy(diagnostics = (receipt.diagnostics + answer.diagnostics).distinct())
+            }
+
+            is Result.Success -> {
+                val current = decode(receipt.plan, pin.idempotencyKey, answer.value)
+                require(current.native?.id == pin.id) { "Sarga reported status for a different delivery receipt." }
+                current
+            }
+        }
+    }
+
+    private fun decode(
+        plan: DeliveryPlan,
+        key: String,
+        record: JsonNode,
+    ): DeliveryReceipt {
+        val id = sdkIdeText(record, "receiptId")
+        val review = checkNotNull(plan.native)
+        require(
+            sdkIdeText(record, "idempotencyKey") == key && sdkIdeText(record, "providerId") == plan.channel.kind &&
+                sdkIdeText(record, "planId") == review.id &&
+                sdkIdeText(record, "planRevision") == plan.fingerprint && record.deliveryPackages() == review.packages,
+        ) { "Sarga returned a receipt for a different delivery review." }
+        val destination = record.path("destination").textValue()?.let(::URI)
+        require(destination == null || destination.isAbsolute) { "Sarga returned a relative delivery receipt URI." }
+        if (plan.channel.kind == "local") {
+            val directory = Path.of(checkNotNull(plan.channel.destination))
+            val output = Path.of(checkNotNull(destination))
+            require(output.parent == directory && output.fileName.toString() == id) {
+                "Sarga returned a local receipt outside the approved export directory."
+            }
+        }
+        val state = sdkIdeText(record, "status")
+        val providerReceipt = record.path("providerReceiptId").textValue()
+        require(state in states && (plan.channel.kind != "local" || state != "published" || providerReceipt != null)) {
+            "Sarga returned an invalid delivery status."
+        }
+        return DeliveryReceipt(
+            plan,
+            state,
+            null,
+            plan.request.outputs,
+            sdkIdeDiagnostics(record),
+            NativeDeliveryReceipt(id, key, providerReceipt, destination),
+        )
+    }
+
+    private companion object {
+        val states =
+            setOf("prepared", "submitted", "underReview", "accepted", "published", "rejected", "cancelled", "unknown")
+    }
+}

@@ -12,6 +12,7 @@ IntellijCreativeViews: "IntellijCreativeViews" {
   "+ asset(file, convert)": ""
   "+ storyboard(file, run)": ""
   "+ media(file, render)": ""
+  "+ delivery(file)": ""
 }
 
 IntellijEvidenceViews: "IntellijEvidenceViews" {
@@ -39,3 +40,14 @@ IntellijMediaViews: "IntellijMediaViews" {
 
 IntellijCreativeViews -> IntellijMediaViews: "renders selected frames"
 IntellijMediaViews -> IntellijEvidenceViews: "shows frame outcomes"
+
+IntellijDelivery: "IntellijDelivery" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ open(file)": ""
+  "- review(target, channel)": ""
+  "- submitDelivery(plan, details)": ""
+}
+
+IntellijCreativeViews -> IntellijDelivery: "delivery selection and evidence"
+IntellijDelivery -> IntellijEvidenceViews: "shows provider evidence"

@@ -47,5 +47,5 @@ DeliveryOperation: "DeliveryOperation" {
   "+ cancel() → Result<Unit>": ""
 }
 
-DistributionService -> DeliveryOperation: "wraps native submission"
+DistributionService -> DeliveryOperation: "checks provider events and receipts"
 DeliveryPreflight -> DeliveryPackageFiles: "verifies saved receipts"
