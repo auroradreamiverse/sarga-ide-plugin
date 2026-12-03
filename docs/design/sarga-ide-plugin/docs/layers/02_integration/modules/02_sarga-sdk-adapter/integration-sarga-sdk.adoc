@@ -600,7 +600,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAChwAAAhaCAIAAAD1LrdRAAAALWV
 |`SdkDeliverySubmission`
 |Class
 |`integration.sarga-sdk`
-|Submits the exact native revision after editor approval. Uses the same key for the unchanged review and queries the resulting receipt by its identity and key. Preserves reported provider evidence and native cancellation. A fresh SDK host can read the original receipt using `delivery.status` without creating another submission.
+|Submits the exact native revision after editor approval. Uses the same key for the unchanged review and queries the resulting receipt by its identity and key. Preserves reported provider evidence and native cancellation. A fresh IDE connection can read the original receipt using `delivery.status` without creating another submission. Use the current connection for the same project root and preserve the original receipt and review.
 |`submit(plan, grant) → Operation<DeliveryReceipt>` +
 `observe(operation, plan, key, requests, native) → Result<DeliveryReceipt>` +
 `status(receipt) → Result<DeliveryReceipt>` +

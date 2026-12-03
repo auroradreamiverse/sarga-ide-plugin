@@ -1,9 +1,13 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryChannel
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryReceipt
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
@@ -56,6 +60,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -187,47 +192,72 @@ class LanguageServerIntegrationTest {
         val rejected = server.channels(stale).get(timeoutSeconds, TimeUnit.SECONDS)
         assertEquals("workspace.target", rejected.diagnostics.single().code)
     }
-
-    private fun initialize(vararg folders: Path) = InitializeParams().apply {
-        workspaceFolders = folders.map { WorkspaceFolder(it.toUri().toString(), it.fileName.toString()) }
-        capabilities = ClientCapabilities().apply {
-            workspace = WorkspaceClientCapabilities().apply {
-                didChangeWatchedFiles = DidChangeWatchedFilesCapabilities(true)
-            }
-        }
-    }
-
-    private fun session(exercise: (TestServer, Editor) -> Unit) {
-        Executors.newVirtualThreadPerTaskExecutor().use { executor ->
-            SargaClientComposition().use { composition ->
-                val editor = Editor()
-                SargaLanguageServer(composition, executor) {}.use { server ->
-                    val localhost = InetAddress.getLoopbackAddress()
-                    ServerSocket(0, 1, localhost).use { listener ->
-                        Socket(localhost, listener.localPort).use { clientSocket ->
-                            listener.accept().use { serverSocket ->
-                                val serverLauncher = LanguageServerMain.launch(
-                                    server, serverSocket.getInputStream(), serverSocket.getOutputStream(), executor,
-                                )
-                                val clientLauncher = Launcher.Builder<TestServer>()
-                                    .setLocalService(editor).setRemoteInterface(TestServer::class.java)
-                                    .setClassLoader(TestServer::class.java.classLoader)
-                                    .setInput(clientSocket.getInputStream()).setOutput(clientSocket.getOutputStream())
-                                    .setExecutorService(executor).configureGson(::configureSargaJson).create()
-                                serverLauncher.startListening()
-                                clientLauncher.startListening()
-                                exercise(clientLauncher.remoteProxy, editor)
-                                clientLauncher.remoteProxy.shutdown().get(10, TimeUnit.SECONDS)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private fun <T> LinkedBlockingQueue<T>.next(): T = checkNotNull(poll(20, TimeUnit.SECONDS)) { "No protocol update arrived." }
 }
+
+internal fun initialize(vararg folders: Path) =
+    InitializeParams().apply {
+        workspaceFolders = folders.map { WorkspaceFolder(it.toUri().toString(), it.fileName.toString()) }
+        capabilities =
+            ClientCapabilities().apply {
+                workspace =
+                    WorkspaceClientCapabilities().apply {
+                        didChangeWatchedFiles = DidChangeWatchedFilesCapabilities(true)
+                    }
+            }
+    }
+
+internal fun session(exercise: (TestServer, Editor) -> Unit) {
+    Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+        SargaClientComposition().use { composition ->
+            val editor = Editor()
+            SargaLanguageServer(composition, executor) {}.use { server ->
+                connect(server, executor, editor, exercise)
+            }
+        }
+    }
+}
+
+private fun connect(
+    server: SargaLanguageServer,
+    executor: ExecutorService,
+    editor: Editor,
+    exercise: (TestServer, Editor) -> Unit,
+) {
+    val localhost = InetAddress.getLoopbackAddress()
+    ServerSocket(0, 1, localhost).use { listener ->
+        Socket(localhost, listener.localPort).use { clientSocket ->
+            listener.accept().use { serverSocket ->
+                val serverLauncher =
+                    LanguageServerMain.launch(
+                        server,
+                        serverSocket.getInputStream(),
+                        serverSocket.getOutputStream(),
+                        executor,
+                    )
+                val clientLauncher =
+                    Launcher
+                        .Builder<TestServer>()
+                        .setLocalService(editor)
+                        .setRemoteInterface(TestServer::class.java)
+                        .setClassLoader(TestServer::class.java.classLoader)
+                        .setInput(clientSocket.getInputStream())
+                        .setOutput(clientSocket.getOutputStream())
+                        .setExecutorService(executor)
+                        .configureGson(::configureSargaJson)
+                        .create()
+                serverLauncher.startListening()
+                clientLauncher.startListening()
+                exercise(clientLauncher.remoteProxy, editor)
+                clientLauncher.remoteProxy.shutdown().get(10, TimeUnit.SECONDS)
+            }
+        }
+    }
+}
+
+private const val PROTOCOL_UPDATE_TIMEOUT_SECONDS = 20L
+
+internal fun <T> LinkedBlockingQueue<T>.next(): T =
+    checkNotNull(poll(PROTOCOL_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) { "No protocol update arrived." }
 
 internal interface TestServer : LanguageServer {
     @JsonRequest("sarga/project/current")
@@ -241,6 +271,20 @@ internal interface TestServer : LanguageServer {
 
     @JsonRequest("sarga/delivery/channels")
     fun channels(target: TargetRef): CompletableFuture<WorkflowReply<List<DeliveryChannel>>>
+
+    @JsonRequest("sarga/delivery/prepare")
+    fun prepareDelivery(request: DeliveryRequest): CompletableFuture<WorkflowReply<DeliveryPlan>>
+
+    @JsonRequest("sarga/delivery/submit")
+    fun submitDelivery(
+        request: WorkflowRequest<Confirmed<DeliveryPlan>>,
+    ): CompletableFuture<WorkflowReply<DeliveryReceipt>>
+
+    @JsonRequest("sarga/delivery/status")
+    fun deliveryStatus(request: DeliveryStatusSelection): CompletableFuture<WorkflowReply<DeliveryReceipt>>
+
+    @JsonRequest("sarga/build/actions")
+    fun buildActions(target: TargetRef): CompletableFuture<WorkflowReply<List<BuildAction>>>
 
     @JsonRequest("sarga/build/start")
     fun build(request: WorkflowRequest<BuildRequest>): CompletableFuture<WorkflowReply<BuildOutput>>

@@ -42,6 +42,7 @@ internal class SargaLanguageServer(
     private val operations = WorkflowOperations(executor, { editor }, ready::get)
     private val features = LspCapabilities(workspaces) { editor }
     val workflows = SargaWorkflowRequests(clients, workspaces, operations)
+    val delivery = SargaDeliveryRequests(clients, workspaces, operations)
 
     override fun connect(client: LanguageClient) {
         editor = client as SargaProtocolClient

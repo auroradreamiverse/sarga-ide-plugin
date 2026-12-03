@@ -13,9 +13,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CreativeClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryClientApi
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPlan
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
@@ -259,17 +256,6 @@ internal class SargaWorkflowRequests(
         testing(request.before.target) { it.compare(request) }
     }
 
-    @JsonRequest("delivery/channels")
-    fun channels(request: TargetRef) = operations.read { delivery(request) { it.channels(request) } }
-
-    @JsonRequest("delivery/prepare")
-    fun prepareDelivery(request: DeliveryRequest) = operations.read { delivery(request.target) { it.prepare(request) } }
-
-    @JsonRequest("delivery/submit")
-    fun submitDelivery(request: WorkflowRequest<Confirmed<DeliveryPlan>>) = operations.run(request.progressToken) {
-        delivery(request.input.selection.request.target) { Result.success(it.submit(request.input.selection, request.input.grant)) }
-    }
-
     @JsonRequest("operations/cancel")
     fun cancel(request: CancelOperation) = operations.read { operations.cancel(request.id) }
 
@@ -299,11 +285,6 @@ internal class SargaWorkflowRequests(
         ref: TargetRef?,
         crossinline work: (VerificationClientApi) -> Result<T>,
     ): Result<T> = target(ref) { selected -> clients.useClients(selected) { work(it.verification) } }
-
-    private inline fun <T> delivery(
-        ref: TargetRef?,
-        crossinline work: (DeliveryClientApi) -> Result<T>,
-    ): Result<T> = target(ref) { selected -> clients.useClients(selected) { work(it.delivery) } }
 }
 
 internal data class OpenProject(val root: URI)

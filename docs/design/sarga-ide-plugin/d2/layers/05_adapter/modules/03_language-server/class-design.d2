@@ -65,8 +65,24 @@ SargaWorkflowRequests: "SargaWorkflowRequests" {
   "+ buildActions(target)": ""
   "+ sarga/build/*, sarga/run/*, sarga/debug/*, sarga/runtime/*": ""
   "+ artefact, pipeline, asset, storyboard and media requests": ""
-  "+ sarga/tests/* and sarga/delivery/*": ""
+  "+ sarga/tests/*": ""
   "+ sarga/operations/cancel": ""
+}
+
+SargaDeliveryRequests: "SargaDeliveryRequests" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ channels(target)": ""
+  "+ prepareDelivery(request)": ""
+  "+ submitDelivery(request)": ""
+  "+ deliveryStatus(selection)": ""
+}
+
+DeliveryStatusSelection: "DeliveryStatusSelection" {
+  shape: class
+  style: {fill: "#dce6fa"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ receipt: DeliveryReceipt": ""
 }
 
 LspCapabilities: "LspCapabilities" {
@@ -93,3 +109,7 @@ SargaLanguageServer -> SargaClientComposition: "shared clients" {style.stroke-wi
 SargaLanguageServer -> LspCapabilities: "negotiate" {style.stroke-width: 2}
 SargaWorkflowRequests -> WorkflowOperations: "dispatch and cancel" {style.stroke-width: 2}
 SargaWorkflowRequests -> SargaClientComposition: "bind selected target" {style.stroke-width: 2}
+
+SargaLanguageServer -> SargaDeliveryRequests: "delivery requests" {style.stroke-width: 2}
+SargaDeliveryRequests -> DeliveryStatusSelection: "status selection" {style.stroke-width: 2}
+SargaDeliveryRequests -> WorkflowOperations: "dispatch" {style.stroke-width: 2}

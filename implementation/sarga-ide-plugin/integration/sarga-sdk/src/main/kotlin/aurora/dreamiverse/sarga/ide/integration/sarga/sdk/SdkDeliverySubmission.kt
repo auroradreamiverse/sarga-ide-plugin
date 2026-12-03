@@ -62,8 +62,13 @@ internal class SdkDeliverySubmission(
                     missingReceipt()
                 }
 
+                plan.request.target.workspace.root != channel.workspace.root -> {
+                    sdkFailure("delivery.target", "Select the original workspace of the delivery receipt.")
+                }
+
                 else -> {
-                    val scope = saved.scope(plan.request.target)
+                    val activeTarget = plan.request.target.copy(workspace = channel.workspace)
+                    val scope = saved.scope(activeTarget)
                     if (scope == null) {
                         channel.unsupported("platform delivery status")
                     } else {
