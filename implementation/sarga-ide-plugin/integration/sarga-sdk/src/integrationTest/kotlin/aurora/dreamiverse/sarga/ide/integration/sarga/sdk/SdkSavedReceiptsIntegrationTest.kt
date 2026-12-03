@@ -9,6 +9,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchArtefact
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkAssetAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -67,6 +68,7 @@ class SdkSavedReceiptsIntegrationTest {
             assertEquals(listOf(":band"), launch?.entries)
             assertEquals(launch, plan.ref.launch)
 
+            val destination = verifyLaunchDestinations(reopened, target, plan.ref)
             val asset = inspectAsset(value(reopened.bind(target)).assets, target, plan)
 
             val file = Path.of(plan.ref.uri)
@@ -75,11 +77,25 @@ class SdkSavedReceiptsIntegrationTest {
             assertEquals("replaced", historical.metadata["availability"])
             assertEquals(plan.ref.identity, historical.ref.identity)
             assertEquals("artefact.modified", code(inventory.open(historical.ref)))
+            assertEquals("sdk.run-review", code(reopened.destinationOptions(destination)))
             val historicalAsset = value(value(reopened.bind(target)).assets.inspect(asset))
             assertEquals("replaced", historicalAsset.metadata["availability"])
             assertTrue(historicalAsset.previews.isEmpty())
             assertTrue(historicalAsset.recipes.isEmpty())
         }
+    }
+
+    private fun verifyLaunchDestinations(
+        adapter: SargaSdkAdapter,
+        target: TargetRef,
+        build: ArtefactRef,
+    ): RunDestinationQuery {
+        val launch = checkNotNull(build.launch)
+        val offered = RunDestinationQuery(target, build, entry = launch.entries.single(), role = launch.roles.single())
+        assertEquals("local-desktop", value(adapter.destinationOptions(offered)).single().id)
+        assertTrue(value(adapter.destinationOptions(offered.copy(entry = ":cup"))).isEmpty())
+        assertTrue(value(adapter.destinationOptions(offered.copy(role = "server"))).isEmpty())
+        return offered
     }
 
     private fun inspectAsset(
