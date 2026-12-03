@@ -146,7 +146,11 @@ internal class SdkNativeDebugger(
                     val entry = result.value.items("items").single { sdkIdeText(it, "operationId") == "debug.launch" }
                     val diagnostics = sdkIdeDiagnostics(entry, "prerequisites")
                     if (diagnostics.isEmpty()) {
-                        channel.unsupported("interactive debugger launch for this destination")
+                        sdkFailure(
+                            "sdk.unsupported",
+                            "Direct debugger launch requires an SDK-managed run with independent stop and detach. " +
+                                "Attach to an existing reviewed run to debug this role.",
+                        )
                     } else {
                         Result.failure(diagnostics)
                     }

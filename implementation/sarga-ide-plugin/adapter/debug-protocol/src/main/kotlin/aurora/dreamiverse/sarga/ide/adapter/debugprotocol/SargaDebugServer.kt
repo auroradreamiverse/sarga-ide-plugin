@@ -364,9 +364,17 @@ internal class SargaDebugServer(
 
     override fun evaluate(args: EvaluateArguments): CompletableFuture<EvaluateResponse> =
         activeRequest { current ->
-            val frame = args.frameId?.let { handles.nativeFrame(it) ?: throw unavailableScope() }
+            val frameId = args.frameId?.let { handles.nativeFrame(it)?.frameId ?: throw unavailableScope() }
+            val activeFrame =
+                if (frameId == null && "stack" in current.capabilities.supported()) {
+                    val thread = current.stoppedThreadId ?: throw unavailableScope()
+                    val stack = command(current, "stack", thread = thread)
+                    stack.frames.firstOrNull { it.threadId == thread }?.frameId ?: throw unavailableScope()
+                } else {
+                    frameId
+                }
             val action = if (args.context == "hover") "evaluate.hover" else "evaluate"
-            val evaluated = command(current, action, frame = frame?.frameId, expression = args.expression)
+            val evaluated = command(current, action, frame = activeFrame, expression = args.expression)
             val found = evaluated.evaluation ?: throw badRequest("The SDK did not return a value for the expression.")
             EvaluateResponse().apply {
                 result = found.display

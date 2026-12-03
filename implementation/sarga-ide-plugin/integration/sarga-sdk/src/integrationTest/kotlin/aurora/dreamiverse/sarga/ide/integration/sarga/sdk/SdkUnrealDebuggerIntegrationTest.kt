@@ -45,6 +45,8 @@ class SdkUnrealDebuggerIntegrationTest {
             SargaSdkAdapter().use { debugger ->
                 value(debugger.bind(target))
                 val request = courseLaunch(runner, target)
+                val unavailable = runner.resolve(request.copy(debug = true)) as Result.Failure
+                assertTrue(unavailable.diagnostics.any { "independent stop and detach" in it.message })
                 val run = runner.launch(value(runner.resolve(request)), request.grant)
                 try {
                     run.events().use { stream ->
