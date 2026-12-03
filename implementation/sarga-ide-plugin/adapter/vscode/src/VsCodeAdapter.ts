@@ -4,6 +4,7 @@ import { VsCodeProjectActions } from "./VsCodeProjectActions";
 import { SargaRequests } from "./SargaRequests";
 import { VsCodeRunDebugViews } from "./VsCodeRunDebugViews";
 import { VsCodeCreativeViews } from "./VsCodeCreativeViews";
+import { VsCodeDeliveryViews } from "./VsCodeDeliveryViews";
 import { ReadOnlyViews } from "./ReadOnlyViews";
 
 export class VsCodeAdapter {
@@ -11,6 +12,7 @@ export class VsCodeAdapter {
     readonly projects: VsCodeProjectActions;
     private readonly execution: VsCodeRunDebugViews;
     private readonly creative: VsCodeCreativeViews;
+    private readonly delivery: VsCodeDeliveryViews;
     private readonly output: vscode.LogOutputChannel;
     private readonly views = new ReadOnlyViews();
     private readonly bindings: vscode.Disposable[] = [];
@@ -23,11 +25,12 @@ export class VsCodeAdapter {
         this.projects = new VsCodeProjectActions(this.source, requests);
         this.execution = new VsCodeRunDebugViews(context, requests, this.projects, this.output, this.views);
         this.creative = new VsCodeCreativeViews(this.projects, requests, this.views);
+        this.delivery = new VsCodeDeliveryViews(this.projects, requests, this.views, context.workspaceState);
     }
 
     async activate(): Promise<void> {
         await this.source.start();
-        this.bindings.push(...this.projects.bind(), ...this.execution.bind(), ...this.creative.bind());
+        this.bindings.push(...this.projects.bind(), ...this.execution.bind(), ...this.creative.bind(), ...this.delivery.bind());
     }
 
     dispose(): Promise<void> {

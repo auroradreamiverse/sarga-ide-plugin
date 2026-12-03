@@ -48,6 +48,8 @@ DebugAttachFlow: "DebugAttachFlow" {
   "- launch: GameLaunchFlow": ""
   "- debugger: DebuggerPort": ""
   "+ start(request, role) → Operation<DebugSnapshot>": ""
+  "+ runForAttach(request) → Operation<RunSession>": ""
+  "- approveLaunch(request, role) → ActionGrant": ""
   "+ attach(request) → Operation<DebugSnapshot>": ""
   "+ observe(session) → Operation<DebugSnapshot>": ""
   "+ command(command) → Result<DebugSnapshot>": ""

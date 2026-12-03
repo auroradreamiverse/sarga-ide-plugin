@@ -12,6 +12,19 @@ export class ReadOnlyViews implements vscode.Disposable {
             vscode.workspace.registerTextDocumentContentProvider("sarga-evidence", {
                 provideTextDocumentContent: uri => this.text.get(uri.toString()),
             }),
+            vscode.languages.registerDocumentLinkProvider({ scheme: "sarga-evidence" }, {
+                provideDocumentLinks: document => {
+                    const links: vscode.DocumentLink[] = [];
+                    for (const match of document.getText().matchAll(/file:\/\/[^\s<>"']+/gu)) {
+                        const uri = vscode.Uri.parse(match[0]);
+                        if (uri.scheme !== "file" || uri.authority) continue;
+                        const start = document.positionAt(match.index);
+                        const end = document.positionAt(match.index + match[0].length);
+                        links.push(new vscode.DocumentLink(new vscode.Range(start, end), uri));
+                    }
+                    return links;
+                },
+            }),
             vscode.workspace.onDidCloseTextDocument(document => {
                 if (document.uri.scheme === "sarga-evidence") this.text.delete(document.uri.toString());
             }),

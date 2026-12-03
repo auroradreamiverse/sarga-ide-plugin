@@ -32,7 +32,10 @@ class ExecutionClient(
     override fun validate(request: BuildRequest) = buildService.validate(request)
     override fun build(request: BuildRequest) = buildService.build(request)
     override fun destinations(target: TargetRef) = runs.destinations(target)
-    override fun buildAndRun(request: BuildRunRequest) = launchFlow.buildAndRun(request)
+
+    override fun buildAndRun(request: BuildRunRequest) =
+        if (request.debugGrant == null) launchFlow.buildAndRun(request) else debugging.runForAttach(request)
+
     override fun runExisting(request: LaunchRequest) = launchFlow.exact(request)
     override fun rerun(run: RunRef, grant: ActionGrant) = launchFlow.rerun(run, grant)
     override fun stop(run: RunRef) = runs.stop(run)

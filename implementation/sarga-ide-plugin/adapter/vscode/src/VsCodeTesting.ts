@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { ArtefactView } from "./CreativeProtocol";
-import { Page, RunDestination, TargetRef, TestCaseRef, TestCaseResult, TestRunResult } from "./SargaProtocol";
+import { OperationPhase, Page, RunDestination, TargetRef, TestCaseRef, TestCaseResult, TestRunResult } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
 
@@ -198,7 +198,7 @@ export class VsCodeTesting implements vscode.Disposable {
             )));
         } else if (outcomes.length > 0 && outcomes.every(cell => cell.status === "passed")) {
             run.passed(item);
-        } else if (outcomes.some(cell => cell.taskPhase === "FAILED")) {
+        } else if (outcomes.some(cell => cell.taskPhase === OperationPhase.Failed)) {
             run.errored(item, new vscode.TestMessage("The test task failed before reporting an assertion result."));
         } else {
             run.skipped(item);

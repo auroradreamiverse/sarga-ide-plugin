@@ -22,7 +22,10 @@ export async function run(): Promise<void> {
     await verifyEditorBreakpoint(source);
     await verifyEditorBreakpoint(other);
     const contributed = await vscode.commands.getCommands(true);
-    for (const command of ["sarga.newProject", "sarga.debugGame", "sarga.discoverTests", "sarga.openStoryboard"]) {
+    for (const command of [
+        "sarga.newProject", "sarga.debugGame", "sarga.stopRun", "sarga.discoverTests", "sarga.openStoryboard",
+        "sarga.reviewDelivery", "sarga.deliveryStatus",
+    ]) {
         assert.ok(contributed.includes(command), command);
     }
 

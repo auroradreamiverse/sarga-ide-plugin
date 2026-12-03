@@ -48,7 +48,8 @@
       { "command": "sarga.previewMedia", "title": "Preview Media", "category": "Sarga" },
       { "command": "sarga.renderMedia", "title": "Render Frames", "category": "Sarga" },
       { "command": "sarga.openNative", "title": "Open Output in Native Tool", "category": "Sarga" },
-      { "command": "sarga.reviewDelivery", "title": "Review Delivery", "category": "Sarga" }
+      { "command": "sarga.reviewDelivery", "title": "Review Delivery", "category": "Sarga" },
+      { "command": "sarga.deliveryStatus", "title": "Delivery Status", "category": "Sarga" }
     ],
     "breakpoints": [
       { "language": "sarga" },

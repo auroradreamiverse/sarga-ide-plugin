@@ -4,7 +4,7 @@ import { readSavedArtefacts } from "./SavedArtefacts";
 import { serverCommand } from "./PackagedServers";
 import {
     ActionGrant, ArtefactRef, BuildAction, BuildOutput, BuildRequest, BuildRunRequest,
-    LaunchRequest, OperationProgress, RunDestination, RunRef, RunSession, TargetRef,
+    LaunchRequest, OperationPhase, OperationProgress, RunDestination, RunRef, RunSession, TargetRef,
 } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
@@ -14,9 +14,12 @@ import { VsCodeRuntimeInspection } from "./VsCodeRuntimeInspection";
 
 type LaunchInputs = { readonly role: string; readonly entry?: string };
 
-type DebugSelection =
-    | { readonly request: BuildRunRequest; readonly role: string }
-    | { readonly run: RunRef; readonly expectedBuild: string; readonly grant: ActionGrant };
+type DebugSelection = {
+    readonly run: RunRef;
+    readonly expectedBuild: string;
+    readonly grant: ActionGrant;
+    readonly world?: string;
+};
 
 export class VsCodeRunDebugViews {
     private readonly approvals = new Map<string, { target: TargetRef; selection: DebugSelection }>();
@@ -47,6 +50,9 @@ export class VsCodeRunDebugViews {
             vscode.debug.registerDebugAdapterDescriptorFactory("sarga", {
                 createDebugAdapterDescriptor: session => {
                     if (!vscode.workspace.isTrusted) throw new Error("Trust the workspace before debugging a Sarga run.");
+                    if (session.configuration.request !== "attach") {
+                        throw new Error("Use a reviewed Sarga Debug Game or Attach to Runtime action.");
+                    }
                     const approval = session.configuration.sargaApproval;
                     const entered = typeof approval === "string" ? this.approvals.get(approval) : undefined;
                     if (!entered || session.configuration.sarga !== entered.selection) {
@@ -129,13 +135,41 @@ export class VsCodeRunDebugViews {
             if (!role) return;
             const debugGrant = await reviewGrant(target.workspace, "debug.attach", target.graphFingerprint,
                 "Attach a debugger after the reviewed game starts?", `${target.target} · ${destination.id} · ${role}`);
-            if (debugGrant) await this.debug(target, "launch", { request: { build, launch, debugGrant }, role });
+            if (!debugGrant) return;
+            const run = await this.startRunForDebugger({ build, launch, debugGrant }, role);
+            await this.debug(run, target, debugGrant);
         } else {
             const selection: BuildRunRequest = { build, launch };
             const session = await this.requests.run<RunSession>("sarga/run/buildAndRun", selection, "Building and running Sarga",
                 update => this.observe(update));
             this.record(session);
         }
+    }
+
+    private startRunForDebugger(request: BuildRunRequest, role: string): Promise<RunRef> {
+        return new Promise((ready, failed) => {
+            let handedOff = false;
+            const run = this.requests.run<RunSession>("sarga/run/buildAndRun", request, "Starting Sarga game for debugging",
+                update => {
+                    this.observe(update);
+                    const snapshot = update.snapshot;
+                    if (handedOff || snapshot?.phase !== OperationPhase.Running ||
+                        (snapshot.readiness !== "ready" && snapshot.readiness !== "unavailable")) return;
+                    const selected = snapshot.roles.filter(candidate => candidate.role === role && candidate.sdkReview);
+                    if (selected.length !== 1) return;
+                    handedOff = true;
+                    ready(selected[0]);
+                });
+            void run.then(snapshot => {
+                this.record(snapshot);
+                if (!handedOff) failed(new Error("The SDK did not start the reviewed debugger role."));
+            }).catch(error => {
+                if (!handedOff) failed(error);
+                else if (!(error instanceof vscode.CancellationError)) {
+                    this.output.error(error instanceof Error ? error.message : String(error));
+                }
+            });
+        });
     }
 
     private async runExisting(location: unknown): Promise<void> {
@@ -172,7 +206,7 @@ export class VsCodeRunDebugViews {
         if (!run || !target) return;
         const grant = await reviewGrant(target.workspace, "debug.attach", target.graphFingerprint,
             "Attach to this Sarga process?", `${runLabel(run)} · ${runLocation(run)}`);
-        if (grant) await this.debug(target, "attach", { run, expectedBuild: run.build.identity, grant });
+        if (grant) await this.debug(run, target, grant);
     }
 
     private async stop(): Promise<void> {
@@ -200,14 +234,15 @@ export class VsCodeRunDebugViews {
         if (target) await this.inspection.show(run, target, capture);
     }
 
-    private async debug(target: TargetRef, request: "launch" | "attach", selection: DebugSelection): Promise<void> {
+    private async debug(run: RunRef, target: TargetRef, grant: ActionGrant): Promise<void> {
+        const selection: DebugSelection = { run, expectedBuild: run.build.identity, grant, world: run.nativeBinding?.worldId };
         const token = randomUUID();
         this.approvals.set(token, { target, selection });
         try {
             const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.parse(target.workspace.root));
-            const role = "run" in selection ? runLabel(selection.run) : selection.role;
             const started = await vscode.debug.startDebugging(folder, {
-                type: "sarga", name: `Sarga · ${target.target} · ${role}`, request, sarga: selection, sargaApproval: token,
+                type: "sarga", name: `Sarga · ${target.target} · ${runLabel(run)}`, request: "attach",
+                sarga: selection, sargaApproval: token,
             });
             if (!started) throw new Error("The Sarga debug session could not start.");
         } finally {

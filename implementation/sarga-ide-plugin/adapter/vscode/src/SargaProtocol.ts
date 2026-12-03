@@ -58,7 +58,7 @@ export interface WorkflowReply<T> {
     readonly value?: T;
     readonly diagnostics: readonly Diagnostic[];
     readonly operationId?: string;
-    readonly phase?: string;
+    readonly phase?: OperationPhase;
 }
 
 export interface ActionGrant {
@@ -69,11 +69,22 @@ export interface ActionGrant {
     readonly confirmation: string;
 }
 
+/** Ordinals used by the language server's workflow protocol. */
+export enum OperationPhase {
+    Queued = 0,
+    Running = 1,
+    Reused = 2,
+    Skipped = 3,
+    Failed = 4,
+    Cancelled = 5,
+    Completed = 6,
+}
+
 export interface WorkflowProgress {
     readonly operationId: string;
     readonly sequence: number;
     readonly stage: string;
-    readonly phase: string;
+    readonly phase: OperationPhase;
     readonly progress?: number;
     readonly diagnostics: readonly Diagnostic[];
 }
@@ -211,7 +222,7 @@ export interface SdkRunReview {
 
 export interface RunSession {
     readonly id: string;
-    readonly phase: string;
+    readonly phase: OperationPhase;
     readonly roles: readonly RunRef[];
     readonly logs: readonly ArtefactRef[];
     readonly liveLogs: readonly string[];
@@ -257,7 +268,7 @@ export interface TestCaseResult {
     readonly duration?: string;
     readonly diagnostics: readonly Diagnostic[];
     readonly evidence: readonly ArtefactRef[];
-    readonly taskPhase?: string;
+    readonly taskPhase?: OperationPhase;
     readonly build?: ArtefactRef;
     readonly native?: {
         readonly matrixId: string;

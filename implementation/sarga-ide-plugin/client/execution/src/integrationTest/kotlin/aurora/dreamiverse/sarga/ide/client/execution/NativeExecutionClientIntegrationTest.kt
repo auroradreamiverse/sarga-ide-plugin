@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.client.execution
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
@@ -38,7 +39,7 @@ class NativeExecutionClientIntegrationTest {
     fun buildsAndRunsThenReopensTheExactCourseReceipt() =
         withCourse { client, request ->
             val first =
-                withRun(client, client.buildAndRun(request)) { role ->
+                withRun(client, client.buildAndRun(request.copy(debugGrant = null))) { role ->
                     val launch = checkNotNull(role.build.launch)
                     val native = checkNotNull(role.nativeBinding)
                     assertEquals(request.launch.variant, launch.variant)
@@ -79,6 +80,25 @@ class NativeExecutionClientIntegrationTest {
                 assertEquals(role, inspection.run)
             } finally {
                 success(client.stop(role))
+            }
+        }
+
+    @Test
+    fun keepsTheHostedCourseRunAfterAnIndependentAttachment() =
+        withCourse { client, request ->
+            val grant = checkNotNull(request.debugGrant)
+            val denied = client.buildAndRun(request.copy(debugGrant = grant.copy(trusted = false)))
+            val rejection = denied.events().use { it.toList().last().terminal }
+            check(rejection is Result.Failure)
+            assertEquals("execution.unapproved", rejection.diagnostics.single().code)
+            withRun(client, client.buildAndRun(request)) { role ->
+                val world = checkNotNull(role.nativeBinding).worldId
+                val attach = client.attach(DebugRequest(role, world, role.build.identity, grant))
+                val snapshot = attach.events().use { success(checkNotNull(it.toList().last().terminal)) }
+                assertEquals(role, snapshot.run)
+                success(client.detach(role))
+                val after = success(client.inspect(InspectionQuery(role, world, null, setOf("process"), null)))
+                assertEquals(role, after.run)
             }
         }
 

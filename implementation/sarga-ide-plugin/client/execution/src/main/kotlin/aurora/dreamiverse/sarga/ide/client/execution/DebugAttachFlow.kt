@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.client.execution
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
@@ -22,11 +23,7 @@ class DebugAttachFlow(
     ): Operation<DebugSnapshot> =
         ExecutionOperation("debug-game") {
             val selected = request.launch
-            if (role.isBlank() || (selected.roles.isNotEmpty() && role !in selected.roles)) {
-                reject("execution.debug-role", "Choose a debugger role from the launch selection.")
-            }
-            val grant = approve(request.debugGrant, selected.target, "debug.attach")
-            accept(debugger.checkManagedAttach(selected.target, selected.destinationId))
+            val grant = approveLaunch(request, role)
             val managed = selected.copy(debug = false, roles = selected.roles.ifEmpty { listOf(role) })
             val running = startChild { launch.buildAndRun(request.copy(launch = managed)) }
             var attached = false
@@ -42,6 +39,30 @@ class DebugAttachFlow(
                 keepRunTracked(running)
             }
         }
+
+    /** Starts a reviewed run under the editor host so its adapter can attach independently. */
+    fun runForAttach(request: BuildRunRequest): Operation<RunSession> =
+        ExecutionOperation("debug-game-run") {
+            val selected = request.launch
+            val role =
+                selected.roles.singleOrNull()
+                    ?: reject("execution.debug-role", "Choose one role to debug in the reviewed launch.")
+            approveLaunch(request, role)
+            finishWith(startChild { launch.buildAndRun(request.copy(launch = selected.copy(debug = false))) })
+        }
+
+    private fun <T> ExecutionOperation<T>.approveLaunch(
+        request: BuildRunRequest,
+        role: String,
+    ): ActionGrant {
+        val selected = request.launch
+        if (role.isBlank() || (selected.roles.isNotEmpty() && role !in selected.roles)) {
+            reject("execution.debug-role", "Choose a debugger role from the launch selection.")
+        }
+        val grant = approve(request.debugGrant, selected.target, "debug.attach")
+        accept(debugger.checkManagedAttach(selected.target, selected.destinationId))
+        return grant
+    }
 
     private fun managedRole(
         session: RunSession,

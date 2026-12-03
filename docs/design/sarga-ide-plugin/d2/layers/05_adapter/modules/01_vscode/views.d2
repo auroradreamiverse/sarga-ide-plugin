@@ -9,6 +9,8 @@ VsCodeRunDebugViews: "VsCodeRunDebugViews" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ bind()": ""
   "- buildAndRun(location, debug)": ""
+  "- startRunForDebugger(request, role)": ""
+  "- debug(run, target, grant)": ""
   "- launchSaved(target)": ""
   "- launchInputs(build, action) → LaunchInputs?": ""
   "- destination(target, build, managedOnly, inputs)": ""
@@ -47,7 +49,17 @@ VsCodeCreativeViews: "VsCodeCreativeViews" {
   "- produceStoryboard(target, board)": ""
   "- media(location, render)": ""
   "- play(title, view)": ""
-  "- delivery(location): channels, exact review, provider receipt": ""
+}
+
+VsCodeDeliveryViews: "VsCodeDeliveryViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- storage: Memento": ""
+  "+ bind()": ""
+  "- review(location)": ""
+  "- status(location)": ""
+  "- remember(receipt)": ""
+  "- show(receipt)": ""
 }
 
 ReadOnlyViews: "ReadOnlyViews" {
@@ -67,10 +79,12 @@ SargaRequests: "SargaRequests" {
 
 VsCodeRunDebugViews -> VsCodeTesting: "registers Testing"
 VsCodeRunDebugViews -> ReadOnlyViews: "shows receipts and inspection"
-VsCodeCreativeViews -> ReadOnlyViews: "shows graphs and previews"
+VsCodeCreativeViews -> ReadOnlyViews: "graphs and previews"
+VsCodeDeliveryViews -> ReadOnlyViews: "provider receipts"
 VsCodeTesting -> SargaRequests: "discovers and runs tests"
 VsCodeRunDebugViews -> SargaRequests: "routes execution and inspection"
-VsCodeCreativeViews -> SargaRequests: "routes creative workflows"
+VsCodeCreativeViews -> SargaRequests: "creative workflows"
+VsCodeDeliveryViews -> SargaRequests: "review and status"
 
 VsCodeRuntimeInspection: "VsCodeRuntimeInspection" {
   shape: class

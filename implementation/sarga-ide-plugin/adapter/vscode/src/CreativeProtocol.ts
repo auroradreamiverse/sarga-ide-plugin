@@ -203,7 +203,12 @@ export interface DeliveryChannel {
 }
 
 export interface DeliveryPlan {
-    readonly request: { readonly target: TargetRef; readonly channelId: string; readonly outputs: readonly ArtefactRef[] };
+    readonly request: {
+        readonly target: TargetRef;
+        readonly channelId: string;
+        readonly outputs: readonly ArtefactRef[];
+        readonly actionId?: string;
+    };
     readonly channel: DeliveryChannel;
     readonly fingerprint: string;
     readonly approvalFingerprint: string;
@@ -222,9 +227,15 @@ export interface DeliveryPlan {
 }
 
 export interface DeliveryReceipt {
+    readonly plan: DeliveryPlan;
     readonly status: string;
     readonly receipt?: ArtefactRef;
     readonly evidence: readonly ArtefactRef[];
     readonly diagnostics: readonly Diagnostic[];
-    readonly native?: { readonly id: string; readonly providerReceiptId?: string; readonly destination?: string };
+    readonly native?: {
+        readonly id: string;
+        readonly idempotencyKey: string;
+        readonly providerReceiptId?: string;
+        readonly destination?: string;
+    };
 }
