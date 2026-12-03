@@ -49,7 +49,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAEuwAABOsCAIAAABXRSx2AAAALWV
 |`SdkProjectStarter`
 |Object
 |`integration.sarga-sdk`
-|Runs the selected SDK's public `sarga init` in a temporary directory, returns the authored starter files and removes the scratch installation.
+|Runs the selected SDK's public `sarga init` in a temporary directory. Returns the authored starter files with the Gradle wrapper's executable mode, excludes transient state and links, and removes the scratch directory. Reports an initialization failure if there is no authored project.
 |`prepare(name, initialize) → Result<List<StarterFile>>`
 |`SdkConnection`, `StarterFile`
 
@@ -294,6 +294,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACNoAAAfkCAIAAAAOa3KaAAAABmJ
 === Discover, inspect and run pipelines
 
 . Read `run pipeline list` or `run pipeline search` as JSON. A blank search lists registrations. Match the continuation to the selected target, search and observed project declaration revision. Reject pages beyond the catalogue.
+. Check the selected SDK's advertised command surface before inspecting or running a pipeline. Report missing conversion and registered execution separately so the editor can explain which action the installed SDK supports.
 . Check the selected file path and fingerprint before and after `convert --pipeline … --to yaml`. Report a changed or removed source and discard the temporary conversion. Display declared structure through the versioned conversion format.
 . Resolve the reviewed registration again before calling `run -pipeline`. Use the native exit status for the operation outcome and attach its command log to the exact selection and any diagnostic supplied by that log. Leave stage state absent when the CLI supplies whole-process status.
 

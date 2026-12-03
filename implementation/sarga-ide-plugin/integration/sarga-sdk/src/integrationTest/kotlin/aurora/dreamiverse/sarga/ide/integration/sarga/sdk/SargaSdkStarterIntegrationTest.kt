@@ -13,6 +13,8 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.ByteArrayInputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -112,6 +114,67 @@ class SargaSdkStarterIntegrationTest {
             assertEquals("The Sarga SDK initializer exited with code 1.", diagnostic.message)
             assertEquals(0L, Files.list(root).use { it.count() })
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["native-stderr", "native-stdout"])
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun keepsTheNativeConflictDiagnosticAndCleansTheScratchProject(mode: String) {
+        val launcher = starterLauncher(mode)
+        SargaSdkAdapter().use { adapter ->
+            val result = adapter.prepareScaffold(request().copy(sdk = launcher.toString())) as Result.Failure
+            val diagnostic = result.diagnostics.single()
+            assertEquals("sdk.init", diagnostic.code)
+            assertTrue(diagnostic.message.contains("The project destination already exists"), diagnostic.message)
+            assertScratchRemoved(launcher)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["missing-project", "transient-project"])
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun rejectsAnInitializerReplyWithoutAuthoredProjectFiles(mode: String) {
+        val launcher = starterLauncher(mode)
+        val expected =
+            if (mode == "missing-project") {
+                "The SDK initializer produced no project directory."
+            } else {
+                "The SDK initializer produced no authored project files."
+            }
+        SargaSdkAdapter().use { adapter ->
+            val result = adapter.prepareScaffold(request().copy(sdk = launcher.toString())) as Result.Failure
+            val diagnostic = result.diagnostics.single()
+            assertEquals("sdk.init", diagnostic.code)
+            assertEquals(expected, diagnostic.message)
+            assertScratchRemoved(launcher)
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun keepsExecutableProjectFilesAndExcludesTransientFilesAndLinks() {
+        val launcher = starterLauncher("transient-files")
+        SargaSdkAdapter().use { adapter ->
+            val result = adapter.prepareScaffold(request().copy(sdk = launcher.toString())) as Result.Success
+            val files = result.value.associateBy { it.relativePath }
+            assertTrue(files.getValue("gradlew").executable)
+            assertFalse(files.getValue("gradlew.bat").executable)
+            assertTrue("build.gradle.kts" in files)
+            assertTrue(files.keys.none { it.startsWith(".sarga/") || it == "linked.gradle.kts" })
+            assertScratchRemoved(launcher)
+        }
+    }
+
+    private fun starterLauncher(mode: String): Path {
+        val launcher = writeSdkLauncher(root, "/sdk-starter-reply.sh")
+        Files.writeString(launcher.resolveSibling("fault"), mode)
+        return launcher
+    }
+
+    private fun assertScratchRemoved(launcher: Path) {
+        val scratch = Path.of(Files.readString(launcher.resolveSibling("starter-scratch")).trim())
+        assertFalse(Files.exists(scratch))
+        assertFalse(Files.exists(root.resolve("gallery")))
     }
 
     private fun request(): ScaffoldRequest =

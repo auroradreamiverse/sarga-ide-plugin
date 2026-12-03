@@ -45,9 +45,8 @@ internal class SdkPipelineProvider(
     override fun run(request: PipelineRequest): Operation<PipelineRun> = SdkOperation("pipeline") {
         val action = if (request.stageId == null) "pipeline.run" else "pipeline.stage"
         if (!approved(request.target, request.grant, action)) return@SdkOperation unapproved()
-        if ("run" !in channel.commands || request.stageId != null || request.profile != null || request.inputs.isNotEmpty()) {
-            return@SdkOperation channel.unsupported("pipeline stage execution or invocation-specific inputs and profiles")
-        }
+        val unsupported = unsupportedRun(request)
+        if (unsupported != null) return@SdkOperation channel.unsupported(unsupported)
         val selected = request.registration
         if (selected == null || !selected.runnable || selected.ref != request.pipeline || !selected.id.startsWith(':')) {
             return@SdkOperation sdkFailure("pipeline.registration", "Select an exact runnable project pipeline from the CLI catalogue.")
@@ -71,9 +70,21 @@ internal class SdkPipelineProvider(
     }
 
     private fun graph(request: PipelineRequest, execute: (List<String>) -> SdkReply): Result<PipelineGraph> {
-        if ("convert" !in channel.commands || request.pipeline.format.lowercase() !in supportedFormats) {
-            return channel.unsupported("authored pipeline graph for this saved format")
-        }
+        val unsupported =
+            when {
+                "convert" !in channel.commands -> {
+                    "pipeline conversion for an authored graph"
+                }
+
+                request.pipeline.format.lowercase() !in supportedFormats -> {
+                    "authored pipeline graph for this saved format"
+                }
+
+                else -> {
+                    null
+                }
+            }
+        if (unsupported != null) return channel.unsupported(unsupported)
         val origin = selectedSource(request) ?: return sdkFailure("pipeline.source", "Select a current pipeline source in the workspace.")
         val scratch = Files.createTempDirectory("sarga-ide-pipeline-").toRealPath()
         val canonical = scratch.resolve("pipeline.yaml")
@@ -103,6 +114,21 @@ internal class SdkPipelineProvider(
             null
         }
     }
+
+    private fun unsupportedRun(request: PipelineRequest): String? =
+        when {
+            "run" !in channel.commands || "run pipeline" !in channel.commands -> {
+                "registered pipeline execution with run -pipeline"
+            }
+
+            request.stageId != null || request.profile != null || request.inputs.isNotEmpty() -> {
+                "pipeline stage execution or invocation-specific inputs and profiles"
+            }
+
+            else -> {
+                null
+            }
+        }
 
     private fun approved(
         target: TargetRef,

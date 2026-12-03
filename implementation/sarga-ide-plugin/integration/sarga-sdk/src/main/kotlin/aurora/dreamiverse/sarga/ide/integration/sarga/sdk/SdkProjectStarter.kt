@@ -44,19 +44,22 @@ internal object SdkProjectStarter {
     private fun read(root: Path): List<StarterFile> {
         require(Files.isDirectory(root, NOFOLLOW_LINKS)) { "The SDK initializer produced no project directory." }
         val transient = setOf(".gradle", ".sarga", "build", ".git")
-        return Files.walk(root).use { paths ->
-            paths
-                .filter { Files.isRegularFile(it, NOFOLLOW_LINKS) }
-                .filter { root.relativize(it).none { segment -> segment.toString() in transient } }
-                .sorted()
-                .map { file ->
-                    val relative = root.relativize(file).joinToString("/")
-                    StarterFile(
-                        relative,
-                        Bytes(Files.readAllBytes(file)),
-                        relative == "gradlew" && Files.isExecutable(file),
-                    )
-                }.toList()
-        }
+        val files =
+            Files.walk(root).use { paths ->
+                paths
+                    .filter { Files.isRegularFile(it, NOFOLLOW_LINKS) }
+                    .filter { root.relativize(it).none { segment -> segment.toString() in transient } }
+                    .sorted()
+                    .map { file ->
+                        val relative = root.relativize(file).joinToString("/")
+                        StarterFile(
+                            relative,
+                            Bytes(Files.readAllBytes(file)),
+                            relative == "gradlew" && Files.isExecutable(file),
+                        )
+                    }.toList()
+            }
+        require(files.isNotEmpty()) { "The SDK initializer produced no authored project files." }
+        return files
     }
 }

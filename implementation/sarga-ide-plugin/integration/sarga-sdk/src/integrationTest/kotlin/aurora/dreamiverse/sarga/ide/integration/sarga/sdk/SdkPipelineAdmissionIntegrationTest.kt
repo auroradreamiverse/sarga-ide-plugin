@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationViewRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
@@ -80,6 +81,45 @@ class SdkPipelineAdmissionIntegrationTest {
             }
             assertRejected("sdk.unsupported", pipelines.run(run.copy(inputs = listOf(ref))))
             assertFalse(Files.exists(Path.of(target.workspace.root).resolve("build/sarga/ide")))
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_LEGACY_SDK_EXECUTABLE", matches = ".+")
+    fun usesTheCommandsAdvertisedByTheSelectedLegacySdk() {
+        val current = previewTarget()
+        val legacy = current.copy(sdk = checkNotNull(System.getenv("SARGA_LEGACY_SDK_EXECUTABLE")))
+        SargaSdkAdapter().use { adapter ->
+            val request = request(value(adapter.bind(current)).pipelines, current)
+            val providers = value(adapter.bind(legacy))
+            val capabilities = value(providers.project.capabilities(legacy)).available
+            assertTrue("pipeline convert" in capabilities && "pipeline run" in capabilities)
+            assertFalse("convert" in capabilities || "run pipeline" in capabilities || "docs" in capabilities)
+            assertEquals("local", value(adapter.destinations(legacy)).single().id)
+            val inspect =
+                request.copy(
+                    target = legacy,
+                    pipeline = request.pipeline.copy(target = legacy),
+                    grant = grant(legacy, "pipeline.inspect"),
+                )
+            val graph = (providers.pipelines.graph(inspect) as Result.Failure).diagnostics.single()
+            assertEquals("sdk.unsupported", graph.code)
+            assertTrue(graph.message.contains("pipeline conversion"), graph.message)
+
+            val run =
+                inspect.copy(
+                    registration = checkNotNull(inspect.registration).copy(ref = inspect.pipeline),
+                    grant = grant(legacy, "pipeline.run"),
+                )
+            val operation = providers.pipelines.run(run)
+            val terminal = operation.events().use { it.toList().last() }
+            val execution = (terminal.terminal as Result.Failure).diagnostics.single()
+            assertEquals("sdk.unsupported", execution.code)
+            assertTrue(execution.message.contains("run -pipeline"), execution.message)
+
+            val docs = providers.language.browseDocs(DocumentationViewRequest(legacy))
+            assertRejected("sdk.unsupported", docs)
+            assertFalse(Files.exists(Path.of(legacy.workspace.root).resolve("build/sarga/ide")))
         }
     }
 
