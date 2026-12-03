@@ -19,23 +19,6 @@ internal class InstalledSdkProject(
         return TargetRef(workspace, ":", "main", sdk.toString(), "gallery-graph", SourceDialect.KOTLIN)
     }
 
-    fun generateDocumentation() {
-        val bin = Path.of(System.getProperty("java.home"), "bin")
-        val java = listOf("java", "java.exe").map(bin::resolve).first(Files::isExecutable)
-        run(
-            root,
-            listOf(
-                java.toString(),
-                "-classpath",
-                "gradle/wrapper/gradle-wrapper.jar",
-                "org.gradle.wrapper.GradleWrapperMain",
-                "generateDocsMain",
-                "--offline",
-                "--console=plain",
-            ),
-        )
-    }
-
     fun sdkCommand(arguments: List<String>): String = run(root, listOf(sdk.toString()) + arguments)
 
     private fun run(

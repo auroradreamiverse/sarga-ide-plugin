@@ -21,7 +21,6 @@ import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SdkProviders
 import aurora.dreamiverse.sarga.ide.service.authoring.analysis.AnalysisService
 import aurora.dreamiverse.sarga.ide.service.authoring.completion.CompletionService
-import aurora.dreamiverse.sarga.ide.service.authoring.documentation.DocumentationService
 import aurora.dreamiverse.sarga.ide.service.creative.artefacts.ArtefactService
 import aurora.dreamiverse.sarga.ide.service.creative.assets.AssetService
 import aurora.dreamiverse.sarga.ide.service.creative.media.MediaService
@@ -46,7 +45,7 @@ class SargaClientComposition internal constructor(
     internal val project = ProjectClient(ProjectModelService(gradle, sdk), ScaffoldingService(sdk, gradle))
     private val completion = CompletionService()
     internal val catalogues = completion.bundledCatalogues()
-    internal val authoring = AuthoringClient(AnalysisService(sdk), completion, DocumentationService(sdk))
+    internal val authoring = AuthoringClient(AnalysisService(sdk), completion)
     private val artefacts = object : ArtefactPort {
         override fun browse(query: ArtefactQuery) = bind(query.target) { ArtefactService(it.artefacts).browse(query) }
 

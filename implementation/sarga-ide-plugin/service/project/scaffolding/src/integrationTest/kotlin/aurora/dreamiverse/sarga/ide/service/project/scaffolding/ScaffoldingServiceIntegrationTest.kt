@@ -46,6 +46,9 @@ class ScaffoldingServiceIntegrationTest {
         assertTrue(Files.isRegularFile(root.resolve("assets/props/build.gradle.kts")))
         assertTrue(Files.readString(root.resolve("settings.gradle.kts")).contains("include(\":assets:props\")"))
         assertTrue(Files.readString(root.resolve("gradle.properties")).contains("sarga.dialect=kotlin"))
+        assertFalse(Files.readString(root.resolve("build.gradle.kts")).contains("libs.plugins.sargaDocs"))
+        val versions = Files.readString(root.resolve("gradle/libs.versions.toml"))
+        assertFalse("aurora.dreamiverse.sarga.docs" in versions)
     }
 
     @Test

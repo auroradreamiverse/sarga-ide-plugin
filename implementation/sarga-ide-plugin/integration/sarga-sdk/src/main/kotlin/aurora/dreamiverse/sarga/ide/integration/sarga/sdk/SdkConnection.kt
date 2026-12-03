@@ -24,7 +24,6 @@ class SdkConnection internal constructor(
     private val active = ConcurrentHashMap.newKeySet<Process>()
     private var closed = false
 
-    internal val documentation = SdkDocumentationBrowser(this)
     internal val artefacts = SdkArtefactProvider(workspace)
     internal val runs = SdkRunProvider(this)
     internal val ide by lazy { SdkIdeSession(this) }

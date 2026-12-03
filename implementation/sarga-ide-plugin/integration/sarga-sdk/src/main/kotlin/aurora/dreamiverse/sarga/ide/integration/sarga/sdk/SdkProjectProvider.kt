@@ -2,12 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AnalysisResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocQuery
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationEntry
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationView
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationViewRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditPlan
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
@@ -31,7 +26,7 @@ internal class SdkProjectProvider(
         ) {
             return sdkFailure("sdk.workspace", "The SDK binding is for another project revision.")
         }
-        val available = (channel.commands + channel.installedModules).toMutableSet()
+        val available = (channel.commands - "docs" + channel.installedModules).toMutableSet()
         val gaps =
             setOf(
                 "source analysis",
@@ -42,7 +37,6 @@ internal class SdkProjectProvider(
                 "runtime debug",
                 "visual inspection",
                 "typed pipeline graph",
-                "structured documentation lookup",
                 "typed asset catalogue",
                 "native asset conversion",
                 "native asset handoff",
@@ -146,14 +140,6 @@ internal class SdkProjectProvider(
         } else {
             channel.unsupported("source refactoring")
         }
-
-    override fun docs(query: DocQuery): Result<Page<DocumentationEntry>> =
-        channel.unsupported("structured documentation lookup")
-
-    override fun browseDocs(request: DocumentationViewRequest): Operation<DocumentationView> =
-        channel.documentation.browse(request)
-
-    override fun closeDocs(view: DocumentationView): Result<Unit> = channel.documentation.close(view)
 
     private companion object {
         val editorFeatures =

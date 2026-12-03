@@ -29,7 +29,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACWIAAAVyCAIAAAAOZILgAAAALWV
 |===
 |User action |Framework responsibility |Sarga responsibility
 
-|Edit, complete, navigate, rename, and inspect documentation
+|Edit, complete, navigate, and rename
 |LSP4J dispatches standard requests and notifications. The IDE client manages document synchronization, shows results, and applies versioned edits through its native editor.
 |The Authoring client combines SDK CLI analysis with the active dialect's generated completion entries. The SDK supplies verified targets, symbols, diagnostics, and edits for the active dialect and revision. Both hosts use the grammar matching the project setting. A workspace containing several Sarga projects resolves the dialect independently for each project root.
 
@@ -39,7 +39,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACWIAAAVyCAIAAAAOZILgAAAALWV
 
 |Create projects, inspect compiled outputs, and open creative views
 |Use native commands, project actions, read-only editors, and themed views. Carry actions and results using typed `sarga/*` requests and progress notifications on the existing LSP connection.
-|The existing clients coordinate project scaffolding, documentation examples, SDK-backed artefact inspection, pipeline and storyboard flows, asset previews, and delivery review.
+|The existing clients coordinate project scaffolding, SDK-backed artefact inspection, pipeline and storyboard flows, asset previews, and delivery review.
 |===
 
 Advertise only capabilities that the active SDK and host support. Preserve cancellation and document versions through the protocol boundary. Keep each editor's native theme and workspace trust behavior.

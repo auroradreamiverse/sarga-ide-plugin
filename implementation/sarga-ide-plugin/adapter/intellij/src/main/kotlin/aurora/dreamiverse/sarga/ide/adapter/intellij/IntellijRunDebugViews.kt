@@ -8,8 +8,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocQuery
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
@@ -77,26 +75,7 @@ internal class IntellijRunDebugViews(private val project: Project) {
 
     suspend fun launchSaved(file: VirtualFile?) {
         val target = projects.activeTarget(file) ?: return
-        launchSaved(target, null)
-    }
-
-    suspend fun example(file: VirtualFile?) {
-        val target = projects.activeTarget(file) ?: return
-        val search = requests.text("Search Sarga Examples", "Search for an SDK example") ?: return
-        val entries = requests.query<Page<DocumentationEntry>>(DocQuery(target, null, search, null), SargaWorkflowServer::searchDocumentation)
-        val example = requests.choose("Sarga Example", entries.items.flatMap { it.examples }) {
-            "${it.id} · ${it.source.uri}"
-        } ?: return
-        val entry = example.entry
-        val choices = if (entry == null) listOf("Open Source") else listOf("Open Source", "Run Example")
-        when (requests.choose(example.id, choices) { it }) {
-            "Open Source" -> views.open(example.source.uri)
-            "Run Example" -> {
-                val errors = example.prerequisites.filter { it.severity == "error" }
-                check(errors.isEmpty()) { errors.joinToString("\n") { it.message } }
-                launchSaved(example.target, entry)
-            }
-        }
+        launchSaved(target)
     }
 
     suspend fun attach() {
@@ -143,12 +122,13 @@ internal class IntellijRunDebugViews(private val project: Project) {
         }
     }
 
-    private suspend fun launchSaved(target: TargetRef, entry: String?) {
+    private suspend fun launchSaved(target: TargetRef) {
         val page = requests.query<Page<ArtefactView>>(ArtefactQuery(target, null, null, null), SargaWorkflowServer::artefacts)
         val ref = requests.choose("Exact Saved Build", page.items.map { it.ref }) { "${it.format} · ${it.identity} · ${it.uri}" } ?: return
         val destination = destination(target) ?: return
-        val selection = launch(target, destination, false, ref, entry) ?: return
-        run("Run saved ${target.target}", selection, SargaWorkflowServer::runExisting)
+        launch(target, destination, false, ref)?.let { selection ->
+            run("Run saved ${target.target}", selection, SargaWorkflowServer::runExisting)
+        }
     }
 
     private suspend fun run(
@@ -215,13 +195,25 @@ internal class IntellijRunDebugViews(private val project: Project) {
 
     private suspend fun launch(
         target: TargetRef, destination: RunDestination, debug: Boolean,
-        ref: ArtefactRef? = null, entry: String? = null, selectedRole: String? = null,
+        ref: ArtefactRef? = null,
+        selectedRole: String? = null,
     ): LaunchRequest? {
         val role = selectedRole?.ifBlank { "client" }
             ?: requests.text("Runtime Role", "Role to launch", "client")?.trim()?.takeIf(String::isNotEmpty) ?: return null
-        val selection = listOfNotNull(target.target, destination.id, role, ref?.identity, entry).joinToString("\n")
+        val selection = listOfNotNull(target.target, destination.id, role, ref?.identity).joinToString("\n")
         val grant = requests.review(target.workspace, "run", target.graphFingerprint, "Run this Sarga selection?\n$selection") ?: return null
-        return LaunchRequest(target, ref, destination.id, target.target, entry, null, emptyList(), listOf(role), debug, grant)
+        return LaunchRequest(
+            target,
+            ref,
+            destination.id,
+            target.target,
+            null,
+            null,
+            emptyList(),
+            listOf(role),
+            debug,
+            grant,
+        )
     }
 }
 

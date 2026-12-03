@@ -8,17 +8,11 @@ AuthoringClient: "AuthoringClient" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- analysis: AnalysisPort": ""
   "- completions: CompletionFlow": ""
-  "- docs: DocumentationPort": ""
   "+ update(source) → Result<AnalysisResult>": ""
   "+ navigate(query) → Result<Page<SourceMatch>>": ""
   "+ edit(query) → Result<EditPlan>": ""
   "+ complete(source, offset) → Result<CompletionResult>": ""
   "+ resolve(source, offset, id) → Result<CompletionItem>": ""
-  "+ search(query) → Result<Page<DocumentationEntry>>": ""
-  "+ documentation(query) → Result<DocumentationEntry>": ""
-  "+ example(query, id) → Result<ExampleRef>": ""
-  "+ browse(request) → Operation<DocumentationView>": ""
-  "+ closeView(view) → Result<Unit>": ""
   "+ close(source) → Unit": ""
 }
 
@@ -39,11 +33,6 @@ AuthoringClientApi: "«interface»\nAuthoringClientApi" {
   "+ edit(query) → Result<EditPlan>": ""
   "+ complete(source, offset) → Result<CompletionResult>": ""
   "+ resolve(source, offset, id) → Result<CompletionItem>": ""
-  "+ search(query) → Result<Page<DocumentationEntry>>": ""
-  "+ documentation(query) → Result<DocumentationEntry>": ""
-  "+ example(query, id) → Result<ExampleRef>": ""
-  "+ browse(request) → Operation<DocumentationView>": ""
-  "+ closeView(view) → Result<Unit>": ""
   "+ close(source) → Unit": ""
 }
 

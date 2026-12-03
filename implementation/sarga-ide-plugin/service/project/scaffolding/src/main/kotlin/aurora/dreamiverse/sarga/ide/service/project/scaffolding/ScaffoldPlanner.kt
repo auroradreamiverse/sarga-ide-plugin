@@ -12,46 +12,28 @@ internal class ScaffoldPlanner {
     fun prepare(request: ScaffoldRequest, layout: ScaffoldLayout, starter: List<StarterFile>): ScaffoldPlan {
         val native = starter.associateBy(StarterFile::relativePath)
         val nativeBuild = native.getValue("build.gradle.kts").text()
-        val pluginBlock = requireNotNull(pluginDeclaration.find(nativeBuild)) {
-            "The SDK starter has no supported Sarga Gradle plugin block."
-        }.value
-        val barePluginBlock = pluginBlock.lineSequence().filterNot { "libs.plugins.sargaDocs" in it }.joinToString("\n")
-        val files = linkedMapOf<Path, FileChange>()
+        val pluginMatch =
+            requireNotNull(pluginDeclaration.find(nativeBuild)) {
+                "The SDK starter has no supported Sarga Gradle plugin block."
+            }
+        val pluginBlock =
+            pluginMatch.value
+                .lineSequence()
+                .filterNot { it.trim() == "alias(libs.plugins.sargaDocs)" }
+                .joinToString("\n")
+        val starterBuild = nativeBuild.replaceRange(pluginMatch.range, pluginBlock)
         val destination = layout.destination
+        val files = starterChanges(request, layout, starter)
         val modulePaths = initialModules(request.modules, destination, layout.module)
-        val selected = if (layout.module.isEmpty()) {
-            starter.filter { file ->
-                (request.wrapper || !isWrapper(file.relativePath)) &&
-                    (layout.sample || !file.relativePath.startsWith("src/"))
-            }
-        } else {
-            val catalogue = layout.root.resolve("gradle/libs.versions.toml")
-            require(Files.isRegularFile(catalogue, java.nio.file.LinkOption.NOFOLLOW_LINKS) && Regex("""(?m)^\s*sarga\s*=.*id\s*=\s*"aurora\.dreamiverse\.sarga" """.trimEnd())
-                .containsMatchIn(Files.readString(catalogue))) {
-                "Module creation needs the project's Sarga plugin catalogue alias."
-            }
-            if (layout.sample && "libs.plugins.sargaDocs" in pluginBlock) {
-                require(Regex("""(?m)^\s*sargaDocs\s*=.*id\s*=\s*"aurora\.dreamiverse\.sarga\.docs" """.trimEnd())
-                    .containsMatchIn(Files.readString(catalogue))) {
-                    "The default starter needs the project's Sarga documentation plugin alias."
-                }
-            }
-            starter.filter { layout.sample && it.relativePath.startsWith("src/") }
-        }
-        for (file in selected) {
-            val path = destination.resolve(file.relativePath).normalize()
-            require(path != destination && path.startsWith(destination)) { "The SDK starter contains an invalid relative path." }
-            files[path] = FileChange(path.toUri(), null, file.content, file.executable)
-        }
         val build = when {
-            !layout.sample -> "$barePluginBlock\n"
-            layout.module.isEmpty() -> nativeBuild
-            else -> nativeBuild.replace("GradleBuildTargetRef(\":\", ", "GradleBuildTargetRef(\"${layout.module}\", ")
+            !layout.sample -> "$pluginBlock\n"
+            layout.module.isEmpty() -> starterBuild
+            else -> starterBuild.replace("GradleBuildTargetRef(\":\", ", "GradleBuildTargetRef(\"${layout.module}\", ")
         }
         files[destination.resolve("build.gradle.kts")] = addition(destination.resolve("build.gradle.kts"), build)
         for (module in modulePaths.values) {
             val path = module.resolve("build.gradle.kts")
-            files[path] = addition(path, "$barePluginBlock\n")
+            files[path] = addition(path, "$pluginBlock\n")
         }
 
         if (layout.settings == null) {
@@ -73,6 +55,41 @@ internal class ScaffoldPlanner {
 
         val draft = ScaffoldPlan(request.workspace, destination.toUri(), "", files.values.sortedBy { it.path }, emptyList())
         return draft.copy(fingerprint = ScaffoldValidator.fingerprint(draft))
+    }
+
+    private fun starterChanges(
+        request: ScaffoldRequest,
+        layout: ScaffoldLayout,
+        starter: List<StarterFile>,
+    ): MutableMap<Path, FileChange> {
+        val files = linkedMapOf<Path, FileChange>()
+        val destination = layout.destination
+        val selected = if (layout.module.isEmpty()) {
+            starter.filter { file ->
+                (request.wrapper || !isWrapper(file.relativePath)) &&
+                    (layout.sample || !file.relativePath.startsWith("src/"))
+            }
+        } else {
+            val catalogue = layout.root.resolve("gradle/libs.versions.toml")
+            require(Files.isRegularFile(catalogue, java.nio.file.LinkOption.NOFOLLOW_LINKS) && Regex("""(?m)^\s*sarga\s*=.*id\s*=\s*"aurora\.dreamiverse\.sarga" """.trimEnd())
+                .containsMatchIn(Files.readString(catalogue))) {
+                "Module creation needs the project's Sarga plugin catalogue alias."
+            }
+            starter.filter { layout.sample && it.relativePath.startsWith("src/") }
+        }
+        for (file in selected) {
+            val path = destination.resolve(file.relativePath).normalize()
+            require(path != destination && path.startsWith(destination)) { "The SDK starter contains an invalid relative path." }
+            val content =
+                if (file.relativePath == "gradle/libs.versions.toml") {
+                    val catalogue = file.text().lineSequence().filterNot(legacyDocsAlias::matches)
+                    bytes(catalogue.joinToString("\n"))
+                } else {
+                    file.content
+                }
+            files[path] = FileChange(path.toUri(), null, content, file.executable)
+        }
+        return files
     }
 
     private fun initialModules(paths: List<String>, root: Path, parent: String): Map<String, Path> {
@@ -117,5 +134,6 @@ internal class ScaffoldPlanner {
 
     private fun StarterFile.text(): String = content.toByteArray().toString(Charsets.UTF_8)
 
+    private val legacyDocsAlias = Regex("""\s*sargaDocs\s*=\s*\{.*id\s*=\s*"aurora\.dreamiverse\.sarga\.docs".*}\s*""")
     private val pluginDeclaration = Regex("""(?ms)^plugins\s*\{.*?^}""")
 }

@@ -157,49 +157,6 @@ class ProjectAuthoringContractsIntegrationTest {
         assertTrue(item.id in completion.context.accessibleExports)
     }
 
-    @Test
-    fun keepsTheDocsAndRunnableExampleOnTheSelectedSdkRevision() {
-        val source = authoringSource("val scene = input(\"scene\")\n")
-        val target = source.target
-        val catalogue = catalogueFor(target)
-        val start = source.text.indexOf("input")
-        val span = SourceSpan(source.uri, source.version, Range(start, start + "input".length))
-        val request = DocQuery(target, "pipeline.input", null, null)
-        val example = ExampleRef("review.scene", target, span, catalogue.dialect, "scene", emptyList())
-        val doc =
-            DocumentationEntry(
-                request.reference!!,
-                "Scene binding",
-                "input(id: String)",
-                "Declare a binding.",
-                span,
-                listOf(example),
-            )
-        val page = Page(listOf(doc), null, catalogue.sourceRevision)
-        val viewRequest = DocumentationViewRequest(request.target, root.toUri())
-        val view =
-            DocumentationView("review-docs", viewRequest.target, root.resolve("docs/index.html").toUri(), page.revision)
-
-        assertEquals(
-            source.uri,
-            page.items
-                .single()
-                .examples
-                .single()
-                .source.uri,
-        )
-        assertEquals(catalogue.dialect, view.target.dialect)
-        assertEquals(catalogue.sourceRevision, view.sdkRevision)
-        assertEquals(
-            view.target,
-            page.items
-                .single()
-                .examples
-                .single()
-                .target,
-        )
-    }
-
     private fun authoringSource(text: String): SourceSnapshot {
         val path = Files.writeString(root.resolve("Review.sarga"), text)
         val workspace = WorkspaceRef("review", root.toUri(), 1L)

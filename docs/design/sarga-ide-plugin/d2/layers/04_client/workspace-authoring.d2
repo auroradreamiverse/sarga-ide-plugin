@@ -1,4 +1,4 @@
-# Project, analysis, completion, and documentation cooperate through contracts.
+# Project, analysis and completion cooperate through contracts.
 vars: {
   d2-config: {layout-engine: tala; data: {tala-seeds: [1]}; pad: 28}
 }
@@ -71,21 +71,11 @@ completion: "" {
   details: "Filter symbols and templates using the active source context. Prepare imports and placeholders." {class: details}
 }
 
-docs: "" {
-  class: [card; feature]
-  left: 40
-  top: 946
-  width: 540
-  height: 111
-  title: "Documentation" {class: heading}
-  details: "Resolve references using SDK and dialect.\nRead the available documentation plans." {class: details}
-}
-
 host: "" {
   class: [card; host]
-  left: 640
+  left: 40
   top: 946
-  width: 540
+  width: 1140
   height: 111
   title: "Result through the client" {class: heading}
   details: "Present edits, diagnostics and suggestions\nfor the matching document and target." {class: details}
@@ -96,5 +86,4 @@ project -> analysis: "Source and classpath" {class: flow}
 project -> catalogue: "Resolved module context" {class: flow}
 analysis -> completion: "Legal symbols and types" {class: flow}
 catalogue -> completion: "Compatible templates" {class: flow}
-completion -> docs: "Documentation references" {class: flow}
 completion -> host: "Versioned results" {class: flow}

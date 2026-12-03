@@ -60,7 +60,6 @@ val ideModules = mapOf(
     "project.scaffolding" to "service/project/scaffolding",
     "authoring.analysis" to "service/authoring/analysis",
     "authoring.completion" to "service/authoring/completion",
-    "authoring.documentation" to "service/authoring/documentation",
     "execution.build" to "service/execution/build",
     "execution.run" to "service/execution/run",
     "execution.debugger" to "service/execution/debugger",

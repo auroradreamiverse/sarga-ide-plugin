@@ -16,9 +16,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocQuery
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationView
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationViewRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
@@ -74,27 +71,6 @@ internal class SargaWorkflowRequests(
     @JsonRequest("project/create")
     fun createProject(request: Confirmed<ScaffoldPlan>) = operations.read {
         workspace(request.selection.workspace) { clients.project.create(request.selection, request.grant) }
-    }
-
-    @JsonRequest("documentation/search")
-    fun searchDocumentation(request: DocQuery) = operations.read { target(request.target) { clients.authoring.search(request) } }
-
-    @JsonRequest("documentation/open")
-    fun documentation(request: DocQuery) = operations.read { target(request.target) { clients.authoring.documentation(request) } }
-
-    @JsonRequest("documentation/example")
-    fun example(request: ExampleSelection) = operations.read {
-        target(request.query.target) { clients.authoring.example(request.query, request.id) }
-    }
-
-    @JsonRequest("documentation/browse")
-    fun browseDocumentation(request: WorkflowRequest<DocumentationViewRequest>) = launch(request, { it.target }) {
-        clients.authoring.browse(it)
-    }
-
-    @JsonRequest("documentation/close")
-    fun closeDocumentation(request: DocumentationView) = operations.read {
-        target(request.target) { clients.authoring.closeView(request) }
     }
 
     @JsonRequest("build/validate")
@@ -304,7 +280,6 @@ internal class SargaWorkflowRequests(
 internal data class OpenProject(val root: URI)
 internal data class Confirmed<T>(val selection: T, val grant: ActionGrant)
 internal data class Comparison<T>(val before: T, val after: T)
-internal data class ExampleSelection(val query: DocQuery, val id: String)
 internal data class DebugLaunchSelection(val request: BuildRunRequest, val role: String)
 internal data class RuntimeToolSelection(val run: RunRef, val tool: String, val grant: ActionGrant)
 internal data class BoardList(val target: TargetRef, val cursor: String? = null)

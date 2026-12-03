@@ -28,7 +28,6 @@ dependencies {
         "project.scaffolding",
         "authoring.analysis",
         "authoring.completion",
-        "authoring.documentation",
         "execution.build",
         "execution.run",
         "execution.debugger",

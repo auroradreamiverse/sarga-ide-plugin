@@ -61,12 +61,6 @@ internal interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/project/refresh")
     fun refreshProject(request: JsonElement): CompletableFuture<JsonObject>
 
-    @JsonRequest("sarga/documentation/search")
-    fun searchDocumentation(request: JsonElement): CompletableFuture<JsonObject>
-
-    @JsonRequest("sarga/documentation/browse")
-    fun browseDocumentation(request: JsonElement): CompletableFuture<JsonObject>
-
     @JsonRequest("sarga/build/start")
     fun build(request: JsonElement): CompletableFuture<JsonObject>
 

@@ -125,8 +125,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAD1QAAA5qCAIAAABuvm7QAAAALWV
 |`SargaWorkflowAction`
 |Dispatches the registered Run, Test and creative menu commands.
 |`actionPerformed(event)` +
-`refresh(project, file, requests)` +
-`documentation(project, file, requests)`
+`refresh(project, file, requests)`
 
 |`IntellijRunDebugViews`
 |Builds and launches selected targets and receipts. Offers reviewed debugger launch, attach and runtime inspection.
@@ -134,7 +133,6 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAD1QAAA5qCAIAAABuvm7QAAAALWV
 `buildAndRun(file, debug)` +
 `configured(selection, console)` +
 `launchSaved(file)` +
-`example(file)` +
 `attach()` +
 `stop()` +
 `rerun()` +

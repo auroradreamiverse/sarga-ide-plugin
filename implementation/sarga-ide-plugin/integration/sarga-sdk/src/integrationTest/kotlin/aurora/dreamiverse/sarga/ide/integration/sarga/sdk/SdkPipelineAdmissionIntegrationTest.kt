@@ -1,7 +1,6 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationViewRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
@@ -121,8 +120,6 @@ class SdkPipelineAdmissionIntegrationTest {
             assertEquals("sdk.unsupported", execution.code)
             assertTrue(execution.message.contains("run -pipeline"), execution.message)
 
-            val docs = providers.language.browseDocs(DocumentationViewRequest(legacy))
-            assertRejected("sdk.unsupported", docs)
             assertFalse(Files.exists(Path.of(legacy.workspace.root).resolve("build/sarga/ide")))
         }
     }

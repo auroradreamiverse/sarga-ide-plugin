@@ -1,20 +1,14 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationView
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationViewRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
-import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
-import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 internal class SargaWorkflowAction : AnAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
@@ -33,8 +27,6 @@ internal class SargaWorkflowAction : AnAction() {
             val creative by lazy { project.service<IntellijCreativeViews>() }
             when (action) {
                 "Sarga.Refresh" -> refresh(project, file, requests)
-                "Sarga.Documentation" -> documentation(project, file, requests)
-                "Sarga.Example" -> run.example(file)
                 "Sarga.Build" -> run.build(file)
                 "Sarga.BuildAndRun" -> run.buildAndRun(file, false)
                 "Sarga.LaunchSaved" -> run.launchSaved(file)
@@ -67,13 +59,5 @@ internal class SargaWorkflowAction : AnAction() {
             "Evaluate the Gradle graph for ${context.workspace.root}?") ?: return
         val result = requests.run<ProjectSnapshot>("Refresh Sarga Project", grant, send = SargaWorkflowServer::refreshProject)
         project.service<IntellijAdapter>().projectChanged(ProjectChange(result.workspace.root, result, false))
-    }
-
-    private suspend fun documentation(project: Project, file: VirtualFile?, requests: IntellijRequests) {
-        requests.requireTrust()
-        val target = project.service<IntellijProjectActions>().activeTarget(file) ?: return
-        val view = requests.run<DocumentationView>("Open Sarga Documentation", DocumentationViewRequest(target),
-            send = SargaWorkflowServer::browseDocumentation)
-        withContext(Dispatchers.EDT) { BrowserUtil.browse(view.url) }
     }
 }

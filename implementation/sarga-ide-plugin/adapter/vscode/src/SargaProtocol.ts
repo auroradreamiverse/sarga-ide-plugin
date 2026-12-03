@@ -208,24 +208,3 @@ export interface ScaffoldPlan {
     }[];
     readonly diagnostics: readonly Diagnostic[];
 }
-
-export interface DocumentationView {
-    readonly id: string;
-    readonly target: TargetRef;
-    readonly url: string;
-    readonly sdkRevision: string;
-}
-
-export interface ExampleRef {
-    readonly id: string;
-    readonly target: TargetRef;
-    readonly source: { readonly uri: string };
-    readonly dialect: SourceDialect;
-    readonly entry?: string;
-    readonly prerequisites: readonly Diagnostic[];
-}
-
-export interface DocumentationEntry {
-    readonly title: string;
-    readonly examples: readonly ExampleRef[];
-}

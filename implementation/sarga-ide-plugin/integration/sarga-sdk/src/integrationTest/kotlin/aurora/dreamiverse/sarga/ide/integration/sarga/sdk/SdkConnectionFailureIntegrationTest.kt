@@ -2,7 +2,6 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocumentationViewRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
@@ -24,7 +23,7 @@ class SdkConnectionFailureIntegrationTest {
     lateinit var root: Path
 
     @Test
-    fun preservesTheSelectedSdkFailureAcrossBuildRunAndDocumentationCommands() {
+    fun preservesTheSelectedSdkFailureAcrossBuildAndRunCommands() {
         val project = InstalledSdkProject(root)
         val installed = project.initialize()
         val missing = project.root.resolve("missing-sdk")
@@ -70,7 +69,6 @@ class SdkConnectionFailureIntegrationTest {
                 listOf(
                     adapter.build(build),
                     adapter.launch(invalidPlan, request.grant),
-                    adapter.browseDocs(DocumentationViewRequest(target)),
                 )
             for (operation in operations) {
                 val events = operation.events().use { it.toList() }

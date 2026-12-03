@@ -38,8 +38,6 @@
             <add-to-group group-id="ToolsMenu" anchor="last"/>
             <group id="Sarga.Workflows.Project" text="Project" popup="true">
                 <action id="Sarga.Refresh" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Refresh Sarga Project from Gradle"/>
-                <action id="Sarga.Documentation" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Open Sarga Documentation"/>
-                <action id="Sarga.Example" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Open or Run Sarga Example"/>
             </group>
             <group id="Sarga.Workflows.Execution" text="Build, Run and Test" popup="true">
                 <action id="Sarga.Build" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Build Sarga Target"/>

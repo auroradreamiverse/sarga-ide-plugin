@@ -14,9 +14,6 @@ SargaSdkAdapter: "SargaSdkAdapter" {
   "+ symbols(source, offset) → Result<SemanticContext>": ""
   "+ navigate(query) → Result<Page<SourceMatch>>": ""
   "+ edit(query) → Result<EditPlan>": ""
-  "+ docs(query) → Result<Page<DocumentationEntry>>": ""
-  "+ browseDocs(request) → Operation<DocumentationView>": ""
-  "+ closeDocs(view) → Result<Unit>": ""
   "+ check(request) → Result<List<Diagnostic>>": ""
   "+ build(request) → Operation<BuildOutput>": ""
   "+ attach(request) → Operation<DebugSnapshot>": ""
@@ -77,13 +74,6 @@ SdkProjectStarter: "SdkProjectStarter" {
   "+ prepare(name, initialize) → Result<List<StarterFile>>": ""
 }
 SargaSdkAdapter -> SdkProjectStarter: "initializes temporary starter" {style.stroke-width: 2}
-SdkDocumentationBrowser: "SdkDocumentationBrowser" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ browse(request) → Operation<DocumentationView>": ""
-  "+ close(view) → Result<Unit>": ""
-}
-SdkConnection -> SdkDocumentationBrowser: "owns documentation session" {style.stroke-width: 2}
 SargaSdkAdapter -> SdkBindings: "uses" {style.stroke-width: 2}
 SargaSdkAdapter -> SdkResultMapper: "uses" {style.stroke-width: 2}
 SargaSdkAdapter -> SdkProviders: "uses" {style.stroke-width: 2}

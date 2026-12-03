@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import { serverCommand } from "./PackagedServers";
 import {
-    ActionGrant, ArtefactRef, ArtefactSummary, BuildOutput, BuildRequest, BuildRunRequest, DocumentationEntry,
+    ActionGrant, ArtefactRef, ArtefactSummary, BuildOutput, BuildRequest, BuildRunRequest,
     LaunchRequest, OperationProgress, Page, RunDestination, RunRef, RunSession, TargetRef,
 } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
@@ -31,7 +31,6 @@ export class VsCodeRunDebugViews {
             this.requests.command("sarga.build", location => this.build(location)),
             this.requests.command("sarga.buildAndRun", location => this.buildAndRun(location, false)),
             this.requests.command("sarga.runExisting", location => this.runExisting(location)),
-            this.requests.command("sarga.runExample", location => this.runExample(location)),
             this.requests.command("sarga.debugGame", location => this.buildAndRun(location, true)),
             this.requests.command("sarga.attachRuntime", () => this.attach()),
             this.requests.command("sarga.stopRun", () => this.stop()),
@@ -95,32 +94,7 @@ export class VsCodeRunDebugViews {
         await this.launchSaved(target);
     }
 
-    private async runExample(location: unknown): Promise<void> {
-        const target = await this.projects.activeTarget(location);
-        if (!target) return;
-        const search = await vscode.window.showInputBox({ title: "Search the SDK examples" });
-        if (search === undefined) return;
-        const entries = await this.requests.read<Page<DocumentationEntry>>("sarga/documentation/search", { target, search });
-        const choice = await vscode.window.showQuickPick(entries.items.flatMap(entry => entry.examples.map(example => ({
-            label: example.id, description: entry.title, detail: example.entry, example,
-        }))), { title: "SDK example" });
-        if (!choice) return;
-        const { example } = choice;
-        const action = await vscode.window.showQuickPick(example.entry ? ["Open Source", "Run Example"] : ["Open Source"], {
-            title: example.id,
-        });
-        if (action === "Open Source") {
-            const source = vscode.Uri.parse(example.source.uri);
-            if (source.scheme !== "file") throw new Error("The SDK did not return an openable example source.");
-            await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(source));
-        } else if (action === "Run Example" && example.entry) {
-            const blocked = example.prerequisites.filter(prerequisite => prerequisite.severity === "error");
-            if (blocked.length) throw new Error(blocked.map(prerequisite => prerequisite.message).join("\n"));
-            await this.launchSaved(example.target, example.entry);
-        }
-    }
-
-    private async launchSaved(target: TargetRef, entry?: string): Promise<void> {
+    private async launchSaved(target: TargetRef): Promise<void> {
         const page = await this.requests.read<Page<ArtefactSummary>>("sarga/artefacts/list", { target });
         if (page.items.length === 0) throw new Error("Build a Sarga target to obtain a saved launch receipt.");
         const chosen = await vscode.window.showQuickPick(page.items.map(({ ref }) => ({
@@ -129,7 +103,7 @@ export class VsCodeRunDebugViews {
         if (!chosen) return;
         const destination = await this.destination(target);
         if (!destination) return;
-        const request = await this.launchRequest(target, destination, false, chosen.ref, entry);
+        const request = await this.launchRequest(target, destination, false, chosen.ref);
         if (!request) return;
         const session = await this.requests.run<RunSession>("sarga/run/existing", request, "Running saved Sarga build",
             update => this.observe(update));
@@ -221,14 +195,14 @@ export class VsCodeRunDebugViews {
     }
 
     private async launchRequest(
-        target: TargetRef, destination: RunDestination, debug: boolean, build?: ArtefactRef, entry?: string,
+        target: TargetRef, destination: RunDestination, debug: boolean, build?: ArtefactRef,
     ): Promise<LaunchRequest | undefined> {
         const role = await vscode.window.showInputBox({ title: "Runtime role", value: "client" });
         if (!role?.trim()) return undefined;
         const grant = await reviewGrant(target.workspace, "run", target.graphFingerprint, "Run the selected Sarga target?",
-            [`${destination.id} · ${destination.platform}`, role.trim(), build?.identity, entry].filter(Boolean).join("\n"));
+            [`${destination.id} · ${destination.platform}`, role.trim(), build?.identity].filter(Boolean).join("\n"));
         if (!grant) return undefined;
-        return { target, build, destinationId: destination.id, variant: target.target, entry, arguments: [], roles: [role.trim()], debug, grant };
+        return { target, build, destinationId: destination.id, variant: target.target, arguments: [], roles: [role.trim()], debug, grant };
     }
 
     private async destination(target: TargetRef): Promise<RunDestination | undefined> {

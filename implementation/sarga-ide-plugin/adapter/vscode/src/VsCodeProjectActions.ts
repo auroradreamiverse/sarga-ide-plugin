@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { DocumentationView, ProjectSnapshot, ScaffoldPlan, ScaffoldRequest, SourceDialect, TargetModel, TargetRef } from "./SargaProtocol";
+import { ProjectSnapshot, ScaffoldPlan, ScaffoldRequest, SourceDialect, TargetModel, TargetRef } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
 
@@ -16,7 +16,6 @@ export class VsCodeProjectActions {
             this.requests.command("sarga.newSubmodule", location => this.create("submodule", location)),
             this.requests.command("sarga.importProject", location => this.importProject(location)),
             this.requests.command("sarga.selectTarget", location => this.selectTarget(location)),
-            this.requests.command("sarga.browseDocumentation", location => this.browseDocumentation(location)),
         ];
     }
 
@@ -91,14 +90,6 @@ export class VsCodeProjectActions {
         const destination = vscode.Uri.parse(created);
         if (kind === "project") await vscode.commands.executeCommand("vscode.openFolder", destination, { forceNewWindow: true });
         else await vscode.commands.executeCommand("revealInExplorer", destination);
-    }
-
-    private async browseDocumentation(location: unknown): Promise<void> {
-        if (!vscode.workspace.isTrusted) throw new Error("Trust the workspace before starting the SDK documentation browser.");
-        const target = await this.activeTarget(location);
-        if (!target) return;
-        const view = await this.requests.run<DocumentationView>("sarga/documentation/browse", { target }, "Opening Sarga documentation");
-        await vscode.env.openExternal(vscode.Uri.parse(view.url));
     }
 
     private async project(folder: vscode.Uri): Promise<ProjectSnapshot> {

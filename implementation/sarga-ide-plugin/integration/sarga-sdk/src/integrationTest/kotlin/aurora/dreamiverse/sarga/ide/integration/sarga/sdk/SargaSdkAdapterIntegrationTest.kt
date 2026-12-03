@@ -1,6 +1,5 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DocQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
@@ -169,7 +168,6 @@ class SargaSdkAdapterIntegrationTest {
             "contextual symbol lookup" to adapter.symbols(source, 0),
             "source navigation" to adapter.navigate(definition),
             "source refactoring" to adapter.edit(definition.copy(action = "rename", text = "preview")),
-            "structured documentation lookup" to adapter.docs(DocQuery(source.target, null, "preview", null)),
         )
     }
 
