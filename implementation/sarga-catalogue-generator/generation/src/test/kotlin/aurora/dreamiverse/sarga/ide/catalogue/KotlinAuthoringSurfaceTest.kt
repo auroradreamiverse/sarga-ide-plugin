@@ -29,6 +29,10 @@ class KotlinAuthoringSurfaceTest {
             }
         assertEquals("studio.preview.Preview", camera.receiver)
         assertNull(camera.importPath)
+        val label = surface.single { it.qualifiedName == "studio.preview.Preview.label" }
+        assertEquals(DeclarationKind.VALUE, label.kind)
+        assertEquals("String", label.returnType)
+        assertEquals("studio.preview.Preview", label.receiver)
         assertEquals("Role.CLIENT", surface.single { it.qualifiedName.endsWith(".Role.CLIENT") }.invocation)
         val absent = setOf("mode", "staged", "internalProfile", "obsolete")
         assertFalse(surface.any { it.qualifiedName.substringAfterLast('.') in absent })
@@ -55,6 +59,7 @@ class KotlinAuthoringSurfaceTest {
                 fun measure(listener: (Long) -> Unit) {}
                 fun title(build: () -> String) = build()
                 fun pipeline(configure: () -> Unit) = configure()
+                fun layout(configure: () -> kotlin.Unit) = configure()
                 """,
             )
         val scene = surface.single { it.qualifiedName == "Scene" && it.kind == DeclarationKind.CONSTRUCTOR }
@@ -69,6 +74,7 @@ class KotlinAuthoringSurfaceTest {
         assertEquals("measure(${'$'}{1:listener})", snippets["measure"])
         assertEquals("title(${'$'}{1:build})", snippets["title"])
         assertEquals("pipeline { ${'$'}{1:configure} }", snippets["pipeline"])
+        assertEquals("layout { ${'$'}{1:configure} }", snippets["layout"])
     }
 
     @Test

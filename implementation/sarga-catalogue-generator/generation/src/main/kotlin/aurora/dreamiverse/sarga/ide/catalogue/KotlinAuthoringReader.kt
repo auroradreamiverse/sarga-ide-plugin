@@ -36,6 +36,7 @@ internal class KotlinAuthoringReader : AutoCloseable {
         EnvironmentConfigFiles.JVM_CONFIG_FILES,
     )
     private val factory = KtPsiFactory(environment.project)
+    private val unitTypes = setOf("Unit", "kotlin.Unit")
 
     fun read(module: String, path: Path, text: String): List<PublicDeclaration> {
         val file = factory.createFile(path.fileName.toString(), text)
@@ -108,9 +109,9 @@ internal class KotlinAuthoringReader : AutoCloseable {
         val properties = type.primaryConstructorParameters
             .filter { it.hasValOrVar() && it.isPublicSyntax() }
             .map { value ->
-                val name = checkNotNull(value.nameIdentifier?.text)
-                child.symbol("${entry.qualifiedName}.$name", name, DeclarationKind.VALUE, null).copy(
-                    returnType = value.typeReference?.text,
+                val syntax = parameter(value)
+                child.symbol("${entry.qualifiedName}.${syntax.name}", syntax.name, DeclarationKind.VALUE, null).copy(
+                    returnType = syntax.type,
                 )
             }
         val constructors = if (type is KtClass && type.isConstructible()) {
@@ -152,7 +153,10 @@ internal class KotlinAuthoringReader : AutoCloseable {
             type = type.text,
             hasDefault = value.hasDefaultValue(),
             vararg = value.isVarArg,
-            lambdaBody = function?.parameters?.isEmpty() == true && function.returnTypeReference?.text == "Unit",
+            lambdaBody =
+                function != null &&
+                    function.parameters.isEmpty() &&
+                    function.returnTypeReference?.text in unitTypes,
         )
     }
 

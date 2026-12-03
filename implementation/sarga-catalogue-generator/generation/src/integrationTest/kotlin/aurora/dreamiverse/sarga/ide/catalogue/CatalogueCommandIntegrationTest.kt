@@ -8,10 +8,14 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import java.lang.management.ManagementFactory
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 
 class CatalogueCommandIntegrationTest {
+    private val processTimeoutSeconds = 15L
+
     @TempDir
     lateinit var workspace: Path
 
@@ -148,6 +152,59 @@ class CatalogueCommandIntegrationTest {
 
         assertTrue(error.message.orEmpty().startsWith("Cannot enumerate files at Sarga revision $revision:"))
         assertFalse(Files.exists(output))
+    }
+
+    @Test
+    fun commandReportsMissingJdkCompilerBeforePublishing() {
+        val input = workspace.resolve("sarga")
+        val revision = commitPreviewModule(input)
+        val output = workspace.resolve("bundle")
+        val log = workspace.resolve("restricted-java.log")
+        val javaHome = Path.of(System.getProperty("java.home"))
+        val modules =
+            listOf(
+                "java.base",
+                "java.compiler",
+                "java.desktop",
+                "java.instrument",
+                "java.logging",
+                "java.management",
+                "java.xml",
+                "jdk.unsupported",
+                "jdk.zipfs",
+            )
+        val coverage =
+            ManagementFactory.getRuntimeMXBean().inputArguments.filter {
+                it.startsWith("-javaagent:") && "jacocoagent.jar" in it
+            }
+        val command =
+            listOf(javaHome.resolve("bin/java").toString()) + coverage +
+                listOf(
+                    "--limit-modules=${modules.joinToString(",")}",
+                    "-cp",
+                    System.getProperty("sarga.catalogue.runtimeClasspath"),
+                    CatalogueGenerator::class.java.name,
+                    input.toString(),
+                    revision,
+                    output.toString(),
+                )
+        val generator =
+            ProcessBuilder(command)
+                .redirectErrorStream(true)
+                .redirectOutput(log.toFile())
+                .start()
+        try {
+            assertTrue(
+                generator.waitFor(processTimeoutSeconds, TimeUnit.SECONDS),
+                "Catalogue generation process timed out.",
+            )
+            val diagnostic = Files.readString(log)
+            assertEquals(1, generator.exitValue(), diagnostic)
+            assertTrue(diagnostic.contains("Java catalogue generation requires a JDK."), diagnostic)
+            assertFalse(Files.exists(output))
+        } finally {
+            generator.destroyForcibly()
+        }
     }
 
     private fun commitPreviewModule(directory: Path): String {

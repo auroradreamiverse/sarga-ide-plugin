@@ -18,12 +18,17 @@ val templateInput = providers.gradleProperty("catalogueTemplates")
 val catalogueOutput = providers.gradleProperty("catalogueOutput")
     .map { file(it) }
     .orElse(layout.buildDirectory.dir("catalogue").map { it.asFile })
+val catalogueRuntimeClasspath = sourceSets.main.get().runtimeClasspath
+
+tasks.named<Test>("integrationTest") {
+    systemProperty("sarga.catalogue.runtimeClasspath", catalogueRuntimeClasspath.asPath)
+}
 
 tasks.register<JavaExec>("generateCatalogue") {
     group = "sarga"
     description = "Generate both Sarga dialect catalogues from a pinned, read-only checkout."
     mainClass = "aurora.dreamiverse.sarga.ide.catalogue.CatalogueGenerator"
-    classpath = sourceSets.main.get().runtimeClasspath
+    classpath = catalogueRuntimeClasspath
     javaLauncher = javaToolchains.launcherFor {
         languageVersion = JavaLanguageVersion.of(libs.versions.jvm.get().toInt())
     }
