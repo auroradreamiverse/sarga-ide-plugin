@@ -1,0 +1,48 @@
+# Retained SDK receipt inventory and exact saved files
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkArtefactProvider: "SdkArtefactProvider" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ browse(query) → Result<Page<ArtefactView>>": ""
+  "+ open(ref) → Result<ArtefactView>": ""
+  "+ record(ref)": ""
+}
+
+SdkSavedReceipts: "SdkSavedReceipts" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ scope(target) → SdkBuildScope?": ""
+  "+ list(scope, query, known) → Result<Page<ArtefactView>>": ""
+  "+ open(scope, ref) → Result<ArtefactView>": ""
+}
+
+SdkReceiptRecord: "SdkReceiptRecord" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ directory: Boolean": ""
+  "+ summary(target, known) → ArtefactView": ""
+}
+
+ArtefactView: "ArtefactView" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ ref, metadata, entries, members": ""
+  "+ sources, dependencyReceiptIds": ""
+  "+ reconstructed, representation, diagnostics": ""
+}
+
+SdkArtefactProvider -> SdkSavedReceipts: "lists and opens"
+SdkSavedReceipts -> SdkReceiptRecord: "validates SDK records"
+SdkReceiptRecord -> ArtefactView: "projects retained metadata"
+SdkArtefactProvider -> SdkArtefactPreview: "previews current output"
+SdkArtefactPreview -> ArtefactView: "adds verified content"
+
+SdkArtefactPreview: "SdkArtefactPreview" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ receipt(view) → Result<ArtefactView>": ""
+  "+ archive(path, view) → ArtefactView": ""
+}

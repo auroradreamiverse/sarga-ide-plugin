@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
+import { readSavedArtefacts } from "./SavedArtefacts";
 import { serverCommand } from "./PackagedServers";
 import {
-    ActionGrant, ArtefactRef, ArtefactSummary, BuildAction, BuildOutput, BuildRequest, BuildRunRequest,
-    LaunchRequest, OperationProgress, Page, RunDestination, RunRef, RunSession, TargetRef,
+    ActionGrant, ArtefactRef, BuildAction, BuildOutput, BuildRequest, BuildRunRequest,
+    LaunchRequest, OperationProgress, RunDestination, RunRef, RunSession, TargetRef,
 } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
@@ -140,9 +141,10 @@ export class VsCodeRunDebugViews {
     }
 
     private async launchSaved(target: TargetRef): Promise<void> {
-        const page = await this.requests.read<Page<ArtefactSummary>>("sarga/artefacts/list", { target });
-        const builds = page.items.filter(({ ref }) =>
-            ref.launch || (!ref.receiptId && (ref.format === "jar" || ref.format === "splan")),
+        const receipts = await readSavedArtefacts(this.requests, target);
+        const builds = receipts.filter(({ ref, metadata }) =>
+            (!metadata.availability || metadata.availability === "current") &&
+            (ref.launch || (!ref.receiptId && (ref.format === "jar" || ref.format === "splan"))),
         );
         if (!builds.length) throw new Error("Build a launchable Sarga archive first.");
         const chosen = await vscode.window.showQuickPick(builds.map(({ ref }) => ({

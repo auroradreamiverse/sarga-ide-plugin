@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
+import { readSavedArtefacts } from "./SavedArtefacts";
 import { ReadOnlyViews } from "./ReadOnlyViews";
-import { ArtefactSummary, Page, RunRef, RuntimeCapture, RuntimeObservation, TargetRef } from "./SargaProtocol";
+import { RunRef, RuntimeCapture, RuntimeObservation, TargetRef } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 
 const topics = ["boundary", "process", "source"];
@@ -27,8 +28,8 @@ export class VsCodeRuntimeInspection {
     }
 
     private async savedTrace(target: TargetRef): Promise<string | undefined> {
-        const page = await this.requests.read<Page<ArtefactSummary>>("sarga/artefacts/list", { target, format: traceFormat });
-        const traces = page.items.flatMap(({ ref }) => ref.receiptId ? [{
+        const receipts = await readSavedArtefacts(this.requests, target, traceFormat);
+        const traces = receipts.flatMap(({ ref, metadata }) => ref.receiptId && metadata.availability === "current" ? [{
             label: ref.receiptId, description: ref.uri, receipt: ref.receiptId,
         }] : []);
         if (!traces.length) throw new Error("No saved SDK runtime traces are available for this target.");

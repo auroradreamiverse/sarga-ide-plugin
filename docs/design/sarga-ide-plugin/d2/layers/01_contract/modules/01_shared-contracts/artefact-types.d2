@@ -17,6 +17,9 @@ ArtefactQuery: "«record»\nArtefactQuery" {
   "+ format: String?": ""
   "+ producer: String?": ""
   "+ cursor: String?": ""
+  "+ operationId, producerId, stageId: String?": ""
+  "+ variantId, toolchainId: String?": ""
+  "+ limit: Int?": ""
 }
 
 ArtefactView: "«record»\nArtefactView" {
@@ -29,6 +32,8 @@ ArtefactView: "«record»\nArtefactView" {
   "+ representation: String?": ""
   "+ reconstructed: Boolean": ""
   "+ diagnostics: List<Diagnostic>": ""
+  "+ sources: List<Uri>": ""
+  "+ dependencyReceiptIds: List<String>": ""
 }
 
 ArtefactPort -> ArtefactQuery: "uses" {style.stroke-width: 2}

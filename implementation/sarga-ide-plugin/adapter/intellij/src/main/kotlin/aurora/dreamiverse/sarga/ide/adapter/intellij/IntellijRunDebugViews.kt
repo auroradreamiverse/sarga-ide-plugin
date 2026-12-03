@@ -1,6 +1,5 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
@@ -9,7 +8,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -118,13 +116,8 @@ internal class IntellijRunDebugViews(private val project: Project) {
     }
 
     private suspend fun launchSaved(target: TargetRef) {
-        val page =
-            requests.query<Page<ArtefactView>>(
-                ArtefactQuery(target, null, null, null),
-                SargaWorkflowServer::artefacts,
-            )
         val builds =
-            page.items.map { it.ref }.filter {
+            readSavedArtefacts(requests, target).filter(ArtefactView::isAvailable).map { it.ref }.filter {
                 it.launch != null || (it.receiptId == null && it.format in setOf("jar", "splan"))
             }
         check(builds.isNotEmpty()) { "Build a launchable Sarga archive first." }

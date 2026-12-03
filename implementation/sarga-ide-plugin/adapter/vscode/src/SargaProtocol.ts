@@ -103,6 +103,7 @@ export interface ArtefactRef {
 
 export interface ArtefactSummary {
     readonly ref: ArtefactRef;
+    readonly metadata: Readonly<Record<string, string>>;
 }
 
 export interface BuildAction {

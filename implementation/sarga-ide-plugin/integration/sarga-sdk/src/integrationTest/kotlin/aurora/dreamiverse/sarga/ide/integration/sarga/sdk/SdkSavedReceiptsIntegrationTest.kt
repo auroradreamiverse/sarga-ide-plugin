@@ -1,0 +1,118 @@
+package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
+
+@EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "SARGA_LOTUSRING_PROJECT", matches = ".+")
+@EnabledOnOs(OS.MAC, architectures = ["aarch64"])
+@Timeout(SAVED_RECEIPTS_TIMEOUT_SECONDS)
+class SdkSavedReceiptsIntegrationTest {
+    @TempDir
+    lateinit var root: Path
+
+    @Test
+    fun browsesRetainedBuildReceiptsAfterReopeningAndRejectsChangedOutputs() {
+        val target = target()
+        val receipts =
+            SargaSdkAdapter().use { adapter ->
+                val action = value(adapter.actions(target)).single { it.id == "plan-archive" }
+                val grant = ActionGrant(target.workspace, action.id, true, action.selectionFingerprint, "approved")
+                val request =
+                    BuildRequest(
+                        target,
+                        action.variant,
+                        action.roles.single(),
+                        action.platform,
+                        action.architecture,
+                        action.profile,
+                        action.id,
+                        grant,
+                        action,
+                    )
+                val operation = adapter.build(request)
+                val build = value(checkNotNull(operation.events().use { it.toList().last() }.terminal))
+                val localQuery = ArtefactQuery(target, null, operation.id, null)
+                val localInventory = value(value(adapter.bind(target)).artefacts.browse(localQuery))
+                assertEquals(
+                    build.produced.map { it.receiptId }.toSet(),
+                    localInventory.items.map { it.ref.receiptId }.toSet(),
+                )
+                build.produced
+            }
+
+        SargaSdkAdapter().use { reopened ->
+            val inventory = value(reopened.bind(target)).artefacts
+            val query = ArtefactQuery(target, null, null, null, limit = 1)
+            val first = value(inventory.browse(query))
+            val next = checkNotNull(first.next)
+            val last = value(inventory.browse(query.copy(cursor = next)))
+            assertEquals(first.revision, last.revision)
+            assertEquals(
+                receipts.map { it.receiptId }.toSet(),
+                (first.items + last.items).map { it.ref.receiptId }.toSet(),
+            )
+            assertEquals("CURSOR_EXPIRED", code(inventory.browse(query.copy(cursor = next, limit = 2))))
+
+            val planned =
+                value(
+                    inventory.browse(query.copy(format = "sarga-plan-archive", stageId = "package")),
+                ).items.single()
+            assertEquals("sarga.compilation.installed", planned.metadata["producerId"])
+            assertEquals("current", planned.metadata["availability"])
+            assertEquals("jvm", planned.metadata["variantId"])
+            val plan = value(inventory.open(planned.ref))
+            assertTrue(plan.reconstructed)
+            assertFalse(plan.dependencyReceiptIds.isEmpty())
+            assertEquals(listOf(":band"), plan.ref.launch?.entries)
+
+            val file = Path.of(plan.ref.uri)
+            Files.writeString(file, "The selected archive has been replaced.")
+            val historical = value(inventory.browse(query.copy(format = plan.ref.format))).items.single()
+            assertEquals("replaced", historical.metadata["availability"])
+            assertEquals(plan.ref.identity, historical.ref.identity)
+            assertEquals("artefact.modified", code(inventory.open(historical.ref)))
+        }
+    }
+
+    private fun target(): TargetRef {
+        val project = copyLotusProject(root, "lotus-saved-artefacts")
+        val pin = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(project.resolve("sarga.project.json")))
+        return TargetRef(
+            WorkspaceRef("lotus-saved", project.toUri(), 1),
+            ":",
+            "component-band",
+            checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE")),
+            HexFormat.of().formatHex(pin),
+            SourceDialect.KOTLIN,
+        )
+    }
+
+    private fun code(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code
+
+    private fun <T> value(result: Result<T>): T =
+        when (result) {
+            is Result.Success -> result.value
+            is Result.Failure -> error(result.diagnostics.joinToString { it.message })
+        }
+}
+
+private const val SAVED_RECEIPTS_TIMEOUT_SECONDS = 180L

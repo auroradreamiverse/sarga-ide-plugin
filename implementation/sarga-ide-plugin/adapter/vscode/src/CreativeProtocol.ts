@@ -7,6 +7,8 @@ export interface ArtefactView {
     readonly representation?: string;
     readonly reconstructed: boolean;
     readonly diagnostics: readonly Diagnostic[];
+    readonly sources: readonly string[];
+    readonly dependencyReceiptIds: readonly string[];
 }
 
 export interface PipelineEntry {

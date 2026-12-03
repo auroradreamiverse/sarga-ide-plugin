@@ -48,6 +48,8 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACHAAAATOCAIAAAAnztRPAAAALWV
 
 == Request flows
 
+Both editors follow the native continuation at the same inventory revision. The saved artefact picker shows availability and build stage when the SDK reports them. The viewer presents source URIs and input receipt IDs with the output. Launch and capture pickers use current receipts.
+
 === Browse and open
 
 . Browse the exact target and optional format or producer. A browse page carries a revision and contains summaries. The current provider lists receipts observed from successful SDK CLI compilations in the IDE session.

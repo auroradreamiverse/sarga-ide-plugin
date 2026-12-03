@@ -1,10 +1,11 @@
 import * as vscode from "vscode";
+import { readSavedArtefacts } from "./SavedArtefacts";
 import {
     ArtefactView, AssetView, DeliveryChannel, DeliveryPlan, DeliveryReceipt, MediaRequest, MediaView,
     PipelineEntry, PipelineGraph, PipelineRun, RenderResult, StoryboardView,
 } from "./CreativeProtocol";
 import { escapeHtml, ReadOnlyViews } from "./ReadOnlyViews";
-import { ArtefactRef, ArtefactSummary, Diagnostic, Page, TargetRef } from "./SargaProtocol";
+import { ArtefactRef, Diagnostic, Page, TargetRef } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
 
@@ -33,11 +34,22 @@ export class VsCodeCreativeViews {
 
     private async inspect(location: unknown): Promise<void> {
         const target = await this.projects.activeTarget(location);
-        const ref = target && await this.pickArtefact(target);
-        if (!ref) return;
-        const view = await this.requests.read<ArtefactView>("sarga/artefacts/open", ref);
+        if (!target) return;
+        const choices = await readSavedArtefacts(this.requests, target);
+        const selected = await vscode.window.showQuickPick(choices.map(view => ({
+            ...option(view.ref),
+            label: [view.ref.format, view.metadata.availability, view.metadata.stageId].filter(Boolean).join(" · "),
+            detail: [view.ref.receiptId, view.ref.identity].filter(Boolean).join(" · "),
+        })), { title: "Saved Sarga artefact" });
+        if (!selected) return;
+        const view = await this.requests.read<ArtefactView>("sarga/artefacts/open", selected.ref);
         const heading = view.reconstructed ? "Sarga reconstructed view" : "Sarga saved artefact";
-        await this.views.open(heading, summary(ref, view.metadata, view.diagnostics, view.representation, view.entries));
+        const provenance = [
+            ...view.sources.map(source => `Source · ${source}`),
+            ...view.dependencyReceiptIds.map(receipt => `Input receipt · ${receipt}`),
+        ];
+        await this.views.open(heading, summary(view.ref, view.metadata, view.diagnostics,
+            [...provenance, view.representation ?? ""].join("\n"), view.entries));
     }
 
     private async pipeline(location: unknown, run: boolean): Promise<void> {
@@ -205,17 +217,9 @@ export class VsCodeCreativeViews {
     }
 
     private async artefacts(target: TargetRef): Promise<ArtefactRef[]> {
-        const refs: ArtefactRef[] = [];
-        const visited = new Set<string>();
-        let cursor: string | undefined;
-        do {
-            if (cursor && visited.has(cursor)) throw new Error("The SDK returned the same artefact page twice.");
-            if (cursor) visited.add(cursor);
-            const page: Page<ArtefactSummary> = await this.requests.read("sarga/artefacts/list", { target, cursor });
-            refs.push(...page.items.map(item => item.ref));
-            cursor = page.next;
-        } while (cursor);
-        return refs;
+        return (await readSavedArtefacts(this.requests, target))
+            .filter(view => !view.metadata.availability || view.metadata.availability === "current")
+            .map(view => view.ref);
     }
 
     private async pickArtefact(target: TargetRef): Promise<ArtefactRef | undefined> {

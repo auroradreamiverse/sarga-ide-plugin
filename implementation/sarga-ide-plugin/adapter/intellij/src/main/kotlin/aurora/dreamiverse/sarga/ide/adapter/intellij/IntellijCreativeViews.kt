@@ -1,6 +1,5 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
@@ -41,11 +40,23 @@ internal class IntellijCreativeViews(private val project: Project) {
 
     suspend fun artefact(file: VirtualFile?) {
         val target = projects.activeTarget(file) ?: return
-        val ref = chooseRef("Saved Artefact", artefacts(target)) ?: return
-        val artefact = requests.query<ArtefactView>(ref, SargaWorkflowServer::artefact)
+        val selected =
+            requests.choose("Saved Artefact", readSavedArtefacts(requests, target)) { view ->
+                listOfNotNull(
+                    view.ref.format,
+                    view.metadata["availability"],
+                    view.metadata["stageId"],
+                    view.ref.receiptId,
+                    view.ref.uri.toString(),
+                ).joinToString(" · ")
+            } ?: return
+        val artefact = requests.query<ArtefactView>(selected.ref, SargaWorkflowServer::artefact)
         val title = if (artefact.reconstructed) "Reconstructed Artefact" else "Saved Artefact"
-        val summary = IntellijEvidenceViews.describe(ref, artefact.metadata, artefact.diagnostics, artefact.entries)
-        views.show(title, summary + "\n" + artefact.representation.orEmpty())
+        val summary =
+            IntellijEvidenceViews.describe(artefact.ref, artefact.metadata, artefact.diagnostics, artefact.entries)
+        val provenance =
+            artefact.sources.map { "Source · $it" } + artefact.dependencyReceiptIds.map { "Input receipt · $it" }
+        views.show(title, (listOf(summary) + provenance + artefact.representation.orEmpty()).joinToString("\n"))
     }
 
     suspend fun pipeline(file: VirtualFile?, run: Boolean) {
@@ -177,9 +188,8 @@ internal class IntellijCreativeViews(private val project: Project) {
             listOfNotNull(receipt.receipt).plus(receipt.evidence).joinToString("\n") { it.uri.toString() })
     }
 
-    private suspend fun artefacts(target: TargetRef): List<ArtefactRef> = pages { cursor ->
-        requests.query<Page<ArtefactView>>(ArtefactQuery(target, null, null, cursor), SargaWorkflowServer::artefacts)
-    }.map { it.ref }
+    private suspend fun artefacts(target: TargetRef): List<ArtefactRef> =
+        readSavedArtefacts(requests, target).filter(ArtefactView::isAvailable).map { it.ref }
 
     private suspend fun chooseRef(title: String, refs: List<ArtefactRef>): ArtefactRef? =
         requests.choose(title, refs) { "${it.format} · ${it.identity} · ${it.uri}" }

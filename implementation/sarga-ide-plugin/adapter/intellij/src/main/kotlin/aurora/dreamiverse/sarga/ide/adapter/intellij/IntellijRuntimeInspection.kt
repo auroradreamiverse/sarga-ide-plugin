@@ -1,10 +1,8 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
@@ -37,9 +35,8 @@ internal class IntellijRuntimeInspection(
     }
 
     private suspend fun savedTrace(target: TargetRef): String? {
-        val query = ArtefactQuery(target, "sarga-runtime-trace", null, null)
-        val results = requests.query<Page<ArtefactView>>(query, SargaWorkflowServer::artefacts)
-        val traces = results.items.mapNotNull { it.ref.receiptId }
+        val results = readSavedArtefacts(requests, target, "sarga-runtime-trace")
+        val traces = results.filter(ArtefactView::isAvailable).mapNotNull { it.ref.receiptId }
         check(traces.isNotEmpty()) { "No saved SDK runtime traces are available for this target." }
         return requests.choose("Saved Sarga Trace Receipt", traces) { it }
     }

@@ -6,18 +6,21 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkArtefactAccess
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.HexFormat
-import java.util.jar.JarFile
 
-/** Reads standard archives and lists the compilation receipts observed by this CLI connection. */
-internal class SdkArtefactProvider(private val workspace: WorkspaceRef) : SdkArtefactAccess {
+/** Combines the SDK's durable receipt inventory with standalone outputs produced in this editor session. */
+internal class SdkArtefactProvider(
+    channel: SdkConnection,
+) : SdkArtefactAccess {
+    private val workspace = channel.workspace
+    private val native = SdkSavedReceipts(channel)
     private val receipts = linkedSetOf<ArtefactRef>()
 
     @Synchronized
@@ -25,24 +28,89 @@ internal class SdkArtefactProvider(private val workspace: WorkspaceRef) : SdkArt
         receipts.add(ref)
     }
 
-    @Synchronized
-    override fun browse(query: ArtefactQuery): Result<Page<ArtefactView>> {
-        if (query.target.workspace != workspace) return wrongWorkspace()
-        if (query.cursor != null) return sdkFailure("artefact.cursor", "This IDE session's receipts have no continuation.")
-        val matches = receipts.filter { ref ->
-            ref.target == query.target && (query.format == null || ref.format == query.format) &&
-                (query.producer == null || ref.producer == query.producer)
+    @Suppress("TooGenericExceptionCaught")
+    override fun browse(query: ArtefactQuery): Result<Page<ArtefactView>> =
+        when {
+            Thread.currentThread().isInterrupted -> {
+                sdkCancelled()
+            }
+
+            query.target.workspace != workspace -> {
+                wrongWorkspace()
+            }
+
+            else -> {
+                try {
+                    browseScoped(query, snapshot())
+                } catch (failure: Exception) {
+                    sdkFailure("artefact.inventory", failure)
+                }
+            }
         }
-        return Result.success(Page(matches.map { metadata(it) }, null, "ide-session:${receipts.size}"))
+
+    private fun browseScoped(
+        query: ArtefactQuery,
+        known: List<ArtefactRef>,
+    ): Result<Page<ArtefactView>> {
+        val scope = native.scope(query.target)
+        if (scope == null) return standalonePage(query, known)
+        return when (val inventory = native.list(scope, query, known)) {
+            is Result.Failure -> {
+                inventory
+            }
+
+            is Result.Success -> {
+                val standalone =
+                    if (query.cursor == null && query.limit == null) {
+                        known.filter { query.includesStandalone(it) }.map(::metadata)
+                    } else {
+                        emptyList()
+                    }
+                Result.success(inventory.value.copy(items = inventory.value.items + standalone))
+            }
+        }
     }
+
+    private fun standalonePage(
+        query: ArtefactQuery,
+        known: List<ArtefactRef>,
+    ): Result<Page<ArtefactView>> =
+        if (query.cursor != null) {
+            sdkFailure("artefact.cursor", "This IDE session's standalone outputs have no continuation.")
+        } else {
+            val outputs = known.filter { query.includesStandalone(it) }.map(::metadata)
+            Result.success(Page(outputs, null, "ide-session:${known.size}"))
+        }
 
     override fun open(ref: ArtefactRef): Result<ArtefactView> =
         when {
             Thread.currentThread().isInterrupted -> sdkCancelled()
             ref.target?.workspace != workspace -> wrongWorkspace()
             ref.uri.scheme != "file" -> sdkFailure("artefact.location", "Select a saved file in the workspace.")
+            ref.receiptId != null -> openReceipt(ref)
             else -> openSavedFile(ref)
         }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun openReceipt(ref: ArtefactRef): Result<ArtefactView> =
+        try {
+            val scope = native.scope(checkNotNull(ref.target))
+            if (scope == null) {
+                sdkFailure("artefact.inventory", "Select the SDK project that published this receipt.")
+            } else {
+                when (val latest = native.open(scope, ref)) {
+                    is Result.Failure -> latest
+                    is Result.Success -> SdkArtefactPreview.receipt(latest.value)
+                }
+            }
+        } catch (_: NoSuchFileException) {
+            sdkFailure("artefact.removed", "The saved SDK output was removed during inspection.")
+        } catch (failure: Exception) {
+            sdkFailure("artefact.read", failure)
+        }
+
+    @Synchronized
+    private fun snapshot(): List<ArtefactRef> = receipts.toList()
 
     private fun openSavedFile(ref: ArtefactRef): Result<ArtefactView> =
         try {
@@ -54,14 +122,14 @@ internal class SdkArtefactProvider(private val workspace: WorkspaceRef) : SdkArt
                 }
 
                 artefactDigest(path) != ref.identity -> {
-                    modified()
+                    modifiedArtefact()
                 }
 
                 else -> {
                     val verified = metadata(ref, Files.size(path))
-                    if (ref.format.equals("jar", ignoreCase = true) || ref.format in BUILD_ARCHIVE_FORMATS) {
-                        val view = jar(path, verified)
-                        if (artefactDigest(path) == ref.identity) Result.success(view) else modified()
+                    if (ref.format.equals("jar", ignoreCase = true) || ref.format in localArchiveFormats) {
+                        val view = SdkArtefactPreview.archive(path, verified)
+                        if (artefactDigest(path) == ref.identity) Result.success(view) else modifiedArtefact()
                     } else {
                         Result.success(verified)
                     }
@@ -73,45 +141,29 @@ internal class SdkArtefactProvider(private val workspace: WorkspaceRef) : SdkArt
             sdkFailure("artefact.location", "The saved artefact has an invalid local file location.")
         }
 
-    private fun jar(path: Path, verified: ArtefactView): ArtefactView =
-        JarFile(path.toFile(), false).use { archive ->
-            val names = archive.entries().asSequence().filterNot { it.isDirectory }
-                .map { it.name.replace('\n', ' ').replace('\r', ' ') }
-                .take(MAX_ARCHIVE_ENTRIES + 1).toList()
-            val diagnostics = if (names.size > MAX_ARCHIVE_ENTRIES) {
-                listOf(sdkDiagnostic("artefact.preview-truncated", "Showing the first $MAX_ARCHIVE_ENTRIES archive entries.")
-                    .copy(severity = "warning"))
-            } else {
-                emptyList()
-            }
-            verified.copy(
-                metadata = verified.metadata + ("inspectionSchema" to "1"),
-                representation = names.take(MAX_ARCHIVE_ENTRIES).joinToString("\n"),
-                diagnostics = diagnostics,
-            )
-        }
-
-    private fun metadata(ref: ArtefactRef, size: Long? = null): ArtefactView {
-        val fields = mapOf("format" to ref.format, "sha256" to ref.identity) + listOfNotNull(
-            ref.producer?.let { "producer" to it },
-            ref.receiptId?.let { "receiptId" to it },
-            ref.nativeOperationId?.let { "nativeOperationId" to it },
-            size?.let { "bytes" to it.toString() },
-        )
+    private fun metadata(
+        ref: ArtefactRef,
+        size: Long? = null,
+    ): ArtefactView {
+        val fields =
+            mapOf("format" to ref.format, "sha256" to ref.identity) +
+                listOfNotNull(
+                    ref.producer?.let { "producer" to it },
+                    ref.receiptId?.let { "receiptId" to it },
+                    ref.nativeOperationId?.let { "nativeOperationId" to it },
+                    size?.let { "bytes" to it.toString() },
+                )
         return ArtefactView(ref, fields, emptyList(), emptyList(), null, false, emptyList())
     }
 
     private fun wrongWorkspace(): Result<Nothing> =
         sdkFailure("artefact.workspace", "The artefact request belongs to a different workspace revision.")
-
-    private fun modified(): Result<Nothing> =
-        sdkFailure("artefact.modified", "The saved file differs from the selected artefact revision.")
-
-    private companion object {
-        const val MAX_ARCHIVE_ENTRIES = 200
-        val BUILD_ARCHIVE_FORMATS = setOf("jvm-class-archive", "sarga-plan-archive")
-    }
 }
+
+private fun ArtefactQuery.includesStandalone(ref: ArtefactRef): Boolean =
+    ref.receiptId == null && ref.target == target &&
+        (format == null || format == ref.format) && (producer == null || producer == ref.producer) &&
+        listOf(operationId, producerId, stageId, variantId, toolchainId).all { it == null }
 
 internal fun artefactDigest(file: Path): String {
     val digest = MessageDigest.getInstance("SHA-256")

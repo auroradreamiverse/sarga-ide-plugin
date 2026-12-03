@@ -1,6 +1,11 @@
 package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
-/** Returns supported structured display, contents and output provenance. */
+/**
+ * Returns supported structured display, contents and output provenance.
+ *
+ * @property sources Source URIs attested by the SDK receipt.
+ * @property dependencyReceiptIds The exact input or predecessor receipts reported by the SDK.
+ */
 data class ArtefactView(
     val ref: ArtefactRef,
     val metadata: Map<String, String>,
@@ -9,4 +14,6 @@ data class ArtefactView(
     val representation: String?,
     val reconstructed: Boolean,
     val diagnostics: List<Diagnostic>,
+    val sources: List<Uri> = emptyList(),
+    val dependencyReceiptIds: List<String> = emptyList(),
 )
