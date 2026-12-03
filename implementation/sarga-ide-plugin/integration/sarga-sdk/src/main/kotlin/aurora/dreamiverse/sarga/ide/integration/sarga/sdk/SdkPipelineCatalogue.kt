@@ -6,7 +6,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -18,7 +17,6 @@ internal class SdkPipelineCatalogue(
     private val reports: SdkResultMapper,
     private val root: Path,
 ) {
-    private val json = ObjectMapper()
     private val declarations = root.resolve("sarga.run.json")
 
     fun page(
@@ -67,20 +65,16 @@ internal class SdkPipelineCatalogue(
         val queryPin = hash("$revision\n${term.orEmpty()}")
         val page = pageNumber(cursor, queryPin)
             ?: return sdkFailure("pipeline.cursor", "The pipeline catalogue or search selection has changed.")
+        val pageSize = SdkCataloguePage.PAGE_SIZE.toString()
         val arguments = listOf("-C", root.toString(), "run", "pipeline", command) + listOfNotNull(term) +
-            listOf("--format", "json", "--sort", "id", "--page-size", "25", "--page", page.toString())
+            listOf("--format", "json", "--sort", "id", "--page-size", pageSize, "--page", page.toString())
         val reply = execute(arguments)
         if (reply.exitCode != 0) return reports.failure(reply, target)
-        val response = json.readTree(reply.output)
-        val rows = response.path("rows")
-        val count = response.path("pageCount")
-        require(response.path("page").intValue() == page && rows.isArray && count.isIntegralNumber && count.intValue() >= 0) {
-            "The CLI returned an invalid pipeline catalogue page."
-        }
-        val entries = rows.map { entry(it, target, revision) }
+        val response = SdkCataloguePage.read(reply.output, page, "The CLI returned an invalid pipeline catalogue page.")
+        val entries = response.rows.map { entry(it, target, revision) }
         require(entries.distinctBy(PipelineEntry::id).size == entries.size) { "The CLI returned duplicate pipeline IDs." }
         if (revision != revision()) return sdkFailure("pipeline.catalogue-changed", "Refresh the changed pipeline registration.")
-        val next = if (page < count.intValue()) "$queryPin:${page + 1}" else null
+        val next = if (page < response.pageCount) "$queryPin:${page + 1}" else null
         return Result.success(Page(entries, next, revision))
     }
 

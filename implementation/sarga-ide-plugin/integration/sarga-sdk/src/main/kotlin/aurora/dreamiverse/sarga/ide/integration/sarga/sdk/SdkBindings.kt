@@ -3,14 +3,12 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
-import com.fasterxml.jackson.databind.ObjectMapper
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 
 /** Ties the selected executable and its advertised command surface to one workspace revision. */
 class SdkBindings : AutoCloseable {
-    private val json = ObjectMapper()
     private val sessions = mutableMapOf<Pair<WorkspaceRef, String>, SdkConnection>()
 
     val pinnedSdk: Map<Pair<WorkspaceRef, String>, String>
@@ -90,22 +88,23 @@ class SdkBindings : AutoCloseable {
     }
 
     private fun installedModules(executable: Path, root: Path): Set<String> {
-        val prefix = listOf("modules", "list", "--format", "json", "--page-size", "25", "--page")
-        val first = json.readTree(request(executable, root, prefix + "1"))
-        val pageCount = first.path("pageCount").intValue()
-        require(first.path("rows").isArray && pageCount >= 0) { "Invalid Sarga module catalogue." }
+        val pageSize = SdkCataloguePage.PAGE_SIZE.toString()
+        val prefix = listOf("modules", "list", "--format", "json", "--page-size", pageSize, "--page")
+
+        fun readPage(page: Int): SdkCataloguePage {
+            val output = request(executable, root, prefix + page.toString())
+            return SdkCataloguePage.read(output, page, "Invalid page $page from the Sarga module catalogue.")
+        }
+        val first = readPage(1)
         val result = linkedSetOf<String>()
-        for (page in 1..maxOf(1, pageCount)) {
-            val response = if (page == 1) first else json.readTree(request(executable, root, prefix + page.toString()))
-            require(response.path("page").intValue() == page && response.path("rows").isArray) {
-                "Invalid page $page from the Sarga module catalogue."
-            }
-            response.path("rows").forEach { module ->
-                val id = module.path("id").asText()
-                require(id.isNotBlank() && result.add(id)) { "Invalid or duplicate Sarga module ID: $id" }
+        for (page in 1..maxOf(1, first.pageCount)) {
+            val response = if (page == 1) first else readPage(page)
+            require(response.totalCount == first.totalCount) { "The Sarga module catalogue changed during discovery." }
+            response.rows.forEach { module ->
+                val id = module.path("id").textValue()
+                require(!id.isNullOrBlank() && result.add(id)) { "Invalid or duplicate Sarga module ID: $id" }
             }
         }
-        require(first.path("totalCount").intValue() == result.size) { "The Sarga module catalogue is incomplete." }
         return result
     }
 

@@ -24,5 +24,15 @@ SdkPipelineGraphReader: "SdkPipelineGraphReader" {
   "+ read(file, ref) → PipelineGraph": ""
 }
 
+SdkCataloguePage: "«record»\nSdkCataloguePage" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ rows: List<JsonNode>": ""
+  "+ pageCount: Int": ""
+  "+ totalCount: Long": ""
+  "+ read(output, page, message) → SdkCataloguePage": ""
+}
+
 SdkPipelineProvider -> SdkPipelineCatalogue: "lists and checks registrations"
 SdkPipelineProvider -> SdkPipelineGraphReader: "projects canonical YAML"
+SdkPipelineCatalogue -> SdkCataloguePage: "validates pagination"

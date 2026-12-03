@@ -3,7 +3,6 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
-import com.fasterxml.jackson.databind.ObjectMapper
 import java.nio.file.Path
 
 /** Validates the exact runnable selector accepted by the public SDK compile command. */
@@ -12,8 +11,6 @@ internal class SdkCompileSelection(
     private val reports: SdkResultMapper,
     private val root: Path,
 ) {
-    private val json = ObjectMapper()
-
     fun check(
         target: TargetRef,
         selector: String,
@@ -71,23 +68,33 @@ internal class SdkCompileSelection(
     ): Result<Boolean> {
         var page = 1
         var pageCount: Int
+        var totalCount: Long? = null
         var found: Boolean
         do {
             val arguments =
-                listOf("-C", root.toString(), "run", "search", selector, "--format", "json", "--page", page.toString())
+                listOf(
+                    "-C",
+                    root.toString(),
+                    "run",
+                    "search",
+                    selector,
+                    "--format",
+                    "json",
+                    "--page-size",
+                    SdkCataloguePage.PAGE_SIZE.toString(),
+                    "--page",
+                    page.toString(),
+                )
             val reply = channel.execute(arguments)
             if (reply.exitCode != 0) return reports.failure(reply, target)
-            val response = json.readTree(reply.output)
-            val rows = response.path("rows")
-            val count = response.path("pageCount")
-            require(
-                response.path("page").intValue() == page && rows.isArray && count.isIntegralNumber &&
-                    count.intValue() >= 0,
-            ) {
-                "The CLI returned an invalid operation catalogue page."
+            val response =
+                SdkCataloguePage.read(reply.output, page, "The CLI returned an invalid operation catalogue page.")
+            require(totalCount == null || response.totalCount == totalCount) {
+                "The CLI operation catalogue changed during compile validation."
             }
-            found = rows.any { it.path("id").textValue() == selector }
-            pageCount = count.intValue()
+            totalCount = response.totalCount
+            found = response.rows.any { it.path("id").textValue() == selector }
+            pageCount = response.pageCount
             page++
         } while (!found && page <= pageCount)
         return Result.success(found)

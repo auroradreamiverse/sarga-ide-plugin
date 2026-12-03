@@ -35,7 +35,7 @@ class SdkFileHandoffIntegrationTest {
     fun discardsTheNativeConversionWhenTheSelectedSourceMovesDuringInspection() {
         val project = InstalledSdkProject(root)
         val installed = project.initialize()
-        val target = installed.copy(sdk = sdkLauncher().toString())
+        val target = installed.copy(sdk = writeSdkLauncher(root, "/sdk-file-handoff.sh").toString())
         val reference = Path.of(checkNotNull(System.getenv("SARGA_REFERENCE_CHECKOUT")))
         val authored = reference.resolve("examples/blender/acting/pipelines/preview.yaml")
         val source = Files.copy(authored, project.root.resolve("preview.yaml"))
@@ -79,8 +79,8 @@ class SdkFileHandoffIntegrationTest {
     fun reportsWhenTheNativeCompilerArchiveMovesBeforeTheBuildReceiptIsRecorded() {
         val project = copyLotusProject(root, "lotus-band")
         val workspace = WorkspaceRef("lotus-band", project.toUri(), 1L)
-        val target =
-            TargetRef(workspace, ":", "band", sdkLauncher().toString(), "lotus-band-graph", SourceDialect.KOTLIN)
+        val sdk = writeSdkLauncher(root, "/sdk-file-handoff.sh").toString()
+        val target = TargetRef(workspace, ":", "band", sdk, "lotus-band-graph", SourceDialect.KOTLIN)
         val request = BuildRequest(target, "band", "component", "jvm", "any", null, "compile", grant(target, "compile"))
 
         SargaSdkAdapter().use { adapter ->
@@ -98,17 +98,6 @@ class SdkFileHandoffIntegrationTest {
                 assertTrue(archive.entries().asSequence().any { it.name.endsWith(".splan") })
             }
         }
-    }
-
-    private fun sdkLauncher(): Path {
-        val directory = Files.createDirectory(root.resolve("sdk-launcher"))
-        val installed = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
-        Files.writeString(directory.resolve("installed-sdk"), Path.of(installed).toRealPath().toString())
-        val launcher = directory.resolve("sarga")
-        val script = checkNotNull(javaClass.getResourceAsStream("/sdk-file-handoff.sh"))
-        script.use { Files.copy(it, launcher) }
-        check(launcher.toFile().setExecutable(true))
-        return launcher
     }
 
     private fun grant(
