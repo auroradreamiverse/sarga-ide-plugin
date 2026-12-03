@@ -49,6 +49,17 @@ LanguageClient: "LanguageClient" {
   "+ stop()": ""
 }
 
+ExtensionManifest: "package.json" {
+  shape: document
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+}
+
+BreakpointEditor: "VS Code breakpoint editor" {
+  shape: rectangle
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+}
+
+ExtensionManifest -> BreakpointEditor: "enables line breakpoints for Sarga language modes"
 VsCodeAdapter -> VsCodeSourceFeatures: "starts and stops"
 VsCodeAdapter -> VsCodeProjectActions: "registers"
 VsCodeAdapter -> SargaRequests: "creates"

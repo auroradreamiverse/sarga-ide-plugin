@@ -19,6 +19,8 @@ export async function run(): Promise<void> {
     await vscode.workspace.openTextDocument(source);
     await vscode.workspace.openTextDocument(other);
     await waitFor(() => languageOf(source) === "sarga-kotlin" && languageOf(other) === "sarga-java");
+    await verifyEditorBreakpoint(source);
+    await verifyEditorBreakpoint(other);
     const contributed = await vscode.commands.getCommands(true);
     for (const command of ["sarga.newProject", "sarga.debugGame", "sarga.discoverTests", "sarga.openStoryboard"]) {
         assert.ok(contributed.includes(command), command);
@@ -39,14 +41,31 @@ export async function run(): Promise<void> {
     assert.equal(languageOf(other), "sarga-java");
 }
 
+async function verifyEditorBreakpoint(uri: vscode.Uri): Promise<void> {
+    const line = new vscode.Range(0, 0, 0, 0);
+    const editor = await vscode.window.showTextDocument(uri, { selection: line });
+    const breakpointAtLine = () => vscode.debug.breakpoints.find(breakpoint =>
+        breakpoint instanceof vscode.SourceBreakpoint && breakpoint.location.uri.toString() === uri.toString() &&
+        breakpoint.location.range.start.line === line.start.line
+    );
+    assert.equal(breakpointAtLine(), undefined);
+    try {
+        await vscode.commands.executeCommand("editor.debug.action.toggleBreakpoint");
+        await waitFor(() => breakpointAtLine() !== undefined, "Toggle Breakpoint failed for " + editor.document.languageId);
+    } finally {
+        const breakpoint = breakpointAtLine();
+        if (breakpoint) vscode.debug.removeBreakpoints([breakpoint]);
+    }
+}
+
 function languageOf(uri: vscode.Uri): string | undefined {
     return vscode.workspace.textDocuments.find(document => document.uri.toString() === uri.toString())?.languageId;
 }
 
-async function waitFor(condition: () => boolean): Promise<void> {
+async function waitFor(condition: () => boolean, message = "The VS Code project language mode did not update."): Promise<void> {
     const deadline = Date.now() + 20_000;
     while (!condition()) {
-        if (Date.now() >= deadline) assert.fail("The VS Code project language mode did not update.");
+        if (Date.now() >= deadline) assert.fail(message);
         await new Promise(resolve => setTimeout(resolve, 50));
     }
 }

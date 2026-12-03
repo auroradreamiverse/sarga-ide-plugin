@@ -50,6 +50,11 @@
       { "command": "sarga.openNative", "title": "Open Output in Native Tool", "category": "Sarga" },
       { "command": "sarga.reviewDelivery", "title": "Review Delivery", "category": "Sarga" }
     ],
+    "breakpoints": [
+      { "language": "sarga" },
+      { "language": "sarga-kotlin" },
+      { "language": "sarga-java" }
+    ],
     "debuggers": [
       {
         "type": "sarga",
