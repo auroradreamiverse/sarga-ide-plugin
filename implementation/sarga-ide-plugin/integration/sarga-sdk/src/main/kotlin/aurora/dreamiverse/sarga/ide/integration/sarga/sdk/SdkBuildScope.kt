@@ -10,6 +10,8 @@ internal data class SdkBuildScope(
     val root: Path,
     val target: TargetRef,
 ) {
+    fun declaresTarget(): Boolean = declares(root.resolve(DECLARATIONS), target.sdkTargetId())
+
     companion object {
         fun resolve(target: TargetRef): SdkBuildScope {
             val root = Path.of(target.workspace.root).toRealPath()

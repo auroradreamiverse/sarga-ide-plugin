@@ -104,6 +104,9 @@ internal class SdkRunProvider(
             if (grant != selection.grant || !grant.approvesSdkAction(target, "run")) {
                 return@SdkOperation sdkFailure("sdk.unapproved", "Approve the exact Sarga run selection.")
             }
+            if (plan.destination.id != selection.destinationId) {
+                return@SdkOperation sdkFailure("sdk.run-selection", "Review the same destination before launch.")
+            }
             val checked = resolve(selection)
             if (checked is Result.Failure) return@SdkOperation checked
             val build = plan.resolvedBuild

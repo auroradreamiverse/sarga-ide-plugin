@@ -107,10 +107,8 @@ class SdkUnavailableCapabilitiesIntegrationTest {
             val plan = DeliveryPlan(request, channel, wrapper.identity, emptyList())
             assertSdkUnavailable(delivery.channels(target), "distribution channel discovery")
             assertSdkUnavailable(delivery.prepare(request), "platform delivery planning")
-            assertSdkUnavailable(
-                sdkTerminal(delivery.submit(plan, grant(target, "delivery.submit"))),
-                "delivery submission",
-            )
+            val submission = sdkTerminal(delivery.submit(plan, grant(target, "delivery.submit"))) as Result.Failure
+            assertEquals("delivery.unapproved", submission.diagnostics.single().code)
             assertFalse(Files.exists(destination))
         }
     }

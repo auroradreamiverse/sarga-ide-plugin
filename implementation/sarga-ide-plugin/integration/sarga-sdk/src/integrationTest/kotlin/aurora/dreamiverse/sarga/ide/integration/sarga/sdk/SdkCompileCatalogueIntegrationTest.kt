@@ -68,7 +68,7 @@ class SdkCompileCatalogueIntegrationTest {
     @Test
     fun keepsTheNativeRegistrationForATemplateBackedPipeline() {
         val project = copyLotusProject(root, "lotus-template")
-        val selected = target(project, "lotus-m1-ring")
+        val selected = target(project, "main")
         SargaSdkAdapter().use { adapter ->
             val pipelines = value(adapter.bind(selected)).pipelines
             val query = PipelineQuery(selected, ":lotus-m1-ring", null, grant(selected, "pipeline.discover"))
@@ -81,14 +81,10 @@ class SdkCompileCatalogueIntegrationTest {
 
             val request =
                 PipelineRequest(selected, ref, null, emptyList(), null, grant(selected, "pipeline.inspect"), entry)
-            val graph = pipelines.graph(request) as Result.Failure
-            assertEquals("sdk.unsupported", graph.diagnostics.single().code)
-            assertTrue(
-                graph.diagnostics
-                    .single()
-                    .message
-                    .contains("authored pipeline graph for this saved format"),
-            )
+            val graph = value(pipelines.graph(request))
+            assertEquals(ref, graph.pipeline)
+            assertTrue(graph.nodes.isNotEmpty())
+            assertTrue(graph.nodes.all { it.sdkStage != null })
         }
     }
 

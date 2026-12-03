@@ -1,7 +1,9 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -24,6 +26,45 @@ import java.util.zip.ZipInputStream
 class SargaSdkStarterIntegrationTest {
     @TempDir
     lateinit var root: Path
+
+    @Test
+    fun keepsAReviewedStarterPlanInTheSdkSessionThatCreatedIt() {
+        val parent = Files.createDirectory(root.resolve("productions")).toRealPath()
+        val request = request().copy(parent = parent.toUri())
+        val query =
+            ScaffoldStarterQuery(request.workspace, request.parent, request.kind, request.sdk, request.dialect)
+
+        SargaSdkAdapter().use { adapter ->
+            val scaffolding = adapter.nativeScaffolding
+            val starter = (scaffolding.starters(query) as Result.Success).value.single { it.id == "model-test" }
+            val choose = request.copy(selectedStarter = starter)
+            val plan = (scaffolding.preview(choose) as Result.Success).value
+            val destination = parent.resolve(request.name)
+            val approval = ActionGrant(request.workspace, "project.create", true, plan.fingerprint, "approved")
+            val review = checkNotNull(plan.review)
+
+            assertEquals(destination.toUri(), plan.destination)
+            assertEquals(listOf(":main", ":smoke"), review.registrations.single().targetIds)
+            assertFalse(Files.exists(destination))
+            val modified = plan.copy(destination = parent.resolve("other-gallery").toUri())
+            val mismatch = scaffolding.apply(modified, approval) as Result.Failure
+            assertEquals("sdk.project-review", mismatch.diagnostics.single().code)
+            assertFalse(Files.exists(Path.of(modified.destination)))
+
+            adapter.close(request.workspace)
+            val closed = scaffolding.apply(plan, approval) as Result.Failure
+            assertEquals("sdk.project-review", closed.diagnostics.single().code)
+            assertFalse(Files.exists(destination))
+
+            val fresh = (scaffolding.preview(choose) as Result.Success).value
+            val created = scaffolding.apply(fresh, approval.copy(selectionFingerprint = fresh.fingerprint))
+            assertEquals(fresh.destination, (created as Result.Success).value)
+            assertTrue(Files.isExecutable(destination.resolve("gradlew")))
+            for (file in checkNotNull(fresh.review).files) {
+                assertEquals(file.after.digest, sdkFixtureDigest(Path.of(file.path)))
+            }
+        }
+    }
 
     @Test
     fun preparesTheSdkProjectSourcesAndGradleWrapperWithoutWritingToTheWorkspace() {

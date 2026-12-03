@@ -118,7 +118,7 @@ class SdkPipelineAdmissionIntegrationTest {
             val terminal = operation.events().use { it.toList().last() }
             val execution = (terminal.terminal as Result.Failure).diagnostics.single()
             assertEquals("sdk.unsupported", execution.code)
-            assertTrue(execution.message.contains("run -pipeline"), execution.message)
+            assertTrue(execution.message.contains("pipeline search"), execution.message)
 
             assertFalse(Files.exists(Path.of(legacy.workspace.root).resolve("build/sarga/ide")))
         }

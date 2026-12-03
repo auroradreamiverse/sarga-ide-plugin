@@ -39,7 +39,7 @@ class SdkLotusPipelineIntegrationTest {
         val workspace = WorkspaceRef("lotus-cup-petal", project.toUri(), 1L)
         val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
         val target =
-            TargetRef(workspace, ":", "lotus-cup-petal-review", sdk, "lotus-cup-petal-graph", SourceDialect.KOTLIN)
+            TargetRef(workspace, ":", "main", sdk, "lotus-cup-petal-graph", SourceDialect.KOTLIN)
 
         SargaSdkAdapter().use { adapter ->
             val pipelines = value(adapter.bind(target)).pipelines
@@ -49,8 +49,19 @@ class SdkLotusPipelineIntegrationTest {
             assertEquals(SELECTOR, registration.id)
             assertEquals(pipeline.toUri(), source.uri)
             assertTrue(registration.runnable)
+            val inspection =
+                PipelineRequest(
+                    target,
+                    source,
+                    null,
+                    emptyList(),
+                    null,
+                    grant(target, "pipeline.inspect"),
+                    registration,
+                )
+            val graph = value(pipelines.graph(inspection))
             val requested =
-                PipelineRequest(target, source, null, emptyList(), null, grant(target, "pipeline.run"), registration)
+                inspection.copy(graphRevision = graph.revision, grant = grant(target, "pipeline.run"))
 
             val operation = pipelines.run(requested)
             val events = operation.events().use { it.toList() }
@@ -58,12 +69,15 @@ class SdkLotusPipelineIntegrationTest {
             assertEquals(OperationPhase.COMPLETED, events.last().phase)
             assertEquals(source, receipt.pipeline)
             assertTrue(receipt.diagnostics.isEmpty())
-            val log = receipt.evidence.single()
-            assertEquals(events.flatMap { it.outputs }.single(), log)
-            assertEquals(operation.id, log.producer)
-            assertEquals(target, log.target)
+            assertEquals(graph.revision, receipt.graph?.revision)
+            assertTrue(receipt.evidence.isNotEmpty())
+            assertEquals(receipt.evidence, events.last().outputs)
+            for (saved in receipt.evidence) {
+                assertEquals(operation.id, saved.producer)
+                assertEquals(target, saved.target)
+                assertTrue(checkNotNull(saved.receiptId).isNotBlank())
+            }
             assertTrue(Files.size(output) > 0L)
-            assertTrue(Files.readString(Path.of(log.uri)).contains(output.toString()))
         }
     }
 

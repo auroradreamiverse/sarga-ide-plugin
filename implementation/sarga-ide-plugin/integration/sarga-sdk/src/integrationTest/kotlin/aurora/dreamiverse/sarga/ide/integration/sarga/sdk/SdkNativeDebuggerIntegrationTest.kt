@@ -137,8 +137,9 @@ class SdkNativeDebuggerIntegrationTest {
                 false,
                 approval,
             )
-        val interactive = adapter.resolve(run.copy(debug = true)) as Result.Failure
-        assertTrue(interactive.diagnostics.any { it.code == "DEBUG_BOUNDARY_UNAVAILABLE" })
+        val interactive = (adapter.resolve(run.copy(debug = true)) as Result.Failure).diagnostics.single()
+        assertEquals("sdk.unsupported", interactive.code, interactive.message)
+        assertTrue(interactive.message.contains("Attach to an existing reviewed run"), interactive.message)
         val plan = value(adapter.resolve(run))
         return adapter.launch(plan, approval)
     }

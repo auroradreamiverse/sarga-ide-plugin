@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -50,7 +51,7 @@ class SdkTargetCapabilitiesIntegrationTest {
 
             val actions = value(adapter.actions(target))
             assertTrue(actions.any { it.id == "compile" })
-            assertTrue("local-desktop" in value(adapter.destinations(target)).map { it.id })
+            assertTrue("local-desktop" in value(adapter.destinationOptions(RunDestinationQuery(target))).map { it.id })
 
             val outsideModule = value(adapter.capabilities(target.copy(module = ":", moduleRoot = null)))
             assertEquals("sdk.capability-target", outsideModule.unavailable.getValue("native build actions").code)

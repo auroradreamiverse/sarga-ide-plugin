@@ -23,7 +23,8 @@ class SargaSdkAdapterIntegrationTest {
 
     @Test
     fun `binds the installed SDK and exposes discovered commands`() {
-        val target = target()
+        val gallery = Files.createDirectory(directory.resolve("gallery"))
+        val target = target().let { it.copy(workspace = it.workspace.copy(root = gallery.toUri())) }
         val sessions = SdkBindings()
         SargaSdkAdapter(sessions).use { adapter ->
             val providers = value(adapter.bind(target))
@@ -38,6 +39,10 @@ class SargaSdkAdapterIntegrationTest {
             val newer = target.copy(workspace = target.workspace.copy(revision = target.workspace.revision + 1))
             val refreshed = value(adapter.capabilities(newer))
             assertEquals(capabilities.revision, refreshed.revision)
+            val moduleRoot = Files.createDirectory(gallery.resolve("render"))
+            val module = target.copy(workspace = target.workspace.copy(root = moduleRoot.toUri()))
+            assertEquals(capabilities.revision, value(adapter.capabilities(module)).revision)
+
             val sibling = Files.createDirectory(directory.resolve("other-gallery"))
             val other = target.copy(workspace = target.workspace.copy(root = sibling.toUri()))
             assertEquals(capabilities.revision, value(adapter.capabilities(other)).revision)
@@ -47,6 +52,7 @@ class SargaSdkAdapterIntegrationTest {
                 setOf(
                     target.workspace to target.sdk,
                     newer.workspace to newer.sdk,
+                    module.workspace to module.sdk,
                     other.workspace to other.sdk,
                 )
             assertEquals(active, sessions.pinnedSdk.keys)

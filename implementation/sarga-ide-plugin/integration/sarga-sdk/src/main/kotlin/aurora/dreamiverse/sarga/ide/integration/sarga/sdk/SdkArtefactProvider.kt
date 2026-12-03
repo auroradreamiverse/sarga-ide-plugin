@@ -53,7 +53,9 @@ internal class SdkArtefactProvider(
         known: List<ArtefactRef>,
     ): Result<Page<ArtefactView>> {
         val scope = native.scope(query.target)
-        if (scope == null) return standalonePage(query, known)
+        if (scope == null || (!query.usesNativeFilters() && !scope.declaresTarget())) {
+            return standalonePage(query, known)
+        }
         return when (val inventory = native.list(scope, query, known)) {
             is Result.Failure -> {
                 inventory
@@ -163,7 +165,10 @@ internal class SdkArtefactProvider(
 private fun ArtefactQuery.includesStandalone(ref: ArtefactRef): Boolean =
     ref.receiptId == null && ref.target == target &&
         (format == null || format == ref.format) && (producer == null || producer == ref.producer) &&
-        listOf(operationId, producerId, stageId, variantId, toolchainId).all { it == null }
+        !usesNativeFilters()
+
+private fun ArtefactQuery.usesNativeFilters(): Boolean =
+    listOf(operationId, producerId, stageId, variantId, toolchainId).any { it != null }
 
 internal fun artefactDigest(file: Path): String {
     val digest = MessageDigest.getInstance("SHA-256")

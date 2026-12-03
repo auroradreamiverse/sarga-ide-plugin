@@ -41,7 +41,7 @@ class SdkCompilationIntegrationTest {
             val artefacts = value(adapter.bind(request.target)).artefacts
             val query = ArtefactQuery(request.target, "jar", null, null)
             assertTrue(value(artefacts.browse(query)).items.isEmpty())
-            assertEquals("artefact.cursor", errorCode(artefacts.browse(query.copy(cursor = "expired"))))
+            assertEquals("CURSOR_EXPIRED", errorCode(artefacts.browse(query.copy(cursor = "expired"))))
             val view = value(artefacts.open(archive))
             assertEquals(Files.size(file).toString(), view.metadata["bytes"])
             assertTrue(checkNotNull(view.representation).lineSequence().any { it == "gallery/PreviewCaption.class" })
@@ -132,7 +132,6 @@ class SdkCompilationIntegrationTest {
                     request.copy(action = "package", grant = grant.copy(action = "package")),
                     request.copy(target = request.target.copy(dialect = SourceDialect.JAVA)),
                     request.copy(variant = "preview"),
-                    request.copy(profile = "quality"),
                     request.copy(platform = "Android"),
                     request.copy(architecture = "unavailable"),
                 )
@@ -141,6 +140,12 @@ class SdkCompilationIntegrationTest {
                 assertEquals("sdk.unsupported", errorCode(result(build.build(selection))))
             }
             assertFalse(Files.exists(root.resolve("build")))
+
+            writeProject(adapter, request.target)
+            val unknownProfile = request.copy(profile = "quality")
+            assertEquals("sdk.build-selection", errorCode(build.check(unknownProfile)))
+            assertEquals("sdk.build-selection", errorCode(result(build.build(unknownProfile))))
+            assertFalse(Files.exists(root.resolve("build/sarga/ide")))
         }
     }
 
