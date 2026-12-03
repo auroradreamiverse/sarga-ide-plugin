@@ -12,7 +12,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -20,6 +22,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.util.zip.ZipFile
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
@@ -34,17 +37,7 @@ class SdkLotusBandIntegrationTest {
         val project = copyLotusProject()
         val target = target(project)
         SargaSdkAdapter().use { adapter ->
-            val approvedBuild =
-                BuildRequest(
-                    target,
-                    target.target,
-                    "component",
-                    "jvm",
-                    "any",
-                    null,
-                    "compile",
-                    grant(target, "compile"),
-                )
+            val approvedBuild = buildRequest(target)
             assertTrue(value(adapter.check(approvedBuild)).isEmpty())
             val compile = adapter.build(approvedBuild)
             val output = complete(compile)
@@ -54,22 +47,9 @@ class SdkLotusBandIntegrationTest {
             assertEquals(listOf(archive), output.produced)
             assertRegisteredArchive(adapter, target, archive)
 
-            val approval = grant(target, "run")
-            val request =
-                LaunchRequest(
-                    target,
-                    archive,
-                    "local",
-                    target.target,
-                    null,
-                    null,
-                    emptyList(),
-                    emptyList(),
-                    false,
-                    approval,
-                )
+            val request = localRequest(target, archive)
             val plan = value(adapter.resolve(request))
-            val launched = adapter.launch(plan, approval)
+            val launched = adapter.launch(plan, request.grant)
             val finished = complete(launched)
             assertEquals(plan, finished.launch)
             assertEquals(OperationPhase.COMPLETED, finished.phase)
@@ -80,6 +60,50 @@ class SdkLotusBandIntegrationTest {
             val blend = publishedBand(project)
             assertTrue(Files.size(blend) > 0L)
             assertTrue(Files.readString(Path.of(stdout.uri)).contains(blend.toString()))
+        }
+    }
+
+    @Test
+    @Timeout(NATIVE_TIMEOUT_SECONDS)
+    fun stopsTheExactLotusBandRunWhileBlenderIsActive() {
+        val project = copyLotusProject()
+        val target = target(project)
+        SargaSdkAdapter().use { adapter ->
+            val archive = checkNotNull(complete(adapter.build(buildRequest(target))).primary)
+            val request = localRequest(target, archive)
+            val plan = value(adapter.resolve(request))
+            val operation = adapter.launch(plan, request.grant)
+            val started =
+                operation.events().use { events ->
+                    events.filter { it.stage == "process-started" }.findFirst().orElseThrow()
+                }
+            val run = checkNotNull(started.snapshot).roles.single()
+            val sdk = ProcessHandle.of(run.processId.toLong()).orElseThrow()
+            val blender =
+                assertTimeoutPreemptively<ProcessHandle>(START_TIMEOUT) {
+                    var match = sdk.descendants().use { it.filter(::isBlenderProcess).findFirst() }
+                    while (match.isEmpty && sdk.isAlive) {
+                        Thread.sleep(POLL_MILLIS)
+                        match = sdk.descendants().use { it.filter(::isBlenderProcess).findFirst() }
+                    }
+                    match.orElseThrow()
+                }
+
+            val wrongRole = adapter.stop(run.copy(role = "unrelated")) as Result.Failure
+            assertEquals("sdk.run-inactive", wrongRole.diagnostics.single().code)
+            assertEquals(Result.Success(Unit), adapter.stop(run))
+            val events = operation.events().use { it.toList() }
+            val terminal = events.last()
+            assertEquals(OperationPhase.CANCELLED, terminal.phase)
+            val failure = terminal.terminal as Result.Failure
+            assertEquals("sdk.cancelled", failure.diagnostics.single().code)
+            assertTimeoutPreemptively(STOP_TIMEOUT) {
+                while (blender.isAlive) Thread.sleep(POLL_MILLIS)
+            }
+            assertFalse(sdk.isAlive)
+            Files.walk(project).use { paths ->
+                assertTrue(paths.noneMatch { it.fileName.toString() == "final.blend" })
+            }
         }
     }
 
@@ -134,6 +158,25 @@ class SdkLotusBandIntegrationTest {
         return TargetRef(workspace, ":", "band", sdk, "lotus-band-graph", SourceDialect.KOTLIN)
     }
 
+    private fun buildRequest(target: TargetRef) =
+        BuildRequest(target, target.target, "component", "jvm", "any", null, "compile", grant(target, "compile"))
+
+    private fun localRequest(
+        target: TargetRef,
+        archive: ArtefactRef,
+    ) = LaunchRequest(
+        target,
+        archive,
+        "local",
+        target.target,
+        null,
+        null,
+        emptyList(),
+        emptyList(),
+        false,
+        grant(target, "run"),
+    )
+
     private fun grant(
         target: TargetRef,
         action: String,
@@ -154,5 +197,14 @@ class SdkLotusBandIntegrationTest {
 
     private companion object {
         const val NATIVE_TIMEOUT_SECONDS = 120L
+        val START_TIMEOUT: Duration = Duration.ofSeconds(30)
+        val STOP_TIMEOUT: Duration = Duration.ofSeconds(8)
+        const val POLL_MILLIS = 30L
+
+        fun isBlenderProcess(process: ProcessHandle): Boolean {
+            val command = process.info().command().orElse("")
+            val name = Path.of(command).fileName.toString()
+            return name.equals("blender", ignoreCase = true) || name.equals("blender.exe", ignoreCase = true)
+        }
     }
 }
