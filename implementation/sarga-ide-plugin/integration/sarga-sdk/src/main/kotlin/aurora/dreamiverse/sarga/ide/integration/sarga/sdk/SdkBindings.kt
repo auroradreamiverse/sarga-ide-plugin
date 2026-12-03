@@ -39,7 +39,7 @@ class SdkBindings : AutoCloseable {
             sessions[selection] = connection
             Result.success(connection)
         } catch (failure: Exception) {
-            sdkFailure("sdk.connection", failure.message ?: failure.javaClass.simpleName)
+            sdkFailure("sdk.connection", failure)
         }
     }
 

@@ -78,7 +78,7 @@ internal class SdkDocumentationBrowser(private val channel: SdkConnection) {
                     address.complete(sdkFailure("sdk.docs", message))
                 }
             } catch (failure: Exception) {
-                address.complete(sdkFailure("sdk.docs", failure.message ?: failure.javaClass.simpleName))
+                address.complete(sdkFailure("sdk.docs", failure))
             }
         }
         return address.get()

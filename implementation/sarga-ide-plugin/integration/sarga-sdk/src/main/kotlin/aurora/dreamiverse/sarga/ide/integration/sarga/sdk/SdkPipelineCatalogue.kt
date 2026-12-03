@@ -33,7 +33,7 @@ internal class SdkPipelineCatalogue(
             channel.unsupported("pipeline $command")
         }
     } catch (failure: Exception) {
-        sdkFailure("pipeline.catalogue", failure.message ?: "The CLI catalogue could not be read.")
+        sdkFailure("pipeline.catalogue", failure, "The CLI catalogue could not be read.")
     }
 
     fun find(

@@ -5,6 +5,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Bytes
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import java.nio.channels.ClosedByInterruptException
 
 class SdkResultMapper {
     fun diagnostic(nativeRecord: Bytes, target: TargetRef): Diagnostic {
@@ -37,3 +38,19 @@ internal fun sdkDiagnostic(code: String, message: String): Diagnostic =
 
 internal fun sdkFailure(code: String, message: String): Result<Nothing> =
     Result.failure(listOf(sdkDiagnostic(code, message)))
+
+internal const val SDK_CANCELLED_CODE = "sdk.cancelled"
+
+internal fun sdkCancelled(): Result<Nothing> = sdkFailure(SDK_CANCELLED_CODE, "The Sarga SDK operation was cancelled.")
+
+internal fun sdkFailure(
+    code: String,
+    failure: Exception,
+    fallback: String = failure.javaClass.simpleName,
+): Result<Nothing> {
+    if (failure is InterruptedException || failure is ClosedByInterruptException) {
+        Thread.currentThread().interrupt()
+        return sdkCancelled()
+    }
+    return sdkFailure(code, failure.message ?: fallback)
+}

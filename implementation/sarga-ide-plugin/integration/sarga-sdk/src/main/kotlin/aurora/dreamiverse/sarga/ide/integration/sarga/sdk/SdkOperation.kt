@@ -35,7 +35,7 @@ internal class SdkOperation<T>(
                 try {
                     action()
                 } catch (failure: Exception) {
-                    sdkFailure("sdk.operation", failure.message ?: failure.javaClass.simpleName)
+                    sdkFailure("sdk.operation", failure)
                 }
             finish(result)
         }
@@ -93,15 +93,17 @@ internal class SdkOperation<T>(
 
     private fun finish(result: Result<T>) =
         lock.withLock {
+            val failure = result as? Result.Failure
             val phase =
                 when {
                     isCancelled -> OperationPhase.CANCELLED
-                    result is Result.Success -> OperationPhase.COMPLETED
+                    failure == null -> OperationPhase.COMPLETED
+                    failure.diagnostics.any { it.code == SDK_CANCELLED_CODE } -> OperationPhase.CANCELLED
                     else -> OperationPhase.FAILED
                 }
             val final =
-                if (phase == OperationPhase.CANCELLED) {
-                    sdkFailure("sdk.cancelled", "The Sarga SDK operation was cancelled.")
+                if (isCancelled) {
+                    sdkCancelled()
                 } else {
                     result
                 }

@@ -39,7 +39,7 @@ internal class SdkPipelineProvider(
             unapproved()
         }
     } catch (failure: Exception) {
-        sdkFailure("pipeline.graph", failure.message ?: "The saved pipeline could not be inspected.")
+        sdkFailure("pipeline.graph", failure, "The saved pipeline could not be inspected.")
     }
 
     override fun run(request: PipelineRequest): Operation<PipelineRun> = SdkOperation("pipeline") {

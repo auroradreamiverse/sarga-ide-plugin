@@ -110,7 +110,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAE3AAABOsCAIAAABNXJvRAAAALWV
 |`SdkOperation<T>`
 |Class
 |`integration.sarga-sdk`
-|Owns one child operation and publishes ordered lifecycle snapshots and terminal events. Cancellation stops the started CLI process. A native interruption reported as exit status 130 ends the operation in the cancelled phase.
+|Owns one child operation and publishes ordered lifecycle snapshots and terminal events. Cancellation stops the started CLI process. A native interruption reported as exit status 130 or a cancelled prerequisite ends the operation in the cancelled phase.
 |`id: String` +
 `events() → Stream<OperationEvent<T>>` +
 `cancel() → Result<Unit>` +
@@ -278,6 +278,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACNoAAAfkCAIAAAAOa3KaAAAABmJ
 . Resolve the requested SDK for the workspace. Require one version line identifying the SDK before reading its command and module catalogues.
 . Run starter initialization through the bound SDK when a workspace is selected. Closing that workspace stops its SDK processes and rejects new commands and output staging from retained providers.
 . Preserve native command diagnostics and report the process exit code when SDK discovery or initialization produces no diagnostic output.
+. Treat an interrupted SDK request as cancellation. Preserve the caller's interrupt flag and release its process and temporary files.
 . Bind only the operations reported by the selected Sarga SDK CLI. Feed SDK-backed source context, diagnostics and verified edits to Authoring services. Use SDK views for compiled artefacts, plan and native output inspection. Where the CLI lacks a capability, report the prerequisite to the shared client so the IDE can disable that action.
 
 === Browse and verify saved outputs

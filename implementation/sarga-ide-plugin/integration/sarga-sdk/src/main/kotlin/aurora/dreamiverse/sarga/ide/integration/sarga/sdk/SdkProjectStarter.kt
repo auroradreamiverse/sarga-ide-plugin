@@ -38,7 +38,7 @@ internal object SdkProjectStarter {
                 }
             }
         } catch (failure: Exception) {
-            sdkFailure("sdk.init", failure.message ?: failure.javaClass.simpleName)
+            sdkFailure("sdk.init", failure)
         }
 
     private fun read(root: Path): List<StarterFile> {

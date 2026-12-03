@@ -42,7 +42,7 @@ internal class SdkExecutionProvider(
             compileSelection.check(request.target, selector(request.target))
         }
     } catch (failure: Exception) {
-        sdkFailure("sdk.compile-selection", failure.message ?: failure.javaClass.simpleName)
+        sdkFailure("sdk.compile-selection", failure)
     }
 
     override fun build(request: BuildRequest): Operation<BuildOutput> =
