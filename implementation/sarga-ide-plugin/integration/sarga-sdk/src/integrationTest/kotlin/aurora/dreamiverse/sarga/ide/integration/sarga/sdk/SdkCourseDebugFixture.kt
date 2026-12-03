@@ -62,15 +62,19 @@ internal class SdkCourseDebugFixture(
     ) {
         val run = runner.launch(courseValue(runner.resolve(request)), request.grant)
         try {
-            val ready =
+            val event =
                 run.events().use { stream ->
                     stream
-                        .map { it.snapshot }
-                        .filter { it?.readiness == "ready" }
+                        .filter { it.snapshot?.readiness == "ready" || it.terminal != null }
                         .findFirst()
-                        .orElseThrow()
+                        .orElseThrow { IllegalStateException("The Course run ended without a readiness event.") }
                 }
-            inspect(checkNotNull(ready).roles.single())
+            event.terminal?.let(::courseValue)
+            val ready =
+                checkNotNull(event.snapshot?.takeIf { it.readiness == "ready" }) {
+                    "The Course run completed before its readiness event."
+                }
+            inspect(ready.roles.single())
         } finally {
             run.cancel()
             courseTerminal(run)
