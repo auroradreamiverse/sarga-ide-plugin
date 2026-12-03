@@ -1,0 +1,155 @@
+package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.io.TempDir
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption.APPEND
+import java.security.MessageDigest
+import java.util.HexFormat
+
+@EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+class SdkLaunchSelectionIntegrationTest {
+    @TempDir
+    lateinit var root: Path
+
+    @Test
+    fun exposesLocalRunPrerequisitesAndRejectsUnsupportedSelections() {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize()
+        val selected = request(target)
+        SargaSdkAdapter().use { adapter ->
+            val run = value(adapter.bind(target)).run
+            val plan = value(run.resolve(selected))
+            assertEquals("local", plan.destination.id)
+            assertEquals("sdk.run-build-required", plan.prerequisites.single().code)
+            assertEquals("info", plan.prerequisites.single().severity)
+            rejected(run.launch(plan, selected.grant), "sdk.run-selection")
+
+            val other = target.copy(workspace = target.workspace.copy(revision = target.workspace.revision + 1))
+            assertEquals("sdk.unsupported", failure(run.destinations(other)))
+            val unsupported =
+                listOf(
+                    selected.copy(target = other),
+                    selected.copy(destinationId = "emulator"),
+                    selected.copy(debug = true),
+                    selected.copy(map = "gallery"),
+                    selected.copy(entry = "preview"),
+                    selected.copy(arguments = listOf("--preview")),
+                    selected.copy(roles = listOf("client", "server")),
+                    selected.copy(roles = listOf(" ")),
+                    selected.copy(variant = "review"),
+                )
+            for (selection in unsupported) {
+                assertEquals("sdk.unsupported", failure(run.resolve(selection)))
+            }
+        }
+    }
+
+    @Test
+    fun requiresAnExactReviewedPlanAndCurrentArchiveBeforeStartingAProcess() {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize()
+        val archive = wrapperArchive(project.root, target)
+        val request = request(target).copy(build = archive)
+        val grant = request.grant
+        SargaSdkAdapter().use { adapter ->
+            val run = value(adapter.bind(target)).run
+            val plan = value(run.resolve(request))
+            assertEquals(archive, plan.resolvedBuild)
+            rejected(run.launch(plan, grant.copy(confirmation = "renewed")), "sdk.unapproved")
+            val invalidApprovals =
+                listOf(
+                    grant.copy(action = "compile"),
+                    grant.copy(trusted = false),
+                    grant.copy(confirmation = ""),
+                    grant.copy(workspace = target.workspace.copy(id = "different workspace")),
+                    grant.copy(selectionFingerprint = ""),
+                    grant.copy(selectionFingerprint = "older"),
+                )
+            for (invalid in invalidApprovals) {
+                rejected(run.launch(plan.copy(request = request.copy(grant = invalid)), invalid), "sdk.unapproved")
+            }
+            rejected(run.launch(plan.copy(resolvedBuild = null), grant), "sdk.run-selection")
+
+            val file = Path.of(archive.uri)
+            Files.writeString(file, "changed", APPEND)
+            rejected(run.launch(plan, grant), "sdk.stale-artefact")
+            Files.delete(file)
+            rejected(run.launch(plan, grant), "sdk.stale-artefact")
+        }
+    }
+
+    @Test
+    fun admitsOnlyBuildReferencesForTheSelectedTargetAndSupportedLocalFormats() {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize()
+        val archive = wrapperArchive(project.root, target)
+        val request = request(target).copy(build = archive)
+        SargaSdkAdapter().use { adapter ->
+            val offered =
+                listOf(
+                    archive.copy(target = target.copy(graphFingerprint = "older")),
+                    archive.copy(format = "blend"),
+                    archive.copy(uri = URI.create("https://example.invalid/review.jar")),
+                    archive.copy(identity = "unverified"),
+                )
+            for (build in offered) {
+                assertEquals("sdk.run-build", failure(adapter.resolve(request.copy(build = build))))
+            }
+        }
+    }
+
+    private fun request(target: TargetRef): LaunchRequest {
+        val grant = ActionGrant(target.workspace, "run", true, target.graphFingerprint, "approved")
+        return LaunchRequest(
+            target,
+            null,
+            "local",
+            target.target,
+            null,
+            null,
+            emptyList(),
+            emptyList(),
+            false,
+            grant,
+        )
+    }
+
+    private fun wrapperArchive(
+        root: Path,
+        target: TargetRef,
+    ): ArtefactRef {
+        val archive = root.resolve("gradle/wrapper/gradle-wrapper.jar")
+        val fingerprint = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(archive))
+        return ArtefactRef(archive.toUri(), "jar", HexFormat.of().formatHex(fingerprint), target, null, null)
+    }
+
+    private fun rejected(
+        operation: Operation<RunSession>,
+        code: String,
+    ) {
+        val events = operation.events().use { it.toList() }
+        assertEquals(code, failure(checkNotNull(events.last().terminal)))
+        assertTrue(events.none { it.stage == "process-started" })
+    }
+
+    private fun failure(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code
+
+    private fun <T> value(result: Result<T>): T =
+        when (result) {
+            is Result.Success -> result.value
+            is Result.Failure -> error(result.diagnostics.joinToString { it.message })
+        }
+}
