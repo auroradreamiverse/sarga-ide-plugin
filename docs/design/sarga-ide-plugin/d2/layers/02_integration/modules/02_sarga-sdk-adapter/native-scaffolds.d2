@@ -1,0 +1,56 @@
+# SDK starter discovery and reviewed creation
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: right
+
+SdkScaffoldAccess: "«interface»\nSdkScaffoldAccess" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ starters(query) → Result<List<ScaffoldStarter>>": ""
+  "+ preview(request) → Result<ScaffoldPlan>": ""
+  "+ apply(plan, grant) → Result<Uri>": ""
+}
+
+SdkNativeScaffolds: "SdkNativeScaffolds" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ starters(query)": ""
+  "+ preview(request)": ""
+  "+ apply(plan, grant)": ""
+  "- retain(plan), consume(plan)": ""
+}
+
+Catalogue: "SdkStarterCatalogue" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ list(requests, query) → Result<List<ScaffoldStarter>>": ""
+  "- decode(starter, kind, dialect)": ""
+}
+
+Manifest: "SdkProjectManifest" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(response, filesField) → ScaffoldReview": ""
+  "+ destination(review, name) → Path": ""
+  "+ verifyWritten(review)": ""
+}
+
+Pending: "SdkNativeScaffolds.Pending" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id, revision, kind, root": ""
+  "+ requests: SdkIdeRequests": ""
+  "+ plan: ScaffoldPlan": ""
+}
+
+SdkIdeSession: "SdkIdeSession" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ workspaceRequests(dialect) → SdkIdeRequests": ""
+}
+
+SdkNativeScaffolds -> SdkScaffoldAccess: "implements"
+SdkNativeScaffolds -> Catalogue: "lists offered starters"
+SdkNativeScaffolds -> Manifest: "validates file review and result"
+SdkNativeScaffolds -> Pending: "retains approved plan identity"
+SdkNativeScaffolds -> SdkIdeSession: "pins plan, apply and observation"

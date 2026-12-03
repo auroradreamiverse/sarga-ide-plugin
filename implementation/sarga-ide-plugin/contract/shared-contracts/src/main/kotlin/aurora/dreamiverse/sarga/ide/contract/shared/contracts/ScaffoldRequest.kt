@@ -1,6 +1,10 @@
 package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
-/** Carries the chosen parent, starter, capabilities and project target plan. */
+/**
+ * Carries the chosen parent, starter, capabilities and project target plan.
+ *
+ * @property selectedStarter The exact native starter offered by the installed SDK, when selected.
+ */
 data class ScaffoldRequest(
     val workspace: WorkspaceRef,
     val parent: Uri,
@@ -14,4 +18,5 @@ data class ScaffoldRequest(
     val targets: List<String>,
     val wrapper: Boolean,
     val parentModule: String? = null,
+    val selectedStarter: ScaffoldStarter? = null,
 )

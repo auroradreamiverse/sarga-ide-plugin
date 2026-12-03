@@ -24,6 +24,21 @@ IntellijProjectActions: "IntellijProjectActions" {
   "+ activeTarget(file)": ""
 }
 
+IntellijScaffoldChoices: "IntellijScaffoldChoices" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ starter(query) → Choice?": ""
+  "+ parent(project, starter) → String?": ""
+  "+ detail(plan) → String": ""
+}
+
+ScaffoldChoice: "«record»\nIntellijScaffoldChoices.Choice" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ label: String": ""
+  "+ starter: ScaffoldStarter?": ""
+}
+
 SargaProjectAction: "SargaProjectAction" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
@@ -103,6 +118,8 @@ SargaProjectAction -> IntellijProjectActions: "selects context"
 SargaWorkflowAction -> IntellijRunDebugViews: "runs workflow"
 SargaWorkflowAction -> IntellijTesting: "presents test outcomes"
 IntellijProjectActions -> IntellijRequests: "previews and applies"
+IntellijProjectActions -> IntellijScaffoldChoices: "presents the SDK review"
+IntellijScaffoldChoices -> ScaffoldChoice: "presents choices"
 IntellijRequests -> SargaWorkflowServer: "sends typed requests"
 IntellijRunDebugViews -> IntellijRequests: "builds and runs"
 IntellijTesting -> IntellijRequests: "gets outcomes"

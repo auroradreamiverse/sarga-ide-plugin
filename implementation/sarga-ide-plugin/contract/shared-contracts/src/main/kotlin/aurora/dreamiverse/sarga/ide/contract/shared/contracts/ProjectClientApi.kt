@@ -7,6 +7,10 @@ interface ProjectClientApi {
     fun select(target: TargetRef): Result<TargetModel>
     fun current(workspace: WorkspaceRef): Result<ProjectSnapshot>
     fun forSource(workspace: WorkspaceRef, uri: Uri): Result<List<TargetModel>>
+
+    /** Lists starters in the current workspace for the selected creation context. */
+    fun starters(query: ScaffoldStarterQuery): Result<List<ScaffoldStarter>>
+
     fun preview(request: ScaffoldRequest): Result<ScaffoldPlan>
     fun create(plan: ScaffoldPlan, grant: ActionGrant): Result<Uri>
     fun close(workspace: WorkspaceRef): Unit

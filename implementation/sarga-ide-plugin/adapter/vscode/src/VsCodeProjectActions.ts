@@ -1,5 +1,8 @@
 import * as vscode from "vscode";
-import { ProjectSnapshot, ScaffoldPlan, ScaffoldRequest, SourceDialect, TargetModel, TargetRef } from "./SargaProtocol";
+import {
+    ProjectSnapshot, ScaffoldPlan, ScaffoldRequest, ScaffoldStarter, ScaffoldStarterQuery,
+    SourceDialect, TargetModel, TargetRef,
+} from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
 
@@ -54,14 +57,16 @@ export class VsCodeProjectActions {
         const project = await this.project(folder);
         const projectRoot = vscode.Uri.parse(project.workspace.root);
         const selected = isUri(location) ? location : folder;
-        const parent = kind === "module" ? projectRoot : selected;
-        let parentModule: string | undefined;
-        if (kind === "submodule") {
-            const modules = [...new Set(project.targets.map(target => target.ref.module).filter(path => path !== ":"))];
-            if (!modules.length) throw new Error("Import the Sarga project and choose an existing Gradle module.");
-            parentModule = await vscode.window.showQuickPick(modules, { title: "Parent Gradle module" });
-            if (!parentModule) return;
-        }
+        const dialect = kind === "project" ? await this.dialect() : project.dialect;
+        if (!dialect) return;
+        const query: ScaffoldStarterQuery = {
+            workspace: project.workspace, kind, dialect, sdk: project.active?.sdk ?? "sarga",
+            parent: (kind === "module" ? projectRoot : selected).toString(),
+        };
+        const choice = await this.starter(query);
+        if (!choice) return;
+        const parentModule = kind === "submodule" ? await this.chooseParent(project, choice.starter) : undefined;
+        if (kind === "submodule" && !parentModule) return;
         const name = await vscode.window.showInputBox({
             title: kind === "project" ? "New Sarga project" : "New Sarga module",
             prompt: "Directory name",
@@ -69,27 +74,52 @@ export class VsCodeProjectActions {
                 ? undefined : "Use letters, digits, hyphens, or underscores.",
         });
         if (!name) return;
-        const dialect = kind === "project" ? await this.dialect() : project.dialect;
-        if (!dialect) return;
-        const starter = dialect === "KOTLIN" ? await vscode.window.showQuickPick([
-            { label: "SDK starter", id: "default" as const, description: "Includes the supported example and smoke targets" },
-            { label: "Empty project", id: "empty" as const },
-        ], { title: "Sarga starter" }) : { id: "empty" as const };
-        if (!starter) return;
         const selection: ScaffoldRequest = {
-            workspace: project.workspace, parent: parent.toString(), name, kind, dialect,
-            sdk: project.active?.sdk ?? "sarga", starter: starter.id, modules: [], capabilities: [], targets: [],
-            wrapper: kind === "project", parentModule,
+            ...query, name, starter: choice.starter ? undefined : "empty", selectedStarter: choice.starter,
+            modules: [], capabilities: [], targets: [], wrapper: kind === "project", parentModule,
         };
         const plan = await this.requests.read<ScaffoldPlan>("sarga/project/preview", selection);
-        const detail = plan.changes.map(change => `${change.before ? "Update" : "Create"} ${vscode.Uri.parse(change.path).fsPath}`).join("\n");
         const grant = await reviewGrant(plan.workspace, "project.create", plan.fingerprint,
-            "Apply the reviewed Sarga project files?", detail);
+            "Apply the reviewed Sarga project files?", this.reviewDetail(plan));
         if (!grant) return;
         const created = await this.requests.read<string>("sarga/project/create", { selection: plan, grant });
         const destination = vscode.Uri.parse(created);
         if (kind === "project") await vscode.commands.executeCommand("vscode.openFolder", destination, { forceNewWindow: true });
         else await vscode.commands.executeCommand("revealInExplorer", destination);
+    }
+
+    private async starter(query: ScaffoldStarterQuery): Promise<{ starter?: ScaffoldStarter } | undefined> {
+        const starters = await this.requests.read<readonly ScaffoldStarter[]>("sarga/project/starters", query);
+        const options: Array<vscode.QuickPickItem & { starter?: ScaffoldStarter }> = starters.map(starter => ({
+            label: starter.id,
+            description: `${starter.toolchainId} · ${starter.wrapperMode} wrapper`,
+            detail: starter.prerequisites.map(item => item.message).join(" "),
+            starter,
+        }));
+        options.push({ label: `Empty ${query.kind}` });
+        const chosen = await vscode.window.showQuickPick(options, { title: "Sarga starter" });
+        if (chosen?.starter?.prerequisites.length) {
+            throw new Error(chosen.starter.prerequisites.map(item => item.message).join("\n"));
+        }
+        return chosen;
+    }
+
+    private async chooseParent(project: ProjectSnapshot, starter?: ScaffoldStarter): Promise<string | undefined> {
+        const modules = starter?.parentModuleIds ??
+            [...new Set(project.targets.map(target => target.ref.module).filter(path => path !== ":"))];
+        if (!modules.length) throw new Error("Import the Sarga project and choose an existing Gradle module.");
+        return vscode.window.showQuickPick(modules, { title: "Parent Gradle module" });
+    }
+
+    private reviewDetail(plan: ScaffoldPlan): string {
+        if (plan.diagnostics.length) throw new Error(plan.diagnostics.map(item => item.message).join("\n"));
+        const files = (plan.review?.files ?? plan.changes).map(change =>
+            `${change.before ? "Update" : "Create"} ${vscode.Uri.parse(change.path).fsPath}`,
+        );
+        const registrations = (plan.review?.registrations ?? []).map(registration =>
+            `Register ${registration.moduleId} · ${registration.targetIds.join(", ")}`,
+        );
+        return [...files, ...registrations].join("\n");
     }
 
     private async project(folder: vscode.Uri): Promise<ProjectSnapshot> {

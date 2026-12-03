@@ -1,0 +1,181 @@
+package aurora.dreamiverse.sarga.ide.service.project.scaffolding
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldReview
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import aurora.dreamiverse.sarga.ide.integration.gradle.GradleAdapter
+import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
+
+@EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+@EnabledOnOs(OS.MAC, architectures = ["aarch64"])
+class NativeScaffoldingIntegrationTest {
+    @TempDir
+    lateinit var root: Path
+
+    @Test
+    fun createsTheReviewedSdkProjectWithExactlyTheAdvertisedFiles() {
+        withService { service ->
+            val plan = preview(service, query(root, "project"), "render-gallery")
+            val review = checkNotNull(plan.review)
+            assertEquals(listOf(":main", ":smoke"), review.registrations.single().targetIds)
+            val destination = Path.of(plan.destination)
+            assertFalse(Files.exists(destination))
+            val changed = plan.copy(review = review.copy(files = review.files.dropLast(1)))
+            assertInstanceOf(Result.Failure::class.java, service.create(changed, approve(plan)))
+            assertInstanceOf(Result.Failure::class.java, service.create(plan, approve(plan).copy(trusted = false)))
+            assertFalse(Files.exists(destination))
+
+            assertEquals(plan.destination, value(service.create(plan, approve(plan))))
+            assertTrue(Files.isExecutable(destination.resolve("gradlew")))
+            assertWritten(review)
+            assertInstanceOf(Result.Failure::class.java, service.create(plan, approve(plan)))
+        }
+    }
+
+    @Test
+    fun rejectsStaleModuleChangesAndPublishesOnlyTheNextReviewedPlan() {
+        withService { service ->
+            val project = preview(service, query(root, "project"), "render-gallery")
+            val directory = Path.of(value(service.create(project, approve(project))))
+            val query = query(directory, "module")
+            val original = preview(service, query, "lighting")
+            val settings = directory.resolve("settings.gradle.kts")
+            val edited = Files.readString(settings) + "\n// Artist workspace settings\n"
+            Files.writeString(settings, edited)
+            val stale = assertInstanceOf(Result.Failure::class.java, service.create(original, approve(original)))
+            assertEquals("STALE_PROJECT_PLAN", stale.diagnostics.single().code)
+            assertEquals(edited, Files.readString(settings))
+            assertFalse(Files.exists(Path.of(original.destination)))
+
+            val refreshed = preview(service, query, "lighting")
+            assertEquals(refreshed.destination, value(service.create(refreshed, approve(refreshed))))
+            assertWritten(checkNotNull(refreshed.review))
+            assertTrue(Files.readString(settings).contains("include(\":lighting\")"))
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_LOTUSRING_PROJECT", matches = ".+")
+    fun registersALotusRingSubmoduleAndItsTargetsInBothManifests() {
+        val source = Path.of(checkNotNull(System.getenv("SARGA_LOTUSRING_PROJECT")))
+        val workspace = Files.createDirectory(root.resolve("lotus")).toRealPath()
+        copyProject(source, workspace)
+        withService { service ->
+            val plan = preview(service, query(workspace, "submodule"), "lighting-review", ":lotus-ring")
+            val review = checkNotNull(plan.review)
+            val registration = review.registrations.single()
+            assertEquals(":lotus-ring:lighting-review", registration.moduleId)
+            assertEquals(
+                listOf(":lotus-ring:lighting-review:main", ":lotus-ring:lighting-review:smoke"),
+                registration.targetIds,
+            )
+            assertEquals(
+                workspace.resolve("lotus-ring/lighting-review"),
+                Path.of(value(service.create(plan, approve(plan)))),
+            )
+            assertWritten(review)
+            val updated =
+                review.files
+                    .filter { it.before != null }
+                    .map { Path.of(it.path).fileName.toString() }
+                    .toSet()
+            assertEquals(setOf("settings.gradle.kts", "sarga.project.json"), updated)
+        }
+    }
+
+    private fun preview(
+        service: ScaffoldingService,
+        query: ScaffoldStarterQuery,
+        name: String,
+        parentModule: String? = null,
+    ): ScaffoldPlan {
+        val offered = value(service.starters(query)).single { it.id == "model-test" }
+        val request =
+            ScaffoldRequest(
+                query.workspace,
+                query.parent,
+                name,
+                query.kind,
+                query.sdk,
+                query.dialect,
+                null,
+                emptyList(),
+                emptySet(),
+                emptyList(),
+                query.kind == "project",
+                parentModule,
+                offered,
+            )
+        return value(service.preview(request)).also { assertTrue(it.diagnostics.isEmpty()) }
+    }
+
+    private fun copyProject(
+        source: Path,
+        destination: Path,
+    ) {
+        Files.walk(source).use { paths ->
+            paths
+                .filter { file -> source.relativize(file).none { it.toString() in copiedExcludedDirectories } }
+                .filter(Files::isRegularFile)
+                .forEach { file ->
+                    val target = destination.resolve(source.relativize(file))
+                    Files.createDirectories(target.parent)
+                    Files.copy(file, target, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES)
+                }
+        }
+    }
+
+    private fun assertWritten(review: ScaffoldReview) {
+        for (file in review.files) {
+            val content = Files.readAllBytes(Path.of(file.path))
+            val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content))
+            assertEquals(file.after.digest, digest)
+        }
+    }
+
+    private fun query(
+        workspace: Path,
+        kind: String,
+    ): ScaffoldStarterQuery {
+        val canonical = workspace.toRealPath().toUri()
+        val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
+        return ScaffoldStarterQuery(WorkspaceRef("review", canonical, 1), canonical, kind, sdk, SourceDialect.KOTLIN)
+    }
+
+    private fun approve(plan: ScaffoldPlan): ActionGrant =
+        ActionGrant(plan.workspace, "project.create", true, plan.fingerprint, "approved")
+
+    private fun withService(run: (ScaffoldingService) -> Unit) {
+        GradleAdapter().use { gradle ->
+            SargaSdkAdapter().use { sdk -> run(ScaffoldingService(sdk, gradle)) }
+        }
+    }
+
+    private fun <T> value(result: Result<T>): T =
+        when (result) {
+            is Result.Success -> result.value
+            is Result.Failure -> error(result.diagnostics.joinToString { it.message })
+        }
+
+    private companion object {
+        val copiedExcludedDirectories = setOf(".git", ".gradle", ".sarga", ".sarga-local", "build")
+    }
+}

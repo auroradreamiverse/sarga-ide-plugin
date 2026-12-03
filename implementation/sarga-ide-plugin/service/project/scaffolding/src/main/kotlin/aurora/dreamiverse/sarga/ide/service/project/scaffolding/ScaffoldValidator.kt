@@ -17,8 +17,40 @@ import java.security.MessageDigest
 import java.util.HexFormat
 
 internal class ScaffoldValidator(private val gradle: GradleAccess) {
-    fun request(request: ScaffoldRequest): ScaffoldLayout {
+    fun nativeRequest(request: ScaffoldRequest) {
+        val starter = checkNotNull(request.selectedStarter)
         require(name.matches(request.name)) { "Use letters, digits, hyphens or underscores for the new directory name." }
+        require(
+            request.modules.isEmpty() && request.capabilities.isEmpty() &&
+                (request.targets.isEmpty() || request.targets.toSet() == starter.targetIds.toSet()),
+        ) { "Select only the targets and options offered by the SDK starter." }
+        when (request.kind) {
+            "project" -> {
+                require(request.parentModule == null && starter.wrapperMode == "verified") {
+                    "Choose the verified wrapper offered for the new project."
+                }
+            }
+
+            "module", "submodule" -> {
+                val parent = if (request.kind == "module") ":" else request.parentModule
+                require(parent in starter.parentModuleIds && starter.wrapperMode == "preserve") {
+                    "Choose an offered parent module and preserve the project's wrapper."
+                }
+                require(dialect(Path.of(request.workspace.root).toRealPath()) == request.dialect) {
+                    "The module must inherit the project's Sarga dialect."
+                }
+            }
+
+            else -> {
+                error("Unknown scaffold kind: ${request.kind}")
+            }
+        }
+    }
+
+    fun request(request: ScaffoldRequest): ScaffoldLayout {
+        require(name.matches(request.name)) {
+            "Use letters, digits, hyphens or underscores for the new directory name."
+        }
         val root = Path.of(request.workspace.root).toRealPath()
         val parent = Path.of(request.parent).toRealPath()
         require(parent.startsWith(root) && Files.isDirectory(parent)) { "Select a parent inside the workspace." }
@@ -38,7 +70,10 @@ internal class ScaffoldValidator(private val gradle: GradleAccess) {
                 }
                 "$selected:${request.name}"
             }
-            else -> error("Unknown scaffold kind: ${request.kind}")
+
+            else -> {
+                error("Unknown scaffold kind: ${request.kind}")
+            }
         }
 
         val sample = request.starter == "default"
@@ -58,15 +93,18 @@ internal class ScaffoldValidator(private val gradle: GradleAccess) {
             "Each initial module must have a unique Gradle path with simple module names."
         }
         val settings = if (module.isEmpty()) null else {
-            val dialect = when (val configured = gradle.dialect(root.toUri())) {
-                is Result.Success -> configured.value
-                is Result.Failure -> error(configured.diagnostics.joinToString { it.message })
-            }
+            val dialect = dialect(root)
             require(request.dialect == dialect) { "The module must inherit the project's ${dialect.id} dialect." }
             settings(root)
         }
         return ScaffoldLayout(root, destination, module, settings, sample)
     }
+
+    private fun dialect(root: Path): SourceDialect =
+        when (val configured = gradle.dialect(root.toUri())) {
+            is Result.Success -> configured.value
+            is Result.Failure -> error(configured.diagnostics.joinToString { it.message })
+        }
 
     fun unchanged(plan: ScaffoldPlan) {
         require(plan.fingerprint == fingerprint(plan)) { "The scaffold preview has changed. Preview the changes again." }

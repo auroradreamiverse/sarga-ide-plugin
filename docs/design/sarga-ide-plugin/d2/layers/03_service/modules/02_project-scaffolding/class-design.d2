@@ -9,6 +9,7 @@ ScaffoldingService: "ScaffoldingService" {
   "- sdk: SdkProjectAccess": ""
   "- validation: ScaffoldValidator": ""
   "- planner: ScaffoldPlanner": ""
+  "+ starters(query) → Result<List<ScaffoldStarter>>": ""
   "- writer: ScaffoldWriter": ""
   "+ preview(request) → Result<ScaffoldPlan>": ""
   "+ create(plan, grant) → Result<Uri>": ""
@@ -18,6 +19,7 @@ ScaffoldValidator: "ScaffoldValidator" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ request(selection) → ScaffoldLayout": ""
+  "+ nativeRequest(selection) → Unit": ""
   "+ unchanged(plan) → Unit": ""
 }
 
@@ -50,6 +52,7 @@ ScaffoldPlanner -> ScaffoldLayout: "uses" {style.stroke-width: 2}
 
 ScaffoldingPort: "«interface»\nScaffoldingPort" {
   shape: class
+  "+ starters(query) → Result<List<ScaffoldStarter>>": ""
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ preview(request) → Result<ScaffoldPlan>": ""
   "+ create(plan, grant) → Result<Uri>": ""

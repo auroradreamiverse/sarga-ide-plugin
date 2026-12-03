@@ -30,6 +30,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkInspectionAcces
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkLanguageAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkProjectAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkScaffoldAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SemanticContext
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
@@ -43,10 +44,13 @@ class SargaSdkAdapter(
     private val sessions: SdkBindings = SdkBindings(),
     private val reports: SdkResultMapper = SdkResultMapper(),
 ) : SdkProjectAccess, SdkLanguageAccess, SdkBuildAccess, SdkRunAccess, SdkDebugAccess, SdkInspectionAccess, AutoCloseable {
+    private val scaffolds = SdkNativeScaffolds(sessions)
+    override val nativeScaffolding: SdkScaffoldAccess get() = scaffolds
+
     override fun capabilities(target: TargetRef): Result<CapabilitySet> =
         when (val opened = sessions.open(target)) {
             is Result.Failure -> opened
-            is Result.Success -> SdkProjectProvider(opened.value).capabilities(target)
+            is Result.Success -> SdkProjectProvider(opened.value, scaffolds).capabilities(target)
         }
 
     override fun prepareScaffold(request: ScaffoldRequest): Result<List<StarterFile>> =
@@ -69,7 +73,7 @@ class SargaSdkAdapter(
     private inline fun <T> language(target: TargetRef, run: (SdkLanguageAccess) -> Result<T>): Result<T> =
         when (val opened = sessions.open(target)) {
             is Result.Failure -> opened
-            is Result.Success -> run(SdkProjectProvider(opened.value))
+            is Result.Success -> run(SdkProjectProvider(opened.value, scaffolds))
         }
 
     override fun check(request: BuildRequest): Result<List<Diagnostic>> =
@@ -165,7 +169,7 @@ class SargaSdkAdapter(
             is Result.Failure -> opened
             is Result.Success -> {
                 val channel = opened.value
-                val project = SdkProjectProvider(channel)
+                val project = SdkProjectProvider(channel, scaffolds)
                 val execution = SdkExecutionProvider(channel, reports)
                 val creative = SdkCreativeProvider(channel)
                 val results = SdkResultProvider(channel)
@@ -177,9 +181,15 @@ class SargaSdkAdapter(
         }
     }
 
-    override fun close(workspace: WorkspaceRef) = sessions.release(workspace)
+    override fun close(workspace: WorkspaceRef) {
+        scaffolds.release(workspace)
+        sessions.release(workspace)
+    }
 
-    override fun close() = sessions.close()
+    override fun close() {
+        scaffolds.clear()
+        sessions.close()
+    }
 }
 
 internal fun SdkConnection.unsupported(feature: String): Result<Nothing> =

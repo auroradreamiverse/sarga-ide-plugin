@@ -14,14 +14,20 @@ class SdkBindings : AutoCloseable {
     val pinnedSdk: Map<Pair<WorkspaceRef, String>, String>
         @Synchronized get() = sessions.mapValues { (_, connection) -> connection.revision }
 
+    /** Opens the SDK connection for a selected target's workspace. */
+    fun open(target: TargetRef): Result<SdkConnection> = open(target.workspace, target.sdk)
+
     @Synchronized
-    fun open(target: TargetRef): Result<SdkConnection> {
-        val selection = target.workspace to target.sdk
+    internal fun open(
+        workspace: WorkspaceRef,
+        sdk: String,
+    ): Result<SdkConnection> {
+        val selection = workspace to sdk
         sessions[selection]?.let { return Result.success(it) }
 
         return try {
-            val root = Path.of(target.workspace.root).toRealPath()
-            val executable = executable(target.sdk)
+            val root = Path.of(workspace.root).toRealPath()
+            val executable = executable(sdk)
             val version = request(executable, root, listOf("--version")).trim().lineSequence().singleOrNull()
             require(version != null && version.startsWith("Sarga ")) {
                 "The selected executable did not identify itself as the Sarga SDK."
@@ -35,7 +41,7 @@ class SdkBindings : AutoCloseable {
                 "The Sarga SDK did not report its command catalogue."
             }
             val modules = installedModules(executable, root)
-            val connection = SdkConnection(executable, target.workspace, version.removePrefix("Sarga "), commands, modules)
+            val connection = SdkConnection(executable, workspace, version.removePrefix("Sarga "), commands, modules)
             sessions[selection] = connection
             Result.success(connection)
         } catch (failure: Exception) {
@@ -51,7 +57,7 @@ class SdkBindings : AutoCloseable {
     fun release(workspace: WorkspaceRef) {
         sessions.entries.removeIf { (selection, session) ->
             val bound = selection.first
-            val sameWorkspace = workspace.id == bound.id && workspace.root == bound.root
+            val sameWorkspace = workspace.id == bound.id && Path.of(bound.root).startsWith(Path.of(workspace.root))
             if (sameWorkspace) session.close()
             sameWorkspace
         }

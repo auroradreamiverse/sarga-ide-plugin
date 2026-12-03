@@ -190,12 +190,25 @@ export interface ScaffoldRequest {
     readonly kind: "project" | "module" | "submodule";
     readonly sdk: string;
     readonly dialect: SourceDialect;
-    readonly starter: "default" | "empty";
+    readonly starter?: "default" | "empty";
     readonly modules: readonly string[];
     readonly capabilities: readonly string[];
     readonly targets: readonly string[];
     readonly wrapper: boolean;
     readonly parentModule?: string;
+    readonly selectedStarter?: ScaffoldStarter;
+}
+
+export type ScaffoldStarterQuery = Pick<ScaffoldRequest, "workspace" | "parent" | "kind" | "sdk" | "dialect">;
+
+export interface ScaffoldStarter {
+    readonly id: string;
+    readonly revision: number;
+    readonly toolchainId: string;
+    readonly wrapperMode: string;
+    readonly parentModuleIds: readonly string[];
+    readonly targetIds: readonly string[];
+    readonly prerequisites: readonly Diagnostic[];
 }
 
 export interface ScaffoldPlan {
@@ -209,4 +222,15 @@ export interface ScaffoldPlan {
         readonly executable: boolean;
     }[];
     readonly diagnostics: readonly Diagnostic[];
+    readonly review?: {
+        readonly files: readonly {
+            readonly path: string;
+            readonly before?: { readonly algorithm: string; readonly digest: string };
+            readonly after: { readonly algorithm: string; readonly digest: string };
+        }[];
+        readonly registrations: readonly {
+            readonly moduleId: string;
+            readonly targetIds: readonly string[];
+        }[];
+    };
 }

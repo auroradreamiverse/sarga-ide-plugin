@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.fasterxml.jackson.databind.JsonNode
 import java.net.URI
@@ -49,7 +50,7 @@ internal class SdkIdeSession(
     ): Result<JsonNode> =
         try {
             val graph = if (projectScoped) declarationsRevision() else null
-            val reply = requests(target, graph).query(operation, payload)
+            val reply = targetRequests(target, graph).query(operation, payload)
             if (projectScoped && graph != declarationsRevision()) {
                 sdkFailure("sdk.ide-stale", "The Sarga declarations changed during the IDE request.")
             } else {
@@ -62,25 +63,36 @@ internal class SdkIdeSession(
     fun projectRequests(target: TargetRef): SdkIdeRequests {
         require(target.workspace == channel.workspace) { "Select the active IDE workspace revision." }
         val graph = requireNotNull(declarationsRevision()) { "Native operations require sarga.project.json." }
-        return requests(target, graph)
+        return targetRequests(target, graph)
     }
 
-    private fun requests(
+    fun workspaceRequests(dialect: SourceDialect): SdkIdeRequests =
+        requests(dialect, declarationsRevision()?.let { mapOf("graphRevision" to it) }.orEmpty())
+
+    private fun targetRequests(
         target: TargetRef,
         graph: String?,
+    ): SdkIdeRequests =
+        requests(
+            target.dialect,
+            if (graph == null) {
+                emptyMap()
+            } else {
+                mapOf("graphRevision" to graph, "moduleId" to target.module, "targetId" to scopedTargetId(target))
+            },
+        )
+
+    private fun requests(
+        dialect: SourceDialect,
+        selection: Map<String, String>,
     ): SdkIdeRequests {
         val current = open()
         val scope =
-            mutableMapOf(
+            mapOf(
                 "workspaceUri" to current.workspace.toASCIIString(),
                 "sdkRevision" to current.revision,
-                "dialect" to target.dialect.id,
-            )
-        if (graph != null) {
-            scope["graphRevision"] = graph
-            scope["moduleId"] = target.module
-            scope["targetId"] = scopedTargetId(target)
-        }
+                "dialect" to dialect.id,
+            ) + selection
         return SdkIdeRequests(channel, current.name, current.generation, scope)
     }
 

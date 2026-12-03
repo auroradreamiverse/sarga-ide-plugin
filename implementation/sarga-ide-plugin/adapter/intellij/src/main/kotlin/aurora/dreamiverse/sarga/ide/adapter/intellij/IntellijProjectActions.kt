@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -47,11 +48,13 @@ internal class IntellijProjectActions(private val project: Project) {
     suspend fun create(kind: String, location: VirtualFile?) {
         requests.requireTrust()
         val snapshot = snapshot(location)
-        val parentModule = if (kind == "submodule") {
-            val modules = snapshot.targets.map { it.ref.module }.distinct().filterNot { it == ":" }
-            check(modules.isNotEmpty()) { "Select an existing Gradle module before creating a submodule." }
-            requests.choose("Parent Gradle Module", modules) { it } ?: return
-        } else null
+        val dialect = if (kind == "project") requests.choose("Sarga Project Dialect", SourceDialect.entries) { it.name } ?: return
+            else snapshot.dialect
+        val parent = if (kind == "module") snapshot.workspace.root else selectedDirectory(location).toUri()
+        val sdk = snapshot.active?.sdk ?: "sarga"
+        val choices = IntellijScaffoldChoices(requests)
+        val chosen = choices.starter(ScaffoldStarterQuery(snapshot.workspace, parent, kind, sdk, dialect)) ?: return
+        val parentModule = if (kind == "submodule") choices.parent(snapshot, chosen.starter) ?: return else null
         val name = withContext(Dispatchers.EDT) {
             Messages.showInputDialog(project, "Directory name", "New Sarga ${kind.replaceFirstChar(Char::uppercaseChar)}",
                 Messages.getQuestionIcon())
@@ -59,24 +62,24 @@ internal class IntellijProjectActions(private val project: Project) {
         require(name.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]*"))) {
             "Use letters, digits, hyphens, or underscores in the directory name."
         }
-        val dialect = if (kind == "project") requests.choose("Sarga Project Dialect", SourceDialect.entries) { it.name } ?: return
-            else snapshot.dialect
-        val starter = if (dialect == SourceDialect.KOTLIN) {
-            requests.choose("Sarga Starter", listOf("default", "empty")) { if (it == "default") "SDK starter" else "Empty project" }
-                ?: return
-        } else "empty"
-        val parent = if (kind == "module") snapshot.workspace.root else selectedDirectory(location).toUri()
-        val selection = ScaffoldRequest(
-            workspace = snapshot.workspace, parent = parent, name = name, kind = kind,
-            sdk = snapshot.active?.sdk ?: "sarga", dialect = dialect, starter = starter,
-            modules = emptyList(), capabilities = emptySet(), targets = emptyList(),
-            wrapper = kind == "project", parentModule = parentModule,
-        )
+        val selection =
+            ScaffoldRequest(
+                workspace = snapshot.workspace,
+                parent = parent,
+                name = name,
+                kind = kind,
+                sdk = sdk,
+                dialect = dialect,
+                starter = if (chosen.starter == null) "empty" else null,
+                modules = emptyList(),
+                capabilities = emptySet(),
+                targets = emptyList(),
+                wrapper = kind == "project",
+                parentModule = parentModule,
+                selectedStarter = chosen.starter,
+            )
         val plan = requests.read { it.previewProject(selection) }
-        val description = plan.changes.joinToString("\n") { change ->
-            "${if (change.before == null) "Create" else "Update"} ${Path.of(change.path)}"
-        }
-        val grant = requests.review(plan.workspace, "project.create", plan.fingerprint, description) ?: return
+        val grant = requests.review(plan.workspace, "project.create", plan.fingerprint, choices.detail(plan)) ?: return
         val result = Path.of(requests.read { it.createProject(Confirmed(plan, grant)) })
         withContext(Dispatchers.EDT) {
             if (kind == "project") ProjectUtil.openOrImport(result, project, true)

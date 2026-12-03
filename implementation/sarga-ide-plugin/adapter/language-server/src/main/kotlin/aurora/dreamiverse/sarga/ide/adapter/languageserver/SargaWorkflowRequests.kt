@@ -29,6 +29,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
@@ -62,6 +63,10 @@ internal class SargaWorkflowRequests(
 
     @JsonRequest("project/select")
     fun selectTarget(request: TargetRef) = operations.read { workspaces.select(request) }
+
+    @JsonRequest("project/starters")
+    fun projectStarters(query: ScaffoldStarterQuery) =
+        operations.read { workspace(query.workspace) { clients.project.starters(query) } }
 
     @JsonRequest("project/preview")
     fun previewProject(request: ScaffoldRequest) = operations.read {

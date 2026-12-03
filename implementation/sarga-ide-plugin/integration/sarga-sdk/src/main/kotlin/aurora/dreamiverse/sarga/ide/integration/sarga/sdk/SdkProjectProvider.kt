@@ -8,6 +8,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkLanguageAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkProjectAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkScaffoldAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SemanticContext
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
@@ -18,6 +19,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 
 internal class SdkProjectProvider(
     private val channel: SdkConnection,
+    override val nativeScaffolding: SdkScaffoldAccess,
 ) : SdkProjectAccess,
     SdkLanguageAccess {
     override fun capabilities(target: TargetRef): Result<CapabilitySet> {

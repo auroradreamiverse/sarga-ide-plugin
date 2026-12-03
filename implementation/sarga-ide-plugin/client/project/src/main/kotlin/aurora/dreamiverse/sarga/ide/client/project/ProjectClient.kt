@@ -8,6 +8,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldingPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -27,6 +29,8 @@ class ProjectClient(private val model: ProjectModelPort, scaffold: ScaffoldingPo
     override fun current(workspace: WorkspaceRef): Result<ProjectSnapshot> = model.current(workspace)
 
     override fun forSource(workspace: WorkspaceRef, uri: Uri): Result<List<TargetModel>> = model.forSource(workspace, uri)
+
+    override fun starters(query: ScaffoldStarterQuery): Result<List<ScaffoldStarter>> = creation.starters(query)
 
     override fun preview(request: ScaffoldRequest): Result<ScaffoldPlan> = creation.preview(request)
 
