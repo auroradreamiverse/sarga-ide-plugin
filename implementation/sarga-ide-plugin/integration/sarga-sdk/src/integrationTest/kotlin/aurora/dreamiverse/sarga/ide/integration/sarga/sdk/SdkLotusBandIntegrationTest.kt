@@ -4,10 +4,16 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -79,6 +85,7 @@ class SdkLotusBandIntegrationTest {
                 }
             val run = checkNotNull(started.snapshot).roles.single()
             val sdk = ProcessHandle.of(run.processId.toLong()).orElseThrow()
+            checkRuntimeCapabilities(adapter, run, request.grant)
             val blender =
                 assertTimeoutPreemptively<ProcessHandle>(START_TIMEOUT) {
                     var match = sdk.descendants().use { it.filter(::isBlenderProcess).findFirst() }
@@ -104,6 +111,9 @@ class SdkLotusBandIntegrationTest {
             Files.walk(project).use { paths ->
                 assertTrue(paths.noneMatch { it.fileName.toString() == "final.blend" })
             }
+            adapter.close(target.workspace)
+            assertSdkRunUnknown(adapter.stop(run))
+            assertSdkRunUnknown(adapter.resumeInputs(run))
         }
     }
 
@@ -207,4 +217,50 @@ class SdkLotusBandIntegrationTest {
             return name.equals("blender", ignoreCase = true) || name.equals("blender.exe", ignoreCase = true)
         }
     }
+}
+
+private fun checkRuntimeCapabilities(
+    adapter: SargaSdkAdapter,
+    run: RunRef,
+    approval: ActionGrant,
+) {
+    val target = checkNotNull(run.build.target)
+    for ((feature, result) in runtimeReplies(adapter, run, approval)) {
+        assertSdkUnavailable(result, feature)
+    }
+
+    val unavailable = Path.of(target.workspace.root).resolve("missing-sdk")
+    val missingTarget = target.copy(sdk = unavailable.toString())
+    val missing = run.copy(build = run.build.copy(target = missingTarget))
+    for ((_, result) in runtimeReplies(adapter, missing, approval)) {
+        assertEquals("sdk.connection", (result as Result.Failure).diagnostics.single().code)
+    }
+    val unbound = run.copy(build = run.build.copy(target = null))
+    assertSdkRunUnknown(adapter.detach(unbound))
+}
+
+private fun runtimeReplies(
+    adapter: SargaSdkAdapter,
+    run: RunRef,
+    approval: ActionGrant,
+): Map<String, Result<*>> {
+    val attach = DebugRequest(run, null, run.build.identity, approval.copy(action = "debug.attach"))
+    val session = DebugSessionRef(run, run.id)
+    val pause = DebugCommand(run, "pause", null, null, null, null, session.sessionId)
+    val query = InspectionQuery(run, null, null, setOf("lighting"), null)
+    val capture = CaptureRequest(query, "screenshot", null, approval.copy(action = "inspection.capture"))
+    return mapOf(
+        "runtime debugging" to sdkTerminal(adapter.attach(attach)),
+        "runtime debugger commands" to adapter.command(pause),
+        "runtime debugger events" to sdkTerminal(adapter.observe(session)),
+        "runtime debugger detach" to adapter.detach(run),
+        "live runtime inspection" to adapter.inspect(query),
+        "runtime captures" to sdkTerminal(adapter.capture(capture)),
+        "native runtime inspector" to
+            adapter.openNative(run, "frame debugger", approval.copy(action = "inspection.open-native")),
+    )
+}
+
+private fun assertSdkRunUnknown(result: Result<*>) {
+    assertEquals("sdk.run-unknown", (result as Result.Failure).diagnostics.single().code)
 }
