@@ -1,0 +1,218 @@
+package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption.APPEND
+import java.security.MessageDigest
+import java.util.HexFormat
+import java.util.concurrent.TimeUnit
+
+@EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+class SdkCompilationIntegrationTest {
+    @TempDir
+    lateinit var root: Path
+
+    @Test
+    fun opensAnArchiveProducedByTheInstalledSdkAndVerifiesItsIdentity() {
+        SargaSdkAdapter().use { adapter ->
+            val request = request()
+            writeProject(adapter, request.target)
+            val file = compilePreviewArchive(request.target.sdk)
+            val digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file))
+            val archive = ArtefactRef(file.toUri(), "jar", HexFormat.of().formatHex(digest), request.target, null, null)
+
+            val artefacts = value(adapter.bind(request.target)).artefacts
+            val query = ArtefactQuery(request.target, "jar", null, null)
+            assertTrue(value(artefacts.browse(query)).items.isEmpty())
+            assertEquals("artefact.cursor", errorCode(artefacts.browse(query.copy(cursor = "expired"))))
+            val view = value(artefacts.open(archive))
+            assertEquals(Files.size(file).toString(), view.metadata["bytes"])
+            assertTrue(checkNotNull(view.representation).lineSequence().any { it == "gallery/PreviewCaption.class" })
+
+            Files.writeString(file, "changed", APPEND)
+            assertEquals("artefact.modified", errorCode(artefacts.open(archive)))
+            Files.delete(file)
+            assertEquals("artefact.read", errorCode(artefacts.open(archive)))
+        }
+    }
+
+    @Test
+    fun rejectsStaleApprovalsAndIncompatibleBuildSelections() {
+        SargaSdkAdapter().use { adapter ->
+            val request = request()
+            val build = value(adapter.bind(request.target)).build
+            val grant = request.grant
+            val newer = request.target.workspace.copy(revision = request.target.workspace.revision + 1)
+            val rejections =
+                listOf(
+                    request.copy(grant = grant.copy(trusted = false)),
+                    request.copy(grant = grant.copy(confirmation = " ")),
+                    request.copy(grant = grant.copy(workspace = newer)),
+                    request.copy(grant = grant.copy(selectionFingerprint = "older-graph")),
+                    request.copy(grant = grant.copy(action = "inspect")),
+                    request.copy(
+                        target = request.target.copy(workspace = newer),
+                        grant = grant.copy(workspace = newer),
+                    ),
+                )
+            for (selection in rejections) {
+                assertEquals("sdk.unapproved", errorCode(build.check(selection)))
+                assertEquals("sdk.unapproved", errorCode(result(build.build(selection))))
+            }
+
+            val incompatible =
+                listOf(
+                    request.copy(action = "package", grant = grant.copy(action = "package")),
+                    request.copy(target = request.target.copy(dialect = SourceDialect.JAVA)),
+                    request.copy(variant = "preview"),
+                    request.copy(profile = "quality"),
+                    request.copy(platform = "Android"),
+                    request.copy(architecture = "unavailable"),
+                )
+            for (selection in incompatible) {
+                assertEquals("sdk.unsupported", errorCode(build.check(selection)))
+                assertEquals("sdk.unsupported", errorCode(result(build.build(selection))))
+            }
+            assertFalse(Files.exists(root.resolve("build")))
+        }
+    }
+
+    @Test
+    fun retainsTheNativeDiagnosticsForAnUndeclaredTargetAndMissingRunDeclaration() {
+        SargaSdkAdapter().use { adapter ->
+            val request = request()
+            writeProject(adapter, request.target)
+            assertTrue(value(adapter.check(request)).isEmpty())
+            val missing = request.copy(target = request.target.copy(target = "preview"), variant = "preview")
+            val inspect = (adapter.check(missing) as Result.Failure).diagnostics.single()
+            assertEquals("sdk.command", inspect.code)
+            assertTrue(inspect.message.contains("preview"), inspect.message)
+
+            val operation = adapter.build(request)
+            val terminal = operation.events().use { it.toList().last() }
+            val error = (terminal.terminal as Result.Failure).diagnostics.single()
+            assertEquals(OperationPhase.FAILED, terminal.phase)
+            assertEquals("sdk.command", error.code)
+            assertTrue(error.message.contains("sarga.run.json"), error.message)
+            assertFalse(Files.exists(root.resolve("build/sarga/ide/${operation.id}/code.jar")))
+        }
+    }
+
+    private fun request(): BuildRequest {
+        val workspace = WorkspaceRef("gallery", root.toRealPath().toUri(), 1L)
+        val target =
+            TargetRef(
+                workspace,
+                ":",
+                "main",
+                System.getenv("SARGA_SDK_EXECUTABLE"),
+                "gallery-graph",
+                SourceDialect.KOTLIN,
+            )
+        val grant = ActionGrant(workspace, "compile", true, target.graphFingerprint, "approved")
+        return BuildRequest(target, "main", "model", "jvm", "any", null, "compile", grant)
+    }
+
+    private fun writeProject(
+        adapter: SargaSdkAdapter,
+        target: TargetRef,
+    ) {
+        val scaffold =
+            ScaffoldRequest(
+                target.workspace,
+                target.workspace.root,
+                "gallery",
+                "project",
+                target.sdk,
+                target.dialect,
+                "default",
+                emptyList(),
+                emptySet(),
+                emptyList(),
+                true,
+            )
+        val starter = value(adapter.prepareScaffold(scaffold))
+        val identity = starter.single { it.relativePath == "sarga.build.json" }
+        Files.write(root.resolve(identity.relativePath), identity.content.toByteArray())
+        val model = starter.single { it.relativePath == "src/main/sarga/example/Main.sarga" }
+        val source = root.resolve(model.relativePath)
+        Files.createDirectories(source.parent)
+        Files.write(source, model.content.toByteArray())
+        Files.writeString(
+            root.resolve("sarga.project.json"),
+            """
+            {
+              "schemaVersion": 1,
+              "projects": [{"projectPath": ":", "directory": ""}],
+              "targets": [{"id": ":main", "kind": "MODEL", "providerClass": "example.MainModel"}]
+            }
+            """.trimIndent(),
+        )
+    }
+
+    private fun compilePreviewArchive(sdk: String): Path {
+        val source =
+            Files.writeString(
+                root.resolve("PreviewCaption.sarga"),
+                """
+                package gallery
+
+                class PreviewCaption {
+                    fun label(): String = "Gallery lighting preview"
+                }
+                """.trimIndent(),
+            )
+        val output = root.resolve("preview.jar")
+        val transcript = root.resolve("compile.log")
+        val process =
+            ProcessBuilder(
+                sdk,
+                "-C",
+                root.toRealPath().toString(),
+                "compile",
+                source.toString(),
+                "--jar",
+                output.toString(),
+            ).redirectErrorStream(true)
+                .redirectOutput(transcript.toFile())
+                .start()
+        if (!process.waitFor(COMPILE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            error("Sarga compilation timed out.")
+        }
+        check(process.exitValue() == 0) { Files.readString(transcript) }
+        return output
+    }
+
+    private fun <T> result(operation: Operation<T>): Result<T> =
+        operation.events().use { checkNotNull(it.toList().last().terminal) }
+
+    private fun <T> value(result: Result<T>): T =
+        when (result) {
+            is Result.Success -> result.value
+            is Result.Failure -> error(result.diagnostics.joinToString { it.message })
+        }
+
+    private fun errorCode(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code
+
+    private companion object {
+        const val COMPILE_TIMEOUT_SECONDS = 90L
+    }
+}
