@@ -39,6 +39,16 @@ class LotusNativeContractsIntegrationTest {
             val query = RunDestinationQuery(target, ref, entry = launch.entries.single(), role = role)
             val destinations = value(clients.execution.runCatalogue.destinationOptions(query))
             assertTrue(destinations.any { it.id == "local-desktop" && it.platform == launch.platform })
+            assertEquals(
+                destinations,
+                value(
+                    clients.execution.runCatalogue.destinationOptions(
+                        query.copy(
+                            build = ref.copy(launch = olderLaunchReceipt(launch)),
+                        ),
+                    ),
+                ),
+            )
             val asset = value(clients.creative.asset(ref))
             val provenance = checkNotNull(asset.provenance)
             assertTrue(provenance.dependencyCatalogueAvailable)
@@ -136,6 +146,17 @@ class LotusNativeContractsIntegrationTest {
             assertTrue(exported.producer.identity.isNotBlank())
         }
     }
+
+    private fun olderLaunchReceipt(launch: LaunchArtefact): LaunchArtefact =
+        LaunchArtefact(
+            launch.entries,
+            launch.roles,
+            launch.variant,
+            launch.profile,
+            launch.buildFingerprint,
+            launch.platform,
+            launch.architecture,
+        )
 
     private fun compileArchive(target: TargetRef): ArtefactRef =
         SargaClientComposition().use { composition ->

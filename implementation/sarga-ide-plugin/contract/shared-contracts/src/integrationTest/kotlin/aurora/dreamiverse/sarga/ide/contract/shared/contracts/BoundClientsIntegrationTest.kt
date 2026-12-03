@@ -81,6 +81,7 @@ class BoundClientsIntegrationTest {
             val toolchain = checkNotNull(starter.toolchain)
             assertEquals(query.targetIds, starter.targetFilter)
             assertTrue(checkNotNull(starter.catalogueRevision).startsWith(toolchain.sdkRevision))
+            assertRestoredUnfilteredStarter(project, query)
             val request = starterRequest(query, starter)
             val plan = value(project.preview(request))
             val review = checkNotNull(plan.review)
@@ -97,6 +98,29 @@ class BoundClientsIntegrationTest {
                 assertEquals(file.after.digest, HexFormat.of().formatHex(digest))
             }
         }
+    }
+
+    private fun assertRestoredUnfilteredStarter(
+        project: ProjectClientApi,
+        query: ScaffoldStarterQuery,
+    ) {
+        val unfiltered = query.copy(targetIds = null)
+        val offered = value(project.starters(unfiltered)).single { it.id == "model-test" }
+        val restored =
+            ScaffoldStarter(
+                offered.id,
+                offered.revision,
+                offered.toolchainId,
+                offered.wrapperMode,
+                offered.parentModuleIds,
+                offered.targetIds,
+                offered.prerequisites,
+                offered.catalogueRevision,
+                offered.toolchain,
+            )
+        val preview = value(project.preview(starterRequest(unfiltered, restored)))
+        assertEquals(offered, preview.review?.selection?.starter)
+        assertFalse(Files.exists(Path.of(preview.destination)))
     }
 
     private fun starterRequest(

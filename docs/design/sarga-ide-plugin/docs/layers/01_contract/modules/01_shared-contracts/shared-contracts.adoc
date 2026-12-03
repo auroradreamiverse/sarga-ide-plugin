@@ -401,7 +401,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAEYIAAAKOCAIAAACKRE3zAAAALWV
 |`SdkStoryboardAccess`
 |Interface
 |`shared.contracts`
-|Reads authored editorial views and executes eligible board workflows.
+|Reads authored editorial views. The adapter implements action discovery and submits the exact reviewed production request.
 |`boards(target: TargetRef, cursor: String?) → Result<Page<StoryboardView>>` +
 `openBoard(board: ArtefactRef) → Result<StoryboardView>` +
 `actions(selection: StoryboardActionQuery) → Result<List<StoryboardAction>>` +
@@ -1461,7 +1461,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAADEoAAAzYCAIAAAAOphrdAAAALWV
 |`StoryboardPort`
 |Interface
 |`shared.contracts`
-|Reads board and shot contexts and runs named eligible storyboard workflows.
+|Reads board and shot contexts. The service validates the chosen action and forwards the exact reviewed production request.
 |`boards(target: TargetRef, cursor: String?) → Result<Page<StoryboardView>>` +
 `open(board: ArtefactRef) → Result<StoryboardView>` +
 `shot(board: ArtefactRef, id: String) → Result<StoryboardShot>` +

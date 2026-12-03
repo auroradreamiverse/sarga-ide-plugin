@@ -11,7 +11,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardPort
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -147,6 +149,10 @@ class ShotPreviewFlowTest {
                 board: ArtefactRef,
                 time: Duration,
             ) = unexpected()
+
+            override fun actions(selection: StoryboardActionQuery) = unexpected()
+
+            override fun produce(request: StoryboardProductionRequest) = unexpected()
 
             override fun run(
                 board: ArtefactRef,
