@@ -27,6 +27,8 @@ class GradleTaskSelectionIntegrationTest {
             """
             tasks.register("sargaCompile__main")
             tasks.register("sargaCompile__review")
+            tasks.register("sargaCompile__")
+            tasks.register("sargaTest__review")
             tasks.register("verifyPreview")
             """.trimIndent(),
         )
@@ -37,7 +39,16 @@ class GradleTaskSelectionIntegrationTest {
     @Test
     fun limitsTaskSelectionToTheImportedTargetAndModule() {
         GradleAdapter().use { adapter ->
-            val target = importedTarget(adapter, workspace())
+            val workspace = workspace()
+            val grant = ActionGrant(workspace, "gradle.import", true, "", "reviewed import")
+            val model = value(terminal(adapter.readModel(workspace, grant)))
+            assertEquals(listOf("main", "review"), model.project.targets.map { it.ref.target })
+            val review = model.project.targets.single { it.ref.target == "review" }
+            assertEquals(listOf(root.toRealPath().resolve("src/test/sarga").toUri()), review.sources)
+            val target =
+                model.project.targets
+                    .single { it.ref.target == "main" }
+                    .ref
             val paths = value(adapter.taskPaths(target))
             val compile = request(target, ":sargaCompile__main")
 
@@ -108,19 +119,27 @@ class GradleTaskSelectionIntegrationTest {
 
     @Test
     fun retainsCurrentTargetsAfterAnOlderImportAndReleasesTheWorkspaceConnection() {
-        GradleAdapter().use { adapter ->
+        val connections = GradleConnections()
+        GradleAdapter(connections).use { adapter ->
+            assertTrue(connections.roots.isEmpty())
             val initial = importedTarget(adapter, workspace())
             val updated = importedTarget(adapter, initial.workspace.copy(revision = initial.workspace.revision + 1))
             importedTarget(adapter, initial.workspace)
 
+            assertEquals(setOf(updated.workspace.root), connections.roots)
             assertTrue(":verifyPreview" in value(adapter.taskPaths(updated)))
             assertRejected("gradle.stale-task", adapter.taskPaths(initial))
             val approved = request(updated, ":verifyPreview")
             adapter.close(updated.workspace)
+            adapter.close(updated.workspace)
+            assertTrue(connections.roots.isEmpty())
             assertRejected("gradle.not-imported", adapter.taskPaths(updated))
             assertRejected("gradle.not-imported", adapter.validateTask(approved))
             assertRejected("gradle.stale-task", terminal(adapter.invoke(approved)))
+            val reopened = importedTarget(adapter, updated.workspace)
+            assertEquals(updated, reopened)
         }
+        assertTrue(connections.roots.isEmpty())
     }
 
     private fun workspace(): WorkspaceRef = WorkspaceRef("review", root.toRealPath().toUri(), 1L)

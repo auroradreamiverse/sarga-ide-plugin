@@ -40,6 +40,38 @@ class GradleInspectionRejectionIntegrationTest {
     }
 
     @TestFactory
+    fun rejectsMalformedInspectionRecords(): List<DynamicTest> =
+        listOf(
+            DynamicTest.dynamicTest("header in place of record") {
+                assertRejected(
+                    "Unexpected Sarga inspection record",
+                    mapOf(SOURCE_PAGE to listOf(sourceHeader, sourceHeader)),
+                )
+            },
+            DynamicTest.dynamicTest("numeric source root instead of a path") {
+                val wrongType = sourceRecord.replace("\"src/main/sarga\"", "4")
+                assertRejected(
+                    "Expected a text value for Sarga inspection field 'sargaRoot'",
+                    mapOf(SOURCE_PAGE to listOf(sourceHeader, wrongType)),
+                )
+            },
+            DynamicTest.dynamicTest("unknown library kind in the API lane") {
+                val lane = sourceHeader.replace("sourceRoots", "apiLibraries")
+                val unknownLibrary =
+                    """
+                    {"kind":"sarga.build.inspection.record","index":"0","value":{"kind":"externalFile"}}
+                    """.trimIndent()
+                assertRejected(
+                    "Unsupported Sarga dependency kind: externalFile",
+                    mapOf(
+                        SOURCE_PAGE to listOf(sourceHeader, sourceRecord),
+                        "apiLibraries-0" to listOf(lane, unknownLibrary),
+                    ),
+                )
+            },
+        )
+
+    @TestFactory
     fun rejectsIncompleteOrInconsistentTargetDeclarations(): List<DynamicTest> =
         listOf(
             DynamicTest.dynamicTest("non-inspection JSON from an older task") {
@@ -65,6 +97,20 @@ class GradleInspectionRejectionIntegrationTest {
                             "\"count\":\"3\"",
                         ).replace("\"nextOffset\":null", "\"nextOffset\":\"2\"")
                 assertRejected("Invalid Sarga inspection cursor", mapOf(SOURCE_PAGE to listOf(header, sourceRecord)))
+            },
+            DynamicTest.dynamicTest("more records than the reported total") {
+                val shortTotal = sourceHeader.replace("\"count\":\"1\"", "\"count\":\"0\"")
+                assertRejected(
+                    "Invalid Sarga inspection cursor",
+                    mapOf(SOURCE_PAGE to listOf(shortTotal, sourceRecord)),
+                )
+            },
+            DynamicTest.dynamicTest("empty page that would repeat at the same offset") {
+                val repeat =
+                    sourceHeader
+                        .replace("\"returned\":\"1\"", "\"returned\":\"0\"")
+                        .replace("\"nextOffset\":null", "\"nextOffset\":\"0\"")
+                assertRejected("Invalid Sarga inspection cursor", mapOf(SOURCE_PAGE to listOf(repeat)))
             },
             DynamicTest.dynamicTest("catalogue changes between pages") {
                 val twoRecords = sourceHeader.replace("\"count\":\"1\"", "\"count\":\"2\"")

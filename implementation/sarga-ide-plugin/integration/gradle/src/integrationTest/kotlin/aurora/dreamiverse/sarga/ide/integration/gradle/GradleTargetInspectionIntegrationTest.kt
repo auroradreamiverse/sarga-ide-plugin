@@ -1,7 +1,9 @@
 package aurora.dreamiverse.sarga.ide.integration.gradle
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleBuildModel
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleTaskRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -40,7 +42,22 @@ class GradleTargetInspectionIntegrationTest {
     fun importsEverySourcePageAndPreservesTheDeclaredLibraryLanes() {
         val project = createStarter().toRealPath()
         Files.writeString(project.resolve("build.gradle.kts"), "\n$pagedDeclarations\n", APPEND)
-        val model = readModel(project)
+        val model =
+            GradleAdapter().use { gradle ->
+                val imported = readModel(project, gradle)
+                val target =
+                    imported.project.targets
+                        .single { it.ref.target == "main" }
+                        .ref
+                val task = ":sargaCompile__main"
+                val grant = ActionGrant(target.workspace, task, true, target.graphFingerprint, "approved")
+                val build = BuildRequest(target, "main", "preview", "jvm", "any", "preview", task, grant)
+                assertEquals(
+                    Result.Success(Unit),
+                    gradle.validateTask(GradleTaskRequest(target, task, emptyList(), grant, build)),
+                )
+                imported
+            }
         val main = model.project.targets.single { it.ref.target == "main" }
         val pagedSources =
             (1..ROOTS_ACROSS_TWO_PAGES).flatMap { number ->
@@ -83,16 +100,19 @@ class GradleTargetInspectionIntegrationTest {
         return project
     }
 
-    private fun readModel(project: Path): GradleBuildModel {
+    private fun readModel(project: Path): GradleBuildModel = GradleAdapter().use { readModel(project, it) }
+
+    private fun readModel(
+        project: Path,
+        gradle: GradleAdapter,
+    ): GradleBuildModel {
         val workspace = WorkspaceRef("gallery", project.toUri(), 1)
         val grant = ActionGrant(workspace, "gradle.import", true, "", "approved")
-        return GradleAdapter().use { gradle ->
-            val terminal = gradle.readModel(workspace, grant).events().use { it.toList().last().terminal }
-            when (terminal) {
-                is Result.Success -> terminal.value
-                is Result.Failure -> error(terminal.diagnostics.joinToString { it.message })
-                null -> error("Gradle import ended without a result.")
-            }
+        val terminal = gradle.readModel(workspace, grant).events().use { it.toList().last().terminal }
+        return when (terminal) {
+            is Result.Success -> terminal.value
+            is Result.Failure -> error(terminal.diagnostics.joinToString { it.message })
+            null -> error("Gradle import ended without a result.")
         }
     }
 
