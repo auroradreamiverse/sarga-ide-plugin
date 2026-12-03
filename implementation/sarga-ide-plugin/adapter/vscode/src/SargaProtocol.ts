@@ -33,6 +33,10 @@ export interface TargetModel {
     readonly sources: readonly string[];
     readonly outputs: readonly string[];
     readonly capabilities: CapabilitySet;
+    readonly kind?: string;
+    readonly resourceOnly?: boolean;
+    readonly buildActions: readonly BuildAction[];
+    readonly buildActionDiagnostics: readonly Diagnostic[];
 }
 
 export interface ProjectSnapshot {

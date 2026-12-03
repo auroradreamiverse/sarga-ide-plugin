@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.service.project.model
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildActionAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
@@ -10,7 +11,10 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import java.nio.file.Path
 
-internal class TargetResolver(private val sdk: SdkProjectAccess) {
+internal class TargetResolver(
+    private val sdk: SdkProjectAccess,
+    private val builds: BuildActionAccess,
+) {
     fun resolve(project: ProjectSnapshot, target: TargetRef): Result<TargetModel> {
         val model = project.targets.firstOrNull { it.ref == target }
             ?: return projectFailure("project.target", "Select an exact target from this workspace revision.")
@@ -27,7 +31,31 @@ internal class TargetResolver(private val sdk: SdkProjectAccess) {
                 CapabilitySet(gradle, mapOf("sdk" to diagnostic), target.graphFingerprint)
             }
         }
-        return Result.success(model.copy(capabilities = capabilities))
+        val actions =
+            if ("build.actions.list" in capabilities.available) {
+                builds.actions(target)
+            } else {
+                Result.success(emptyList())
+            }
+        val resolved =
+            when (actions) {
+                is Result.Success -> {
+                    model.copy(
+                        capabilities = capabilities,
+                        buildActions = actions.value,
+                        buildActionDiagnostics = emptyList(),
+                    )
+                }
+
+                is Result.Failure -> {
+                    model.copy(
+                        capabilities = capabilities,
+                        buildActions = emptyList(),
+                        buildActionDiagnostics = actions.diagnostics,
+                    )
+                }
+            }
+        return Result.success(resolved)
     }
 
     fun forSource(project: ProjectSnapshot, uri: Uri): Result<List<TargetModel>> {

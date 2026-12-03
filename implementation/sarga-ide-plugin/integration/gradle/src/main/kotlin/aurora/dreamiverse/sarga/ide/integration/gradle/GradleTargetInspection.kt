@@ -29,7 +29,12 @@ internal class GradleTargetInspection(
         }.distinct().toList()
         val profiles = records(task, module, target, "profileRequests").map { it.text("candidateId") }.distinct().toList()
         val summary = records(task, module, target, "summary").single()
-        return GradleTargetDetails(sources, dependencies, profiles, summary.text("kind"))
+        val resourceOnly =
+            summary.get("resourceOnly")?.takeUnless(JsonNode::isNull)?.let {
+                require(it.isBoolean) { "Expected a Boolean for the Sarga resource-only declaration." }
+                it.booleanValue()
+            }
+        return GradleTargetDetails(sources, dependencies, profiles, summary.text("kind"), resourceOnly)
     }
 
     private fun records(task: String, module: String, target: String, field: String): Sequence<JsonNode> = sequence {
@@ -97,4 +102,5 @@ internal data class GradleTargetDetails(
     val dependencies: List<DependencyView>,
     val profileIds: List<String>,
     val kind: String,
+    val resourceOnly: Boolean?,
 )

@@ -10,7 +10,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidChangeWatchedFilesCapabilities
@@ -37,6 +39,7 @@ import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.eclipse.lsp4j.WorkspaceClientCapabilities
 import org.eclipse.lsp4j.WorkspaceFolder
 import org.eclipse.lsp4j.jsonrpc.Launcher
+import org.eclipse.lsp4j.jsonrpc.json.adapters.EnumTypeAdapter
 import org.eclipse.lsp4j.jsonrpc.services.JsonRequest
 import org.eclipse.lsp4j.services.LanguageServer
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -60,6 +63,20 @@ import java.util.concurrent.TimeUnit
 class LanguageServerIntegrationTest {
     @TempDir
     lateinit var root: Path
+
+    @Test
+    fun publishesNamedProjectDialectsAndReadsNumericSelections() {
+        val wire =
+            GsonBuilder()
+                .registerTypeAdapterFactory(EnumTypeAdapter.Factory())
+                .also(::configureSargaJson)
+                .create()
+        for (dialect in SourceDialect.entries) {
+            assertEquals(dialect.name, JsonParser.parseString(wire.toJson(dialect)).asString)
+            assertEquals(dialect, wire.fromJson(wire.toJson(dialect), SourceDialect::class.java))
+            assertEquals(dialect, wire.fromJson(dialect.ordinal.toString(), SourceDialect::class.java))
+        }
+    }
 
     @Test
     fun `starts LSP sync for two actual project dialects and invalidates the old workspace when settings change`() {

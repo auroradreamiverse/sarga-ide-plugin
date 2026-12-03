@@ -65,6 +65,11 @@ class GradleTargetInspectionIntegrationTest {
             }
 
         assertEquals(pagedSources, main.sources)
+        val content = model.project.targets.single { it.ref.target == "content" }
+        assertEquals("LIBRARY", content.kind)
+        assertEquals(true, content.resourceOnly)
+        assertEquals("MODEL", main.kind)
+        assertEquals(false, main.resourceOnly)
         assertEquals(listOf("preview"), main.profileIds)
         assertEquals(
             listOf(
@@ -125,6 +130,11 @@ class GradleTargetInspectionIntegrationTest {
                 kind.set(TargetKind.LIBRARY)
                 providerClass.set("example.MainModel")
                 libraryCoordinate.set(aurora.dreamiverse.sarga.gradle.plugin.dsl.GradleModuleCoordinate("gallery", "materials", "1.0"))
+            }
+            sarga.targets.register("content") {
+                kind.set(TargetKind.LIBRARY)
+                resourceOnly.set(true)
+                libraryCoordinate.set(aurora.dreamiverse.sarga.gradle.plugin.dsl.GradleModuleCoordinate("gallery", "content", "1.0"))
             }
             sarga.targets.named("main") {
                 for (number in 1..$ROOTS_ACROSS_TWO_PAGES) {

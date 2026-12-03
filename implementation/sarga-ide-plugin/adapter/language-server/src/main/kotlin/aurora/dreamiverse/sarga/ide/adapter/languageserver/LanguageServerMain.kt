@@ -1,6 +1,8 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonParseException
 import com.google.gson.TypeAdapter
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonWriter
@@ -42,11 +44,36 @@ object LanguageServerMain {
 }
 
 internal fun configureSargaJson(builder: GsonBuilder) {
-    builder.registerTypeAdapter(Duration::class.java, object : TypeAdapter<Duration>() {
-        override fun write(output: JsonWriter, value: Duration) {
-            output.value(value.toString())
-        }
+    builder.registerTypeAdapter(
+        SourceDialect::class.java,
+        object : TypeAdapter<SourceDialect>() {
+            override fun write(
+                output: JsonWriter,
+                value: SourceDialect,
+            ) {
+                output.value(value.name)
+            }
 
-        override fun read(input: JsonReader): Duration = Duration.parse(input.nextString())
-    }.nullSafe())
+            override fun read(input: JsonReader): SourceDialect {
+                val value = input.nextString()
+                val dialect =
+                    value.toIntOrNull()?.let { SourceDialect.entries.getOrNull(it) }
+                        ?: SourceDialect.entries.firstOrNull { it.name == value }
+                return dialect ?: throw JsonParseException("Unknown Sarga project dialect.")
+            }
+        }.nullSafe(),
+    )
+    builder.registerTypeAdapter(
+        Duration::class.java,
+        object : TypeAdapter<Duration>() {
+            override fun write(
+                output: JsonWriter,
+                value: Duration,
+            ) {
+                output.value(value.toString())
+            }
+
+            override fun read(input: JsonReader): Duration = Duration.parse(input.nextString())
+        }.nullSafe(),
+    )
 }

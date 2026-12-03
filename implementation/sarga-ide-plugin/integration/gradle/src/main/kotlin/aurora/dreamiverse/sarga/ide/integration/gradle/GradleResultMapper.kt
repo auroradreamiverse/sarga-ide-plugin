@@ -132,6 +132,8 @@ class GradleResultMapper(
             details?.dependencies.orEmpty(),
             details?.profileIds.orEmpty(),
             CapabilitySet(setOf("gradle"), emptyMap(), fingerprint),
+            kind = details?.kind,
+            resourceOnly = details?.resourceOnly,
         )
     }
 

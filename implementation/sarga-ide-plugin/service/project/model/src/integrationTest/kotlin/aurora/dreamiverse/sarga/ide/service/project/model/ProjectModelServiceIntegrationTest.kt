@@ -9,13 +9,16 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import aurora.dreamiverse.sarga.ide.integration.gradle.GradleAdapter
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 
 class ProjectModelServiceIntegrationTest {
     @TempDir
@@ -26,7 +29,7 @@ class ProjectModelServiceIntegrationTest {
         val source = writeProject()
         GradleAdapter().use { gradle ->
             SargaSdkAdapter().use { sdk ->
-                val project = ProjectModelService(gradle, sdk)
+                val project = ProjectModelService(gradle, sdk, sdk)
                 val open = success(project.open(root.toUri()))
                 assertEquals(SourceDialect.KOTLIN, open.dialect)
                 assertEquals(open, success(project.open(root.resolve(".").toUri())))
@@ -75,7 +78,7 @@ class ProjectModelServiceIntegrationTest {
     fun `reports invalid settings during open and accepts the legacy Kotlin default`() {
         GradleAdapter().use { gradle ->
             SargaSdkAdapter().use { sdk ->
-                val project = ProjectModelService(gradle, sdk)
+                val project = ProjectModelService(gradle, sdk, sdk)
                 assertInstanceOf(Result.Failure::class.java, project.open(root.resolve("missing").toUri()))
                 settings("invalid")
                 assertInstanceOf(Result.Failure::class.java, project.open(root.toUri()))
@@ -83,6 +86,56 @@ class ProjectModelServiceIntegrationTest {
                 assertEquals(SourceDialect.KOTLIN, success(project.open(root.toUri())).dialect)
             }
         }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+    fun preservesStarterTargetKindsAndPinsNativeBuildActionsToTheSelectedTarget() {
+        val folder = initializeStarter()
+        GradleAdapter().use { gradle ->
+            SargaSdkAdapter().use { sdk ->
+                val project = ProjectModelService(gradle, sdk, sdk)
+                val workspace = success(project.open(folder.toUri())).workspace
+                val imported = success(last(project.refresh(workspace, grant(workspace))))
+                val main = imported.targets.single { it.ref.target == "main" }
+                val tests = imported.targets.single { it.ref.target == "smoke" }
+                assertEquals("MODEL", main.kind)
+                assertEquals("TEST", tests.kind)
+                assertEquals(false, main.resourceOnly)
+                assertTrue(main.buildActions.isEmpty())
+
+                val selected = success(project.select(main.ref))
+                val compile = selected.buildActions.single { it.id == "compile" }
+                assertEquals(success(sdk.actions(main.ref)), selected.buildActions)
+                assertEquals(listOf("main"), compile.roles)
+                assertEquals("jvm", compile.toolchain)
+                assertTrue(compile.platform.isNotBlank())
+                assertTrue(selected.buildActionDiagnostics.isEmpty())
+                val current = success(project.current(imported.workspace))
+                assertEquals(selected, current.targets.single { it.ref == main.ref })
+                assertEquals(tests, current.targets.single { it.ref == tests.ref })
+                assertFalse(Files.exists(folder.resolve("build/sarga/targets/main/compiled/code.jar")))
+            }
+        }
+    }
+
+    private fun initializeStarter(): Path {
+        val executable = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
+        val folder = root.resolve("model-starter")
+        val log = root.resolve("init.log")
+        val process =
+            ProcessBuilder(executable, "init", folder.toString())
+                .directory(root.toFile())
+                .redirectErrorStream(true)
+                .redirectOutput(log.toFile())
+                .start()
+        try {
+            assertTrue(process.waitFor(SDK_START_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertEquals(0, process.exitValue(), Files.readString(log))
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
+        }
+        return folder.toRealPath()
     }
 
     private fun writeProject(): Path {
@@ -111,5 +164,9 @@ class ProjectModelServiceIntegrationTest {
     private fun <T> success(result: Result<T>): T = when (result) {
         is Result.Success -> result.value
         is Result.Failure -> error(result.diagnostics.joinToString { it.message })
+    }
+
+    private companion object {
+        const val SDK_START_TIMEOUT_SECONDS = 90L
     }
 }

@@ -24,7 +24,7 @@ class ProjectClientTest {
         Files.writeString(root.resolve("gradle.properties"), "sarga.dialect=java\n")
         GradleAdapter().use { gradle ->
             SargaSdkAdapter().use { sdk ->
-                val client = ProjectClient(ProjectModelService(gradle, sdk), ScaffoldingService(sdk, gradle))
+                val client = ProjectClient(ProjectModelService(gradle, sdk, sdk), ScaffoldingService(sdk, gradle))
                 val snapshot = (client.open(root.toUri()) as Result.Success).value
                 assertEquals(SourceDialect.JAVA, snapshot.dialect)
                 assertEquals(Result.Success(snapshot), client.current(snapshot.workspace))

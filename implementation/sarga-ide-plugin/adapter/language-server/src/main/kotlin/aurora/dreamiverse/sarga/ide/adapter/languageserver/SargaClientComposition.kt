@@ -42,7 +42,7 @@ class SargaClientComposition internal constructor(
 ) : AutoCloseable {
     constructor() : this(GradleAdapter(), SargaSdkAdapter())
 
-    internal val project = ProjectClient(ProjectModelService(gradle, sdk), ScaffoldingService(sdk, gradle))
+    internal val project = ProjectClient(ProjectModelService(gradle, sdk, sdk), ScaffoldingService(sdk, gradle))
     private val completion = CompletionService()
     internal val catalogues = completion.bundledCatalogues()
     internal val authoring = AuthoringClient(AnalysisService(sdk), completion)

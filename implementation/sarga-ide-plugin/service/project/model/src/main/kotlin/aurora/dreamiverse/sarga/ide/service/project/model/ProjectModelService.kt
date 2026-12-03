@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.service.project.model
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildActionAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectModelPort
@@ -17,9 +18,10 @@ import java.nio.file.Path
 class ProjectModelService(
     private val gradle: GradleAccess,
     private val sdk: SdkProjectAccess,
+    builds: BuildActionAccess,
 ) : ProjectModelPort {
     private val snapshots = WorkspaceModels()
-    private val resolver = TargetResolver(sdk)
+    private val resolver = TargetResolver(sdk, builds)
     private val imports = mutableMapOf<String, ProjectImport>()
 
     @Synchronized

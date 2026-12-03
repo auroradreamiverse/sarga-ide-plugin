@@ -80,7 +80,7 @@ class ProjectClientIntegrationTest {
     private fun useClient(run: (ProjectClient) -> Unit) {
         GradleAdapter().use { gradle ->
             SargaSdkAdapter().use { sdk ->
-                run(ProjectClient(ProjectModelService(gradle, sdk), ScaffoldingService(sdk, gradle)))
+                run(ProjectClient(ProjectModelService(gradle, sdk, sdk), ScaffoldingService(sdk, gradle)))
             }
         }
     }
