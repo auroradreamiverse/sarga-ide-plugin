@@ -108,23 +108,17 @@ internal class SdkNativeDebugger(
             }
         }
 
+    @Suppress("TooGenericExceptionCaught")
     override fun command(command: DebugCommand): Result<DebugSnapshot> {
-        val session = sessions[command.run]?.takeIf { it.initial.sessionId == command.sessionId }
-        return when {
-            session == null -> {
-                missing(command.run, "runtime debugger commands")
+        val session =
+            sessions[command.run]?.takeIf { it.initial.sessionId == command.sessionId }
+                ?: return missing(command.run, "runtime debugger commands")
+        return try {
+            session.command(command).also {
+                if (it is Result.Success && command.action == "detach") sessions.remove(command.run, session)
             }
-
-            command.action == "detach" -> {
-                when (val detached = detach(command.run)) {
-                    is Result.Failure -> detached
-                    is Result.Success -> Result.success(session.initial.copy(mode = "terminated"))
-                }
-            }
-
-            else -> {
-                sdkFailure("sdk.debug-control", "The installed observation session does not expose ${command.action}.")
-            }
+        } catch (failure: Exception) {
+            sdkFailure("sdk.debug-control", failure)
         }
     }
 

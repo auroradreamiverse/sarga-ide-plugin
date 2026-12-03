@@ -24,19 +24,22 @@ internal class DapSourceFiles(root: URI, initialize: InitializeRequestArguments)
         DapSavedSource(file.toUri(), Files.readAllBytes(file), lineBase, columnBase)
     }.getOrNull()
 
-    fun coordinates(span: SourceSpan): DapSourceCoordinates? = runCatching {
-        if (span.uri.scheme != "file") return null
-        val file = Path.of(span.uri).toRealPath()
-        if (!Files.isRegularFile(file)) return null
-        val saved = DapSavedSource(span.uri, Files.readAllBytes(file), lineBase, columnBase)
-        val from = saved.position(span.range.start) ?: return null
-        val to = saved.position(span.range.end) ?: return null
-        val source = Source().apply {
-            name = file.fileName.toString()
-            path = if (uriPaths) span.uri.toString() else file.toString()
-        }
-        DapSourceCoordinates(source, from, to)
-    }.getOrNull()
+    fun coordinates(span: SourceSpan): DapSourceCoordinates? =
+        runCatching {
+            if (span.uri.scheme != "file") return null
+            val file = Path.of(span.uri).toRealPath()
+            if (!Files.isRegularFile(file)) return null
+            val saved = DapSavedSource(span.uri, Files.readAllBytes(file), lineBase, columnBase)
+            if (span.contentDigest != null && span.contentDigest != saved.fingerprint) return null
+            val from = saved.position(span.range.start) ?: return null
+            val to = saved.position(span.range.end) ?: return null
+            val source =
+                Source().apply {
+                    name = file.fileName.toString()
+                    path = if (uriPaths) span.uri.toString() else file.toString()
+                }
+            DapSourceCoordinates(source, from, to)
+        }.getOrNull()
 }
 
 internal class DapSavedSource(
@@ -61,7 +64,7 @@ internal class DapSavedSource(
         val relative = column?.minus(columnBase) ?: 0
         if (relative > lineEnd(row) - start) return null
         val offset = start + relative
-        return if (validOffset(offset)) SourceSpan(uri, null, Range(offset, offset)) else null
+        return if (validOffset(offset)) SourceSpan(uri, null, Range(offset, offset), fingerprint) else null
     }
 
     fun position(offset: Int): DapPosition? {

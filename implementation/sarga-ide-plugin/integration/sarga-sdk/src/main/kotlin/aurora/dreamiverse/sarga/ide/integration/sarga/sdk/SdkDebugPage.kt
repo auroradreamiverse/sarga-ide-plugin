@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCheckpoint
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugThread
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import com.fasterxml.jackson.databind.JsonNode
 
@@ -26,7 +27,7 @@ internal fun readDebugPage(
                 "event" -> {
                     require(
                         sdkIdeText(record, "sessionId") == sessionId &&
-                            record.long("sequence") == after + events.size + 1,
+                            record.debugLong("sequence") == after + events.size + 1,
                     ) { "Sarga returned an unrelated or out-of-order debugger checkpoint." }
                     events.add(record)
                 }
@@ -47,7 +48,7 @@ internal fun readDebugPage(
         return Result.failure(sdkIdeDiagnostics(complete))
     }
     val page = complete.required("result")
-    val cursor = page.long("afterSequence")
+    val cursor = page.debugLong("afterSequence")
     val finished = page.required("terminal")
     require(
         reply.exitCode == 0 && sdkIdeText(page, "sessionId") == sessionId &&
@@ -56,15 +57,22 @@ internal fun readDebugPage(
     return Result.success(SdkDebugPage(events, cursor, finished.booleanValue()))
 }
 
-internal fun DebugSnapshot.applyCheckpoint(
-    event: JsonNode,
-    nativeRunId: String?,
-): DebugSnapshot {
-    require(sdkIdeText(event, "runId") == nativeRunId) { "Sarga returned a checkpoint for a different run." }
-    val kind = sdkIdeText(event, "kind")
-    require(kind in setOf("checkpoint", "terminated", "detached")) {
-        "Sarga reported an interactive stop in an observation session."
+internal fun DebugSnapshot.applyCheckpoint(event: JsonNode): DebugSnapshot {
+    require(sdkIdeText(event, "runId") == run.nativeRunId) { "Sarga returned a checkpoint for a different run." }
+    val process = event.path("processRef").textValue()
+    if (run.nativeBinding != null && process != null) {
+        require(process == run.processId) { "Sarga returned a debugger event for another native process." }
     }
+    val kind = sdkIdeText(event, "kind")
+    val phase =
+        when (kind) {
+            "configuration" -> event.get("snapshot")?.let(::applyStop) ?: this
+            "stopped" -> applyStop(event.required("snapshot"))
+            "continued" -> releaseStop("running")
+            "checkpoint" -> this
+            "terminated", "detached" -> releaseStop("terminated")
+            else -> error("Sarga returned an unknown debugger event kind.")
+        }
     val evidence =
         event
             .get(
@@ -74,7 +82,7 @@ internal fun DebugSnapshot.applyCheckpoint(
             .orEmpty()
     val checkpoint =
         DebugCheckpoint(
-            event.long("sequence"),
+            event.debugLong("sequence"),
             kind,
             sdkIdeText(event, "boundary"),
             event.path("stageId").textValue(),
@@ -82,15 +90,41 @@ internal fun DebugSnapshot.applyCheckpoint(
             event.path("phase").textValue(),
             evidence,
         )
-    return copy(
-        mode = if (kind == "checkpoint") "observe" else "terminated",
+    val projected = if (mode == "terminated") this else phase
+    return projected.copy(
         checkpoint = checkpoint,
         diagnostics = sdkIdeDiagnostics(event),
         exitCode = event.path("exitCode").takeIf(JsonNode::isInt)?.intValue(),
     )
 }
 
-private fun JsonNode.long(field: String): Long =
+internal fun DebugSnapshot.applyStop(stop: JsonNode): DebugSnapshot {
+    val next = stop.debugLong("stopRevision")
+    require(next > 0) { "Sarga did not return a valid stopped revision." }
+    if (next <= revision) return this
+    val threadId = sdkIdeText(stop, "stoppedThreadId")
+    val stoppedThread = threads.find { it.id == threadId } ?: DebugThread(threadId, threadId)
+    return releaseStop("paused").copy(
+        revision = next,
+        stopReason = sdkIdeText(stop, "reason"),
+        stoppedThreadId = threadId,
+        threads = threads.filterNot { it.id == threadId } + stoppedThread,
+    )
+}
+
+internal fun DebugSnapshot.releaseStop(next: String): DebugSnapshot =
+    copy(
+        mode = next,
+        frames = emptyList(),
+        scopes = emptyList(),
+        variables = emptyList(),
+        evaluation = null,
+        stoppedThreadId = null,
+        stopReason = null,
+        allThreadsStopped = null,
+    )
+
+internal fun JsonNode.debugLong(field: String): Long =
     required(field).let {
         require(it.isIntegralNumber && it.canConvertToLong()) { "Sarga returned an invalid $field." }
         it.longValue()

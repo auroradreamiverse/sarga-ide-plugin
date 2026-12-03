@@ -12,7 +12,7 @@ internal class DapHandles {
     private var inspectable = false
     private val threads = mutableMapOf<String, Int>()
     private val frames = mutableMapOf<String, Int>()
-    private val scopes = mutableMapOf<String, Int>()
+    private val scopes = mutableMapOf<DapVariableSource, Int>()
     private var snapshot: DebugSnapshot? = null
 
     fun update(value: DebugSnapshot) {
@@ -43,9 +43,10 @@ internal class DapHandles {
 
     fun nativeFrame(id: Int): DebugFrame? = findFrame(frames, id)
 
-    fun scope(frame: DebugFrame): Int = scopes.getOrPut(frame.frameId, ::allocate)
+    fun scope(source: DapVariableSource): Int = scopes.getOrPut(source, ::allocate)
 
-    fun scopeFrame(id: Int): DebugFrame? = findFrame(scopes, id)
+    fun scopeReference(id: Int): DapVariableSource? =
+        if (inspectable) scopes.entries.firstOrNull { it.value == id }?.key else null
 
     fun clear() {
         snapshot = null
@@ -65,5 +66,11 @@ internal class DapHandles {
 
     private fun allocate(): Int = next++
 }
+
+/** Identifies either a native scope or a frame that already contains projected values. */
+internal data class DapVariableSource(
+    val reference: String,
+    val native: Boolean,
+)
 
 internal fun DebugSnapshot.inspectable(): Boolean = mode == "paused" || mode == "inspection"

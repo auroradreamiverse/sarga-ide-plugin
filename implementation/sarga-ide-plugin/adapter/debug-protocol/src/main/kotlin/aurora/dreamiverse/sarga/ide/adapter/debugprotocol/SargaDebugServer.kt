@@ -232,19 +232,21 @@ internal class SargaDebugServer(
         null
     }
 
-    override fun configurationDone(args: ConfigurationDoneArguments): CompletableFuture<Void?> = activeRequest { current ->
-        if (!configured) {
-            val next = if ("configuration-done" in current.capabilities.supported()) {
-                command(current, "configuration-done")
-            } else {
-                current
+    override fun configurationDone(args: ConfigurationDoneArguments): CompletableFuture<Void?> =
+        activeRequest { current ->
+            if (!configured) {
+                val next =
+                    if (ownsLaunch && "configuration-done" in current.capabilities.supported()) {
+                        command(current, "configuration-done")
+                    } else {
+                        current
+                    }
+                configured = true
+                if (next.inspectable()) stopped(next)
+                observe(next)
             }
-            configured = true
-            if (next.inspectable()) stopped(next)
-            observe(next)
+            null
         }
-        null
-    }
 
     override fun setBreakpoints(args: SetBreakpointsArguments): CompletableFuture<SetBreakpointsResponse> = request {
         synchronized(lock) {
@@ -266,66 +268,113 @@ internal class SargaDebugServer(
         SetExceptionBreakpointsResponse().apply { breakpoints = emptyArray() }
     }
 
-    override fun threads(): CompletableFuture<ThreadsResponse> = activeRequest {
-        ThreadsResponse().apply {
-            threads = handles.nativeThreads().map { native ->
-                DapThread().apply {
-                    id = checkNotNull(handles.threadId(native.id))
-                    name = native.name
+    override fun threads(): CompletableFuture<ThreadsResponse> =
+        activeRequest { current ->
+            if (current.inspectable() && "threads" in current.capabilities.supported()) command(current, "threads")
+            ThreadsResponse().apply {
+                threads =
+                    handles
+                        .nativeThreads()
+                        .map { native ->
+                            DapThread().apply {
+                                id = checkNotNull(handles.threadId(native.id))
+                                name = native.name
+                            }
+                        }.toTypedArray()
+            }
+        }
+
+    override fun stackTrace(args: StackTraceArguments): CompletableFuture<StackTraceResponse> =
+        activeRequest { current ->
+            val thread = thread(args.threadId)
+            val selected =
+                if (current.inspectable() && "stack" in current.capabilities.supported()) {
+                    command(current, "stack", thread = thread)
+                } else {
+                    current
                 }
-            }.toTypedArray()
+            val frames = if (selected.inspectable()) selected.frames.filter { it.threadId == thread } else emptyList()
+            val start = args.startFrame ?: 0
+            val count = args.levels ?: 0
+            StackTraceResponse().apply {
+                totalFrames = frames.size
+                stackFrames = page(frames, start, count).map(::frame).toTypedArray()
+            }
         }
-    }
 
-    override fun stackTrace(args: StackTraceArguments): CompletableFuture<StackTraceResponse> = activeRequest { current ->
-        val thread = thread(args.threadId)
-        val frames = if (current.inspectable()) current.frames.filter { it.threadId == thread } else emptyList()
-        val start = args.startFrame ?: 0
-        val count = args.levels ?: 0
-        StackTraceResponse().apply {
-            totalFrames = frames.size
-            stackFrames = page(frames, start, count).map(::frame).toTypedArray()
+    override fun scopes(args: ScopesArguments): CompletableFuture<ScopesResponse> =
+        activeRequest { current ->
+            val frame = handles.nativeFrame(args.frameId) ?: throw unavailableScope()
+            ScopesResponse().apply {
+                scopes =
+                    if ("scopes" in current.capabilities.supported()) {
+                        command(current, "scopes", frame = frame.frameId)
+                            .scopes
+                            .map { native ->
+                                Scope().apply {
+                                    name = native.name
+                                    presentationHint =
+                                        native.category.takeIf { it in setOf("locals", "arguments", "registers") }
+                                    variablesReference =
+                                        handles.scope(DapVariableSource(native.reference, native = true))
+                                    setExpensive(false)
+                                }
+                            }.toTypedArray()
+                    } else if (frame.values.isEmpty()) {
+                        emptyArray()
+                    } else {
+                        arrayOf(
+                            Scope().apply {
+                                name = "Frame values"
+                                variablesReference = handles.scope(DapVariableSource(frame.frameId, native = false))
+                                namedVariables = frame.values.size
+                                setExpensive(false)
+                            },
+                        )
+                    }
+            }
         }
-    }
 
-    override fun scopes(args: ScopesArguments): CompletableFuture<ScopesResponse> = activeRequest {
-        val frame = handles.nativeFrame(args.frameId) ?: throw unavailableScope()
-        ScopesResponse().apply {
-            scopes = if (frame.values.isEmpty()) emptyArray() else arrayOf(Scope().apply {
-                name = "Frame values"
-                variablesReference = handles.scope(frame)
-                namedVariables = frame.values.size
-                setExpensive(false)
-            })
-        }
-    }
-
-    override fun variables(args: VariablesArguments): CompletableFuture<VariablesResponse> = activeRequest {
-        val frame = handles.scopeFrame(args.variablesReference) ?: throw unavailableScope()
-        val values = if (args.filter == VariablesArgumentsFilter.INDEXED) emptyList() else frame.values
-        VariablesResponse().apply {
-            variables = page(values, args.start ?: 0, args.count ?: 0).map { value ->
-                Variable().apply {
-                    name = value.name
-                    this.value = value.display
-                    if (variableTypes) type = value.type
-                    variablesReference = 0
+    override fun variables(args: VariablesArguments): CompletableFuture<VariablesResponse> =
+        activeRequest { current ->
+            val source = handles.scopeReference(args.variablesReference) ?: throw unavailableScope()
+            val values =
+                if (source.native) {
+                    command(current, "variables", variablesReference = source.reference).variables
+                } else {
+                    val frame = current.frames.find { it.frameId == source.reference } ?: throw unavailableScope()
+                    if (args.filter == VariablesArgumentsFilter.INDEXED) emptyList() else frame.values
                 }
-            }.toTypedArray()
+            VariablesResponse().apply {
+                variables =
+                    page(values, args.start ?: 0, args.count ?: 0)
+                        .map { value ->
+                            Variable().apply {
+                                name = value.name
+                                this.value = value.display
+                                if (variableTypes) type = value.type
+                                variablesReference =
+                                    value.childReference?.let {
+                                        handles.scope(DapVariableSource(it, native = true))
+                                    } ?: 0
+                            }
+                        }.toTypedArray()
+            }
         }
-    }
 
-    override fun evaluate(args: EvaluateArguments): CompletableFuture<EvaluateResponse> = activeRequest { current ->
-        val frame = args.frameId?.let { handles.nativeFrame(it) ?: throw unavailableScope() }
-        val action = if (args.context == "hover") "evaluate.hover" else "evaluate"
-        val evaluated = command(current, action, frame = frame?.frameId, expression = args.expression)
-        val found = evaluated.evaluation ?: throw badRequest("The SDK did not return a value for the expression.")
-        EvaluateResponse().apply {
-            result = found.display
-            if (variableTypes) type = found.type
-            variablesReference = 0
+    override fun evaluate(args: EvaluateArguments): CompletableFuture<EvaluateResponse> =
+        activeRequest { current ->
+            val frame = args.frameId?.let { handles.nativeFrame(it) ?: throw unavailableScope() }
+            val action = if (args.context == "hover") "evaluate.hover" else "evaluate"
+            val evaluated = command(current, action, frame = frame?.frameId, expression = args.expression)
+            val found = evaluated.evaluation ?: throw badRequest("The SDK did not return a value for the expression.")
+            EvaluateResponse().apply {
+                result = found.display
+                if (variableTypes) type = found.type
+                variablesReference =
+                    found.childReference?.let { handles.scope(DapVariableSource(it, native = true)) } ?: 0
+            }
         }
-    }
 
     override fun continue_(args: ContinueArguments): CompletableFuture<ContinueResponse> = activeRequest { current ->
         val continued = command(current, "resume", thread = thread(args.threadId), singleThread = args.singleThread)
@@ -421,14 +470,29 @@ internal class SargaDebugServer(
         expression: String? = null,
         breakpoints: BreakpointUpdate? = null,
         granularity: String? = null,
+        variablesReference: String? = null,
     ): DebugSnapshot {
         if (singleThread == true && "single-thread" !in previous.capabilities.supported()) {
             throw badRequest("The native debugger does not support isolated thread control.")
         }
-        val next = execution.debug(DebugCommand(
-            previous.run, action, frame, null, expression, previous.revision, previous.sessionId,
-            thread, singleThread, breakpoints, granularity,
-        )).accept()
+        val next =
+            execution
+                .debug(
+                    DebugCommand(
+                        previous.run,
+                        action,
+                        frame,
+                        null,
+                        expression,
+                        previous.revision,
+                        previous.sessionId,
+                        thread,
+                        singleThread,
+                        breakpoints,
+                        granularity,
+                        variablesReference,
+                    ),
+                ).accept()
         update(next)
         return next
     }
@@ -552,19 +616,22 @@ internal class SargaDebugServer(
         })
     }
 
-    private fun frame(frame: DebugFrame): StackFrame = StackFrame().apply {
-        id = handles.frameId(frame)
-        name = frame.title
-        val position = frame.authored?.let { sourceFiles?.coordinates(it) }
-            ?: frame.native?.let { sourceFiles?.coordinates(it) }
-        line = position?.from?.line ?: 0
-        column = position?.from?.column ?: 0
-        position?.let {
-            source = it.source
-            endLine = it.to.line
-            endColumn = it.to.column
+    private fun frame(frame: DebugFrame): StackFrame =
+        StackFrame().apply {
+            id = handles.frameId(frame)
+            val evidence = frame.sourceEvidence?.takeIf { it.unitId == "unreal.blueprint" }
+            name = evidence?.let { "${frame.title} (${it.nativeInputId})" } ?: frame.title
+            val position =
+                frame.authored?.let { sourceFiles?.coordinates(it) }
+                    ?: frame.native?.let { sourceFiles?.coordinates(it) }
+            line = position?.from?.line ?: 0
+            column = position?.from?.column ?: 0
+            position?.let {
+                source = it.source
+                endLine = it.to.line
+                endColumn = it.to.column
+            }
         }
-    }
 
     private fun thread(id: Int): String = handles.nativeThread(id) ?: throw badRequest("Select a current runtime thread.")
 

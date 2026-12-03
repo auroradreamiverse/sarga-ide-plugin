@@ -48,7 +48,8 @@ DapHandles: "DapHandles" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ update(snapshot), clear()": ""
-  "+ nativeThread(id), nativeFrame(id), scopeFrame(id)": ""
+  "+ nativeThread(id), nativeFrame(id), scopeReference(id)": ""
+  "+ scope(source) → Int": ""
 }
 DapBreakpoints: "DapBreakpoints" {
   shape: class
@@ -94,3 +95,11 @@ CheckpointOutput: "CheckpointOutput" {
 }
 
 SargaDebugServer -> CheckpointOutput: "presents SDK checkpoints"
+
+DapVariableSource: "DapVariableSource" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ reference: String": ""
+  "+ native: Boolean": ""
+}
+DapHandles -> DapVariableSource: "pins DAP variables to a native stop"

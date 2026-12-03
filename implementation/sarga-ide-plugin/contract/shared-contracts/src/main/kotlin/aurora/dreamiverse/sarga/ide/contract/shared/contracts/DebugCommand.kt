@@ -1,6 +1,10 @@
 package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
-/** Selects a typed debugger action and the target breakpoint, frame or expression. */
+/**
+ * Selects a typed debugger action and its native context.
+ *
+ * @property variablesReference Provider scope or expandable value handle for the current stop.
+ */
 data class DebugCommand(
     val run: RunRef,
     val action: String,
@@ -13,4 +17,5 @@ data class DebugCommand(
     val singleThread: Boolean? = null,
     val breakpointUpdate: BreakpointUpdate? = null,
     val steppingGranularity: String? = null,
+    val variablesReference: String? = null,
 )

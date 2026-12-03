@@ -55,6 +55,16 @@ internal class SdkEditorDocument(
         )
     }
 
+    fun point(
+        line: Int,
+        column: Int,
+    ): SourceSpan? {
+        val width = lines.getOrNull(line)?.length ?: -1
+        if (column !in 0..width) return null
+        val offset = lineStarts[line] + column
+        return SourceSpan(uri, version, Range(offset, offset), contentDigest = revision.takeIf { version == null })
+    }
+
     fun wireRange(range: Range): Map<String, Any> =
         mapOf(
             "uri" to uri.toASCIIString(),
@@ -89,20 +99,26 @@ internal class SdkEditorDocument(
         fun readSaved(
             root: Path,
             range: JsonNode,
+        ): SdkEditorDocument = readSaved(root, URI.create(range.sdkText("uri")), range.sdkText("revision"))
+
+        fun readSaved(
+            root: Path,
+            uri: URI,
+            expectedDigest: String?,
         ): SdkEditorDocument {
-            val uri = URI.create(range.sdkText("uri"))
             require(
                 uri.scheme == "file" && uri.rawAuthority == null,
             ) { "Sarga did not return a local saved source URI." }
-            val revision = range.sdkText("revision")
             val file = Path.of(uri).toRealPath()
             require(
                 file.startsWith(root) && Files.isRegularFile(file),
             ) { "Choose a saved source in the active workspace." }
             val content = Files.readAllBytes(file)
             val actual = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content))
-            require(actual == revision) { "The saved location changed after Sarga resolved it." }
-            return SdkEditorDocument(uri, revision, content.toString(Charsets.UTF_8), null)
+            require(expectedDigest == null || actual == expectedDigest) {
+                "The saved location changed after Sarga resolved it."
+            }
+            return SdkEditorDocument(uri, actual, content.toString(Charsets.UTF_8), null)
         }
     }
 }

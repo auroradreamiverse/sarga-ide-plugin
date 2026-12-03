@@ -24,19 +24,46 @@ internal class DebugSourceMapper {
 
     fun projectBinding(binding: BreakpointBinding, run: RunRef): BreakpointBinding {
         val native = binding.native
-        if (binding.mapping == null && (native == null || native == binding.spec.location && validLocation(native))) {
-            return binding
-        }
-        if (verified(binding.mapping, native, binding.spec.location, run)) return binding
+        val requested = binding.spec.location
+        if (matchesBreakpoint(binding, run) || verified(binding.mapping, native, requested, run)) return binding
         return binding.copy(
             state = "pending",
             mapping = null,
-            diagnostic = binding.diagnostic ?: Diagnostic(
-                "debug.mapping-unverified", "warning", "The native breakpoint has no verified mapping for this build.",
-                binding.spec.location, native, null,
-            ),
+            authored = null,
+            diagnostic =
+                binding.diagnostic ?: Diagnostic(
+                    "debug.mapping-unverified",
+                    "warning",
+                    "The native breakpoint has no verified mapping for this build.",
+                    binding.spec.location,
+                    native,
+                    null,
+                ),
         )
     }
+
+    private fun matchesBreakpoint(
+        binding: BreakpointBinding,
+        run: RunRef,
+    ): Boolean {
+        val authored = binding.authored
+        val native = binding.native
+        val requested = binding.spec.location
+        return when {
+            binding.mapping != null -> false
+            authored != null -> binding.sourceEvidence != null && sameSavedSource(authored, requested)
+            native == null -> true
+            native == requested -> validLocation(native)
+            else -> run.nativeBinding != null && sameSavedSource(native, requested)
+        }
+    }
+
+    private fun sameSavedSource(
+        actual: SourceSpan,
+        requested: SourceSpan,
+    ): Boolean =
+        validLocation(actual) && actual.uri == requested.uri && actual.contentDigest != null &&
+            actual.contentDigest == requested.contentDigest
 
     private fun verified(evidence: DebugSourceMapping?, native: SourceSpan?, authored: SourceSpan?, run: RunRef): Boolean =
         evidence != null && evidence.buildIdentity == run.build.identity && evidence.native == native &&

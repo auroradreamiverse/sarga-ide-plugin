@@ -60,6 +60,8 @@ class DapSourceFilesTest {
         assertTrue(pins.last().breakpoints.isEmpty())
         assertEquals(2, pins.size)
         assertNull(files.breakpointSource(Source().apply { path = "relative.sarga" }))
+        Files.writeString(source, "saved a newer revision")
+        assertNull(files.coordinates(sent.breakpoints.single().location))
     }
 
     @Test

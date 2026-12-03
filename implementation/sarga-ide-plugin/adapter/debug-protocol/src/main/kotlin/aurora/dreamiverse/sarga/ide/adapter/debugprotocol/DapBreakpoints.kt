@@ -34,24 +34,35 @@ internal class DapBreakpoints(private val files: DapSourceFiles) {
         val proposed = selected.map { point -> select(file, point, capabilities) }
         val update = BreakpointUpdate(file.uri, file.fingerprint, proposed.mapNotNull { it.spec })
         val bindings = replace(update)
-        return selected.zip(proposed).map { (point, selection) ->
-            val binding = selection.spec?.let { spec -> bindings.singleOrNull { it.spec == spec } }
-            val verified = binding?.state == "bound" && binding.native != null
-            val actual = if (verified) files.coordinates(binding.mapping?.authored ?: binding.spec.location) else null
-            fallback(point, request, selection.reason ?: binding?.diagnostic?.message ?: "Waiting for a native binding.").apply {
-                if (verified) {
-                    setVerified(true)
-                    message = binding.diagnostic?.message
-                    actual?.let {
-                        source = it.source
-                        line = it.from.line
-                        column = it.from.column
-                        endLine = it.to.line
-                        endColumn = it.to.column
-                    }
-                }
-            }
-        }.toTypedArray()
+        return selected
+            .zip(proposed)
+            .map { (point, selection) ->
+                val binding = selection.spec?.let { spec -> bindings.singleOrNull { it.spec == spec } }
+                outcome(point, request, selection, binding)
+            }.toTypedArray()
+    }
+
+    private fun outcome(
+        point: SourceBreakpoint,
+        request: SetBreakpointsArguments,
+        selection: Proposed,
+        binding: BreakpointBinding?,
+    ): Breakpoint {
+        val message = selection.reason ?: binding?.diagnostic?.message ?: "Waiting for a native binding."
+        val display = fallback(point, request, message)
+        if (binding?.state != "bound") return display
+        val source = binding.mapping?.authored ?: binding.authored ?: binding.native
+        val actual = source?.let(files::coordinates)
+        if (actual != null) {
+            display.setVerified(true)
+            display.message = binding.diagnostic?.message
+            display.source = actual.source
+            display.line = actual.from.line
+            display.column = actual.from.column
+            display.endLine = actual.to.line
+            display.endColumn = actual.to.column
+        }
+        return display
     }
 
     private fun select(file: DapSavedSource, point: SourceBreakpoint, capabilities: Set<String>): Proposed {

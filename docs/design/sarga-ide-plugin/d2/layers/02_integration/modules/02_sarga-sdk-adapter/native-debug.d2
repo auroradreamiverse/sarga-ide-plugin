@@ -26,6 +26,9 @@ SdkDebugSession: "SdkDebugSession" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ initial: DebugSnapshot": ""
+  "- current: DebugSnapshot": ""
+  "- after: Long": ""
+  "+ command(command) → Result<DebugSnapshot>": ""
   "+ observe(operation, finished) → Result<DebugSnapshot>": ""
   "+ detach() → Result<Unit>": ""
 }
@@ -68,3 +71,41 @@ SdkRunBinding -> SdkRunReview: "reuses owning CLI session"
 SdkDebugSession -> SdkDebugPage: "validates ordered pages"
 SdkDebugPage -> DebugCheckpoint: "projects SDK evidence"
 DebugCheckpoint -> DebugSourceEvidence: "carries"
+
+SdkDebugControls: "SdkDebugControls" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ capabilities(native) → CapabilitySet": ""
+  "+ apply(current, command) → Result<DebugSnapshot>": ""
+}
+
+SdkDebugReplies: "SdkDebugReplies" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ decode(current, command, action, reply) → DebugSnapshot": ""
+}
+
+SdkDebugSources: "SdkDebugSources" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(record) → SdkDebugLocation": ""
+}
+
+SdkDebugLocation: "SdkDebugLocation" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ native, authored, mapping, evidence": ""
+}
+
+SdkEditorDocument: "SdkEditorDocument" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ readSaved(root, uri, expectedDigest)": ""
+  "+ point(line, column), span(record), wireRange(range)": ""
+}
+SdkDebugSession -> SdkDebugControls: "validates stop and forwards control"
+SdkDebugControls -> SdkDebugReplies: "projects SDK reply"
+SdkDebugControls -> SdkEditorDocument: "pins breakpoint source"
+SdkDebugReplies -> SdkDebugSources: "resolves native source evidence"
+SdkDebugSources -> SdkEditorDocument: "verifies saved bytes"
+SdkDebugSources -> SdkDebugLocation: "returns"

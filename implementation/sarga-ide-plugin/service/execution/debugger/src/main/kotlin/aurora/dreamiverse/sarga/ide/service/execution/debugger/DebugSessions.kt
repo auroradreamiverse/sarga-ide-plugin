@@ -90,9 +90,13 @@ internal class DebugSessions {
     @Synchronized
     fun observe(attachment: DebugAttachment, incoming: DebugSnapshot): Result<DebugSnapshot?> {
         val current = attachment.snapshot ?: return missing()
-        if (sessions[incoming.run] === attachment && incoming.sessionId == current.sessionId &&
-            incoming.world == current.world && incoming.revision in 0 until current.revision
-        ) return Result.success(null)
+        val sameSession =
+            sessions[incoming.run] === attachment && incoming.sessionId == current.sessionId &&
+                incoming.world == current.world
+        val oldStop =
+            incoming.revision in 0 until current.revision ||
+                (incoming.revision == current.revision && current.mode == "running" && incoming.stoppedThreadId != null)
+        if (sameSession && oldStop) return Result.success(null)
         return when (val accepted = accept(attachment, incoming)) {
             is Result.Failure -> accepted
             is Result.Success -> Result.success(incoming)

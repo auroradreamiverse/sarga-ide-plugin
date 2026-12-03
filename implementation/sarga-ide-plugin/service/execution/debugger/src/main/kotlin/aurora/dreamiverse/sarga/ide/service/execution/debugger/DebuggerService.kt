@@ -36,15 +36,23 @@ class DebuggerService(private val sdk: SdkDebugAccess) : DebuggerPort {
         }
     }
 
-    override fun command(command: DebugCommand): Result<DebugSnapshot> = when (val selection = state.validate(command)) {
-        is Result.Failure -> selection
-        is Result.Success -> when (val result = sdk.command(command)) {
-            is Result.Failure -> result
+    override fun command(command: DebugCommand): Result<DebugSnapshot> {
+        val selection = state.validate(command)
+        if (selection is Result.Failure) return selection
+        val attachment = (selection as Result.Success).value
+        return when (val result = sdk.command(command)) {
+            is Result.Failure -> {
+                result
+            }
+
             is Result.Success -> {
                 val mapped = source.project(result.value)
-                when (val accepted = state.accept(selection.value, mapped)) {
-                    is Result.Failure -> accepted
-                    is Result.Success -> Result.success(mapped)
+                val accepted = state.accept(attachment, mapped)
+                if (accepted is Result.Failure) {
+                    accepted
+                } else {
+                    if (command.action == "detach") state.remove(attachment)
+                    Result.success(mapped)
                 }
             }
         }

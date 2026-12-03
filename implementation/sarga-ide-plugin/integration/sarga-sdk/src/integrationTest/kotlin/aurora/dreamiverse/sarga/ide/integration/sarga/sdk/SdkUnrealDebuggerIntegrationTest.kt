@@ -2,7 +2,10 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -75,6 +78,7 @@ class SdkUnrealDebuggerIntegrationTest {
                         val attached = value(terminal(debugger.attach(attach)))
                         assertEquals(ref, attached.run)
                         assertEquals("/Game/Course", attached.world)
+                        verifyNativeStop(debugger, attached)
                         value(debugger.detach(ref))
                         assertTrue(ProcessHandle.of(ref.processId.toLong()).orElseThrow().isAlive)
                         value(runner.stop(ref))
@@ -86,6 +90,78 @@ class SdkUnrealDebuggerIntegrationTest {
             }
         }
     }
+
+    private fun verifyNativeStop(
+        debugger: SargaSdkAdapter,
+        initial: DebugSnapshot,
+    ) {
+        assertEquals("paused", initial.mode)
+        val stopped = checkNotNull(initial.stoppedThreadId)
+        val threads = value(debugger.command(command(initial, "threads"))).threads
+        assertTrue(threads.any { it.id == stopped && it.name.isNotBlank() })
+        val frames = value(debugger.command(command(initial, "stack", thread = stopped))).frames
+        assertTrue(frames.isNotEmpty())
+        val frame = frames.first()
+        assertTrue(frame.sourceEvidence?.nativeInputId == initial.run.processId)
+        val scopes = value(debugger.command(command(initial, "scopes", frame = frame.frameId))).scopes
+        val registers = scopes.single { it.category == "registers" }
+        val values = value(debugger.command(command(initial, "variables", reference = registers.reference))).variables
+        val group = values.firstNotNullOf { it.childReference }
+        val registersInGroup = value(debugger.command(command(initial, "variables", reference = group))).variables
+        assertTrue(registersInGroup.any { it.name == "x0" && it.display.startsWith("0x") })
+        val expression = command(initial, "evaluate", frame = frame.frameId, expression = "1 + 6")
+        val evaluated = value(debugger.command(expression))
+        assertEquals("7", evaluated.evaluation?.display)
+        verifyNewStop(debugger, initial, group)
+    }
+
+    private fun verifyNewStop(
+        debugger: SargaSdkAdapter,
+        initial: DebugSnapshot,
+        reference: String,
+    ) {
+        val observation = debugger.observe(DebugSessionRef(initial.run, initial.sessionId))
+        try {
+            val continued = value(debugger.command(command(initial, "resume", thread = initial.stoppedThreadId)))
+            assertEquals("running", continued.mode)
+            assertTrue(continued.frames.isEmpty())
+            value(debugger.command(command(continued, "pause", thread = initial.stoppedThreadId)))
+            val next =
+                observation.events().use { events ->
+                    events
+                        .map { it.snapshot }
+                        .filter { it?.stoppedThreadId != null && it.revision > initial.revision }
+                        .findFirst()
+                        .orElseThrow()
+                }
+            assertEquals("stopped", checkNotNull(next).checkpoint?.kind)
+            val stale = debugger.command(command(initial, "variables", reference = reference))
+            val diagnostic = assertInstanceOf(Result.Failure::class.java, stale).diagnostics.single()
+            assertEquals("sdk.debug-stale-stop", diagnostic.code)
+        } finally {
+            observation.cancel()
+        }
+    }
+
+    private fun command(
+        snapshot: DebugSnapshot,
+        action: String,
+        thread: String? = null,
+        frame: String? = null,
+        reference: String? = null,
+        expression: String? = null,
+    ): DebugCommand =
+        DebugCommand(
+            snapshot.run,
+            action,
+            frame,
+            null,
+            expression,
+            snapshot.revision,
+            snapshot.sessionId,
+            threadId = thread,
+            variablesReference = reference,
+        )
 
     private fun courseLaunch(
         sdk: SargaSdkAdapter,

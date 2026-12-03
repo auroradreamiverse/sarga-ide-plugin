@@ -35,6 +35,7 @@ DebugCommand: "«record»\nDebugCommand" {
   "+ singleThread: Boolean?": ""
   "+ breakpointUpdate: BreakpointUpdate?": ""
   "+ steppingGranularity: String?": ""
+  "+ variablesReference: String?": ""
 }
 
 BreakpointSpec: "«record»\nBreakpointSpec" {
@@ -66,6 +67,8 @@ DebugSnapshot: "«record»\nDebugSnapshot" {
   "+ stopReason: String?": ""
   "+ allThreadsStopped: Boolean?": ""
   "+ exitCode: Int?": ""
+  "+ scopes: List<DebugScope>": ""
+  "+ variables: List<InspectionValue>": ""
 }
 
 DebugFrame: "«record»\nDebugFrame" {
@@ -77,6 +80,7 @@ DebugFrame: "«record»\nDebugFrame" {
   "+ native: SourceSpan?": ""
   "+ authored: SourceSpan?": ""
   "+ values: List<InspectionValue>": ""
+  "+ sourceEvidence: DebugSourceEvidence?": ""
   "+ mapping: DebugSourceMapping?": ""
 }
 
@@ -87,6 +91,8 @@ BreakpointBinding: "«record»\nBreakpointBinding" {
   "+ state: String": ""
   "+ native: SourceSpan?": ""
   "+ diagnostic: Diagnostic?": ""
+  "+ authored: SourceSpan?": ""
+  "+ sourceEvidence: DebugSourceEvidence?": ""
   "+ mapping: DebugSourceMapping?": ""
 }
 
@@ -126,3 +132,18 @@ DebugThread: "DebugThread" {
 DebuggerPort -> DebugSessionRef: "observes"
 DebugCommand -> BreakpointUpdate: "replaces"
 DebugSnapshot -> DebugThread: "reports"
+
+DebugScope: "DebugScope" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ frameId, name, category, reference": ""
+}
+
+InspectionValue: "InspectionValue" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ name, type, display, source": ""
+  "+ childReference: String?": ""
+}
+DebugSnapshot -> DebugScope: "reports native scopes"
+DebugSnapshot -> InspectionValue: "reports expandable values"
