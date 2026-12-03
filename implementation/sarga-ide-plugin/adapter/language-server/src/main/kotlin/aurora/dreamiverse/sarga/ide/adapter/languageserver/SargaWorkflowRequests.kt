@@ -78,6 +78,10 @@ internal class SargaWorkflowRequests(
         workspace(request.selection.workspace) { clients.project.create(request.selection, request.grant) }
     }
 
+    @JsonRequest("build/actions")
+    fun buildActions(request: TargetRef) =
+        operations.read { target(request) { clients.execution.buildCatalogue.actions(request) } }
+
     @JsonRequest("build/validate")
     fun validate(request: BuildRequest) = operations.read { target(request.target) { clients.execution.validate(request) } }
 

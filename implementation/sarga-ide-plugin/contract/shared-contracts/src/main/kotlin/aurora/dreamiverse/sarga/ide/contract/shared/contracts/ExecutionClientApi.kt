@@ -2,6 +2,9 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
 /** Exposes build, run, debugging and live inspection calls to both editors. */
 interface ExecutionClientApi {
+    /** Provides the available SDK build actions for an editor target. */
+    val buildCatalogue: BuildActionAccess
+
     fun validate(request: BuildRequest): Result<List<Diagnostic>>
     fun build(request: BuildRequest): Operation<BuildOutput>
     fun destinations(target: TargetRef): Result<List<RunDestination>>

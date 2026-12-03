@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AnalysisResult
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
@@ -74,6 +75,12 @@ class SargaSdkAdapter(
         when (val opened = sessions.open(target)) {
             is Result.Failure -> opened
             is Result.Success -> run(SdkProjectProvider(opened.value, scaffolds))
+        }
+
+    override fun actions(target: TargetRef): Result<List<BuildAction>> =
+        when (val opened = sessions.open(target)) {
+            is Result.Failure -> opened
+            is Result.Success -> SdkExecutionProvider(opened.value, reports).actions(target)
         }
 
     override fun check(request: BuildRequest): Result<List<Diagnostic>> =

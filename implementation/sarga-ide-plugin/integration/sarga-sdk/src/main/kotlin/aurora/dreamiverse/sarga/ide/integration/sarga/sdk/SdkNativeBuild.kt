@@ -1,46 +1,72 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.fasterxml.jackson.databind.JsonNode
 
 /** Selects a declared action and forwards its SDK-owned lifecycle. */
 internal class SdkNativeBuild(
     private val channel: SdkConnection,
 ) {
+    private val catalogue = SdkBuildCatalogue()
+
     fun supports(request: BuildRequest): Boolean = "ide" in channel.commands && request.profile != null
 
-    fun check(request: BuildRequest): Result<List<Diagnostic>> =
-        when (val action = action(channel.ide.projectRequests(request.target), request)) {
-            is Result.Failure -> action
-            is Result.Success -> Result.success(sdkIdeDiagnostics(action.value, "prerequisites"))
+    fun actions(target: TargetRef): Result<List<BuildAction>> =
+        if ("ide" in channel.commands) {
+            val scope = SdkBuildScope.resolve(target)
+            val requests = channel.ideAt(scope.root).buildCatalogueRequests(scope.target)
+            catalogue.list(requests, target, scope.root)
+        } else {
+            Result.success(emptyList())
         }
+
+    fun check(request: BuildRequest): Result<List<Diagnostic>> {
+        val scope = SdkBuildScope.resolve(request.target)
+        val requests = channel.ideAt(scope.root).projectRequests(scope.target)
+        return when (val action = action(requests, scope, request)) {
+            is Result.Failure -> action
+            is Result.Success -> Result.success(action.value.prerequisites)
+        }
+    }
 
     fun run(
         request: BuildRequest,
         operation: SdkOperation<BuildOutput>,
     ): Result<BuildOutput> {
-        val requests = channel.ide.projectRequests(request.target)
-        return when (val listed = action(requests, request)) {
+        val scope = SdkBuildScope.resolve(request.target)
+        val requests = channel.ideAt(scope.root).projectRequests(scope.target)
+        return when (val listed = action(requests, scope, request)) {
             is Result.Failure -> listed
-            is Result.Success -> start(requests, listed.value, request, operation)
+            is Result.Success -> start(requests, listed.value, request, scope, operation)
         }
     }
 
     private fun start(
         requests: SdkIdeRequests,
-        action: JsonNode,
+        action: BuildAction,
         request: BuildRequest,
+        scope: SdkBuildScope,
         operation: SdkOperation<BuildOutput>,
     ): Result<BuildOutput> {
-        val prerequisites = sdkIdeDiagnostics(action, "prerequisites")
-        val payload = selectionFields.associateWith { sdkIdeText(action, it) } + ("roleIds" to listOf(request.role))
+        val payload =
+            mapOf(
+                "actionId" to action.id,
+                "variantId" to action.variant,
+                "roleIds" to action.roles,
+                "platform" to action.platform,
+                "abi" to action.architecture,
+                "profileId" to action.profile,
+                "inputRevision" to action.inputRevision,
+            )
         return when {
-            prerequisites.isNotEmpty() -> {
-                Result.failure(prerequisites)
+            action.prerequisites.isNotEmpty() -> {
+                Result.failure(action.prerequisites)
             }
 
             operation.isCancelled -> {
@@ -50,7 +76,7 @@ internal class SdkNativeBuild(
             else -> {
                 when (val admitted = requests.start("build.start", payload)) {
                     is Result.Failure -> admitted
-                    is Result.Success -> observe(admitted.value, request, operation)
+                    is Result.Success -> observe(admitted.value, request, scope, operation)
                 }
             }
         }
@@ -58,49 +84,58 @@ internal class SdkNativeBuild(
 
     private fun action(
         requests: SdkIdeRequests,
+        scope: SdkBuildScope,
         request: BuildRequest,
-    ): Result<JsonNode> {
-        var cursor: String? = null
-        val cursors = mutableSetOf<String>()
-        val candidates = mutableListOf<JsonNode>()
-        do {
-            val payload = mapOf("variantId" to request.variant) + listOfNotNull(cursor?.let { "cursor" to it })
-            when (val reply = requests.query("build.actions.list", payload)) {
-                is Result.Failure -> {
-                    return reply
-                }
+    ): Result<BuildAction> =
+        when (val listed = catalogue.list(requests, request.target, scope.root, request.variant)) {
+            is Result.Failure -> {
+                listed
+            }
 
-                is Result.Success -> {
-                    val items = reply.value.required("items")
-                    require(items.isArray) { "Sarga returned an invalid build action list." }
-                    candidates += items.filter { matches(request, it) }
-                    cursor = reply.value.path("nextCursor").textValue()
-                    require(cursor == null || cursors.add(cursor)) { "Sarga repeated a build action cursor." }
+            is Result.Success -> {
+                val declared = request.declaredAction
+                val selected =
+                    listed.value.singleOrNull { candidate ->
+                        val exact =
+                            if (declared !=
+                                null
+                            ) {
+                                candidate == declared
+                            } else {
+                                candidate.roles == listOf(request.role)
+                            }
+                        exact && candidate.matches(request)
+                    }
+                when {
+                    selected != null -> {
+                        Result.success(selected)
+                    }
+
+                    declared != null -> {
+                        sdkFailure(
+                            "sdk.build-selection-stale",
+                            "Refresh and approve the current SDK build action.",
+                        )
+                    }
+
+                    else -> {
+                        sdkFailure(
+                            "sdk.build-selection",
+                            "Select an available SDK action for this exact build configuration.",
+                        )
+                    }
                 }
             }
-        } while (cursor != null)
-        return candidates.singleOrNull()?.let { Result.success(it) }
-            ?: sdkFailure("sdk.build-selection", "Select an available SDK action for this exact build configuration.")
-    }
-
-    private fun matches(
-        request: BuildRequest,
-        action: JsonNode,
-    ): Boolean =
-        sdkIdeText(action, "actionId") == request.action &&
-            sdkIdeText(action, "variantId") == request.variant &&
-            sdkIdeText(action, "platform") == request.platform &&
-            sdkIdeText(action, "abi") == request.architecture &&
-            sdkIdeText(action, "profileId") == request.profile &&
-            action.path("roleIds").map(JsonNode::textValue) == listOf(request.role)
+        }
 
     @Suppress("TooGenericExceptionCaught")
     private fun observe(
         reference: SdkIdeOperation,
         request: BuildRequest,
+        scope: SdkBuildScope,
         operation: SdkOperation<BuildOutput>,
     ): Result<BuildOutput> {
-        val receipts = SdkBuildReceipts(channel, request, operation.id, reference.id)
+        val receipts = SdkBuildReceipts(channel, request, scope, operation.id, reference.id)
         operation.cancelThrough(reference::cancel)
         return try {
             val terminal = reference.observe { event -> publish(operation, receipts, event, request.action) }
@@ -178,6 +213,5 @@ internal class SdkNativeBuild(
 
     private companion object {
         const val PERCENT_SCALE = 100
-        val selectionFields = listOf("actionId", "variantId", "platform", "abi", "profileId", "inputRevision")
     }
 }

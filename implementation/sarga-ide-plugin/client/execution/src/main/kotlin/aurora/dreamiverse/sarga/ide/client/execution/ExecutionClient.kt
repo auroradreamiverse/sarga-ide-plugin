@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.client.execution
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildActionAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
@@ -24,6 +25,8 @@ class ExecutionClient(
     private val debugging: DebugAttachFlow,
     private val inspectService: RuntimeInspectionPort,
 ) : ExecutionClientApi {
+    override val buildCatalogue: BuildActionAccess get() = buildService
+
     override fun validate(request: BuildRequest) = buildService.validate(request)
     override fun build(request: BuildRequest) = buildService.build(request)
     override fun destinations(target: TargetRef) = runs.destinations(target)

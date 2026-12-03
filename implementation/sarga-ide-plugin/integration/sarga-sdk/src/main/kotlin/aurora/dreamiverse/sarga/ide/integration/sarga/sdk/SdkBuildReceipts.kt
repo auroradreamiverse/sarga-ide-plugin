@@ -13,10 +13,10 @@ import java.nio.file.Path
 internal class SdkBuildReceipts(
     private val channel: SdkConnection,
     private val request: BuildRequest,
+    private val scope: SdkBuildScope,
     private val producer: String,
     private val nativeId: String,
 ) {
-    private val root = Path.of(channel.workspace.root).toRealPath()
     private val recorded = linkedMapOf<String, Receipt>()
     val outputs: List<ArtefactRef> get() = recorded.values.map { it.ref }
 
@@ -57,23 +57,14 @@ internal class SdkBuildReceipts(
 
     private fun decode(node: JsonNode): Receipt {
         val target = request.target
-        val targetId =
-            if (target.target.startsWith(
-                    ':',
-                )
-            ) {
-                target.target
-            } else {
-                "${target.module.trimEnd(':')}:${target.target}"
-            }
         require(
-            sdkIdeText(node, "operationId") == nativeId && sdkIdeText(node, "targetId") == targetId &&
+            sdkIdeText(node, "operationId") == nativeId && sdkIdeText(node, "targetId") == scope.target.sdkTargetId() &&
                 sdkIdeText(node, "variantId") == request.variant && sdkIdeText(node, "profileId") == request.profile,
         ) { "Sarga returned a receipt for a different build selection." }
         val uri = URI(sdkIdeText(node, "uri"))
         val path = Path.of(uri).toRealPath()
-        require(path.startsWith(root) && Files.isRegularFile(path)) {
-            "The build receipt must identify a file in the workspace."
+        require(path.startsWith(scope.root) && Files.isRegularFile(path)) {
+            "The build receipt must identify a file in its Sarga project."
         }
         val digest = sdkIdeText(node, "digest")
         require(digest.matches(sha256)) { "Sarga returned an invalid build receipt digest." }

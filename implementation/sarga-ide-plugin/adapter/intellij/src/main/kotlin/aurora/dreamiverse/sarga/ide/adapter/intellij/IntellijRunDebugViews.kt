@@ -35,10 +35,17 @@ internal class IntellijRunDebugViews(private val project: Project) {
 
     suspend fun build(file: VirtualFile?) {
         val target = projects.activeTarget(file) ?: return
-        val selection = buildRequest(target, null) ?: return
+        val selection = IntellijBuildChoices(requests).choose(target) { buildRequest(target, null) } ?: return
         val output = views.console("Build ${target.target}")
-        val result = requests.run<BuildOutput>("Building Sarga target", selection, { render(output, it) }, SargaWorkflowServer::build)
-        result.produced.forEach { views.receipt(output, it) }
+        val published = ConcurrentHashMap.newKeySet<ArtefactRef>()
+        val result =
+            requests.run<BuildOutput>(
+                "Building Sarga target",
+                selection,
+                { render(output, it.copy(outputs = it.outputs.filter(published::add))) },
+                SargaWorkflowServer::build,
+            )
+        result.produced.filter(published::add).forEach { views.receipt(output, it) }
     }
 
     suspend fun buildAndRun(file: VirtualFile?, debug: Boolean) {

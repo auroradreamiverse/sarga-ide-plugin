@@ -5,6 +5,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
@@ -65,6 +66,9 @@ internal interface SargaWorkflowServer : Lsp4jServer {
 
     @JsonRequest("sarga/project/refresh")
     fun refreshProject(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/build/actions")
+    fun buildActions(target: TargetRef): CompletableFuture<SargaReply<List<BuildAction>>>
 
     @JsonRequest("sarga/build/start")
     fun build(request: JsonElement): CompletableFuture<JsonObject>

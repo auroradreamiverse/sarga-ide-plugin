@@ -14,8 +14,8 @@ import java.util.concurrent.TimeUnit
 /** Owns the CLI's public IDE session within one SDK connection. */
 internal class SdkIdeSession(
     private val channel: SdkConnection,
+    private val root: Path,
 ) {
-    private val root = Path.of(channel.workspace.root).toRealPath()
     private var host: Host? = null
 
     fun request(
@@ -66,6 +66,11 @@ internal class SdkIdeSession(
         return targetRequests(target, graph)
     }
 
+    fun buildCatalogueRequests(target: TargetRef): SdkIdeRequests {
+        require(target.workspace == channel.workspace) { "Select the active IDE workspace revision." }
+        return targetRequests(target, declarationsRevision())
+    }
+
     fun workspaceRequests(dialect: SourceDialect): SdkIdeRequests =
         requests(dialect, declarationsRevision()?.let { mapOf("graphRevision" to it) }.orEmpty())
 
@@ -78,7 +83,7 @@ internal class SdkIdeSession(
             if (graph == null) {
                 emptyMap()
             } else {
-                mapOf("graphRevision" to graph, "moduleId" to target.module, "targetId" to scopedTargetId(target))
+                mapOf("graphRevision" to graph, "moduleId" to target.module, "targetId" to target.sdkTargetId())
             },
         )
 
@@ -142,9 +147,6 @@ internal class SdkIdeSession(
         return artefactDigest(declarations)
     }
 
-    private fun scopedTargetId(target: TargetRef): String =
-        if (target.target.startsWith(':')) target.target else "${target.module.trimEnd(':')}:${target.target}"
-
     private data class Host(
         val name: String,
         val revision: String,
@@ -157,3 +159,5 @@ internal class SdkIdeSession(
         const val READY_TIMEOUT_SECONDS = 20L
     }
 }
+
+internal fun TargetRef.sdkTargetId(): String = if (target.startsWith(':')) target else "${module.trimEnd(':')}:$target"

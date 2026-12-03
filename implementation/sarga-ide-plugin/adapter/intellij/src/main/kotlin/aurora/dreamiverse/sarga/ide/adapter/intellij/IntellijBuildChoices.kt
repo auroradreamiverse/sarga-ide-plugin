@@ -1,0 +1,63 @@
+package aurora.dreamiverse.sarga.ide.adapter.intellij
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+
+internal class IntellijBuildChoices(
+    private val requests: IntellijRequests,
+) {
+    suspend fun choose(
+        target: TargetRef,
+        fallback: suspend () -> BuildRequest?,
+    ): BuildRequest? {
+        val actions = requests.read { it.buildActions(target) }
+        val choice =
+            if (actions.isEmpty()) {
+                Choice(null)
+            } else {
+                val options = actions.map(::Choice) + Choice(null)
+                requests.choose("Sarga Build Action", options) { item ->
+                    item.action?.let(::label)
+                        ?: "SDK compile command or Gradle task"
+                }
+                    ?: return null
+            }
+        val action = choice.action
+        return if (action == null) fallback() else review(target, action)
+    }
+
+    private suspend fun review(
+        target: TargetRef,
+        action: BuildAction,
+    ): BuildRequest? {
+        check(action.prerequisites.isEmpty()) { action.prerequisites.joinToString("\n") { it.message } }
+        val detail =
+            listOf(
+                "${target.module} · ${target.target}",
+                label(action),
+                "${action.roles.joinToString()} · ${action.toolchain}",
+                action.stages.joinToString(" → "),
+                action.inputRevision,
+            ).joinToString("\n")
+        val grant = requests.review(target.workspace, action.id, action.selectionFingerprint, detail) ?: return null
+        return BuildRequest(
+            target,
+            action.variant,
+            action.roles.first(),
+            action.platform,
+            action.architecture,
+            action.profile,
+            action.id,
+            grant,
+            action,
+        )
+    }
+
+    private fun label(action: BuildAction): String =
+        "${action.id} · ${action.variant} · ${action.platform} · ${action.architecture} · ${action.profile}"
+
+    private data class Choice(
+        val action: BuildAction?,
+    )
+}

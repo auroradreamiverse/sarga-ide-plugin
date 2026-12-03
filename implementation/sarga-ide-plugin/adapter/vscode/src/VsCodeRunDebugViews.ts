@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import { serverCommand } from "./PackagedServers";
 import {
-    ActionGrant, ArtefactRef, ArtefactSummary, BuildOutput, BuildRequest, BuildRunRequest,
+    ActionGrant, ArtefactRef, ArtefactSummary, BuildAction, BuildOutput, BuildRequest, BuildRunRequest,
     LaunchRequest, OperationProgress, Page, RunDestination, RunRef, RunSession, TargetRef,
 } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
@@ -58,11 +58,46 @@ export class VsCodeRunDebugViews {
 
     private async build(location: unknown): Promise<void> {
         const target = await this.projects.activeTarget(location);
-        const request = target && await this.buildRequest(target);
+        const request = target && await this.chooseBuild(target);
         if (!request) return;
-        const result = await this.requests.run<BuildOutput>("sarga/build/start", request, "Building Sarga target");
-        this.receipts(result.produced);
         this.output.show(true);
+        const published = new Set<string>();
+        const publish = (outputs: readonly ArtefactRef[]) => {
+            for (const ref of outputs) {
+                const id = ref.receiptId ?? `${ref.uri}\0${ref.identity}`;
+                if (published.has(id)) continue;
+                published.add(id);
+                this.receipts([ref]);
+            }
+        };
+        const result = await this.requests.run<BuildOutput>("sarga/build/start", request, "Building Sarga target",
+            update => publish(update.outputs));
+        publish(result.produced);
+    }
+
+    private async chooseBuild(target: TargetRef): Promise<BuildRequest | undefined> {
+        const native = await this.requests.read<readonly BuildAction[]>("sarga/build/actions", target);
+        if (!native.length) return this.buildRequest(target);
+        const options: Array<vscode.QuickPickItem & { action?: BuildAction }> = native.map(action => ({
+            label: action.id,
+            description: `${action.variant} · ${action.platform} · ${action.architecture} · ${action.profile}`,
+            detail: `${action.roles.join(", ")} · ${action.toolchain} · ${action.stages.join(" → ")}`,
+            action,
+        }));
+        options.push({ label: "SDK compile command or Gradle task" });
+        const chosen = await vscode.window.showQuickPick(options, { title: "Sarga build action" });
+        if (!chosen) return undefined;
+        const action = chosen.action;
+        if (!action) return this.buildRequest(target);
+        if (action.prerequisites.length) throw new Error(action.prerequisites.map(item => item.message).join("\n"));
+        const role = action.roles[0];
+        if (!role) throw new Error("The SDK did not return a role for this build.");
+        const grant = await reviewGrant(target.workspace, action.id, action.selectionFingerprint,
+            "Build the selected SDK action?", `${target.module} · ${target.target}\n${chosen.description}\n${chosen.detail}\n${action.inputRevision}`);
+        return grant && {
+            target, action: action.id, variant: action.variant, role, platform: action.platform,
+            architecture: action.architecture, profile: action.profile, declaredAction: action, grant,
+        };
     }
 
     private async buildAndRun(location: unknown, debug: boolean): Promise<void> {

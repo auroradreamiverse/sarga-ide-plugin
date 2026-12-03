@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
@@ -34,6 +35,18 @@ internal class SdkExecutionProvider(
     private val declaredBuild = SdkNativeBuild(channel)
     private val missingCompileCommand = if ("compile" in channel.commands) null else "the native compile command"
 
+    @Suppress("TooGenericExceptionCaught")
+    override fun actions(target: TargetRef): Result<List<BuildAction>> =
+        try {
+            if (target.workspace == channel.workspace) {
+                declaredBuild.actions(target)
+            } else {
+                sdkFailure("sdk.workspace", "Select the active IDE workspace revision.")
+            }
+        } catch (failure: Exception) {
+            sdkFailure("sdk.build-actions", failure)
+        }
+
     override fun check(request: BuildRequest): Result<List<Diagnostic>> = try {
         if (!approved(request)) {
             sdkFailure("sdk.unapproved", "Select and approve the exact Sarga compile request.")
@@ -60,7 +73,9 @@ internal class SdkExecutionProvider(
                 channel.unsupported(feature)
             } else {
                 val output = channel.outputDirectory("build/sarga/ide/$id").resolve("code.jar")
-                val reply = execute(channel, projectCommand("compile", "--target", selector(request.target), "--jar", output.toString()))
+                val selection = selector(request.target)
+                val arguments = listOf("compile", "--target", selection, "--jar", output.toString())
+                val reply = execute(channel, listOf("-C", root.toString()) + arguments)
                 if (reply.exitCode != 0) {
                     mapper.failure(reply, request.target)
                 } else if (!Files.isRegularFile(output)) {
@@ -99,9 +114,9 @@ internal class SdkExecutionProvider(
             request.architecture in setOf("any", System.getProperty("os.arch"))
 
     private fun approved(request: BuildRequest): Boolean =
-        request.target.workspace == channel.workspace && request.grant.approvesSdkAction(request.target, request.action)
-
-    private fun projectCommand(vararg arguments: String): List<String> = listOf("-C", root.toString(), *arguments)
+        request.target.workspace == channel.workspace &&
+            request.declaredAction?.matches(request) != false &&
+            request.grant.approvesSdkAction(request.target, request.action, request.approvalFingerprint)
 
     private fun selector(target: TargetRef): String = "${target.module.trimEnd(':')}:${target.target}"
 }

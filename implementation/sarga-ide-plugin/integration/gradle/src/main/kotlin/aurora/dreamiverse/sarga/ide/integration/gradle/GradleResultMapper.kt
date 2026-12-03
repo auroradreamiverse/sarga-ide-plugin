@@ -118,7 +118,13 @@ class GradleResultMapper(
     ): TargetModel {
         val sourceSet = if (project.tasks.any { it.name == "sargaTest__$name" }) "test" else "main"
         val source = project.projectDirectory.toPath().resolve("src/$sourceSet/sarga")
-        val ref = TargetRef(workspace, project.path, name, sdkHome ?: "sarga", fingerprint, dialect)
+        val directory =
+            project.projectDirectory
+                .toPath()
+                .toAbsolutePath()
+                .normalize()
+                .toUri()
+        val ref = TargetRef(workspace, project.path, name, sdkHome ?: "sarga", fingerprint, dialect, directory)
         return TargetModel(
             ref,
             details?.sources ?: listOf(source.toUri()),

@@ -9,6 +9,7 @@ BuildService: "BuildService" {
   "- gradle: GradleAccess": ""
   "- sdk: SdkBuildAccess": ""
   "- route: BuildRoute": ""
+  "+ actions(target) → Result<List<BuildAction>>": ""
   "+ validate(request) → Result<List<Diagnostic>>": ""
   "+ build(request) → Operation<BuildOutput>": ""
 }

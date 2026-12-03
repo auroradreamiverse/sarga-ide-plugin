@@ -8,9 +8,12 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkBuildAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 
 class BuildService(private val gradle: GradleAccess, private val sdk: SdkBuildAccess) : BuildPort {
     private val route = BuildRoute()
+
+    override fun actions(target: TargetRef) = sdk.actions(target)
 
     override fun validate(request: BuildRequest): Result<List<Diagnostic>> = when (val choice = route.gradleRequest(request)) {
         is Result.Failure -> choice

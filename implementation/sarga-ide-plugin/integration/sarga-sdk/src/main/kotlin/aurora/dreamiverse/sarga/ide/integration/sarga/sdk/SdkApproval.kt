@@ -6,7 +6,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 internal fun ActionGrant.approvesSdkAction(
     target: TargetRef,
     action: String,
+    expectedFingerprint: String = target.graphFingerprint,
 ): Boolean =
     trusted && this.action == action && workspace == target.workspace &&
-        selectionFingerprint.isNotBlank() && selectionFingerprint == target.graphFingerprint &&
+        selectionFingerprint.isNotBlank() && selectionFingerprint == expectedFingerprint &&
         confirmation.isNotBlank()

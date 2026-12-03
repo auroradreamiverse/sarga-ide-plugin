@@ -13,6 +13,7 @@ export interface TargetRef {
     readonly sdk: string;
     readonly graphFingerprint: string;
     readonly dialect: SourceDialect;
+    readonly moduleRoot?: string;
 }
 
 export interface Diagnostic {
@@ -98,6 +99,20 @@ export interface ArtefactSummary {
     readonly ref: ArtefactRef;
 }
 
+export interface BuildAction {
+    readonly id: string;
+    readonly variant: string;
+    readonly roles: readonly string[];
+    readonly platform: string;
+    readonly architecture: string;
+    readonly profile: string;
+    readonly toolchain: string;
+    readonly inputRevision: string;
+    readonly stages: readonly string[];
+    readonly prerequisites: readonly Diagnostic[];
+    readonly selectionFingerprint: string;
+}
+
 export interface BuildRequest {
     readonly target: TargetRef;
     readonly variant: string;
@@ -107,6 +122,7 @@ export interface BuildRequest {
     readonly profile?: string;
     readonly action: string;
     readonly grant: ActionGrant;
+    readonly declaredAction?: BuildAction;
 }
 
 export interface BuildOutput {

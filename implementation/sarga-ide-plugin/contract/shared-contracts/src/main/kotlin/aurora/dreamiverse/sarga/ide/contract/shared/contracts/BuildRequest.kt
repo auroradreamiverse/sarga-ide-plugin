@@ -1,6 +1,10 @@
 package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
-/** Selects the exact target and the requested validated build action. */
+/**
+ * Selects the exact target and the requested validated build action.
+ *
+ * @property declaredAction The SDK catalogue selection approved for a native build.
+ */
 data class BuildRequest(
     val target: TargetRef,
     val variant: String,
@@ -10,4 +14,8 @@ data class BuildRequest(
     val profile: String?,
     val action: String,
     val grant: ActionGrant,
-)
+    val declaredAction: BuildAction? = null,
+) {
+    /** The input identity the editor reviewed for this build. */
+    val approvalFingerprint: String get() = declaredAction?.selectionFingerprint ?: target.graphFingerprint
+}

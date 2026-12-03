@@ -22,11 +22,18 @@ class SdkConnection internal constructor(
 ) : AutoCloseable {
     val handle: String get() = executable.toString()
     private val active = ConcurrentHashMap.newKeySet<Process>()
+    private val ideSessions = mutableMapOf<Path, SdkIdeSession>()
     private var closed = false
 
     internal val artefacts = SdkArtefactProvider(workspace)
     internal val runs = SdkRunProvider(this)
-    internal val ide by lazy { SdkIdeSession(this) }
+    internal val ide: SdkIdeSession get() = ideAt(Path.of(workspace.root).toRealPath())
+
+    @Synchronized
+    internal fun ideAt(root: Path): SdkIdeSession {
+        requireOpen()
+        return ideSessions.getOrPut(root) { SdkIdeSession(this, root) }
+    }
 
     @Synchronized
     internal fun outputDirectory(relative: String): Path {

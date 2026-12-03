@@ -60,6 +60,19 @@ IntellijRunDebugViews: "IntellijRunDebugViews" {
   "+ buildAndRun(file, debug)": ""
 }
 
+IntellijBuildChoices: "IntellijBuildChoices" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ choose(target, fallback) → BuildRequest?": ""
+  "- review(target, action) → BuildRequest?": ""
+}
+
+BuildChoice: "«record»\nIntellijBuildChoices.Choice" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ action: BuildAction?": ""
+}
+
 SargaRunConfigurationType: "SargaRunConfigurationType" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
@@ -122,6 +135,8 @@ IntellijProjectActions -> IntellijScaffoldChoices: "presents the SDK review"
 IntellijScaffoldChoices -> ScaffoldChoice: "presents choices"
 IntellijRequests -> SargaWorkflowServer: "sends typed requests"
 IntellijRunDebugViews -> IntellijRequests: "builds and runs"
+IntellijRunDebugViews -> IntellijBuildChoices: "selects reviewed builds"
+IntellijBuildChoices -> BuildChoice: "offers SDK actions"
 IntellijTesting -> IntellijRequests: "gets outcomes"
 SargaRunConfigurationType -> SargaRunConfiguration: "creates"
 SargaProgramRunner -> SargaRunConfiguration: "accepts"

@@ -7,6 +7,7 @@ SdkExecutionProvider: "SdkExecutionProvider" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ check(request) → Result<List<Diagnostic>>": ""
+  "+ actions(target) → Result<List<BuildAction>>": ""
   "+ build(request) → Operation<BuildOutput>": ""
 }
 
@@ -16,7 +17,22 @@ SdkNativeBuild: "SdkNativeBuild" {
   "+ supports(request) → Boolean": ""
   "+ check(request) → Result<List<Diagnostic>>": ""
   "+ run(request, operation) → Result<BuildOutput>": ""
-  "- action(requests, request) → Result<JsonNode>": ""
+  "- action(requests, request) → Result<BuildAction>": ""
+}
+
+SdkBuildCatalogue: "SdkBuildCatalogue" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ list(requests, target, projectRoot, variant) → Result<List<BuildAction>>": ""
+  "- fingerprint(target, projectRoot, action) → String": ""
+}
+
+SdkBuildScope: "«record»\nSdkBuildScope" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ root: Path": ""
+  "+ target: TargetRef": ""
+  "+ resolve(target) → SdkBuildScope": ""
 }
 
 SdkIdeRequests: "SdkIdeRequests" {
@@ -61,10 +77,14 @@ Receipt: "SdkBuildReceipts.Receipt" {
 }
 
 SdkExecutionProvider -> SdkNativeBuild: "routes declared builds"
-SdkNativeBuild -> SdkIdeRequests: "lists and starts the exact selection"
+SdkNativeBuild -> SdkBuildCatalogue: "reads and rechecks the approved catalogue action"
+SdkNativeBuild -> SdkBuildScope: "pins the project that declares the target"
+SdkBuildCatalogue -> SdkIdeRequests: "lists the selected target's actions"
+SdkNativeBuild -> SdkIdeRequests: "starts the exact selection"
 SdkNativeBuild -> SdkOperation: "forwards native progress and outcome"
 SdkNativeBuild -> SdkBuildReceipts: "retains published outputs"
 SdkIdeRequests -> SdkIdeOperation: "returns admission"
 SdkIdeOperation -> SdkIdeRequests: "observes and cancels in the pinned host"
+SdkBuildReceipts -> SdkBuildScope: "checks native target attribution"
 SdkOperation -> SdkIdeOperation: "requests cancellation"
 SdkBuildReceipts -> Receipt: "records and validates"
