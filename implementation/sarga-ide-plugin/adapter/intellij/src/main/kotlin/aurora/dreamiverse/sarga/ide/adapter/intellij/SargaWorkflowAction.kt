@@ -37,6 +37,7 @@ internal class SargaWorkflowAction : AnAction() {
                 "Sarga.InspectRuntime" -> run.inspect(file, false)
                 "Sarga.CaptureRuntime" -> run.inspect(file, true)
                 "Sarga.Tests" -> project.service<IntellijTesting>().run(file)
+                "Sarga.RetryTest" -> project.service<IntellijTesting>().retry(file)
                 "Sarga.Artefact" -> creative.artefact(file)
                 "Sarga.Pipeline" -> creative.pipeline(file, false)
                 "Sarga.RunPipeline" -> creative.pipeline(file, true)

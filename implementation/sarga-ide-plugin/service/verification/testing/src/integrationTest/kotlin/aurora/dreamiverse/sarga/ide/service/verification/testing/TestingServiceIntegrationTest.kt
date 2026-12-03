@@ -32,12 +32,26 @@ class TestingServiceIntegrationTest {
         GradleAdapter().use { gradle ->
             SargaSdkAdapter().use { sdk ->
                 val approval = ActionGrant(workspace, "gradle.import", true, "", "approved")
-                val model = success(gradle.readModel(workspace, approval).events().use { checkNotNull(it.toList().last().terminal) })
-                val smoke = model.project.targets.single { it.ref.target == "smoke" }.ref
-                val main = model.project.targets.single { it.ref.target == "main" }.ref
+                val model =
+                    success(
+                        gradle
+                            .readModel(
+                                workspace,
+                                approval,
+                            ).events()
+                            .use { checkNotNull(it.toList().last().terminal) },
+                    )
+                val smoke =
+                    model.project.targets
+                        .single { it.ref.target == "smoke" }
+                        .ref
+                val main =
+                    model.project.targets
+                        .single { it.ref.target == "main" }
+                        .ref
                 val service = TestingService(success(sdk.bind(smoke)).testing, gradle)
                 assertTrue(success(service.discover(main)).isEmpty())
-                val test = success(service.discover(smoke)).single()
+                val test = success(service.discover(smoke)).single { it.gradleTask != null }
                 assertEquals(":sargaTest__smoke", test.gradleTask)
 
                 val grant = ActionGrant(workspace, "testing.run", true, smoke.graphFingerprint, "approved")

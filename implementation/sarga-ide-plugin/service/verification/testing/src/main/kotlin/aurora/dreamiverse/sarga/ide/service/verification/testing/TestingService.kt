@@ -34,30 +34,59 @@ class TestingService(private val sdk: SdkTestAccess, gradle: GradleAccess) : Tes
     }
 
     override fun run(request: TestRunRequest): Operation<TestRunResult> {
-        val first = request.cases.firstOrNull() ?: return TestOperation.rejected(
-            testFailure("testing.selection", "Choose at least one test case."),
-        )
+        val first =
+            request.cases.firstOrNull() ?: return TestOperation.rejected(
+                testFailure("testing.selection", "Choose at least one test case."),
+            )
         val target = first.target
-        val grant = request.grant
-        if (!grant.trusted || grant.action != "testing.run" || grant.workspace != target.workspace ||
-            grant.confirmation.isBlank() || grant.selectionFingerprint.isBlank() || grant.selectionFingerprint != target.graphFingerprint) {
-            return TestOperation.rejected(testFailure("testing.unapproved", "Approve the exact test action."))
-        }
+        if (!approved(request.grant, target)) return unapproved()
         if (!validRequest(request, target)) {
-            return TestOperation.rejected(testFailure("testing.selection", "Choose test cases, build and destinations from the same project selection."))
+            return TestOperation.rejected(
+                testFailure(
+                    "testing.selection",
+                    "Choose test cases, build and destinations from the same project selection.",
+                ),
+            )
         }
         if (request.cases.any { it.gradleTask != null }) return gradleTests.run(request)
         if (request.destinations.isEmpty()) {
-            return TestOperation.rejected(testFailure("testing.destination", "Choose the destination for each native test run."))
+            return TestOperation.rejected(
+                testFailure("testing.destination", "Choose the destination for each native test run."),
+            )
         }
         return TestOperation(sdk.run(request), request, reports)
     }
 
-    override fun rerun(result: TestCaseResult, grant: ActionGrant): Operation<TestRunResult> =
+    override fun rerun(
+        result: TestCaseResult,
+        grant: ActionGrant,
+    ): Operation<TestRunResult> =
         when (val retry = reports.retry(result, grant)) {
-            is Result.Failure -> TestOperation.rejected(retry)
-            is Result.Success -> run(retry.value)
+            is Result.Failure -> {
+                TestOperation.rejected(retry)
+            }
+
+            is Result.Success -> {
+                if (result.native == null) {
+                    run(retry.value)
+                } else if (!approved(grant, result.test.target)) {
+                    unapproved()
+                } else {
+                    TestOperation(sdk.retry(retry.value, result), retry.value, reports)
+                }
+            }
         }
+
+    private fun approved(
+        grant: ActionGrant,
+        target: TargetRef,
+    ): Boolean =
+        grant.trusted && grant.action == "testing.run" && grant.workspace == target.workspace &&
+            grant.confirmation.isNotBlank() && grant.selectionFingerprint.isNotBlank() &&
+            grant.selectionFingerprint == target.graphFingerprint
+
+    private fun unapproved() =
+        TestOperation.rejected(testFailure("testing.unapproved", "Approve the exact test action."))
 
     override fun compare(request: ResultComparison): Result<ComparisonView> {
         if (!validReceipt(request.before) || !validReceipt(request.after) || request.kind.isBlank()) {

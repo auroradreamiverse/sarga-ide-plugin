@@ -13,19 +13,25 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkDeliveryAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkTestAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
 
 internal class SdkResultProvider(private val channel: SdkConnection) :
     SdkTestAccess, SdkDeliveryAccess {
-    override fun discover(target: TargetRef): Result<List<TestCaseRef>> =
-        channel.unsupported("typed test discovery")
+    private val tests = SdkTesting(channel)
+    private val evidence = SdkTestEvidence(channel)
 
-    override fun run(request: TestRunRequest): Operation<TestRunResult> =
-        channel.unsupportedOperation("native test cases and destination matrix execution")
+    override fun discover(target: TargetRef): Result<List<TestCaseRef>> = tests.discover(target)
 
-    override fun compare(request: ResultComparison): Result<ComparisonView> =
-        channel.unsupported("structured test or performance evidence comparison")
+    override fun run(request: TestRunRequest): Operation<TestRunResult> = tests.run(request)
+
+    override fun retry(
+        request: TestRunRequest,
+        previous: TestCaseResult,
+    ): Operation<TestRunResult> = tests.retry(request, previous)
+
+    override fun compare(request: ResultComparison): Result<ComparisonView> = evidence.compare(request)
 
     override fun channels(target: TargetRef): Result<List<DeliveryChannel>> =
         channel.unsupported("distribution channel discovery")

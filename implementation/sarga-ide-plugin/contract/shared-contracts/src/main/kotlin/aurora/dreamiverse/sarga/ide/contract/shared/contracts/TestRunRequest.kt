@@ -6,4 +6,8 @@ data class TestRunRequest(
     val build: ArtefactRef?,
     val destinations: List<RunDestination>,
     val grant: ActionGrant,
+    /** Selected SDK evidence mode for a native test. */
+    val mode: String? = null,
+    /** Roles selected from the SDK catalogue. */
+    val roleIds: List<String> = emptyList(),
 )

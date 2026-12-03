@@ -50,6 +50,7 @@
                 <action id="Sarga.InspectRuntime" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Inspect Sarga Runtime"/>
                 <action id="Sarga.CaptureRuntime" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Capture Sarga Runtime"/>
                 <action id="Sarga.Tests" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Run Sarga Tests"/>
+                <action id="Sarga.RetryTest" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Retry Sarga Test Cell"/>
             </group>
             <group id="Sarga.Workflows.Creative" text="Artefacts and Creative Workflows" popup="true">
                 <action id="Sarga.Artefact" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Inspect Saved Sarga Artefact"/>

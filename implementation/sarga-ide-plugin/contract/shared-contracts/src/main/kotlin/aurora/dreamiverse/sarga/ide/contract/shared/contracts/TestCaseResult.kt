@@ -11,4 +11,6 @@ data class TestCaseResult(
     val evidence: List<ArtefactRef>,
     val taskPhase: OperationPhase? = null,
     val build: ArtefactRef? = null,
+    /** Attribution and evidence for a cell run by the SDK. */
+    val native: NativeTestCell? = null,
 )

@@ -243,6 +243,11 @@ export interface TestCaseRef {
     readonly target: TargetRef;
     readonly roles: readonly string[];
     readonly gradleTask?: string;
+    readonly native?: {
+        readonly modes: readonly string[];
+        readonly destinationIds: readonly string[];
+        readonly source?: string;
+    };
 }
 
 export interface TestCaseResult {
@@ -253,6 +258,16 @@ export interface TestCaseResult {
     readonly diagnostics: readonly Diagnostic[];
     readonly evidence: readonly ArtefactRef[];
     readonly taskPhase?: string;
+    readonly build?: ArtefactRef;
+    readonly native?: {
+        readonly matrixId: string;
+        readonly cellId: string;
+        readonly roleId: string;
+        readonly mode: string;
+        readonly retryOf?: string;
+        readonly assertions: readonly { readonly id: string; readonly passed: boolean; readonly message?: string }[];
+        readonly logs: readonly string[];
+    };
 }
 
 export interface TestRunResult {

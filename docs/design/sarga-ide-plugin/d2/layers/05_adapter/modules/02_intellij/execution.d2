@@ -127,6 +127,8 @@ IntellijTesting: "IntellijTesting" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ run(file)": ""
   "+ show(test, destinations, result)": ""
+  "+ retry(file)": ""
+  "- selectNative(test) → CaseSelection?": ""
 }
 
 SargaProjectAction -> IntellijProjectActions: "selects context"
@@ -188,3 +190,14 @@ SargaRuntimeServer: "«interface»\nSargaRuntimeServer" {
 
 IntellijRunDebugViews -> IntellijRuntimeInspection: "opens runtime evidence"
 IntellijRuntimeInspection -> SargaRuntimeServer: "compares selected captures"
+
+CaseSelection: "CaseSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ build: ArtefactRef?": ""
+  "+ destinations: List<RunDestination>": ""
+  "+ mode: String?": ""
+  "+ roles: List<String>": ""
+}
+
+IntellijTesting -> CaseSelection: "reviews native test choices"

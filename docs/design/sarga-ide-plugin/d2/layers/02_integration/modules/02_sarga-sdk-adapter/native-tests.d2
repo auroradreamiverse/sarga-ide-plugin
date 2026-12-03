@@ -1,0 +1,56 @@
+# Native test catalogue, matrix and retained evidence
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkResultProvider: "SdkResultProvider" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ discover(target)": ""
+  "+ run(request)": ""
+  "+ retry(request, previous)": ""
+  "+ compare(request)": ""
+}
+
+SdkTesting: "SdkTesting" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ discover(target)": ""
+  "+ run(request) → Operation<TestRunResult>": ""
+  "+ retry(request, previous) → Operation<TestRunResult>": ""
+}
+
+SdkTestCatalogue: "SdkTestCatalogue" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ discover(target, build?) → Result<List<TestCaseRef>>": ""
+}
+
+ReviewedTestMatrix: "ReviewedTestMatrix" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ build: ArtefactRef": ""
+  "+ revision: String": ""
+  "+ roles: List<String>": ""
+  "+ mode: String": ""
+  "+ start(request) → Map<String, Any>": ""
+}
+
+SdkTestMatrix: "SdkTestMatrix" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ observe(operation, native, prior?) → Result<TestRunResult>": ""
+}
+
+SdkTestEvidence: "SdkTestEvidence" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ compare(request) → Result<ComparisonView>": ""
+}
+
+SdkResultProvider -> SdkTesting: "tests"
+SdkResultProvider -> SdkTestEvidence: "evidence"
+SdkTesting -> SdkTestCatalogue: "resolves cases and build"
+SdkTesting -> ReviewedTestMatrix: "pins approved choices"
+SdkTesting -> SdkTestMatrix: "observes and retries"
+SdkTestMatrix -> ReviewedTestMatrix: "correlates identity"

@@ -11,44 +11,107 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
 
 internal class TestResults {
-    fun reconcile(request: TestRunRequest, result: TestRunResult): Result<TestRunResult> {
-        val cells = result.cases.map { Triple(it.test, it.destination.id, it.run?.role) }
+    fun reconcile(
+        request: TestRunRequest,
+        result: TestRunResult,
+    ): Result<TestRunResult> {
+        val cells = result.cases.map { Triple(it.test, it.destination.id, it.native?.roleId ?: it.run?.role) }
         return if (result.id.isNotBlank() && result.request == request && cells.distinct().size == cells.size &&
-            result.cases.all { verifies(it, request) }) Result.success(result)
-        else testFailure("testing.result-mismatch", "The returned test records do not match the selected cases and destinations.")
+            result.cases.all { verifies(it, request) }
+        ) {
+            Result.success(result)
+        } else {
+            testFailure(
+                "testing.result-mismatch",
+                "The returned test records do not match the selected cases and destinations.",
+            )
+        }
     }
 
-    private fun verifies(case: TestCaseResult, request: TestRunRequest): Boolean {
-        val run = case.run
-        val build = case.build ?: run?.build
-        return case.test in request.cases && case.destination in request.destinations &&
-            case.status in statuses && case.duration?.isNegative != true &&
-            (build == null || validReceipt(build) && build.target?.workspace == case.test.target.workspace) &&
-            (request.build == null || build == request.build || build == null && case.status in incomplete) &&
-            (run == null || run.id.isNotBlank() && run.destinationId == case.destination.id &&
-                run.role.isNotBlank() && (case.test.roles.isEmpty() || run.role in case.test.roles) && run.build == build) &&
+    private fun verifies(
+        case: TestCaseResult,
+        request: TestRunRequest,
+    ): Boolean =
+        case.test in request.cases &&
+            case.destination in request.destinations &&
+            case.status in statuses &&
+            case.duration?.isNegative != true &&
+            verifyBuild(case, request) &&
+            verifyRun(case, request) &&
             case.evidence.all { validReceipt(it) && it.target?.workspace == case.test.target.workspace }
+
+    private fun verifyBuild(
+        case: TestCaseResult,
+        request: TestRunRequest,
+    ): Boolean {
+        val build = case.build ?: case.run?.build
+        return (build == null || (validReceipt(build) && build.target?.workspace == case.test.target.workspace)) &&
+            (request.build == null || build == request.build || (build == null && case.status in incomplete))
     }
 
-    fun retry(result: TestCaseResult, grant: ActionGrant): Result<TestRunRequest> {
-        if (result.status !in retryable || result.destination.id.isBlank() || result.test.id.isBlank()) {
-            return testFailure("testing.retry", "Choose a failed, interrupted or unreported test result.")
-        }
+    private fun verifyRun(
+        case: TestCaseResult,
+        request: TestRunRequest,
+    ): Boolean {
+        val run = case.run
+        val native = case.native
+        val sameRun =
+            run == null || (
+                run.id.isNotBlank() && run.destinationId == case.destination.id && run.role.isNotBlank() &&
+                    (case.test.roles.isEmpty() || run.role in case.test.roles) && run.build == (case.build ?: run.build)
+            )
+        return sameRun && (
+            native == null ||
+                (native.roleId in case.test.roles && (request.roleIds.isEmpty() || native.roleId in request.roleIds))
+        )
+    }
+
+    fun retry(
+        result: TestCaseResult,
+        grant: ActionGrant,
+    ): Result<TestRunRequest> {
         val build = result.build ?: result.run?.build
-        if (build != null && (!validReceipt(build) || build.target?.workspace != result.test.target.workspace)) {
-            return testFailure("testing.retry-build", "The original test build receipt is unavailable.")
+        val native = result.native
+        return when {
+            result.status !in retryable || result.destination.id.isBlank() || result.test.id.isBlank() -> {
+                testFailure("testing.retry", "Choose a failed, interrupted or unreported test result.")
+            }
+
+            build != null && (!validReceipt(build) || build.target?.workspace != result.test.target.workspace) -> {
+                testFailure("testing.retry-build", "The original test build receipt is unavailable.")
+            }
+
+            else -> {
+                Result.success(
+                    TestRunRequest(
+                        listOf(result.test),
+                        build,
+                        listOf(result.destination),
+                        grant,
+                        native?.mode,
+                        listOfNotNull(native?.roleId),
+                    ),
+                )
+            }
         }
-        return Result.success(TestRunRequest(listOf(result.test), build, listOf(result.destination), grant))
     }
 
     fun compare(request: ResultComparison): Result<ComparisonView> {
         val before = request.before
         val after = request.after
         if (!validReceipt(before) || !validReceipt(after) || request.kind !in comparisonKinds) {
-            return testFailure("testing.comparison", "Choose two attributable test, build, package or performance receipts.")
+            return testFailure(
+                "testing.comparison",
+                "Choose two attributable test, build, package or performance receipts.",
+            )
         }
         val changes = linkedMapOf<String, String>()
-        fun compare(property: String, left: Any?, right: Any?) {
+
+        fun compare(
+            property: String,
+            left: Any?,
+            right: Any?,
+        ) {
             if (left != right) changes[property] = "${left ?: "unreported"} → ${right ?: "unreported"}"
         }
         compare("project", before.target?.workspace?.root, after.target?.workspace?.root)
@@ -58,16 +121,17 @@ internal class TestResults {
         compare("format", before.format, after.format)
         compare("content", before.identity, after.identity)
         compare("producer", before.producer, after.producer)
-        val diagnostic = testDiagnostic(
-            "testing.receipt-comparison",
-            "The saved receipts expose metadata. Native assertions, hardware settings and timings require a typed report.",
-            "info",
-        )
+        val diagnostic =
+            testDiagnostic(
+                "testing.receipt-comparison",
+                "The saved receipts expose metadata. Native assertions, hardware settings and timings require a typed report.",
+                "info",
+            )
         return Result.success(ComparisonView(before, after, changes, listOf(diagnostic)))
     }
 
     private companion object {
-        val incomplete = setOf("skipped", "cancelled", "not-run", "unreported")
+        val incomplete = setOf("skipped", "cancelled", "not-run", "unreported", "observed")
         val statuses = incomplete + setOf("passed", "failed")
         val retryable = incomplete + "failed"
         val comparisonKinds = setOf("test", "build", "package", "performance")

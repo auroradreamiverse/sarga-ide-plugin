@@ -124,6 +124,10 @@ internal class SdkTargetCapabilities(
                 "storyboards.produce" to "board-scoped storyboard production",
                 "media.query" to "typed media preview",
                 "media.render" to "range rendering",
+                "tests.discover" to "typed test discovery",
+                "tests.start" to "native test cases and destination matrix execution",
+                "tests.retry" to "native test cell retry",
+                "evidence.compare" to "structured test or performance evidence comparison",
                 NATIVE_EDITOR_OPEN to "native asset handoff",
             )
     }

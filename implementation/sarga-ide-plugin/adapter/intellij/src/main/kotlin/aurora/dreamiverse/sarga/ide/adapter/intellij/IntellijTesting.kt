@@ -1,11 +1,15 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
 import com.intellij.execution.Executor
 import com.intellij.execution.configurations.RunProfile
 import com.intellij.execution.executors.DefaultRunExecutor
@@ -25,6 +29,8 @@ import com.intellij.openapi.vfs.VirtualFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 @Service(Service.Level.PROJECT)
@@ -32,42 +38,175 @@ internal class IntellijTesting(private val project: Project) {
     private val requests get() = project.service<IntellijRequests>()
     private val projects get() = project.service<IntellijProjectActions>()
 
+    private val outcomes = ConcurrentHashMap<TargetRef, List<TestCaseResult>>()
+
     suspend fun run(file: VirtualFile?) {
         val target = projects.activeTarget(file) ?: return
         val tests = requests.query<List<TestCaseRef>>(target, SargaWorkflowServer::tests)
         val selected = requests.choose("Sarga Test Case", tests) { "${it.suite} · ${it.id}" } ?: return
-        val destinations = if (selected.gradleTask != null) emptyList() else {
-            val available = requests.read { it.destinationOptions(RunDestinationQuery(target, legacyOnly = true)) }
-            requests.chooseMultiple("Sarga Test Destinations", available) { "${it.id} · ${it.platform} · ${it.architecture}" }
-                .ifEmpty { return }
+        val chosen = if (selected.gradleTask != null) CaseSelection() else selectNative(selected)
+        chosen?.let { reviewRun(selected, it) }
+    }
+
+    suspend fun retry(file: VirtualFile?) {
+        val target = projects.activeTarget(file) ?: return
+        val choices = outcomes[target].orEmpty().filter { it.status == "failed" || it.status == "cancelled" }
+        check(choices.isNotEmpty()) { "Run a Sarga test and select a failed or interrupted cell to retry." }
+        requests
+            .choose("Retry Sarga Test Cell", choices) { choice ->
+                listOfNotNull(choice.test.id, choice.destination.id, choice.native?.roleId).joinToString(" · ")
+            }?.let { reviewRetry(target, it) }
+    }
+
+    private suspend fun reviewRetry(
+        target: TargetRef,
+        choice: TestCaseResult,
+    ) {
+        val detail =
+            listOfNotNull(
+                choice.test.id,
+                choice.destination.id,
+                choice.native?.roleId,
+                choice.native?.cellId,
+                choice.build?.identity,
+            ).joinToString("\n")
+        val grant =
+            requests.review(
+                target.workspace,
+                "testing.run",
+                target.graphFingerprint,
+                "Retry this Sarga test cell?\n$detail",
+            )
+        if (grant != null) {
+            execute(choice.test, listOf(choice.destination), Confirmed(choice, grant), SargaWorkflowServer::rerunTest)
         }
-        val selection = "${selected.suite} · ${selected.id}\n${destinations.joinToString { it.id }}"
-        val grant = requests.review(target.workspace, "testing.run", target.graphFingerprint, "Run this Sarga test?\n$selection") ?: return
-        val request = TestRunRequest(listOf(selected), null, destinations, grant)
+    }
+
+    private suspend fun reviewRun(
+        test: TestCaseRef,
+        selection: CaseSelection,
+    ) {
+        val target = test.target
+        val detail =
+            listOfNotNull(
+                "${test.suite} · ${test.id}",
+                selection.build?.identity,
+                selection.mode,
+                selection.roles.joinToString(),
+                selection.destinations.joinToString { it.id },
+            ).filter(String::isNotBlank).joinToString("\n")
+        val grant =
+            requests.review(
+                target.workspace,
+                "testing.run",
+                target.graphFingerprint,
+                "Run this Sarga test?\n$detail",
+            )
+        if (grant != null) {
+            val request =
+                TestRunRequest(
+                    listOf(test),
+                    selection.build,
+                    selection.destinations,
+                    grant,
+                    selection.mode,
+                    selection.roles,
+                )
+            execute(test, selection.destinations, request, SargaWorkflowServer::runTests)
+        }
+    }
+
+    private suspend fun selectNative(test: TestCaseRef): CaseSelection? {
+        val native = checkNotNull(test.native) { "The selected case has no SDK test catalogue entry." }
+        val mode =
+            native.modes.singleOrNull() ?: requests.choose("Test Evidence Mode", native.modes) { it } ?: return null
+        val available =
+            requests
+                .read { it.destinationOptions(RunDestinationQuery(test.target)) }
+                .filter { it.id in native.destinationIds }
+        val destinations = selectDestinations(available)
+        val roles =
+            if (test.roles.size ==
+                1
+            ) {
+                test.roles
+            } else {
+                requests.chooseMultiple("Sarga Test Roles", test.roles) { it }
+            }
+        return if (destinations.isEmpty() || roles.isEmpty()) {
+            null
+        } else {
+            selectBuild(test.target)?.let { CaseSelection(it, destinations, mode, roles) }
+        }
+    }
+
+    private suspend fun selectDestinations(available: List<RunDestination>): List<RunDestination> =
+        if (available.size == 1) {
+            available
+        } else {
+            requests.chooseMultiple(
+                "Sarga Test Destinations",
+                available,
+            ) { "${it.id} · ${it.platform} · ${it.architecture}" }
+        }
+
+    private suspend fun selectBuild(target: TargetRef): ArtefactRef? {
+        val current =
+            readSavedArtefacts(requests, target, "jvm-class-archive")
+                .filter { it.isAvailable() && it.ref.receiptId != null }
+                .map { it.ref }
+        check(current.isNotEmpty()) { "Compile the selected Sarga test target to publish a test build receipt." }
+        return requests.choose("Sarga Test Build", current) { "${it.receiptId} · ${it.identity}" }
+    }
+
+    private suspend fun execute(
+        test: TestCaseRef,
+        destinations: List<RunDestination>,
+        request: Any,
+        send: SargaWorkflowServer.(JsonElement) -> CompletableFuture<JsonObject>,
+    ) {
         val partial = AtomicReference<TestRunResult?>()
         try {
-            val result = requests.run<TestRunResult>("Run Sarga Test", request, {
-                it.snapshot?.let { value -> partial.set(decode(value)) }
-            }, SargaWorkflowServer::runTests)
-            show(selected, destinations, result)
+            val result =
+                requests.run<TestRunResult>("Run Sarga Test", request, {
+                    it.snapshot?.let { value -> partial.set(decode(value)) }
+                }, send)
+            show(test, destinations, result)
         } catch (problem: Exception) {
             withContext(NonCancellable) {
                 val last = partial.get()
-                if (last != null && !project.isDisposed) show(selected, destinations, last)
+                if (last != null && !project.isDisposed) show(test, destinations, last)
             }
             throw problem
         }
     }
 
-    private suspend fun show(test: TestCaseRef, destinations: List<RunDestination>, result: TestRunResult) = withContext(Dispatchers.EDT) {
+    private data class CaseSelection(
+        val build: ArtefactRef? = null,
+        val destinations: List<RunDestination> = emptyList(),
+        val mode: String? = null,
+        val roles: List<String> = emptyList(),
+    )
+
+    private suspend fun show(
+        test: TestCaseRef,
+        destinations: List<RunDestination>,
+        result: TestRunResult,
+    ) = withContext(Dispatchers.EDT) {
         if (project.isDisposed) return@withContext
         val executor = DefaultRunExecutor.getRunExecutorInstance()
         val title = "Sarga Tests · ${test.suite}"
-        val profile = object : RunProfile {
-            override fun getName() = title
-            override fun getIcon() = null
-            override fun getState(executor: Executor, environment: ExecutionEnvironment) = null
-        }
+        val profile =
+            object : RunProfile {
+                override fun getName() = title
+
+                override fun getIcon() = null
+
+                override fun getState(
+                    executor: Executor,
+                    environment: ExecutionEnvironment,
+                ) = null
+            }
         val properties = SMTRunnerConsoleProperties(project, profile, "Sarga", executor)
         val console = SMTestRunnerConnectionUtil.createConsole(properties)
         val descriptor = RunContentDescriptor(console, null, console.component, title)
@@ -77,15 +216,22 @@ internal class IntellijTesting(private val project: Project) {
         val root = form.testsRootNode
         root.setStarted()
         form.onTestingStarted(root)
-        val outcomes = if (destinations.isEmpty()) {
-            if (result.cases.isEmpty()) listOf("Local Gradle" to null)
-            else result.cases.map { it.destination.id to it }
-        } else destinations.map { destination ->
-            destination.id to result.cases.firstOrNull { it.test.id == test.id && it.destination == destination }
+        outcomes.compute(test.target) { _, prior ->
+            (prior.orEmpty().filterNot { it.test.id == test.id && it.test.suite == test.suite } + result.cases)
         }
-        result.diagnostics.forEach { diagnostic -> root.addOutput("${diagnostic.code}: ${diagnostic.message}\n", ProcessOutputTypes.STDERR) }
-        for ((destination, outcome) in outcomes) {
-            val proxy = SMTestProxy("${test.id} · $destination", false, test.source?.uri?.toString())
+        val cells =
+            if (result.cases.isNotEmpty()) {
+                result.cases.map { it.destination.id to it }
+            } else {
+                destinations.map { it.id to null }.ifEmpty { listOf("Local Gradle" to null) }
+            }
+        result.diagnostics.forEach { diagnostic ->
+            root.addOutput("${diagnostic.code}: ${diagnostic.message}\n", ProcessOutputTypes.STDERR)
+        }
+        for ((destination, outcome) in cells) {
+            val label = listOfNotNull(test.id, destination, outcome?.native?.roleId).joinToString(" · ")
+            val source = test.source?.uri ?: test.native?.source
+            val proxy = SMTestProxy(label, false, source?.toString())
             root.addChild(proxy)
             proxy.setStarted()
             form.onTestStarted(proxy)
@@ -101,16 +247,43 @@ internal class IntellijTesting(private val project: Project) {
         form.onTestingFinished(root)
     }
 
-    private fun report(test: SMTestProxy, outcome: TestCaseResult?) {
+    private fun report(
+        test: SMTestProxy,
+        outcome: TestCaseResult?,
+    ) {
         val detail = outcome?.diagnostics.orEmpty().joinToString("\n") { "${it.code}: ${it.message}" }
         outcome?.duration?.toMillis()?.let(test::setDuration)
         outcome?.evidence.orEmpty().forEach { test.addOutput("${it.format} · ${it.uri}\n", ProcessOutputTypes.STDOUT) }
+        outcome?.native?.assertions.orEmpty().forEach { assertion ->
+            val state = if (assertion.passed) "Passed" else "Failed"
+            test.addOutput("$state · ${assertion.id} ${assertion.message.orEmpty()}\n", ProcessOutputTypes.STDOUT)
+        }
+        outcome
+            ?.native
+            ?.logs
+            .orEmpty()
+            .forEach { log -> test.addOutput("Log · $log\n", ProcessOutputTypes.STDOUT) }
         when (outcome?.status) {
-            "passed" -> Unit
-            "failed" -> test.setTestFailed(detail.ifBlank { "Sarga reported a failed assertion." }, "", false)
-            "error" -> test.setTestFailed(detail.ifBlank { "Sarga reported a test infrastructure failure." }, "", true)
-            "cancelled" -> test.setTerminated()
-            else -> test.setTestIgnored(outcome?.status ?: "Unreported", detail.ifBlank { "No assertion outcome was reported." })
+            "passed" -> {}
+
+            "failed" -> {
+                test.setTestFailed(detail.ifBlank { "Sarga reported a failed assertion." }, "", false)
+            }
+
+            "error" -> {
+                test.setTestFailed(detail.ifBlank { "Sarga reported a test infrastructure failure." }, "", true)
+            }
+
+            "cancelled" -> {
+                test.setTerminated()
+            }
+
+            else -> {
+                test.setTestIgnored(
+                    outcome?.status ?: "Unreported",
+                    detail.ifBlank { "No assertion outcome was reported." },
+                )
+            }
         }
     }
 }

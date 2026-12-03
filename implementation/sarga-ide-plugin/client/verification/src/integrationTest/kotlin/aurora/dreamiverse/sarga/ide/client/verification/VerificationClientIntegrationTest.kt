@@ -37,7 +37,7 @@ class VerificationClientIntegrationTest {
                 val targets = success(terminal(gradle.readModel(workspace, approval))).project.targets
                 val smoke = targets.single { it.ref.target == "smoke" }.ref
                 val client = VerificationClient(TestingService(success(sdk.bind(smoke)).testing, gradle))
-                val test = success(client.discover(smoke)).single()
+                val test = success(client.discover(smoke)).single { it.gradleTask != null }
                 assertEquals(":sargaTest__smoke", test.gradleTask)
                 assertEquals(smoke, test.target)
 

@@ -8,4 +8,6 @@ data class TestCaseRef(
     val roles: List<String>,
     val source: SourceSpan?,
     val gradleTask: String? = null,
+    /** Native catalogue constraints for this case when it was discovered through the SDK. */
+    val native: NativeTestCase? = null,
 )

@@ -21,6 +21,7 @@ TestCaseRef: "«record»\nTestCaseRef" {
   "+ roles: List<String>": ""
   "+ source: SourceSpan?": ""
   "+ gradleTask: String?": ""
+  "+ native: NativeTestCase?": ""
 }
 
 TestRunRequest: "«record»\nTestRunRequest" {
@@ -30,6 +31,8 @@ TestRunRequest: "«record»\nTestRunRequest" {
   "+ build: ArtefactRef?": ""
   "+ destinations: List<RunDestination>": ""
   "+ grant: ActionGrant": ""
+  "+ mode: String?": ""
+  "+ roleIds: List<String>": ""
 }
 
 TestCaseResult: "«record»\nTestCaseResult" {
@@ -44,6 +47,7 @@ TestCaseResult: "«record»\nTestCaseResult" {
   "+ evidence: List<ArtefactRef>": ""
   "+ taskPhase: OperationPhase?": ""
   "+ build: ArtefactRef?": ""
+  "+ native: NativeTestCell?": ""
 }
 
 TestRunResult: "«record»\nTestRunResult" {
@@ -60,3 +64,34 @@ TestRunRequest -> TestCaseRef: "uses" {style.stroke-width: 2}
 TestCaseResult -> TestCaseRef: "uses" {style.stroke-width: 2}
 TestRunResult -> TestRunRequest: "uses" {style.stroke-width: 2}
 TestRunResult -> TestCaseResult: "uses" {style.stroke-width: 2}
+
+NativeTestCase: "NativeTestCase" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ catalogueRevision: String": ""
+  "+ modes: List<String>": ""
+  "+ destinationIds: List<String>": ""
+  "+ eligibleBuildIds: List<String>": ""
+  "+ source: Uri?": ""
+}
+
+NativeTestCell: "NativeTestCell" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ matrixId, cellId, selectionRevision": ""
+  "+ roleId, mode, retryOf": ""
+  "+ assertions: List<NativeTestAssertion>": ""
+  "+ logs: List<Uri>": ""
+}
+
+NativeTestAssertion: "NativeTestAssertion" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ passed: Boolean": ""
+  "+ message: String?": ""
+}
+
+TestCaseRef -> NativeTestCase: "published catalogue"
+TestCaseResult -> NativeTestCell: "native result"
+NativeTestCell -> NativeTestAssertion: "observed assertions"

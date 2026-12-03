@@ -1,0 +1,68 @@
+package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
+
+/** Reconciles the editor's approved case identities with the build-bound SDK catalogue. */
+internal fun reviewedTests(
+    request: TestRunRequest,
+    build: ArtefactRef,
+    current: List<TestCaseRef>,
+): ReviewedTestMatrix? {
+    val selected =
+        request.cases.mapNotNull { test ->
+            current.singleOrNull { it.target == test.target && it.suite == test.suite && it.id == test.id }
+        }
+    if (!distinctSelection(request) || selected.size != request.cases.size) return null
+    val native = selected.mapNotNull { it.native }
+    val revision = native.map { it.catalogueRevision }.distinct().singleOrNull()
+    val roles = request.roleIds.ifEmpty { selected.flatMap { it.roles }.distinct() }
+    val mode = request.mode ?: selectedModes(selected).singleOrNull()
+    return if (
+        revision != null && mode != null &&
+        admits(request, build, selected, roles, mode)
+    ) {
+        ReviewedTestMatrix(build, revision, roles, mode)
+    } else {
+        null
+    }
+}
+
+private fun admits(
+    request: TestRunRequest,
+    build: ArtefactRef,
+    cases: List<TestCaseRef>,
+    roles: List<String>,
+    mode: String,
+): Boolean =
+    roles.isNotEmpty() &&
+        cases.all { test ->
+            val declaration = test.native
+            declaration != null &&
+                mode in declaration.modes &&
+                build.receiptId in declaration.eligibleBuildIds &&
+                test.roles.containsAll(roles) &&
+                request.destinations.all { it.id in declaration.destinationIds }
+        }
+
+private fun selectedModes(cases: List<TestCaseRef>): Set<String> =
+    cases
+        .map {
+            it.native
+                ?.modes
+                .orEmpty()
+                .toSet()
+        }.reduce(Set<String>::intersect)
+
+private fun distinctSelection(request: TestRunRequest): Boolean =
+    request.cases.isNotEmpty() && request.cases
+        .map { it.id }
+        .distinct()
+        .size == request.cases.size &&
+        request.destinations.isNotEmpty() &&
+        request.destinations
+            .map { it.id }
+            .distinct()
+            .size == request.destinations.size &&
+        request.roleIds.distinct().size == request.roleIds.size
