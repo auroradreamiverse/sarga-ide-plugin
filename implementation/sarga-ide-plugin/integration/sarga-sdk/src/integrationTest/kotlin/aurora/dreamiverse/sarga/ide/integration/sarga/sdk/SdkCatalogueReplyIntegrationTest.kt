@@ -10,6 +10,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -80,18 +81,22 @@ class SdkCatalogueReplyIntegrationTest {
         SargaSdkAdapter().use { adapter ->
             val providers = value(adapter.bind(target))
             val query = PipelineQuery(target, ":acting-preview", null, grant(target, "pipeline.discover"))
-            Files.writeString(fault, "pipeline-missing-count")
-            assertFailure(providers.pipelines.discover(query), "pipeline.catalogue", "invalid pipeline catalogue page")
-            Files.writeString(fault, "pipeline-missing-name")
-            assertFailure(providers.pipelines.discover(query), "pipeline.catalogue", "catalogue row lacks name")
-            Files.writeString(fault, "pipeline-trailing-document")
-            assertFailure(providers.pipelines.discover(query), "pipeline.catalogue", "invalid pipeline catalogue page")
-            Files.writeString(fault, "pipeline-text-run-status")
-            assertFailure(providers.pipelines.discover(query), "pipeline.catalogue", "lacks a runnable status")
-            Files.writeString(fault, "pipeline-text-project-version")
-            assertFailure(providers.pipelines.discover(query), "pipeline.catalogue", "lacks a valid version")
-            Files.writeString(fault, "pipeline-zero-project-version")
-            assertFailure(providers.pipelines.discover(query), "pipeline.catalogue", "lacks a valid version")
+            val faults =
+                mapOf(
+                    "pipeline-missing-count" to "invalid pipeline catalogue page",
+                    "pipeline-missing-name" to "catalogue row lacks name",
+                    "pipeline-trailing-document" to "invalid pipeline catalogue page",
+                    "pipeline-text-run-status" to "lacks a runnable status",
+                    "pipeline-text-project-version" to "lacks a valid version",
+                    "pipeline-zero-project-version" to "lacks a valid version",
+                    "pipeline-blank-origin" to "catalogue row lacks origin",
+                    "pipeline-overflowing-version" to "lacks a valid version",
+                    "pipeline-empty-library-version" to "lacks a valid version",
+                )
+            for ((mode, message) in faults) {
+                Files.writeString(fault, mode)
+                assertFailure(providers.pipelines.discover(query), "pipeline.catalogue", message)
+            }
 
             val build =
                 BuildRequest(target, target.target, "pipeline", "jvm", "any", null, "compile", grant(target, "compile"))
@@ -128,15 +133,60 @@ class SdkCatalogueReplyIntegrationTest {
             Files.writeString(fault, "missing-operation-search")
             assertTrue(value(adapter.check(build)).isEmpty())
             assertFalse(Files.exists(project.root.resolve("build/sarga/ide")))
+
+            adapter.close(target.workspace)
+            Files.writeString(fault, "missing-pipeline-list")
+            val pipelines = value(adapter.bind(target)).pipelines
+            val blank = PipelineQuery(target, " ", null, grant(target, "pipeline.discover"))
+            assertFailure(pipelines.discover(blank), "sdk.unsupported", "pipeline list")
+            assertEquals(
+                ":acting-preview",
+                value(pipelines.discover(blank.copy(term = ":acting-preview"))).items.single().id,
+            )
         }
     }
 
-    private fun registerPreview(project: Path) {
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
+    fun rejectsDuplicateRowsAndRefreshesWhenTheDeclarationsChangeDuringDiscovery() {
+        val project = InstalledSdkProject(root)
+        val launcher = writeSdkLauncher(root, "/sdk-catalogue-reply.sh")
+        val fault = launcher.resolveSibling("fault")
+        val target = project.initialize().copy(sdk = launcher.toString())
+        val ids = listOf(":acting-preview", ":acting-preview-alternate")
+        registerPreview(project.root, ids)
+        val declarations = project.root.resolve("sarga.run.json")
+        val changed = Files.readString(declarations).replace(":acting-preview-alternate", ":acting-preview-updated")
+
+        SargaSdkAdapter().use { adapter ->
+            val pipelines = value(adapter.bind(target)).pipelines
+            val query = PipelineQuery(target, ":acting-preview", null, grant(target, "pipeline.discover"))
+            val original = value(pipelines.discover(query))
+            assertEquals(ids, original.items.map { it.id })
+
+            Files.writeString(fault, "pipeline-duplicate-id")
+            assertFailure(pipelines.discover(query), "pipeline.catalogue", "duplicate pipeline IDs")
+            Files.writeString(project.root.resolve("sarga.run.updated.json"), changed)
+            Files.writeString(fault, "pipeline-registration-changed")
+            assertFailure(pipelines.discover(query), "pipeline.catalogue-changed", "changed pipeline registration")
+
+            Files.delete(fault)
+            val refreshed = value(pipelines.discover(query))
+            assertEquals(listOf(":acting-preview", ":acting-preview-updated"), refreshed.items.map { it.id })
+            assertNotEquals(original.revision, refreshed.revision)
+        }
+    }
+
+    private fun registerPreview(
+        project: Path,
+        ids: List<String> = listOf(":acting-preview"),
+    ) {
         val reference = Path.of(checkNotNull(System.getenv("SARGA_REFERENCE_CHECKOUT")))
         Files.copy(reference.resolve("examples/blender/acting/pipelines/preview.yaml"), project.resolve("preview.yaml"))
+        val rows = ids.joinToString(",") { """{"id":"$it","source":"preview.yaml"}""" }
         Files.writeString(
             project.resolve("sarga.run.json"),
-            """{"pipelines":[{"id":":acting-preview","source":"preview.yaml"}]}""",
+            """{"pipelines":[$rows]}""",
         )
     }
 

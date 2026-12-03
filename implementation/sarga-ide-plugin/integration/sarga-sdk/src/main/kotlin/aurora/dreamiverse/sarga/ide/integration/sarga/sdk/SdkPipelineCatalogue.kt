@@ -25,7 +25,13 @@ internal class SdkPipelineCatalogue(
         cursor: String?,
         execute: (List<String>) -> SdkReply = { channel.execute(it) },
     ): Result<Page<PipelineEntry>> = try {
-        load(target, term, cursor, execute)
+        val search = term?.takeUnless(String::isBlank)
+        val command = if (search == null) "list" else "search"
+        if ("run pipeline $command" in channel.commands) {
+            load(target, command, search, cursor, execute)
+        } else {
+            channel.unsupported("pipeline $command")
+        }
     } catch (failure: Exception) {
         sdkFailure("pipeline.catalogue", failure.message ?: "The CLI catalogue could not be read.")
     }
@@ -55,27 +61,45 @@ internal class SdkPipelineCatalogue(
 
     private fun load(
         target: TargetRef,
+        command: String,
         term: String?,
         cursor: String?,
         execute: (List<String>) -> SdkReply,
     ): Result<Page<PipelineEntry>> {
-        val command = if (term == null) "list" else "search"
-        if ("run pipeline $command" !in channel.commands) return channel.unsupported("pipeline $command")
         val revision = revision()
-        val queryPin = hash("$revision\n${term.orEmpty()}")
+        val queryPin = queryPin(target, term, revision)
         val page = pageNumber(cursor, queryPin)
             ?: return sdkFailure("pipeline.cursor", "The pipeline catalogue or search selection has changed.")
         val pageSize = SdkCataloguePage.PAGE_SIZE.toString()
         val arguments = listOf("-C", root.toString(), "run", "pipeline", command) + listOfNotNull(term) +
             listOf("--format", "json", "--sort", "id", "--page-size", pageSize, "--page", page.toString())
         val reply = execute(arguments)
-        if (reply.exitCode != 0) return reports.failure(reply, target)
-        val response = SdkCataloguePage.read(reply.output, page, "The CLI returned an invalid pipeline catalogue page.")
+        return if (reply.exitCode == 0) {
+            projectPage(target, reply.output, page, queryPin, revision)
+        } else {
+            reports.failure(reply, target)
+        }
+    }
+
+    private fun projectPage(
+        target: TargetRef,
+        output: String,
+        page: Int,
+        queryPin: String,
+        revision: String,
+    ): Result<Page<PipelineEntry>> {
+        val response = SdkCataloguePage.read(output, page, "The CLI returned an invalid pipeline catalogue page.")
+        if (page > response.pageCount.coerceAtLeast(1)) {
+            return sdkFailure("pipeline.cursor", "The requested pipeline page is no longer available.")
+        }
         val entries = response.rows.map { entry(it, target, revision) }
         require(entries.distinctBy(PipelineEntry::id).size == entries.size) { "The CLI returned duplicate pipeline IDs." }
-        if (revision != revision()) return sdkFailure("pipeline.catalogue-changed", "Refresh the changed pipeline registration.")
-        val next = if (page < response.pageCount) "$queryPin:${page + 1}" else null
-        return Result.success(Page(entries, next, revision))
+        return if (revision == revision()) {
+            val next = if (page < response.pageCount) "$queryPin:${page + 1}" else null
+            Result.success(Page(entries, next, revision))
+        } else {
+            sdkFailure("pipeline.catalogue-changed", "Refresh the changed pipeline registration.")
+        }
     }
 
     private fun entry(row: JsonNode, target: TargetRef, revision: String): PipelineEntry {
@@ -114,6 +138,27 @@ internal class SdkPipelineCatalogue(
     private fun pageNumber(cursor: String?, queryPin: String): Int? {
         if (cursor == null) return 1
         return cursor.substringAfter(':', "").toIntOrNull()?.takeIf { it > 1 && cursor.substringBefore(':') == queryPin }
+    }
+
+    private fun queryPin(
+        target: TargetRef,
+        term: String?,
+        revision: String,
+    ): String {
+        val identity =
+            listOf(
+                revision,
+                target.workspace.id,
+                target.workspace.root.toASCIIString(),
+                target.workspace.revision.toString(),
+                target.module,
+                target.target,
+                target.sdk,
+                target.graphFingerprint,
+                target.dialect.id,
+                term.orEmpty(),
+            )
+        return hash(identity.joinToString("") { value -> "${value.length}:$value" })
     }
 
     /** Pins the project declarations used by the native catalogues. */

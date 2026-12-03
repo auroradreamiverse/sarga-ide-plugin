@@ -19,6 +19,9 @@ case "${1-}:${2-}:${3-}:${4-}:$fault" in
     --help::::missing-pipeline-search)
         transform='/^  run pipeline search /d'
         ;;
+    --help::::missing-pipeline-list)
+        transform='/^  run pipeline list /d'
+        ;;
     --help::::missing-search-commands)
         transform='/^  run search /d; /^  run pipeline search /d'
         ;;
@@ -78,6 +81,21 @@ case "${1-}:${2-}:${3-}:${4-}:$fault" in
     -C:*:run:pipeline:pipeline-zero-project-version)
         transform='s/"version":1/"version":0/'
         ;;
+    -C:*:run:pipeline:pipeline-overflowing-version)
+        transform='s/"version":1/"version":2147483648/'
+        ;;
+    -C:*:run:pipeline:pipeline-empty-library-version)
+        transform='s/"runnable":true/"runnable":false/;s/"version":1/"version":""/'
+        ;;
+    -C:*:run:pipeline:pipeline-blank-origin)
+        transform='s/"origin":"[^"]*"/"origin":""/'
+        ;;
+    -C:*:run:pipeline:pipeline-duplicate-id)
+        transform='s/"id":":acting-preview-alternate"/"id":":acting-preview"/'
+        ;;
+    -C:*:run:pipeline:pipeline-registration-changed)
+        transform=''
+        ;;
     modules:list:--format:json:module-trailing-document|-C:*:run:pipeline:pipeline-trailing-document)
         transform=''
         ;;
@@ -101,7 +119,7 @@ if [ "$fault" = module-total-changed ]; then
     new_total=$((total + 1))
     pages=$(((new_total + 24) / 25))
     transform="s/\"totalCount\":[0-9]+/\"totalCount\":$new_total/;s/\"pageCount\":[0-9]+/\"pageCount\":$pages/"
-elif [ "$fault" = operation-total-changed ] || [ "$fault" = operation-registration-changed ]; then
+elif [ "$fault" = operation-total-changed ] || [ "$fault" = operation-registration-changed ] || [ "$fault" = pipeline-registration-changed ]; then
     mv "$2/sarga.run.updated.json" "$2/sarga.run.json"
 fi
 sed -E "$transform" "$reply"

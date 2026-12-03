@@ -168,7 +168,7 @@ internal class SdkRunProvider(private val channel: SdkConnection) : SdkRunAccess
                 else -> null
             }?.toUri()
         val log = logs.firstOrNull { it.uri == source }
-        return mapper.failure(reply, target).diagnostics.map { it.copy(log = log) }
+        return mapper.failure(reply, target, log).diagnostics
     }
 
     override fun stop(run: RunRef): Result<Unit> =

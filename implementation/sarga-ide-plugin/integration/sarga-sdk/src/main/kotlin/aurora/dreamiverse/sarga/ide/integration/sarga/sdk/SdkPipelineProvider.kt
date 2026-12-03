@@ -60,10 +60,13 @@ internal class SdkPipelineProvider(
         val logDir = channel.outputDirectory("build/sarga/ide")
         val reply = execute(channel, projectCommand("run", "-pipeline", selected.id))
         val log = Files.createTempFile(logDir, "pipeline-$id-", ".log")
-        Files.writeString(log, listOf(reply.output, reply.errors).filter(String::isNotBlank).joinToString("\n"))
+        val text = listOf(reply.output, reply.errors).filter(String::isNotBlank).joinToString("\n")
+        Files.writeString(log, text)
         val receipt = ArtefactRef(log.toUri(), "log", artefactDigest(log), request.target, id, null)
         publish("pipeline", OperationPhase.RUNNING, outputs = listOf(receipt))
-        if (reply.exitCode != 0) return@SdkOperation reports.failure(reply, request.target)
+        if (reply.exitCode != 0) {
+            return@SdkOperation reports.failure(reply, request.target, receipt.takeIf { text.isNotBlank() })
+        }
         Result.success(PipelineRun(null, request.pipeline, emptyMap(), listOf(receipt), emptyList()))
     }
 
@@ -95,6 +98,8 @@ internal class SdkPipelineProvider(
             val path = Path.of(ref.uri).toRealPath()
             path.takeIf { it.startsWith(root) && Files.isRegularFile(it) && artefactDigest(it) == ref.identity }
         } catch (_: NoSuchFileException) {
+            null
+        } catch (_: IllegalArgumentException) {
             null
         }
     }

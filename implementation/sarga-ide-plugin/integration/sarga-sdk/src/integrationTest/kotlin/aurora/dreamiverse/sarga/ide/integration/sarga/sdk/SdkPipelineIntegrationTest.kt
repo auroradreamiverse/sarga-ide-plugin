@@ -48,6 +48,19 @@ class SdkPipelineIntegrationTest {
             assertNull(last.next)
             assertTrue(first.items.all { it.runnable && it.ref?.uri == source.toRealPath().toUri() })
 
+            val other = target.copy(target = "preview-device", graphFingerprint = "device-graph")
+            val retargeted = PipelineQuery(other, null, cursor, grant(other, "pipeline.discover"))
+            assertEquals("pipeline.cursor", failure(pipelines.discover(retargeted)))
+            val fresh = value(pipelines.discover(retargeted.copy(cursor = null)))
+            assertEquals(first.items.map { it.id }, fresh.items.map { it.id })
+            assertTrue(fresh.items.all { it.ref?.target == other })
+            assertEquals(last, value(pipelines.discover(query.copy(term = " ", cursor = cursor))))
+
+            val prefix = cursor.substringBefore(':')
+            assertEquals("pipeline.cursor", failure(pipelines.discover(query.copy(cursor = "$prefix:1"))))
+            val pastEnd = query.copy(cursor = "$prefix:$REGISTRATION_COUNT")
+            assertEquals("pipeline.cursor", failure(pipelines.discover(pastEnd)))
+
             val search = query.copy(term = ids.last())
             assertEquals(last.items.single(), value(pipelines.discover(search)).items.single())
             assertEquals("pipeline.cursor", failure(pipelines.discover(search.copy(cursor = cursor))))
@@ -204,8 +217,10 @@ class SdkPipelineIntegrationTest {
             val operation = pipelines.run(request)
             val events = operation.events().use { it.toList() }
             assertEquals(OperationPhase.FAILED, events.last().phase)
-            assertEquals("sdk.command", failure(checkNotNull(events.last().terminal)))
+            val error = (events.last().terminal as Result.Failure).diagnostics.single()
+            assertEquals("sdk.command", error.code)
             val log = events.flatMap { it.outputs }.single()
+            assertEquals(log, error.log)
             assertEquals(operation.id, log.producer)
             assertEquals(target, log.target)
             assertTrue(Files.readString(Path.of(log.uri)).contains("sarga.project.json"))

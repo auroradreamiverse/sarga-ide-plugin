@@ -62,7 +62,8 @@ class SdkPipelineAdmissionIntegrationTest {
             val ref = inspect.pipeline
             val otherTarget = ref.copy(target = target.copy(target = "performance"))
             val external = ref.copy(uri = URI.create("urn:sarga:acting-preview"))
-            for (offered in listOf(otherTarget, external)) {
+            val relative = ref.copy(uri = URI.create("file:relative-preview.yaml"))
+            for (offered in listOf(otherTarget, external, relative)) {
                 assertFailure("pipeline.source", pipelines.graph(inspect.copy(pipeline = offered)))
             }
 
