@@ -46,8 +46,11 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAApUAAAM/CAYAAACAoSmbAAAABmJ
 === Run and inspect
 
 . Discover cases for the active target and chosen suite or native profile.
-. Pass the exact requested matrix to Testing and retain its per-case results for the editor.
-. Rerun a selected failed result or compare the chosen evidence with its build and device context.
+. Pass the reviewed cases, build receipt, roles, destinations and evidence mode to Testing. Forward each result with its native matrix and cell identity when provided.
+. Rerun the selected failed cell through Testing with a fresh approval. Keep the original result available when the retry produces a new receipt.
+. Compare the selected receipts through Testing and show the SDK's attributed differences.
+
+The distance assertions example runs both cases against one compiled Sarga build using `main` and `local-desktop`. The failed case keeps its assertion, log receipt and cell ID. Its retry carries the original matrix ID and publishes a new receipt that can be compared through the same client.
 
 == Ownership rules
 
