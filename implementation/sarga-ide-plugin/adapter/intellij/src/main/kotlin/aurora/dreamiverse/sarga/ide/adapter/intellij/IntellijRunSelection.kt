@@ -46,11 +46,19 @@ internal class IntellijRunSelection(
         managedOnly: Boolean = false,
     ): BuildRunRequest? {
         val role = configured?.role?.takeUnless(String::isBlank)
+        val entry = configured?.entry?.takeUnless(String::isBlank)
         val destination =
-            destination(target, configured?.destination.orEmpty(), managedOnly = managedOnly, role = role)
+            destination(
+                target,
+                configured?.destination.orEmpty(),
+                managedOnly = managedOnly,
+                entry = entry,
+                role = role,
+            )
                 ?: return null
         return buildRequest(target, destination, configured?.action)?.let { build ->
-            launch(target, destination, selectedRole = role, action = build.declaredAction)?.let {
+            val inputs = launchInputs(null, role, build.declaredAction, entry) ?: return@let null
+            launch(target, destination, action = build.declaredAction, inputs = inputs)?.let {
                 BuildRunRequest(build, it)
             }
         }
@@ -94,11 +102,10 @@ internal class IntellijRunSelection(
         target: TargetRef,
         destination: RunDestination,
         ref: ArtefactRef? = null,
-        selectedRole: String? = null,
         action: BuildAction? = null,
         inputs: LaunchInputs? = null,
     ): LaunchRequest? {
-        val choice = inputs ?: launchInputs(ref, selectedRole, action) ?: return null
+        val choice = inputs ?: launchInputs(ref, action = action) ?: return null
         val selection =
             listOfNotNull(target.target, destination.id, choice.role, choice.entry, ref?.identity)
                 .joinToString("\n")
@@ -129,13 +136,21 @@ internal class IntellijRunSelection(
         ref: ArtefactRef?,
         selectedRole: String? = null,
         action: BuildAction? = null,
+        selectedEntry: String? = null,
     ): LaunchInputs? =
-        chooseLaunchInputs(ref?.launch?.roles ?: action?.roles, ref?.launch?.entries, selectedRole, action != null)
+        chooseLaunchInputs(
+            ref?.launch?.roles ?: action?.roles,
+            ref?.launch?.entries,
+            selectedRole,
+            selectedEntry,
+            action != null,
+        )
 
     private suspend fun chooseLaunchInputs(
         roles: List<String>?,
         entries: List<String>?,
         configuredRole: String?,
+        configuredEntry: String?,
         nativeBuild: Boolean,
     ): LaunchInputs? {
         val role =
@@ -145,13 +160,27 @@ internal class IntellijRunSelection(
                 else -> requests.text("Runtime Role", "Role to launch", "client")?.trim()?.takeIf(String::isNotEmpty)
             } ?: return null
         check(roles == null || role in roles) { "Choose a role offered by the SDK build." }
+        return chooseLaunchEntry(entries, configuredEntry, nativeBuild)?.let { entry ->
+            LaunchInputs(role, entry.trim().takeUnless(String::isBlank))
+        }
+    }
+
+    private suspend fun chooseLaunchEntry(
+        entries: List<String>?,
+        configuredEntry: String?,
+        nativeBuild: Boolean,
+    ): String? {
         val entry =
             when {
+                configuredEntry != null -> configuredEntry
                 entries != null -> entries.singleOrNull() ?: requests.choose("Launch Entry", entries) { it }
                 nativeBuild -> requests.text("Launch Entry", "Leave empty to use the archive's single entry", "")
                 else -> ""
             }
-        return entry?.let { LaunchInputs(role, it.trim().takeUnless(String::isBlank)) }
+        check(
+            entry == null || entries == null || entry in entries,
+        ) { "Choose an entry offered by the saved SDK build." }
+        return entry
     }
 
     data class LaunchInputs(

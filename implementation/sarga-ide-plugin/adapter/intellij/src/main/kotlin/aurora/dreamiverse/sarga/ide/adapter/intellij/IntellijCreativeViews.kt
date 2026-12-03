@@ -184,8 +184,6 @@ internal class IntellijCreativeViews(
         withContext(Dispatchers.EDT) { BrowserUtil.browse(returned) }
     }
 
-    suspend fun delivery(file: VirtualFile?) = IntellijDelivery(projects, requests, views).open(file)
-
     private suspend fun artefacts(target: TargetRef): List<ArtefactRef> =
         readSavedArtefacts(requests, target).filter(ArtefactView::isAvailable).map { it.ref }
 

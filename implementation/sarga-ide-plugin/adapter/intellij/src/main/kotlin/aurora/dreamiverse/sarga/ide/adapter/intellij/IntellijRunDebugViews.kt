@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
@@ -17,6 +18,8 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import java.util.concurrent.ConcurrentHashMap
 
 @Service(Service.Level.PROJECT)
@@ -60,9 +63,9 @@ internal class IntellijRunDebugViews(private val project: Project) {
                     target.graphFingerprint,
                     "Attach a debugger after this reviewed launch?\n$detail",
                 )
-            grant?.let {
-                val request = DebugLaunch(selection.copy(debugGrant = it), role)
-                SargaDebugProcess.start(project, target, request, "launch")
+            if (grant != null) {
+                val run = startRunForDebugger(selection.copy(debugGrant = grant), role)
+                attachDebugger(target, run, grant)
             }
         } else {
             run("Build and run ${target.target}", selection, SargaWorkflowServer::buildAndRun)
@@ -109,7 +112,46 @@ internal class IntellijRunDebugViews(private val project: Project) {
                 target.graphFingerprint,
                 "Attach to ${runLabel(run)}?",
             ) ?: return
-        SargaDebugProcess.start(project, target, DebugRequest(run, null, run.build.identity, grant), "attach")
+        attachDebugger(target, run, grant)
+    }
+
+    private suspend fun attachDebugger(
+        target: TargetRef,
+        run: RunRef,
+        grant: ActionGrant,
+    ) {
+        val request = DebugRequest(run, run.nativeBinding?.worldId, run.build.identity, grant)
+        SargaDebugProcess.start(project, target, request)
+    }
+
+    private suspend fun startRunForDebugger(
+        selection: BuildRunRequest,
+        role: String,
+    ): RunRef {
+        val ready = CompletableDeferred<RunRef>()
+        val title = "Start Sarga Game for Debugging"
+        val console = views.console(title)
+        val operation =
+            requests.launchOperation {
+                observeRun(title, selection, console, SargaWorkflowServer::buildAndRun) { session ->
+                    session.debuggerRun(role)?.let(ready::complete)
+                }
+            }
+        operation.invokeOnCompletion { failure ->
+            if (!ready.completeExceptionally(
+                    failure ?: IllegalStateException("The SDK did not start the reviewed debugger role."),
+                ) &&
+                failure != null && failure !is CancellationException
+            ) {
+                console.print("${failure.message ?: "Sarga game run failed."}\n", ConsoleViewContentType.ERROR_OUTPUT)
+            }
+        }
+        return try {
+            ready.await()
+        } catch (cancelled: CancellationException) {
+            operation.cancel()
+            throw cancelled
+        }
     }
 
     suspend fun stop() {
@@ -165,19 +207,30 @@ internal class IntellijRunDebugViews(private val project: Project) {
     }
 
     private suspend fun observeRun(
-        title: String, selection: Any, console: ConsoleView, send: SargaWorkflowServer.(com.google.gson.JsonElement) ->
-            java.util.concurrent.CompletableFuture<com.google.gson.JsonObject>,
+        title: String,
+        selection: Any,
+        console: ConsoleView,
+        send: SargaWorkflowServer.(com.google.gson.JsonElement) ->
+        java.util.concurrent.CompletableFuture<com.google.gson.JsonObject>,
+        observe: (RunSession) -> Unit = {},
     ): RunSession {
-        val complete = requests.run<RunSession>(title, selection, { progress ->
-            render(console, progress)
-            val snapshot = progress.snapshot?.let { decode<RunSession>(it) }
-            if (snapshot != null) record(console, snapshot)
-        }, send)
+        val complete =
+            requests.run<RunSession>(title, selection, { progress ->
+                render(console, progress)
+                val snapshot = progress.snapshot?.let { decode<RunSession>(it) }
+                if (snapshot != null) {
+                    record(console, snapshot)
+                    observe(snapshot)
+                }
+            }, send)
         record(console, complete)
         return complete
     }
 
-    private fun record(console: ConsoleView, session: RunSession) {
+    private fun record(
+        console: ConsoleView,
+        session: RunSession,
+    ) {
         for (role in session.roles) {
             if (runs.put(role.id to role.role, role) != role) {
                 console.print("${runLabel(role)}\n", ConsoleViewContentType.SYSTEM_OUTPUT)
@@ -186,15 +239,24 @@ internal class IntellijRunDebugViews(private val project: Project) {
         session.installReceiptId?.let { console.print("Install receipt · $it\n", ConsoleViewContentType.SYSTEM_OUTPUT) }
         session.nativeState?.let { console.print("Runtime state · $it\n", ConsoleViewContentType.SYSTEM_OUTPUT) }
         session.readiness?.let { console.print("Runtime readiness · $it\n", ConsoleViewContentType.SYSTEM_OUTPUT) }
-        session.liveLogs.forEach { console.print("$it\n", ConsoleViewContentType.NORMAL_OUTPUT) }
+        session.liveLogs.forEach { views.location(console, it) }
         session.logs.forEach { views.receipt(console, it) }
     }
 
-    private fun render(console: ConsoleView, event: SargaProgress) {
+    private fun render(
+        console: ConsoleView,
+        event: SargaProgress,
+    ) {
         console.print("${event.stage}\n", ConsoleViewContentType.SYSTEM_OUTPUT)
         event.outputs.forEach { views.receipt(console, it) }
         event.diagnostics.forEach {
-            console.print("${it.code} · ${it.message}\n", ConsoleViewContentType.ERROR_OUTPUT)
+            val channel =
+                if (event.phase != OperationPhase.CANCELLED && it.severity == "error") {
+                    ConsoleViewContentType.ERROR_OUTPUT
+                } else {
+                    ConsoleViewContentType.SYSTEM_OUTPUT
+                }
+            console.print("${it.code} · ${it.message}\n", channel)
         }
     }
 
@@ -212,4 +274,9 @@ internal class IntellijRunDebugViews(private val project: Project) {
         requests.choose("Sarga Runtime Role", runs.values.sortedBy(::runLabel), ::runLabel)
 }
 
-internal data class DebugLaunch(val request: BuildRunRequest, val role: String)
+internal fun RunSession.debuggerRun(role: String): RunRef? =
+    if (phase == OperationPhase.RUNNING && readiness in setOf("ready", "unavailable")) {
+        roles.singleOrNull { it.role == role && it.sdkReview != null }
+    } else {
+        null
+    }

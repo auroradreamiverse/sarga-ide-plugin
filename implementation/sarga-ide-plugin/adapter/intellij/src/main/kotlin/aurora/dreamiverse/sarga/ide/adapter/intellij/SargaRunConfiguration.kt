@@ -57,29 +57,47 @@ internal class SargaRunOptions : RunConfigurationOptions() {
     var target by string()
     var destination by string()
     var role by string("client")
+    var entry by string()
     var buildAction by string("compile")
 
-    internal fun selection() = ConfiguredRun(
-        module.orEmpty(), target.orEmpty(), destination.orEmpty(), role ?: "client", buildAction ?: "compile",
-    )
+    internal fun selection() =
+        ConfiguredRun(
+            module.orEmpty(),
+            target.orEmpty(),
+            destination.orEmpty(),
+            role ?: "client",
+            buildAction ?: "compile",
+            entry.orEmpty(),
+        )
 }
 
-internal data class ConfiguredRun(val module: String, val target: String, val destination: String, val role: String, val action: String)
+internal data class ConfiguredRun(
+    val module: String,
+    val target: String,
+    val destination: String,
+    val role: String,
+    val action: String,
+    val entry: String = "",
+)
 
 internal class SargaRunSettingsEditor : SettingsEditor<SargaRunConfiguration>() {
     private val module = JBTextField()
     private val target = JBTextField()
     private val destination = JBTextField()
     private val role = JBTextField()
+    private val entry = JBTextField()
     private val action = JBTextField()
 
-    override fun createEditor() = FormBuilder.createFormBuilder()
-        .addLabeledComponent("Gradle module", module)
-        .addLabeledComponent("Sarga target", target)
-        .addLabeledComponent("Run destination", destination)
-        .addLabeledComponent("Runtime role", role)
-        .addLabeledComponent("Build action", action)
-        .panel
+    override fun createEditor() =
+        FormBuilder
+            .createFormBuilder()
+            .addLabeledComponent("Gradle module", module)
+            .addLabeledComponent("Sarga target", target)
+            .addLabeledComponent("Run destination", destination)
+            .addLabeledComponent("Runtime role", role)
+            .addLabeledComponent("Launch entry", entry)
+            .addLabeledComponent("Build action", action)
+            .panel
 
     override fun resetEditorFrom(configuration: SargaRunConfiguration) {
         val options = configuration.options
@@ -87,6 +105,7 @@ internal class SargaRunSettingsEditor : SettingsEditor<SargaRunConfiguration>() 
         target.text = options.target.orEmpty()
         destination.text = options.destination.orEmpty()
         role.text = options.role.orEmpty()
+        entry.text = options.entry.orEmpty()
         action.text = options.buildAction.orEmpty()
     }
 
@@ -96,6 +115,7 @@ internal class SargaRunSettingsEditor : SettingsEditor<SargaRunConfiguration>() 
         options.target = target.text.trim()
         options.destination = destination.text.trim()
         options.role = role.text.trim()
+        options.entry = entry.text.trim()
         options.buildAction = action.text.trim()
     }
 }

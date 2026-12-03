@@ -52,9 +52,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class SargaDebugProcess(
     session: XDebugSession,
     private val target: TargetRef,
-    private val selection: Any,
-    private val mode: String,
-) : XDebugProcess(session), IDebugProtocolClient {
+    private val selection: DebugRequest,
+) : XDebugProcess(session),
+    IDebugProtocolClient {
     private val project = session.project
     private val executor = Executors.newVirtualThreadPerTaskExecutor()
     private val closed = AtomicBoolean()
@@ -77,17 +77,22 @@ internal class SargaDebugProcess(
 
     override fun sessionInitialized() {
         session.setPauseActionSupported(false)
-        session.addSessionListener(object : XDebugSessionListener {
-            override fun breakpointsMuted(muted: Boolean) {
-                synchronized(breakpointLock) { breakpoints.keys.forEach(::queueBreakpoints) }
-            }
-        })
+        session.addSessionListener(
+            object : XDebugSessionListener {
+                override fun breakpointsMuted(muted: Boolean) {
+                    synchronized(breakpointLock) { breakpoints.keys.forEach(::queueBreakpoints) }
+                }
+            },
+        )
         executor.execute {
             try {
-                val process = sargaServerCommand(
-                    "debug-protocol", "aurora.dreamiverse.sarga.ide.adapter.debugprotocol.DebugAdapterMain",
-                    "--target", wireJson.toJson(target),
-                ).createProcess()
+                val process =
+                    sargaServerCommand(
+                        "debug-protocol",
+                        "aurora.dreamiverse.sarga.ide.adapter.debugprotocol.DebugAdapterMain",
+                        "--target",
+                        wireJson.toJson(target),
+                    ).createProcess()
                 child = process
                 if (closed.get()) {
                     process.destroy()
@@ -98,26 +103,26 @@ internal class SargaDebugProcess(
                         lines.forEach { print("$it\n", ConsoleViewContentType.ERROR_OUTPUT) }
                     }
                 }
-                val connection = DSPLauncher.createClientLauncher(this, process.inputStream, process.outputStream, executor) { it }
+                val connection =
+                    DSPLauncher.createClientLauncher(
+                        this,
+                        process.inputStream,
+                        process.outputStream,
+                        executor,
+                    ) { it }
                 val server = connection.remoteProxy
                 dap = server
                 connection.startListening()
-                val options = InitializeRequestArguments().apply {
-                    adapterID = "sarga"
-                    linesStartAt1 = true
-                    columnsStartAt1 = true
-                    pathFormat = "uri"
-                    supportsVariableType = true
-                    supportsProgressReporting = true
-                }
-                server.initialize(options).thenCompose {
-                    val request = mapOf("sarga" to selection)
-                    if (mode == "launch") server.launch(request) else server.attach(request)
-                }.whenComplete { _, failure -> if (failure != null) fail(failure) }
+                server
+                    .initialize(initializationOptions())
+                    .thenCompose { server.attach(mapOf("sarga" to selection)) }
+                    .whenComplete { _, failure -> if (failure != null) fail(failure) }
                 process.onExit().thenAccept {
                     if (!closed.get()) {
                         val code = it.exitValue()
-                        if (code != 0) print("Sarga debug adapter exited with code $code.\n", ConsoleViewContentType.ERROR_OUTPUT)
+                        if (code != 0) {
+                            print("Sarga debug adapter exited with code $code.\n", ConsoleViewContentType.ERROR_OUTPUT)
+                        }
                         onEdt { session.stop() }
                     }
                 }
@@ -196,18 +201,25 @@ internal class SargaDebugProcess(
         if (!closed.compareAndSet(false, true)) return
         val server = dap
         val process = child
-        val stop = if (server != null && process?.isAlive == true) {
-            server.disconnect(DisconnectArguments().apply { terminateDebuggee = mode == "launch" })
-                .orTimeout(3, TimeUnit.SECONDS)
-        } else CompletableFuture.completedFuture(null)
-        stop.whenComplete { _, _ ->
+        val stop =
+            if (server != null && process?.isAlive == true) {
+                server
+                    .disconnect(DisconnectArguments().apply { terminateDebuggee = false })
+                    .orTimeout(DETACH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            } else {
+                CompletableFuture.completedFuture(null)
+            }
+        stop.whenCompleteAsync({ _, failure ->
             try {
+                failure?.let(::report)
                 runCatching { process?.outputStream?.close() }
-                process?.destroy()
+                if (process != null && !process.waitFor(ADAPTER_EXIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                    process.destroyForcibly()
+                }
             } finally {
                 executor.shutdownNow()
             }
-        }
+        }, executor)
     }
 
     override fun getBreakpointHandlers(): Array<XBreakpointHandler<*>> =
@@ -282,26 +294,22 @@ internal class SargaDebugProcess(
     }
 
     companion object {
-        suspend fun start(project: Project, target: TargetRef, selection: Any, mode: String) = withContext(Dispatchers.EDT) {
-            val starter = object : XDebugProcessStarter() {
-                override fun start(session: XDebugSession): XDebugProcess = SargaDebugProcess(session, target, selection, mode)
-            }
-            val runtime =
-                when (selection) {
-                    is DebugRequest -> {
-                        val run = selection.run
-                        "${run.nativeBinding?.roleId ?: run.role} · process ${run.processId}"
-                    }
+        private const val DETACH_TIMEOUT_SECONDS = 12L
+        private const val ADAPTER_EXIT_TIMEOUT_SECONDS = 8L
 
-                    is DebugLaunch -> {
-                        selection.role
-                    }
-
-                    else -> {
-                        null
-                    }
+        suspend fun start(
+            project: Project,
+            target: TargetRef,
+            selection: DebugRequest,
+        ) = withContext(Dispatchers.EDT) {
+            val starter =
+                object : XDebugProcessStarter() {
+                    override fun start(session: XDebugSession): XDebugProcess =
+                        SargaDebugProcess(session, target, selection)
                 }
-            val name = listOfNotNull("Sarga ${target.target}", runtime).joinToString(" · ")
+            val run = selection.run
+            val role = run.nativeBinding?.roleId ?: run.role
+            val name = "Sarga ${target.target} · $role · process ${run.processId}"
             XDebuggerManager
                 .getInstance(project)
                 .newSessionBuilder(starter)
@@ -322,3 +330,13 @@ internal class SargaBreakpointProperties : XBreakpointProperties<SargaBreakpoint
     override fun getState() = this
     override fun loadState(state: SargaBreakpointProperties) = Unit
 }
+
+private fun initializationOptions(): InitializeRequestArguments =
+    InitializeRequestArguments().apply {
+        adapterID = "sarga"
+        linesStartAt1 = true
+        columnsStartAt1 = true
+        pathFormat = "uri"
+        supportsVariableType = true
+        supportsProgressReporting = true
+    }

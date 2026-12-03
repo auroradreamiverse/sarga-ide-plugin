@@ -3,16 +3,21 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.execution.RunManager
 import com.intellij.ide.plugins.PluginManagerCore
 import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.editor.highlighter.EditorHighlighterFactory
 import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ui.UIUtil
+import org.jdom.Element
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipFile
@@ -27,8 +32,81 @@ class IntellijEditorTest : BasePlatformTestCase() {
         assertEquals(content, file.text)
         System.getProperty("sarga.intellij.zip")?.let(::assertInstalledReleaseArchive)
         val menu = ActionManager.getInstance()
-        for (id in listOf("Sarga.NewProject", "Sarga.Debug", "Sarga.Tests", "Sarga.Storyboard", "Sarga.Delivery")) {
+        for (id in listOf(
+            "Sarga.NewProject",
+            "Sarga.Debug",
+            "Sarga.Tests",
+            "Sarga.Storyboard",
+            "Sarga.Delivery",
+            "Sarga.DeliveryStatus",
+        )) {
             assertNotNull(id, menu.getAction(id))
+        }
+    }
+
+    fun testNativeRunConfigurationSavesTheCourseEntryAndRole() {
+        val manager = RunManager.getInstance(project)
+        val configuration =
+            manager
+                .createConfiguration("Course Desktop", SargaRunConfigurationType::class.java)
+                .configuration as SargaRunConfiguration
+        configuration.options.apply {
+            module = ":"
+            target = "course"
+            destination = "local-desktop"
+            role = "main"
+            buildAction = "plan-archive"
+            entry = ":course-play"
+        }
+        val xml = Element("configuration")
+        configuration.writeExternal(xml)
+        val reopened =
+            manager
+                .createConfiguration("Course Desktop", SargaRunConfigurationType::class.java)
+                .configuration as SargaRunConfiguration
+        reopened.readExternal(xml)
+        assertEquals(
+            ConfiguredRun(":", "course", "local-desktop", "main", "plan-archive", ":course-play"),
+            reopened.options.selection(),
+        )
+    }
+
+    fun testNativeGameActionsRequireARefreshedProjectContext() {
+        val folder = Files.createTempDirectory("sarga-intellij-course-menu-").toRealPath()
+        try {
+            val source = Files.writeString(folder.resolve("Course.sarga"), "val course = \"Course\"")
+            val course = checkNotNull(VfsUtil.findFile(source, true))
+            val root = folder.toUri()
+            val workspace = WorkspaceRef("course", root, 1)
+            val snapshot = ProjectSnapshot(workspace, SourceDialect.KOTLIN, emptyList(), null, emptyList())
+            val adapter = project.service<IntellijAdapter>()
+            adapter.projectChanged(ProjectChange(root, snapshot, true))
+            UIUtil.dispatchAllInvocationEvents()
+            val data =
+                SimpleDataContext
+                    .builder()
+                    .add(CommonDataKeys.PROJECT, project)
+                    .add(CommonDataKeys.VIRTUAL_FILE, course)
+                    .build()
+            val menu = ActionManager.getInstance()
+            val refresh = checkNotNull(menu.getAction("Sarga.Refresh"))
+            val debug = checkNotNull(menu.getAction("Sarga.Debug"))
+            val status = checkNotNull(menu.getAction("Sarga.DeliveryStatus"))
+            for (action in listOf(debug, status)) {
+                val event = TestActionEvent.createTestEvent(action, data)
+                action.update(event)
+                assertFalse(event.presentation.isEnabled)
+            }
+            val reimport = TestActionEvent.createTestEvent(refresh, data)
+            refresh.update(reimport)
+            assertTrue(reimport.presentation.isEnabled)
+            adapter.projectChanged(ProjectChange(root, snapshot.copy(workspace = workspace.copy(revision = 2)), false))
+            UIUtil.dispatchAllInvocationEvents()
+            val current = TestActionEvent.createTestEvent(debug, data)
+            debug.update(current)
+            assertTrue(current.presentation.isEnabled)
+        } finally {
+            folder.toFile().deleteRecursively()
         }
     }
 

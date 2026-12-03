@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonElement
 import com.google.gson.TypeAdapter
@@ -36,4 +37,5 @@ internal data class SargaProgress(
     val outputs: List<ArtefactRef>,
     val diagnostics: List<Diagnostic>,
     val snapshot: JsonElement?,
+    val phase: OperationPhase? = null,
 )

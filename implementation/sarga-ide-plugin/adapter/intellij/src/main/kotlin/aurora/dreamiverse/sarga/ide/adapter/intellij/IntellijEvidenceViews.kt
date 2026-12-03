@@ -48,12 +48,22 @@ internal class IntellijEvidenceViews(private val project: Project) {
         console
     }
 
-    fun receipt(console: ConsoleView, ref: ArtefactRef) {
+    fun receipt(
+        console: ConsoleView,
+        ref: ArtefactRef,
+    ) {
         console.print("${ref.format} · ${ref.identity} · ", ConsoleViewContentType.NORMAL_OUTPUT)
-        if (ref.uri.scheme == "file") {
-            console.printHyperlink(ref.uri.toString(), HyperlinkInfo { openFile(ref.uri) })
+        location(console, ref.uri)
+    }
+
+    fun location(
+        console: ConsoleView,
+        uri: URI,
+    ) {
+        if (uri.scheme == "file" && uri.authority == null) {
+            console.printHyperlink(uri.toString(), HyperlinkInfo { openFile(uri) })
         } else {
-            console.print(ref.uri.toString(), ConsoleViewContentType.NORMAL_OUTPUT)
+            console.print(uri.toString(), ConsoleViewContentType.NORMAL_OUTPUT)
         }
         console.print("\n", ConsoleViewContentType.NORMAL_OUTPUT)
     }

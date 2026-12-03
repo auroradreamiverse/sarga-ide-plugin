@@ -58,6 +58,8 @@ IntellijRunDebugViews: "IntellijRunDebugViews" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ build(file)": ""
   "+ buildAndRun(file, debug)": ""
+  "- startRunForDebugger(selection, role)": ""
+  "- attachDebugger(target, run, grant)": ""
   "- chooseRun() → RunRef?": ""
   "- runLabel(run) → String": ""
 }
@@ -93,6 +95,17 @@ SargaRunOptions: "SargaRunOptions" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ module": ""
   "+ target": ""
+  "+ destination": ""
+  "+ role": ""
+  "+ entry": ""
+  "+ buildAction": ""
+}
+
+ConfiguredRun: "«record»\nConfiguredRun" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ module, target, destination": ""
+  "+ role, action, entry": ""
 }
 
 SargaRunSettingsEditor: "SargaRunSettingsEditor" {
@@ -155,7 +168,7 @@ IntellijRunSelection: "IntellijRunSelection" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ destination(target, id, build, managedOnly, entry, role) → RunDestination?": ""
-  "+ launchInputs(ref, selectedRole, action) → LaunchInputs?": ""
+  "+ launchInputs(ref, selectedRole, action, selectedEntry) → LaunchInputs?": ""
   "+ buildRequest(target, destination, action) → BuildRequest?": ""
   "+ launch(target, destination, …) → LaunchRequest?": ""
   "+ buildAndLaunch(target, configured?, managedOnly)": ""
@@ -202,3 +215,5 @@ CaseSelection: "CaseSelection" {
 }
 
 IntellijTesting -> CaseSelection: "reviews native test choices"
+
+SargaRunOptions -> ConfiguredRun: "exact run fields"

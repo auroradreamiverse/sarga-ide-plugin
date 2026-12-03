@@ -64,6 +64,7 @@
                 <action id="Sarga.Render" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Render Sarga Frame Range"/>
                 <action id="Sarga.OpenNative" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Open in Native Sarga Tool"/>
                 <action id="Sarga.Delivery" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Review Sarga Delivery"/>
+                <action id="Sarga.DeliveryStatus" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Sarga Delivery Status"/>
             </group>
         </group>
     </actions>

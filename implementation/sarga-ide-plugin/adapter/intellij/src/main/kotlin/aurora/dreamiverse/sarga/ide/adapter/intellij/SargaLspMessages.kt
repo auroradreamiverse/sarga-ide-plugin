@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
@@ -33,7 +34,12 @@ internal data class WorkflowInput<T>(val input: T, val progressToken: String)
 internal data class RuntimeTool(val run: RunRef, val tool: String, val grant: ActionGrant)
 internal data class BoardList(val target: TargetRef, val cursor: String?)
 internal data class ShotPreview(val board: ArtefactRef, val id: String, val time: Duration, val media: ArtefactRef?)
-internal data class SargaReply<T>(val value: T?, val diagnostics: List<Diagnostic>)
+
+internal data class SargaReply<T>(
+    val value: T?,
+    val diagnostics: List<Diagnostic>,
+    val phase: OperationPhase? = null,
+)
 
 internal class SargaLspClient(
     handler: LspServerNotificationsHandler,
@@ -174,4 +180,7 @@ interface SargaWorkflowServer : Lsp4jServer {
 
     @JsonRequest("sarga/delivery/submit")
     fun submitDelivery(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/delivery/status")
+    fun deliveryStatus(request: JsonElement): CompletableFuture<JsonObject>
 }

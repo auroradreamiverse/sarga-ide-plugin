@@ -12,7 +12,6 @@ IntellijCreativeViews: "IntellijCreativeViews" {
   "+ asset(file, convert)": ""
   "+ storyboard(file, run)": ""
   "+ media(file, render)": ""
-  "+ delivery(file)": ""
 }
 
 IntellijEvidenceViews: "IntellijEvidenceViews" {
@@ -20,6 +19,7 @@ IntellijEvidenceViews: "IntellijEvidenceViews" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ show(title, text)": ""
   "+ console(title)": ""
+  "+ location(console, uri)": ""
 }
 
 SargaToolWindow: "SargaToolWindow" {
@@ -45,9 +45,18 @@ IntellijDelivery: "IntellijDelivery" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ open(file)": ""
+  "+ status(file)": ""
+  "- remember(receipt)": ""
   "- review(target, channel)": ""
   "- submitDelivery(plan, details)": ""
 }
 
-IntellijCreativeViews -> IntellijDelivery: "delivery selection and evidence"
+DeliveryStatusSelection: "«record»\nDeliveryStatusSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ receipt: DeliveryReceipt": ""
+}
+
+IntellijDelivery -> DeliveryStatusSelection: "retained status"
 IntellijDelivery -> IntellijEvidenceViews: "shows provider evidence"

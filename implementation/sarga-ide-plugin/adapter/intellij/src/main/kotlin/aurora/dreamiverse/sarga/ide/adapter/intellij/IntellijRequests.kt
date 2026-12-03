@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
@@ -11,14 +12,13 @@ import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogBuilder
 import com.intellij.openapi.ui.Messages
-import com.intellij.ui.components.JBList
-import com.intellij.ui.components.JBScrollPane
-import javax.swing.ListSelectionModel
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.platform.lsp.api.LspClient
+import com.intellij.platform.lsp.api.LspClientManager
 import com.intellij.platform.util.progress.ProgressReporter
 import com.intellij.platform.util.progress.reportProgressScope
-import com.intellij.platform.lsp.api.LspClientManager
+import com.intellij.ui.components.JBList
+import com.intellij.ui.components.JBScrollPane
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +33,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import javax.swing.ListSelectionModel
 
 @Service(Service.Level.PROJECT)
 internal class IntellijRequests(private val project: Project, private val scope: CoroutineScope) {
@@ -160,9 +161,13 @@ internal class IntellijRequests(private val project: Project, private val scope:
 
     fun <T> value(reply: SargaReply<T>?): T {
         checkNotNull(reply) { "The Sarga language server did not return a result." }
+        if (reply.phase == OperationPhase.CANCELLED) throw CancellationException("Sarga operation cancelled.")
         for (diagnostic in reply.diagnostics) logger.info("${diagnostic.code}: ${diagnostic.message}")
-        return reply.value ?: error(reply.diagnostics.joinToString("\n") { "${it.code}: ${it.message}" }
-            .ifBlank { "Sarga did not report a result." })
+        return reply.value ?: error(
+            reply.diagnostics
+                .joinToString("\n") { "${it.code}: ${it.message}" }
+                .ifBlank { "Sarga did not report a result." },
+        )
     }
 
     private suspend fun client(): LspClient {

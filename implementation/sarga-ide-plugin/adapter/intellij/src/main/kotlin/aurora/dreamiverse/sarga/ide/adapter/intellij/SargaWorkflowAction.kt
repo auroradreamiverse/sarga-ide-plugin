@@ -14,7 +14,11 @@ internal class SargaWorkflowAction : AnAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
 
     override fun update(event: AnActionEvent) {
-        event.presentation.isEnabled = event.project != null
+        val project = event.project
+        val file = event.getData(CommonDataKeys.VIRTUAL_FILE)
+        val context = if (project == null || file == null) null else project.service<IntellijAdapter>().projectFor(file)
+        val action = ActionManager.getInstance().getId(this)
+        event.presentation.isEnabled = project != null && (action == "Sarga.Refresh" || context?.needsImport != true)
     }
 
     override fun actionPerformed(event: AnActionEvent) {
@@ -25,6 +29,7 @@ internal class SargaWorkflowAction : AnAction() {
         requests.action {
             val run by lazy { project.service<IntellijRunDebugViews>() }
             val creative by lazy { project.service<IntellijCreativeViews>() }
+            val delivery by lazy { project.service<IntellijDelivery>() }
             when (action) {
                 "Sarga.Refresh" -> refresh(project, file, requests)
                 "Sarga.Build" -> run.build(file)
@@ -48,7 +53,8 @@ internal class SargaWorkflowAction : AnAction() {
                 "Sarga.Media" -> creative.media(file, false)
                 "Sarga.Render" -> creative.media(file, true)
                 "Sarga.OpenNative" -> creative.openNative(file)
-                "Sarga.Delivery" -> creative.delivery(file)
+                "Sarga.Delivery" -> delivery.open(file)
+                "Sarga.DeliveryStatus" -> delivery.status(file)
             }
         }
     }
