@@ -674,7 +674,8 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABQMAAAi4CAYAAABknbQsAAAABmJ
 `expectedType: String?` +
 `symbols: List<CompletionItem>` +
 `accessibleExports: Set<String>` +
-`moduleFingerprints: Map<String, String>`
+`moduleFingerprints: Map<String, String>` +
+`incomplete: Boolean`
 |`SourceSnapshot`, `CompletionItem`
 
 |`CompletionItem`
@@ -688,7 +689,8 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABQMAAAi4CAYAAABknbQsAAAABmJ
 `imports: List<String>` +
 `placeholders: List<Range>` +
 `doc: String?` +
-`edit: SourceEdit?`
+`edit: SourceEdit?` +
+`additionalEdits: List<SourceEdit>`
 |`Range`, `SourceEdit`
 
 |`CompletionResult`

@@ -122,7 +122,12 @@ internal class SdkProjectProvider(
     override fun symbols(
         source: SourceSnapshot,
         offset: Int,
-    ): Result<SemanticContext> = channel.unsupported("contextual symbol lookup")
+    ): Result<SemanticContext> =
+        if ("ide" in channel.commands) {
+            SdkEditorCompletion(channel.ide).symbols(source, offset)
+        } else {
+            channel.unsupported("contextual symbol lookup")
+        }
 
     override fun navigate(query: SourceQuery): Result<Page<SourceMatch>> =
         if ("ide" in
@@ -154,6 +159,7 @@ internal class SdkProjectProvider(
         val editorFeatures =
             mapOf(
                 "editor.analyze" to "source analysis",
+                "editor.complete" to "contextual completion",
                 "editor.navigate" to "source navigation",
                 "editor.describe" to "source descriptions",
                 "editor.edits.preview" to "editor edit previews",

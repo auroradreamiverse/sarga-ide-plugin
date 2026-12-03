@@ -35,10 +35,10 @@ class AnalysisService(private val language: SdkLanguageAccess) : AnalysisPort {
         return evaluate(source, { language.symbols(source, offset) }) { context ->
             if (context.source != source || context.offset != offset) return@evaluate invalid()
             val validSymbols = context.symbols.filter { item ->
-                val change = item.edit
-                item.placeholders.all(item.insertion::containsRange) && (change == null ||
-                    change.span.uri == source.uri &&
-                    edits.validate(EditPlan(source.target, listOf(change), emptyList()), snapshots) is Result.Success)
+                val changes = listOfNotNull(item.edit) + item.additionalEdits
+                item.placeholders.all(item.insertion::containsRange) &&
+                    changes.all { it.span.uri == source.uri } &&
+                    edits.validate(EditPlan(source.target, changes, emptyList()), snapshots) is Result.Success
             }
             Result.success(context.copy(symbols = validSymbols))
         }

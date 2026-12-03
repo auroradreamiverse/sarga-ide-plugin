@@ -20,12 +20,16 @@ class CompletionService internal constructor(private val loader: CatalogueReader
             return Result.Failure(listOf(catalogueDiagnostic("completion.position", "Choose a valid cursor position.")))
         }
         val symbols = context.symbols.filter { symbol ->
-            val span = symbol.edit?.span
+            val spans = (listOfNotNull(symbol.edit) + symbol.additionalEdits).map { it.span }
             val placeholdersValid = symbol.placeholders.all { range ->
                 symbol.insertion.validOffset(range.start) && symbol.insertion.validOffset(range.end)
             }
-            placeholdersValid && (span == null || (span.uri == source.uri && span.revision == source.version &&
-                source.text.validOffset(span.range.start) && source.text.validOffset(span.range.end)))
+            val validEdits =
+                spans.all { span ->
+                    span.uri == source.uri && span.revision == source.version &&
+                        source.text.validOffset(span.range.start) && source.text.validOffset(span.range.end)
+                }
+            placeholdersValid && validEdits
         }
 
         val ref = loader.bundled(source.target.dialect)

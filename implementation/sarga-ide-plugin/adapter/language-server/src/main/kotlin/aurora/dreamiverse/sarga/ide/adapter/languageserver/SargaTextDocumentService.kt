@@ -146,7 +146,7 @@ internal class SargaTextDocumentService(
             val offset = document.positions.offset(params.position) ?: return@request Either.forLeft(emptyList())
             val result = authoring.complete(evaluation.source, offset).value()
             val entries = result?.items.orEmpty().mapNotNull { completion(it, document, evaluation.source, offset) }
-            Either.forRight(CompletionList(result == null, entries))
+            Either.forRight(CompletionList(result == null || result.context.incomplete, entries))
         }
 
     override fun resolveCompletionItem(unresolved: CompletionItem): CompletableFuture<CompletionItem> {
@@ -167,7 +167,7 @@ internal class SargaTextDocumentService(
                 ?: return null
             plan.changes
         }
-        return mapping.completion(entry, document, source.target, offset, snippets, imports)
+        return mapping.completion(entry, document, source.target, offset, snippets, imports + entry.additionalEdits)
     }
 
     override fun hover(params: HoverParams): CompletableFuture<Hover?> = request(params.textDocument.uri, null) { document, evaluation ->

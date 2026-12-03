@@ -10,4 +10,6 @@ data class CompletionItem(
     val placeholders: List<Range>,
     val doc: String?,
     val edit: SourceEdit?,
+    /** Exact auxiliary edits from the SDK, such as imports required by this completion. */
+    val additionalEdits: List<SourceEdit> = emptyList(),
 )

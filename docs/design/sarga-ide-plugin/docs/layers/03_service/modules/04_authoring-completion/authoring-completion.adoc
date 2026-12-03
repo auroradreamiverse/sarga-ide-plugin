@@ -89,3 +89,5 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAADCIAAAy4CAIAAADEYlEDAAAALWV
 * A missing or incompatible catalogue reports a diagnostic and leaves valid source suggestions available. The included Java catalogue can supply highlighting while its authoring catalogue is empty.
 * The installed SDK must supply cursor access and module fingerprints before templates are enabled in an editor. An installed module name alone gives no visibility or compatibility evidence.
 * The shared server consumes the file's `completion` data. Its `highlighting.grammar` payload is packaged separately for native rendering. Treat both as data.
+
+A native completion carries the exact primary and additional edits for its source version. The completion service preserves those edits for the editor and retains native suggestions when a generated template cannot be bound to the selected API. The language server forwards the native continuation signal and applies the additional edits with the main completion.

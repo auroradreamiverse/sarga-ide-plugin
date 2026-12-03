@@ -8,30 +8,43 @@ SdkProjectProvider: "SdkProjectProvider" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ capabilities(target) → Result<CapabilitySet>": ""
   "+ analyse(source) → Result<AnalysisResult>": ""
+  "+ symbols(source, offset) → Result<SemanticContext>": ""
   "+ navigate(query) → Result<Page<SourceMatch>>": ""
   "+ edit(query) → Result<EditPlan>": ""
 }
 
-SdkEditorAnalysis: "SdkEditorAnalysis" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ analyse(source) → Result<AnalysisResult>": ""
-  "- project(source, reply) → Result<AnalysisResult>": ""
-}
+Editor: "Source tools" {
+  grid-columns: 2
+  style: {fill: "#eef3fc"; stroke: "#9bb0c8"}
+  SdkEditorAnalysis: "SdkEditorAnalysis" {
+    shape: class
+    style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+    "+ analyse(source) → Result<AnalysisResult>": ""
+    "- project(source, reply) → Result<AnalysisResult>": ""
+  }
 
-SdkEditorNavigation: "SdkEditorNavigation" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ navigate(query) → Result<Page<SourceMatch>>": ""
-  "- search(query, primary, documents)": ""
-  "- describe(query, kind, source, documents)": ""
-}
+  SdkEditorCompletion: "SdkEditorCompletion" {
+    shape: class
+    style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+    "+ symbols(source, offset) → Result<SemanticContext>": ""
+    "- context(source, offset, document, page) → SemanticContext": ""
+    "- sourceEdit(document, edit) → SourceEdit": ""
+  }
 
-SdkEditorEdits: "SdkEditorEdits" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ preview(query) → Result<EditPlan>": ""
-  "- changes(reply, documents) → List<SourceEdit>": ""
+  SdkEditorNavigation: "SdkEditorNavigation" {
+    shape: class
+    style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+    "+ navigate(query) → Result<Page<SourceMatch>>": ""
+    "- search(query, primary, documents)": ""
+    "- describe(query, kind, source, documents)": ""
+  }
+
+  SdkEditorEdits: "SdkEditorEdits" {
+    shape: class
+    style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+    "+ preview(query) → Result<EditPlan>": ""
+    "- changes(reply, documents) → List<SourceEdit>": ""
+  }
 }
 
 SdkEditorDocument: "SdkEditorDocument" {
@@ -69,15 +82,9 @@ SdkConnection: "SdkConnection" {
   "+ close() → Unit": ""
 }
 
-SdkProjectProvider -> SdkEditorAnalysis: "analyses unsaved text"
+SdkProjectProvider -> Editor: "routes source requests"
 SdkProjectProvider -> SdkIdeSession: "queries specific capability IDs"
-SdkProjectProvider -> SdkEditorNavigation: "resolves locations and descriptions"
-SdkProjectProvider -> SdkEditorEdits: "previews edits"
-SdkEditorAnalysis -> SdkEditorDocument: "validates the source revision"
-SdkEditorNavigation -> SdkEditorDocument: "checks location revisions"
-SdkEditorEdits -> SdkEditorDocument: "checks edit revisions"
-SdkEditorNavigation -> SdkIdeSession: "calls native queries"
-SdkEditorEdits -> SdkIdeSession: "requests native previews"
-SdkEditorAnalysis -> SdkIdeSession: "requests compiler analysis"
+Editor -> SdkEditorDocument: "checks positions and document revisions"
+Editor -> SdkIdeSession: "calls the native editor operations"
 SdkIdeSession -> Host: "stores the native readiness identity"
 SdkIdeSession -> SdkConnection: "starts and calls the selected CLI"

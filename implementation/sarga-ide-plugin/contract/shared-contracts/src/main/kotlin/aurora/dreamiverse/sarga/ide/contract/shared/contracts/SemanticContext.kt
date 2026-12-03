@@ -9,4 +9,6 @@ data class SemanticContext(
     val symbols: List<CompletionItem>,
     val accessibleExports: Set<String>,
     val moduleFingerprints: Map<String, String>,
+    /** Whether the SDK has more suggestions for the current editor request. */
+    val incomplete: Boolean = false,
 )
