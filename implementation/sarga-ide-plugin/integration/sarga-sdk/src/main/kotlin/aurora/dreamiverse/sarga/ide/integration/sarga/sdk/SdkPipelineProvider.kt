@@ -77,7 +77,7 @@ internal class SdkPipelineProvider(
         return try {
             val reply = execute(projectCommand("convert", "--pipeline", origin.toString(), "--to", "yaml", "--output", canonical.toString()))
             if (reply.exitCode != 0) reports.failure(reply, request.target)
-            else if (artefactDigest(origin) != request.pipeline.identity) {
+            else if (selectedSource(request) != origin) {
                 sdkFailure("pipeline.source-changed", "The saved pipeline changed during inspection.")
             } else {
                 Result.success(graphReader.read(canonical, request.pipeline))

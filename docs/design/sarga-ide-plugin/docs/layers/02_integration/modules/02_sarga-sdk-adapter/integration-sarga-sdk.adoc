@@ -282,7 +282,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACNoAAASACAIAAACs5iVLAAAALWV
 === Discover, inspect and run pipelines
 
 . Read `run pipeline list` or `run pipeline search` as JSON. Match the continuation to the search and the observed project declaration revision.
-. Recheck the selected file fingerprint before and after `convert --pipeline … --to yaml`. Use a temporary output outside the project. Display declared structure through the versioned conversion format.
+. Check the selected file path and fingerprint before and after `convert --pipeline … --to yaml`. Report a changed or removed source and discard the temporary conversion. Display declared structure through the versioned conversion format.
 . Resolve the reviewed registration again before calling `run -pipeline`. Use the native exit status for the operation outcome and attach the command log to the exact selection. Leave stage state absent when the CLI supplies whole-process status.
 
 === Dispatch and correlate
