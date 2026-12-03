@@ -83,14 +83,7 @@ internal class SdkBuildReceipts(
                 null,
                 sdkIdeText(node, "receiptId"),
                 nativeId,
-                node.get("launch")?.let { launch ->
-                    LaunchArtefact(
-                        launch.strings("entryIds"),
-                        launch.strings("roleIds"),
-                        request.variant,
-                        sdkIdeText(node, "profileId"),
-                    )
-                },
+                node.launchArtefact(),
             )
         return Receipt(ref, production == "reused")
     }
@@ -104,3 +97,23 @@ internal class SdkBuildReceipts(
         val sha256 = Regex("[0-9a-f]{64}")
     }
 }
+
+/** Projects a launch record only when it belongs to its containing SDK receipt. */
+internal fun JsonNode.launchArtefact(): LaunchArtefact? =
+    get("launch")?.let { launch ->
+        require(
+            listOf("receiptId", "digest", "format", "variantId").all {
+                sdkIdeText(launch, it) == sdkIdeText(this, it)
+            },
+        ) { "Sarga returned an unrelated archive launch record." }
+        LaunchArtefact(
+            entries = launch.strings("entryIds"),
+            roles = launch.strings("roleIds"),
+            variant = sdkIdeText(launch, "variantId"),
+            profile = sdkIdeText(this, "profileId"),
+            buildFingerprint = sdkIdeText(launch, "buildFingerprint"),
+            platform = sdkIdeText(launch, "platform"),
+            architecture = sdkIdeText(launch, "abi"),
+            destinationKinds = launch.strings("destinationClasses"),
+        )
+    }

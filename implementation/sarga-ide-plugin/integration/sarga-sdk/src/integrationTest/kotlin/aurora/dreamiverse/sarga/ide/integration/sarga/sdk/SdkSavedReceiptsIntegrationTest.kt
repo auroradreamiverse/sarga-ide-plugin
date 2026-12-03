@@ -2,7 +2,10 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchArtefact
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -32,32 +35,7 @@ class SdkSavedReceiptsIntegrationTest {
     @Test
     fun browsesRetainedBuildReceiptsAfterReopeningAndRejectsChangedOutputs() {
         val target = target()
-        val receipts =
-            SargaSdkAdapter().use { adapter ->
-                val action = value(adapter.actions(target)).single { it.id == "plan-archive" }
-                val grant = ActionGrant(target.workspace, action.id, true, action.selectionFingerprint, "approved")
-                val request =
-                    BuildRequest(
-                        target,
-                        action.variant,
-                        action.roles.single(),
-                        action.platform,
-                        action.architecture,
-                        action.profile,
-                        action.id,
-                        grant,
-                        action,
-                    )
-                val operation = adapter.build(request)
-                val build = value(checkNotNull(operation.events().use { it.toList().last() }.terminal))
-                val localQuery = ArtefactQuery(target, null, operation.id, null)
-                val localInventory = value(value(adapter.bind(target)).artefacts.browse(localQuery))
-                assertEquals(
-                    build.produced.map { it.receiptId }.toSet(),
-                    localInventory.items.map { it.ref.receiptId }.toSet(),
-                )
-                build.produced
-            }
+        val receipts = buildLaunchArchive(target)
 
         SargaSdkAdapter().use { reopened ->
             val inventory = value(reopened.bind(target)).artefacts
@@ -82,7 +60,9 @@ class SdkSavedReceiptsIntegrationTest {
             val plan = value(inventory.open(planned.ref))
             assertTrue(plan.reconstructed)
             assertFalse(plan.dependencyReceiptIds.isEmpty())
-            assertEquals(listOf(":band"), plan.ref.launch?.entries)
+            val launch = receipts.single { it.receiptId == plan.ref.receiptId }.launch
+            assertEquals(listOf(":band"), launch?.entries)
+            assertEquals(launch, plan.ref.launch)
 
             val file = Path.of(plan.ref.uri)
             Files.writeString(file, "The selected archive has been replaced.")
@@ -91,6 +71,44 @@ class SdkSavedReceiptsIntegrationTest {
             assertEquals(plan.ref.identity, historical.ref.identity)
             assertEquals("artefact.modified", code(inventory.open(historical.ref)))
         }
+    }
+
+    private fun buildLaunchArchive(target: TargetRef): List<ArtefactRef> =
+        SargaSdkAdapter().use { adapter ->
+            val action = value(adapter.actions(target)).single { it.id == "plan-archive" }
+            val grant = ActionGrant(target.workspace, action.id, true, action.selectionFingerprint, "approved")
+            val request =
+                BuildRequest(
+                    target,
+                    action.variant,
+                    action.roles.single(),
+                    action.platform,
+                    action.architecture,
+                    action.profile,
+                    action.id,
+                    grant,
+                    action,
+                )
+            val operation = adapter.build(request)
+            val build = value(checkNotNull(operation.events().use { it.toList().last() }.terminal))
+            assertLaunch(action, checkNotNull(build.primary?.launch))
+            val localQuery = ArtefactQuery(target, null, operation.id, null)
+            val localInventory = value(value(adapter.bind(target)).artefacts.browse(localQuery))
+            assertEquals(
+                build.produced.map { it.receiptId }.toSet(),
+                localInventory.items.map { it.ref.receiptId }.toSet(),
+            )
+            build.produced
+        }
+
+    private fun assertLaunch(
+        action: BuildAction,
+        launch: LaunchArtefact,
+    ) {
+        assertEquals(action.inputRevision, launch.buildFingerprint)
+        assertEquals(action.platform, launch.platform)
+        assertEquals(action.architecture, launch.architecture)
+        assertEquals(listOf("desktop"), launch.destinationKinds)
     }
 
     private fun target(): TargetRef {

@@ -65,6 +65,8 @@ LaunchArtefact: "LaunchArtefact" {
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ entries, roles: List<String>": ""
   "+ variant, profile: String": ""
+  "+ buildFingerprint, platform, architecture: String?": ""
+  "+ destinationKinds: List<String>": ""
 }
 
 RunDestinationAccess -> RunDestinationQuery: "reads"

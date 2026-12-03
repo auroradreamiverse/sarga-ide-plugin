@@ -2,7 +2,6 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchArtefact
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.fasterxml.jackson.databind.JsonNode
 import java.net.URI
@@ -29,21 +28,6 @@ internal class SdkReceiptRecord(
             sdkIdeText(record, "targetId") == scope.target.sdkTargetId() && uri.isAbsolute &&
                 SHA256.matches(digest) && availability in states,
         ) { "Sarga returned an unrelated or invalid artefact receipt." }
-        val variant = record.path("variantId").textValue()
-        val profile = record.path("profileId").textValue()
-        val launch =
-            record.get("launch")?.let { selection ->
-                require(
-                    sdkIdeText(selection, "receiptId") == id && sdkIdeText(selection, "digest") == digest &&
-                        sdkIdeText(selection, "format") == format && sdkIdeText(selection, "variantId") == variant,
-                ) { "Sarga returned an unrelated archive launch record." }
-                LaunchArtefact(
-                    selection.strings("entryIds"),
-                    selection.strings("roleIds"),
-                    checkNotNull(variant),
-                    checkNotNull(profile),
-                )
-            }
         val observed =
             known.firstOrNull {
                 it.receiptId == id && it.identity == digest && it.target == target && it.nativeOperationId == operation
@@ -58,7 +42,7 @@ internal class SdkReceiptRecord(
                 observed?.source,
                 id,
                 operation,
-                launch,
+                record.launchArtefact(),
             )
         return ArtefactView(
             ref,

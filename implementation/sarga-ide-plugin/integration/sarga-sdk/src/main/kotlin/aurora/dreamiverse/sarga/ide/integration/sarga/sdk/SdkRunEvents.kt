@@ -99,6 +99,7 @@ internal class SdkRunEvents(
             if (running) logUris.map { workspaceFile(it).toUri() } else emptyList(),
             sdkIdeText(record, "readiness"),
             outputs,
+            record.path("installReceiptId").textValue(),
         )
     }
 

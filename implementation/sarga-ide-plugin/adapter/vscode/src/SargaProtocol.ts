@@ -98,6 +98,10 @@ export interface ArtefactRef {
         readonly roles: readonly string[];
         readonly variant: string;
         readonly profile: string;
+        readonly buildFingerprint?: string;
+        readonly platform?: string;
+        readonly architecture?: string;
+        readonly destinationKinds?: readonly string[];
     };
 }
 
@@ -201,6 +205,7 @@ export interface RunSession {
     readonly liveLogs: readonly string[];
     readonly readiness?: string;
     readonly outputs: readonly ArtefactRef[];
+    readonly installReceiptId?: string;
 }
 
 export interface RuntimeObservation {
