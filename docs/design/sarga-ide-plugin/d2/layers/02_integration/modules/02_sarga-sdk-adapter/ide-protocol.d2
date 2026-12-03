@@ -1,0 +1,58 @@
+# Versioned workspace IDE requests
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkProjectProvider: "SdkProjectProvider" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ capabilities(target) → Result<CapabilitySet>": ""
+  "+ analyse(source) → Result<AnalysisResult>": ""
+}
+
+SdkEditorAnalysis: "SdkEditorAnalysis" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ analyse(source) → Result<AnalysisResult>": ""
+  "- project(source, reply) → Result<AnalysisResult>": ""
+}
+
+Snapshot: "SdkEditorAnalysis.Snapshot" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- source: SourceSnapshot": ""
+  "+ verifyDocument(record) → Unit": ""
+  "+ span(record) → SourceSpan": ""
+}
+
+SdkIdeSession: "SdkIdeSession" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- host: Host?": ""
+  "+ request(target, operation, payload, projectScoped) → Result<JsonNode>": ""
+  "- open() → Host": ""
+}
+
+Host: "SdkIdeSession.Host" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ name: String": ""
+  "+ revision: String": ""
+  "+ workspace: URI": ""
+  "+ process: Process": ""
+}
+
+SdkConnection: "SdkConnection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ start(arguments, expectsInput) → Process": ""
+  "+ request(arguments, input) → SdkReply": ""
+  "+ close() → Unit": ""
+}
+
+SdkProjectProvider -> SdkEditorAnalysis: "analyses unsaved text"
+SdkProjectProvider -> SdkIdeSession: "queries specific capability IDs"
+SdkEditorAnalysis -> Snapshot: "validates the source revision"
+SdkEditorAnalysis -> SdkIdeSession: "requests compiler analysis"
+SdkIdeSession -> Host: "stores the native readiness identity"
+SdkIdeSession -> SdkConnection: "starts and calls the selected CLI"

@@ -27,6 +27,7 @@ class SdkConnection internal constructor(
     internal val documentation = SdkDocumentationBrowser(this)
     internal val artefacts = SdkArtefactProvider(workspace)
     internal val runs = SdkRunProvider(this)
+    internal val ide by lazy { SdkIdeSession(this) }
 
     @Synchronized
     internal fun outputDirectory(relative: String): Path {
@@ -55,9 +56,10 @@ class SdkConnection internal constructor(
         stdout: Path? = null,
         stderr: Path? = null,
         directory: Path = Path.of(workspace.root),
+        expectsInput: Boolean = false,
     ): Process {
         requireOpen()
-        val process = spawn(executable, directory, arguments, stdout, stderr)
+        val process = spawn(executable, directory, arguments, stdout, stderr, expectsInput)
         active.add(process)
         process.onExit().thenAccept { active.remove(it) }
         return process
@@ -72,6 +74,19 @@ class SdkConnection internal constructor(
         try {
             onStart(process)
             return collect(process)
+        } finally {
+            terminate(process)
+        }
+    }
+
+    internal fun request(
+        arguments: List<String>,
+        input: ByteArray,
+    ): SdkReply {
+        val process = start(arguments, expectsInput = true)
+        return try {
+            process.outputStream.use { it.write(input) }
+            collect(process)
         } finally {
             terminate(process)
         }
@@ -116,6 +131,7 @@ class SdkConnection internal constructor(
             arguments: List<String>,
             stdout: Path? = null,
             stderr: Path? = null,
+            expectsInput: Boolean = false,
         ): Process =
             ProcessBuilder(listOf(executable.toString()) + arguments)
                 .directory(root.toFile())
@@ -124,7 +140,7 @@ class SdkConnection internal constructor(
                     stdout?.let { redirectOutput(it.toFile()) }
                     stderr?.let { redirectError(it.toFile()) }
                 }.start()
-                .also { it.outputStream.close() }
+                .also { if (!expectsInput) it.outputStream.close() }
 
         private fun collect(process: Process): SdkReply {
             val output = FutureTask { process.inputStream.reader(Charsets.UTF_8).use { it.readText() } }

@@ -59,8 +59,9 @@ class SargaSdkAdapterIntegrationTest {
     }
 
     @Test
-    fun `reports the missing live analysis capability through the typed API`() {
-        val target = target()
+    @EnabledIfEnvironmentVariable(named = "SARGA_LEGACY_SDK_EXECUTABLE", matches = ".+")
+    fun reportsTheMissingEditorProtocolOnTheLegacyInstalledSdk() {
+        val target = target().copy(sdk = checkNotNull(System.getenv("SARGA_LEGACY_SDK_EXECUTABLE")))
         SargaSdkAdapter().use { adapter ->
             val providers = value(adapter.bind(target))
             val source = SourceSnapshot(target, directory.resolve("Review.sarga").toUri(), 1L, "val review = true")
@@ -81,7 +82,7 @@ class SargaSdkAdapterIntegrationTest {
             assertTrue("modules list" in selected.available)
 
             val java = value(adapter.capabilities(installed.copy(dialect = SourceDialect.JAVA)))
-            assertEquals(explicit.available, java.available)
+            assertEquals(explicit.available - "editor.analyze", java.available)
             assertEquals("sdk.unsupported", java.unavailable.getValue("java authoring").code)
         }
     }
@@ -132,8 +133,9 @@ class SargaSdkAdapterIntegrationTest {
     }
 
     @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_LEGACY_SDK_EXECUTABLE", matches = ".+")
     fun distinguishesMissingLanguageCommandsFromAnUnavailableSelectedSdk() {
-        val project = target()
+        val project = target().copy(sdk = checkNotNull(System.getenv("SARGA_LEGACY_SDK_EXECUTABLE")))
         val source = SourceSnapshot(project, directory.resolve("Review.sarga").toUri(), 1L, "val review = true")
         val missing = project.copy(sdk = directory.resolve("missing-sdk").toString())
         SargaSdkAdapter().use { adapter ->
