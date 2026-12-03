@@ -1,0 +1,18 @@
+{
+  "testCases": [
+    {
+      "suiteId": "units",
+      "caseId": "correct-distance",
+      "target": ":smoke",
+      "arguments": ["correct-distance", "2.5"],
+      "source": "src/test/sarga/example/Smoke.sarga"
+    },
+    {
+      "suiteId": "units",
+      "caseId": "incorrect-distance",
+      "target": ":smoke",
+      "arguments": ["incorrect-distance", "25.0"],
+      "source": "src/test/sarga/example/Smoke.sarga"
+    }
+  ]
+}

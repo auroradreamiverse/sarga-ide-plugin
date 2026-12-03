@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "projects": [{"directory": "", "projectPath": ":"}],
+  "targets": [
+    {"id": ":main", "kind": "MODEL", "providerClass": "example.MainModel"},
+    {"id": ":smoke", "kind": "TEST", "testMainClass": "example.SmokeKt"}
+  ]
+}
