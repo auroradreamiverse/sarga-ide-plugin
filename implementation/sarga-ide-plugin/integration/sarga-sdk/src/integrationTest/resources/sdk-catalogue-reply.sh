@@ -10,6 +10,15 @@ case "${1-}:${2-}:${3-}:${4-}:$fault" in
     --help::::missing-command)
         transform='/^  modules list /d'
         ;;
+    --help::::missing-operation-search)
+        transform='/^  run search /d'
+        ;;
+    --help::::missing-pipeline-search)
+        transform='/^  run pipeline search /d'
+        ;;
+    --help::::missing-search-commands)
+        transform='/^  run search /d; /^  run pipeline search /d'
+        ;;
     modules:list:--format:json:module-missing-total)
         transform='s/,"totalCount":[0-9]+//'
         ;;

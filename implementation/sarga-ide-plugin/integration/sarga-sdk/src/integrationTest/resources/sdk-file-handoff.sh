@@ -5,7 +5,11 @@ installed_sdk=$(cat "${0%/*}/installed-sdk")
 case "${3-}" in
     convert)
         "$installed_sdk" "$@"
-        if [ ! -e "$2/conversion-output-path" ]; then
+        if [ -e "$2/unsupported-conversion" ]; then
+            sed 's/^schema_version: 1$/schema_version: 2/' "$9" > "$9.updated"
+            mv "$9.updated" "$9"
+            printf '%s\n' "$9" > "$2/conversion-output-path"
+        elif [ ! -e "$2/conversion-output-path" ]; then
             mv "$5" "$2/moved-preview.yaml"
             printf '%s\n' "$9" > "$2/conversion-output-path"
         fi

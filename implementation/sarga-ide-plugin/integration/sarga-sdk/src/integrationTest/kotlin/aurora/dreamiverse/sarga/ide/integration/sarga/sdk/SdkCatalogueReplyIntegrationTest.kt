@@ -8,6 +8,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -61,15 +62,7 @@ class SdkCatalogueReplyIntegrationTest {
         val launcher = writeSdkLauncher(root, "/sdk-catalogue-reply.sh")
         val fault = launcher.resolveSibling("fault")
         val target = project.initialize().copy(sdk = launcher.toString(), target = "acting-preview")
-        val reference = Path.of(checkNotNull(System.getenv("SARGA_REFERENCE_CHECKOUT")))
-        Files.copy(
-            reference.resolve("examples/blender/acting/pipelines/preview.yaml"),
-            project.root.resolve("preview.yaml"),
-        )
-        Files.writeString(
-            project.root.resolve("sarga.run.json"),
-            """{"pipelines":[{"id":":acting-preview","source":"preview.yaml"}]}""",
-        )
+        registerPreview(project.root)
 
         SargaSdkAdapter().use { adapter ->
             val providers = value(adapter.bind(target))
@@ -89,6 +82,41 @@ class SdkCatalogueReplyIntegrationTest {
             assertEquals(":acting-preview", recovered.id)
             assertTrue(value(providers.build.check(build)).isEmpty())
         }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
+    fun validatesTheExactSelectionWithTheSearchCapabilitiesReportedByTheSdk() {
+        val project = InstalledSdkProject(root)
+        val launcher = writeSdkLauncher(root, "/sdk-catalogue-reply.sh")
+        val fault = launcher.resolveSibling("fault")
+        val target = project.initialize().copy(sdk = launcher.toString(), target = "acting-preview")
+        registerPreview(project.root)
+        val build =
+            BuildRequest(target, target.target, "pipeline", "jvm", "any", null, "compile", grant(target, "compile"))
+
+        SargaSdkAdapter().use { adapter ->
+            Files.writeString(fault, "missing-search-commands")
+            assertFailure(adapter.check(build), "sdk.unsupported", "validation of the requested compile selection")
+            adapter.close(target.workspace)
+
+            Files.writeString(fault, "missing-pipeline-search")
+            assertFailure(adapter.check(build), "sdk.compile-selection", "Select a runnable operation or pipeline")
+            adapter.close(target.workspace)
+
+            Files.writeString(fault, "missing-operation-search")
+            assertTrue(value(adapter.check(build)).isEmpty())
+            assertFalse(Files.exists(project.root.resolve("build/sarga/ide")))
+        }
+    }
+
+    private fun registerPreview(project: Path) {
+        val reference = Path.of(checkNotNull(System.getenv("SARGA_REFERENCE_CHECKOUT")))
+        Files.copy(reference.resolve("examples/blender/acting/pipelines/preview.yaml"), project.resolve("preview.yaml"))
+        Files.writeString(
+            project.resolve("sarga.run.json"),
+            """{"pipelines":[{"id":":acting-preview","source":"preview.yaml"}]}""",
+        )
     }
 
     private fun grant(

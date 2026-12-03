@@ -32,7 +32,7 @@ class SdkFileHandoffIntegrationTest {
     @Test
     @Timeout(SDK_TIMEOUT_SECONDS)
     @EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
-    fun discardsTheNativeConversionWhenTheSelectedSourceMovesDuringInspection() {
+    fun discardsTheConversionWhenItsSourceMovesOrItsOutputFormatIsUnsupported() {
         val project = InstalledSdkProject(root)
         val installed = project.initialize()
         val target = installed.copy(sdk = writeSdkLauncher(root, "/sdk-file-handoff.sh").toString())
@@ -68,6 +68,17 @@ class SdkFileHandoffIntegrationTest {
             assertFalse(Files.exists(scratch))
 
             Files.move(moved, source)
+            val unsupported = Files.createFile(project.root.resolve("unsupported-conversion"))
+            val incompatible = pipelines.graph(inspection) as Result.Failure
+            assertEquals("pipeline.graph", incompatible.diagnostics.single().code)
+            assertEquals(
+                "The CLI returned an unsupported pipeline document.",
+                incompatible.diagnostics.single().message,
+            )
+            val converted = Path.of(Files.readString(project.root.resolve("conversion-output-path")).trim())
+            assertFalse(Files.exists(converted.parent))
+            Files.delete(unsupported)
+
             val restored = value(pipelines.graph(inspection))
             assertEquals(listOf("performance", "preview"), restored.nodes.map { it.id })
         }

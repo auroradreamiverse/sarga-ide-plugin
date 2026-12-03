@@ -57,9 +57,11 @@ internal class SdkDocumentationBrowser(private val channel: SdkConnection) {
                     lines.forEach { line ->
                         if (!address.isDone && line.startsWith("Open: ")) {
                             val uri = URI(line.removePrefix("Open: ").trim())
-                            require(uri.scheme == "http" && uri.host?.removeSurrounding("[", "]") in localHosts &&
-                                uri.userInfo == null && uri.port > 0) {
-                                "The SDK documentation process did not return a loopback address."
+                            require(
+                                uri.scheme == "http" && uri.host?.removeSurrounding("[", "]") in localHosts &&
+                                    uri.userInfo == null && uri.port in 1..MAX_TCP_PORT,
+                            ) {
+                                "The SDK documentation process did not return a valid HTTP loopback address."
                             }
                             address.complete(Result.success(uri))
                         }
@@ -78,6 +80,7 @@ internal class SdkDocumentationBrowser(private val channel: SdkConnection) {
     }
 
     private companion object {
+        const val MAX_TCP_PORT = 65_535
         val localHosts = setOf("127.0.0.1", "::1", "localhost")
     }
 }

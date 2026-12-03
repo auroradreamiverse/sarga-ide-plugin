@@ -8,6 +8,8 @@ import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.net.HttpURLConnection.HTTP_OK
@@ -77,6 +79,57 @@ class SdkDocumentationIntegrationTest {
             val stale = target.copy(workspace = target.workspace.copy(revision = target.workspace.revision + 1))
             val otherRevision = terminal(language.browseDocs(DocumentationViewRequest(stale)))
             assertEquals("sdk.workspace", (otherRevision as Result.Failure).diagnostics.single().code)
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun rejectsInvalidDocumentationAddressesAndStopsTheNativeServer() {
+        val project = InstalledSdkProject(root)
+        val launcher = writeSdkLauncher(root, "/sdk-documentation-reply.sh")
+        val target = project.initialize().copy(sdk = launcher.toString())
+        val fault = launcher.resolveSibling("fault")
+        val address = launcher.resolveSibling("native-address")
+        project.generateDocumentation()
+
+        SargaSdkAdapter().use { adapter ->
+            HttpClient.newHttpClient().use { client ->
+                val request = DocumentationViewRequest(target)
+                for (mode in listOf("remote-address", "unusable-port", "credentials", "invalid-uri")) {
+                    Files.deleteIfExists(address)
+                    Files.writeString(fault, mode)
+                    val result = terminal(adapter.browseDocs(request)) as Result.Failure
+                    val diagnostic = result.diagnostics.single()
+                    assertEquals("sdk.docs", diagnostic.code)
+                    if (mode == "invalid-uri") {
+                        assertTrue(diagnostic.message.contains("IPv6"), diagnostic.message)
+                    } else {
+                        assertTrue(diagnostic.message.contains("valid HTTP loopback address"), diagnostic.message)
+                    }
+                    awaitClosed(client, URI(Files.readString(address).trim()))
+                }
+
+                Files.delete(fault)
+                val recovered = value(terminal(adapter.browseDocs(request)))
+                assertEquals(HTTP_OK, fetch(client, recovered.url).statusCode())
+                assertEquals(Result.Success(Unit), adapter.closeDocs(recovered))
+                awaitClosed(client, recovered.url)
+            }
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun explainsWhenTheNativeDocumentationCommandExitsWithoutAnAddressOrErrorText() {
+        val project = InstalledSdkProject(root)
+        val launcher = writeSdkLauncher(root, "/sdk-documentation-reply.sh")
+        val target = project.initialize().copy(sdk = launcher.toString())
+        Files.writeString(launcher.resolveSibling("fault"), "silent-failure")
+        SargaSdkAdapter().use { adapter ->
+            val result = terminal(adapter.browseDocs(DocumentationViewRequest(target))) as Result.Failure
+            val diagnostic = result.diagnostics.single()
+            assertEquals("sdk.docs", diagnostic.code)
+            assertEquals("Sarga did not publish a documentation site.", diagnostic.message)
         }
     }
 
