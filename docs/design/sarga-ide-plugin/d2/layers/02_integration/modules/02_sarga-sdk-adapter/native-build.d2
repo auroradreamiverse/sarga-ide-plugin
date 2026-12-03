@@ -1,0 +1,70 @@
+# Declared build actions and native operation receipts
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkExecutionProvider: "SdkExecutionProvider" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ check(request) → Result<List<Diagnostic>>": ""
+  "+ build(request) → Operation<BuildOutput>": ""
+}
+
+SdkNativeBuild: "SdkNativeBuild" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ supports(request) → Boolean": ""
+  "+ check(request) → Result<List<Diagnostic>>": ""
+  "+ run(request, operation) → Result<BuildOutput>": ""
+  "- action(requests, request) → Result<JsonNode>": ""
+}
+
+SdkIdeRequests: "SdkIdeRequests" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- scope, session, generation": ""
+  "+ query(operation, payload) → Result<JsonNode>": ""
+  "+ start(operation, payload) → Result<SdkIdeOperation>": ""
+  "+ observe(payload, onRecord) → SdkReply": ""
+}
+
+SdkIdeOperation: "SdkIdeOperation" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "- payload: Map": ""
+  "+ observe(onEvent) → JsonNode": ""
+  "+ cancel() → Result<Unit>": ""
+}
+
+SdkOperation: "SdkOperation<BuildOutput>" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ publish(name, phase, outputs, diagnostics, progress)": ""
+  "+ finishNative(phase, result, outputs, diagnostics)": ""
+  "+ cancelThrough(request)": ""
+}
+
+SdkBuildReceipts: "SdkBuildReceipts" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ outputs: List<ArtefactRef>": ""
+  "+ record(event) → List<ArtefactRef>": ""
+  "+ result(build, diagnostics) → BuildOutput": ""
+}
+
+Receipt: "SdkBuildReceipts.Receipt" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ ref: ArtefactRef": ""
+  "+ reused: Boolean": ""
+}
+
+SdkExecutionProvider -> SdkNativeBuild: "routes declared builds"
+SdkNativeBuild -> SdkIdeRequests: "lists and starts the exact selection"
+SdkNativeBuild -> SdkOperation: "forwards native progress and outcome"
+SdkNativeBuild -> SdkBuildReceipts: "retains published outputs"
+SdkIdeRequests -> SdkIdeOperation: "returns admission"
+SdkIdeOperation -> SdkIdeRequests: "observes and cancels in the pinned host"
+SdkOperation -> SdkIdeOperation: "requests cancellation"
+SdkBuildReceipts -> Receipt: "records and validates"

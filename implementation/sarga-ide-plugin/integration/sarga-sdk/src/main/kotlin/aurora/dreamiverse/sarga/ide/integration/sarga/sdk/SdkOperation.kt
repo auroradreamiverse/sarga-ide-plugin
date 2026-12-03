@@ -25,6 +25,7 @@ internal class SdkOperation<T>(
     private val changed = lock.newCondition()
     private val history = mutableListOf<OperationEvent<T>>()
     private var done = false
+    private var requestCancellation: (() -> Result<Unit>)? = null
     val isCancelled: Boolean get() = cancelled.get()
 
     init {
@@ -42,14 +43,30 @@ internal class SdkOperation<T>(
     }
 
     override fun cancel(): Result<Unit> {
-        val child =
+        val nativeCancellation =
             lock.withLock {
                 if (done) return Result.success(Unit)
                 cancelled.set(true)
-                process.get()
+                requestCancellation
             }
-        child?.let(SdkConnection::terminate)
-        return Result.success(Unit)
+        return if (nativeCancellation != null) {
+            nativeCancellation()
+        } else {
+            process.get()?.let(SdkConnection::terminate)
+            Result.success(Unit)
+        }
+    }
+
+    fun cancelThrough(request: () -> Result<Unit>) {
+        val requested =
+            lock.withLock {
+                requestCancellation = request
+                isCancelled
+            }
+        if (requested) {
+            val result = request()
+            if (result is Result.Failure) publish(stage, OperationPhase.RUNNING, diagnostics = result.diagnostics)
+        }
     }
 
     override fun events(): Stream<OperationEvent<T>> {
@@ -87,26 +104,36 @@ internal class SdkOperation<T>(
         snapshot: T? = null,
         outputs: List<ArtefactRef> = emptyList(),
         diagnostics: List<Diagnostic> = emptyList(),
+        progress: Int? = null,
     ) = lock.withLock {
-        if (!done) append(name, phase, snapshot, outputs, diagnostics, null)
+        if (!done) append(name, phase, snapshot, outputs, diagnostics, terminal = null, progress = progress)
+    }
+
+    fun finishNative(
+        phase: OperationPhase,
+        result: Result<T>,
+        outputs: List<ArtefactRef>,
+        diagnostics: List<Diagnostic>,
+    ) = lock.withLock {
+        if (!done) {
+            append(stage, phase, null, outputs, diagnostics, result)
+            done = true
+        }
     }
 
     private fun finish(result: Result<T>) =
         lock.withLock {
+            if (done) return@withLock
             val failure = result as? Result.Failure
+            val stoppedLocally = isCancelled && requestCancellation == null
             val phase =
                 when {
-                    isCancelled -> OperationPhase.CANCELLED
+                    stoppedLocally -> OperationPhase.CANCELLED
                     failure == null -> OperationPhase.COMPLETED
                     failure.diagnostics.any { it.code == SDK_CANCELLED_CODE } -> OperationPhase.CANCELLED
                     else -> OperationPhase.FAILED
                 }
-            val final =
-                if (isCancelled) {
-                    sdkCancelled()
-                } else {
-                    result
-                }
+            val final = if (stoppedLocally) sdkCancelled() else result
             append(stage, phase, null, emptyList(), (final as? Result.Failure)?.diagnostics.orEmpty(), final)
             done = true
         }
@@ -124,9 +151,10 @@ internal class SdkOperation<T>(
         outputs: List<ArtefactRef>,
         diagnostics: List<Diagnostic>,
         terminal: Result<T>?,
+        progress: Int? = null,
     ) {
         history +=
-            OperationEvent(id, history.size.toLong(), name, phase, null, outputs, diagnostics, terminal, snapshot)
+            OperationEvent(id, history.size.toLong(), name, phase, progress, outputs, diagnostics, terminal, snapshot)
         changed.signalAll()
     }
 

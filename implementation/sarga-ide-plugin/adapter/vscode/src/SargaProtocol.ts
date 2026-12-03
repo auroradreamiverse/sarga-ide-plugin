@@ -90,6 +90,8 @@ export interface ArtefactRef {
     readonly identity: string;
     readonly target?: TargetRef;
     readonly producer?: string;
+    readonly receiptId?: string;
+    readonly nativeOperationId?: string;
 }
 
 export interface ArtefactSummary {

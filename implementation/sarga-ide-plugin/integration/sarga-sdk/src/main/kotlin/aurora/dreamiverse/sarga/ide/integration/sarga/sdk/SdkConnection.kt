@@ -81,11 +81,12 @@ class SdkConnection internal constructor(
     internal fun request(
         arguments: List<String>,
         input: ByteArray,
+        onRecord: ((String) -> Unit)? = null,
     ): SdkReply {
         val process = start(arguments, expectsInput = true)
         return try {
             process.outputStream.use { it.write(input) }
-            collect(process)
+            if (onRecord == null) collect(process) else collectRecords(process, onRecord)
         } finally {
             terminate(process)
         }
@@ -143,11 +144,23 @@ class SdkConnection internal constructor(
 
         private fun collect(process: Process): SdkReply {
             val output = FutureTask { process.inputStream.reader(Charsets.UTF_8).use { it.readText() } }
-            val errors = FutureTask { process.errorStream.reader(Charsets.UTF_8).use { it.readText() } }
             Thread.startVirtualThread(output)
-            Thread.startVirtualThread(errors)
+            val errors = readErrors(process)
             val exitCode = process.waitFor()
             return SdkReply(exitCode, output.get(), errors.get())
         }
+
+        private fun collectRecords(
+            process: Process,
+            onRecord: (String) -> Unit,
+        ): SdkReply {
+            val errors = readErrors(process)
+            process.inputStream.bufferedReader(Charsets.UTF_8).forEachLine(onRecord)
+            return SdkReply(process.waitFor(), "", errors.get())
+        }
+
+        private fun readErrors(process: Process): FutureTask<String> =
+            FutureTask { process.errorStream.reader(Charsets.UTF_8).use { it.readText() } }
+                .also { Thread.startVirtualThread(it) }
     }
 }

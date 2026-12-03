@@ -31,11 +31,14 @@ internal class SdkExecutionProvider(
 ) : SdkBuildAccess, SdkDebugAccess, SdkInspectionAccess {
     private val root = Path.of(channel.workspace.root)
     private val compileSelection = SdkCompileSelection(channel, mapper, root)
+    private val declaredBuild = SdkNativeBuild(channel)
     private val missingCompileCommand = if ("compile" in channel.commands) null else "the native compile command"
 
     override fun check(request: BuildRequest): Result<List<Diagnostic>> = try {
         if (!approved(request)) {
             sdkFailure("sdk.unapproved", "Select and approve the exact Sarga compile request.")
+        } else if (declaredBuild.supports(request)) {
+            declaredBuild.check(request)
         } else if (!supportsCompile(request)) {
             channel.unsupported(missingCompileCommand ?: "validation of the requested compile selection")
         } else {
@@ -46,9 +49,11 @@ internal class SdkExecutionProvider(
     }
 
     override fun build(request: BuildRequest): Operation<BuildOutput> =
-        SdkOperation("compile") {
+        SdkOperation(request.action) {
             if (!approved(request)) {
                 sdkFailure("sdk.unapproved", "Approve the Sarga build for this target.")
+            } else if (declaredBuild.supports(request)) {
+                declaredBuild.run(request, this)
             } else if (!supportsCompile(request)) {
                 val feature =
                     missingCompileCommand ?: "compilation for the requested dialect, variant, platform or profile"

@@ -59,7 +59,7 @@ internal class SdkArtefactProvider(private val workspace: WorkspaceRef) : SdkArt
 
                 else -> {
                     val verified = metadata(ref, Files.size(path))
-                    if (ref.format.equals("jar", ignoreCase = true)) {
+                    if (ref.format.equals("jar", ignoreCase = true) || ref.format in BUILD_ARCHIVE_FORMATS) {
                         val view = jar(path, verified)
                         if (artefactDigest(path) == ref.identity) Result.success(view) else modified()
                     } else {
@@ -94,6 +94,8 @@ internal class SdkArtefactProvider(private val workspace: WorkspaceRef) : SdkArt
     private fun metadata(ref: ArtefactRef, size: Long? = null): ArtefactView {
         val fields = mapOf("format" to ref.format, "sha256" to ref.identity) + listOfNotNull(
             ref.producer?.let { "producer" to it },
+            ref.receiptId?.let { "receiptId" to it },
+            ref.nativeOperationId?.let { "nativeOperationId" to it },
             size?.let { "bytes" to it.toString() },
         )
         return ArtefactView(ref, fields, emptyList(), emptyList(), null, false, emptyList())
@@ -107,6 +109,7 @@ internal class SdkArtefactProvider(private val workspace: WorkspaceRef) : SdkArt
 
     private companion object {
         const val MAX_ARCHIVE_ENTRIES = 200
+        val BUILD_ARCHIVE_FORMATS = setOf("jvm-class-archive", "sarga-plan-archive")
     }
 }
 
