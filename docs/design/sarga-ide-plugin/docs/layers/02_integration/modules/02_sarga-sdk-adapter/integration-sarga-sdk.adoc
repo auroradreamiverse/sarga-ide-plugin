@@ -383,7 +383,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAADFAAAAdwCAIAAADJYsyFAAAALWV
 
 `SdkNativeInspection` binds live queries to the SDK session that owns the run. `SdkRuntimeObservation` maps boundary, process and generated source evidence and validates the build, role, process, sequence and profile. The live observation retains the SDK world and the capture choices for that destination and its enrolled trace channels. Reopen captured files through the workspace SDK receipt inventory.
 
-`SdkRuntimeCapture` reviews the live checkpoint revision and enrolled profile through `runtime.capture`. It observes the admitted SDK operation and publishes a trace, Unreal engine log, Insights trace, or frame receipt after validating its capture kind, operation, target, build dependency, workspace path and file digest. Capture cancellation goes through the native operation reference.
+`SdkRuntimeCapture` submits the reviewed checkpoint sequence, revision and enrolled profile to `runtime.capture`. The SDK validates the live checkpoint at admission and again during execution. The adapter observes the operation and publishes a trace, Unreal engine log, Insights trace, or frame receipt after validating its capture kind, operation, target, build dependency, workspace path and file digest. Capture cancellation goes through the native operation reference.
 
 === Retained receipts and exact saved files
 

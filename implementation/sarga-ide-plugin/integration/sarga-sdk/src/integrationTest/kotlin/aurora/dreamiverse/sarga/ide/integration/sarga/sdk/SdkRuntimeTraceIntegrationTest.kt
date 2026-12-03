@@ -57,6 +57,8 @@ class SdkRuntimeTraceIntegrationTest {
             value(completed(run))
             val finished = adapter.inspect(query) as Result.Failure
             assertEquals("RUNTIME_OBSERVATION_STALE", finished.diagnostics.single().code)
+            val expiredCapture = completed(adapter.capture(reviewed)) as Result.Failure
+            assertEquals("RUNTIME_OBSERVATION_STALE", expiredCapture.diagnostics.single().code)
             SargaSdkAdapter().use { reopened ->
                 val saved = query.copy(recordedReceiptId = receipt)
                 val trace = value(reopened.inspect(saved))

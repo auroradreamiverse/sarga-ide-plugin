@@ -64,33 +64,16 @@ internal class SdkNativeInspection(
         request: CaptureRequest,
         operation: SdkOperation<RuntimeCapture>,
     ): Result<RuntimeCapture> {
+        val reviewed = checkNotNull(request.reviewedObservation)
+        if (request.kind !in reviewed.captureKinds) {
+            return sdkFailure(
+                "sdk.runtime-capture-kind",
+                "The selected runtime does not support ${request.kind} capture.",
+            )
+        }
         val query = request.query
         val selected = SdkRunBinding(channel, query.run, query.world)
-        val reviewed = checkNotNull(request.reviewedObservation)
-        return when (val live = SdkRuntimeObservation(selected).read(query)) {
-            is Result.Failure -> {
-                live
-            }
-
-            is Result.Success -> {
-                when {
-                    live.value != reviewed -> {
-                        sdkFailure("sdk.runtime-capture-review", "The reviewed runtime checkpoint changed.")
-                    }
-
-                    request.kind !in live.value.captureKinds -> {
-                        sdkFailure(
-                            "sdk.runtime-capture-kind",
-                            "The selected runtime does not support ${request.kind} capture.",
-                        )
-                    }
-
-                    else -> {
-                        SdkRuntimeCapture(channel, selected).capture(live.value, request.kind, operation)
-                    }
-                }
-            }
-        }
+        return SdkRuntimeCapture(channel, selected).capture(reviewed, request.kind, operation)
     }
 
     override fun openNative(
