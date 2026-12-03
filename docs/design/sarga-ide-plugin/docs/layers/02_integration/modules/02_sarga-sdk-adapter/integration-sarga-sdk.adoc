@@ -286,7 +286,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACNoAAAeWCAIAAABIgd5QAAAALWV
 
 === Validate and compile a runnable selection
 
-. Verify the approved target, dialect, variant, platform and profile.
+. Verify the approved action and workspace against the current graph revision. Require a confirmation and a nonblank graph revision. Check the dialect, variant, platform and profile before compiling.
 . Search the SDK's runnable operation and pipeline catalogues for the exact selector. Report native catalogue failures. If the selection has no runnable declaration, identify the declared Gradle compile task as the build route for a model target.
 . Invoke `compile --target` for the reviewed runnable selector and publish the resulting JAR receipt.
 

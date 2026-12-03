@@ -1,0 +1,145 @@
+package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkPipelineAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.io.TempDir
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
+
+@EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
+class SdkPipelineAdmissionIntegrationTest {
+    @TempDir
+    lateinit var root: Path
+
+    @Test
+    fun keepsPipelineApprovalsScopedToTheirActionAndWorkspaceRevision() {
+        val target = previewTarget()
+        SargaSdkAdapter().use { adapter ->
+            val pipelines = value(adapter.bind(target)).pipelines
+            val inspect = request(pipelines, target)
+            assertTrue(value(pipelines.graph(inspect)).nodes.isNotEmpty())
+
+            val discovery = PipelineQuery(target, ":acting-preview", null, checkNotNull(inspect.grant))
+            assertFailure("pipeline.unapproved", pipelines.discover(discovery))
+            val runWithInspectionGrant = pipelines.run(inspect)
+            assertRejected("pipeline.unapproved", runWithInspectionGrant)
+
+            val reopened = target.copy(workspace = target.workspace.copy(revision = target.workspace.revision + 1))
+            val staleProvider =
+                inspect.copy(
+                    target = reopened,
+                    pipeline = inspect.pipeline.copy(target = reopened),
+                    grant = grant(reopened, "pipeline.inspect"),
+                )
+            assertFailure("pipeline.unapproved", pipelines.graph(staleProvider))
+
+            val unsigned = target.copy(graphFingerprint = " ")
+            val missingRevision = PipelineQuery(unsigned, ":acting-preview", null, grant(unsigned, "pipeline.discover"))
+            assertFailure("pipeline.unapproved", pipelines.discover(missingRevision))
+            assertFalse(Files.exists(Path.of(target.workspace.root).resolve("build/sarga/ide")))
+        }
+    }
+
+    @Test
+    fun refusesOtherPipelineSourcesAndRegistrationsBeforeNativeExecution() {
+        val target = previewTarget()
+        SargaSdkAdapter().use { adapter ->
+            val pipelines = value(adapter.bind(target)).pipelines
+            val inspect = request(pipelines, target)
+            val ref = inspect.pipeline
+            val otherTarget = ref.copy(target = target.copy(target = "performance"))
+            val external = ref.copy(uri = URI.create("urn:sarga:acting-preview"))
+            for (offered in listOf(otherTarget, external)) {
+                assertFailure("pipeline.source", pipelines.graph(inspect.copy(pipeline = offered)))
+            }
+
+            val run = inspect.copy(grant = grant(target, "pipeline.run"))
+            val registration = checkNotNull(run.registration)
+            val invalid =
+                listOf(
+                    registration.copy(runnable = false),
+                    registration.copy(ref = null),
+                    registration.copy(id = "acting-preview"),
+                )
+            for (selection in invalid) {
+                assertRejected("pipeline.registration", pipelines.run(run.copy(registration = selection)))
+            }
+            assertRejected("sdk.unsupported", pipelines.run(run.copy(inputs = listOf(ref))))
+            assertFalse(Files.exists(Path.of(target.workspace.root).resolve("build/sarga/ide")))
+        }
+    }
+
+    private fun previewTarget(): TargetRef {
+        val project = InstalledSdkProject(root)
+        val installed = project.initialize()
+        val reference = Path.of(checkNotNull(System.getenv("SARGA_REFERENCE_CHECKOUT")))
+        Files.copy(
+            reference.resolve("examples/blender/acting/pipelines/preview.yaml"),
+            project.root.resolve("preview.yaml"),
+        )
+        Files.writeString(
+            project.root.resolve("sarga.run.json"),
+            """{"pipelines":[{"id":":acting-preview","source":"preview.yaml"}]}""",
+        )
+        return installed.copy(target = "acting-preview")
+    }
+
+    private fun request(
+        pipelines: SdkPipelineAccess,
+        target: TargetRef,
+    ): PipelineRequest {
+        val discovery = PipelineQuery(target, ":acting-preview", null, grant(target, "pipeline.discover"))
+        val entry = value(pipelines.discover(discovery)).items.single()
+        return PipelineRequest(
+            target,
+            checkNotNull(entry.ref),
+            null,
+            emptyList(),
+            null,
+            grant(target, "pipeline.inspect"),
+            entry,
+        )
+    }
+
+    private fun grant(
+        target: TargetRef,
+        action: String,
+    ) = ActionGrant(target.workspace, action, true, target.graphFingerprint, "approved")
+
+    private fun assertRejected(
+        code: String,
+        operation: Operation<*>,
+    ) {
+        val events = operation.events().use { it.toList() }
+        val terminal = events.last()
+        assertEquals(OperationPhase.FAILED, terminal.phase)
+        assertFailure(code, checkNotNull(terminal.terminal))
+        assertTrue(events.all { it.outputs.isEmpty() })
+    }
+
+    private fun assertFailure(
+        code: String,
+        result: Result<*>,
+    ) {
+        assertEquals(code, (result as Result.Failure).diagnostics.single().code)
+    }
+
+    private fun <T> value(result: Result<T>): T =
+        when (result) {
+            is Result.Success -> result.value
+            is Result.Failure -> error(result.diagnostics.joinToString { it.message })
+        }
+}

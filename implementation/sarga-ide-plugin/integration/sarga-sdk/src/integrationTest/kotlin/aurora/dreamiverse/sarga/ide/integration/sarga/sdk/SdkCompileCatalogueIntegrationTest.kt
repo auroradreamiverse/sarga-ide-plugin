@@ -10,11 +10,14 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.node.ArrayNode
+import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -89,6 +92,58 @@ class SdkCompileCatalogueIntegrationTest {
         }
     }
 
+    @Test
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun refusesCompileValidationWhenTheNativeOperationCatalogueChangesBetweenPages() {
+        val project = copyLotusProject(root, "lotus-catalogue")
+        val launcher = writeSdkLauncher(root, "/sdk-catalogue-reply.sh")
+        val fault = launcher.resolveSibling("fault")
+        val band = target(project, "band").copy(sdk = launcher.toString())
+        val manifest = project.resolve("sarga.run.json")
+        val json = ObjectMapper()
+        val original = json.readTree(manifest.toFile())
+        val bandRow =
+            original.path("operations").single {
+                it
+                    .path("declaration")
+                    .path("task")
+                    .path("localId")
+                    .asText() ==
+                    "band"
+            }
+        val edited = original.deepCopy<ObjectNode>()
+        val operations = edited.putArray("operations")
+        for (index in 1..INITIAL_BAND_VARIANTS) operations.add(bandVariant(bandRow as ObjectNode, index))
+        json.writeValue(manifest.toFile(), edited)
+        operations.add(bandVariant(bandRow as ObjectNode, INITIAL_BAND_VARIANTS + 1))
+        json.writeValue(project.resolve("sarga.run.updated.json").toFile(), edited)
+        Files.writeString(fault, "operation-total-changed")
+
+        SargaSdkAdapter().use { adapter ->
+            val stale = adapter.check(compile(band)) as Result.Failure
+            assertEquals("sdk.compile-selection", stale.diagnostics.single().code)
+            assertEquals(
+                "The CLI operation catalogue changed during compile validation.",
+                stale.diagnostics.single().message,
+            )
+            assertFalse(Files.exists(project.resolve("build/sarga/ide")))
+
+            Files.delete(fault)
+            json.writeValue(manifest.toFile(), original)
+            assertTrue(value(adapter.check(compile(band))).isEmpty())
+        }
+    }
+
+    private fun bandVariant(
+        band: ObjectNode,
+        index: Int,
+    ): ObjectNode {
+        val variant = band.deepCopy()
+        val selector = variant.path("declaration").path("task") as ObjectNode
+        selector.put("localId", "band-review-$index")
+        return variant
+    }
+
     private fun target(
         project: Path,
         selector: String,
@@ -120,4 +175,8 @@ class SdkCompileCatalogueIntegrationTest {
             is Result.Success -> result.value
             is Result.Failure -> error(result.diagnostics.joinToString { it.message })
         }
+
+    private companion object {
+        const val INITIAL_BAND_VARIANTS = 26
+    }
 }

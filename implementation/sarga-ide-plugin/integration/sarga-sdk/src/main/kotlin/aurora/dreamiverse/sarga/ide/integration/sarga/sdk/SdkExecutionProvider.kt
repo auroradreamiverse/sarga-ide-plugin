@@ -33,7 +33,7 @@ internal class SdkExecutionProvider(
     private val compileSelection = SdkCompileSelection(channel, mapper, root)
 
     override fun check(request: BuildRequest): Result<List<Diagnostic>> = try {
-        if (!approved(request.grant, request.target) || request.grant.action != request.action) {
+        if (!approved(request)) {
             sdkFailure("sdk.unapproved", "Select and approve the exact Sarga compile request.")
         } else if (!supportsCompile(request)) {
             channel.unsupported("validation of the requested compile selection")
@@ -46,7 +46,7 @@ internal class SdkExecutionProvider(
 
     override fun build(request: BuildRequest): Operation<BuildOutput> =
         SdkOperation("compile") {
-            if (!approved(request.grant, request.target) || request.grant.action != request.action) {
+            if (!approved(request)) {
                 sdkFailure("sdk.unapproved", "Approve the Sarga build for this target.")
             } else if (!supportsCompile(request)) {
                 channel.unsupported("compilation for the requested dialect, variant, platform or profile")
@@ -81,9 +81,8 @@ internal class SdkExecutionProvider(
             request.platform in setOf("jvm", System.getProperty("os.name")) &&
             request.architecture in setOf("any", System.getProperty("os.arch"))
 
-    private fun approved(grant: ActionGrant, target: TargetRef): Boolean =
-        grant.trusted && grant.confirmation.isNotBlank() && grant.workspace == target.workspace &&
-            grant.selectionFingerprint == target.graphFingerprint && target.workspace == channel.workspace
+    private fun approved(request: BuildRequest): Boolean =
+        request.target.workspace == channel.workspace && request.grant.approvesSdkAction(request.target, request.action)
 
     private fun projectCommand(vararg arguments: String): List<String> = listOf("-C", root.toString(), *arguments)
 

@@ -114,6 +114,10 @@ class SdkCompilationIntegrationTest {
                     request.copy(grant = grant.copy(selectionFingerprint = "older-graph")),
                     request.copy(grant = grant.copy(action = "inspect")),
                     request.copy(
+                        target = request.target.copy(graphFingerprint = " "),
+                        grant = grant.copy(selectionFingerprint = " "),
+                    ),
+                    request.copy(
                         target = request.target.copy(workspace = newer),
                         grant = grant.copy(workspace = newer),
                     ),

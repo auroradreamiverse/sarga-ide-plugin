@@ -27,6 +27,8 @@ class SdkConnectionTest {
     fun refusesNewCommandsAfterTheBoundSdkConnectionCloses() {
         SdkBindings().use { bindings ->
             val channel = open(bindings)
+            val selected = Path.of(checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))).toRealPath()
+            assertEquals(selected.toString(), channel.handle)
             val version = channel.execute(listOf("--version"))
             assertEquals(0, version.exitCode)
             assertTrue(version.output.startsWith("Sarga "), version.errors)

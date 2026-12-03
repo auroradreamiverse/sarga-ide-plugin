@@ -60,9 +60,7 @@ internal class SdkRunProvider(private val channel: SdkConnection) : SdkRunAccess
     override fun launch(plan: LaunchPlan, grant: ActionGrant): Operation<RunSession> = SdkOperation("run") {
         val selection = plan.request
         val target = selection.target
-        if (grant != selection.grant || grant.action != "run" || !grant.trusted || grant.confirmation.isBlank() ||
-            grant.workspace != target.workspace || grant.selectionFingerprint.isBlank() ||
-            grant.selectionFingerprint != target.graphFingerprint) {
+        if (grant != selection.grant || !grant.approvesSdkAction(target, "run")) {
             return@SdkOperation sdkFailure("sdk.unapproved", "Approve the exact Sarga run selection.")
         }
         val checked = resolve(selection)
@@ -84,42 +82,69 @@ internal class SdkRunProvider(private val channel: SdkConnection) : SdkRunAccess
                 return@SdkOperation sdkFailure("sdk.stale-artefact", "The selected launch artefact has changed: $source")
             }
             if (isCancelled) return@SdkOperation sdkFailure("sdk.cancelled", "The run was cancelled before launch.")
-            val arguments = if (build.format == "jar") listOf("run", "-jar", input.toString())
-                else listOf("run", input.toString())
-            val stdout = dir.resolve("stdout.log")
-            val stderr = dir.resolve("stderr.log")
-            val child = channel.start(arguments, stdout, stderr)
-            attach(child)
-            val role = RunRef(id, build, plan.destination.id, selection.roles.singleOrNull() ?: "local", child.pid().toString())
-            val running = RunSession(id, plan, listOf(role), OperationPhase.RUNNING, emptyList(), listOf(stdout.toUri(), stderr.toUri()))
-            inputs[role] = selection
-            active[role] = this
-            try {
-                publish("process-started", OperationPhase.RUNNING, snapshot = running)
-                val exit = child.waitFor()
-                val logs = listOf(stdout, stderr).filter(Files::isRegularFile).map {
-                    ArtefactRef(it.toUri(), "log", digest(it), target, id, null)
+            runNativeProcess(plan, build, input)
+        } finally {
+            Files.deleteIfExists(input)
+            if (Files.list(dir).use { it.findAny().isEmpty }) Files.deleteIfExists(dir)
+        }
+    }
+
+    private fun SdkOperation<RunSession>.runNativeProcess(
+        plan: LaunchPlan,
+        build: ArtefactRef,
+        input: Path,
+    ): Result<RunSession> {
+        val selection = plan.request
+        val arguments =
+            if (build.format == "jar") {
+                listOf("run", "-jar", input.toString())
+            } else {
+                listOf("run", input.toString())
+            }
+        val stdout = input.resolveSibling("stdout.log")
+        val stderr = input.resolveSibling("stderr.log")
+        val child = channel.start(arguments, stdout, stderr)
+        attach(child)
+        val selectedRole = selection.roles.singleOrNull() ?: "local"
+        val role = RunRef(id, build, plan.destination.id, selectedRole, child.pid().toString())
+        val running =
+            RunSession(
+                id,
+                plan,
+                listOf(role),
+                OperationPhase.RUNNING,
+                emptyList(),
+                listOf(stdout.toUri(), stderr.toUri()),
+            )
+        inputs[role] = selection
+        active[role] = this
+        return try {
+            publish("process-started", OperationPhase.RUNNING, snapshot = running)
+            val exit = child.waitFor()
+            val logs =
+                listOf(stdout, stderr).filter(Files::isRegularFile).map {
+                    ArtefactRef(it.toUri(), "log", digest(it), selection.target, id, null)
                 }
-                if (exit == 130) cancel()
-                val phase = when {
+            if (exit == INTERRUPTED_EXIT_CODE) cancel()
+            val phase =
+                when {
                     isCancelled -> OperationPhase.CANCELLED
                     exit != 0 -> OperationPhase.FAILED
                     else -> OperationPhase.COMPLETED
                 }
-                val ended = running.copy(phase = phase, logs = logs, liveLogs = emptyList())
-                val diagnostics = if (exit == 0 || isCancelled) emptyList() else {
-                    val failure = mapper.failure(SdkReply(exit, tail(stdout), tail(stderr)), target)
+            val ended = running.copy(phase = phase, logs = logs, liveLogs = emptyList())
+            val diagnostics =
+                if (exit == 0 || isCancelled) {
+                    emptyList()
+                } else {
+                    val failure = mapper.failure(SdkReply(exit, tail(stdout), tail(stderr)), selection.target)
                     failure.diagnostics.map { it.copy(log = it.log ?: logs.lastOrNull()) }
                 }
-                publish("process-exited", phase, snapshot = ended, outputs = logs, diagnostics = diagnostics)
-                if (exit == 0 || isCancelled) Result.success(ended) else Result.Failure(diagnostics)
-            } finally {
-                active.remove(role)
-                SdkConnection.terminate(child)
-            }
+            publish("process-exited", phase, snapshot = ended, outputs = logs, diagnostics = diagnostics)
+            if (exit == 0 || isCancelled) Result.success(ended) else Result.Failure(diagnostics)
         } finally {
-            Files.deleteIfExists(input)
-            if (Files.list(dir).use { it.findAny().isEmpty }) Files.deleteIfExists(dir)
+            active.remove(role)
+            SdkConnection.terminate(child)
         }
     }
 
@@ -158,6 +183,7 @@ internal class SdkRunProvider(private val channel: SdkConnection) : SdkRunAccess
     }
 
     private companion object {
+        const val INTERRUPTED_EXIT_CODE = 130
         val sha256 = Regex("[0-9a-f]{64}")
     }
 }

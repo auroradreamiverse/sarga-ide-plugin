@@ -82,6 +82,8 @@ class SdkLaunchSelectionIntegrationTest {
                 rejected(run.launch(plan.copy(request = request.copy(grant = invalid)), invalid), "sdk.unapproved")
             }
             rejected(run.launch(plan.copy(resolvedBuild = null), grant), "sdk.run-selection")
+            val edited = plan.copy(request = request.copy(destinationId = "emulator"))
+            rejected(run.launch(edited, grant), "sdk.unsupported")
 
             val file = Path.of(archive.uri)
             Files.writeString(file, "changed", APPEND)

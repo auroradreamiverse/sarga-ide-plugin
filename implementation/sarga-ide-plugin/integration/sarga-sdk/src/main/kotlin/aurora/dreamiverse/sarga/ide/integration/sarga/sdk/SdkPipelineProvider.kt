@@ -99,10 +99,11 @@ internal class SdkPipelineProvider(
         }
     }
 
-    private fun approved(target: TargetRef, grant: ActionGrant?, action: String): Boolean =
-        grant != null && grant.trusted && grant.action == action && grant.workspace == target.workspace &&
-            target.workspace == channel.workspace && grant.selectionFingerprint == target.graphFingerprint &&
-            grant.selectionFingerprint.isNotBlank() && grant.confirmation.isNotBlank()
+    private fun approved(
+        target: TargetRef,
+        grant: ActionGrant?,
+        action: String,
+    ): Boolean = target.workspace == channel.workspace && grant?.approvesSdkAction(target, action) == true
 
     private fun unapproved(): Result<Nothing> =
         sdkFailure("pipeline.unapproved", "Approve the pipeline action for the selected Sarga workspace.")
