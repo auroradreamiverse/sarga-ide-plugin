@@ -10,7 +10,6 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
-import java.util.UUID
 
 /** Admits a reviewed SDK capture and verifies the native capture receipt before publishing it. */
 internal class SdkRuntimeCapture(
@@ -20,11 +19,13 @@ internal class SdkRuntimeCapture(
     fun capture(
         reviewed: RuntimeObservation,
         kind: String,
+        confirmation: String,
         operation: SdkOperation<RuntimeCapture>,
     ): Result<RuntimeCapture> {
         if (operation.isCancelled) return sdkCancelled()
         val payload =
-            mapOf(
+            buildMap<String, Any> {
+                putAll(mapOf(
                 "binding" to selected.binding(),
                 "kind" to kind,
                 "observationSequence" to reviewed.sequence,
@@ -33,10 +34,12 @@ internal class SdkRuntimeCapture(
                 "review" to
                     mapOf(
                         "planId" to checkNotNull(selected.run.nativeRunId),
-                        "planRevision" to checkNotNull(reviewed.revision),
-                        "authorizationRef" to UUID.randomUUID().toString(),
+                        "planRevision" to checkNotNull(reviewed.captureReviewRevisions[kind] ?: reviewed.revision),
+                        "authorizationRef" to confirmation,
                     ),
-            )
+                ))
+                reviewed.observation?.let { put("observation", it) }
+            }
         return when (val admitted = selected.requests.start("runtime.capture", payload)) {
             is Result.Failure -> admitted
             is Result.Success -> complete(reviewed, kind, operation, admitted.value)
@@ -85,6 +88,11 @@ internal class SdkRuntimeCapture(
     ): RuntimeCapture {
         val result = terminal.required("result")
         selected.requireBinding(result)
+        reviewed.observation?.let {
+            require(result.required("observation") == sdkIdeJson.valueToTree<JsonNode>(it)) {
+                "Sarga returned evidence for a different observation reference."
+            }
+        }
         val record = result.required("receipt")
         val profile = sdkIdeText(result, "profileId")
         val kind = sdkIdeText(result, "kind")

@@ -228,6 +228,8 @@ export interface RuntimeObservation {
     readonly profile?: string;
     readonly world?: string;
     readonly captureKinds?: readonly string[];
+    readonly availability?: "live" | "retained" | "saved";
+    readonly captureReviewRevisions?: Readonly<Record<string, string>>;
 }
 
 export interface RuntimeCapture {

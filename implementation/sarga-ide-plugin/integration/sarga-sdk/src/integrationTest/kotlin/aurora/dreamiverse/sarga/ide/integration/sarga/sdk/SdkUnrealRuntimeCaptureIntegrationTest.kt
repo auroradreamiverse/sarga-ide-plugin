@@ -34,7 +34,9 @@ class SdkUnrealRuntimeCaptureIntegrationTest {
                         query.copy(observedAt = live.sequence),
                         "unreal-log",
                         null,
-                        fixture.grant("inspection.capture"),
+                        fixture.grant("inspection.capture").copy(
+                            selectionFingerprint = live.captureReviewRevisions.getValue("unreal-log"),
+                        ),
                         live,
                     )
                 val unsupported = adapter.capture(approved.copy(kind = "unsupported-capture"))

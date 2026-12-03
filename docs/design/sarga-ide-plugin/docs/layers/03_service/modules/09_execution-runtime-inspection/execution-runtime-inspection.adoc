@@ -70,7 +70,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAADUIAAAjOCAIAAAD9P0B8AAAALWV
 
 === Inspect and capture
 
-The installed SDK returns boundary, process and generated source evidence for managed Blender and Unreal runs. The editor reviews the exact live checkpoint and profile before saving an available capture. A managed Unreal desktop run can expose its engine log. Enrolled trace channels enable Insights and frame extraction. The receipt gives access to the saved evidence after the run ends.
+The installed SDK returns boundary, process and generated source evidence for managed Blender and Unreal runs. The editor approves an available capture against the exact observation and output revision. A retained trace remains available after process exit while the foreground owner keeps that checkpoint. Native captures marked live require a running process. A managed Unreal desktop run can expose its engine log. Enrolled trace channels enable Insights and frame extraction. The receipt gives access to the saved evidence after the run ends.
 
 . Resolve the selected run, role, world, entity and observation sequence. Accept observations with their reported runtime mode and effective settings.
 . Route an authorized capture or native tool handoff to the selected SDK. Validate the returned scope and preserve progress and failure diagnostics.

@@ -95,7 +95,7 @@ export class VsCodeRuntimeInspection {
             await vscode.window.showQuickPick([...kinds], { title: "Sarga runtime capture" });
         if (!kind) return;
         const identity = [run.nativeBinding?.roleId ?? run.role, observation.world, observation.profile].filter(Boolean).join(" · ");
-        const grant = await reviewGrant(target.workspace, "inspection.capture", target.graphFingerprint,
+        const grant = await reviewGrant(target.workspace, "inspection.capture", observation.captureReviewRevisions?.[kind] ?? target.graphFingerprint,
             "Save this SDK runtime capture?", `${kind} · ${identity} · checkpoint ${observation.sequence}`);
         if (!grant) return;
         const evidence = await this.requests.run<RuntimeCapture>("sarga/runtime/capture", {

@@ -12,6 +12,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeInspectionP
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkInspectionAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.reviewFingerprint
 
 class RuntimeInspectionService(private val sdk: SdkInspectionAccess) : RuntimeInspectionPort {
     private val comparison = CaptureComparator()
@@ -38,7 +39,8 @@ class RuntimeInspectionService(private val sdk: SdkInspectionAccess) : RuntimeIn
         if (!live || request.kind.isBlank() || request.duration?.isPositive == false) {
             return CaptureOperation.rejected(inspectionFailure("inspection.capture-selection", "Choose a capture kind and valid run scope."))
         }
-        if (!authorized(request.grant, request.query.run, "inspection.capture")) {
+        val target = request.query.run.build.target
+        if (target == null || !authorized(request.grant, request.query.run, "inspection.capture", request.reviewFingerprint(target))) {
             return CaptureOperation.rejected(inspectionFailure("inspection.unapproved", "Approve the capture for the selected run."))
         }
         return CaptureOperation(sdk.capture(request), request)
@@ -62,10 +64,10 @@ class RuntimeInspectionService(private val sdk: SdkInspectionAccess) : RuntimeIn
             query.topics.none(String::isBlank) && query.observedAt?.let { it >= 0 } != false &&
             query.recordedReceiptId?.isBlank() != true
 
-    private fun authorized(grant: ActionGrant, run: RunRef, action: String): Boolean {
+    private fun authorized(grant: ActionGrant, run: RunRef, action: String, revision: String? = null): Boolean {
         val target = run.build.target ?: return false
         return grant.trusted && grant.action == action && grant.workspace == target.workspace &&
             grant.confirmation.isNotBlank() && grant.selectionFingerprint.isNotBlank() &&
-            grant.selectionFingerprint == target.graphFingerprint
+            grant.selectionFingerprint == (revision ?: target.graphFingerprint)
     }
 }

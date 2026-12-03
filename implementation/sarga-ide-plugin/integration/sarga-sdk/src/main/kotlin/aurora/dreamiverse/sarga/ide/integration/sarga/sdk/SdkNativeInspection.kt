@@ -10,6 +10,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkInspectionAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.reviewFingerprint
 
 /** Routes checkpoint inspection and reviewed capture to the installed SDK. */
 internal class SdkNativeInspection(
@@ -32,7 +33,7 @@ internal class SdkNativeInspection(
             val query = request.query
             val target = query.run.build.target
             when {
-                target == null || !request.grant.approvesSdkAction(target, "inspection.capture") -> {
+                target == null || !request.grant.approvesSdkAction(target, "inspection.capture", request.reviewFingerprint(target)) -> {
                     sdkFailure("sdk.unapproved", "Approve the runtime capture for the selected run.")
                 }
 
@@ -43,14 +44,14 @@ internal class SdkNativeInspection(
                 request.duration != null || query.recordedReceiptId != null -> {
                     sdkFailure(
                         "sdk.runtime-capture-kind",
-                        "Choose an instantaneous capture from a live runtime checkpoint.",
+                        "Choose an instantaneous capture from a runtime checkpoint.",
                     )
                 }
 
                 !request.hasReview() -> {
                     sdkFailure(
                         "sdk.runtime-capture-review",
-                        "Review the exact live checkpoint before saving evidence.",
+                        "Review the exact checkpoint before saving evidence.",
                     )
                 }
 
@@ -74,7 +75,10 @@ internal class SdkNativeInspection(
 
             is Result.Success -> {
                 when {
-                    live.value != reviewed -> {
+                    live.value.copy(
+                        availability = reviewed.availability, captureKinds = reviewed.captureKinds,
+                        captureReviewRevisions = reviewed.captureReviewRevisions,
+                    ) != reviewed || live.value.captureReviewRevisions[request.kind] != reviewed.captureReviewRevisions[request.kind] -> {
                         sdkFailure("sdk.runtime-capture-review", "The reviewed runtime checkpoint changed.")
                     }
 
@@ -86,7 +90,7 @@ internal class SdkNativeInspection(
                     }
 
                     else -> {
-                        SdkRuntimeCapture(channel, selected).capture(live.value, request.kind, operation)
+                        SdkRuntimeCapture(channel, selected).capture(live.value, request.kind, request.grant.confirmation, operation)
                     }
                 }
             }
@@ -115,7 +119,8 @@ internal class SdkNativeInspection(
 
 private fun CaptureRequest.hasReview(): Boolean =
     reviewedObservation?.let { observed ->
-        observed.mode == "live" && observed.matches(query) && observed.hasSettings()
+        observed.mode == "live" && observed.matches(query) && observed.hasSettings() &&
+            (observed.observation == null || kind in observed.captureReviewRevisions)
     } == true
 
 private fun RuntimeObservation.matches(query: InspectionQuery): Boolean =

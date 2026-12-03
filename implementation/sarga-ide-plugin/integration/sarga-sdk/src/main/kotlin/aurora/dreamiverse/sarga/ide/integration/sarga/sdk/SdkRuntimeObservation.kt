@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionValue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservationRef
 import com.fasterxml.jackson.databind.JsonNode
 
 internal val runtimeTraceTopics = setOf("boundary", "process", "source")
@@ -54,6 +55,25 @@ internal class SdkRuntimeObservation(
                 native.strings("topics").toSet() == topics && settings["buildDigest"] == query.run.build.identity &&
                 settings["destinationId"] == query.run.destinationId && settings["profileId"] == profile,
         ) { "Sarga returned a different runtime observation." }
+        val revision = sdkIdeText(native, "revision")
+        val reference = native.get("observation")?.let { reference ->
+            selected.requireBinding(reference)
+            val owner = sdkIdeText(reference, "ownerGeneration")
+            require((query.recordedReceiptId != null || owner == selected.review.hostGeneration) &&
+                reference.required("sequence") == sequence && sdkIdeText(reference, "revision") == revision &&
+                sdkIdeText(reference, "profileId") == profile
+            ) { "Sarga returned a reference for a different runtime checkpoint or owner." }
+            RuntimeObservationRef(owner, selected.binding(), sequence.longValue(), profile, revision)
+        }
+        val availability = native.path("availability").textValue()
+        require(availability == null || availability in setOf("live", "retained", "saved") &&
+            (availability == "saved") == (query.recordedReceiptId != null)) { "Sarga returned an invalid observation availability." }
+        val captureReviews = native.get("captureOptions")?.let { choices ->
+            require(choices.isArray && reference != null) { "Sarga returned unbound capture choices." }
+            val supported = choices.filter { sdkIdeText(it, "state") == "supported" }
+            require(supported.size == supported.map { sdkIdeText(it, "id") }.distinct().size)
+            supported.associate { sdkIdeText(it, "id") to sdkIdeText(it, "reviewRevision") }
+        }
         return RuntimeObservation(
             query.run,
             selected.world,
@@ -62,10 +82,11 @@ internal class SdkRuntimeObservation(
             native.inspectionValues(),
             query.entity,
             settings,
-            sdkIdeText(native, "revision"),
+            revision,
             profile,
             native.items("sourceLinks").map { sdkSourceEvidence(it, "source") },
-            captureKinds(query, mode, settings),
+            captureReviews?.keys?.toList() ?: captureKinds(query, mode, settings),
+            reference, availability, captureReviews.orEmpty(),
         )
     }
 

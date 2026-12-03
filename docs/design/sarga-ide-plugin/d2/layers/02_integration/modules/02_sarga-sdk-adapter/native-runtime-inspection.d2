@@ -27,7 +27,7 @@ SdkRuntimeObservation: "SdkRuntimeObservation" {
 SdkRuntimeCapture: "SdkRuntimeCapture" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ capture(reviewed, kind, operation) → Result<RuntimeCapture>": ""
+  "+ capture(reviewed, kind, confirmation, operation) → Result<RuntimeCapture>": ""
 }
 
 RuntimeObservation: "RuntimeObservation" {
@@ -35,8 +35,16 @@ RuntimeObservation: "RuntimeObservation" {
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ sequence, revision, profile": ""
   "+ values, sources, settings": ""
-  "+ world, captureKinds": ""
+  "+ world, captureKinds, captureReviewRevisions": ""
+  "+ availability, observation": ""
 }
+
+RuntimeObservationRef: "RuntimeObservationRef" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ ownerGeneration, binding, sequence, profileId, revision": ""
+}
+RuntimeObservation -> RuntimeObservationRef: "identifies exact checkpoint"
 
 RuntimeCapture: "RuntimeCapture" {
   shape: class
@@ -47,7 +55,7 @@ RuntimeCapture: "RuntimeCapture" {
 }
 
 SdkNativeInspection -> SdkRunBinding: "binds the reviewed run"
-SdkNativeInspection -> SdkRuntimeObservation: "reads live or saved"
+SdkNativeInspection -> SdkRuntimeObservation: "reads live, retained or saved"
 SdkNativeInspection -> SdkRuntimeCapture: "saves the reviewed capture kind"
 SdkRuntimeObservation -> RuntimeObservation: "projects SDK evidence"
 SdkRuntimeCapture -> RuntimeCapture: "returns verified receipt"

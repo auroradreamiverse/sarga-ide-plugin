@@ -116,7 +116,7 @@ internal class IntellijRuntimeInspection(
             requests.review(
                 target.workspace,
                 "inspection.capture",
-                target.graphFingerprint,
+                reported.captureReviewRevisions[kind] ?: target.graphFingerprint,
                 "Save $kind for $identity, checkpoint ${reported.sequence}?",
             ) ?: return
         val request = CaptureRequest(query.copy(observedAt = reported.sequence), kind, null, grant, reported)

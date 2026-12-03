@@ -20,4 +20,15 @@ data class RuntimeObservation(
     val profile: String? = null,
     val sources: List<DebugSourceEvidence> = emptyList(),
     val captureKinds: List<String> = emptyList(),
+    val observation: RuntimeObservationRef? = null,
+    val availability: String? = null,
+    val captureReviewRevisions: Map<String, String> = emptyMap(),
+)
+
+data class RuntimeObservationRef(
+    val ownerGeneration: String,
+    val binding: Map<String, String>,
+    val sequence: Long,
+    val profileId: String,
+    val revision: String,
 )

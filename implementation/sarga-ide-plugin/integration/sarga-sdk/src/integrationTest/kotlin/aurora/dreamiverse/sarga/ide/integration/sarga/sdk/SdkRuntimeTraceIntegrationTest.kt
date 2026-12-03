@@ -44,8 +44,14 @@ class SdkRuntimeTraceIntegrationTest {
             assertEquals("live", live.mode)
             assertEquals("prepared", live.values.single { it.name == "phase" }.display)
             assertTrue(live.sources.any { it.nativeInputId.endsWith(".py") && it.generatedDigest != null })
-            val grant = grant(target, "inspection.capture")
-            val reviewed = CaptureRequest(query, "trace", null, grant, live)
+            value(completed(run))
+            val finished = value(adapter.inspect(query))
+            assertEquals("retained", finished.availability)
+            assertEquals(live.observation, finished.observation)
+            val grant = grant(target, "inspection.capture").copy(
+                selectionFingerprint = finished.captureReviewRevisions.getValue("trace"),
+            )
+            val reviewed = CaptureRequest(query, "trace", null, grant, finished)
             val evidence = value(completed(adapter.capture(reviewed)))
             val receipt = checkNotNull(evidence.artefact.receiptId)
             val path = Path.of(evidence.artefact.uri)
@@ -54,9 +60,6 @@ class SdkRuntimeTraceIntegrationTest {
             assertEquals(live.settings, evidence.settings)
             assertEquals(digest(path), evidence.artefact.identity)
 
-            value(completed(run))
-            val finished = adapter.inspect(query) as Result.Failure
-            assertEquals("RUNTIME_OBSERVATION_STALE", finished.diagnostics.single().code)
             SargaSdkAdapter().use { reopened ->
                 val saved = query.copy(recordedReceiptId = receipt)
                 val trace = value(reopened.inspect(saved))

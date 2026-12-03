@@ -12,3 +12,7 @@ data class CaptureRequest(
     val grant: ActionGrant,
     val reviewedObservation: RuntimeObservation? = null,
 )
+
+/** Legacy SDKs review live snapshots using the workspace fingerprint. */
+fun CaptureRequest.reviewFingerprint(target: TargetRef): String =
+    reviewedObservation?.captureReviewRevisions?.get(kind) ?: target.graphFingerprint
