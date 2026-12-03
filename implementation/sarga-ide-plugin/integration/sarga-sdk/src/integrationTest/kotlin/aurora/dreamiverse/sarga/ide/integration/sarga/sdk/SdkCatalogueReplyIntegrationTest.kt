@@ -9,6 +9,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -35,9 +36,21 @@ class SdkCatalogueReplyIntegrationTest {
         val cases =
             mapOf(
                 "missing-command" to "did not report its command catalogue",
+                "missing-version-command" to "did not report its command catalogue",
+                "module-nonobject-document" to "Invalid page 1 from the Sarga module catalogue",
                 "module-missing-total" to "Invalid page 1 from the Sarga module catalogue",
+                "module-nonarray-rows" to "Invalid page 1 from the Sarga module catalogue",
+                "module-wrong-row-count" to "Invalid page 1 from the Sarga module catalogue",
+                "module-negative-total" to "Invalid page 1 from the Sarga module catalogue",
+                "module-out-of-range-total" to "Invalid page 1 from the Sarga module catalogue",
+                "module-out-of-range-page-count" to "Invalid page 1 from the Sarga module catalogue",
+                "module-out-of-range-page-number" to "Invalid page 1 from the Sarga module catalogue",
+                "module-trailing-document" to "Invalid page 1 from the Sarga module catalogue",
                 "module-wrong-page" to "Invalid page 2 from the Sarga module catalogue",
                 "module-total-changed" to "module catalogue changed during discovery",
+                "module-missing-id" to "Invalid or duplicate Sarga module ID",
+                "module-blank-id" to "Invalid or duplicate Sarga module ID",
+                "module-duplicate-id" to "Invalid or duplicate Sarga module ID",
             )
         SargaSdkAdapter(sessions).use { adapter ->
             for ((mode, message) in cases) {
@@ -71,6 +84,14 @@ class SdkCatalogueReplyIntegrationTest {
             assertFailure(providers.pipelines.discover(query), "pipeline.catalogue", "invalid pipeline catalogue page")
             Files.writeString(fault, "pipeline-missing-name")
             assertFailure(providers.pipelines.discover(query), "pipeline.catalogue", "catalogue row lacks name")
+            Files.writeString(fault, "pipeline-trailing-document")
+            assertFailure(providers.pipelines.discover(query), "pipeline.catalogue", "invalid pipeline catalogue page")
+            Files.writeString(fault, "pipeline-text-run-status")
+            assertFailure(providers.pipelines.discover(query), "pipeline.catalogue", "lacks a runnable status")
+            Files.writeString(fault, "pipeline-text-project-version")
+            assertFailure(providers.pipelines.discover(query), "pipeline.catalogue", "lacks a valid version")
+            Files.writeString(fault, "pipeline-zero-project-version")
+            assertFailure(providers.pipelines.discover(query), "pipeline.catalogue", "lacks a valid version")
 
             val build =
                 BuildRequest(target, target.target, "pipeline", "jvm", "any", null, "compile", grant(target, "compile"))
@@ -129,7 +150,12 @@ class SdkCatalogueReplyIntegrationTest {
         code: String,
         message: String,
     ) {
-        val diagnostic = (result as Result.Failure).diagnostics.single()
+        val diagnostic =
+            assertInstanceOf(
+                Result.Failure::class.java,
+                result,
+                "Expected $code with $message",
+            ).diagnostics.single()
         assertEquals(code, diagnostic.code)
         assertTrue(diagnostic.message.contains(message), diagnostic.message)
     }

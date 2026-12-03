@@ -41,9 +41,10 @@ class SdkConnection internal constructor(
                 // Another operation may have created this directory.
             }
             directory = child.toRealPath()
-            require(directory.startsWith(root) && Files.isDirectory(directory)) {
+            require(directory.startsWith(root)) {
                 "The SDK output directory must be inside the workspace: $child"
             }
+            require(Files.isDirectory(directory)) { "The SDK output path is not a directory: $child" }
         }
         return directory
     }

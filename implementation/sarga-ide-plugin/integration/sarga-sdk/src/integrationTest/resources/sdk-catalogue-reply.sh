@@ -10,6 +10,9 @@ case "${1-}:${2-}:${3-}:${4-}:$fault" in
     --help::::missing-command)
         transform='/^  modules list /d'
         ;;
+    --help::::missing-version-command)
+        transform='/^  --version /d'
+        ;;
     --help::::missing-operation-search)
         transform='/^  run search /d'
         ;;
@@ -21,6 +24,36 @@ case "${1-}:${2-}:${3-}:${4-}:$fault" in
         ;;
     modules:list:--format:json:module-missing-total)
         transform='s/,"totalCount":[0-9]+//'
+        ;;
+    modules:list:--format:json:module-nonobject-document)
+        transform='s/^.*$/[]/'
+        ;;
+    modules:list:--format:json:module-nonarray-rows)
+        transform='s/"rows":\[.*\],"sort":/"rows":null,"sort":/'
+        ;;
+    modules:list:--format:json:module-wrong-row-count)
+        transform='s/"rows":\[.*\],"sort":/"rows":[],"sort":/'
+        ;;
+    modules:list:--format:json:module-negative-total)
+        transform='s/"totalCount":[0-9]+/"totalCount":-1/'
+        ;;
+    modules:list:--format:json:module-out-of-range-total)
+        transform='s/"totalCount":[0-9]+/"totalCount":9223372036854775808/'
+        ;;
+    modules:list:--format:json:module-out-of-range-page-count)
+        transform='s/"totalCount":[0-9]+/"totalCount":9223372036854775807/'
+        ;;
+    modules:list:--format:json:module-out-of-range-page-number)
+        transform='s/"page":[0-9]+,/"page":9223372036854775808,/'
+        ;;
+    modules:list:--format:json:module-missing-id)
+        transform='s/"id":/"moduleIdentifier":/'
+        ;;
+    modules:list:--format:json:module-blank-id)
+        transform='s/"id":"[^"]*"/"id":""/'
+        ;;
+    modules:list:--format:json:module-duplicate-id)
+        transform='s/"id":"[^"]*"/"id":"core"/g'
         ;;
     modules:list:--format:json:module-wrong-page)
         [ "${8-}" = 2 ] || exec "$installed_sdk" "$@"
@@ -35,6 +68,18 @@ case "${1-}:${2-}:${3-}:${4-}:$fault" in
         ;;
     -C:*:run:pipeline:pipeline-missing-name)
         transform='s/"name":/"displayName":/'
+        ;;
+    -C:*:run:pipeline:pipeline-text-run-status)
+        transform='s/"runnable":true/"runnable":"true"/'
+        ;;
+    -C:*:run:pipeline:pipeline-text-project-version)
+        transform='s/"version":1/"version":"1"/'
+        ;;
+    -C:*:run:pipeline:pipeline-zero-project-version)
+        transform='s/"version":1/"version":0/'
+        ;;
+    modules:list:--format:json:module-trailing-document|-C:*:run:pipeline:pipeline-trailing-document)
+        transform=''
         ;;
     -C:*:run:search:operation-wrong-size)
         transform='s/"pageSize":25,/"pageSize":50,/'
@@ -60,3 +105,6 @@ elif [ "$fault" = operation-total-changed ]; then
     mv "$2/sarga.run.updated.json" "$2/sarga.run.json"
 fi
 sed -E "$transform" "$reply"
+case "$fault" in
+    *-trailing-document) printf '\n{}\n' ;;
+esac

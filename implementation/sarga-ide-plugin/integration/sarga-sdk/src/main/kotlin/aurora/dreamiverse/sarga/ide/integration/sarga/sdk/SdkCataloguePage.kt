@@ -1,5 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import com.fasterxml.jackson.core.JsonProcessingException
+import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 
@@ -17,14 +19,19 @@ internal data class SdkCataloguePage(
 ) {
     companion object {
         const val PAGE_SIZE = 25
-        private val json = ObjectMapper()
+        private val json = ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
 
         fun read(
             output: String,
             page: Int,
             message: String,
         ): SdkCataloguePage {
-            val document = json.readTree(output)
+            val document =
+                try {
+                    json.readTree(output)
+                } catch (failure: JsonProcessingException) {
+                    throw IllegalArgumentException(message, failure)
+                }
             require(document?.isObject == true) { message }
             val total = document.path("totalCount")
             require(total.isIntegralNumber && total.canConvertToLong() && total.longValue() >= 0L) { message }

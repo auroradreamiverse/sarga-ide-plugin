@@ -50,6 +50,29 @@ class SdkOutputDirectoryIntegrationTest {
         }
     }
 
+    @Test
+    fun reportsAnExistingFileThatBlocksTheSdkOutputDirectory() {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize()
+        val buildDirectory = Files.createDirectory(project.root.resolve("build"))
+        val blocker = Files.writeString(buildDirectory.resolve("sarga"), "Retained project output")
+        val build =
+            BuildRequest(target, target.target, "model", "jvm", "any", null, "compile", grant(target, "compile"))
+
+        SargaSdkAdapter().use { adapter ->
+            val request = archiveLaunchRequest(project.root, target)
+            val launch = value(adapter.resolve(request))
+            val pipeline = value(adapter.bind(target)).pipelines
+            val selected = registeredPreview(pipeline, project.root, target)
+            val message = "The SDK output path is not a directory: ${blocker.toRealPath()}"
+
+            assertOutputRejected(adapter.build(build), message)
+            assertOutputRejected(adapter.launch(launch, request.grant), message)
+            assertOutputRejected(pipeline.run(selected), message)
+        }
+        assertEquals("Retained project output", Files.readString(blocker))
+    }
+
     private fun archiveLaunchRequest(
         project: Path,
         target: TargetRef,
@@ -95,13 +118,16 @@ class SdkOutputDirectoryIntegrationTest {
         )
     }
 
-    private fun assertOutputRejected(operation: Operation<*>) {
+    private fun assertOutputRejected(
+        operation: Operation<*>,
+        message: String = "The SDK output directory must be inside the workspace",
+    ) {
         val events = operation.events().use { it.toList() }
         val last = events.last()
         assertEquals(OperationPhase.FAILED, last.phase)
         val diagnostic = (last.terminal as Result.Failure).diagnostics.single()
         assertEquals("sdk.operation", diagnostic.code)
-        assertTrue(diagnostic.message.contains("SDK output directory must be inside the workspace"))
+        assertTrue(diagnostic.message.contains(message), diagnostic.message)
         assertTrue(events.all { it.outputs.isEmpty() && it.stage != "process-started" })
     }
 

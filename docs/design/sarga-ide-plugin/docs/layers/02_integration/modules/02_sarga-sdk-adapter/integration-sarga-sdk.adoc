@@ -73,7 +73,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAEuwAABOsCAIAAABXRSx2AAAALWV
 |`SdkConnection`
 |Class
 |`integration.sarga-sdk`
-|Pins one workspace’s selected SDK session. Process admission and workspace closure share a lock so closure stops registered processes and rejects new commands. Resolves each output directory inside the bound workspace before creating its children.
+|Pins one workspace’s selected SDK session. Process admission and workspace closure share a lock so closure stops registered processes and rejects new commands. Resolves each output directory inside the bound workspace before creating its children and reports an existing file that blocks the directory.
 |`handle: String` +
 `workspace: WorkspaceRef` +
 `revision: String` +
@@ -254,7 +254,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACNoAAAeWCAIAAABIgd5QAAAALWV
 |`SdkCataloguePage`
 |Record
 |`integration.sarga-sdk`
-|Checks that a native module, operation or pipeline page matches its requested position and size. Verifies that its page count and row count agree with the reported total.
+|Reads exactly one JSON object from the native module, operation or pipeline command. Checks the requested position and size, and verifies that the page count and row count agree with the reported total.
 |`rows: List<JsonNode>` +
 `pageCount: Int` +
 `totalCount: Long` +

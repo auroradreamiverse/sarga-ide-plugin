@@ -37,6 +37,15 @@ class SdkExecutableDiscoveryIntegrationTest {
     }
 
     @Test
+    fun usesTheHomeInstallationWhenPathIsUnset() {
+        val installed = installedSdk()
+        val home = Files.createDirectories(root.resolve("home/.local/bin"))
+        Files.createSymbolicLink(home.resolve("sarga"), installed)
+
+        assertEquals("bound $installed", discover(withPath = false))
+    }
+
+    @Test
     fun usesAnExecutableOnPathBeforeTheHomeInstallation() {
         val installed = installedSdk()
         val home = Files.createDirectories(root.resolve("home/.local/bin"))
@@ -81,6 +90,7 @@ class SdkExecutableDiscoveryIntegrationTest {
     private fun discover(
         selection: String = "sarga",
         sdkHome: Path? = null,
+        withPath: Boolean = true,
     ): String {
         val home = Files.createDirectories(root.resolve("home"))
         val workspace = Files.createDirectory(root.resolve("workspace"))
@@ -120,7 +130,11 @@ class SdkExecutableDiscoveryIntegrationTest {
                     Path.of("/usr/bin"),
                     Path.of("/bin"),
                 ).filter { Files.notExists(it.resolve("sarga")) }
-            put("PATH", (listOf(root.resolve("path/bin")) + systemPaths).joinToString(File.pathSeparator))
+            if (withPath) {
+                put("PATH", (listOf(root.resolve("path/bin")) + systemPaths).joinToString(File.pathSeparator))
+            } else {
+                remove("PATH")
+            }
         }
         val child = builder.start()
         try {

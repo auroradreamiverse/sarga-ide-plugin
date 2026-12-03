@@ -88,15 +88,7 @@ class SdkConnectionFailureIntegrationTest {
     fun refusesCommandsOnReleasedProvidersAndInspectsAgainAfterRebinding() {
         val project = InstalledSdkProject(root)
         val target = project.initialize().copy(target = "acting-preview")
-        val reference = Path.of(checkNotNull(System.getenv("SARGA_REFERENCE_CHECKOUT")))
-        Files.copy(
-            reference.resolve("examples/blender/acting/pipelines/preview.yaml"),
-            project.root.resolve("preview.yaml"),
-        )
-        Files.writeString(
-            project.root.resolve("sarga.run.json"),
-            """{"pipelines":[{"id":":acting-preview","source":"preview.yaml"}]}""",
-        )
+        registerPreview(project.root, ":acting-preview")
         val build =
             BuildRequest(target, target.target, "pipeline", "jvm", "any", null, "compile", grant(target, "compile"))
 
@@ -134,6 +126,59 @@ class SdkConnectionFailureIntegrationTest {
             assertTrue(value(rebound.build.check(build)).isEmpty())
             assertReleased(providers.pipelines.graph(inspection), "pipeline.graph")
         }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
+    fun keepsOtherBindingsUsableWhenAnEditorClosesItsProject() {
+        val gallery = InstalledSdkProject(Files.createDirectory(root.resolve("gallery-preview")))
+        val galleryTarget = gallery.initialize()
+        val review = InstalledSdkProject(Files.createDirectory(root.resolve("review-preview")))
+        val reviewTarget = review.initialize()
+        val otherEditor = galleryTarget.copy(workspace = galleryTarget.workspace.copy(id = "gallery-second-editor"))
+        registerPreview(gallery.root, ":gallery-preview")
+        registerPreview(review.root, ":review-preview")
+
+        val sessions = SdkBindings()
+        SargaSdkAdapter(sessions).use { adapter ->
+            val galleryProvider = value(adapter.bind(galleryTarget)).pipelines
+            val reviewProvider = value(adapter.bind(reviewTarget)).pipelines
+            val otherProvider = value(adapter.bind(otherEditor)).pipelines
+            val galleryQuery = PipelineQuery(galleryTarget, null, null, grant(galleryTarget, "pipeline.discover"))
+            val reviewQuery = PipelineQuery(reviewTarget, null, null, grant(reviewTarget, "pipeline.discover"))
+            val editorQuery = PipelineQuery(otherEditor, null, null, grant(otherEditor, "pipeline.discover"))
+            val preview = value(galleryProvider.discover(galleryQuery)).items.single()
+            val sibling = value(reviewProvider.discover(reviewQuery)).items.single()
+            assertEquals(":gallery-preview", preview.id)
+            assertEquals(":review-preview", sibling.id)
+
+            adapter.close(galleryTarget.workspace)
+
+            assertReleased(galleryProvider.discover(galleryQuery), "pipeline.catalogue")
+            assertEquals(sibling, value(reviewProvider.discover(reviewQuery)).items.single())
+            val stillOpenPreview = value(otherProvider.discover(editorQuery)).items.single()
+            assertEquals(preview.id, stillOpenPreview.id)
+            assertEquals(otherEditor, stillOpenPreview.ref?.target)
+            assertEquals(
+                setOf(reviewTarget.workspace to reviewTarget.sdk, otherEditor.workspace to otherEditor.sdk),
+                sessions.pinnedSdk.keys,
+            )
+        }
+    }
+
+    private fun registerPreview(
+        project: Path,
+        id: String,
+    ) {
+        val reference = Path.of(checkNotNull(System.getenv("SARGA_REFERENCE_CHECKOUT")))
+        Files.copy(
+            reference.resolve("examples/blender/acting/pipelines/preview.yaml"),
+            project.resolve("preview.yaml"),
+        )
+        Files.writeString(
+            project.resolve("sarga.run.json"),
+            """{"pipelines":[{"id":"$id","source":"preview.yaml"}]}""",
+        )
     }
 
     private fun grant(
