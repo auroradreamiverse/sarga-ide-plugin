@@ -44,7 +44,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAB7IAAAxuCAIAAADij6GcAAAALWV
 |`VsCodeProjectActions`
 |Class
 |`adapter.vscode`
-|Adds project, module and submodule creation, imports a selected folder, selects a target and opens reference entries.
+|Adds project, module and submodule creation. Shows the SDK starter, Gradle toolchain, wrapper and reported project target choices before opening the native file and registration review. Imports a selected folder, selects a target and opens reference entries.
 |`bind()` +
 `activeTarget(location)` +
 `create(kind, location)` +

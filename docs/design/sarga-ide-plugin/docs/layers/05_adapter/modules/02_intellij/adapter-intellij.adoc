@@ -122,7 +122,7 @@ IntelliJ resolves native destinations through `SargaWorkflowServer.destinationOp
 `create(kind, location)`
 
 |`IntellijScaffoldChoices` and `IntellijScaffoldChoices.Choice`
-|Present the installed SDK's starter, wrapper and parent options. Display the proposed edits and registrations in the native review dialog.
+|Present the installed SDK's starter, Gradle toolchain, wrapper, reported project targets and eligible parent choices. Display the proposed edits and registrations in the native review dialog.
 |`starter(query)` +
 `parent(project, starter)` +
 `detail(plan)`

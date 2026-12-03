@@ -92,8 +92,13 @@ export class VsCodeProjectActions {
         const starters = await this.requests.read<readonly ScaffoldStarter[]>("sarga/project/starters", query);
         const options: Array<vscode.QuickPickItem & { starter?: ScaffoldStarter }> = starters.map(starter => ({
             label: starter.id,
-            description: `${starter.toolchainId} · ${starter.wrapperMode} wrapper`,
-            detail: starter.prerequisites.map(item => item.message).join(" "),
+            description: [
+                starter.toolchainId,
+                starter.toolchain && `Gradle ${starter.toolchain.gradleVersion}`,
+                `${starter.wrapperMode} wrapper`,
+            ].filter(Boolean).join(" · "),
+            detail: (query.kind === "project" ? starter.targetIds : [])
+                .concat(starter.prerequisites.map(item => item.message)).join(" · "),
             starter,
         }));
         options.push({ label: `Empty ${query.kind}` });

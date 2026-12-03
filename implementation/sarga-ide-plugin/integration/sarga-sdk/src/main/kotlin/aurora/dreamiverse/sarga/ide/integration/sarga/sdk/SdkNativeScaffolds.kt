@@ -45,7 +45,7 @@ internal class SdkNativeScaffolds(
                 ScaffoldStarterQuery(request.workspace, request.parent, request.kind, request.sdk, request.dialect)
             when (val opened = connection(query)) {
                 is Result.Failure -> opened
-                is Result.Success -> preview(opened.value, request)
+                is Result.Success -> preview(opened.value, request, query)
             }
         }
 
@@ -92,6 +92,7 @@ internal class SdkNativeScaffolds(
     private fun preview(
         channel: SdkConnection,
         request: ScaffoldRequest,
+        query: ScaffoldStarterQuery,
     ): Result<ScaffoldPlan> {
         if ("ide" !in channel.commands) return channel.unsupported("reviewed project planning")
         val starter = checkNotNull(request.selectedStarter) { "Choose an offered SDK starter." }
@@ -107,9 +108,14 @@ internal class SdkNativeScaffolds(
                 "wrapperMode" to starter.wrapperMode,
             ) + listOfNotNull(parent?.let { "parentModuleId" to it })
         val requests = channel.ide.workspaceRequests(request.dialect)
-        return when (val response = requests.query("project.plan", mapOf("selection" to selection))) {
-            is Result.Failure -> response
-            is Result.Success -> reviewed(channel, requests, request, response.value, selection)
+        val available = catalogue.available(requests, query, starter)
+        return if (available is Result.Failure) {
+            available
+        } else {
+            when (val response = requests.query("project.plan", mapOf("selection" to selection))) {
+                is Result.Failure -> response
+                is Result.Success -> reviewed(channel, requests, request, response.value, selection)
+            }
         }
     }
 

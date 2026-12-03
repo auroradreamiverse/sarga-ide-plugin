@@ -13,11 +13,15 @@ internal class IntellijScaffoldChoices(
         val starters = requests.read { it.projectStarters(query) }
         val options =
             starters.map { starter ->
-                val detail = starter.prerequisites.joinToString(" ") { it.message }
-                Choice(
-                    "${starter.id} · ${starter.toolchainId} · ${starter.wrapperMode} wrapper $detail".trim(),
-                    starter,
-                )
+                val detail =
+                    listOfNotNull(
+                        starter.id,
+                        starter.toolchainId,
+                        starter.toolchain?.let { "Gradle ${it.gradleVersion}" },
+                        "${starter.wrapperMode} wrapper",
+                    )
+                val targets = if (query.kind == "project") starter.targetIds else emptyList()
+                Choice((detail + targets + starter.prerequisites.map { it.message }).joinToString(" · "), starter)
             } + Choice("Empty ${query.kind}", null)
         val choice = requests.choose("Sarga Starter", options) { it.label } ?: return null
         val prerequisites = choice.starter?.prerequisites.orEmpty()

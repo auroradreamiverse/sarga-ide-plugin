@@ -24,7 +24,10 @@ Catalogue: "SdkStarterCatalogue" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ list(requests, query) → Result<List<ScaffoldStarter>>": ""
-  "- decode(starter, kind, dialect)": ""
+  "+ available(requests, query, selected) → Result<Unit>": ""
+  "- matches(current, selected) → Boolean": ""
+  "- decode(starter, query, catalogueRevision, targetFilter)": ""
+  "- decodeToolchain(record) → ScaffoldToolchain": ""
 }
 
 Manifest: "SdkProjectManifest" {
@@ -50,7 +53,7 @@ SdkIdeSession: "SdkIdeSession" {
 }
 
 SdkNativeScaffolds -> SdkScaffoldAccess: "implements"
-SdkNativeScaffolds -> Catalogue: "lists offered starters"
+SdkNativeScaffolds -> Catalogue: "lists and rechecks the offered starter"
 SdkNativeScaffolds -> Manifest: "validates file review and result"
 SdkNativeScaffolds -> Pending: "retains approved plan identity"
 SdkNativeScaffolds -> SdkIdeSession: "pins plan, apply and observation"

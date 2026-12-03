@@ -5,6 +5,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldReview
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -101,6 +102,33 @@ class NativeScaffoldingIntegrationTest {
         }
     }
 
+    @Test
+    fun keepsStarterDiscoveryFiltersSeparateFromTheReviewedProjectRegistrations() {
+        withService { service ->
+            val query = query(root, "project").copy(targetIds = listOf(":main"))
+            val offered = value(service.starters(query)).single { it.id == "model-test" }
+            val toolchain = checkNotNull(offered.toolchain)
+            assertEquals(listOf(":main"), offered.targetFilter)
+            assertEquals(listOf(":main"), offered.targetIds)
+            assertTrue(checkNotNull(offered.catalogueRevision).startsWith(toolchain.sdkRevision))
+            assertTrue(toolchain.gradleVersion.isNotBlank())
+            val missing = query.copy(targetIds = listOf(":missing-native-starter-target"))
+            assertTrue(value(service.starters(missing)).isEmpty())
+
+            val request = request(query, "verified-gallery", null, offered)
+            val stale = request.copy(selectedStarter = offered.copy(catalogueRevision = "previous-sdk-release"))
+            val rejection = assertInstanceOf(Result.Failure::class.java, service.preview(stale))
+            assertEquals("sdk.starter-stale", rejection.diagnostics.single().code)
+            assertFalse(Files.exists(root.resolve("verified-gallery")))
+
+            val plan = value(service.preview(request))
+            val review = checkNotNull(plan.review)
+            assertEquals(listOf(":main", ":smoke"), review.registrations.single().targetIds)
+            assertEquals(plan.destination, value(service.create(plan, approve(plan))))
+            assertWritten(review)
+        }
+    }
+
     private fun preview(
         service: ScaffoldingService,
         query: ScaffoldStarterQuery,
@@ -108,23 +136,9 @@ class NativeScaffoldingIntegrationTest {
         parentModule: String? = null,
     ): ScaffoldPlan {
         val offered = value(service.starters(query)).single { it.id == "model-test" }
-        val request =
-            ScaffoldRequest(
-                query.workspace,
-                query.parent,
-                name,
-                query.kind,
-                query.sdk,
-                query.dialect,
-                null,
-                emptyList(),
-                emptySet(),
-                emptyList(),
-                query.kind == "project",
-                parentModule,
-                offered,
-            )
-        return value(service.preview(request)).also { assertTrue(it.diagnostics.isEmpty()) }
+        return value(
+            service.preview(request(query, name, parentModule, offered)),
+        ).also { assertTrue(it.diagnostics.isEmpty()) }
     }
 
     private fun copyProject(
@@ -179,3 +193,25 @@ class NativeScaffoldingIntegrationTest {
         val copiedExcludedDirectories = setOf(".git", ".gradle", ".sarga", ".sarga-local", "build")
     }
 }
+
+private fun request(
+    query: ScaffoldStarterQuery,
+    name: String,
+    parentModule: String?,
+    offered: ScaffoldStarter,
+): ScaffoldRequest =
+    ScaffoldRequest(
+        query.workspace,
+        query.parent,
+        name,
+        query.kind,
+        query.sdk,
+        query.dialect,
+        null,
+        emptyList(),
+        emptySet(),
+        emptyList(),
+        query.kind == "project",
+        parentModule,
+        offered,
+    )

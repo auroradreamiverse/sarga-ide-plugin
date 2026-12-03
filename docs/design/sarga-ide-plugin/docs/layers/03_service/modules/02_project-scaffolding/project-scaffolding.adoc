@@ -82,7 +82,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAEB4AAAniCAIAAADtbGGPAAAALWV
 === Preview and create
 
 . Resolve the selected directory and dialect. List the starter, toolchain, wrapper and parent modules offered by the installed SDK.
-. Request the selected SDK plan. Review the planned file additions and updates, module and target registrations, and any conflicts. Bind confirmation to the retained workspace and plan identity.
+. Recheck the offered starter, release toolchain and discovery filter with the same SDK. Request its project plan. Review the file additions and updates, new module and target registrations, and any conflicts. Bind confirmation to the retained workspace and plan identity.
 . Apply through the original SDK session. The SDK rechecks the approved revision and owns writes. Verify the reported registrations and published file digests.
 . The empty scaffold uses editable files from the initializer. The service stages those reviewed files, checks the previous contents, and rolls back a failed registration while the staged files are unchanged.
 

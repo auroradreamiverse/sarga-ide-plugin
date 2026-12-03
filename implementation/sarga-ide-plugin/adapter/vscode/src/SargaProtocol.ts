@@ -264,7 +264,9 @@ export interface ScaffoldRequest {
     readonly selectedStarter?: ScaffoldStarter;
 }
 
-export type ScaffoldStarterQuery = Pick<ScaffoldRequest, "workspace" | "parent" | "kind" | "sdk" | "dialect">;
+export type ScaffoldStarterQuery = Pick<ScaffoldRequest, "workspace" | "parent" | "kind" | "sdk" | "dialect"> & {
+    readonly targetIds?: readonly string[];
+};
 
 export interface ScaffoldStarter {
     readonly id: string;
@@ -274,6 +276,17 @@ export interface ScaffoldStarter {
     readonly parentModuleIds: readonly string[];
     readonly targetIds: readonly string[];
     readonly prerequisites: readonly Diagnostic[];
+    readonly catalogueRevision?: string;
+    readonly toolchain?: ScaffoldToolchain;
+    readonly targetFilter?: readonly string[];
+}
+
+export interface ScaffoldToolchain {
+    readonly sdkRevision: string;
+    readonly releaseDigest: string;
+    readonly gradleVersion: string;
+    readonly compilerVersion: string;
+    readonly jvmTarget: number;
 }
 
 export interface ScaffoldPlan {

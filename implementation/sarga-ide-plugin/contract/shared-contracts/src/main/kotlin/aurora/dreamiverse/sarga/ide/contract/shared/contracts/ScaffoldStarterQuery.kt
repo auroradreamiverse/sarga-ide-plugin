@@ -8,6 +8,7 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
  * @property kind The requested project, module, or submodule creation.
  * @property sdk The selected installed SDK.
  * @property dialect The project's source syntax.
+ * @property targetIds Optional SDK target selectors that filter discovery.
  */
 data class ScaffoldStarterQuery(
     val workspace: WorkspaceRef,
@@ -15,4 +16,5 @@ data class ScaffoldStarterQuery(
     val kind: String,
     val sdk: String,
     val dialect: SourceDialect,
+    val targetIds: List<String>? = null,
 )

@@ -10,6 +10,9 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
  * @property parentModuleIds Eligible parent modules for module or submodule creation.
  * @property targetIds Target selectors advertised for this creation context.
  * @property prerequisites Diagnostics to resolve before selecting the starter.
+ * @property catalogueRevision The SDK inventory revision used when offering the choice.
+ * @property toolchain The provenance of the advertised SDK toolchain.
+ * @property targetFilter The target selectors used to discover this choice, when supplied.
  */
 data class ScaffoldStarter(
     val id: String,
@@ -19,4 +22,7 @@ data class ScaffoldStarter(
     val parentModuleIds: List<String>,
     val targetIds: List<String>,
     val prerequisites: List<Diagnostic>,
+    val catalogueRevision: String? = null,
+    val toolchain: ScaffoldToolchain? = null,
+    val targetFilter: List<String>? = null,
 )
