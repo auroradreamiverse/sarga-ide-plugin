@@ -30,6 +30,10 @@ class ScaffoldingServiceIntegrationTest {
         val requested = request("gallery").copy(
             starter = "default", modules = listOf("assets:props"), targets = listOf("main", "smoke"),
         )
+        val starter =
+            SargaSdkAdapter().use { sdk ->
+                success(sdk.prepareScaffold(requested)).associateBy { it.relativePath }
+            }
         val preview = success(service.preview(requested))
         val root = Path.of(preview.destination)
         assertFalse(Files.exists(root))
@@ -46,9 +50,11 @@ class ScaffoldingServiceIntegrationTest {
         assertTrue(Files.isRegularFile(root.resolve("assets/props/build.gradle.kts")))
         assertTrue(Files.readString(root.resolve("settings.gradle.kts")).contains("include(\":assets:props\")"))
         assertTrue(Files.readString(root.resolve("gradle.properties")).contains("sarga.dialect=kotlin"))
-        assertFalse(Files.readString(root.resolve("build.gradle.kts")).contains("libs.plugins.sargaDocs"))
-        val versions = Files.readString(root.resolve("gradle/libs.versions.toml"))
-        assertFalse("aurora.dreamiverse.sarga.docs" in versions)
+        for (path in listOf("build.gradle.kts", "gradle/libs.versions.toml")) {
+            assertArrayEquals(starter.getValue(path).content.toByteArray(), Files.readAllBytes(root.resolve(path)))
+        }
+        val moduleBuild = Files.readString(root.resolve("assets/props/build.gradle.kts"))
+        assertEquals("plugins {\n    alias(libs.plugins.sarga)\n}\n", moduleBuild)
     }
 
     @Test

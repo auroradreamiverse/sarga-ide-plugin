@@ -88,4 +88,5 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAD44AAAlGCAIAAACTRIqTAAAALWV
 
 * The installed SDK's initializer supplies an editable Kotlin starter. Empty projects can record either dialect. Engine presets, platform presets and the Java starter require corresponding SDK support. Show a prerequisite when one of these unsupported selections is requested.
 * With the wrapper omitted, the Gradle integration uses the default Tooling API distribution.
+* Sample projects keep the starter's root build script and version catalogue. Empty projects and generated module build scripts apply the core Sarga Gradle plugin. Users manage any other Gradle plugins through their project configuration.
 * Scope writes to the approved root. An import failure remains a separate result from successful creation.

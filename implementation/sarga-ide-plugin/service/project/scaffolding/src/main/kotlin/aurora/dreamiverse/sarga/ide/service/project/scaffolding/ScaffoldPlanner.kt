@@ -12,28 +12,18 @@ internal class ScaffoldPlanner {
     fun prepare(request: ScaffoldRequest, layout: ScaffoldLayout, starter: List<StarterFile>): ScaffoldPlan {
         val native = starter.associateBy(StarterFile::relativePath)
         val nativeBuild = native.getValue("build.gradle.kts").text()
-        val pluginMatch =
-            requireNotNull(pluginDeclaration.find(nativeBuild)) {
-                "The SDK starter has no supported Sarga Gradle plugin block."
-            }
-        val pluginBlock =
-            pluginMatch.value
-                .lineSequence()
-                .filterNot { it.trim() == "alias(libs.plugins.sargaDocs)" }
-                .joinToString("\n")
-        val starterBuild = nativeBuild.replaceRange(pluginMatch.range, pluginBlock)
         val destination = layout.destination
         val files = starterChanges(request, layout, starter)
         val modulePaths = initialModules(request.modules, destination, layout.module)
         val build = when {
-            !layout.sample -> "$pluginBlock\n"
-            layout.module.isEmpty() -> starterBuild
-            else -> starterBuild.replace("GradleBuildTargetRef(\":\", ", "GradleBuildTargetRef(\"${layout.module}\", ")
+            !layout.sample -> coreBuild
+            layout.module.isEmpty() -> nativeBuild
+            else -> moduleBuild(nativeBuild, layout.module)
         }
         files[destination.resolve("build.gradle.kts")] = addition(destination.resolve("build.gradle.kts"), build)
         for (module in modulePaths.values) {
             val path = module.resolve("build.gradle.kts")
-            files[path] = addition(path, "$pluginBlock\n")
+            files[path] = addition(path, coreBuild)
         }
 
         if (layout.settings == null) {
@@ -80,16 +70,22 @@ internal class ScaffoldPlanner {
         for (file in selected) {
             val path = destination.resolve(file.relativePath).normalize()
             require(path != destination && path.startsWith(destination)) { "The SDK starter contains an invalid relative path." }
-            val content =
-                if (file.relativePath == "gradle/libs.versions.toml") {
-                    val catalogue = file.text().lineSequence().filterNot(legacyDocsAlias::matches)
-                    bytes(catalogue.joinToString("\n"))
-                } else {
-                    file.content
-                }
-            files[path] = FileChange(path.toUri(), null, content, file.executable)
+            files[path] = FileChange(path.toUri(), null, file.content, file.executable)
         }
         return files
+    }
+
+    private fun moduleBuild(
+        starterBuild: String,
+        module: String,
+    ): String {
+        val pluginBlock =
+            requireNotNull(pluginDeclaration.find(starterBuild)) {
+                "The SDK starter has no supported Sarga Gradle plugin block."
+            }
+        return starterBuild
+            .replaceRange(pluginBlock.range, coreBuild.trimEnd())
+            .replace("GradleBuildTargetRef(\":\", ", "GradleBuildTargetRef(\"$module\", ")
     }
 
     private fun initialModules(paths: List<String>, root: Path, parent: String): Map<String, Path> {
@@ -134,6 +130,6 @@ internal class ScaffoldPlanner {
 
     private fun StarterFile.text(): String = content.toByteArray().toString(Charsets.UTF_8)
 
-    private val legacyDocsAlias = Regex("""\s*sargaDocs\s*=\s*\{.*id\s*=\s*"aurora\.dreamiverse\.sarga\.docs".*}\s*""")
+    private val coreBuild = "plugins {\n    alias(libs.plugins.sarga)\n}\n"
     private val pluginDeclaration = Regex("""(?ms)^plugins\s*\{.*?^}""")
 }
