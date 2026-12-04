@@ -6,6 +6,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardCuePosition
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTickRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -147,7 +148,7 @@ class SdkStoryboardIntegrationTest {
     @Test
     @Timeout(TIMED_HARBOUR_TIMEOUT)
     @EnabledIfEnvironmentVariable(named = "SARGA_TIMED_STORYBOARD_PROJECT", matches = ".+")
-    fun resolvesTheAdmittedHarbourBoardAtItsAuthoredOrigin() {
+    fun resolvesTheAdmittedHarbourBoardAndRecordedVoiceCue() {
         val root = Path.of(checkNotNull(System.getenv("SARGA_TIMED_STORYBOARD_PROJECT"))).toRealPath()
         val target =
             TargetRef(
@@ -166,11 +167,19 @@ class SdkStoryboardIntegrationTest {
             assertEquals(selected.revision, timing.selection.boardRevision)
             assertEquals("review-playback", timing.selection.profileId)
             val clock = checkNotNull(timing.clock)
-            assertEquals(1L, clock.ticksPerSecond)
+            assertEquals(HARBOUR_TICKS_PER_SECOND, clock.ticksPerSecond)
             assertEquals(0L, clock.originTick)
             assertTrue(checkNotNull(timing.resolvedRevision).isNotBlank())
             val arrival = view.shots.single { it.id == "arrival" }
-            assertEquals(StoryboardTickRange(HARBOUR_START_TICK, HARBOUR_START_TICK + 1), arrival.resolvedRange)
+            assertEquals(
+                StoryboardTickRange(HARBOUR_START_TICK, HARBOUR_START_TICK + HARBOUR_TICKS_PER_SECOND),
+                arrival.resolvedRange,
+            )
+            val reaction = view.shots.single { it.id == "reaction" }
+            assertEquals(
+                StoryboardCuePosition("voice", "reading", HARBOUR_VOICE_TICK, HARBOUR_TICKS_PER_SECOND),
+                reaction.resolvedCues.single(),
+            )
         }
     }
 
@@ -194,4 +203,6 @@ class SdkStoryboardIntegrationTest {
 }
 
 private const val TIMED_HARBOUR_TIMEOUT = 600L
-private const val HARBOUR_START_TICK = 10L
+private const val HARBOUR_START_TICK = 40L
+private const val HARBOUR_TICKS_PER_SECOND = 4L
+private const val HARBOUR_VOICE_TICK = 45L
