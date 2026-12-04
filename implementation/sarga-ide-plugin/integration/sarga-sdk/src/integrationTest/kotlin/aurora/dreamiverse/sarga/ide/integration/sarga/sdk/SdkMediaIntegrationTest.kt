@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
@@ -15,9 +16,9 @@ import java.nio.file.Path
 import javax.imageio.ImageIO
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
-@EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_MEDIA_PROJECT", matches = ".+")
 class SdkMediaIntegrationTest {
     @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_MEDIA_PROJECT", matches = ".+")
     fun previewsTheVerifiedUnrealFrameAndRejectsAnUnapprovedRender() {
         val root = Path.of(checkNotNull(System.getenv("SARGA_UNREAL_MEDIA_PROJECT"))).toRealPath()
         val target =
@@ -56,6 +57,42 @@ class SdkMediaIntegrationTest {
             assertEquals(OperationPhase.FAILED, terminal.phase)
             assertEquals("media.unapproved", (terminal.terminal as Result.Failure).diagnostics.single().code)
             assertTrue(terminal.outputs.isEmpty())
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_BLENDER_RENDER_PROJECT", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_BLENDER_RENDER_SOURCE_RECEIPT", matches = ".+")
+    fun rejectsRangeRenderingWithoutReviewOfTheSavedBlenderScene() {
+        val root = Path.of(checkNotNull(System.getenv("SARGA_BLENDER_RENDER_PROJECT"))).toRealPath()
+        val target =
+            TargetRef(
+                WorkspaceRef("blender-scene-review", root.toUri(), 1L),
+                ":",
+                "main",
+                checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE")),
+                sdkFixtureDigest(root.resolve("sarga.project.json")),
+                SourceDialect.KOTLIN,
+            )
+        val receiptId = checkNotNull(System.getenv("SARGA_BLENDER_RENDER_SOURCE_RECEIPT"))
+        SargaSdkAdapter().use { adapter ->
+            val providers = courseValue(adapter.bind(target))
+            val saved = ArtefactQuery(target, "sarga.blender.native-asset-bundle", null, null)
+            val scene = courseValue(providers.artefacts.browse(saved)).items.single { it.ref.receiptId == receiptId }
+            val grant = ActionGrant(target.workspace, "media.render", true, target.graphFingerprint, "reviewed scene")
+            val request = MediaRequest(target, scene.ref, "beauty", 0, 0, null, grant)
+
+            assertTrue(courseValue(providers.artefacts.open(scene.ref)).metadata.containsKey("workflowGraphRevision"))
+            val reversed = sdkTerminal(providers.media.render(request.copy(firstFrame = 1))) as Result.Failure
+            assertEquals("media.range", reversed.diagnostics.single().code)
+            val unreviewed =
+                providers.media
+                    .render(request)
+                    .events()
+                    .use { it.toList().last() }
+            assertEquals(OperationPhase.FAILED, unreviewed.phase)
+            assertEquals("media.render-settings", (unreviewed.terminal as Result.Failure).diagnostics.single().code)
+            assertTrue(unreviewed.outputs.isEmpty())
         }
     }
 }
