@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionItem
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
@@ -18,6 +19,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -29,6 +31,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.jar.JarFile
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "SARGA_LOTUSRING_PROJECT", matches = ".+")
@@ -114,6 +117,44 @@ class SdkSavedReceiptsIntegrationTest {
             val opened = value(inventory.open(receipt))
             assertEquals(receipt, opened.ref)
             assertTrue(opened.representation.orEmpty().contains("LotusLibrary"))
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_MULTIPLAYER_COURSE_PROJECT", matches = ".+")
+    fun pagesBothSavedCoursePlansAndRejectsAChangedContinuation() {
+        val course = SdkCourseDebugFixture("SARGA_UNREAL_MULTIPLAYER_COURSE_PROJECT")
+        val archive = SargaSdkAdapter().use(course::archive)
+        SargaSdkAdapter().use { fresh ->
+            val inventory = value(fresh.bind(course.target)).artefacts
+            val query = ArtefactProjectionQuery(archive, "planDeclarations", limit = 1)
+            val first = value(inventory.project(query))
+            val page = checkNotNull(first.projection)
+            val cursor = checkNotNull(page.nextCursor)
+            val continuation = query.copy(cursor = cursor)
+            val reconstructed = page.revision.startsWith("archive-index-v1.")
+            val secondQuery = if (reconstructed) continuation else continuation.copy(limit = 50)
+            val second = value(inventory.project(secondQuery))
+            val last = checkNotNull(second.projection)
+            assertEquals(archive, first.ref)
+            assertEquals(archive, second.ref)
+            assertEquals(page.revision, last.revision)
+            assertNull(last.nextCursor)
+            val rows = page.items + last.items
+            val declarations = rows.filter { it.kind == "plan" }
+            assertEquals(setOf(":course-client", ":course-server"), declarations.map { it.id }.toSet())
+
+            if (reconstructed) {
+                val resized = code(inventory.project(continuation.copy(limit = 2)))
+                assertEquals("artefact.projection-cursor", resized)
+                verifyArchivedPlanMembers(archive, declarations)
+            } else {
+                val differentKind = code(inventory.project(continuation.copy(kind = "jvmApi")))
+                assertEquals("CURSOR_EXPIRED", differentKind)
+                val details = rows.filterNot { it.kind == "plan" }
+                assertFalse(details.isEmpty())
+                assertTrue(details.all { it.kind in setOf("input", "invocation", "output") })
+            }
         }
     }
 
@@ -263,3 +304,19 @@ class SdkSavedReceiptsIntegrationTest {
 }
 
 private const val SAVED_RECEIPTS_TIMEOUT_SECONDS = 180L
+
+private fun verifyArchivedPlanMembers(
+    archive: ArtefactRef,
+    declarations: List<ArtefactProjectionItem>,
+) {
+    JarFile(Path.of(archive.uri).toFile()).use { jar ->
+        for (declaration in declarations) {
+            assertEquals("reconstructed", declaration.provenance)
+            assertEquals("example.CoursePlan", declaration.attributes["providerClass"])
+            val entry = checkNotNull(jar.getJarEntry(checkNotNull(declaration.relativeLocator)))
+            val bytes = jar.getInputStream(entry).use { it.readAllBytes() }
+            val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+            assertEquals(digest, declaration.digest)
+        }
+    }
+}

@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
@@ -39,6 +40,12 @@ class SdkMediaIntegrationTest {
             val query = ArtefactQuery(target, "sarga-unreal-frame", null, null)
             val receipt = courseValue(providers.artefacts.browse(query)).items.first().ref
             val opened = courseValue(providers.artefacts.open(receipt))
+            val projection = ArtefactProjectionQuery(receipt, "previewCapabilities", limit = 1)
+            val projected = courseValue(providers.artefacts.project(projection))
+            val capability = checkNotNull(projected.projection).items.single()
+            assertEquals(receipt.receiptId, capability.relatedReceiptId)
+            assertEquals("image/png", capability.id)
+            assertEquals("current", capability.attributes["availability"])
             val request = MediaRequest(target, receipt, null, null, null, null, null)
             val preview = courseValue(providers.media.preview(request))
             val file = Path.of(receipt.uri)

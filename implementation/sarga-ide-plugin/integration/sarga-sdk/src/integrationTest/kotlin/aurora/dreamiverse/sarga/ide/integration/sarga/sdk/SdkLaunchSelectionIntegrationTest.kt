@@ -6,9 +6,11 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -140,6 +142,51 @@ class SdkLaunchSelectionIntegrationTest {
                 )
             for (build in offered) {
                 assertEquals("sdk.run-build", failure(adapter.resolve(request.copy(build = build))))
+            }
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_MULTIPLAYER_COURSE_PROJECT", matches = ".+")
+    fun reviewsTheExactSavedCourseEntriesWithoutStartingUnreal() {
+        val course = SdkCourseDebugFixture("SARGA_UNREAL_MULTIPLAYER_COURSE_PROJECT")
+        SargaSdkAdapter().use { adapter ->
+            val archive = course.archive(adapter)
+            val entries = listOf(":course-server", ":course-client")
+            val planned =
+                entries.map { entry ->
+                    val request = course.launch(archive, entry)
+                    val query =
+                        RunDestinationQuery(
+                            course.target,
+                            archive,
+                            entry = entry,
+                            role = request.roles.single(),
+                        )
+                    val destination = value(adapter.destinationOptions(query)).single { it.id == request.destinationId }
+                    val plan = value(adapter.resolve(request))
+                    assertEquals(archive, plan.resolvedBuild)
+                    assertEquals(entry, plan.request.entry)
+                    assertEquals(destination, plan.destination)
+                    assertFalse(plan.installRequired)
+                    assertTrue(plan.prerequisites.isEmpty())
+                    assertEquals(plan, value(adapter.resolve(request)))
+                    plan.request
+                }
+            val server = planned.first()
+            val changedRef = archive.copy(uri = course.root.resolve("sarga.project.json").toUri())
+            val invalid =
+                listOf(
+                    server.copy(entry = null),
+                    server.copy(entry = ":unlisted-entry"),
+                    server.copy(roles = listOf("client")),
+                    server.copy(roles = listOf("server", "client")),
+                    server.copy(variant = "unreviewed"),
+                    server.copy(map = "/Game/AnotherMap"),
+                    server.copy(build = changedRef),
+                )
+            for (selection in invalid) {
+                assertEquals("sdk.run-review", failure(adapter.resolve(selection)), selection.toString())
             }
         }
     }
