@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -13,7 +14,10 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
+import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_COURSE_PROJECT", matches = ".+")
@@ -25,15 +29,105 @@ class SdkUnrealRuntimeCaptureIntegrationTest {
     @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_INSIGHTS_RECEIPT", matches = ".+")
     fun opensTheOriginalSavedInsightsTraceInANewSdkHost() {
         val fixture = SdkCourseDebugFixture("SARGA_UNREAL_TRACE_PROJECT")
-        val id = System.getenv("SARGA_UNREAL_INSIGHTS_RECEIPT")
-        SargaSdkAdapter().use { reopened ->
-            val artefacts = courseValue(reopened.bind(fixture.target)).artefacts
-            val query = ArtefactQuery(fixture.target, "sarga-unreal-insights", null, null)
-            val receipts = courseValue(artefacts.browse(query))
-            val exact = receipts.items.single { it.ref.receiptId == id }.ref
-            val grant = fixture.grant("inspection.open-native").copy(selectionFingerprint = exact.identity)
-            val locator = courseValue(reopened.openSavedInsights(exact, grant))
-            assertEquals(exact.identity, sdkFixtureDigest(Path.of(locator)))
+        val captureRoot = Path.of(fixture.target.workspace.root).resolve(".sarga-local/runtime-captures")
+        val existing = traceTools(captureRoot).map(ProcessHandle::pid).toSet()
+        try {
+            SargaSdkAdapter().use { reopened ->
+                val exact = savedInsights(reopened, fixture)
+                val grant = fixture.grant("inspection.open-native").copy(selectionFingerprint = exact.identity)
+                val locator = Path.of(courseValue(reopened.openSavedInsights(exact, grant)))
+                assertTrue(locator.startsWith(captureRoot))
+                assertTrue(Files.isRegularFile(locator))
+                assertEquals(exact.identity, sdkFixtureDigest(locator))
+            }
+        } finally {
+            closeTestTraceTools(captureRoot, existing)
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_TRACE_PROJECT", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_INSIGHTS_RECEIPT", matches = ".+")
+    fun refusesChangedInsightsReceiptSelectionsBeforeNativeHandoff() {
+        val fixture = SdkCourseDebugFixture("SARGA_UNREAL_TRACE_PROJECT")
+        val captureRoot = Path.of(fixture.target.workspace.root).resolve(".sarga-local/runtime-captures")
+        val existing = traceTools(captureRoot).map(ProcessHandle::pid).toSet()
+        try {
+            SargaSdkAdapter().use { reopened ->
+                val receipt = savedInsights(reopened, fixture)
+                val artefacts = courseValue(reopened.bind(fixture.target)).artefacts
+                val archive =
+                    courseValue(artefacts.browse(ArtefactQuery(fixture.target, "jvm-class-archive", null, null)))
+                        .items
+                        .single()
+                        .ref
+                val grant = fixture.grant("inspection.open-native").copy(selectionFingerprint = receipt.identity)
+                val declined = reopened.openSavedInsights(receipt, grant.copy(trusted = false))
+                assertEquals(
+                    "sdk.unapproved",
+                    assertInstanceOf(Result.Failure::class.java, declined).diagnostics.single().code,
+                )
+
+                val invalid =
+                    listOf(
+                        receipt.copy(receiptId = "missing-insights") to "RECEIPT_NOT_FOUND",
+                        receipt.copy(identity = archive.identity) to "RECEIPT_DIGEST_MISMATCH",
+                        receipt.copy(uri = archive.uri) to "sdk.runtime-insights",
+                        receipt.copy(format = archive.format) to "sdk.runtime-insights",
+                    )
+                for ((selection, code) in invalid) {
+                    val result =
+                        reopened.openSavedInsights(
+                            selection,
+                            grant.copy(selectionFingerprint = selection.identity),
+                        )
+                    val failure = assertInstanceOf(Result.Failure::class.java, result)
+                    assertEquals(code, failure.diagnostics.single().code)
+                }
+                assertTrue(traceTools(captureRoot).all { it.pid() in existing })
+            }
+        } finally {
+            closeTestTraceTools(captureRoot, existing)
+        }
+    }
+
+    private fun savedInsights(
+        adapter: SargaSdkAdapter,
+        fixture: SdkCourseDebugFixture,
+    ): ArtefactRef {
+        val id = checkNotNull(System.getenv("SARGA_UNREAL_INSIGHTS_RECEIPT"))
+        val artefacts = courseValue(adapter.bind(fixture.target)).artefacts
+        val query = ArtefactQuery(fixture.target, "sarga-unreal-insights", null, null)
+        return courseValue(artefacts.browse(query)).items.single { it.ref.receiptId == id }.ref
+    }
+
+    private fun traceTools(captureRoot: Path): List<ProcessHandle> =
+        ProcessHandle.allProcesses().use { processes ->
+            processes
+                .filter { process ->
+                    process
+                        .info()
+                        .command()
+                        .orElse("")
+                        .endsWith("/UnrealInsights") &&
+                        process.info().arguments().orElse(emptyArray()).any {
+                            it.startsWith("-OpenTraceFile=$captureRoot/")
+                        }
+                }.toList()
+        }
+
+    private fun closeTestTraceTools(
+        captureRoot: Path,
+        existing: Set<Long>,
+    ) {
+        traceTools(captureRoot).filterNot { it.pid() in existing }.forEach { process ->
+            process.destroy()
+            try {
+                process.onExit().get(TRACE_CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            } catch (_: TimeoutException) {
+                process.destroyForcibly()
+                process.onExit().get(TRACE_CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            }
         }
     }
 
@@ -120,5 +214,9 @@ class SdkUnrealRuntimeCaptureIntegrationTest {
                 assertTrue(reopened.representation.orEmpty().contains("Log"))
             }
         }
+    }
+
+    private companion object {
+        const val TRACE_CLOSE_TIMEOUT_SECONDS = 5L
     }
 }

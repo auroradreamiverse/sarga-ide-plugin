@@ -5,6 +5,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import com.fasterxml.jackson.databind.JsonNode
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.util.UUID
 
@@ -33,6 +35,7 @@ internal class SdkRuntimeInsights(
         }
 
     private fun review(opened: JsonNode): Result<Uri> {
+        require(ref.format == TRACE_FORMAT) { "Select an Insights trace receipt." }
         val receipt = opened.required("receipt")
         require(sdkIdeText(opened, "availability") == "current" && matches(receipt)) {
             "The saved Insights capture changed."
@@ -102,18 +105,27 @@ internal class SdkRuntimeInsights(
                 matches(result.required("receipt")),
         ) { "Sarga opened a different trace or tool." }
         val locator = URI(sdkIdeText(result, "nativeUri"))
-        require(locator.scheme == "file" && Path.of(locator).toRealPath().startsWith(scope.root)) {
-            "Sarga returned an Insights locator outside the selected workspace."
+        require(locator.scheme == "file") { "Sarga did not return a local Insights snapshot." }
+        val snapshot = Path.of(locator)
+        require(
+            snapshot.startsWith(scope.root) && Files.isRegularFile(snapshot, NOFOLLOW_LINKS) &&
+                snapshot.toRealPath() == snapshot,
+        ) {
+            "Sarga returned an invalid Insights snapshot path."
         }
+        require(
+            artefactDigest(snapshot) == ref.identity,
+        ) { "The native Insights snapshot differs from the reviewed trace." }
         return Result.success(locator)
     }
 
     private fun matches(receipt: JsonNode): Boolean =
         sdkIdeText(receipt, "receiptId") == receiptId && sdkIdeText(receipt, "digest") == ref.identity &&
-            sdkIdeText(receipt, "format") == "sarga-unreal-insights" && URI(sdkIdeText(receipt, "uri")) == ref.uri &&
+            sdkIdeText(receipt, "format") == TRACE_FORMAT && URI(sdkIdeText(receipt, "uri")) == ref.uri &&
             sdkIdeText(receipt, "targetId") == scope.target.sdkTargetId()
 
     private companion object {
         const val TOOL = "unreal-insights.open"
+        const val TRACE_FORMAT = "sarga-unreal-insights"
     }
 }
