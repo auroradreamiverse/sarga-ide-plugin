@@ -16,7 +16,7 @@ internal class SdkTesting(
     private val saved = SdkSavedReceipts(channel)
     private val catalogue = SdkTestCatalogue(channel)
 
-    fun discover(target: TargetRef) = catalogue.discover(target)
+    fun discover(target: TargetRef, build: ArtefactRef? = null) = catalogue.discover(target, build)
 
     fun run(request: TestRunRequest): Operation<TestRunResult> = operation(request, null)
 

@@ -42,7 +42,19 @@ internal class IntellijTesting(private val project: Project) {
 
     suspend fun run(file: VirtualFile?) {
         val target = projects.activeTarget(file) ?: return
-        val tests = requests.query<List<TestCaseRef>>(target, SargaWorkflowServer::tests)
+        val declared = requests.query<List<TestCaseRef>>(target, SargaWorkflowServer::tests)
+        val builds = readSavedArtefacts(requests, target).filter {
+            it.isAvailable() && it.ref.receiptId != null && it.ref.uri.path.endsWith(".json") &&
+                it.metadata["toolchainId"]?.contains("unreal", ignoreCase = true) == true
+        }
+        val tests = if (builds.isEmpty()) declared else {
+            val selection = requests.choose("Sarga Test Catalogue", listOf("Declared project tests", "Unreal Automation")) { it }
+                ?: return
+            if (selection == "Unreal Automation") {
+                val build = requests.choose("Reviewed Unreal Editor Build", builds) { it.ref.receiptId.orEmpty() } ?: return
+                requests.query<List<TestCaseRef>>(build.ref, SargaWorkflowServer::testsForBuild)
+            } else declared
+        }
         val selected = requests.choose("Sarga Test Case", tests) { "${it.suite} · ${it.id}" } ?: return
         val chosen = if (selected.gradleTask != null) CaseSelection() else selectNative(selected)
         chosen?.let { reviewRun(selected, it) }
@@ -121,9 +133,10 @@ internal class IntellijTesting(private val project: Project) {
         val mode =
             native.modes.singleOrNull() ?: requests.choose("Test Evidence Mode", native.modes) { it } ?: return null
         val available =
-            requests
-                .read { it.destinationOptions(RunDestinationQuery(test.target)) }
-                .filter { it.id in native.destinationIds }
+            native.destinations.ifEmpty {
+                requests.read { it.destinationOptions(RunDestinationQuery(test.target)) }
+                    .filter { it.id in native.destinationIds }
+            }
         val destinations = selectDestinations(available)
         val roles =
             if (test.roles.size ==
@@ -136,7 +149,7 @@ internal class IntellijTesting(private val project: Project) {
         return if (destinations.isEmpty() || roles.isEmpty()) {
             null
         } else {
-            selectBuild(test.target)?.let { CaseSelection(it, destinations, mode, roles) }
+            selectBuild(test.target, native.eligibleBuildIds)?.let { CaseSelection(it, destinations, mode, roles) }
         }
     }
 
@@ -150,10 +163,10 @@ internal class IntellijTesting(private val project: Project) {
             ) { "${it.id} · ${it.platform} · ${it.architecture}" }
         }
 
-    private suspend fun selectBuild(target: TargetRef): ArtefactRef? {
+    private suspend fun selectBuild(target: TargetRef, eligible: List<String>): ArtefactRef? {
         val current =
-            readSavedArtefacts(requests, target, "jvm-class-archive")
-                .filter { it.isAvailable() && it.ref.receiptId != null }
+            readSavedArtefacts(requests, target, "jvm-class-archive".takeIf { eligible.isEmpty() })
+                .filter { it.isAvailable() && it.ref.receiptId != null && (eligible.isEmpty() || it.ref.receiptId in eligible) }
                 .map { it.ref }
         check(current.isNotEmpty()) { "Compile the selected Sarga test target to publish a test build receipt." }
         return requests.choose("Sarga Test Build", current) { "${it.receiptId} · ${it.identity}" }

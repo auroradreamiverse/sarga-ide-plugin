@@ -6,7 +6,7 @@ direction: down
 SdkResultProvider: "SdkResultProvider" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ discover(target)": ""
+  "+ discover(target, build?)": ""
   "+ run(request)": ""
   "+ retry(request, previous)": ""
   "+ compare(request)": ""
@@ -15,7 +15,7 @@ SdkResultProvider: "SdkResultProvider" {
 SdkTesting: "SdkTesting" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ discover(target)": ""
+  "+ discover(target, build?)": ""
   "+ run(request) → Operation<TestRunResult>": ""
   "+ retry(request, previous) → Operation<TestRunResult>": ""
 }
@@ -50,7 +50,7 @@ SdkTestEvidence: "SdkTestEvidence" {
 
 SdkResultProvider -> SdkTesting: "tests"
 SdkResultProvider -> SdkTestEvidence: "evidence"
-SdkTesting -> SdkTestCatalogue: "resolves cases and build"
+SdkTesting -> SdkTestCatalogue: "discovers cases for the reviewed build"
 SdkTesting -> ReviewedTestMatrix: "pins approved choices"
 SdkTesting -> SdkTestMatrix: "observes and retries"
 SdkTestMatrix -> ReviewedTestMatrix: "correlates identity"

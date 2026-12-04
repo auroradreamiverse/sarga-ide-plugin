@@ -12,4 +12,5 @@ data class NativeTestCase(
     val eligibleBuildIds: List<String>,
     /** Declared source file when the SDK publishes its location. */
     val source: Uri? = null,
+    val destinations: List<RunDestination> = emptyList(),
 )

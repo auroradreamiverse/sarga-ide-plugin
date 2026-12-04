@@ -255,6 +255,11 @@ internal class SargaWorkflowRequests(
     @JsonRequest("tests/discover")
     fun tests(request: TargetRef) = operations.read { testing(request) { it.discover(request) } }
 
+    @JsonRequest("tests/discoverBuild")
+    fun testsForBuild(build: ArtefactRef) = operations.read {
+        testing(build.target) { it.discover(checkNotNull(build.target), build) }
+    }
+
     @JsonRequest("tests/run")
     fun runTests(request: WorkflowRequest<TestRunRequest>) = operations.run(request.progressToken) {
         testing(request.input.cases.firstOrNull()?.target) { Result.success(it.run(request.input)) }

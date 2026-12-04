@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { ArtefactView } from "./CreativeProtocol";
-import { Page, RunDestination, TargetRef, TestCaseRef, TestCaseResult, TestRunResult } from "./SargaProtocol";
+import { readSavedArtefacts } from "./SavedArtefacts";
+import { ArtefactSummary, Page, RunDestination, TargetRef, TestCaseRef, TestCaseResult, TestRunResult } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
 
@@ -23,7 +24,7 @@ export class VsCodeTesting implements vscode.Disposable {
             }
         };
         this.subscriptions = [
-            this.requests.command("sarga.discoverTests", location => this.discover(location)),
+            this.requests.command("sarga.discoverTests", location => this.discover(location, true)),
             this.controller.createRunProfile("Run Sarga tests", vscode.TestRunProfileKind.Run,
                 (request, cancellation) => this.run(request, cancellation), true),
             this.controller.createRunProfile("Retry failed Sarga test cells", vscode.TestRunProfileKind.Run,
@@ -36,10 +37,22 @@ export class VsCodeTesting implements vscode.Disposable {
         this.controller.dispose();
     }
 
-    private async discover(location: unknown): Promise<void> {
+    private async discover(location: unknown, chooseNative = false): Promise<void> {
         const target = await this.projects.activeTarget(location);
         if (!target) return;
-        const cases = await this.requests.read<readonly TestCaseRef[]>("sarga/tests/discover", target);
+        const cases = [...await this.requests.read<readonly TestCaseRef[]>("sarga/tests/discover", target)];
+        if (chooseNative) {
+            const builds = (await readSavedArtefacts(this.requests, target)).filter(editorBuild);
+            if (builds.length) {
+                const selected = await vscode.window.showQuickPick([
+                    { label: "Declared project tests" },
+                    ...builds.map(build => ({ label: "Unreal Automation", description: build.ref.receiptId, build: build.ref })),
+                ], { title: "Test catalogue" });
+                if (selected && "build" in selected) {
+                    cases.push(...await this.requests.read<readonly TestCaseRef[]>("sarga/tests/discoverBuild", selected.build));
+                }
+            }
+        }
         const prefix = targetKey(target);
         for (const [id, prior] of this.cases) {
             if (targetKey(prior.target) !== prefix) continue;
@@ -115,13 +128,13 @@ export class VsCodeTesting implements vscode.Disposable {
             return grant && { method: "sarga/tests/run", input: { cases: [test], destinations: [], grant } };
         }
         if (!native) throw new Error("The selected case has no SDK test catalogue entry.");
-        const build = await this.build(target);
+        const build = await this.build(target, native.eligibleBuildIds ?? []);
         if (!build) return;
         const mode = await this.choose("Test evidence mode", native.modes);
         if (!mode) return;
         const roles = await this.chooseRoles(test.roles);
         if (!roles.length) return;
-        const destinations = await this.destinations(target, native.destinationIds);
+        const destinations = native.destinations?.length ? native.destinations : await this.destinations(target, native.destinationIds);
         if (!destinations.length) return;
         const detail = [
             `${test.suite} · ${test.id}`, build.identity, mode, roles.join(", "), destinations.map(choice => choice.id).join(", "),
@@ -148,7 +161,14 @@ export class VsCodeTesting implements vscode.Disposable {
         return grant && { method: "sarga/tests/rerun", input: { selection: choice, grant } };
     }
 
-    private async build(target: TargetRef) {
+    private async build(target: TargetRef, eligible: readonly string[]) {
+        if (eligible.length) {
+            const selected = (await readSavedArtefacts(this.requests, target))
+                .filter(row => row.metadata.availability === "current" && row.ref.receiptId && eligible.includes(row.ref.receiptId));
+            return selected.length === 1 ? selected[0].ref : (await vscode.window.showQuickPick(
+                selected.map(row => ({ label: row.ref.format, detail: row.ref.receiptId, ref: row.ref })),
+                { title: "Reviewed Sarga test build" }))?.ref;
+        }
         const rows: ArtefactView[] = [];
         const seen = new Set<string>();
         let cursor: string | undefined;
@@ -217,4 +237,9 @@ export class VsCodeTesting implements vscode.Disposable {
 
 function targetKey(target: TargetRef): string {
     return JSON.stringify([target.workspace.root, target.module, target.target]);
+}
+
+function editorBuild(row: ArtefactSummary): boolean {
+    return row.metadata.availability === "current" && row.ref.receiptId !== undefined &&
+        row.metadata.toolchainId?.toLowerCase().includes("unreal") === true && row.ref.uri.endsWith(".json");
 }

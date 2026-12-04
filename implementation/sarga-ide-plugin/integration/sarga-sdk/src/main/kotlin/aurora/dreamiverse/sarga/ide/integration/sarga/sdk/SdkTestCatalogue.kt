@@ -1,6 +1,8 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeTestCase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -105,6 +107,14 @@ internal class SdkTestCatalogue(
                     row.strings("destinationIds"),
                     row.strings("eligibleBuildIds"),
                     testSource(scope.root, row.path("source")),
+                    row.get("destinationOptions")?.map { destination ->
+                        val id = sdkIdeText(destination, "destinationId")
+                        val revision = sdkIdeText(destination, "sdkVersion")
+                        require(id in row.strings("destinationIds"))
+                        RunDestination(id, sdkIdeText(destination, "platform"), sdkIdeText(destination, "kind"), revision,
+                            sdkIdeText(destination, "abi"), CapabilitySet(emptySet(), emptyMap(), revision),
+                            prerequisites = sdkIdeDiagnostics(destination, "prerequisites"))
+                    }.orEmpty(),
                 ),
         )
     }

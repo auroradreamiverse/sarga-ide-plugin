@@ -248,6 +248,8 @@ export interface TestCaseRef {
     readonly native?: {
         readonly modes: readonly string[];
         readonly destinationIds: readonly string[];
+        readonly eligibleBuildIds?: readonly string[];
+        readonly destinations?: readonly RunDestination[];
         readonly source?: string;
     };
 }

@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.service.verification.testing
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ComparisonView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleAccess
@@ -18,8 +19,9 @@ class TestingService(private val sdk: SdkTestAccess, gradle: GradleAccess) : Tes
     private val reports = TestResults()
     private val gradleTests = GradleTestRoute(gradle)
 
-    override fun discover(target: TargetRef): Result<List<TestCaseRef>> {
-        val native = sdk.discover(target)
+    override fun discover(target: TargetRef, build: ArtefactRef?): Result<List<TestCaseRef>> {
+        val native = sdk.discover(target, build)
+        if (build != null) return native
         val gradle = gradleTests.discover(target)
         if (native is Result.Failure && !unsupported(native)) return native
         if (native is Result.Failure && gradle is Result.Failure) {

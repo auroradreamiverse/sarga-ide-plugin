@@ -120,7 +120,8 @@ internal class SdkTestMatrix(
             row.items("assertions").map { claim ->
                 val passed = claim.required("passed")
                 require(passed.isBoolean) { "Sarga returned an invalid assertion result." }
-                NativeTestAssertion(sdkIdeText(claim, "id"), passed.booleanValue(), claim.path("message").textValue())
+                NativeTestAssertion(sdkIdeText(claim, "id"), passed.booleanValue(), claim.path("message").textValue(),
+                    claim.path("source").path("file").textValue(), claim.path("source").path("line").takeIf(JsonNode::isInt)?.intValue())
             }
         val cell =
             NativeTestCell(
@@ -181,8 +182,8 @@ internal class SdkTestMatrix(
         when (state) {
             "started" -> OperationPhase.RUNNING
             "passed", "observed" -> OperationPhase.COMPLETED
-            "failed" -> OperationPhase.FAILED
-            "skipped" -> OperationPhase.SKIPPED
+            "failed", "infrastructureFailed" -> OperationPhase.FAILED
+            "skipped", "unexecuted" -> OperationPhase.SKIPPED
             "cancelled" -> OperationPhase.CANCELLED
             else -> error("Sarga returned an unknown test matrix state.")
         }

@@ -28,4 +28,6 @@ data class NativeTestAssertion(
     val passed: Boolean,
     /** Original assertion message, if provided. */
     val message: String?,
+    val source: String? = null,
+    val line: Int? = null,
 )

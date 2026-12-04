@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ComparisonView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryChannel
@@ -26,7 +27,7 @@ internal class SdkResultProvider(
     private val deliveryPlanning = SdkDeliveryPlanning(channel)
     private val deliverySubmission = SdkDeliverySubmission(channel)
 
-    override fun discover(target: TargetRef): Result<List<TestCaseRef>> = tests.discover(target)
+    override fun discover(target: TargetRef, build: ArtefactRef?): Result<List<TestCaseRef>> = tests.discover(target, build)
 
     override fun run(request: TestRunRequest): Operation<TestRunResult> = tests.run(request)
 
