@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -189,6 +190,36 @@ class ProjectModelServiceIntegrationTest {
         }
     }
 
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+    fun preservesTheDeclaredUnrealRoleAcrossTargetSelection() {
+        GradleAdapter().use { gradle ->
+            SargaSdkAdapter().use { sdk ->
+                val folder = initializeStarter(sdk)
+                val declaration = folder.resolve("sarga.project.json")
+                publishStarterDeclarations(declaration, withGameTarget = true)
+                val project = ProjectModelService(gradle, sdk, sdk)
+                val workspace = success(project.open(folder.toUri())).workspace
+                val imported = success(last(project.refresh(workspace, grant(workspace))))
+                val main = imported.targets.single { it.ref.target == "main" }
+                val tests = imported.targets.single { it.ref.target == "smoke" }
+                val selected = success(project.select(main.ref))
+                val game = checkNotNull(selected.gameTarget)
+                assertEquals("unreal", game.engine)
+                assertEquals("5.8", game.engineBaseline)
+                assertEquals(":main", game.target.targetId)
+                assertEquals("dedicatedServer", game.target.role)
+                assertEquals("unreal-desktop", game.target.toolProfileId)
+                assertEquals("1", game.target.toolProfileRevision)
+                assertEquals("MODEL", selected.kind)
+                assertTrue("gradle" in selected.capabilities.available)
+                val current = success(project.current(imported.workspace))
+                assertEquals(selected, current.targets.single { it.ref == main.ref })
+                assertNull(success(project.select(tests.ref)).gameTarget)
+            }
+        }
+    }
+
     private fun initializeStarter(sdk: SargaSdkAdapter): Path {
         val executable = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
         val parent = root.toRealPath().toUri()
@@ -229,22 +260,6 @@ class ProjectModelServiceIntegrationTest {
         return Files.writeString(root.resolve("art/src/main/sarga/Parts.sarga"), "val parts = listOf(\"band\", \"stone\")\n")
     }
 
-    private fun publishStarterDeclarations(file: Path) {
-        Files.writeString(
-            file,
-            """
-            {
-              "schemaVersion": 1,
-              "projects": [{"directory": "", "projectPath": ":"}],
-              "targets": [
-                {"id": ":main", "kind": "MODEL", "providerClass": "example.MainModel"},
-                {"id": ":smoke", "kind": "TEST", "testMainClass": "example.SmokeKt"}
-              ]
-            }
-            """.trimIndent(),
-        )
-    }
-
     private fun settings(dialect: String) {
         Files.writeString(root.resolve("gradle.properties"), "sarga.dialect=$dialect\n")
     }
@@ -259,4 +274,33 @@ class ProjectModelServiceIntegrationTest {
         is Result.Success -> result.value
         is Result.Failure -> error(result.diagnostics.joinToString { it.message })
     }
+}
+
+private fun publishStarterDeclarations(
+    file: Path,
+    withGameTarget: Boolean = false,
+) {
+    val game =
+        if (withGameTarget) {
+            """,
+            "gameTarget": {
+              "engine": "unreal", "engineBaseline": "5.8", "role": "dedicatedServer",
+              "platform": "Mac", "abi": "arm64", "toolProfileId": "unreal-desktop", "toolProfileRevision": "1"
+            }"""
+        } else {
+            ""
+        }
+    Files.writeString(
+        file,
+        """
+        {
+          "schemaVersion": 1,
+          "projects": [{"directory": "", "projectPath": ":"}],
+          "targets": [
+            {"id": ":main", "kind": "MODEL", "providerClass": "example.MainModel"$game},
+            {"id": ":smoke", "kind": "TEST", "testMainClass": "example.SmokeKt"}
+          ]
+        }
+        """.trimIndent(),
+    )
 }

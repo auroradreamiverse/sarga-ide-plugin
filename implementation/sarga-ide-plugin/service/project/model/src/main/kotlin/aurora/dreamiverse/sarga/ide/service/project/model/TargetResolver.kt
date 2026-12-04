@@ -22,11 +22,10 @@ internal class TargetResolver(
             ?: return projectFailure("project.target", "Select an exact target from this workspace revision.")
         val gradle = model.capabilities.available.intersect(setOf("gradle"))
         val capabilities = when (val installed = sdk.capabilities(target)) {
-            is Result.Success -> CapabilitySet(
-                gradle + installed.value.available,
-                installed.value.unavailable,
-                installed.value.revision,
-            )
+            is Result.Success -> {
+                installed.value.copy(available = gradle + installed.value.available)
+            }
+
             is Result.Failure -> {
                 val diagnostic = installed.diagnostics.firstOrNull()
                     ?: Diagnostic("sdk.unavailable", "error", "The selected Sarga SDK is unavailable.", null, null, null)
@@ -39,22 +38,15 @@ internal class TargetResolver(
             } else {
                 Result.success(emptyList())
             }
+        val selected = model.copy(capabilities = capabilities, gameTarget = capabilities.gameTarget)
         val resolved =
             when (actions) {
                 is Result.Success -> {
-                    model.copy(
-                        capabilities = capabilities,
-                        buildActions = actions.value,
-                        buildActionDiagnostics = emptyList(),
-                    )
+                    selected.copy(buildActions = actions.value, buildActionDiagnostics = emptyList())
                 }
 
                 is Result.Failure -> {
-                    model.copy(
-                        capabilities = capabilities,
-                        buildActions = emptyList(),
-                        buildActionDiagnostics = actions.diagnostics,
-                    )
+                    selected.copy(buildActions = emptyList(), buildActionDiagnostics = actions.diagnostics)
                 }
             }
         return Result.success(resolved)

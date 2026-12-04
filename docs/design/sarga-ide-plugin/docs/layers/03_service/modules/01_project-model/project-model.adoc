@@ -51,7 +51,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAADyAAAAu2CAIAAACm2LjBAAAALWV
 |`TargetResolver`
 |Class
 |`project.model`
-|Matches the source, module and target. Enriches the selected target with SDK capabilities, build actions and discovery diagnostics.
+|Matches the source, module and target. Enriches the selected target with SDK capabilities, build actions and discovery diagnostics. Carries the declared SDK engine, native role, platform, ABI and pinned tool profile into the selected target. The Gradle target kind remains independent.
 |`sdk: SdkProjectAccess` +
 `builds: BuildActionAccess` +
 `resolve(project: ProjectSnapshot, target: TargetRef) → Result<TargetModel>` +
