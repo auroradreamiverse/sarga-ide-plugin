@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -145,10 +146,16 @@ class SdkTestMatrixIntegrationTest {
                 ) as Result.Failure
             assertEquals("testing.review", declined.diagnostics.single().code)
             rejectsUnreviewedMatrixSelections(tests, request, destination)
-            val incorrect = assertDistanceEvidence(request, matrix(tests.run(request)))
+            val results = matrix(tests.run(request))
+            val incorrect = assertDistanceEvidence(request, results)
+            val correct = results.cases.single { it.test.id == "correct-distance" }
+            val correctChoice = checkNotNull(correct.native?.choice)
+            val onlyPassing = request.copy(cases = listOf(correct.test), choiceIds = listOf(correctChoice.choiceId))
+            val passed = matrix(tests.run(onlyPassing)).cases.single()
+            assertEquals("passed", passed.status)
 
             adapter.close(target.workspace)
-            retryInFreshSession(request, incorrect)
+            retryInFreshSession(request, incorrect, checkNotNull(passed.native?.matrixReceipt))
         }
     }
 
@@ -203,6 +210,7 @@ class SdkTestMatrixIntegrationTest {
     private fun retryInFreshSession(
         request: TestRunRequest,
         incorrect: TestCaseResult,
+        passedMatrix: ArtefactRef,
     ) {
         val native = checkNotNull(incorrect.native)
         val archived = checkNotNull(native.matrixReceipt)
@@ -211,6 +219,7 @@ class SdkTestMatrixIntegrationTest {
 
         SargaSdkAdapter().use { fresh ->
             val reopened = courseValue(fresh.bind(incorrect.test.target))
+            assertTrue(courseValue(reopened.testing.retainedTests(passedMatrix)).isEmpty())
             val saved = courseValue(reopened.testing.retainedTests(archived)).single()
             assertEquals(incorrect.test, saved.test)
             assertEquals(native.cellId, saved.native?.cellId)
@@ -252,7 +261,35 @@ class SdkTestMatrixIntegrationTest {
             assertEquals(before, compared.before)
             assertEquals(after, compared.after)
             assertTrue("test-cell-elapsed" in compared.differences)
+            verifyRetainedBuildChange(reopened.testing, checkNotNull(saved.build), retainedRetry, retry)
         }
+    }
+
+    private fun verifyRetainedBuildChange(
+        tests: SdkTestAccess,
+        build: ArtefactRef,
+        retained: ArtefactRef,
+        retry: TestCaseResult,
+    ) {
+        val archive = Path.of(build.uri)
+        val parked = archive.resolveSibling("parked-${archive.fileName}")
+        val retainedPath = Path.of(retained.uri).resolve("matrix.json")
+        val retainedDigest = sdkFixtureDigest(retainedPath)
+        Files.move(archive, parked)
+        try {
+            val result = tests.retainedTests(retained) as Result.Failure
+            assertEquals("TEST_RETRY_SELECTION_CHANGED", result.diagnostics.single().code)
+            assertEquals(retainedDigest, sdkFixtureDigest(retainedPath))
+        } finally {
+            Files.move(parked, archive)
+        }
+        val restored = courseValue(tests.retainedTests(retained)).single()
+        assertEquals(retry.native?.cellId, restored.native?.cellId)
+        val live = retry.evidence.single()
+        val saved = restored.evidence.single()
+        assertEquals(saved.nativeOperationId, saved.producer)
+        assertEquals(live.copy(producer = saved.nativeOperationId), saved)
+        assertEquals("failed", restored.status)
     }
 
     private fun matrix(operation: Operation<TestRunResult>): TestRunResult {

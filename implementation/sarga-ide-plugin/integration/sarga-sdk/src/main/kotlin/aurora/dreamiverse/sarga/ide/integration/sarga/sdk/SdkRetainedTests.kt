@@ -131,13 +131,13 @@ internal class SdkRetainedTests(
             }
         val evidence =
             row.items("receipts").map {
-                SdkReceiptRecord(it, scope, "current").summary(scope.target, emptyList()).ref.also { ref ->
-                    require(
-                        ref.format == "sarga-test-cell" && ref.nativeOperationId == sdkIdeText(attempt, "operationId"),
-                    ) {
-                        "Sarga returned evidence for another retained attempt."
-                    }
-                }
+                val receipt = SdkReceiptRecord(it, scope, "current").summary(scope.target, emptyList())
+                require(
+                    receipt.ref.format == "sarga-test-cell" &&
+                        receipt.ref.nativeOperationId == sdkIdeText(attempt, "operationId") &&
+                        build.receiptId in receipt.dependencyReceiptIds,
+                ) { "Sarga returned evidence for another retained attempt or build." }
+                receipt.ref
             }
         val nativeCell =
             NativeTestCell(

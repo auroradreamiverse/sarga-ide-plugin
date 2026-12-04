@@ -1,0 +1,21 @@
+{
+  "items": [
+    {
+      "authored": [],
+      "binaryName": "artwork.lotus.LotusLibrary",
+      "interfaces": [
+        "aurora.dreamiverse.sarga.libraries.core.registry.CreativeExtension"
+      ],
+      "memberSignatures": [
+        "<init>()V",
+        "register(Laurora/dreamiverse/sarga/libraries/core/registry/RegistryBuilder;)V"
+      ],
+      "provenance": "reconstructed",
+      "superclass": "java.lang.Object"
+    }
+  ],
+  "kind": "jvmApi",
+  "nextCursor": "4015e8a0e3a0c74c6b9ab2c8fdfd35cf0f62f97f75d248b7e9632a5d17f04bb8.1",
+  "revision": "4015e8a0e3a0c74c6b9ab2c8fdfd35cf0f62f97f75d248b7e9632a5d17f04bb8",
+  "version": 1
+}

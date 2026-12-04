@@ -1,0 +1,74 @@
+package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import com.fasterxml.jackson.databind.node.ObjectNode
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.net.URI
+
+/** Replays the LotusRing JVM API page returned by the installed SDK's receipts.open operation. */
+class SdkReceiptProjectionTest {
+    private val page =
+        checkNotNull(javaClass.getResourceAsStream("/sdk-receipt-projections/lotus-jvm-api.json")).use {
+            sdkIdeJson.readTree(it) as ObjectNode
+        }
+    private val query =
+        ArtefactProjectionQuery(
+            ArtefactRef(
+                URI("file:///lotus-ring/classes.jar"),
+                "jvm-class-archive",
+                "cf4e0faa52cafefa752e834f4a0249b46d115888cdf19d6e1bc68597c2cccc8f",
+                target = null,
+                producer = "sarga.compilation.installed",
+                source = null,
+                receiptId = "eeb85960-6bbe-422c-a9ce-dddc2083e9c7.compile",
+            ),
+            "jvmApi",
+            limit = 1,
+        )
+
+    @Test
+    fun keepsTheRealLotusTypeAndItsContinuation() {
+        val projection = SdkReceiptProjection.read(query, page)
+        val lotus = projection.items.single()
+        assertEquals("artwork.lotus.LotusLibrary", lotus.id)
+        assertEquals("reconstructed", lotus.provenance)
+        assertEquals(
+            mapOf(
+                "superclass" to "java.lang.Object",
+                "interfaces" to "aurora.dreamiverse.sarga.libraries.core.registry.CreativeExtension",
+            ),
+            lotus.attributes,
+        )
+        assertEquals(
+            listOf("<init>()V", "register(Laurora/dreamiverse/sarga/libraries/core/registry/RegistryBuilder;)V"),
+            lotus.members,
+        )
+        assertEquals(projection.revision + ".1", projection.nextCursor)
+        page.remove("nextCursor")
+        val last = SdkReceiptProjection.read(query, page)
+        assertNull(last.nextCursor)
+        assertEquals(projection.items, last.items)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["null", "0", "false", "{}", "[]", "\"\""])
+    fun rejectsMalformedContinuationInsteadOfSilentlyDroppingLaterTypes(cursor: String) {
+        page.replace("nextCursor", sdkIdeJson.readTree(cursor))
+        val failure = assertThrows(IllegalArgumentException::class.java) { SdkReceiptProjection.read(query, page) }
+        assertEquals("Sarga did not return nextCursor.", failure.message)
+    }
+
+    @Test
+    fun rejectsACursorThatRepeatsTheRequestedPage() {
+        val continuation = query.copy(cursor = page.required("nextCursor").textValue())
+        val failure =
+            assertThrows(IllegalArgumentException::class.java) { SdkReceiptProjection.read(continuation, page) }
+        assertEquals("The receipt projection cursor did not advance.", failure.message)
+    }
+}

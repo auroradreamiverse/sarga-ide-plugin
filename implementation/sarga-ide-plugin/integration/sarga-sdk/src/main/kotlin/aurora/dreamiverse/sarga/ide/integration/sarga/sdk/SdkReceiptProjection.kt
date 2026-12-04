@@ -27,9 +27,9 @@ internal object SdkReceiptProjection {
         require(kind == query.kind && version.isInt && version.intValue() == query.version) {
             "The SDK returned a different receipt projection."
         }
-        val next = value.get("nextCursor")?.textValue()
+        val next = if (value.has("nextCursor")) sdkIdeText(value, "nextCursor") else null
         require(
-            next == null || (next.isNotBlank() && next != query.cursor),
+            next == null || next != query.cursor,
         ) { "The receipt projection cursor did not advance." }
         val items = value.items("items")
         require(
