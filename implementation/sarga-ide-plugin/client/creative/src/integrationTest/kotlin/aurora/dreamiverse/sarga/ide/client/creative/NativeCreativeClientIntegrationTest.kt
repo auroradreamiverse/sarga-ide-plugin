@@ -71,10 +71,14 @@ class NativeCreativeClientIntegrationTest {
             val query = ArtefactQuery(target, "sarga.artifact.uri", null, null)
             val retained = success(client.artefacts(query)).items
             val meshes =
-                retained.filter { it.metadata["stageId"] == "blender-import" && it.metadata["availability"] == "current" }
+                retained.filter {
+                    it.metadata["stageId"] == "blender-import" && it.metadata["availability"] == "current"
+                }
             val mesh = meshes.map { success(client.open(it.ref)) }.first { it.dependencyReceiptIds.isNotEmpty() }
             val descriptor =
-                retained.single { it.ref.receiptId in mesh.dependencyReceiptIds && it.metadata["stageId"] == "descriptor" }
+                retained.single {
+                    it.ref.receiptId in mesh.dependencyReceiptIds && it.metadata["stageId"] == "descriptor"
+                }
             val opened = success(client.open(descriptor.ref))
             val asset = success(client.asset(mesh.ref))
             val upstream = checkNotNull(asset.provenance).dependencies.single { it.receiptId == opened.ref.receiptId }
