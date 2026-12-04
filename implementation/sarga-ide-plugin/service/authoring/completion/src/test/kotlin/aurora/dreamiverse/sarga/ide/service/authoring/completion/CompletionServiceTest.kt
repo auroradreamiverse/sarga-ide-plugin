@@ -53,6 +53,57 @@ class CompletionServiceTest {
         assertEquals("completion.position", result.diagnostics.single().code)
     }
 
+    @Test
+    fun keepsOnlyCurrentNativeEditsWhenTheBundleIsMissing() {
+        val source = source("val text = \"🌸\"\nscene", SourceDialect.KOTLIN)
+        val valid = item("module.scene", source)
+        val edit = checkNotNull(valid.edit)
+        val quoted = source.text.indexOf("🌸")
+        val outside = Range(source.text.length + 1, source.text.length + 1)
+        val otherUri = root.resolve("Lights.sarga").toUri()
+        val other = edit.copy(span = edit.span.copy(uri = otherUri))
+        val split = edit.copy(span = edit.span.copy(range = Range(quoted, quoted + 1)))
+        val suggestions =
+            listOf(
+                valid,
+                valid.copy(id = "half-placeholder", insertion = "🌸", placeholders = listOf(Range(0, 1))),
+                valid.copy(id = "bad-placeholder", placeholders = listOf(Range(6, 8))),
+                valid.copy(id = "other-document", edit = other),
+                valid.copy(id = "past-source", edit = edit.copy(span = edit.span.copy(range = outside))),
+                valid.copy(id = "split-source", edit = split),
+            )
+        val context = SemanticContext(source, source.text.length, null, null, suggestions, emptySet(), emptyMap())
+        URLClassLoader(arrayOf(root.toUri().toURL()), null).use { resources ->
+            val service = CompletionService(CatalogueReader(resources))
+            val response = (service.complete(context) as Result.Success).value
+            assertEquals(listOf(valid), response.items)
+            assertTrue(
+                response.diagnostics
+                    .single()
+                    .message
+                    .contains("Missing catalogue resource"),
+            )
+            assertEquals(Result.Success(valid), service.resolve(context, valid.id))
+        }
+    }
+
+    @Test
+    fun rejectsAnInvalidSourceRevisionAndAnyCursorOutsideTheBuffer() {
+        val source = source("pipeline", SourceDialect.KOTLIN)
+        val original = SemanticContext(source, 0, null, null, emptyList(), emptySet(), emptyMap())
+        val invalid =
+            listOf(
+                original.copy(offset = -1),
+                original.copy(offset = source.text.length + 1),
+                original.copy(source = source.copy(version = -1)),
+            )
+        val service = CompletionService()
+        for (context in invalid) {
+            val unavailable = assertInstanceOf(Result.Failure::class.java, service.resolve(context, "pipeline"))
+            assertEquals("completion.position", unavailable.diagnostics.single().code)
+        }
+    }
+
     private fun item(id: String, source: SourceSnapshot): CompletionItem {
         val edit = SourceEdit(SourceSpan(source.uri, source.version, Range(source.text.length - 2, source.text.length)), "scene")
         return CompletionItem(id, "scene", null, "scene", emptyList(), emptyList(), null, edit)
