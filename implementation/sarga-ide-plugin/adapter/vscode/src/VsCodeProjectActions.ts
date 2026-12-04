@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import {
-    ProjectSnapshot, ScaffoldPlan, ScaffoldRequest, ScaffoldStarter, ScaffoldStarterQuery,
+    GameStarterSelection, ProjectSnapshot, ScaffoldPlan, ScaffoldRequest, ScaffoldStarter, ScaffoldStarterQuery,
     SourceDialect, TargetModel, TargetRef,
 } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
@@ -77,6 +77,7 @@ export class VsCodeProjectActions {
         const selection: ScaffoldRequest = {
             ...query, name, starter: choice.starter ? undefined : "empty", selectedStarter: choice.starter,
             modules: [], capabilities: [], targets: [], wrapper: kind === "project", parentModule,
+            gameSelection: choice.gameSelection,
         };
         const plan = await this.requests.read<ScaffoldPlan>("sarga/project/preview", selection);
         const grant = await reviewGrant(plan.workspace, "project.create", plan.fingerprint,
@@ -88,24 +89,38 @@ export class VsCodeProjectActions {
         else await vscode.commands.executeCommand("revealInExplorer", destination);
     }
 
-    private async starter(query: ScaffoldStarterQuery): Promise<{ starter?: ScaffoldStarter } | undefined> {
+    private async starter(query: ScaffoldStarterQuery): Promise<ScaffoldChoice | undefined> {
         const starters = await this.requests.read<readonly ScaffoldStarter[]>("sarga/project/starters", query);
-        const options: Array<vscode.QuickPickItem & { starter?: ScaffoldStarter }> = starters.map(starter => ({
-            label: starter.id,
-            description: [
+        const options: ScaffoldChoice[] = starters.flatMap((starter): ScaffoldChoice[] => {
+            const description = [
                 starter.toolchainId,
                 starter.toolchain && `Gradle ${starter.toolchain.gradleVersion}`,
                 `${starter.wrapperMode} wrapper`,
-            ].filter(Boolean).join(" · "),
-            detail: (query.kind === "project" ? starter.targetIds : [])
-                .concat(starter.prerequisites.map(item => item.message)).join(" · "),
-            starter,
-        }));
-        options.push({ label: `Empty ${query.kind}` });
+            ].filter(Boolean).join(" · ");
+            const combinations = starter.gameCombinations ?? [];
+            if (combinations.length) {
+                return combinations.map(({ selection, prerequisites }) => ({
+                    label: `${starter.id} · ${selection.combinationId}`,
+                    description: `${selection.engineBaseline} · ${description}`,
+                    detail: [...selection.targets.map(target => `${target.targetId} (${target.platform})`),
+                        ...prerequisites.map(item => item.message)].join(" · "),
+                    prerequisites: [...starter.prerequisites, ...prerequisites].map(item => item.message),
+                    gameSelection: selection,
+                    starter,
+                }));
+            }
+            return [{
+                label: starter.id,
+                description,
+                detail: (query.kind === "project" ? starter.targetIds : [])
+                    .concat(starter.prerequisites.map(item => item.message)).join(" · "),
+                prerequisites: starter.prerequisites.map(item => item.message),
+                starter,
+            }];
+        });
+        options.push({ label: `Empty ${query.kind}`, prerequisites: [] });
         const chosen = await vscode.window.showQuickPick(options, { title: "Sarga starter" });
-        if (chosen?.starter?.prerequisites.length) {
-            throw new Error(chosen.starter.prerequisites.map(item => item.message).join("\n"));
-        }
+        if (chosen?.prerequisites.length) throw new Error(chosen.prerequisites.join("\n"));
         return chosen;
     }
 
@@ -121,9 +136,11 @@ export class VsCodeProjectActions {
         const files = (plan.review?.files ?? plan.changes).map(change =>
             `${change.before ? "Update" : "Create"} ${vscode.Uri.parse(change.path).fsPath}`,
         );
-        const registrations = (plan.review?.registrations ?? []).map(registration =>
+        const registrations = (plan.review?.registrations ?? []).flatMap(registration => [
             `Register ${registration.moduleId} · ${registration.targetIds.join(", ")}`,
-        );
+            ...(registration.gameTargets ?? []).map(({ engineBaseline, target }) =>
+                `${target.targetId} · ${target.role} · ${target.platform} ${target.abi} · ${engineBaseline} · ${target.toolProfileId}`),
+        ]);
         const selected = plan.review?.selection;
         const starter = selected?.starter;
         const context = starter && selected ? [
@@ -132,6 +149,7 @@ export class VsCodeProjectActions {
             starter.toolchainId,
             starter.toolchain && `Gradle ${starter.toolchain.gradleVersion}`,
             `${starter.wrapperMode} wrapper`,
+            selected.gameSelection?.combinationId,
             selected.parentModuleId && `Parent ${selected.parentModuleId}`,
         ].filter(Boolean).join(" · ") : undefined;
         return [...(context ? [context] : []), ...files, ...registrations].join("\n");
@@ -177,4 +195,10 @@ export class VsCodeProjectActions {
 
 function isUri(value: unknown): value is vscode.Uri {
     return value instanceof vscode.Uri && value.scheme === "file";
+}
+
+interface ScaffoldChoice extends vscode.QuickPickItem {
+    readonly starter?: ScaffoldStarter;
+    readonly gameSelection?: GameStarterSelection;
+    readonly prerequisites: readonly string[];
 }

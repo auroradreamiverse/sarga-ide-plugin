@@ -68,3 +68,13 @@ VsCodeProjectActions -> VsCodeSourceFeatures: "resolves context"
 VsCodeProjectActions -> SargaRequests: "calls project workflows"
 VsCodeSourceFeatures -> LanguageClient: "owns"
 SargaRequests -> LanguageClient: "routes requests"
+
+ScaffoldChoice: "ScaffoldChoice" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ starter?: ScaffoldStarter": ""
+  "+ gameSelection?: GameStarterSelection": ""
+  "+ prerequisites: List<String>": ""
+}
+
+VsCodeProjectActions -> ScaffoldChoice: "offers exact starter combinations"

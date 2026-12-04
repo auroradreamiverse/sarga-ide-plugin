@@ -1,9 +1,12 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GameStarterSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldToolchain
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StarterGameCombination
 import com.fasterxml.jackson.databind.JsonNode
 
 /** Reads starter choices from the active SDK and checks them again before asking it to plan. */
@@ -50,6 +53,7 @@ internal class SdkStarterCatalogue {
         requests: SdkIdeRequests,
         query: ScaffoldStarterQuery,
         selected: ScaffoldStarter,
+        game: GameStarterSelection?,
     ): Result<Unit> =
         when (val listed = list(requests, query.copy(targetIds = selected.targetFilter))) {
             is Result.Failure -> {
@@ -71,11 +75,25 @@ internal class SdkStarterCatalogue {
                     }
 
                     else -> {
-                        Result.success(Unit)
+                        availableGame(current, query.dialect, game)
                     }
                 }
             }
         }
+
+    private fun availableGame(
+        starter: ScaffoldStarter,
+        dialect: SourceDialect,
+        selected: GameStarterSelection?,
+    ): Result<Unit> {
+        if (starter.gameCombinations.isEmpty() && selected == null) return Result.success(Unit)
+        val current = starter.gameCombinations.singleOrNull { it.selection == selected && dialect in it.dialects }
+        return when {
+            current == null -> sdkFailure("sdk.starter-game-selection", "Choose a current SDK game combination.")
+            current.prerequisites.isNotEmpty() -> Result.failure(current.prerequisites)
+            else -> Result.success(Unit)
+        }
+    }
 
     private fun matches(
         current: ScaffoldStarter,
@@ -100,6 +118,16 @@ internal class SdkStarterCatalogue {
             "Sarga returned an invalid starter revision."
         }
         val toolchains = starter.items("toolchains")
+        val combinations =
+            if (starter.has("gameCombinations")) {
+                starter.items("gameCombinations").map(::decodeCombination)
+            } else {
+                emptyList()
+            }
+        val games = combinations.filter { query.dialect in it.dialects }
+        require(games.distinctBy { it.selection.combinationId }.size == games.size) {
+            "Sarga returned duplicate game starter combinations."
+        }
         return starter.items("selections").filter { sdkIdeText(it, "kind") == query.kind }.flatMap { selection ->
             val prerequisites =
                 sdkIdeDiagnostics(starter, "prerequisites") + sdkIdeDiagnostics(selection, "prerequisites")
@@ -120,10 +148,30 @@ internal class SdkStarterCatalogue {
                         catalogueRevision,
                         provenance,
                         targetFilter,
+                        games,
                     )
                 }
             }
         }
+    }
+
+    private fun decodeCombination(record: JsonNode): StarterGameCombination {
+        val selection = record.required("selection")
+        val targets = selection.items("targets").map(::sdkGameTarget)
+        require(targets.isNotEmpty() && targets.distinctBy { it.targetId }.size == targets.size) {
+            "Sarga returned a game combination with invalid target identities."
+        }
+        return StarterGameCombination(
+            GameStarterSelection(
+                sdkIdeText(selection, "combinationId"),
+                sdkIdeText(selection, "engine"),
+                sdkIdeText(selection, "engineBaseline"),
+                selection.strings("moduleIds"),
+                targets,
+            ),
+            record.strings("dialects").map { id -> SourceDialect.entries.single { it.id == id } },
+            sdkIdeDiagnostics(record, "prerequisites"),
+        )
     }
 
     private fun decodeToolchain(record: JsonNode): ScaffoldToolchain {

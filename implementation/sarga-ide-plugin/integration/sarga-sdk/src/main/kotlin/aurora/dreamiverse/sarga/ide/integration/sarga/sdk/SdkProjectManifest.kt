@@ -23,7 +23,17 @@ internal class SdkProjectManifest(
         }
         val registrations =
             response.items("registrations").map { registration ->
-                ScaffoldRegistration(sdkIdeText(registration, "moduleId"), registration.strings("targetIds"))
+                val targets = registration.strings("targetIds")
+                val gameTargets =
+                    if (registration.has("gameTargets")) {
+                        registration.items("gameTargets").map(::sdkPublishedGameTarget)
+                    } else {
+                        emptyList()
+                    }
+                require(gameTargets.all { it.target.targetId in targets }) {
+                    "Sarga returned game facts for an unregistered target."
+                }
+                ScaffoldRegistration(sdkIdeText(registration, "moduleId"), targets, gameTargets)
             }
         return ScaffoldReview(files, registrations)
     }

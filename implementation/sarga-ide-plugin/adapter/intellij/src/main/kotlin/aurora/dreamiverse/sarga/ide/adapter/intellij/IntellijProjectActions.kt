@@ -77,6 +77,7 @@ internal class IntellijProjectActions(private val project: Project) {
                 wrapper = kind == "project",
                 parentModule = parentModule,
                 selectedStarter = chosen.starter,
+                gameSelection = chosen.gameSelection,
             )
         val plan = requests.read { it.previewProject(selection) }
         val grant = requests.review(plan.workspace, "project.create", plan.fingerprint, choices.detail(plan)) ?: return

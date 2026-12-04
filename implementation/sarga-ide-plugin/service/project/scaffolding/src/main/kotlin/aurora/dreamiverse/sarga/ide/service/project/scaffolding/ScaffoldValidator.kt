@@ -20,9 +20,10 @@ internal class ScaffoldValidator(private val gradle: GradleAccess) {
     fun nativeRequest(request: ScaffoldRequest) {
         val starter = checkNotNull(request.selectedStarter)
         require(name.matches(request.name)) { "Use letters, digits, hyphens or underscores for the new directory name." }
+        val targets = request.gameSelection?.targets?.map { it.targetId } ?: starter.targetIds
         require(
             request.modules.isEmpty() && request.capabilities.isEmpty() &&
-                (request.targets.isEmpty() || request.targets.toSet() == starter.targetIds.toSet()),
+                (request.targets.isEmpty() || request.targets.toSet() == targets.toSet()),
         ) { "Select only the targets and options offered by the SDK starter." }
         when (request.kind) {
             "project" -> {
@@ -48,6 +49,7 @@ internal class ScaffoldValidator(private val gradle: GradleAccess) {
     }
 
     fun request(request: ScaffoldRequest): ScaffoldLayout {
+        require(request.gameSelection == null) { "Select an advertised SDK starter for a game project." }
         require(name.matches(request.name)) {
             "Use letters, digits, hyphens or underscores for the new directory name."
         }

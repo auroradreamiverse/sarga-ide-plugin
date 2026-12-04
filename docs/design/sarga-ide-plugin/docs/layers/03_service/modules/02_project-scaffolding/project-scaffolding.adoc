@@ -81,6 +81,8 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAEB4AAAniCAIAAADtbGGPAAAALWV
 
 === Preview and create
 
+Game creation uses one SDK-advertised combination for the selected dialect, including the engine baseline, modules, target roles, platform and tool profiles. Carry the exact choice into the preview, and keep its registration facts in the approved result.
+
 . Resolve the selected directory and dialect. List the starter, toolchain, wrapper and parent modules offered by the installed SDK.
 . Recheck the offered starter, release toolchain and discovery filter with the same SDK. Request its project plan. Review the file additions and updates, new module and target registrations, and any conflicts. Bind confirmation to the retained workspace and plan identity.
 . Apply through the original SDK session. The SDK rechecks the approved revision and owns writes. Verify the reported registrations and published file digests.

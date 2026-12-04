@@ -98,6 +98,7 @@ internal class SdkNativeScaffolds(
         if ("ide" !in channel.commands) return channel.unsupported("reviewed project planning")
         val starter = checkNotNull(request.selectedStarter) { "Choose an offered SDK starter." }
         val parent = if (request.kind == "module") ":" else request.parentModule
+        val game = request.gameSelection
         val selection =
             mapOf(
                 "kind" to request.kind,
@@ -107,10 +108,10 @@ internal class SdkNativeScaffolds(
                 "dialect" to request.dialect.id,
                 "toolchainId" to starter.toolchainId,
                 "wrapperMode" to starter.wrapperMode,
-            ) + listOfNotNull(parent?.let { "parentModuleId" to it })
+            ) + listOfNotNull(parent?.let { "parentModuleId" to it }, game?.let { "gameSelection" to it })
         val requests = channel.ide.workspaceRequests(request.dialect)
-        val available = catalogue.available(requests, query, starter)
-        val approvedSelection = ScaffoldSelection(request.kind, request.dialect, starter, parent)
+        val available = catalogue.available(requests, query, starter, game)
+        val approvedSelection = ScaffoldSelection(request.kind, request.dialect, starter, parent, game)
         return if (available is Result.Failure) {
             available
         } else {

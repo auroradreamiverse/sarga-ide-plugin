@@ -304,6 +304,7 @@ export interface ScaffoldRequest {
     readonly wrapper: boolean;
     readonly parentModule?: string;
     readonly selectedStarter?: ScaffoldStarter;
+    readonly gameSelection?: GameStarterSelection;
 }
 
 export type ScaffoldStarterQuery = Pick<ScaffoldRequest, "workspace" | "parent" | "kind" | "sdk" | "dialect"> & {
@@ -321,6 +322,30 @@ export interface ScaffoldStarter {
     readonly catalogueRevision?: string;
     readonly toolchain?: ScaffoldToolchain;
     readonly targetFilter?: readonly string[];
+    readonly gameCombinations?: readonly StarterGameCombination[];
+}
+
+export interface GameTarget {
+    readonly targetId: string;
+    readonly role: string;
+    readonly platform: string;
+    readonly abi: string;
+    readonly toolProfileId: string;
+    readonly toolProfileRevision: string;
+}
+
+export interface GameStarterSelection {
+    readonly combinationId: string;
+    readonly engine: string;
+    readonly engineBaseline: string;
+    readonly moduleIds: readonly string[];
+    readonly targets: readonly GameTarget[];
+}
+
+export interface StarterGameCombination {
+    readonly selection: GameStarterSelection;
+    readonly dialects: readonly SourceDialect[];
+    readonly prerequisites: readonly Diagnostic[];
 }
 
 export interface ScaffoldToolchain {
@@ -348,6 +373,7 @@ export interface ScaffoldPlan {
             readonly dialect: SourceDialect;
             readonly starter: ScaffoldStarter;
             readonly parentModuleId?: string;
+            readonly gameSelection?: GameStarterSelection;
         };
         readonly files: readonly {
             readonly path: string;
@@ -357,6 +383,11 @@ export interface ScaffoldPlan {
         readonly registrations: readonly {
             readonly moduleId: string;
             readonly targetIds: readonly string[];
+            readonly gameTargets?: readonly {
+                readonly engine: string;
+                readonly engineBaseline: string;
+                readonly target: GameTarget;
+            }[];
         }[];
     };
 }

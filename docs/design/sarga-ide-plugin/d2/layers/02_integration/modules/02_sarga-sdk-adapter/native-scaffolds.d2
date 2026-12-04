@@ -24,9 +24,10 @@ Catalogue: "SdkStarterCatalogue" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ list(requests, query) → Result<List<ScaffoldStarter>>": ""
-  "+ available(requests, query, selected) → Result<Unit>": ""
+  "+ available(requests, query, selected, game) → Result<Unit>": ""
   "- matches(current, selected) → Boolean": ""
   "- decode(starter, query, catalogueRevision, targetFilter)": ""
+  "- decodeCombination(record) → StarterGameCombination": ""
   "- decodeToolchain(record) → ScaffoldToolchain": ""
 }
 
@@ -54,6 +55,6 @@ SdkIdeSession: "SdkIdeSession" {
 
 SdkNativeScaffolds -> SdkScaffoldAccess: "implements"
 SdkNativeScaffolds -> Catalogue: "lists and rechecks the offered starter"
-SdkNativeScaffolds -> Manifest: "validates file review and result"
+SdkNativeScaffolds -> Manifest: "validates files and native registrations"
 SdkNativeScaffolds -> Pending: "pins plan and verified starter selection"
 SdkNativeScaffolds -> SdkIdeSession: "pins plan, apply and observation"

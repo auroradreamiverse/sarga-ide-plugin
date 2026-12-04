@@ -80,6 +80,34 @@ class NativeScaffoldingIntegrationTest {
             }
         }
 
+        @Test
+        fun publishesTheReviewedUnrealDesktopCombination() {
+            withService { service ->
+                val query = query(root, "project")
+                val starter = value(service.starters(query)).single { it.id == "unreal-game" }
+                val desktop = starter.gameCombinations.single { it.selection.combinationId == "desktop" }
+                val selection = desktop.selection
+                val request = request(query, "course-studio", null, starter).copy(gameSelection = selection)
+                val stale = request.copy(gameSelection = selection.copy(engineBaseline = "different-baseline"))
+                val rejected = assertInstanceOf(Result.Failure::class.java, service.preview(stale))
+                assertEquals("sdk.starter-game-selection", rejected.diagnostics.single().code)
+
+                val plan = value(service.preview(request))
+                val review = checkNotNull(plan.review)
+                assertEquals(selection, review.selection?.gameSelection)
+                val gameTargets = review.registrations.flatMap { it.gameTargets }
+                assertEquals(
+                    setOf("editor", "client", "dedicatedServer", "content"),
+                    gameTargets.map { it.target.role }.toSet(),
+                )
+                assertTrue(gameTargets.all { it.engineBaseline == selection.engineBaseline })
+                assertTrue(review.registrations.any { it.moduleId == ":gameplay" })
+                assertFalse(Files.exists(Path.of(plan.destination)))
+                assertEquals(plan.destination, value(service.create(plan, approve(plan))))
+                assertWritten(review)
+            }
+        }
+
         private fun rejectPreview(
             result: Result<ScaffoldPlan>,
             reason: String,

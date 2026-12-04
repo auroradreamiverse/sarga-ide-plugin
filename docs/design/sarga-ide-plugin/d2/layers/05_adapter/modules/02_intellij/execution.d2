@@ -28,6 +28,7 @@ IntellijScaffoldChoices: "IntellijScaffoldChoices" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ starter(query) → Choice?": ""
+  "- choices(starter, kind) → List<Choice>": ""
   "+ parent(project, starter) → String?": ""
   "+ detail(plan) → String": ""
 }
@@ -37,6 +38,8 @@ ScaffoldChoice: "«record»\nIntellijScaffoldChoices.Choice" {
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ label: String": ""
   "+ starter: ScaffoldStarter?": ""
+  "+ gameSelection: GameStarterSelection?": ""
+  "+ prerequisites: List<String>": ""
 }
 
 SargaProjectAction: "SargaProjectAction" {

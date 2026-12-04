@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GameStarterSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
@@ -11,22 +12,37 @@ internal class IntellijScaffoldChoices(
 ) {
     suspend fun starter(query: ScaffoldStarterQuery): Choice? {
         val starters = requests.read { it.projectStarters(query) }
-        val options =
-            starters.map { starter ->
-                val detail =
-                    listOfNotNull(
-                        starter.id,
-                        starter.toolchainId,
-                        starter.toolchain?.let { "Gradle ${it.gradleVersion}" },
-                        "${starter.wrapperMode} wrapper",
-                    )
-                val targets = if (query.kind == "project") starter.targetIds else emptyList()
-                Choice((detail + targets + starter.prerequisites.map { it.message }).joinToString(" · "), starter)
-            } + Choice("Empty ${query.kind}", null)
+        val options = starters.flatMap { starter -> choices(starter, query.kind) } + Choice("Empty ${query.kind}")
         val choice = requests.choose("Sarga Starter", options) { it.label } ?: return null
-        val prerequisites = choice.starter?.prerequisites.orEmpty()
-        check(prerequisites.isEmpty()) { prerequisites.joinToString("\n") { it.message } }
+        check(choice.prerequisites.isEmpty()) { choice.prerequisites.joinToString("\n") }
         return choice
+    }
+
+    private fun choices(
+        starter: ScaffoldStarter,
+        kind: String,
+    ): List<Choice> {
+        val detail =
+            listOfNotNull(
+                starter.id,
+                starter.toolchainId,
+                starter.toolchain?.let { "Gradle ${it.gradleVersion}" },
+                "${starter.wrapperMode} wrapper",
+            )
+        val prerequisites = starter.prerequisites.map { it.message }
+        if (starter.gameCombinations.isEmpty()) {
+            val targets = if (kind == "project") starter.targetIds else emptyList()
+            val label = (detail + targets + prerequisites).joinToString(" · ")
+            return listOf(Choice(label, starter, prerequisites = prerequisites))
+        }
+        return starter.gameCombinations.map { combination ->
+            val selection = combination.selection
+            val targets = selection.targets.map { "${it.targetId} (${it.platform})" }
+            val reasons = prerequisites + combination.prerequisites.map { it.message }
+            val context = detail + selection.combinationId + selection.engineBaseline
+            val label = (context + targets + reasons).joinToString(" · ")
+            Choice(label, starter, selection, reasons)
+        }
     }
 
     suspend fun parent(
@@ -52,8 +68,20 @@ internal class IntellijScaffoldChoices(
                 review.files.map { "${if (it.before == null) "Create" else "Update"} ${Path.of(it.path)}" }
             }
         val registrations =
-            review?.registrations.orEmpty().map {
-                "Register ${it.moduleId} · ${it.targetIds.joinToString(", ")}"
+            review?.registrations.orEmpty().flatMap { registration ->
+                val module = "Register ${registration.moduleId} · ${registration.targetIds.joinToString(", ")}"
+                val details =
+                    registration.gameTargets.map { game ->
+                        val target = game.target
+                        listOf(
+                            target.targetId,
+                            target.role,
+                            "${target.platform} ${target.abi}",
+                            game.engineBaseline,
+                            target.toolProfileId,
+                        ).joinToString(" · ")
+                    }
+                listOf(module) + details
             }
         val context =
             review?.selection?.let { choice ->
@@ -64,6 +92,7 @@ internal class IntellijScaffoldChoices(
                     starter.toolchainId,
                     starter.toolchain?.let { "Gradle ${it.gradleVersion}" },
                     "${starter.wrapperMode} wrapper",
+                    choice.gameSelection?.combinationId,
                     choice.parentModuleId?.let { "Parent $it" },
                 ).joinToString(" · ")
             }
@@ -72,6 +101,8 @@ internal class IntellijScaffoldChoices(
 
     data class Choice(
         val label: String,
-        val starter: ScaffoldStarter?,
+        val starter: ScaffoldStarter? = null,
+        val gameSelection: GameStarterSelection? = null,
+        val prerequisites: List<String> = emptyList(),
     )
 }
