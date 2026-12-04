@@ -25,7 +25,7 @@ internal class SdkTargetCapabilities(
                 "typed storyboard catalogue",
                 "board-scoped storyboard production",
                 "device testing",
-            ).plus(authoring.values).plus(execution.values).associateWith { unavailable(it) }.toMutableMap()
+            ).plus(authoring.values).plus(execution.values).associateWith(::unavailable).toMutableMap()
         if ("ide" in channel.commands) {
             val scope = resolve(target)
             merge(scope, authoring, requireTarget = false, available, gaps)
@@ -71,33 +71,22 @@ internal class SdkTargetCapabilities(
 
             is Result.Success -> {
                 for ((operation, feature) in features) {
-                    if (operation in result.value.available && operation != NATIVE_EDITOR_OPEN) {
+                    if (operation in result.value.available) {
                         available.add(operation)
                         available.add(feature)
                         gaps.remove(feature)
                     } else {
-                        gaps[feature] = result.value.unavailable[operation] ?: unavailable(feature, operation)
+                        gaps[feature] = result.value.unavailable[operation] ?: unavailable(feature)
                     }
                 }
             }
         }
     }
 
-    private fun unavailable(
-        feature: String,
-        operation: String? = null,
-    ): Diagnostic =
-        if (operation == NATIVE_EDITOR_OPEN) {
-            sdkDiagnostic(
-                "ASSET_EDITOR_UNAVAILABLE",
-                "Select a current Unreal project or asset receipt to open in the native editor.",
-            )
-        } else {
-            sdkDiagnostic("sdk.unsupported", "The IDE cannot use $feature with the selected Sarga SDK.")
-        }
+    private fun unavailable(feature: String): Diagnostic =
+        sdkDiagnostic("sdk.unsupported", "The IDE cannot use $feature with the selected Sarga SDK.")
 
     private companion object {
-        const val NATIVE_EDITOR_OPEN = "assets.editor.open"
         val authoring =
             mapOf(
                 "editor.analyze" to "source analysis",
@@ -136,7 +125,7 @@ internal class SdkTargetCapabilities(
                 "delivery.plan" to "delivery planning",
                 "delivery.submit" to "reviewed delivery submission",
                 "delivery.status" to "delivery status",
-                NATIVE_EDITOR_OPEN to "native asset handoff",
+                "assets.editor.open" to "native asset handoff",
             )
     }
 }

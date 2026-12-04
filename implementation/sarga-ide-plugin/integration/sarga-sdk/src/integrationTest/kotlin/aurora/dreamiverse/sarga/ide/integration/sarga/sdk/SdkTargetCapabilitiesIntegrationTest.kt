@@ -46,8 +46,9 @@ class SdkTargetCapabilitiesIntegrationTest {
                     ),
                 ),
             )
-            assertEquals("ASSET_EDITOR_UNAVAILABLE", selected.unavailable.getValue("native asset handoff").code)
-            assertFalse("assets.editor.open" in selected.available)
+            assertTrue("native asset handoff" in selected.available)
+            assertFalse("native asset handoff" in selected.unavailable)
+            assertTrue("assets.editor.open" in selected.available)
 
             val actions = value(adapter.actions(target))
             assertTrue(actions.any { it.id == "compile" })

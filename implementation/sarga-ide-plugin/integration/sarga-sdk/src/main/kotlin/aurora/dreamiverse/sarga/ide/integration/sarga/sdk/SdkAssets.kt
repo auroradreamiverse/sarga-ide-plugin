@@ -11,6 +11,11 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkAssetAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
+import com.fasterxml.jackson.databind.JsonNode
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
 import java.util.UUID
 
 /** Uses the installed CLI for scoped asset inventory, recipe review and application. */
@@ -133,27 +138,62 @@ internal class SdkAssets(
             }
             when (val current = saved.open(scope, asset)) {
                 is Result.Failure -> current
-                is Result.Success -> editorAvailability(scope)
+                is Result.Success -> editorHandoff(scope, current.value.ref)
             }
         }
 
-    private fun editorAvailability(scope: SdkBuildScope): Result<Uri> {
+    private fun editorHandoff(
+        scope: SdkBuildScope,
+        asset: ArtefactRef,
+    ): Result<Uri> {
         val requests = channel.ideAt(scope.root).projectRequests(scope.target)
-        val operation = "assets.editor.open"
-        return when (val capabilities = requests.capabilities(setOf(operation))) {
+        val receiptId = checkNotNull(asset.receiptId)
+        val payload =
+            mapOf(
+                "receiptId" to receiptId,
+                "expectedDigest" to asset.identity,
+                "toolProfileId" to "unreal-editor",
+                "review" to assetReview(receiptId, asset.identity),
+            )
+        return when (val started = requests.start("assets.editor.open", payload)) {
             is Result.Failure -> {
-                capabilities
+                started
             }
 
             is Result.Success -> {
-                val missing = capabilities.value.unavailable[operation]
-                if (missing == null) {
-                    channel.unsupported("a verified native editor handoff")
+                val operation = started.value
+                val completed = operation.observe {}
+                if (sdkIdeText(completed, "status") != "ok") {
+                    Result.failure(sdkIdeDiagnostics(completed))
                 } else {
-                    Result.failure(listOf(missing))
+                    val result = completed.required("result")
+                    Result.success(editorLocator(scope, asset, operation.id, result))
                 }
             }
         }
+    }
+
+    private fun editorLocator(
+        scope: SdkBuildScope,
+        asset: ArtefactRef,
+        operationId: String,
+        result: JsonNode,
+    ): Uri {
+        val receipt = result.required("receipt")
+        require(
+            sdkIdeText(result, "operationId") == operationId &&
+                sdkIdeText(result, "toolProfileId") == "unreal-editor" &&
+                sdkIdeText(receipt, "receiptId") == asset.receiptId &&
+                sdkIdeText(receipt, "digest") == asset.identity,
+        ) { "Sarga opened a different receipt or editor profile." }
+        val uri = URI.create(sdkIdeText(result, "nativeUri"))
+        val locator = Path.of(uri).toRealPath()
+        val lease = scope.root.resolve(".sarga/editor-handoffs").resolve(operationId)
+        require(
+            Files.isRegularFile(locator, NOFOLLOW_LINKS) &&
+                (locator.startsWith(lease) || uri == asset.uri),
+        ) { "Sarga returned an unrelated native editor locator." }
+        return locator.toUri()
     }
 
     private fun recipes(

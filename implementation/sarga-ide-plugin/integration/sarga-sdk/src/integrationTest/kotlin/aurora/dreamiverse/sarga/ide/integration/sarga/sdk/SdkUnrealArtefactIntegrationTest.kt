@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import java.nio.file.Files
 import java.nio.file.Path
 
 /** Opens receipts from a reviewed Course pipeline that generated a map and imported a real Blender mesh. */
@@ -61,6 +63,54 @@ class SdkUnrealArtefactIntegrationTest {
                 }
                 val unknownDigest = "0".repeat(receipt.ref.identity.length)
                 assertTrue(provider.open(receipt.ref.copy(identity = unknownDigest)) is Result.Failure)
+            }
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_STORYBOARD_PROJECT", matches = ".+")
+    fun opensTheReviewedUnrealProjectInTheNativeEditor() {
+        val root = Path.of(checkNotNull(System.getenv("SARGA_UNREAL_STORYBOARD_PROJECT"))).toRealPath()
+        val target =
+            TargetRef(
+                WorkspaceRef("arrival-editor-handoff", root.toUri(), 1),
+                ":",
+                "boards",
+                checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE")),
+                sdkFixtureDigest(root.resolve("sarga.project.json")),
+                SourceDialect.KOTLIN,
+            )
+        SargaSdkAdapter().use { sdk ->
+            val providers = courseValue(sdk.bind(target))
+            val query = ArtefactQuery(target, "sarga.artifact.uri", null, null)
+            val selected =
+                courseValue(providers.artefacts.browse(query))
+                    .items
+                    .single { Path.of(it.ref.uri).fileName.toString() == "Board.unreal-project" }
+            val grant = ActionGrant(target.workspace, "asset.open-native", true, target.graphFingerprint, "approved")
+            val declined = providers.assets.openNative(selected.ref, grant.copy(trusted = false)) as Result.Failure
+            assertEquals("asset.unapproved", declined.diagnostics.single().code)
+            val descriptor = Path.of(courseValue(providers.assets.openNative(selected.ref, grant)))
+            val matching =
+                ProcessHandle.allProcesses().use { processes ->
+                    processes
+                        .filter { process ->
+                            process
+                                .info()
+                                .arguments()
+                                .orElse(emptyArray())
+                                .contains(descriptor.toString())
+                        }.toList()
+                }
+            try {
+                assertEquals("Board.uproject", descriptor.fileName.toString())
+                assertTrue(descriptor.startsWith(root.resolve(".sarga/editor-handoffs")))
+                assertTrue(Files.isRegularFile(descriptor))
+                assertTrue(matching.single().isAlive)
+                val reopened = courseValue(providers.artefacts.open(selected.ref))
+                assertEquals(selected.ref, reopened.ref)
+            } finally {
+                matching.forEach { if (it.isAlive) it.destroy() }
             }
         }
     }
