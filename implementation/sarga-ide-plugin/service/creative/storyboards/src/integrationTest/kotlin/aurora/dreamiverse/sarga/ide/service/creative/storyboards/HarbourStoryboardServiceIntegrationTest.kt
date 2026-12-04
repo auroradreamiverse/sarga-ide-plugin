@@ -14,7 +14,6 @@ import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -104,13 +103,6 @@ class HarbourStoryboardServiceIntegrationTest {
             withBoard { service, review ->
                 val operation = service.produce(review)
                 val result = last(operation)
-                val issue = (result as? Result.Failure)?.diagnostics?.singleOrNull()
-                assumeFalse(
-                    issue?.code == "PIPELINE_START" && issue.category == "staleSelection" &&
-                        issue.message ==
-                        "The reviewed operation's declared inputs changed. Review the current selection.",
-                    "The installed SDK rejected unchanged Harbour inputs during worker review.",
-                )
                 val sequence = value(result).single { it.format == "sarga.rendering.frame-sequence-files" }
                 assertEquals(operation.id, sequence.producer)
                 assertEquals(review.board.target, sequence.target)
