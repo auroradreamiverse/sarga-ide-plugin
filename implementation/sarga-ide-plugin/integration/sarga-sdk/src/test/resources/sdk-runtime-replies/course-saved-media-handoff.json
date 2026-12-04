@@ -1,0 +1,48 @@
+{
+  "plan": {
+    "format": "png",
+    "prerequisites": [],
+    "reviewPlan": {
+      "planId": "media-open.fa2fb71245d9e836debae3bc180b92f093558952d3c8deb68403b633cf6d61e8",
+      "planRevision": "fa2fb71245d9e836debae3bc180b92f093558952d3c8deb68403b633cf6d61e8"
+    },
+    "selection": {
+      "kind": "savedMedia",
+      "receipt": {
+        "digest": "f71a35752ae71cab2ef3b9cff38146d2e1df195370d69121117e5df4c2792175",
+        "receiptId": "71659c21-c478-4138-a5cf-f857a5871606.unreal-frame"
+      }
+    },
+    "tools": [
+      {
+        "profileId": "macos-preview",
+        "profileRevision": "6eb5d6af6826548679c1058c764474f6335a302a0edf487c6484b0acf112595b",
+        "toolId": "macos-preview"
+      }
+    ]
+  },
+  "unavailable": {
+    "format": "png",
+    "prerequisites": [
+      {
+        "category": "missingPrerequisite",
+        "code": "MEDIA_NATIVE_TOOL_UNAVAILABLE",
+        "message": "No installed native application is qualified for the selected media format and profile."
+      }
+    ],
+    "selection": {
+      "kind": "savedMedia",
+      "receipt": {
+        "digest": "f71a35752ae71cab2ef3b9cff38146d2e1df195370d69121117e5df4c2792175",
+        "receiptId": "71659c21-c478-4138-a5cf-f857a5871606.unreal-frame"
+      }
+    },
+    "tools": [
+      {
+        "profileId": "macos-preview",
+        "profileRevision": "6eb5d6af6826548679c1058c764474f6335a302a0edf487c6484b0acf112595b",
+        "toolId": "macos-preview"
+      }
+    ]
+  }
+}

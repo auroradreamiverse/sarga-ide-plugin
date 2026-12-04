@@ -574,7 +574,7 @@ Loads the recipe catalogue for a current receipt, checks the reviewed choice aga
 |Reads revision-stable SDK media pages and retains pass, profile, timebase, ranges, and preview availability.
 Checks that preview receipts match the source or directly depend on it. Verifies local file contents against the selected receipt before offering a preview.
 For an exact Unreal storyboard frame, uses the retained bundle interval to convert the timeline frame to a stored ordinal.
-Opens the frame through `media.frames.open` and verifies the returned selection, ordinal, frame position, path, and content digest.
+Opens the frame through `media.frames.open` and verifies the selection, ordinal, frame position, canonical path, and content digest.
 |`preview(request, current, range) → Result<MediaView>` +
 `openStoryboardFrame(bundle, item, frame) → Result<ArtefactRef>`
 |SdkIdeRequests, SdkReceiptRecord, SdkSavedReceipts
@@ -589,14 +589,14 @@ Opens the frame through `media.frames.open` and verifies the returned selection,
 |`SdkMediaOptions`
 |Class
 |`integration.sarga-sdk`
-|Reads revision-stable SDK options for a verified source. Obtains the SDK review for the selected interval.
+|Reads SDK options for a verified source under one catalogue revision and checks each continuation. Requests an SDK review after the user selects an interval.
 |`read(request, source) → Result<List<MediaRenderChoice>>`
 |`SdkIdeRequests, MediaRenderChoice, MediaRange`
 
 |`SdkMediaHandoff`
 |Class
 |`integration.sarga-sdk`
-|Rechecks the selected receipt or frame, application, profile revision and plan. Verifies the SDK-opened snapshot against the saved digest.
+|Rechecks the selected receipt or frame, application, profile revision and plan. Returns the SDK prerequisite diagnostic when a qualified tool is unavailable. Verifies the canonical snapshot path in the admitted operation directory and compares its digest with the saved media.
 |`plan(profile) → Result<MediaHandoffPlan>` +
 `open(approved) → Result<Uri>` +
 `framePreview() → Result<ArtefactRef>`

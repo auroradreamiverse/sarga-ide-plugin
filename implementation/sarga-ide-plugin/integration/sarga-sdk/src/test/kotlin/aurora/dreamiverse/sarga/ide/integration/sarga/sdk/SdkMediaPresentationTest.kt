@@ -254,6 +254,19 @@ class SdkMediaPresentationTest {
         }
     }
 
+    @Test
+    fun rejectsAnSdkFrameLocatorThatAliasesTheExactSavedPng() {
+        val alias = Files.createSymbolicLink(fixture.frame.resolveSibling("linked-frame.png"), fixture.frame)
+        val reply = fixture.frameReply
+        (reply.required("content") as ObjectNode).put("uri", alias.toUri().toASCIIString())
+        fixture.replay.respond(QUERY, fixture.page)
+        fixture.replay.respond(FRAME, reply)
+
+        val rejected = assertThrows(IllegalArgumentException::class.java) { preview() }
+        assertEquals("The saved frame is unavailable or changed.", rejected.message)
+        assertEquals(2L, fixture.replay.requestCount())
+    }
+
     private fun preview(): Result<MediaView> =
         presentation.preview(fixture.request, fixture.current, MediaRange("frames", 8, 9))
 

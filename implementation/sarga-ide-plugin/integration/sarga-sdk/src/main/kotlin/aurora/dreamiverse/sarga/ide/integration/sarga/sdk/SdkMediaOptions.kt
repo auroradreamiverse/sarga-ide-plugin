@@ -58,8 +58,13 @@ internal class SdkMediaOptions(
             val current = sdkIdeText(page, "revision")
             require(revision == null || revision == current) { "Sarga changed the render options during paging." }
             revision = current
-            items += page.items("items").map { it.option(pin, graph) }
-            next = page.path("nextCursor").textValue()
+            items +=
+                page.items("items").map {
+                    val choice = it.option(pin, graph)
+                    require(choice.review == null) { "Sarga returned an interval review during render discovery." }
+                    choice
+                }
+            next = if (page.hasNonNull("nextCursor")) sdkIdeText(page, "nextCursor") else null
             require(next == null || cursors.add(next)) { "Sarga returned a repeated render options cursor." }
         } while (next != null)
         require(items.map { it.id }.distinct().size == items.size) { "Sarga repeated a render option." }

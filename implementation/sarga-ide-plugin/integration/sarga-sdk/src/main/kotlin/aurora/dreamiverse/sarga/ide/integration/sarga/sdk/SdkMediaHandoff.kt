@@ -64,22 +64,21 @@ internal class SdkMediaHandoff(
     }
 
     fun open(approved: MediaHandoffPlan): Result<Uri> {
-        val tool = approved.tools.single()
-        val review = checkNotNull(approved.review)
-        return when (val current = plan(tool.profile)) {
-            is Result.Failure -> {
-                current
-            }
-
-            is Result.Success -> {
-                if (current.value == approved) {
-                    submit(review, tool)
-                } else {
-                    sdkFailure("media.handoff-review", "Review the current media and native tool before opening it.")
-                }
+        if (approved.prerequisites.isNotEmpty()) return Result.failure(approved.prerequisites)
+        val tool = approved.tools.singleOrNull()
+        val review = approved.review
+        return if (tool == null || review == null) {
+            reviewRequired()
+        } else {
+            when (val current = plan(tool.profile)) {
+                is Result.Failure -> current
+                is Result.Success -> if (current.value == approved) submit(review, tool) else reviewRequired()
             }
         }
     }
+
+    private fun reviewRequired() =
+        sdkFailure("media.handoff-review", "Review the current media and native tool before opening it.")
 
     private fun submit(
         review: MediaReview,
@@ -120,9 +119,12 @@ internal class SdkMediaHandoff(
                 sdkIdeText(result, "operationId") == operation.id &&
                 sdkIdeText(result, "toolProfileId") == tool.profile && tool(result.required("tool")) == tool,
         ) { "Sarga opened a different media selection or native tool." }
-        val file = Path.of(URI.create(sdkIdeText(result, "nativeUri"))).toRealPath()
+        val file = Path.of(URI.create(sdkIdeText(result, "nativeUri")))
         val lease = scope.root.resolve(".sarga/editor-handoffs").resolve(operation.id)
-        require(file.parent == lease && Files.isRegularFile(file, NOFOLLOW_LINKS) && artefactDigest(file) == digest) {
+        require(
+            file.parent == lease && Files.isRegularFile(file, NOFOLLOW_LINKS) &&
+                file.toRealPath() == file && artefactDigest(file) == digest,
+        ) {
             "Sarga returned an unrelated or changed native media snapshot."
         }
         return Result.success(file.toUri())
@@ -149,11 +151,12 @@ internal class SdkMediaHandoff(
                 val reply = response.value
                 requireSameSelection(reply, hasKind = false)
                 val content = reply.required("content")
-                val file = Path.of(URI.create(sdkIdeText(content, "uri"))).toRealPath()
-                val root = Path.of(selection.source.uri).toRealPath()
+                val file = Path.of(URI.create(sdkIdeText(content, "uri")))
+                val root = Path.of(selection.source.uri)
                 val digest = sdkIdeText(content, "digest")
                 require(
-                    root.startsWith(scope.root) && file.startsWith(root) && Files.isRegularFile(file, NOFOLLOW_LINKS),
+                    root.startsWith(scope.root) && file.startsWith(root) &&
+                        Files.isRegularFile(file, NOFOLLOW_LINKS) && file.toRealPath() == file,
                 ) {
                     "Sarga returned a saved frame outside its retained bundle."
                 }

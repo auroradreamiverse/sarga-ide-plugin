@@ -186,13 +186,14 @@ internal class SdkMediaPresentation(
 
         val content = reply.required("content")
         val uri = URI.create(sdkIdeText(content, "uri"))
-        val file = Path.of(uri).toRealPath()
-        val directory = Path.of(bundle.uri).toRealPath()
+        val file = Path.of(uri)
+        val directory = Path.of(bundle.uri)
         val identity = sdkIdeText(content, "digest")
         require(
             directory.startsWith(scope.root) &&
                 file.startsWith(directory) &&
                 Files.isRegularFile(file, NOFOLLOW_LINKS) &&
+                file.toRealPath() == file &&
                 artefactDigest(file) == identity,
         ) { "The saved frame is unavailable or changed." }
         return ArtefactRef(

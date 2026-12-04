@@ -77,7 +77,7 @@ class SdkMediaHandoffTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["product", "content", "digest"])
+    @ValueSource(strings = ["product", "content", "digest", "linked frame"])
     fun refusesAnUnexpectedProductOrFrameFile(dimension: String) {
         val exact = checkNotNull(selection.frame).copy(product = "main")
         val reviewed = SdkMediaHandoff(fixture.replay.scope, fixture.replay.requests, selection.copy(frame = exact))
@@ -96,6 +96,11 @@ class SdkMediaHandoffTest {
                         "not a frame",
                     )
                 content.put("uri", wrong.toUri().toASCIIString())
+            }
+
+            "linked frame" -> {
+                val alias = Files.createSymbolicLink(fixture.frame.resolveSibling("linked-frame.png"), fixture.frame)
+                content.put("uri", alias.toUri().toASCIIString())
             }
 
             else -> {
