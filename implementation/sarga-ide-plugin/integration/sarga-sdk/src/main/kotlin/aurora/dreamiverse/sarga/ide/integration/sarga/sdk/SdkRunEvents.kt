@@ -125,9 +125,7 @@ internal class SdkRunEvents(
                 review.review,
                 binding ?: previous?.nativeBinding,
             )
-        val becameReady =
-            !readyRole && readiness == "ready" && previous?.nativeBinding == null &&
-                previous?.copy(processId = process, nativeBinding = binding) == current
+        val becameReady = !readyRole && readiness == "ready" && previous?.canPublishReadyBinding(current) == true
         require(previous == null || previous == current || becameReady) {
             "Sarga changed the identity of the launched role."
         }
@@ -135,6 +133,17 @@ internal class SdkRunEvents(
         if (previous != current) {
             role = current
             onRun(current)
+        }
+    }
+
+    private fun RunRef.canPublishReadyBinding(current: RunRef): Boolean {
+        val pinned = nativeBinding
+        val ready = current.nativeBinding
+        return if (pinned == null) {
+            copy(processId = current.processId, nativeBinding = ready) == current
+        } else {
+            pinned.worldId == null && ready?.copy(worldId = null) == pinned &&
+                copy(nativeBinding = ready) == current
         }
     }
 

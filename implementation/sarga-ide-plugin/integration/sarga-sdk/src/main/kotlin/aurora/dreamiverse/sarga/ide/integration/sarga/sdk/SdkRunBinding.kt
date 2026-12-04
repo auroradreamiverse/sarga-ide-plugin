@@ -1,7 +1,9 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunReview
+import com.fasterxml.jackson.databind.JsonNode
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.util.UUID
@@ -59,12 +61,49 @@ internal class SdkRunBinding(
             world?.let { put("worldId", it) }
         }
 
-    fun approval(): Map<String, String> =
+    fun approval(
+        planId: String = review.planId,
+        planRevision: String = review.planRevision,
+    ): Map<String, String> =
         mapOf(
-            "planId" to review.planId,
-            "planRevision" to review.planRevision,
+            "planId" to planId,
+            "planRevision" to planRevision,
             "authorizationRef" to UUID.randomUUID().toString(),
         )
+
+    fun reviewAttachment(binding: Map<String, String>): Result<Map<String, Any>> {
+        val mode = if (world == null) "observe" else "interactive"
+        val payload = mapOf("debugAttach" to mapOf("binding" to binding, "mode" to mode))
+        return when (val plan = requests.query("run.plan", payload)) {
+            is Result.Failure -> {
+                if (plan.diagnostics.singleOrNull()?.code == "INVALID_REQUEST") {
+                    Result.success(mapOf("binding" to binding, "review" to approval()))
+                } else {
+                    plan
+                }
+            }
+
+            is Result.Success -> {
+                val selection = plan.value
+                require(
+                    sdkIdeText(selection, "ownerGeneration") == review.hostGeneration &&
+                        sdkIdeText(selection, "mode") == mode &&
+                        selection.required("binding") == sdkIdeJson.valueToTree<JsonNode>(binding),
+                ) { "Sarga reviewed a different run, process or debugger mode." }
+                val prerequisites = sdkIdeDiagnostics(selection, "prerequisites")
+                if (prerequisites.isEmpty()) {
+                    val authorization =
+                        approval(
+                            sdkIdeText(selection, "planId"),
+                            sdkIdeText(selection, "planRevision"),
+                        )
+                    Result.success(mapOf("binding" to binding, "review" to authorization, "mode" to mode))
+                } else {
+                    Result.failure(prerequisites)
+                }
+            }
+        }
+    }
 
     private companion object {
         val SESSION_NAME = Regex("vinyasa-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")

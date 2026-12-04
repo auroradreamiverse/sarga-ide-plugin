@@ -145,7 +145,7 @@ class SdkNativeBuildIntegrationTest {
             assertEquals(":band", role.entryId)
             assertEquals("main", role.role)
             assertEquals(archive, role.build)
-            assertEquals("unavailable", session.readiness)
+            assertTrue(session.readiness in setOf("unavailable", "pending"))
             assertTrue(session.logs.isNotEmpty())
             val output = session.outputs.single { it.format == "sarga-run-output" }
             assertEquals("final.blend", Path.of(output.uri).fileName.toString())

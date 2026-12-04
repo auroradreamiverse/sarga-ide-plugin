@@ -17,7 +17,8 @@ SdkRunBinding: "SdkRunBinding" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ binding() → Map<String, String>": ""
-  "+ approval() → Map<String, String>": ""
+  "+ approval(planId, planRevision) → Map<String, String>": ""
+  "+ reviewAttachment(binding) → Result<Map>": ""
   "+ requests: SdkIdeRequests": ""
   "+ world: String?": ""
   "- native: SdkRuntimeBinding?": ""

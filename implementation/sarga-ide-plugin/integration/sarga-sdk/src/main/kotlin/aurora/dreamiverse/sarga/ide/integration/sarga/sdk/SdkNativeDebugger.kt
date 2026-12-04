@@ -41,16 +41,17 @@ internal class SdkNativeDebugger(
     private fun SdkOperation<DebugSnapshot>.attachNative(run: SdkRunBinding): Result<DebugSnapshot> {
         if (isCancelled) return sdkCancelled()
         val binding = run.binding()
-        return when (
-            val started =
-                run.requests.start(
-                    "debug.attach",
-                    mapOf(
-                        "binding" to binding,
-                        "review" to run.approval(),
-                    ),
-                )
-        ) {
+        val started =
+            when (val approval = run.reviewAttachment(binding)) {
+                is Result.Failure -> {
+                    approval
+                }
+
+                is Result.Success -> {
+                    if (isCancelled) sdkCancelled() else run.requests.start("debug.attach", approval.value)
+                }
+            }
+        return when (started) {
             is Result.Failure -> {
                 started
             }

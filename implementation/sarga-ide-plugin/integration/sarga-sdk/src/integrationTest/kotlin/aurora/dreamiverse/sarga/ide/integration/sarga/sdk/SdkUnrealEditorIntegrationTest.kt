@@ -73,18 +73,14 @@ class SdkUnrealEditorIntegrationTest {
     }
 
     @Test
-    fun reportsTheInstalledSdkMissingJavaAuthoringProvider() {
+    fun preservesTheSdkDiagnosticForUnsupportedJavaCompletion() {
         val saved = unrealSource()
         val source = saved.copy(target = saved.target.copy(dialect = SourceDialect.JAVA), text = completionSource)
         SargaSdkAdapter().use { adapter ->
             val provider = value(adapter.bind(source.target)).language
             val result = provider.symbols(source, cursor(source, "world.createMap", "crea"))
-            assertTrue(
-                assertInstanceOf(Result.Failure::class.java, result).diagnostics.any {
-                    it.code ==
-                        "PROVIDER_MISSING"
-                },
-            )
+            val unavailable = assertInstanceOf(Result.Failure::class.java, result)
+            assertEquals("JAVA_EDITOR_OPERATION_UNAVAILABLE", unavailable.diagnostics.single().code)
         }
     }
 
