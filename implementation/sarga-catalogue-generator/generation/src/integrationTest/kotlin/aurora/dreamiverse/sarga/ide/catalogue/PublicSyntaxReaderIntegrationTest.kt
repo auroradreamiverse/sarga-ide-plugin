@@ -30,7 +30,15 @@ class PublicSyntaxReaderIntegrationTest {
         assertEquals(CatalogueDialect.KOTLIN, pipeline.dialect)
         assertTrue(declarations.any { it.module == ":orchestration.contracts" })
         assertTrue(declarations.any { it.module == ":orchestration.core" })
-        assertFalse(declarations.any { it.module == ":execution.blender.presentation" })
+        assertTrue(declarations.any { it.module == ":execution.blender.presentation" })
+        assertFalse(declarations.any { it.module == ":cli.core" })
+        val javaWorlds =
+            declarations.single {
+                it.qualifiedName == "aurora.dreamiverse.sarga.authoring.unreal.java.UnrealJavaAuthoring.worlds"
+            }
+        assertEquals(":authoring.unreal.java", javaWorlds.module)
+        assertEquals(CatalogueDialect.JAVA, javaWorlds.dialect)
+        assertEquals("UnrealWorldApi", javaWorlds.returnType)
 
         assertEquals(2, members.filter { it.qualifiedName == "$builder.step" }.map { it.id }.distinct().size)
         assertEquals(5, members.filter { it.qualifiedName == "$builder.output" }.map { it.id }.distinct().size)

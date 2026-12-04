@@ -13,11 +13,62 @@
       "receiver",
       "documentation"
     ],
-    "imports" : [ ],
-    "modules" : [ ],
-    "parameters" : [ ],
-    "placeholders" : [ ],
-    "strings" : [ ]
+    "imports" : [
+      [6]
+    ],
+    "modules" : [
+      {
+        "entries" : [
+          [0,"UnrealJavaAuthoring","constructor","new UnrealJavaAuthoring",0,6,7,0,0,null,null],
+          [6,"animation","function",null,null,8,9,null,null,6,null],
+          [6,"assets","function",null,null,10,11,null,null,6,null],
+          [6,"gameplay","function",null,null,12,13,null,null,6,null],
+          [6,"nativeOperations","function",null,null,14,15,null,null,6,null],
+          [6,"network","function",null,null,16,17,null,null,6,null],
+          [6,"presentation","function",null,null,18,19,null,null,6,null],
+          [6,"projects","function",null,null,20,21,null,null,6,null],
+          [6,"tools","function",null,null,22,23,null,null,6,null],
+          [6,"worlds","function",null,null,24,25,null,null,6,null],
+          [0,"UnrealJavaAuthoring","type",null,null,null,null,0,null,null,null]
+        ],
+        "exportFingerprint" : "4c2d41179f2153ba6e571838cc68557ee3c5f6df547398c889de11e735c68bd7",
+        "id" : ":authoring.unreal.java"
+      }
+    ],
+    "parameters" : [
+      [["recorder",1,0],["inventory",2,0],["engine",3,0],["plugins",4,0],["target",5,0]]
+    ],
+    "placeholders" : [
+      [[1,"recorder"],[2,"inventory"],[3,"engine"],[4,"plugins"],[5,"target"]]
+    ],
+    "strings" : [
+      "aurora.dreamiverse.sarga.authoring.unreal.java",
+      "InvocationRecorder",
+      "UnrealApiInventory",
+      "String",
+      "Set<String>",
+      "BuildTargetId",
+      "aurora.dreamiverse.sarga.authoring.unreal.java.UnrealJavaAuthoring",
+      "new UnrealJavaAuthoring(${1:recorder}, ${2:inventory}, ${3:engine}, ${4:plugins}, ${5:target})",
+      "UnrealAnimationApi",
+      "animation()",
+      "UnrealAssetApi",
+      "assets()",
+      "UnrealGameplayApi",
+      "gameplay()",
+      "UnrealAuthoringCalls",
+      "nativeOperations()",
+      "UnrealNetworkApi",
+      "network()",
+      "UnrealPresentationApi",
+      "presentation()",
+      "UnrealProjectApi",
+      "projects()",
+      "UnrealToolApi",
+      "tools()",
+      "UnrealWorldApi",
+      "worlds()"
+    ]
   },
   "dialect" : "java",
   "highlighting" : {

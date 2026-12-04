@@ -1,6 +1,5 @@
 package aurora.dreamiverse.sarga.ide.service.authoring.completion
 
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CompletionItem
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SemanticContext
@@ -9,7 +8,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -58,13 +56,30 @@ class BundledCatalogueIntegrationTest {
 
     @Test
     fun `keeps Java suggestions independent of the Kotlin entries`() {
-        val source = source("new Ga", SourceDialect.JAVA)
-        val symbol = CompletionItem("local.gallery", "Gallery", null, "Gallery", emptyList(), emptyList(), null, null)
-        val context = SemanticContext(source, source.text.length, null, null, listOf(symbol), setOf(pipeline), mapOf(module to fingerprint))
+        val source = source("authoring.wor", SourceDialect.JAVA)
+        val javaCatalogue = success(service.bundledCatalogues().getValue(SourceDialect.JAVA))
+        val fingerprints = mapOf(JAVA_MODULE to javaCatalogue.moduleFingerprints.getValue(JAVA_MODULE))
+        val context =
+            SemanticContext(
+                source,
+                source.text.length,
+                JAVA_AUTHORING,
+                "UnrealWorldApi",
+                emptyList(),
+                setOf(pipeline, JAVA_WORLDS),
+                fingerprints,
+            )
         val response = success(service.complete(context))
-        assertEquals(listOf(symbol), response.items)
-        assertEquals("catalogue.authoring-unavailable", response.diagnostics.single().code)
-        assertFalse(response.items.any { it.id == pipeline })
+        val item = response.items.single()
+        assertTrue(response.diagnostics.isEmpty())
+        assertEquals(JAVA_WORLDS, item.id)
+        assertEquals("worlds()", item.insertion)
+        assertEquals(Range(source.text.indexOf("wor"), source.text.length), item.edit?.span?.range)
+        assertEquals(item, success(service.resolve(context, JAVA_WORLDS)))
+        assertInstanceOf(Result.Failure::class.java, service.resolve(context, pipeline))
+
+        val kotlin = context.copy(source = source.copy(target = source.target.copy(dialect = SourceDialect.KOTLIN)))
+        assertTrue(success(service.complete(kotlin)).items.isEmpty())
     }
 
     @Test
@@ -136,6 +151,9 @@ class BundledCatalogueIntegrationTest {
 
     companion object {
         private val service = CompletionService()
+        private const val JAVA_MODULE = ":authoring.unreal.java"
+        private const val JAVA_AUTHORING = "aurora.dreamiverse.sarga.authoring.unreal.java.UnrealJavaAuthoring"
+        private const val JAVA_WORLDS = "java:$JAVA_MODULE:function:$JAVA_AUTHORING.worlds:$JAVA_AUTHORING()"
         private const val UNREAL_MODULE = ":authoring.unreal.core"
         private const val UNREAL = "aurora.dreamiverse.sarga.authoring.unreal.core"
         private const val WORLD_EXPORT =
