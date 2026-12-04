@@ -175,6 +175,60 @@ class SdkCoursePipelineReviewTest {
         assertEquals(chosen.identity, replay.payload(1).sdkText("expectedDigest"))
     }
 
+    @ParameterizedTest
+    @ValueSource(
+        strings = ["changed graph", "legacy list", "missing receipt", "blank receipt", "second receipt unavailable"],
+    )
+    fun refusesUnverifiedCourseInputsBeforeNativeAdmission(reason: String) {
+        replay.respond("pipeline.graph", pinned(fixture.required("graph"), nativeScope))
+        val prior = review.inputBindings.getValue("project")
+        val (request, expected) =
+            when (reason) {
+                "changed graph" -> {
+                    review.copy(graphRevision = "previous-course-graph") to "pipeline.graph-changed"
+                }
+
+                "legacy list" -> {
+                    review.copy(inputs = listOf(prior)) to "pipeline.inputs"
+                }
+
+                "missing receipt" -> {
+                    review.copy(
+                        inputBindings = review.inputBindings + ("project" to prior.copy(receiptId = null)),
+                    ) to "pipeline.input-receipt"
+                }
+
+                "blank receipt" -> {
+                    review.copy(
+                        inputBindings = review.inputBindings + ("project" to prior.copy(receiptId = " ")),
+                    ) to "pipeline.input-receipt"
+                }
+
+                else -> {
+                    replay.respond("receipts.open", projectReceipt)
+                    replay.fail("receipts.open", "RECEIPT_CONTENT_UNAVAILABLE")
+                    review to "RECEIPT_CONTENT_UNAVAILABLE"
+                }
+            }
+
+        assertEquals(expected, denied(request))
+        if (reason == "second receipt unavailable") {
+            assertEquals(3L, replay.requestCount())
+            assertEquals(review.inputBindings.getValue("content").receiptId, replay.payload(2).sdkText("receiptId"))
+        } else {
+            assertEquals(1L, replay.requestCount())
+        }
+    }
+
+    @Test
+    fun keepsTheNativeGraphRejectionWithoutOpeningTheStageInputs() {
+        replay.fail("pipeline.graph", "PIPELINE_PROFILE_UNAVAILABLE")
+
+        assertEquals("PIPELINE_PROFILE_UNAVAILABLE", denied(review))
+        assertEquals(1L, replay.requestCount())
+        assertEquals(review.registration?.id, replay.payload(0).sdkText("pipelineRef"))
+    }
+
     @Test
     fun forwardsExactSavedPredecessorReceiptsAndPreservesAStaleAdmissionDiagnostic() {
         replay.respond("pipeline.graph", pinned(fixture.required("graph"), nativeScope))

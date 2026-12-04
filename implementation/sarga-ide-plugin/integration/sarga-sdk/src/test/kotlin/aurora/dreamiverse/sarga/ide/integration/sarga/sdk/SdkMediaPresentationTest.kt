@@ -267,6 +267,35 @@ class SdkMediaPresentationTest {
         assertEquals(2L, fixture.replay.requestCount())
     }
 
+    @ParameterizedTest
+    @ValueSource(longs = [7L, 9L])
+    fun refusesToOpenFramesOutsideTheRetainedArrivalInterval(frame: Long) {
+        val request = fixture.request.copy(firstFrame = frame, lastFrame = frame)
+        fixture.replay.respond(QUERY, fixture.page)
+
+        val rejected =
+            assertThrows(IllegalArgumentException::class.java) {
+                presentation.preview(request, fixture.current, MediaRange("frames", frame, frame + 1))
+            }
+
+        assertEquals("Sarga did not report the requested frame in the retained Unreal range.", rejected.message)
+        assertEquals(1L, fixture.replay.requestCount())
+    }
+
+    @Test
+    fun rejectsAnSdkFrameLocatorOutsideTheRetainedArrivalBundle() {
+        val adjacent = Files.copy(fixture.frame, root.resolve("another-shot.png"))
+        val reply = fixture.frameReply
+        (reply.required("content") as ObjectNode).put("uri", adjacent.toUri().toASCIIString())
+        fixture.replay.respond(QUERY, fixture.page)
+        fixture.replay.respond(FRAME, reply)
+
+        val rejected = assertThrows(IllegalArgumentException::class.java) { preview() }
+
+        assertEquals("The saved frame is unavailable or changed.", rejected.message)
+        assertEquals(2L, fixture.replay.requestCount())
+    }
+
     private fun preview(): Result<MediaView> =
         presentation.preview(fixture.request, fixture.current, MediaRange("frames", 8, 9))
 
