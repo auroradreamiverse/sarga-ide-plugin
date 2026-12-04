@@ -33,7 +33,9 @@ import org.eclipse.lsp4j.debug.CancelArguments
 import org.eclipse.lsp4j.debug.ConfigurationDoneArguments
 import org.eclipse.lsp4j.debug.ContinueArguments
 import org.eclipse.lsp4j.debug.DisconnectArguments
+import org.eclipse.lsp4j.debug.EvaluateArguments
 import org.eclipse.lsp4j.debug.InitializeRequestArguments
+import org.eclipse.lsp4j.debug.NextArguments
 import org.eclipse.lsp4j.debug.ProcessEventArguments
 import org.eclipse.lsp4j.debug.ProcessEventArgumentsStartMethod
 import org.eclipse.lsp4j.debug.ScopesArguments
@@ -41,9 +43,12 @@ import org.eclipse.lsp4j.debug.SetBreakpointsArguments
 import org.eclipse.lsp4j.debug.Source
 import org.eclipse.lsp4j.debug.SourceBreakpoint
 import org.eclipse.lsp4j.debug.StackTraceArguments
+import org.eclipse.lsp4j.debug.StepInArguments
+import org.eclipse.lsp4j.debug.SteppingGranularity
 import org.eclipse.lsp4j.debug.StoppedEventArguments
 import org.eclipse.lsp4j.debug.TerminateArguments
 import org.eclipse.lsp4j.debug.VariablesArguments
+import org.eclipse.lsp4j.debug.VariablesArgumentsFilter
 import org.eclipse.lsp4j.debug.launch.DSPLauncher
 import org.eclipse.lsp4j.debug.services.IDebugProtocolClient
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer
@@ -217,8 +222,14 @@ class SargaDebugServerIntegrationTest {
                 .get(10, TimeUnit.SECONDS).scopes.single().variablesReference
             val oldValues = VariablesArguments().apply { variablesReference = oldScope }
             assertEquals("0.05", server.variables(oldValues).get(10, TimeUnit.SECONDS).variables.single().value)
+            assertFrameQueries(server, thread.id, oldScope)
+            assertUnsupportedControls(server, thread.id, before.id)
 
-            server.continue_(ContinueArguments().apply { threadId = thread.id }).get(10, TimeUnit.SECONDS)
+            val continued = server.continue_(ContinueArguments().apply { threadId = thread.id })
+            assertTrue(continued.get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS).allThreadsContinued)
+            val running = server.stackTrace(stackRequest).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            assertEquals(0, running.totalFrames)
+            assertTrue(running.stackFrames.isEmpty())
             provider.reportStoppedContact("0.22")
             assertEquals("breakpoint", editor.stops.poll(10, TimeUnit.SECONDS)?.reason)
             val stale = assertThrows(ExecutionException::class.java) { server.variables(oldValues).get(10, TimeUnit.SECONDS) }
@@ -418,6 +429,76 @@ private fun initialize() =
         pathFormat = "path"
         supportsVariableType = true
     }
+
+private fun assertFrameQueries(
+    server: IDebugProtocolServer,
+    thread: Int,
+    scope: Int,
+) {
+    val page =
+        StackTraceArguments().apply {
+            threadId = thread
+            startFrame = 1
+            levels = 1
+        }
+    val beyond = server.stackTrace(page).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    assertEquals(1, beyond.totalFrames)
+    assertTrue(beyond.stackFrames.isEmpty())
+    page.startFrame = -1
+    assertDapFailure("valid debugger result range", server.stackTrace(page))
+    page.threadId = -1
+    assertDapFailure("current runtime thread", server.stackTrace(page))
+    val variables =
+        VariablesArguments().apply {
+            variablesReference = scope
+            filter = VariablesArgumentsFilter.INDEXED
+        }
+    assertTrue(
+        server
+            .variables(variables)
+            .get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .variables
+            .isEmpty(),
+    )
+}
+
+private fun assertUnsupportedControls(
+    server: IDebugProtocolServer,
+    thread: Int,
+    frame: Int,
+) {
+    val stepping =
+        StepInArguments().apply {
+            threadId = thread
+            targetId = 1
+        }
+    assertDapFailure("eligible step-in targets", server.stepIn(stepping))
+    val instruction =
+        NextArguments().apply {
+            threadId = thread
+            granularity = SteppingGranularity.INSTRUCTION
+        }
+    assertDapFailure("requested stepping granularity", server.next(instruction))
+    val isolated =
+        ContinueArguments().apply {
+            threadId = thread
+            singleThread = true
+        }
+    assertDapFailure("isolated thread control", server.continue_(isolated))
+    val stale =
+        EvaluateArguments().apply {
+            frameId = -1
+            expression = "contactDepth"
+        }
+    assertDapFailure("reference is stale", server.evaluate(stale))
+    val hover =
+        EvaluateArguments().apply {
+            frameId = frame
+            expression = "contactDepth"
+            context = "hover"
+        }
+    assertDapFailure("evaluate", server.evaluate(hover))
+}
 
 private fun assertDapFailure(
     message: String,

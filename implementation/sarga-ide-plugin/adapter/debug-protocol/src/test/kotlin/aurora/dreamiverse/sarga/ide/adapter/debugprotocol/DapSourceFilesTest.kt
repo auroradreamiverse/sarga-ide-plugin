@@ -2,6 +2,8 @@ package aurora.dreamiverse.sarga.ide.adapter.debugprotocol
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BreakpointBinding
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BreakpointUpdate
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSourceMapping
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import org.eclipse.lsp4j.debug.InitializeRequestArguments
@@ -144,4 +146,82 @@ class DapSourceFilesTest {
         assertNull(files.coordinates(seen.copy(range = Range(split, split))))
         assertNull(files.coordinates(seen.copy(range = Range(0, text.length + 1))))
     }
+
+    @Test
+    fun reportsTheProviderBindingOnlyWhenItsSavedSourceCanBeResolved() {
+        val text = "beginPractice()\nresolveContact()\nreviewLanding()\nsaveReplay()\n"
+        val file = Files.writeString(root.resolve("PracticeCourse.sarga"), text)
+        val native = Files.writeString(root.resolve("GeneratedCourse.cpp"), "void OnContact();\n")
+        val adapter = DapBreakpoints(DapSourceFiles(root.toUri(), InitializeRequestArguments()))
+        val request = courseBreakpoints(file)
+        // This provider reply is exercised here because the available Blender debugger is observe-only.
+        val capabilities = setOf("breakpoints.replace", "breakpoints.hit-count", "breakpoints.log")
+        val response =
+            adapter.apply(request, capabilities) { sent ->
+                val (contact, landing, replay) = sent.breakpoints
+                assertEquals("Contact at {contactDepth}", contact.logMessage)
+                val authoredEnd = text.indexOf('(', contact.location.range.start)
+                val authored = contact.location.copy(range = Range(contact.location.range.start, authoredEnd))
+                val generated = SourceSpan(native.toUri(), null, Range(5, 14))
+                val mapping = DebugSourceMapping("reviewed-course-build", generated, authored)
+                val pending =
+                    Diagnostic("breakpoint.waiting", "info", "Replay input is still loading.", null, null, null)
+                listOf(
+                    BreakpointBinding(contact, "bound", generated, null, mapping = mapping),
+                    BreakpointBinding(
+                        landing,
+                        "bound",
+                        null,
+                        null,
+                        authored = landing.location.copy(contentDigest = "older"),
+                    ),
+                    BreakpointBinding(replay, "pending", null, pending),
+                )
+            }
+        assertEquals(listOf(false, false, false, true, false, false), response.map { it.isVerified })
+        assertTrue(response[0].message.contains("positive integer"))
+        assertTrue(response[1].message.contains("Conditional breakpoints are unavailable"))
+        assertTrue(response[2].message.contains("typed SDK binding"))
+        val bound = response[3]
+        assertEquals(file.toRealPath().toString(), bound.source?.path)
+        assertEquals(2, bound.line)
+        assertEquals(2, bound.column)
+        assertEquals(2, bound.endLine)
+        assertEquals(15, bound.endColumn)
+        assertEquals("Waiting for a native binding.", response[4].message)
+        assertEquals("Replay input is still loading.", response[5].message)
+    }
 }
+
+private fun courseBreakpoints(file: Path): SetBreakpointsArguments =
+    SetBreakpointsArguments().apply {
+        source = Source().apply { path = file.toString() }
+        breakpoints =
+            arrayOf(
+                SourceBreakpoint().apply {
+                    line = 1
+                    hitCondition = "0"
+                },
+                SourceBreakpoint().apply {
+                    line = 1
+                    condition = "contactDepth > 0.1"
+                },
+                SourceBreakpoint().apply {
+                    line = 1
+                    mode = "thread-restricted"
+                },
+                SourceBreakpoint().apply {
+                    line = 2
+                    column = 2
+                    logMessage = "Contact at {contactDepth}"
+                },
+                SourceBreakpoint().apply {
+                    line = 3
+                    column = 1
+                },
+                SourceBreakpoint().apply {
+                    line = 4
+                    column = 1
+                },
+            )
+    }
