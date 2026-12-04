@@ -18,6 +18,7 @@ internal fun readDebugPage(
     sessionId: String,
     after: Long,
 ): Result<SdkDebugPage> {
+    require(after >= 0) { "Select a nonnegative debugger observation cursor." }
     val events = mutableListOf<JsonNode>()
     var terminal: JsonNode? = null
     val reply =
@@ -25,9 +26,10 @@ internal fun readDebugPage(
             require(terminal == null) { "Sarga returned a debugger record after the page response." }
             when (sdkIdeText(record, "type")) {
                 "event" -> {
+                    val sequence = record.debugLong("sequence")
                     require(
-                        sdkIdeText(record, "sessionId") == sessionId &&
-                            record.debugLong("sequence") == after + events.size + 1,
+                        sdkIdeText(record, "sessionId") == sessionId && sequence > after &&
+                            sequence - after == events.size.toLong() + 1,
                     ) { "Sarga returned an unrelated or out-of-order debugger checkpoint." }
                     events.add(record)
                 }
@@ -52,7 +54,8 @@ internal fun readDebugPage(
     val finished = page.required("terminal")
     require(
         reply.exitCode == 0 && sdkIdeText(page, "sessionId") == sessionId &&
-            finished.isBoolean && cursor == after + events.size && page.items("events").isEmpty,
+            finished.isBoolean && cursor >= after && cursor - after == events.size.toLong() &&
+            page.items("events").isEmpty,
     ) { "Sarga returned an inconsistent debugger page." }
     return Result.success(SdkDebugPage(events, cursor, finished.booleanValue()))
 }
@@ -64,9 +67,10 @@ internal fun DebugSnapshot.applyCheckpoint(event: JsonNode): DebugSnapshot {
         require(process == run.processId) { "Sarga returned a debugger event for another native process." }
     }
     val kind = sdkIdeText(event, "kind")
+    if (mode == "terminated" && checkpoint?.kind in terminalDebugCheckpoints) return this
     val phase =
         when (kind) {
-            "configuration" -> event.get("snapshot")?.let(::applyStop) ?: this
+            "configuration" -> event.get("snapshot")?.takeUnless(JsonNode::isNull)?.let(::applyStop) ?: this
             "stopped" -> applyStop(event.required("snapshot"))
             "continued" -> releaseStop("running")
             "checkpoint" -> this
@@ -97,6 +101,8 @@ internal fun DebugSnapshot.applyCheckpoint(event: JsonNode): DebugSnapshot {
         exitCode = event.path("exitCode").takeIf(JsonNode::isInt)?.intValue(),
     )
 }
+
+private val terminalDebugCheckpoints = setOf("terminated", "detached")
 
 internal fun DebugSnapshot.applyStop(stop: JsonNode): DebugSnapshot {
     val next = stop.debugLong("stopRevision")

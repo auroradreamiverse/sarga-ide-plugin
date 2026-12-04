@@ -77,7 +77,7 @@ internal class SdkNativeDebugger(
                 cancelThrough(operation::cancel)
                 val completed = operation.observe {}
                 ideFailure(completed, "sdk.debug-attach", "Sarga ended attachment without a debugger or diagnostic.")
-                    ?: acceptAttachment(run, binding, completed.required("result"), isCancelled)
+                    ?: acceptAttachment(run, binding, completed.required("result"), run.debuggerMode, isCancelled)
             }
         }
     }
@@ -86,6 +86,7 @@ internal class SdkNativeDebugger(
         run: SdkRunBinding,
         binding: Map<String, String>,
         result: JsonNode,
+        expectedMode: String,
         cancelled: Boolean,
     ): Result<DebugSnapshot> {
         require(
@@ -93,6 +94,9 @@ internal class SdkNativeDebugger(
                 result.required("binding") == sdkIdeJson.valueToTree<JsonNode>(binding),
         ) {
             "Sarga attached to a different run, process or SDK owner."
+        }
+        require(sdkIdeText(result, "mode") == expectedMode) {
+            "Sarga attached in a different debugger mode than the approved review."
         }
         val session = SdkDebugSession(run, result)
         return when {
@@ -191,7 +195,7 @@ internal class SdkNativeDebugger(
     override fun launch(request: DebugLaunchRequest): Operation<DebugSnapshot> =
         SdkOperation("debug.launch") {
             SdkDebugLaunch(channel).start(request, this) { run, binding, admission ->
-                acceptAttachment(run, binding, admission, isCancelled)
+                acceptAttachment(run, binding, admission, "interactive", isCancelled)
             }
         }
 

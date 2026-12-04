@@ -84,8 +84,10 @@ internal class SdkRunBinding(
             "authorizationRef" to UUID.randomUUID().toString(),
         )
 
+    val debuggerMode: String get() = if (world == null) "observe" else "interactive"
+
     fun reviewAttachment(binding: Map<String, String>): Result<Map<String, Any>> {
-        val mode = if (world == null) "observe" else "interactive"
+        val mode = debuggerMode
         val payload = mapOf("debugAttach" to mapOf("binding" to binding, "mode" to mode))
         return when (val plan = requests.query("run.plan", payload)) {
             is Result.Failure -> {

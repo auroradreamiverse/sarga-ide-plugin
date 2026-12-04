@@ -91,6 +91,9 @@ class SdkDebugCheckpointTest {
         assertEquals("terminated", delayed.mode)
         assertEquals(exited.revision, delayed.revision)
         assertNull(delayed.stoppedThreadId)
+        assertEquals(exited.exitCode, delayed.exitCode)
+        assertEquals(exited.checkpoint, delayed.checkpoint)
+        assertEquals(exited.diagnostics, delayed.diagnostics)
     }
 
     private fun recorded(): List<JsonNode> =

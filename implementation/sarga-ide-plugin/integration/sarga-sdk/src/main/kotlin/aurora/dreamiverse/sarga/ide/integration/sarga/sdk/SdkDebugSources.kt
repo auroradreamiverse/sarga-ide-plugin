@@ -13,8 +13,12 @@ internal class SdkDebugSources(
 ) {
     fun resolve(record: JsonNode): SdkDebugLocation {
         val evidence = sdkSourceEvidence(record, "authored")
+        val reported = record.get("nativeLocation")?.takeUnless(JsonNode::isNull)
+        val fingerprint = selected.run.nativeBinding?.buildFingerprint ?: selected.review.buildFingerprint
+        val matchingBuild = reported == null || record.path("buildFingerprint").textValue() == fingerprint
+        if (!matchingBuild) return SdkDebugLocation(null, null, null, evidence)
         val authoredRange = record.get("authoredRange")
-        val native = native(record, evidence)
+        val native = if (reported == null) legacyNative(evidence) else point(reported, evidence.generatedDigest)
         val authored =
             authoredRange
                 ?.let { range ->
@@ -27,16 +31,6 @@ internal class SdkDebugSources(
                 null
             }
         return SdkDebugLocation(native, authored.takeIf { native == null || mapping != null }, mapping, evidence)
-    }
-
-    private fun native(
-        record: JsonNode,
-        evidence: DebugSourceEvidence,
-    ): SourceSpan? {
-        val reported = record.get("nativeLocation") ?: return legacyNative(evidence)
-        val fingerprint = selected.run.nativeBinding?.buildFingerprint ?: selected.review.buildFingerprint
-        val location = reported.takeIf { record.path("buildFingerprint").textValue() == fingerprint }
-        return location?.let { point(it, evidence.generatedDigest) }
     }
 
     private fun point(

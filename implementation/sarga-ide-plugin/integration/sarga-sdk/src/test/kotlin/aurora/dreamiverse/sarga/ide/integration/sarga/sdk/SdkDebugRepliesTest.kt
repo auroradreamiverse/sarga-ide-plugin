@@ -5,6 +5,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugFrame
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
@@ -197,6 +198,85 @@ class SdkDebugRepliesTest {
         assertThrows(
             IllegalArgumentException::class.java,
         ) { replies.decode(stopped, command, "continue", state("pausing")) }
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "verified",
+            "legacy generated location",
+            "foreign build",
+            "missing build pin",
+            "changed generated file",
+            "changed authored file",
+            "no generated digest",
+            "invalid native line",
+        ],
+    )
+    fun mapsOnlySourceLocationsThatBelongToTheSavedBuild(scenario: String) {
+        val project = root.toRealPath()
+        val authoredPath = project.resolve("distance-assertions.sarga")
+        checkNotNull(javaClass.getResourceAsStream("/sdk-test-matrices/distance-assertions.sarga"))
+            .use { Files.copy(it, authoredPath) }
+        val nativePath =
+            Files.writeString(
+                project.resolve("generated-distance.py"),
+                "def check_distance(actual, expected):\n    return actual == expected\n",
+            )
+        val stack = response("stack")
+        val evidence = stack.items("frames").first().required("source") as ObjectNode
+        evidence.put("buildFingerprint", current.run.sdkReview?.buildFingerprint)
+        evidence.put("generatedDigest", artefactDigest(nativePath))
+        evidence
+            .putObject("nativeLocation")
+            .put("file", nativePath.toString())
+            .put("line", 2)
+            .put("column", 5)
+        val document = SdkEditorDocument.readSaved(project, authoredPath.toUri(), null)
+        evidence.set<JsonNode>("authoredRange", sdkIdeJson.valueToTree(document.wireRange(Range(0, 0))))
+        when (scenario) {
+            "legacy generated location" -> {
+                evidence.putNull("nativeLocation").put("firstLine", 2)
+                evidence.put("nativeInputId", nativePath.toUri().toASCIIString())
+            }
+
+            "foreign build" -> {
+                evidence.put("buildFingerprint", "other-build")
+            }
+
+            "missing build pin" -> {
+                evidence.remove("buildFingerprint")
+            }
+
+            "changed generated file" -> {
+                Files.writeString(nativePath, "modified after the stop")
+            }
+
+            "changed authored file" -> {
+                Files.writeString(authoredPath, "modified after the stop")
+            }
+
+            "no generated digest" -> {
+                evidence.remove("generatedDigest")
+            }
+
+            "invalid native line" -> {
+                (evidence.required("nativeLocation") as ObjectNode).put("line", 0)
+            }
+        }
+
+        val frame = replies.decode(current, command, "stack", stack).frames.first()
+        val linked = scenario in setOf("verified", "legacy generated location")
+        val authoredOnly = scenario in setOf("changed generated file", "invalid native line")
+        val nativeOnly = scenario in setOf("changed authored file", "no generated digest")
+        assertEquals(nativePath.toUri().takeIf { linked || nativeOnly }, frame.native?.uri)
+        assertEquals(authoredPath.toUri().takeIf { linked || authoredOnly }, frame.authored?.uri)
+        if (linked) {
+            assertEquals(current.run.build.identity, frame.mapping?.buildIdentity)
+        } else {
+            assertNull(frame.mapping)
+        }
+        assertEquals(sdkIdeText(evidence, "unitId"), frame.sourceEvidence?.unitId)
     }
 
     private fun response(action: String): ObjectNode = observed.required(action).deepCopy<ObjectNode>()
