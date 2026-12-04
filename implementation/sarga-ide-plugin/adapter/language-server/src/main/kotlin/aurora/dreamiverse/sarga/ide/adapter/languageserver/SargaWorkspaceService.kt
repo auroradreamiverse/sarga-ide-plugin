@@ -153,10 +153,11 @@ internal class SargaWorkspaceService(
 
     @Synchronized
     fun remove(root: URI) {
-        val directory =
-            localPath(root)?.let { runCatching { it.toRealPath().toUri() }.getOrDefault(it.toUri()) } ?: return
+        val path = localPath(root) ?: return
+        val opened = aliases[path] ?: runCatching { path.toRealPath() }.getOrDefault(path)
+        val directory = roots.firstOrNull { localPath(it) == opened } ?: root
         roots.remove(directory)
-        aliases.values.removeAll { it.toUri() == directory }
+        aliases.values.removeAll { it == opened }
         changedGraphs.remove(directory)
         snapshots.remove(directory)?.let { projects.close(it.workspace) }
         changed(ProjectChange(directory, null, emptyList()))

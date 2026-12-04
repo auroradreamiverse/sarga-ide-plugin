@@ -53,6 +53,31 @@ class LspSourceMappingTest {
     }
 
     @Test
+    fun `keeps source offsets exact across mixed editor line endings`() {
+        val text = "lens\rpose\n🎮\r\n"
+        val file = root.resolve("StudioLens.sarga").toUri()
+        val documents = LspDocuments()
+        val document = documents.open(file, 1, text)
+        val positions = document.positions
+        assertEquals(Position(1, 0), positions.position(text.indexOf("pose")))
+        val marker = text.indexOf("🎮")
+        assertEquals(Position(2, 0), positions.position(marker))
+        assertNull(positions.position(marker + 1))
+        assertEquals(text.length, positions.offset(Position(3, 0)))
+        assertNull(positions.offset(Position(3, 1)))
+        assertNull(positions.offset(Position(4, 0)))
+        assertNull(positions.offsets(Range(Position(2, 0), Position(1, 0))))
+        assertNull(positions.offsets(Range(Position(0, 0), Position(4, 0))))
+        assertNull(documents.change(file, 2, emptyList()))
+        assertNull(
+            documents.change(root.resolve("closed.sarga").toUri(), 2, listOf(TextDocumentContentChangeEvent("lens"))),
+        )
+        assertSame(document, documents.get(file))
+        val changed = documents.change(file, 2, listOf(TextDocumentContentChangeEvent("val lens = camera")))
+        assertEquals("val lens = camera", changed?.text)
+    }
+
+    @Test
     fun `projects a reviewed Kotlin completion and import edit into the same source revision`() {
         val uri = root.resolve("Preview.sarga").toUri()
         val target = TargetRef(WorkspaceRef("shot", root.toUri(), 11), ":", "preview", "sarga", "graph",
@@ -181,6 +206,43 @@ class LspSourceMappingTest {
             assertEquals(mapped, mapper.diagnostic(diagnostic, source)?.severity)
             assertNull(mapper.diagnostic(diagnostic.copy(authored = authored.copy(uri = unrelated.toUri())), source))
         }
+    }
+
+    @Test
+    fun `maps alias edits to the exact editor buffer and rejects ambiguous or closed sources`() {
+        val studio = Files.createDirectory(root.resolve("camera")).toRealPath()
+        val linked = Files.createSymbolicLink(root.resolve("workspace-alias"), studio)
+        val source = Files.writeString(studio.resolve("Lens.sarga"), "val power = 1").toUri()
+        val alias = linked.resolve("Lens.sarga").toUri()
+        val companion = studio.resolve("Rig.sarga").toUri()
+        val documents = LspDocuments()
+        val opened = documents.open(alias, 2, "val power = 2", source)
+        val direct = documents.open(source, 1, "val power = 1")
+        documents.open(companion, 3, "val rig = camera")
+        val mapper = LspSourceMapping(documents)
+        val selected = SourceSpan(source, 2, SourceRange(4, 9))
+        val addition = SourceEdit(SourceSpan(companion, 3, SourceRange(4, 7)), "studioRig")
+        val edits = listOf(SourceEdit(selected, "focalPower"), addition)
+        assertNull(mapper.location(selected, studio.toUri()))
+        assertNull(mapper.location(selected, studio.toUri(), direct))
+        assertEquals(alias.toString(), mapper.location(selected, studio.toUri(), opened)?.uri)
+        val preview = checkNotNull(mapper.workspaceEdit(edits, opened))
+        assertEquals(
+            alias.toString(),
+            preview.documentChanges
+                .first()
+                .left.textDocument.uri,
+        )
+        assertEquals(
+            2,
+            preview.documentChanges
+                .first()
+                .left.textDocument.version,
+        )
+        documents.close(companion)
+        assertNull(mapper.workspaceEdit(edits, opened))
+        documents.close(source)
+        assertEquals(alias.toString(), mapper.location(selected, studio.toUri())?.uri)
     }
 
     @Test

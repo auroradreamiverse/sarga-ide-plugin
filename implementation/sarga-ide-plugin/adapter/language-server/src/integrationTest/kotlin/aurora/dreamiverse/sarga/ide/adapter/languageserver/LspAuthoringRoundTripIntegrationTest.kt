@@ -4,6 +4,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.Gson
 import org.eclipse.lsp4j.ClientCapabilities
+import org.eclipse.lsp4j.CodeActionContext
+import org.eclipse.lsp4j.CodeActionParams
 import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.CompletionParams
 import org.eclipse.lsp4j.DeclarationParams
@@ -80,6 +82,7 @@ class LspAuthoringRoundTripIntegrationTest {
             val completed = assertUnsavedAuthoring(service, editor, document, source, use)
             assertReferences(service, document, source, use)
             assertTypedNavigation(service, document, source, use)
+            assertInvalidPositionIsRejected(service, document, source)
             assertFormatAndFold(service, editor, document, source)
             assertRevisionChange(service, editor, document, source, completed)
             assertEquals(saved, Files.readString(path))
@@ -87,12 +90,34 @@ class LspAuthoringRoundTripIntegrationTest {
         }
     }
 
+    @Test
+    fun refusesRenameForAnEditorWithoutVersionedWorkspaceEdits() {
+        val project = scaffold().toRealPath()
+        val path = project.resolve("src/main/sarga/example/Main.sarga")
+        val saved = Files.readString(path)
+        val source = saved + BAND_AUTHORING_SOURCE
+        val document = TextDocumentIdentifier(path.toUri().toString())
+        session { server, editor ->
+            selectProject(server, editor, project, supportsVersionedEdits = false)
+            registeredAuthoringFeatures(editor, AUTHORING_FEATURES - "rename")
+            val service = server.textDocumentService
+            service.didOpen(
+                DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, source)),
+            )
+            assertEquals(SOURCE_VERSION, editor.diagnostics.next().version)
+            val use = position(source, source.lastIndexOf("shadeValue") + 1)
+            assertNull(await(service.rename(RenameParams(document, use, "keyLightShade"))))
+            assertEquals(saved, Files.readString(path))
+        }
+    }
+
     private fun selectProject(
         server: TestServer,
         editor: Editor,
         project: Path,
+        supportsVersionedEdits: Boolean = true,
     ): TargetRef {
-        val params = initialize(project).apply { capabilities = authoringCapabilities() }
+        val params = initialize(project).apply { capabilities = authoringCapabilities(supportsVersionedEdits) }
         await(server.initialize(params))
         server.initialized(InitializedParams())
         val workspace = checkNotNull(editor.changes.next().project).workspace
@@ -106,7 +131,10 @@ class LspAuthoringRoundTripIntegrationTest {
         return target
     }
 
-    private fun registeredAuthoringFeatures(editor: Editor): Set<String> {
+    private fun registeredAuthoringFeatures(
+        editor: Editor,
+        advertised: Set<String> = AUTHORING_FEATURES,
+    ): Set<String> {
         val watched =
             editor.registrations
                 .next()
@@ -119,16 +147,6 @@ class LspAuthoringRoundTripIntegrationTest {
                 .registrations
                 .map { it.method }
                 .toSet()
-        val advertised =
-            setOf(
-                "completion",
-                "semanticTokens",
-                "definition",
-                "hover",
-                "rename",
-                "documentSymbol",
-                "rangeFormatting",
-            )
         assertEquals(advertised.map { "textDocument/$it" }.toSet(), features)
         return features
     }
@@ -175,17 +193,36 @@ class LspAuthoringRoundTripIntegrationTest {
         completed: CompletionItem,
     ) {
         val nextVersion = SOURCE_VERSION + 1
+        val invalid = source + "val previewExposure: Int = \"bright\"\n"
         service.didChange(
             DidChangeTextDocumentParams(
                 VersionedTextDocumentIdentifier(document.uri, nextVersion),
-                listOf(TextDocumentContentChangeEvent(source + "\n")),
+                listOf(TextDocumentContentChangeEvent(invalid)),
             ),
         )
-        assertEquals(nextVersion, editor.diagnostics.next().version)
+        val diagnostic = editor.diagnostics.next()
+        assertEquals(document.uri, diagnostic.uri)
+        assertEquals(nextVersion, diagnostic.version)
+        val line = position(invalid, invalid.indexOf("previewExposure")).line
+        assertTrue(
+            diagnostic.diagnostics.any { it.severity == DiagnosticSeverity.Error && it.range.start.line == line },
+        )
         val failure = assertThrows(ExecutionException::class.java) { await(service.resolveCompletionItem(completed)) }
         val changed = assertInstanceOf(ResponseErrorException::class.java, failure.cause)
         assertEquals(ResponseErrorCode.ContentModified.value, changed.responseError.code)
+        val restored = nextVersion + 1
+        service.didChange(
+            DidChangeTextDocumentParams(
+                VersionedTextDocumentIdentifier(document.uri, restored),
+                listOf(TextDocumentContentChangeEvent(source)),
+            ),
+        )
+        val saved = editor.diagnostics.next()
+        assertEquals(restored, saved.version)
+        assertFalse(saved.diagnostics.any { it.severity == DiagnosticSeverity.Error })
         service.didClose(DidCloseTextDocumentParams(document))
+        val lookup = await(service.completion(CompletionParams(document, Position(0, 0))))
+        assertTrue(lookup.left.isEmpty())
         assertTrue(
             editor.diagnostics
                 .next()
@@ -258,15 +295,24 @@ class LspAuthoringRoundTripIntegrationTest {
         return project
     }
 
-    private fun authoringCapabilities(): ClientCapabilities =
-        Gson().fromJson(
-            """{"workspace":{"didChangeWatchedFiles":{"dynamicRegistration":true},"workspaceEdit":{"documentChanges":true}},
-              "textDocument":{"completion":{"dynamicRegistration":true,"completionItem":{"snippetSupport":true}},
-              "semanticTokens":{"dynamicRegistration":true},"definition":{"dynamicRegistration":true},
-              "hover":{"dynamicRegistration":true},"rename":{"dynamicRegistration":true},
-              "documentSymbol":{"dynamicRegistration":true},"rangeFormatting":{"dynamicRegistration":true}}}""",
-            ClientCapabilities::class.java,
-        )
+    private fun authoringCapabilities(supportsVersionedEdits: Boolean): ClientCapabilities {
+        val textDocument =
+            (AUTHORING_FEATURES + "codeAction").associateWith { feature ->
+                if (feature == "completion") {
+                    mapOf("dynamicRegistration" to true, "completionItem" to mapOf("snippetSupport" to true))
+                } else {
+                    mapOf("dynamicRegistration" to true)
+                }
+            }
+        val workspace =
+            mapOf(
+                "didChangeWatchedFiles" to mapOf("dynamicRegistration" to true),
+                "workspaceEdit" to mapOf("documentChanges" to supportsVersionedEdits),
+            )
+        val capabilities = mapOf("workspace" to workspace, "textDocument" to textDocument)
+        val json = Gson()
+        return json.fromJson(json.toJsonTree(capabilities), ClientCapabilities::class.java)
+    }
 }
 
 private fun assertReferences(
@@ -312,6 +358,30 @@ private fun assertTypedNavigation(
     val hint =
         await(service.inlayHint(InlayHintParams(document, Range(Position(0, 0), position(source, source.length)))))
     assertTrue(hint.any { it.label.left.contains("Int") })
+}
+
+private fun assertInvalidPositionIsRejected(
+    service: TextDocumentService,
+    document: TextDocumentIdentifier,
+    source: String,
+) {
+    val last = position(source, source.length)
+    val invalid = Position(last.line + 1, 0)
+    val unseen = await(service.completion(CompletionParams(document, invalid)))
+    assertTrue(unseen.left.isEmpty())
+    assertTrue(await(service.definition(DefinitionParams(document, invalid))).left.isEmpty())
+    assertTrue(await(service.references(ReferenceParams(document, invalid, ReferenceContext(true)))).isEmpty())
+    assertTrue(await(service.documentHighlight(DocumentHighlightParams(document, invalid))).isEmpty())
+    assertNull(await(service.hover(HoverParams(document, invalid))))
+    assertNull(await(service.signatureHelp(SignatureHelpParams(document, invalid))))
+    assertNull(await(service.rename(RenameParams(document, invalid, "keyLightShade"))))
+    val beyondSource = Range(last, invalid)
+    val options = FormattingOptions(INDENT_SIZE, true)
+    assertTrue(await(service.rangeFormatting(DocumentRangeFormattingParams(document, options, beyondSource))).isEmpty())
+    assertTrue(await(service.inlayHint(InlayHintParams(document, beyondSource))).isEmpty())
+    val context = CodeActionContext(emptyList())
+    assertTrue(await(service.codeAction(CodeActionParams(document, beyondSource, context))).isEmpty())
+    assertTrue(await(service.codeAction(CodeActionParams(document, Range(last, last), context))).isEmpty())
 }
 
 private fun assertFormatAndFold(
@@ -365,3 +435,23 @@ private const val BAND_AUTHORING_SOURCE =
         "fun recordingLens(): LensCalibration {\n    val calibrated = StudioLens()\n" +
         "    val reading = calibrated.focalPower(4)\n" +
         "    check(reading > 0)\n    return calibrated\n}\n"
+
+private val AUTHORING_FEATURES =
+    setOf(
+        "completion",
+        "semanticTokens",
+        "definition",
+        "hover",
+        "rename",
+        "documentSymbol",
+        "rangeFormatting",
+        "signatureHelp",
+        "declaration",
+        "typeDefinition",
+        "implementation",
+        "references",
+        "documentHighlight",
+        "foldingRange",
+        "inlayHint",
+        "formatting",
+    )

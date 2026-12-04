@@ -191,6 +191,7 @@ class LanguageServerIntegrationTest {
         val properties = Files.writeString(studio.resolve("gradle.properties"), "sarga.dialect=kotlin\n")
         val folder = WorkspaceFolder(location.toString(), "storyboard-studio")
         session { server, editor ->
+            server.initialized(InitializedParams())
             protocolFailure(ResponseErrorCode.ServerNotInitialized, server.openProject(OpenProject(location)))
             val params = initialize().apply { rootUri = location.toString() }
             protocolReply(server.initialize(params))
@@ -208,17 +209,21 @@ class LanguageServerIntegrationTest {
             server.workspaceService.didChangeConfiguration(DidChangeConfigurationParams(JsonObject()))
             val configured = checkNotNull(editor.changes.next().project)
             assertEquals(SourceDialect.JAVA, configured.dialect)
+            val moved = Files.move(studio, studio.resolveSibling("moved-studio"))
             val change = WorkspaceFoldersChangeEvent(emptyList(), listOf(folder))
             server.workspaceService.didChangeWorkspaceFolders(DidChangeWorkspaceFoldersParams(change))
             assertNull(editor.changes.next().project)
             val removed = protocolReply(server.currentProject(configured.workspace))
             assertEquals("workspace.revision", removed.diagnostics.single().code)
+            Files.move(moved, studio)
             server.workspaceService.didChangeWorkspaceFolders(
                 DidChangeWorkspaceFoldersParams(WorkspaceFoldersChangeEvent(listOf(folder), emptyList())),
             )
             val reopened = checkNotNull(editor.changes.next().project)
             assertNotEquals(configured.workspace.id, reopened.workspace.id)
             assertEquals(SourceDialect.JAVA, reopened.dialect)
+            protocolReply(server.shutdown())
+            protocolFailure(ResponseErrorCode.InvalidRequest, server.currentProject(reopened.workspace))
         }
     }
 
