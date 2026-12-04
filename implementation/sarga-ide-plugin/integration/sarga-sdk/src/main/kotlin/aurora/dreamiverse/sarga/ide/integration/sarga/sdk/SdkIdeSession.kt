@@ -48,11 +48,18 @@ internal class SdkIdeSession(
         operations: Set<String>,
         requireTarget: Boolean,
     ): Result<CapabilitySet> =
-        exchange(target, projectScoped = true) { requests, graph ->
-            if (requireTarget && graph == null) {
-                sdkFailure("sdk.capability-target", "Select a target from the published Sarga project declarations.")
-            } else {
-                requests.capabilities(operations)
+        if (target.workspace != channel.workspace) {
+            sdkFailure("sdk.workspace", "Select the active IDE workspace revision.")
+        } else {
+            exchange(target, projectScoped = true) { requests, graph ->
+                if (requireTarget && graph == null) {
+                    sdkFailure(
+                        "sdk.capability-target",
+                        "Select a target from the published Sarga project declarations.",
+                    )
+                } else {
+                    requests.capabilities(operations)
+                }
             }
         }
 
@@ -170,7 +177,7 @@ internal class SdkIdeSession(
 
     private fun declarationsRevision(): String? {
         val declarations = root.resolve("sarga.project.json")
-        if (Files.notExists(declarations)) return null
+        if (Files.notExists(declarations, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return null
         require(Files.isRegularFile(declarations, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             "The active Sarga project declarations must be a regular file in the workspace."
         }

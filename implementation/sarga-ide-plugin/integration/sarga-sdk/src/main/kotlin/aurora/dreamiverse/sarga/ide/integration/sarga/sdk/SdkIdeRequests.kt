@@ -43,7 +43,7 @@ internal class SdkIdeRequests(
 
                 is Result.Success -> {
                     pages.add(reply.value)
-                    cursor = reply.value.path("nextCursor").textValue()
+                    cursor = if (reply.value.hasNonNull("nextCursor")) sdkIdeText(reply.value, "nextCursor") else null
                     require(cursor == null || seen.add(cursor)) { "Sarga repeated a capability catalogue cursor." }
                 }
             }

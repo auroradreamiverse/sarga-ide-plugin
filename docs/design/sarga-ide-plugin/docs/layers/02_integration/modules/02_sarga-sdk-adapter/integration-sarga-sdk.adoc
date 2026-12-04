@@ -62,7 +62,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAFPoAABBICAIAAAApfVSTAAAALWV
 |`SdkConnection`
 |Class
 |`integration.sarga-sdk`
-|Pins one workspace’s selected SDK session. Process admission and workspace closure share a lock so closure stops registered processes and rejects new commands. Resolves each output directory inside the bound workspace before creating its children and reports an existing file that blocks the directory.
+|Pins one workspace’s selected SDK session. Process admission and workspace closure share a lock. Closure gives registered SDK processes and their owned descendants time to exit and force-stops those that remain. Closed connections reject new commands. Resolves each output directory inside the bound workspace before creating its children and reports an existing file that blocks the directory.
 |`handle: String` +
 `workspace: WorkspaceRef` +
 `revision: String` +
@@ -138,7 +138,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABRIAAAbqCAIAAAAy6hsMAAAAAXN
 
 |`SdkIdeSession`
 |Class
-|Starts a foreground `sarga ide serve` process for the published project directory selected within the workspace revision. Checks the readiness schema, project URI and SDK identity. Sends each UTF-8 envelope to `sarga ide request` and verifies the correlated response. Terminates a host whose announcement fails.
+|Starts a foreground `sarga ide serve` process for the published project directory selected within the workspace revision. Checks the readiness schema, project URI and SDK identity. Capability discovery uses the active workspace revision and rejects project declaration aliases. Sends each UTF-8 envelope to `sarga ide request` and verifies the correlated response. Terminates a host whose announcement fails.
 |`request(target, operation, payload, projectScoped)` +
 `capabilities(target, operations, requireTarget)` +
 `projectRequests(target, includeTarget)` +
@@ -255,7 +255,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABuoAAATJCAIAAAC+NNfRAAAAAXN
 
 |`SdkIdeRequests`
 |Class
-|Pins the session and declared project scope. Encodes requests, checks request IDs and the response schema, and distinguishes accepted operations from completed queries.
+|Pins the session and declared project scope. Encodes requests, checks request IDs and the response schema, and distinguishes accepted operations from completed queries. Each capability continuation must be an SDK-issued text cursor.
 |`query(operation, payload)` +
 `start(operation, payload)` +
 `observe(payload, onRecord)`

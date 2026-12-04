@@ -1,0 +1,158 @@
+package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import com.fasterxml.jackson.databind.node.ObjectNode
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import java.nio.file.Path
+
+/** Exercises protocol failures the real SDK's Course build cannot be instructed to emit. */
+@EnabledOnOs(OS.LINUX, OS.MAC)
+class SdkIdeOperationTransportTest {
+    @TempDir
+    lateinit var root: Path
+
+    private lateinit var replay: SdkRequestReplay
+    private lateinit var records: List<ObjectNode>
+    private lateinit var reference: ObjectNode
+
+    @BeforeEach
+    fun loadTheNativeCourseBuildExchange() {
+        replay = SdkRequestReplay(root, "course")
+        records =
+            checkNotNull(javaClass.getResourceAsStream("/sdk-build-observations/events.json"))
+                .use { sdkIdeJson.readTree(it).map { record -> record as ObjectNode } }
+        reference =
+            sdkIdeJson
+                .createObjectNode()
+                .put("operationId", sdkIdeText(records.last(), "operationId"))
+                .put("hostGeneration", replay.requests.exportScope.first)
+                .put("admittedRevision", replay.target.graphFingerprint)
+    }
+
+    @AfterEach
+    fun closeWorkspaceBinding() = replay.close()
+
+    @ParameterizedTest
+    @CsvSource(
+        "foreign generation,Sarga admitted the operation in a different host generation.",
+        "foreign ID,Sarga returned inconsistent operation identities.",
+        "wrong exit,Sarga returned success with a nonzero IDE request exit status.",
+        "empty response,The Sarga IDE request exited with code 1 without a response.",
+    )
+    fun refusesUncorrelatedBuildAdmission(
+        scenario: String,
+        message: String,
+    ) {
+        val acceptance = accepted()
+        when (scenario) {
+            "foreign generation" -> reference.put("hostGeneration", "other-host")
+            "foreign ID" -> acceptance.put("operationId", "other-operation")
+        }
+        replay.records(
+            "build.start",
+            if (scenario == "empty response") emptyList() else listOf(acceptance),
+            if (scenario == "wrong exit" || scenario == "empty response") 1 else 0,
+        )
+        val failure =
+            assertThrows(IllegalArgumentException::class.java) {
+                replay.requests.start("build.start", selection())
+            }
+        assertEquals(message, failure.message)
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "foreign event,Sarga returned an unrelated operation event.",
+        "fractional sequence,Sarga returned an out-of-order operation event.",
+        "sequence gap,Sarga returned an out-of-order operation event.",
+        "after terminal,Sarga returned an IDE record after the terminal response.",
+        "foreign terminal,Sarga ended a different operation.",
+        "missing identity,Sarga ended a different operation.",
+        "success exit,Sarga returned an inconsistent operation exit status.",
+        "missing terminal,The Sarga IDE request exited with code 1 without a response.",
+    )
+    fun refusesAnUncorrelatedOrIncompleteBuildStream(
+        scenario: String,
+        message: String,
+    ) {
+        val operation = admit()
+        val terminal = records.last()
+        when (scenario) {
+            "foreign event" -> records.first().put("operationId", "other-operation")
+            "fractional sequence" -> records.first().put("sequence", 1.5)
+            "sequence gap" -> records[1].put("sequence", 3)
+            "foreign terminal" -> terminal.put("operationId", "other-operation")
+            "missing identity" -> terminal.remove("operationId")
+        }
+        val stream =
+            when (scenario) {
+                "after terminal" -> records + listOf(records.first())
+                "missing terminal" -> records.dropLast(1)
+                else -> records
+            }
+        val exit = if (scenario == "success exit" || scenario == "missing terminal") 1 else 0
+        replay.records("operation.observe", stream, exit)
+        val delivered = mutableListOf<Long>()
+        val failure =
+            assertThrows(IllegalArgumentException::class.java) {
+                operation.observe { delivered.add(it.path("sequence").longValue()) }
+            }
+        assertEquals(message, failure.message)
+        when (scenario) {
+            "foreign event", "fractional sequence" -> assertEquals(emptyList<Long>(), delivered)
+            "sequence gap" -> assertEquals(listOf(1L), delivered)
+            else -> assertEquals(listOf(1L, 2L, 3L, 4L), delivered)
+        }
+    }
+
+    @Test
+    fun keepsTheOriginalAdmissionForCancellationAndObservation() {
+        val operation = admit()
+        replay.respond("operation.cancel", sdkIdeJson.createObjectNode().put("operationId", "other-operation"))
+        replay.respond("operation.cancel", sdkIdeJson.createObjectNode().put("operationId", operation.id))
+        replay.respond(
+            "operation.cancel",
+            sdkIdeJson.createObjectNode().put("operationId", operation.id).put("cancellationRequested", true),
+        )
+        val terminal = records.last().put("status", "cancelled").putNull("result")
+        terminal.remove("operationId")
+        replay.records("operation.observe", listOf(terminal), 130)
+        repeat(2) {
+            val failure = operation.cancel() as Result.Failure
+            assertEquals("sdk.ide-cancel", failure.diagnostics.single().code)
+        }
+        assertEquals(Unit, (operation.cancel() as Result.Success).value)
+        val observed = operation.observe { error("The cancelled build produced no events.") }
+        assertEquals("cancelled", sdkIdeText(observed, "status"))
+        for (index in 1..4) assertEquals(reference, replay.payload(index).required("operation"))
+    }
+
+    private fun accepted(): ObjectNode =
+        sdkIdeJson
+            .createObjectNode()
+            .put("status", "accepted")
+            .put("operationId", sdkIdeText(reference, "operationId"))
+            .set<ObjectNode>("result", reference)
+
+    private fun admit(): SdkIdeOperation {
+        replay.records("build.start", listOf(accepted()), 0)
+        return (replay.requests.start("build.start", selection()) as Result.Success).value
+    }
+
+    private fun selection(): Map<String, Any> =
+        mapOf(
+            "actionId" to "plan-archive",
+            "variantId" to "jvm",
+            "profileId" to "local-jvm",
+            "roleIds" to listOf("main"),
+        )
+}

@@ -8,8 +8,11 @@ import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 internal data class SdkReply(
     val exitCode: Int,
@@ -173,9 +176,27 @@ class SdkConnection internal constructor(
 
         internal fun terminate(process: Process) {
             if (!process.isAlive) return
-            process.descendants().use { descendants -> descendants.forEach { it.destroy() } }
-            process.destroy()
+            val owned = process.descendants().use { it.toList() } + listOf(process.toHandle())
+            val exited = CompletableFuture.allOf(*owned.map(ProcessHandle::onExit).toTypedArray())
+            owned.forEach { it.destroy() }
+            if (!awaitExit(exited)) {
+                owned.filter(ProcessHandle::isAlive).forEach { it.destroyForcibly() }
+                awaitExit(exited)
+            }
         }
+
+        private fun awaitExit(exited: CompletableFuture<Void>): Boolean =
+            try {
+                exited.get(EXIT_GRACE_MILLIS, TimeUnit.MILLISECONDS)
+                true
+            } catch (_: TimeoutException) {
+                false
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            }
+
+        private const val EXIT_GRACE_MILLIS = 750L
 
         private fun spawn(
             executable: Path,
