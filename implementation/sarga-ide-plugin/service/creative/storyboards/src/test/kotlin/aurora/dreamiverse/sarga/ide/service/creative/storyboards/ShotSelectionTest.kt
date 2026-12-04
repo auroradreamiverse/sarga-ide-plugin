@@ -32,10 +32,22 @@ class ShotSelectionTest {
         assertEquals("storyboard.time-ambiguous",
             (selector.atTime(view, Duration.ofMillis(1000)) as Result.Failure).diagnostics.single().code)
         val static = hero.copy(start = null)
-        val saved = view.copy(shots = listOf(static))
+        val saved = view.copy(shots = listOf(static, profile.copy(length = null)))
         assertEquals(Result.Success(static), selector.select(saved, static.id))
         assertEquals("storyboard.timeline-unavailable",
             (selector.atTime(saved, Duration.ZERO) as Result.Failure).diagnostics.single().code)
+    }
+
+    @Test
+    fun refusesUnknownEntriesAndPositionsBeforeTheReviewTimeline() {
+        val hero = shot("hero", 0, 1000)
+        val view = StoryboardView(board, "Product review", board.identity, listOf(hero), emptyList())
+        val unknown = selector.select(view, "deleted-entry") as Result.Failure
+        assertEquals("storyboard.shot", unknown.diagnostics.single().code)
+        val invalid = selector.atTime(view, Duration.ofMillis(-1)) as Result.Failure
+        assertEquals("storyboard.time", invalid.diagnostics.single().code)
+        val gap = selector.atTime(view, Duration.ZERO) as Result.Failure
+        assertEquals("storyboard.time", gap.diagnostics.single().code)
     }
 
     private fun shot(id: String, position: Int, start: Long): StoryboardShot =

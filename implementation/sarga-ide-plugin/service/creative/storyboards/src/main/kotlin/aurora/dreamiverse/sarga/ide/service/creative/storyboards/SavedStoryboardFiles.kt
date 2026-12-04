@@ -15,6 +15,20 @@ import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.HexFormat
 
+private const val MAX_BYTES = 4 * 1024 * 1024
+private val json: ObjectMapper =
+    JsonMapper
+        .builder()
+        .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+        .build()
+private val yaml: LoadSettings =
+    LoadSettings
+        .builder()
+        .setMaxAliasesForCollections(0)
+        .setCodePointLimit(MAX_BYTES)
+        .build()
+
 /** Worktree containment and bounded reads for saved board declarations. */
 internal class SavedStoryboardFiles(private val workspace: Path) {
     fun resolve(base: Path, relative: String): Path = inside(declaredPath(base, relative))
@@ -52,13 +66,6 @@ internal class SavedStoryboardFiles(private val workspace: Path) {
     }
 
     fun hash(bytes: ByteArray): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
-
-    private companion object {
-        const val MAX_BYTES = 4 * 1024 * 1024
-        val json: ObjectMapper = JsonMapper.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
-            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build()
-        val yaml: LoadSettings = LoadSettings.builder().setMaxAliasesForCollections(0).setCodePointLimit(MAX_BYTES).build()
-    }
 }
 
 internal fun JsonNode.text(name: String): String? =

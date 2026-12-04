@@ -11,6 +11,8 @@ import java.math.BigInteger
 import java.nio.file.Path
 import java.time.Duration
 
+private val nanosPerSecond = BigInteger.valueOf(1_000_000_000)
+
 /** Presents the persisted board's ordinary document fields without resolving Sarga models or timelines. */
 internal class SavedStoryboardView(private val files: SavedStoryboardFiles, private val roots: Map<String, Path>) {
     fun project(document: JsonNode, ref: ArtefactRef): StoryboardView {
@@ -81,13 +83,10 @@ internal class SavedStoryboardView(private val files: SavedStoryboardFiles, priv
         require(numerator.signum() >= 0 && denominator.signum() > 0) { "The saved storyboard hold is invalid." }
         val parts = numerator.divideAndRemainder(denominator)
         return try {
-            Duration.ofSeconds(parts[0].longValueExact(), parts[1].multiply(nanos).divide(denominator).longValueExact())
+            val nanos = parts[1].multiply(nanosPerSecond).divide(denominator)
+            Duration.ofSeconds(parts[0].longValueExact(), nanos.longValueExact())
         } catch (failure: ArithmeticException) {
             throw IllegalArgumentException("The saved storyboard hold is out of range.", failure)
         }
-    }
-
-    private companion object {
-        val nanos: BigInteger = BigInteger.valueOf(1_000_000_000)
     }
 }

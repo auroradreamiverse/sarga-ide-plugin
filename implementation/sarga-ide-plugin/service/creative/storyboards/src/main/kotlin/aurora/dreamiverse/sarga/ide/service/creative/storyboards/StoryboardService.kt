@@ -16,6 +16,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 
+private val savedFormats = setOf("storyboard-json", "storyboard-yaml")
+
 /** Validates exact board selection and user approval before invoking the storyboard SDK. */
 @Suppress("TooManyFunctions") // Keeps the board selection and reviewed production rules in the same service.
 class StoryboardService(private val sdk: SdkStoryboardAccess) : StoryboardPort {
@@ -167,10 +169,6 @@ class StoryboardService(private val sdk: SdkStoryboardAccess) : StoryboardPort {
         failure.diagnostics.isNotEmpty() && failure.diagnostics.all { it.code == "sdk.unsupported" }
 
     private fun wrongScope() = storyboardFailure("storyboard.scope", "The returned storyboard does not match the selected target or revision.")
-
-    private companion object {
-        val savedFormats = setOf("storyboard-json", "storyboard-yaml")
-    }
 }
 
 internal fun validRef(ref: ArtefactRef): Boolean =

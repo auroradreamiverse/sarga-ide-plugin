@@ -1,0 +1,142 @@
+package aurora.dreamiverse.sarga.ide.service.creative.storyboards
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+
+@EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "SARGA_STORYBOARD_REVIEW_PROJECT", matches = ".+")
+@Timeout(HARBOUR_REVIEW_TIMEOUT_SECONDS)
+class HarbourStoryboardServiceIntegrationTest {
+    @TempDir
+    lateinit var root: Path
+
+    @Test
+    fun refusesApprovalForAnotherBoardActionOrWorkspaceRevision() {
+        withBoard { service, review ->
+            val board = review.board
+            val grant = review.grant
+            val denied =
+                listOf(
+                    grant.copy(trusted = false),
+                    grant.copy(action = "storyboard.inspect"),
+                    grant.copy(workspace = grant.workspace.copy(revision = grant.workspace.revision + 1)),
+                    grant.copy(confirmation = ""),
+                    grant.copy(selectionFingerprint = ""),
+                    grant.copy(selectionFingerprint = "earlier-workspace"),
+                )
+            for (approval in denied) {
+                val operation = service.produce(review.copy(grant = approval))
+                assertEquals("storyboard.unapproved", errorCode(last(operation)))
+                assertEquals(Result.Success(Unit), operation.cancel())
+            }
+            val changedAction =
+                listOf(
+                    review.action.copy(boardRevision = "old-board"),
+                    review.action.copy(revision = ""),
+                    review.action.copy(shotId = ""),
+                    review.action.copy(
+                        prerequisites =
+                            listOf(
+                                Diagnostic("tool-unavailable", "error", "Missing renderer", null, null, null),
+                            ),
+                    ),
+                )
+            for (action in changedAction) {
+                assertEquals(
+                    "storyboard.action-selection",
+                    errorCode(last(service.produce(review.copy(action = action)))),
+                )
+            }
+            val invalid = board.copy(identity = "")
+            assertEquals("storyboard.unapproved", errorCode(last(service.run(invalid, grant))))
+            assertEquals("storyboard.unapproved", errorCode(last(service.run(board.copy(target = null), grant))))
+            val stale = board.copy(identity = "old-board")
+            assertEquals("STORYBOARD_REVISION_CHANGED", errorCode(last(service.run(stale, grant))))
+            assertEquals("storyboard.scope", errorCode(service.actions(StoryboardActionQuery(board, ""))))
+            assertEquals("storyboard.scope", errorCode(service.open(invalid)))
+            assertEquals("storyboard.scope", errorCode(service.open(board.copy(target = null))))
+        }
+    }
+
+    @Test
+    @Timeout(HARBOUR_PRODUCTION_TIMEOUT_SECONDS)
+    fun publishesTheUnchangedReviewedHarbourProduction() {
+        withBoard { service, review ->
+            val operation = service.produce(review)
+            val outputs = value(last(operation))
+            assertTrue(outputs.isNotEmpty())
+            assertTrue(outputs.all { it.producer == operation.id && it.target == review.board.target })
+        }
+    }
+
+    private fun withBoard(perform: (StoryboardService, StoryboardProductionRequest) -> Unit) {
+        val target = target()
+        SargaSdkAdapter().use { sdk ->
+            val service = StoryboardService(value(sdk.bind(target)).storyboards)
+            val board = value(service.boards(target, null)).items.single().board
+            val action = value(service.actions(StoryboardActionQuery(board))).single { it.id == "harbour-arrival" }
+            assertEquals(board.identity, action.boardRevision)
+            assertEquals("installed", action.profile)
+            val approval = ActionGrant(target.workspace, "storyboard.run", true, target.graphFingerprint, "approved")
+            perform(service, StoryboardProductionRequest(board, action, approval))
+        }
+    }
+
+    private fun target(): TargetRef {
+        val original = Path.of(checkNotNull(System.getenv("SARGA_STORYBOARD_REVIEW_PROJECT"))).toRealPath()
+        val project = root.toRealPath()
+        val sources =
+            listOf(
+                "src",
+                "pipelines",
+                "art",
+                "audio",
+                "boards",
+                "fonts",
+                "sarga.run.json",
+                "sarga.build.json",
+                "sarga.project.json",
+            )
+        for (entry in sources) {
+            Files.walk(original.resolve(entry)).use { paths ->
+                paths.forEach { path -> Files.copy(path, project.resolve(original.relativize(path))) }
+            }
+        }
+        val workspace = WorkspaceRef("harbour-review", project.toUri(), 1)
+        val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
+        return TargetRef(workspace, ":", "main", sdk, "harbour-review-graph", SourceDialect.KOTLIN)
+    }
+
+    private fun last(operation: Operation<List<ArtefactRef>>): Result<List<ArtefactRef>> =
+        checkNotNull(operation.events().use { it.toList().last().terminal })
+
+    private fun <T> value(result: Result<T>): T =
+        when (result) {
+            is Result.Success -> result.value
+            is Result.Failure -> error(result.diagnostics.joinToString { "${it.code}: ${it.message}" })
+        }
+
+    private fun errorCode(result: Result<*>): String =
+        assertInstanceOf(Result.Failure::class.java, result).diagnostics.single().code
+}
+
+private const val HARBOUR_REVIEW_TIMEOUT_SECONDS = 180L
+private const val HARBOUR_PRODUCTION_TIMEOUT_SECONDS = 600L
