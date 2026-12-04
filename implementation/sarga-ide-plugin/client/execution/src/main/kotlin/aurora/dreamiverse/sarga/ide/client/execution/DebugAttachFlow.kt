@@ -5,6 +5,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionAdoption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebuggerPort
@@ -16,7 +18,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 class DebugAttachFlow(
     private val launch: GameLaunchFlow,
     private val debugger: DebuggerPort,
-) {
+) : DebugSessionAccess {
     /** Uses the authorized launch or managed attach path for the exact build and role. */
     fun start(
         request: BuildRunRequest,
@@ -91,6 +93,8 @@ class DebugAttachFlow(
             operation.events().use { events -> events.forEach { _ -> } }
         }
     }
+
+    override fun adopt(request: DebugSessionAdoption) = debugger.adopt(request)
 
     fun attach(request: DebugRequest) = debugger.attach(request)
 

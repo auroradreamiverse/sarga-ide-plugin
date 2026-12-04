@@ -3,7 +3,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BreakpointSpec
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BreakpointUpdate
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
@@ -33,21 +33,19 @@ class SdkUnrealPackagedDebugIntegrationTest {
         val line = code.take(offset).count { it == '\n' } + 1
         val digest = sdkFixtureDigest(source)
         val span = SourceSpan(source.toUri(), null, Range(offset, offset), digest)
-        SargaSdkAdapter().use { runner ->
-            SargaSdkAdapter().use { debugger ->
-                fixture.inspectRun(runner, fixture.launch(fixture.archive(runner))) { ref ->
-                    assertEquals("desktop-packaged", ref.nativeBinding?.destinationId)
-                    val request = DebugRequest(ref, null, ref.build.identity, fixture.grant("debug.attach"))
-                    val initial = courseValue(courseTerminal(debugger.attach(request)))
-                    try {
-                        assertEquals(ref, initial.run)
-                        verifyBeaconCharge(debugger, initial, span, digest, line)
-                    } finally {
-                        courseValue(debugger.detach(ref))
-                    }
-                    assertTrue(ProcessHandle.of(ref.processId.toLong()).orElseThrow().isAlive)
-                    courseValue(runner.stop(ref))
-                }
+        SargaSdkAdapter().use { debugger ->
+            val archive = fixture.archive(debugger)
+            val reviewed = fixture.launch(archive).copy(destinationId = "desktop-packaged", debug = true)
+            val request = DebugLaunchRequest(reviewed, fixture.grant("debug.launch"))
+            val initial = courseValue(courseTerminal(debugger.launch(request)))
+            val ref = initial.run
+            try {
+                assertEquals("desktop-packaged", ref.nativeBinding?.destinationId)
+                verifyBeaconCharge(debugger, initial, span, digest, line)
+                courseValue(debugger.detach(ref))
+                assertTrue(ProcessHandle.of(ref.processId.toLong()).orElseThrow().isAlive)
+            } finally {
+                courseValue(debugger.stop(ref))
             }
         }
     }

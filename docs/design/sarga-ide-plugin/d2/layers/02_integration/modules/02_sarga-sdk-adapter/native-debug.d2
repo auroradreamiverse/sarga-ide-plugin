@@ -69,7 +69,7 @@ DebugSourceEvidence: "DebugSourceEvidence" {
 }
 
 SdkNativeDebugger -> SdkRunBinding: "selects run"
-SdkNativeDebugger -> SdkDebugSession: "tracks session"
+SdkNativeDebugger -> SdkDebugSession: "tracks or adopts the exact live session"
 SdkRunBinding -> SdkRunReview: "reuses owning CLI session"
 SdkDebugSession -> SdkDebugPage: "validates ordered pages"
 SdkDebugPage -> DebugCheckpoint: "projects SDK evidence"

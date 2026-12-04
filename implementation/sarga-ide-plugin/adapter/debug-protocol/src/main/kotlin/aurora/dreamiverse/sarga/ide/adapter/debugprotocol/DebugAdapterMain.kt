@@ -73,7 +73,7 @@ object DebugAdapterMain {
         val launch = GameLaunchFlow(artefacts, build, runs)
         val debug = DebugAttachFlow(launch, DebuggerService(debugging))
         val execution = ExecutionClient(build, runs, launch, debug, RuntimeInspectionService(sdk))
-        return SargaDebugServer(configuration, execution, sdk.capabilities(configuration.target), executor)
+        return SargaDebugServer(configuration, execution, debug, sdk.capabilities(configuration.target), executor)
     }
 
     internal fun launch(

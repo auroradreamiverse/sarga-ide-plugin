@@ -8,6 +8,8 @@
 
 Connect VS Code and IntelliJ debugging to the shared Execution client using Eclipse LSP4J Debug.
 
+For editor-owned launch, DAP receives the configuration-stop snapshot and the original approval. Disconnect can detach controls while the SDK owner retains the game. Terminate stops the exact selected run through the same SDK session.
+
 == Class design
 
 [[class-design]]

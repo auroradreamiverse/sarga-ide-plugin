@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionAdoption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
@@ -28,6 +29,12 @@ internal class SdkDebugRoute(
         when (val opened = sessions.open(request.launch.target)) {
             is Result.Failure -> SdkOperation("debug.launch") { opened }
             is Result.Success -> opened.value.debugger.launch(request)
+        }
+
+    override fun adopt(request: DebugSessionAdoption): Operation<DebugSnapshot> =
+        when (val opened = owner(request.snapshot.run)) {
+            is Result.Failure -> SdkOperation("debug.adopt") { opened }
+            is Result.Success -> opened.value.debugger.adopt(request)
         }
 
     override fun attach(request: DebugRequest): Operation<DebugSnapshot> =

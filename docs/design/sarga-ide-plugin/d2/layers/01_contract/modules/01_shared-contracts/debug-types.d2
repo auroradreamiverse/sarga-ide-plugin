@@ -157,3 +157,20 @@ DebugLaunchRequest: "DebugLaunchRequest" {
   "+ grant: ActionGrant": ""
 }
 DebuggerPort -> DebugLaunchRequest: "starts the approved configuration stop"
+
+DebugSessionAdoption: "«record»\nDebugSessionAdoption" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ snapshot: DebugSnapshot": ""
+  "+ grant: ActionGrant": ""
+}
+
+DebugSessionAccess: "«interface»\nDebugSessionAccess" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ adopt(request) → Operation<DebugSnapshot>": ""
+}
+
+DebuggerPort -> DebugSessionAccess: "extends"
+DebugSessionAccess -> DebugSessionAdoption: "verifies and adopts"
+DebugSessionAdoption -> DebugSnapshot: "carries the native configuration stop"

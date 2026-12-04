@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BreakpointUpdate
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugFrame
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
@@ -69,6 +70,7 @@ import java.util.concurrent.Executor
 internal class SargaDebugServer(
     private val selection: DapConfiguration,
     private val execution: ExecutionClientApi,
+    private val adoption: DebugSessionAccess,
     private val initialCapabilities: Result<CapabilitySet>,
     private val executor: Executor,
 ) : IDebugProtocolServer, AutoCloseable {
@@ -85,6 +87,7 @@ internal class SargaDebugServer(
     private var configured = false
     private var closed = false
     private var ownsLaunch = false
+    private var usesEditorOwner = false
     private var pending: DapStartup? = null
     private var snapshot: DebugSnapshot? = null
     private var observation: Operation<DebugSnapshot>? = null
@@ -117,9 +120,22 @@ internal class SargaDebugServer(
         }
     }
 
-    override fun launch(args: Map<String, Any>): CompletableFuture<Void?> = start("Launch Sarga game", true) {
-        val selected = selection.launch(args)
-        execution.debugGame(selected.request, selected.role)
+    override fun launch(args: Map<String, Any>): CompletableFuture<Void?> {
+        val existing =
+            try {
+                selection.adoption(args)
+            } catch (failure: IllegalArgumentException) {
+                return CompletableFuture.failedFuture(badRequest(failure.message.orEmpty()))
+            }
+        return start("Launch Sarga game", true) {
+            usesEditorOwner = existing != null
+            if (existing != null) {
+                adoption.adopt(existing)
+            } else {
+                val selected = selection.launch(args)
+                execution.debugGame(selected.request, selected.role)
+            }
+        }
     }
 
     override fun attach(args: Map<String, Any>): CompletableFuture<Void?> = start("Attach to Sarga run", false) {
@@ -431,7 +447,7 @@ internal class SargaDebugServer(
         request {
             synchronized(lock) {
                 val terminate = args.terminateDebuggee ?: ownsLaunch
-                if (ownsLaunch && args.terminateDebuggee == false) {
+                if (ownsLaunch && !usesEditorOwner && args.terminateDebuggee == false) {
                     throw badRequest("To detach and leave the game running, attach to a run managed by the editor.")
                 }
                 val stopsAttached = terminate && !ownsLaunch

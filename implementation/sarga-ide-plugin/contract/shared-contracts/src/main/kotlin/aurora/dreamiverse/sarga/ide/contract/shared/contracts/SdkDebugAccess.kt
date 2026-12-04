@@ -1,7 +1,7 @@
 package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
 /** Connects to an exact native context and forwards supported debugger actions. */
-interface SdkDebugAccess {
+interface SdkDebugAccess : DebugSessionAccess {
     /** Checks whether the selected SDK route can be started and then attached to. */
     fun checkManagedAttach(
         target: TargetRef,

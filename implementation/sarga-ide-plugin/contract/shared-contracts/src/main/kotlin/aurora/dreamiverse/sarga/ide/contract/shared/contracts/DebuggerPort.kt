@@ -1,7 +1,7 @@
 package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
 /** Attaches to a compatible run and routes operations for that debugger session. */
-interface DebuggerPort {
+interface DebuggerPort : DebugSessionAccess {
     /** Checks whether the selected SDK route can be started and then attached to. */
     fun checkManagedAttach(
         target: TargetRef,

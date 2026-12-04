@@ -3,12 +3,12 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BreakpointSpec
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BreakpointUpdate
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionAdoption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -37,39 +37,45 @@ class SdkUnrealBlueprintIntegrationTest {
                 require(definition >= 0)
                 SourceSpan(definitions.toUri(), null, Range(definition, definition), sdkFixtureDigest(definitions))
             }
-        SargaSdkAdapter().use { runner ->
-            SargaSdkAdapter().use { debugger ->
-                courseValue(debugger.bind(fixture.target))
-                fixture.inspectRun(runner, fixture.launch(fixture.archive(runner))) { ref ->
-                    assertTrue(checkNotNull(ref.nativeBinding?.worldId).contains("UEDPIE_0_Course"))
-                    val request = DebugRequest(ref, null, ref.build.identity, fixture.grant("debug.attach"))
-                    val attachment = courseTerminal(debugger.attach(request))
-                    if (attachment is Result.Failure) {
-                        val unavailable = attachment.diagnostics.single()
-                        assertEquals("LIVE_DEBUG_UNAVAILABLE", unavailable.code)
-                        assertEquals("unsupportedOperation", unavailable.category)
-                        assertTrue(ProcessHandle.of(ref.processId.toLong()).orElseThrow().isAlive)
-                        return@inspectRun
-                    }
-                    val session = courseValue(attachment)
-                    val first = locations.first()
-                    val breakpoint = BreakpointSpec(first, null, null, null, null)
-                    val update = BreakpointUpdate(first.uri, checkNotNull(first.contentDigest), listOf(breakpoint))
-                    val binding =
-                        courseValue(
-                            debugger.command(session.action("breakpoints.replace").copy(breakpointUpdate = update)),
-                        ).bindings
-                            .single()
-                    assertEquals("bound", binding.state)
-                    assertEquals(first.range.start, binding.authored?.range?.start)
-                    val frameNodes = verifyStops(debugger, session, locations)
-                    assertEquals(nodes.map { "/Game/Beacon.Beacon#$it" }, frameNodes)
-                    courseValue(debugger.detach(ref))
-                    assertTrue(ProcessHandle.of(ref.processId.toLong()).orElseThrow().isAlive)
-                    courseValue(runner.stop(ref))
+        SargaSdkAdapter().use { owner ->
+            val archive = fixture.archive(owner)
+            val reviewed = fixture.launch(archive).copy(destinationId = "desktop-editor-play", debug = true)
+            val approval = fixture.grant("debug.launch")
+            val request = DebugLaunchRequest(reviewed, approval)
+            val initial = courseValue(courseTerminal(owner.launch(request)))
+            try {
+                SargaSdkAdapter().use { debugger ->
+                    val adopted = courseValue(courseTerminal(debugger.adopt(DebugSessionAdoption(initial, approval))))
+                    assertEquals(initial.sessionId, adopted.sessionId)
+                    assertEquals(initial.revision, adopted.revision)
+                    verifyBlueprint(debugger, adopted, locations, nodes)
+                    courseValue(debugger.detach(adopted.run))
+                    assertTrue(ProcessHandle.of(adopted.run.processId.toLong()).orElseThrow().isAlive)
                 }
+            } finally {
+                courseValue(owner.stop(initial.run))
             }
         }
+    }
+
+    private fun verifyBlueprint(
+        debugger: SargaSdkAdapter,
+        session: DebugSnapshot,
+        locations: List<SourceSpan>,
+        nodes: List<String>,
+    ) {
+        assertTrue(checkNotNull(session.run.nativeBinding?.worldId).contains("UEDPIE_0_Course"))
+        val first = locations.first()
+        val breakpoint = BreakpointSpec(first, null, null, null, null)
+        val update = BreakpointUpdate(first.uri, checkNotNull(first.contentDigest), listOf(breakpoint))
+        val binding =
+            courseValue(debugger.command(session.action("breakpoints.replace").copy(breakpointUpdate = update)))
+                .bindings
+                .single()
+        assertEquals("bound", binding.state)
+        assertEquals(first.range.start, binding.authored?.range?.start)
+        val frameNodes = verifyStops(debugger, session, locations)
+        assertEquals(nodes.map { "/Game/Beacon.Beacon#$it" }, frameNodes)
     }
 
     private fun verifyStops(
@@ -79,6 +85,7 @@ class SdkUnrealBlueprintIntegrationTest {
     ): List<String> {
         val observation = debugger.observe(DebugSessionRef(session.run, session.sessionId))
         try {
+            courseValue(debugger.command(session.action("resume")))
             val first = laterStop(observation, session.revision)
             val frame = courseValue(debugger.command(first.action("stack"))).frames.first()
             assertEquals(locations[0].range.start, frame.authored?.range?.start)

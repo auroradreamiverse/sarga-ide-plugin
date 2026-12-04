@@ -14,7 +14,7 @@ internal class SdkDebugSources(
     fun resolve(record: JsonNode): SdkDebugLocation {
         val evidence = sdkSourceEvidence(record, "authored")
         val authoredRange = record.get("authoredRange")
-        val native = native(evidence)
+        val native = native(record, evidence)
         val authored =
             authoredRange
                 ?.let { range ->
@@ -29,7 +29,32 @@ internal class SdkDebugSources(
         return SdkDebugLocation(native, authored.takeIf { native == null || mapping != null }, mapping, evidence)
     }
 
-    private fun native(evidence: DebugSourceEvidence): SourceSpan? {
+    private fun native(
+        record: JsonNode,
+        evidence: DebugSourceEvidence,
+    ): SourceSpan? {
+        val reported = record.get("nativeLocation") ?: return legacyNative(evidence)
+        val fingerprint = selected.run.nativeBinding?.buildFingerprint ?: selected.review.buildFingerprint
+        val location = reported.takeIf { record.path("buildFingerprint").textValue() == fingerprint }
+        return location?.let { point(it, evidence.generatedDigest) }
+    }
+
+    private fun point(
+        reported: JsonNode,
+        digest: String?,
+    ): SourceSpan? {
+        val file = sdkIdeText(reported, "file")
+        val line = reported.path("line").intValue()
+        val column =
+            reported
+                .path("column")
+                .intValue()
+                .minus(1)
+                .coerceAtLeast(0)
+        return nativePoint(file, line, column, digest)
+    }
+
+    private fun legacyNative(evidence: DebugSourceEvidence): SourceSpan? {
         val line = evidence.firstLine?.takeIf { it > 0 } ?: return null
         val nativePath =
             if (evidence.unitId == selected.run.nativeRunId && evidence.nativeInputId == selected.run.processId) {
@@ -38,12 +63,21 @@ internal class SdkDebugSources(
             } else {
                 evidence.nativeInputId.takeIf { evidence.generatedDigest != null }
             }
-        return runCatching {
-            val uri = localSourceUri(checkNotNull(nativePath))
-            val column = evidence.authoredColumn?.minus(1)?.coerceAtLeast(0) ?: 0
-            SdkEditorDocument.readSaved(selected.scope.root, uri, evidence.generatedDigest).point(line - 1, column)
-        }.getOrNull()
+        val column = evidence.authoredColumn?.minus(1)?.coerceAtLeast(0) ?: 0
+        return nativePath?.let { nativePoint(it, line, column, evidence.generatedDigest) }
     }
+
+    private fun nativePoint(
+        file: String,
+        line: Int,
+        column: Int,
+        digest: String?,
+    ): SourceSpan? =
+        runCatching {
+            require(line > 0) { "Sarga did not report a native source line." }
+            val uri = localSourceUri(file)
+            SdkEditorDocument.readSaved(selected.scope.root, uri, digest).point(line - 1, column)
+        }.getOrNull()
 
     private fun localSourceUri(input: String): URI {
         if (input.startsWith("file:")) return URI.create(input)

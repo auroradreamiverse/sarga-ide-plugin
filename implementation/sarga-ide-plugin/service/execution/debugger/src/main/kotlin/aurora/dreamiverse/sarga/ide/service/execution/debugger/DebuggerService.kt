@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.service.execution.debugger
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionAdoption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebuggerPort
@@ -41,6 +42,27 @@ class DebuggerService(private val sdk: SdkDebugAccess) : DebuggerPort {
             DebugOperation(sdk.launch(request), null, state, source, request)
         }.getOrElse { failure ->
             DebugOperation.rejected(debugFailure("debug.provider", failure.message ?: failure.javaClass.simpleName))
+        }
+    }
+
+    override fun adopt(request: DebugSessionAdoption): Operation<DebugSnapshot> {
+        val snapshot = request.snapshot
+        val run = snapshot.run
+        val target = run.build.target
+        val grant = request.grant
+        val scoped =
+            target != null &&
+                grant.workspace == target.workspace &&
+                grant.selectionFingerprint == target.graphFingerprint
+        val approved = grant.trusted && grant.action == "debug.launch" && grant.confirmation.isNotBlank()
+        val stopped = snapshot.mode == "paused" && snapshot.stoppedThreadId != null
+        if (!(scoped && approved && stopped)) {
+            return DebugOperation.rejected(debugFailure("debug.unapproved", "Select the approved configuration stop."))
+        }
+        val attachment = DebugRequest(run, snapshot.world, run.build.identity, grant)
+        return when (val started = state.begin(attachment)) {
+            is Result.Failure -> DebugOperation.rejected(started)
+            is Result.Success -> DebugOperation(sdk.adopt(request), started.value, state, source)
         }
     }
 

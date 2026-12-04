@@ -7,6 +7,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionAdoption
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
@@ -90,7 +92,16 @@ internal class IntellijRunDebugViews(private val project: Project) {
             if (grant != null) {
                 val reviewed = selection.copy(debugGrant = grant)
                 if (mode.first == "debug.launch") {
-                    SargaDebugProcess.launch(project, target, reviewed, role)
+                    val input = mapOf("request" to reviewed, "role" to role)
+                    val stopped =
+                        requests.run<DebugSnapshot>(
+                            "Starting Sarga debugger",
+                            input,
+                            send = SargaWorkflowServer::launchDebug,
+                        )
+                    val run = stopped.run
+                    runs[run.id to run.role] = run
+                    SargaDebugProcess.launch(project, target, DebugSessionAdoption(stopped, grant))
                 } else {
                     val run = startRunForDebugger(reviewed, role)
                     attachDebugger(target, run, grant)

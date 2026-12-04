@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.debugprotocol
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionAdoption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.Gson
@@ -22,6 +23,16 @@ internal class DapConfiguration(
             "The launch must use the selected project target and revision."
         }
         require(selected.role.isNotBlank()) { "Choose the runtime role to debug." }
+        return selected
+    }
+
+    fun adoption(arguments: Map<String, Any>): DebugSessionAdoption? {
+        val fields = arguments["sarga"] as? Map<*, *>
+        if (fields?.containsKey("snapshot") != true) return null
+        val selected = decode(arguments, DebugSessionAdoption::class.java)
+        require(selected.snapshot.run.build.target == target) {
+            "Use the reviewed configuration stop for the selected target."
+        }
         return selected
     }
 

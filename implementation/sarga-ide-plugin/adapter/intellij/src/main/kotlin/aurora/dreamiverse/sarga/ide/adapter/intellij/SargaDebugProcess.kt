@@ -1,7 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionAdoption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.execution.ui.ConsoleViewContentType
 import com.intellij.openapi.application.ApplicationManager
@@ -313,10 +313,10 @@ internal class SargaDebugProcess(
         suspend fun launch(
             project: Project,
             target: TargetRef,
-            request: BuildRunRequest,
-            role: String,
+            request: DebugSessionAdoption,
         ) {
-            val selection = mapOf("sarga" to mapOf("request" to request, "role" to role))
+            val role = request.snapshot.run.role
+            val selection = mapOf("sarga" to request)
             open(project, target, "Sarga ${target.target} · $role", ownsRun = true) { it.launch(selection) }
         }
 

@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionAdoption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
@@ -18,6 +19,20 @@ internal class SdkNativeDebugger(
     private val channel: SdkConnection,
 ) : SdkDebugAccess {
     private val sessions = ConcurrentHashMap<RunRef, SdkDebugSession>()
+
+    override fun adopt(request: DebugSessionAdoption): Operation<DebugSnapshot> =
+        SdkOperation("debug.adopt") {
+            val snapshot = request.snapshot
+            val run = snapshot.run
+            val target = run.build.target
+            val approved = target?.let { request.grant.approvesSdkAction(it, "debug.launch") } == true
+            val stopped = snapshot.mode == "paused" && snapshot.stoppedThreadId != null
+            if (!approved || !stopped || run.sdkReview == null) {
+                return@SdkOperation sdkFailure("sdk.unapproved", "Choose the reviewed native configuration stop.")
+            }
+            val binding = SdkRunBinding(channel, run, snapshot.world)
+            adoptVerifiedStop(binding, snapshot, sessions)
+        }
 
     override fun attach(request: DebugRequest): Operation<DebugSnapshot> =
         SdkOperation("debug.attach") {
@@ -104,7 +119,7 @@ internal class SdkNativeDebugger(
         SdkOperation("debug.observe") {
             val attached = sessions[session.run]?.takeIf { it.initial.sessionId == session.sessionId }
             if (attached == null) {
-                missing(session.run, "runtime debugger events")
+                missing(channel, session.run, "runtime debugger events")
             } else {
                 attached.observe(this) { sessions.remove(session.run, attached) }
             }
@@ -114,7 +129,7 @@ internal class SdkNativeDebugger(
     override fun command(command: DebugCommand): Result<DebugSnapshot> {
         val session =
             sessions[command.run]?.takeIf { it.initial.sessionId == command.sessionId }
-                ?: return missing(command.run, "runtime debugger commands")
+                ?: return missing(channel, command.run, "runtime debugger commands")
         return try {
             session.command(command).also {
                 if (it is Result.Success && command.action == "detach") sessions.remove(command.run, session)
@@ -126,7 +141,7 @@ internal class SdkNativeDebugger(
 
     @Suppress("TooGenericExceptionCaught")
     override fun detach(run: RunRef): Result<Unit> {
-        val active = sessions[run] ?: return missing(run, "runtime debugger detach")
+        val active = sessions[run] ?: return missing(channel, run, "runtime debugger detach")
         return try {
             active.detach().also { if (it is Result.Success) sessions.remove(run, active) }
         } catch (failure: Exception) {
@@ -184,14 +199,50 @@ internal class SdkNativeDebugger(
         }
 
     fun clear() = sessions.clear()
-
-    private fun missing(
-        run: RunRef,
-        feature: String,
-    ): Result<Nothing> =
-        if (run.sdkReview == null) {
-            channel.unsupported(feature)
-        } else {
-            sdkFailure("sdk.debug-stale", "Attach to the exact active SDK debugger session.")
-        }
 }
+
+private fun adoptVerifiedStop(
+    binding: SdkRunBinding,
+    snapshot: DebugSnapshot,
+    sessions: MutableMap<RunRef, SdkDebugSession>,
+): Result<DebugSnapshot> {
+    val session = SdkDebugSession(binding, snapshot)
+    val command =
+        DebugCommand(
+            binding.run,
+            "stack",
+            null,
+            null,
+            null,
+            snapshot.revision,
+            snapshot.sessionId,
+            threadId = snapshot.stoppedThreadId,
+        )
+    return when (val native = session.command(command)) {
+        is Result.Failure -> {
+            native
+        }
+
+        is Result.Success -> {
+            require(native.value.frames.all { it.threadId == snapshot.stoppedThreadId }) {
+                "Sarga did not report the reviewed configuration-stop thread."
+            }
+            if (sessions.putIfAbsent(binding.run, session) == null) {
+                native
+            } else {
+                sdkFailure("sdk.debug-active", "A debugger is already attached to this run.")
+            }
+        }
+    }
+}
+
+private fun missing(
+    channel: SdkConnection,
+    run: RunRef,
+    feature: String,
+): Result<Nothing> =
+    if (run.sdkReview == null) {
+        channel.unsupported(feature)
+    } else {
+        sdkFailure("sdk.debug-stale", "Attach to the exact active SDK debugger session.")
+    }

@@ -21,15 +21,13 @@ type DebugSelection = {
     readonly world?: string;
 };
 
-type DebugLaunchSelection = {
-    readonly request: BuildRunRequest;
-    readonly role: string;
-};
+type DebugSnapshot = { readonly run: RunRef };
+type DebugSessionAdoption = { readonly snapshot: DebugSnapshot; readonly grant: ActionGrant };
 
 export class VsCodeRunDebugViews {
     private readonly approvals = new Map<string, {
         target: TargetRef;
-        selection: DebugSelection | DebugLaunchSelection;
+        selection: DebugSelection | DebugSessionAdoption;
         request: "launch" | "attach";
     }>();
     private readonly observed = new Map<string, RunRef>();
@@ -210,7 +208,19 @@ export class VsCodeRunDebugViews {
             "Stop before game starts", detail);
         if (debugGrant) {
             const selection = { request: { build, launch, debugGrant }, role: inputs.role };
-            await this.startDebugger(target, selection, "launch", `Sarga · ${target.target} · ${inputs.role}`);
+            const stopped = await this.requests.run<DebugSnapshot>("sarga/debug/launch", selection, "Starting Sarga debugger");
+            this.observed.set(this.runKey(stopped.run), stopped.run);
+            try {
+                await this.startDebugger(target, { snapshot: stopped, grant: debugGrant },
+                    "launch", `Sarga · ${target.target} · ${inputs.role}`);
+            } catch (error) {
+                try {
+                    await this.requests.read<void>("sarga/run/stop", stopped.run);
+                } finally {
+                    this.observed.delete(this.runKey(stopped.run));
+                }
+                throw error;
+            }
         }
     }
 
@@ -308,7 +318,7 @@ export class VsCodeRunDebugViews {
     }
 
     private async startDebugger(
-        target: TargetRef, selection: DebugSelection | DebugLaunchSelection, request: "launch" | "attach", name: string,
+        target: TargetRef, selection: DebugSelection | DebugSessionAdoption, request: "launch" | "attach", name: string,
     ): Promise<void> {
         const token = randomUUID();
         this.approvals.set(token, { target, selection, request });

@@ -11,6 +11,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugFrame
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionAdoption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugThread
@@ -563,6 +564,9 @@ private class NativeDebugFixture(val request: DebugRequest, private val location
         target: TargetRef,
         destinationId: String,
     ): Result<Unit> = error("This fixture exercises attachment to a run that already exists.")
+
+    override fun adopt(request: DebugSessionAdoption): Operation<DebugSnapshot> =
+        error("Use the installed SDK configuration-stop fixture for session adoption.")
 
     override fun launch(request: DebugLaunchRequest): Operation<DebugSnapshot> =
         error("Use the installed SDK configuration-stop fixture for direct launch.")
