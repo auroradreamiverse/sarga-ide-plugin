@@ -60,6 +60,41 @@ data class StoryboardActionContext(
     val shotIds: List<String>,
     val entryIds: List<String>,
     val producerBindings: Map<String, String>,
+    val nativeSequence: StoryboardNativeSequence? = null,
+)
+
+/** A single reviewed Unreal production option, including its materialized project and native clock. */
+data class StoryboardNativeSequence(
+    val stageKind: String,
+    val projectReceiptId: String,
+    val projectRevision: String,
+    val engineRevision: String,
+    val sequenceId: String,
+    val sequenceRevision: String,
+    val projectId: String,
+    val profileId: String,
+    val profileRevision: String,
+    val sequenceObject: String,
+    val mapObject: String,
+    val presetObject: String,
+    val outputFormat: String,
+    val outputFormatVersion: Int,
+    val startTick: Long,
+    val endTickExclusive: Long,
+    val ticksPerSecond: Long,
+    val originTick: Long,
+    val shotRevisions: Map<String, String>,
+    val entryRevisions: Map<String, String>,
+    val timing: StoryboardNativeClockMapping? = null,
+)
+
+data class StoryboardNativeClockMapping(
+    val profileId: String,
+    val profileRevision: String,
+    val sequenceOriginTick: Long,
+    val boardOriginTick: Long,
+    val sequenceTicks: Long,
+    val boardTicks: Long,
 )
 
 /**

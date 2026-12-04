@@ -87,6 +87,35 @@ StoryboardAction: "StoryboardAction" {
   "+ selection: StoryboardActionContext?": ""
 }
 
+StoryboardActionContext: "StoryboardActionContext" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ exact board, graph, profile, and input revisions": ""
+  "+ nativeSequence: StoryboardNativeSequence?": ""
+}
+
+StoryboardNativeSequence: "StoryboardNativeSequence" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ stage kind and project receipt": ""
+  "+ sequence, map and preset": ""
+  "+ format, range and clock": ""
+  "+ shotRevisions, entryRevisions": ""
+  "+ timing: StoryboardNativeClockMapping?": ""
+}
+
+StoryboardNativeClockMapping: "StoryboardNativeClockMapping" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ timing profile and revision": ""
+  "+ sequence and board tick origins": ""
+  "+ sequenceTicks, boardTicks": ""
+}
+
+StoryboardAction -> StoryboardActionContext: "retains"
+StoryboardActionContext -> StoryboardNativeSequence: "pins native selection"
+StoryboardNativeSequence -> StoryboardNativeClockMapping: "maps board timing"
+
 StoryboardProductionRequest: "StoryboardProductionRequest" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}

@@ -162,5 +162,11 @@ internal fun storyboardProductionPayload(request: StoryboardProductionRequest, i
                         "planRevision" to (review?.planRevision ?: action.revision),
                         "authorizationRef" to authorizationRef,
                     ),
-            ) + if (selection == null) emptyMap() else mapOf("actionRevision" to action.revision, "entryIds" to selection.entryIds)
+            ) + buildMap {
+                selection?.let {
+                    put("actionRevision", action.revision)
+                    put("entryIds", it.entryIds)
+                    it.nativeSequence?.let { sequence -> put("sequenceId", sequence.sequenceId) }
+                }
+            }
 }

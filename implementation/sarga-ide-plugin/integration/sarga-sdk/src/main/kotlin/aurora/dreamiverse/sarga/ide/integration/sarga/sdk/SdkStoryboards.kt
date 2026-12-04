@@ -1,5 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardNativeSequence
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardNativeClockMapping
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
@@ -215,11 +217,15 @@ internal class SdkStoryboards(
         }
         val selected = row.get("selection")?.let { pin ->
             require(sdkIdeText(pin, "boardId") == id && sdkIdeText(pin, "boardRevision") == revision)
+            val native = pin.get("nativeSequence")?.takeUnless(JsonNode::isNull)?.let(::nativeSequence)
+            if (native != null) require(native.shotRevisions.keys == pin.strings("shotIds").toSet() &&
+                native.entryRevisions.keys == pin.strings("entryIds").toSet() &&
+                native.profileId == sdkIdeText(row, "profileId")) { "Sarga returned a different native storyboard selection." }
             StoryboardActionContext(id, revision, sdkIdeText(pin, "targetId"), sdkIdeText(pin, "workflowRef"),
                 sdkIdeText(pin, "graphRevision"), sdkIdeText(pin, "profileId"), sdkIdeText(pin, "profileRevision"), sdkIdeText(pin, "inputRevision"),
                 pin.strings("shotIds"), pin.strings("entryIds"), pin.required("producerBindings").properties().associate {
                     it.key to checkNotNull(it.value.textValue())
-                })
+                }, native)
         }
         val review = row.get("reviewPlan")?.let { StoryboardActionReview(sdkIdeText(it, "planId"), sdkIdeText(it, "planRevision")) }
         require((selected == null) == (review == null) && (selected == null ||
@@ -237,6 +243,31 @@ internal class SdkStoryboards(
             review,
             selected,
         )
+    }
+
+    private fun nativeSequence(pin: JsonNode): StoryboardNativeSequence {
+        val parameters = pin.required("parameters")
+        val range = parameters.required("sequenceRange")
+        val clock = parameters.required("clock")
+        fun long(record: JsonNode, name: String) = record.required(name).let {
+            require(it.isIntegralNumber && it.canConvertToLong()) { "Invalid native storyboard integer: $name." }
+            it.longValue()
+        }
+        fun revisions(name: String) = parameters.required(name).properties()
+            .associate { it.key to checkNotNull(it.value.textValue()) }
+        val kind = sdkIdeText(pin, "stageKind")
+        require(kind in setOf("sarga.unreal.cutscene@1", "sarga.unreal.animatic@1"))
+        val timing = parameters.get("timing")?.takeUnless(JsonNode::isNull)?.let {
+            StoryboardNativeClockMapping(sdkIdeText(it, "profileId"), sdkIdeText(it, "profileRevision"), long(it, "sequenceOriginTick"),
+                long(it, "boardOriginTick"), long(it, "sequenceTicks"), long(it, "boardTicks"))
+        }
+        return StoryboardNativeSequence(kind, sdkIdeText(pin, "projectReceiptId"), sdkIdeText(pin, "projectRevision"),
+            sdkIdeText(pin, "engineRevision"), sdkIdeText(parameters, "sequenceId"), sdkIdeText(parameters, "sequenceRevision"),
+            sdkIdeText(parameters, "projectId"), sdkIdeText(parameters, "profileId"), sdkIdeText(parameters, "profileRevision"),
+            sdkIdeText(parameters, "objectRef"), sdkIdeText(parameters, "mapRef"), sdkIdeText(parameters, "presetRef"),
+            sdkIdeText(parameters, "outputFormat"), Math.toIntExact(long(parameters, "outputFormatVersion")), long(range, "start"),
+            long(range, "endExclusive"), long(clock, "ticksPerSecond"), long(clock, "originTick"),
+            revisions("shotRevisions"), revisions("entryRevisions"), timing)
     }
 
     private companion object {
