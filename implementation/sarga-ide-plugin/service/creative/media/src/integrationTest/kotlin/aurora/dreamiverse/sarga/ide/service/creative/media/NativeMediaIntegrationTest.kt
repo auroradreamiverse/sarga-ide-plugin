@@ -62,8 +62,15 @@ class NativeMediaIntegrationTest {
             val terminal = events.last()
             val evidence =
                 when (val completion = checkNotNull(terminal.terminal)) {
-                    is Result.Success -> completion.value
-                    is Result.Failure -> checkNotNull(events.lastOrNull { it.snapshot != null }?.snapshot)
+                    is Result.Success -> {
+                        completion.value
+                    }
+
+                    is Result.Failure -> {
+                        checkNotNull(events.lastOrNull { it.snapshot != null }?.snapshot) {
+                            completion.diagnostics.joinToString { "${it.code}: ${it.message}" }
+                        }
+                    }
                 }
             val outcome = evidence.frameOutcomes.single()
             assertEquals(request, evidence.request)

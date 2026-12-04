@@ -70,7 +70,11 @@ internal class SavedMedia {
     }
 
     private fun inspect(source: ArtefactRef): Result<MediaView> {
-        val root = Path.of(requireNotNull(source.target).workspace.root).toRealPath()
+        val workspace = requireNotNull(source.target).workspace.root
+        require(workspace.scheme == "file" && source.uri.scheme == "file") {
+            "Select a saved media file in a local workspace."
+        }
+        val root = Path.of(workspace).toRealPath()
         val file = Path.of(source.uri).toRealPath()
         if (!file.startsWith(root) || !Files.isRegularFile(file, NOFOLLOW_LINKS)) {
             return mediaFailure("media.location", "Select a saved media file inside the workspace.")
