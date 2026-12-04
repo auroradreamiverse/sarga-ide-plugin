@@ -93,6 +93,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAEHgAAAyWCAIAAADzHnXIAAAALWV
 . Show supported raster previews, authored references, receipt relationships and any reported native metadata. Use the SDK completeness flags for dependencies and derived variants.
 . Compare exact revisions and available source, settings, dependencies, usages, variants and validation. Report when the comparison uses saved metadata.
 . Confirm the exact asset revision and SDK recipe, including its profile, settings and declared destination. For a native Unreal recipe, show the package and the digests of the source and retained project. Reimport also shows the prior content receipt.
+. If the selected SDK returns no contextual recipe, the editor can offer the exact import or reimport stage declared by the producing graph. It fixes the selected receipt in its typed slot and reviews the remaining saved inputs through the pipeline view.
 . Route progress and saved outputs through the admitted SDK execution. Course can import a Blender-exported checkpoint mesh into `/Game/Props/Beacon` and review a reimport against the existing content. Show native texture warnings with their reported source coordinates and captured logs in the asset evidence.
 
 == Ownership rules

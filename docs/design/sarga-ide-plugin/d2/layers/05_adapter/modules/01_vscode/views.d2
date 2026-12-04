@@ -104,3 +104,12 @@ VsCodeRuntimeInspection: "VsCodeRuntimeInspection" {
 VsCodeRunDebugViews -> VsCodeRuntimeInspection: "opens runtime evidence"
 
 VsCodeRunDebugViews -> LaunchInputs: "selects entry and role"
+
+AssetPipeline: "AssetPipeline" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ linkedUnrealAssetPipeline(asset)": ""
+  "+ nativeAssetStages(asset, graph)": ""
+}
+
+VsCodeCreativeViews -> AssetPipeline: "selects a declared stage for the exact saved asset"

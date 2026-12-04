@@ -129,7 +129,13 @@ internal class IntellijEvidenceViews(private val project: Project) {
             appendLine(ref.uri)
             fields.entries.forEach { appendLine("${it.key}  ${it.value}") }
             related.forEach { appendLine("${it.format} · ${it.identity} · ${it.uri}") }
-            diagnostics.forEach { appendLine("${it.severity} · ${it.code} · ${it.message}") }
+            diagnostics.forEach { diagnostic ->
+                appendLine("${diagnostic.severity} · ${diagnostic.code} · ${diagnostic.message}")
+                diagnostic.sourceLocation?.let { source ->
+                    appendLine("At " + listOfNotNull(source.file, source.line, source.column).joinToString(":"))
+                }
+                diagnostic.logReferences.forEach { appendLine("Native log · $it") }
+            }
         }
     }
 }

@@ -82,7 +82,10 @@ internal class IntellijCreativeViews(
         if (run) runPipeline(selection, graph, requests, views)
     }
 
-    private suspend fun selectPipeline(target: TargetRef): PipelineRequest? {
+    private suspend fun selectPipeline(
+        target: TargetRef,
+        linkedPipeline: String? = null,
+    ): PipelineRequest? {
         val discover =
             requests.review(
                 target.workspace,
@@ -93,25 +96,28 @@ internal class IntellijCreativeViews(
         val entries =
             pages { cursor ->
                 requests.query<Page<PipelineEntry>>(
-                    PipelineQuery(target, null, cursor, discover),
+                    PipelineQuery(target, linkedPipeline, cursor, discover),
                     SargaWorkflowServer::pipelines,
                 )
+            }.filter { it.ref != null }
+        val entry =
+            if (linkedPipeline == null) {
+                requests.choose("Sarga Pipeline", entries) { "${it.name} · ${it.revision}" }
+            } else {
+                checkNotNull(entries.singleOrNull { it.id == linkedPipeline }) {
+                    "The current SDK cannot find the asset’s declared pipeline."
+                }
             }
-        return requests
-            .choose(
-                "Sarga Pipeline",
-                entries.filter { it.ref != null },
-            ) { "${it.name} · ${it.revision}" }
-            ?.let {
-                val ref = checkNotNull(it.ref)
-                requests
-                    .review(
-                        target.workspace,
-                        "pipeline.inspect",
-                        target.graphFingerprint,
-                        "Open ${it.name} at ${ref.identity}?",
-                    )?.let { grant -> PipelineRequest(target, ref, null, emptyList(), null, grant, it) }
-            }
+        return entry?.let {
+            val ref = checkNotNull(it.ref)
+            requests
+                .review(
+                    target.workspace,
+                    "pipeline.inspect",
+                    target.graphFingerprint,
+                    "Open ${it.name} at ${ref.identity}?",
+                )?.let { grant -> PipelineRequest(target, ref, null, emptyList(), null, grant, it) }
+        }
     }
 
     suspend fun asset(
@@ -134,7 +140,17 @@ internal class IntellijCreativeViews(
                 val view = requests.query<AssetView>(chosen.asset, SargaWorkflowServer::asset)
                 views.show("Sarga Asset", assetSummary(view))
                 view.previews.firstOrNull { it.uri.scheme == "file" }?.let { views.open(it.uri) }
-                if (convert) applyAssetRecipe(view, target, requests, views)
+                if (convert) {
+                    val pipeline = IntellijAssetPipeline.linkedUnrealAssetPipeline(view)
+                    if (pipeline == null) {
+                        applyAssetRecipe(view, target, requests, views)
+                    } else {
+                        selectPipeline(target, pipeline)?.let { selection ->
+                            val graph = requests.query<PipelineGraph>(selection, SargaWorkflowServer::pipelineGraph)
+                            runPipeline(selection, graph, requests, views, view)
+                        }
+                    }
+                }
             }
     }
 
@@ -217,13 +233,24 @@ private suspend fun runPipeline(
     graph: PipelineGraph,
     requests: IntellijRequests,
     views: IntellijEvidenceViews,
+    asset: AssetView? = null,
 ) {
     val entry = checkNotNull(selection.registration)
     check(entry.runnable) { "The selected SDK registration has no runnable pipeline." }
-    val stages = listOf(null to "Whole pipeline") + graph.nodes.filter { it.sdkStage != null }.map { it.id to it.label }
-    val (stageId, label) = requests.choose("Pipeline Execution Scope", stages) { it.second } ?: return
+    val stages =
+        if (asset == null) {
+            listOf(IntellijAssetPipeline.StageChoice(null, "Whole pipeline")) +
+                graph.nodes.filter { it.sdkStage != null }.map { IntellijAssetPipeline.StageChoice(it.id, it.label) }
+        } else {
+            IntellijAssetPipeline.nativeAssetStages(asset, graph).also {
+                check(it.isNotEmpty()) { "The selected receipt has no current Unreal import or reimport stage." }
+            }
+        }
+    val title = if (asset == null) "Pipeline Execution Scope" else "Unreal Asset Stage"
+    val (stageId, label, anchorSlot) = requests.choose(title, stages) { it.label } ?: return
     val target = selection.target
-    val inputs = pipelineInputs(requests, target, entry.id, graph, stageId) ?: return
+    val fixed = asset?.let { view -> anchorSlot?.let { it to view.asset } }
+    val inputs = pipelineInputs(requests, target, entry.id, graph, stageId, fixed) ?: return
     val action = if (stageId == null) "pipeline.run" else "pipeline.stage"
     val review =
         listOf("Run $label at ${graph.revision}?") +
@@ -293,6 +320,7 @@ private suspend fun pipelineInputs(
     pipeline: String,
     graph: PipelineGraph,
     stageId: String?,
+    fixed: Pair<String, ArtefactRef>? = null,
 ): Map<String, ArtefactRef>? {
     val required =
         graph.nodes
@@ -322,8 +350,16 @@ private suspend fun pipelineInputs(
                 }.map { it.ref }
         check(matching.isNotEmpty()) { "Run ${producer.identity} to save a matching receipt for ${port.id}." }
         selected[port.id] =
-            requests.choose("Saved input for ${port.id}", matching) { "${it.format} · ${it.identity} · ${it.uri}" }
-                ?: return null
+            if (fixed?.first == port.id) {
+                checkNotNull(
+                    matching.singleOrNull {
+                        it.receiptId == fixed.second.receiptId && it.identity == fixed.second.identity
+                    },
+                ) { "The selected asset receipt changed. Review the current asset." }
+            } else {
+                requests.choose("Saved input for ${port.id}", matching) { "${it.format} · ${it.identity} · ${it.uri}" }
+                    ?: return null
+            }
     }
     return selected
 }
@@ -433,12 +469,6 @@ private fun assetSummary(view: AssetView): String =
     buildString {
         val related = view.dependencies + view.usedBy + view.variants + view.previews
         appendLine(IntellijEvidenceViews.describe(view.asset, view.metadata + view.settings, view.diagnostics, related))
-        view.diagnostics.forEach { diagnostic ->
-            diagnostic.sourceLocation?.let { source ->
-                appendLine("At " + listOfNotNull(source.file, source.line, source.column).joinToString(":"))
-            }
-            diagnostic.logReferences.forEach { appendLine("Native log · $it") }
-        }
         view.provenance?.let { provenance ->
             provenance.sources.forEach { appendLine("Source · $it") }
             provenance.graphUsages.forEach { appendLine("Workflow · $it") }

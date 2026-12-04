@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { linkedUnrealAssetPipeline, nativeAssetStages } from "./AssetPipeline";
 import { readSavedArtefacts } from "./SavedArtefacts";
 import {
     ArtefactView, AssetView, MediaRequest, MediaView,
@@ -107,15 +108,20 @@ export class VsCodeCreativeViews {
 
     private async pipeline(location: unknown, run: boolean): Promise<void> {
         const target = await this.projects.activeTarget(location);
-        if (!target) return;
+        if (target) await this.openPipeline(target, run);
+    }
+
+    private async openPipeline(target: TargetRef, run: boolean, asset?: AssetView): Promise<void> {
+        const linkedPipeline = asset?.metadata.pipelineRef;
         const discover = await reviewGrant(target.workspace, "pipeline.discover", target.graphFingerprint,
             "Read the SDK pipeline catalogue?", target.target);
         if (!discover) return;
-        const page = await this.requests.read<Page<PipelineEntry>>("sarga/pipelines/discover", { target, grant: discover });
-        const chosen = await vscode.window.showQuickPick(page.items.filter(item => item.ref).map(entry => ({
-            label: entry.name, description: entry.id, detail: entry.revision, entry,
-        })), { title: "Sarga pipeline" });
-        const entry = chosen?.entry;
+        const page = await this.requests.read<Page<PipelineEntry>>("sarga/pipelines/discover", { target, term: linkedPipeline, grant: discover });
+        const entry = linkedPipeline ? page.items.find(item => item.id === linkedPipeline) :
+            (await vscode.window.showQuickPick(page.items.filter(item => item.ref).map(entry => ({
+                label: entry.name, description: entry.id, detail: entry.revision, entry,
+            })), { title: "Sarga pipeline" }))?.entry;
+        if (asset && !entry?.ref) throw new Error("The current SDK cannot find the asset’s declared pipeline.");
         if (!entry?.ref) return;
         const inspect = await reviewGrant(target.workspace, "pipeline.inspect", target.graphFingerprint,
             "Open the selected pipeline graph?", `${entry.id}\n${entry.ref.identity}`);
@@ -125,13 +131,17 @@ export class VsCodeCreativeViews {
         this.views.panel(entry.name, () => pipelineMarkup(graph));
         if (!run) return;
         if (!entry.runnable) throw new Error("The selected SDK registration has no runnable pipeline.");
-        const stage = await vscode.window.showQuickPick([
-            { label: "Whole pipeline" },
-            ...(graph.inputRevision ? graph.nodes.map(node => ({ label: node.label, stageId: node.id })) : []),
-        ], { title: "Pipeline scope" });
+        const candidates: { label: string; stageId?: string; anchorSlot?: string }[] =
+            asset ? nativeAssetStages(asset, graph) : [
+                { label: "Whole pipeline" },
+                ...(graph.inputRevision ? graph.nodes.map(node => ({ label: node.label, stageId: node.id })) : []),
+            ];
+        if (asset && !candidates.length) throw new Error("The selected receipt has no current Unreal import or reimport stage.");
+        const stage = await vscode.window.showQuickPick(candidates, { title: asset ? "Unreal asset stage" : "Pipeline scope" });
         if (!stage) return;
-        const stageId = "stageId" in stage ? stage.stageId : undefined;
-        const inputBindings = await this.pipelineInputs(target, entry.id, graph, stageId);
+        const { stageId, anchorSlot } = stage;
+        const fixed = asset && anchorSlot ? { slot: anchorSlot, receipt: asset.asset } : undefined;
+        const inputBindings = await this.pipelineInputs(target, entry.id, graph, stageId, fixed);
         if (!inputBindings) return;
         const reviewed = Object.entries(inputBindings).map(([slot, receipt]) => `${slot} · ${receipt.receiptId} · ${receipt.identity}`);
         const grant = await reviewGrant(target.workspace, stageId ? "pipeline.stage" : "pipeline.run", target.graphFingerprint,
@@ -172,6 +182,7 @@ export class VsCodeCreativeViews {
 
     private async pipelineInputs(
         target: TargetRef, pipeline: string, graph: PipelineGraph, stageId?: string,
+        fixed?: { readonly slot: string; readonly receipt: ArtefactRef },
     ): Promise<Record<string, ArtefactRef> | undefined> {
         const ports = graph.nodes.find(node => node.id === stageId)?.sdkStage?.inputs ?? [];
         const required = ports.filter(port => port.producer?.kind === "stage");
@@ -186,6 +197,13 @@ export class VsCodeCreativeViews {
                 ref.format === port.type && metadata.formatVersion === String(port.version));
             if (!matching.length) {
                 throw new Error(`Run ${port.producer?.identity} to save a matching receipt for ${port.id}.`);
+            }
+            if (fixed?.slot === port.id) {
+                const exact = matching.find(({ ref }) => ref.receiptId === fixed.receipt.receiptId &&
+                    ref.identity === fixed.receipt.identity);
+                if (!exact) throw new Error("The selected asset receipt changed. Review the current asset.");
+                selected.push([port.id, exact.ref]);
+                continue;
             }
             const input = await vscode.window.showQuickPick(matching.map(({ ref }) => option(ref)),
                 { title: `Saved input for ${port.id}` });
@@ -212,6 +230,10 @@ export class VsCodeCreativeViews {
         const view = await this.requests.read<AssetView>("sarga/assets/inspect", choice.item.asset);
         await this.presentAsset("Sarga asset", view);
         if (!convert) return;
+        if (linkedUnrealAssetPipeline(view)) {
+            await this.openPipeline(target, true, view);
+            return;
+        }
         const choices = (view.recipes ?? []).filter(recipe => !recipe.prerequisites.length);
         if (!choices.length) {
             const issues = (view.recipes ?? []).flatMap(recipe => recipe.prerequisites).concat(view.diagnostics);
@@ -264,12 +286,8 @@ export class VsCodeCreativeViews {
             ...(!provenance.dependencyCatalogueAvailable ? ["Some dependency revisions are unavailable."] : []),
             ...(!provenance.derivedVariantsComplete ? ["The SDK returned a partial derived output inventory."] : []),
         ].join("\n") : undefined;
-        const attribution = view.diagnostics.flatMap(({ sourceLocation, logReferences }) => [
-            ...(sourceLocation ? [`At ${[sourceLocation.file, sourceLocation.line, sourceLocation.column].filter(item => item !== undefined).join(":")}`] : []),
-            ...(logReferences ?? []).map(log => `Native log · ${log}`),
-        ]);
         const description = summary(view.asset, { ...view.metadata, ...view.settings }, view.diagnostics,
-            [...attribution, evidence ?? ""].join("\n"), [...view.dependencies, ...view.usedBy, ...view.variants, ...view.previews]);
+            evidence, [...view.dependencies, ...view.usedBy, ...view.variants, ...view.previews]);
         const preview = view.previews.find(ref => vscode.Uri.parse(ref.uri).scheme === "file");
         if (preview) {
             const resource = vscode.Uri.parse(preview.uri);
@@ -451,8 +469,14 @@ function option(ref: ArtefactRef) {
 
 function summary(ref: ArtefactRef, fields: Readonly<Record<string, string>>, diagnostics: readonly Diagnostic[],
     content?: string, outputs: readonly ArtefactRef[] = []): string {
+    const issues = diagnostics.flatMap(item => [
+        `${item.code}: ${item.message}`,
+        ...(item.sourceLocation ? [`At ${[item.sourceLocation.file, item.sourceLocation.line, item.sourceLocation.column]
+            .filter(part => part != null).join(":")}`] : []),
+        ...(item.logReferences ?? []).map(log => `Native log · ${log}`),
+    ]);
     return [ref.uri, `${ref.format} · ${ref.identity}`, ...Object.entries(fields).map(([name, value]) => `${name}: ${value}`),
-        ...diagnostics.map(item => `${item.code}: ${item.message}`), ...outputs.map(item => `${item.format} · ${item.uri} · ${item.identity}`),
+        ...issues, ...outputs.map(item => `${item.format} · ${item.uri} · ${item.identity}`),
         content ?? ""].join("\n");
 }
 

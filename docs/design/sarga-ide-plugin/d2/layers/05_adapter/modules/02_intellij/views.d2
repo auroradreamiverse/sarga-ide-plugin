@@ -71,3 +71,20 @@ IntellijArtefactProjection: "IntellijArtefactProjection" {
 
 IntellijCreativeViews -> IntellijArtefactProjection: "opens the selected receipt projection"
 IntellijArtefactProjection -> IntellijEvidenceViews: "shows paged SDK evidence"
+
+IntellijAssetPipeline: "IntellijAssetPipeline" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ linkedUnrealAssetPipeline(asset)": ""
+  "+ nativeAssetStages(asset, graph)": ""
+}
+
+IntellijCreativeViews -> IntellijAssetPipeline: "selects a declared stage for the exact saved asset"
+
+StageChoice: "IntellijAssetPipeline.StageChoice" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ stageId, label, anchorSlot": ""
+}
+
+IntellijAssetPipeline -> StageChoice: "preserves the original asset slot"
