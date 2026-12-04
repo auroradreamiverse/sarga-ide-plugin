@@ -69,6 +69,58 @@ class RunSessionsTest {
         assertEquals(Result.Success(ready), sessions.read(role))
     }
 
+    @Test
+    fun rejectsReportsForADifferentSessionLaunchPhaseOrOutputOwner() {
+        val sessions = RunSessions()
+        val plan = plan()
+        val build = checkNotNull(plan.resolvedBuild)
+        val role = RunRef("run-1", build, "local", "preview", "123")
+        val log = build.copy(format = "stdout", producer = role.id)
+        val process = RunSession(role.id, plan, listOf(role), OperationPhase.RUNNING, listOf(log))
+        val current = event(process, 2)
+        assertEquals(Result.Success(Unit), sessions.update(current, plan))
+        val changedRole = role.copy(role = "server")
+        val foreignTarget = plan.request.target.copy(target = "preview")
+        val invalid =
+            listOf(
+                process.copy(id = "foreign"),
+                process.copy(launch = plan.copy(request = plan.request.copy(entry = ":alternate"))),
+                process.copy(phase = OperationPhase.COMPLETED),
+                process.copy(outputs = listOf(log.copy(target = foreignTarget))),
+                process.copy(logs = listOf(log.copy(producer = "previous-run"))),
+                process.copy(roles = emptyList()),
+                process.copy(roles = listOf(role, role.copy(processId = "456"))),
+                process.copy(roles = listOf(changedRole)),
+                process.copy(roles = listOf(role.copy(id = "foreign"))),
+                process.copy(roles = listOf(role.copy(build = build.copy(identity = "changed")))),
+                process.copy(roles = listOf(role.copy(role = ""))),
+                process.copy(roles = listOf(role.copy(processId = ""))),
+            )
+        for (snapshot in invalid) {
+            val result = sessions.update(current.copy(sequence = 3, snapshot = snapshot), plan)
+            val failure = assertInstanceOf(Result.Failure::class.java, result)
+            assertEquals("run.session-mismatch", failure.diagnostics.single().code)
+            assertEquals(Result.Success(process), sessions.read(role))
+        }
+    }
+
+    @Test
+    fun retainsCompletedOutputsAndOnlyTheExactPreviouslyStartedRole() {
+        val sessions = RunSessions()
+        val selected = plan()
+        val plan = selected.copy(request = selected.request.copy(roles = emptyList()))
+        val build = checkNotNull(plan.resolvedBuild)
+        val role = RunRef("run-2", build, "local", "main", "123")
+        val log = build.copy(format = "stdout", producer = role.id)
+        val process = RunSession(role.id, plan, listOf(role), OperationPhase.RUNNING, listOf(log))
+        assertEquals(Result.Success(Unit), sessions.update(event(process, 2), plan))
+        val success = process.copy(phase = OperationPhase.COMPLETED, outputs = listOf(build.copy(producer = role.id)))
+        val completion = event(success, 3).copy(snapshot = null, terminal = Result.success(success))
+        assertEquals(Result.Success(Unit), sessions.update(completion, plan))
+        assertEquals(Result.Success(success), sessions.read(role))
+        assertInstanceOf(Result.Failure::class.java, sessions.read(role.copy(id = "never-started")))
+    }
+
     private fun event(session: RunSession, sequence: Long): OperationEvent<RunSession> =
         OperationEvent(session.id, sequence, "process", session.phase, null, emptyList(), emptyList(), null, session)
 

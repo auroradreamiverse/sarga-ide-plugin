@@ -74,6 +74,50 @@ class RunServiceIntegrationTest {
             assertFalse(rerun.grant.trusted)
             assertEquals("run.inactive", failure(service.stop(run)))
             assertEquals("run.unknown", failure(service.stop(run.copy(processId = "1"))))
+            assertEquals("run.unknown", failure(service.resumeInputs(run.copy(processId = "1"))))
+        }
+    }
+
+    @Test
+    fun refusesIncompleteChoicesAndLaunchGrantsThatNoLongerMatchThePlan() {
+        SargaSdkAdapter().use { sdk ->
+            val service = RunService(sdk)
+            val request = request()
+            val file = Files.writeString(root.resolve("review.splan"), "retained plan")
+            val build = artefact(file, request.target)
+            val invalid =
+                listOf(
+                    request.copy(destinationId = ""),
+                    request.copy(variant = ""),
+                    request.copy(roles = listOf("")),
+                    request.copy(roles = listOf("main", "main")),
+                    request.copy(build = build.copy(target = request.target.copy(target = "preview"))),
+                )
+            for (selection in invalid) {
+                assertEquals("run.selection", failure(service.resolve(selection)))
+            }
+            val selected = request.copy(build = build)
+            val plan = success(service.resolve(selected))
+            val grant = selected.grant
+            val rejectedGrants =
+                listOf(
+                    grant.copy(trusted = false),
+                    grant.copy(action = "build"),
+                    grant.copy(confirmation = ""),
+                    grant.copy(workspace = grant.workspace.copy(revision = grant.workspace.revision + 1)),
+                    grant.copy(selectionFingerprint = ""),
+                    grant.copy(selectionFingerprint = "old-graph"),
+                )
+            for (rejectedGrant in rejectedGrants) {
+                val forgedPlan = plan.copy(request = selected.copy(grant = rejectedGrant))
+                val rejected = service.launch(forgedPlan, rejectedGrant)
+                assertEquals("run.unapproved", failure(terminal(rejected)))
+                assertEquals(Result.Success(Unit), rejected.cancel())
+            }
+            val stale = plan.copy(request = selected.copy(destinationId = "unavailable"))
+            assertEquals("sdk.run-review", failure(terminal(service.launch(stale, grant))))
+            val changedPlan = plan.copy(destination = plan.destination.copy(id = "changed"))
+            assertEquals("run.plan-mismatch", failure(terminal(service.launch(changedPlan, grant))))
         }
     }
 
