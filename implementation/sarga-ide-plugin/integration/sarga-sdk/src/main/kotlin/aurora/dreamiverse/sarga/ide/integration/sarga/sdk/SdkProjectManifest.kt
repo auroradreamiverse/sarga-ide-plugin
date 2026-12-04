@@ -41,6 +41,10 @@ internal class SdkProjectManifest(
         require(registrations.distinctBy { it.moduleId }.size == registrations.size) {
             "Sarga returned duplicate project module registrations."
         }
+        val targets = registrations.flatMap { it.targetIds }
+        require(targets.distinct().size == targets.size) {
+            "Sarga assigned the same project target to more than one module."
+        }
         return ScaffoldReview(files, registrations)
     }
 

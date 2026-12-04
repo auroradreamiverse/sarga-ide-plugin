@@ -69,7 +69,7 @@ internal object SdkReceiptProjection {
                     sources,
                     attributes =
                         buildMap {
-                            record.get("superclass")?.textValue()?.let { put("superclass", it) }
+                            record.optionalText("superclass")?.let { put("superclass", it) }
                             put("interfaces", record.strings("interfaces").joinToString(", "))
                         },
                     members = record.strings("memberSignatures"),
@@ -83,8 +83,11 @@ internal object SdkReceiptProjection {
                     provenance,
                     sources,
                     relativeLocator = relativeLocator(record),
-                    digest = record.get("digest")?.textValue(),
-                    relatedReceiptId = record.get("childReceiptId")?.textValue(),
+                    digest =
+                        record.optionalText("digest")?.also { digest ->
+                            require(digest.matches(sha256)) { "Sarga returned an invalid native inventory digest." }
+                        },
+                    relatedReceiptId = record.optionalText("childReceiptId"),
                 )
             }
 
@@ -121,8 +124,8 @@ internal object SdkReceiptProjection {
     private fun source(record: JsonNode): ArtefactAuthoredReference {
         val uri = URI(sdkIdeText(record, "uri"))
         require(uri.isAbsolute) { "Sarga returned an invalid source URI." }
-        val revision = record.get("revision")?.textValue()
-        val range = record.get("range")?.let { coordinates(uri, revision, it) }
+        val revision = record.optionalText("revision")
+        val range = record.get("range")?.takeUnless(JsonNode::isNull)?.let { coordinates(uri, revision, it) }
         val line = record.nonnegativeLong("line")?.let(Math::toIntExact)
         val column = record.nonnegativeLong("column")?.let(Math::toIntExact)
         require(
@@ -136,7 +139,7 @@ internal object SdkReceiptProjection {
         revision: String?,
         range: JsonNode,
     ): ArtefactSourceRange {
-        require(URI(sdkIdeText(range, "uri")) == uri && range.get("revision")?.textValue() == revision) {
+        require(URI(sdkIdeText(range, "uri")) == uri && range.optionalText("revision") == revision) {
             "The projected range belongs to another source revision."
         }
         val start = range.required("start")
@@ -156,5 +159,8 @@ internal object SdkReceiptProjection {
         field: String,
     ): Int = Math.toIntExact(checkNotNull(node.nonnegativeLong(field)))
 
+    private fun JsonNode.optionalText(field: String): String? = if (hasNonNull(field)) sdkIdeText(this, field) else null
+
+    private val sha256 = Regex("[0-9a-f]{64}")
     private const val DEFAULT_LIMIT = 50
 }

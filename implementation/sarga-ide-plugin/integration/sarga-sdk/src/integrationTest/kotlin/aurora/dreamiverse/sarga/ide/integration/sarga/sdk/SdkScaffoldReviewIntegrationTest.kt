@@ -27,6 +27,15 @@ class SdkScaffoldReviewIntegrationTest {
             val scaffolding = adapter.nativeScaffolding
             val project = reviewed(scaffolding, sdkModelStarterRequest(root))
             val created = Path.of(courseValue(scaffolding.apply(project, approve(project)))).toRealPath()
+            val declarations = created.resolve("sarga.project.json")
+            Files.writeString(
+                declarations,
+                """
+                {"schemaVersion":1,"projects":[{"projectPath":":","directory":""}],
+                 "targets":[{"id":":main","kind":"MODEL","providerClass":"example.MainModel"},
+                            {"id":":smoke","kind":"TEST","testMainClass":"example.SmokeKt"}]}
+                """.trimIndent(),
+            )
             val module =
                 sdkModelStarterRequest(root).copy(
                     workspace = WorkspaceRef("reviewed-gallery", created.toUri(), 1),
@@ -53,6 +62,19 @@ class SdkScaffoldReviewIntegrationTest {
             assertEquals(":materials", registration.moduleId)
             assertEquals(listOf(":materials:main", ":materials:smoke"), registration.targetIds)
             assertTrue(Files.readString(settings).contains("include(\":materials\")"))
+
+            val child = module.copy(kind = "submodule", name = "review", parentModule = ":materials")
+            val nested = reviewed(scaffolding, child)
+            val nestedPath = Path.of(refreshed.destination).resolve("review")
+            assertEquals(nestedPath.toUri(), nested.destination)
+            assertFalse(Files.exists(nestedPath))
+            val nestedRegistration = checkNotNull(nested.review).registrations.single()
+            assertEquals(":materials:review", nestedRegistration.moduleId)
+            assertEquals(listOf(":materials:review:main", ":materials:review:smoke"), nestedRegistration.targetIds)
+            assertEquals(nested.destination, courseValue(scaffolding.apply(nested, approve(nested))))
+            assertTrue(Files.isRegularFile(nestedPath.resolve("build.gradle.kts")))
+            assertTrue(Files.readString(settings).contains("include(\":materials:review\")"))
+            assertTrue(Files.readString(declarations).contains(":materials:review:smoke"))
         }
     }
 

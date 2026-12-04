@@ -15,7 +15,8 @@ internal class SdkStarterCatalogue {
         requests: SdkIdeRequests,
         query: ScaffoldStarterQuery,
     ): Result<List<ScaffoldStarter>> {
-        val starters = linkedSetOf<ScaffoldStarter>()
+        val starters = mutableListOf<ScaffoldStarter>()
+        val selections = mutableSetOf<List<String>>()
         val cursors = mutableSetOf<String>()
         val filter = query.targetIds?.takeIf { it.isNotEmpty() }
         var revision: String? = null
@@ -39,14 +40,17 @@ internal class SdkStarterCatalogue {
                     ) { "Sarga changed the starter catalogue while reading it." }
                     revision = current
                     page.value.items("items").flatMap { decode(it, query, current, filter) }.forEach { starter ->
-                        require(starters.add(starter)) { "Sarga returned a duplicate starter choice." }
+                        val key =
+                            listOf(starter.id, starter.revision.toString(), starter.toolchainId, starter.wrapperMode)
+                        require(selections.add(key)) { "Sarga returned a duplicate starter choice." }
+                        starters.add(starter)
                     }
                     cursor = if (page.value.hasNonNull("nextCursor")) sdkIdeText(page.value, "nextCursor") else null
                     require(cursor == null || cursors.add(cursor)) { "Sarga repeated a starter catalogue cursor." }
                 }
             }
         } while (cursor != null)
-        return Result.success(starters.toList())
+        return Result.success(starters)
     }
 
     fun available(

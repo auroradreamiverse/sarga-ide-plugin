@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.net.URI
 
@@ -133,6 +134,21 @@ class SdkReceiptProjectionTest {
         assertEquals(0, range.startCharacter)
         assertEquals(5, range.endLine)
         assertEquals(2, range.endCharacter)
+        val authored =
+            record
+                .items("items")
+                .single()
+                .items("authored")
+                .single() as ObjectNode
+        authored.putNull("range")
+        val point =
+            SdkReceiptProjection
+                .read(query, record)
+                .items
+                .single()
+                .authored
+                .single()
+        assertEquals(reference.copy(range = null), point)
     }
 
     @ParameterizedTest
@@ -161,6 +177,41 @@ class SdkReceiptProjectionTest {
             else -> start.put("line", 4.5)
         }
         assertThrows(IllegalArgumentException::class.java) { SdkReceiptProjection.read(query, record) }
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "inventory digest,digest,Sarga returned an invalid native inventory digest.",
+        "inventory receipt,childReceiptId,Sarga did not return childReceiptId.",
+        "JVM superclass,superclass,Sarga did not return superclass.",
+        "source revision,revision,Sarga did not return revision.",
+        "range revision,revision,Sarga did not return revision.",
+    )
+    fun refusesMalformedOptionalMetadataWithoutDiscardingTheReportedField(
+        scenario: String,
+        field: String,
+        message: String,
+    ) {
+        val inventory = scenario.startsWith("inventory")
+        val projection = if (inventory) courseInventory() else authoredLotus()
+        val item = projection.items("items").single() as ObjectNode
+        val row =
+            when (scenario) {
+                "source revision" -> item.items("authored").single() as ObjectNode
+                "range revision" -> item.items("authored").single().required("range") as ObjectNode
+                else -> item
+            }
+        when (scenario) {
+            "inventory digest" -> row.put(field, "different")
+            "inventory receipt" -> row.put(field, " ")
+            else -> row.put(field, 3)
+        }
+        val selection = if (inventory) query.copy(kind = "nativeInventory") else query
+        val declined =
+            assertThrows(IllegalArgumentException::class.java) {
+                SdkReceiptProjection.read(selection, projection)
+            }
+        assertEquals(message, declined.message)
     }
 
     private fun authoredLotus(): ObjectNode {

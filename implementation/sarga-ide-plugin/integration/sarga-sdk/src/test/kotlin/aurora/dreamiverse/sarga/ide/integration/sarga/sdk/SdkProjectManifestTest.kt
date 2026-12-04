@@ -98,6 +98,7 @@ class SdkProjectManifestTest {
     @ParameterizedTest
     @CsvSource(
         "duplicate module,Sarga returned duplicate project module registrations.",
+        "target in two modules,Sarga assigned the same project target to more than one module.",
         "duplicate target,Sarga returned invalid or duplicate project target identities.",
         "empty target,Sarga returned invalid or duplicate project target identities.",
         "duplicate game facts,Sarga returned duplicate game target facts.",
@@ -121,6 +122,14 @@ class SdkProjectManifestTest {
         when (scenario) {
             "duplicate module" -> {
                 registrations.add(module.deepCopy())
+            }
+
+            "target in two modules" -> {
+                registrations
+                    .addObject()
+                    .put("moduleId", ":lighting")
+                    .putArray("targetIds")
+                    .add(":main")
             }
 
             "duplicate target" -> {

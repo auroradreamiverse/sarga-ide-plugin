@@ -123,7 +123,12 @@ class SdkStarterCatalogueTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["stale revision", "duplicate starter", "repeated cursor", "numeric cursor", "blank cursor"])
+    @ValueSource(
+        strings = [
+            "stale revision", "duplicate starter", "conflicting starter facts", "repeated cursor",
+            "numeric cursor", "blank cursor",
+        ],
+    )
     fun refusesBrokenContinuationEvidence(dimension: String) {
         val page = recorded()
         val first = page.deepCopy().put("nextCursor", "next-page")
@@ -131,11 +136,35 @@ class SdkStarterCatalogueTest {
         val next = page.deepCopy()
         next.putArray("items").add(page.items("items").last())
         when (dimension) {
-            "stale revision" -> next.put("revision", "other")
-            "duplicate starter" -> next.putArray("items").add(page.items("items").first())
-            "repeated cursor" -> next.put("nextCursor", "next-page")
-            "numeric cursor" -> first.put("nextCursor", 1)
-            else -> first.put("nextCursor", " ")
+            "stale revision" -> {
+                next.put("revision", "other")
+            }
+
+            "duplicate starter" -> {
+                next.putArray("items").add(page.items("items").first())
+            }
+
+            "conflicting starter facts" -> {
+                val renamed = page.items("items").first().deepCopy<ObjectNode>()
+                renamed
+                    .withArray("prerequisites")
+                    .addObject()
+                    .put("code", "JDK_REQUIRED")
+                    .put("message", "The SDK JDK is unavailable.")
+                next.putArray("items").add(renamed)
+            }
+
+            "repeated cursor" -> {
+                next.put("nextCursor", "next-page")
+            }
+
+            "numeric cursor" -> {
+                first.put("nextCursor", 1)
+            }
+
+            else -> {
+                first.put("nextCursor", " ")
+            }
         }
         replay.respond(OPERATION, first)
         replay.respond(OPERATION, next)
