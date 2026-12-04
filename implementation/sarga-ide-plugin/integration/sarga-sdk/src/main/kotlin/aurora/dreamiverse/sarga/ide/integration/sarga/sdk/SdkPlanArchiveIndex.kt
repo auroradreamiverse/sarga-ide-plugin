@@ -72,8 +72,9 @@ internal object SdkPlanArchiveIndex {
             val bytes = archive.getInputStream(member).use { input -> input.readNBytes(MAX_INDEX_BYTES + 1) }
             require(bytes.size <= MAX_INDEX_BYTES) { "Invalid plan archive index size." }
             val index = sdkIdeJson.readTree(bytes)
+            val version = index.required("version")
             require(
-                index.required("version").asInt() in 1..2,
+                version.isIntegralNumber && version.canConvertToInt() && version.intValue() in 1..2,
             ) { "The saved archive uses an unsupported declaration index." }
             val entries = index.items("entries")
             require(

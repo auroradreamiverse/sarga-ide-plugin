@@ -15,6 +15,7 @@ import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.net.URI
 import java.nio.file.Path
@@ -221,6 +222,55 @@ class SdkStoryboardProductionTest {
         assertEquals("sdk.unsupported", failure(checkNotNull(unsupported.terminal)))
         assertEquals(1L, wire.requestCount())
         assertTrue(untrusted.outputs.isEmpty())
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "running,RUNNING",
+        "completed,COMPLETED",
+        "reused,REUSED",
+        "unexecuted,SKIPPED",
+        "failed,FAILED",
+        "cancelled,CANCELLED",
+    )
+    fun reportsTheNativePhaseOfAnArrivalProductionStage(
+        state: String,
+        expected: OperationPhase,
+    ) {
+        val request = fixture.request("cutscene")
+        val wireRecords = storyboardRecords("arrival-cutscene-observe.json")
+        val stage = wireRecords.first().put("state", state)
+        val stageId = sdkIdeText(stage, "stageId")
+        fixture.observe("cutscene", wireRecords)
+
+        val events = produce(request)
+
+        assertEquals(expected, events.first { it.stage == stageId }.phase)
+        assertEquals(OperationPhase.COMPLETED, events.last().phase)
+        assertEquals(
+            "unreal.storyboard.media",
+            events
+                .last()
+                .outputs
+                .single()
+                .format,
+        )
+    }
+
+    @Test
+    fun refusesToProjectAnUnknownNativeStoryboardStageState() {
+        val request = fixture.request("animatic")
+        val wireRecords = storyboardRecords("arrival-animatic-observe.json")
+        wireRecords.first().put("state", "unrecognized")
+        fixture.observe("animatic", wireRecords)
+
+        val terminal = produce(request).last()
+
+        assertEquals(OperationPhase.FAILED, terminal.phase)
+        val diagnostic = (terminal.terminal as Result.Failure).diagnostics.single()
+        assertEquals("sdk.operation", diagnostic.code)
+        assertEquals("Sarga returned an unknown storyboard production stage state: unrecognized.", diagnostic.message)
+        assertTrue(terminal.outputs.isEmpty())
     }
 
     private fun produce(request: StoryboardProductionRequest): List<OperationEvent<List<ArtefactRef>>> =

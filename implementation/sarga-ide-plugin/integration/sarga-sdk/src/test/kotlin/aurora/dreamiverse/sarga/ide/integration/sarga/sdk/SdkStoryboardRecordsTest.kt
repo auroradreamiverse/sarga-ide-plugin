@@ -158,6 +158,44 @@ class SdkStoryboardRecordsTest {
         assertEquals("Sarga returned inconsistent storyboard root groups.", unknownGroup.message)
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["wrong kind", "foreign entry"])
+    fun requiresTheActualBoardHeaderForTheRequestedArrivalRevision(dimension: String) {
+        val (header, panel) = rows
+        val changed = header.deepCopy<ObjectNode>()
+        if (dimension == "wrong kind") changed.put("kind", "panel") else changed.put("entryId", "arrival")
+        val problem =
+            assertThrows(IllegalArgumentException::class.java) {
+                records.board(changed, listOf(panel))
+            }
+        assertEquals("Sarga did not return the requested storyboard header.", problem.message)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["unsupported media", "missing root", "foreign root", "null preview", "omitted preview"])
+    fun keepsTheArrivalPanelReadableWhenItHasNoDirectlyOpenableStill(dimension: String) {
+        val (header, panel) = rows
+        val changed = panel.deepCopy<ObjectNode>()
+        val preview = changed.required("savedPreview") as ObjectNode
+        when (dimension) {
+            "unsupported media" -> preview.put("type", "image/tiff")
+            "missing root" -> preview.remove("root")
+            "foreign root" -> preview.put("root", root.toRealPath().parent.toString())
+            "null preview" -> changed.putNull("savedPreview")
+            else -> changed.remove("savedPreview")
+        }
+        changed.put("title", " ")
+
+        val view = records.board(header, listOf(changed))
+
+        val shot = view.shots.single()
+        assertEquals("arrival", shot.id)
+        assertEquals("arrival", shot.title)
+        assertTrue(shot.media.isEmpty())
+        val advertisedPreview = dimension != "omitted preview"
+        assertEquals(advertisedPreview, view.diagnostics.any { it.code == "storyboard.preview-unavailable" })
+    }
+
     private fun materialize(
         name: String,
         path: Path,

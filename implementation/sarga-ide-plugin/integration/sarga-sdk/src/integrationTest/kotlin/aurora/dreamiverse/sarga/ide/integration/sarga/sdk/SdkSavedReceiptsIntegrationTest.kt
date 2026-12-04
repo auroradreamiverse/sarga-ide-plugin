@@ -154,6 +154,14 @@ class SdkSavedReceiptsIntegrationTest {
                 val details = rows.filterNot { it.kind == "plan" }
                 assertFalse(details.isEmpty())
                 assertTrue(details.all { it.kind in setOf("input", "invocation", "output") })
+                val indexCursor = "archive-index-v1.${archive.identity}.1.1"
+                val index = value(inventory.project(query.copy(cursor = indexCursor)))
+                val retainedPage = checkNotNull(index.projection)
+                assertTrue(index.reconstructed)
+                assertNull(retainedPage.nextCursor)
+                val declaration = retainedPage.items.single()
+                assertTrue(declarations.any { it.id == declaration.id })
+                verifyArchivedPlanMembers(archive, retainedPage.items)
             }
         }
     }

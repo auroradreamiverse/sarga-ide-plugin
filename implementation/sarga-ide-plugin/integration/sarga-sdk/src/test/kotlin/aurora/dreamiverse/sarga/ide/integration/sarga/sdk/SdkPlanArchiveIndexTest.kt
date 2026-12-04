@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -11,6 +12,9 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
@@ -18,6 +22,8 @@ import java.nio.file.StandardOpenOption.APPEND
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.jar.JarFile
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class SdkPlanArchiveIndexTest {
     @TempDir
@@ -78,6 +84,99 @@ class SdkPlanArchiveIndexTest {
         assertEquals("artefact.modified", failure.diagnostics.single().code)
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["0", "3", "1.5", "\"1\"", "true", "4294967297", "null"])
+    fun requiresAnExactSupportedIndexVersion(version: String) {
+        val retained = archivedCourse()
+        val index = index(retained)
+        index.set<ObjectNode>("version", sdkIdeJson.readTree(version))
+        val changed = rewriteIndex(retained, sdkIdeJson.writeValueAsBytes(index))
+
+        val problem =
+            assertThrows(IllegalArgumentException::class.java) {
+                SdkPlanArchiveIndex.project(ArtefactProjectionQuery(changed.ref, "planDeclarations"), changed)
+            }
+
+        assertEquals("The saved archive uses an unsupported declaration index.", problem.message)
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "different member,Invalid archived plan member.",
+        "wrong member type,Invalid archived plan member.",
+        "malformed digest,Invalid archived plan digest.",
+    )
+    fun refusesInvalidDeclarationMetadataFromAPackagedCourse(
+        indexProblem: String,
+        message: String,
+    ) {
+        val retained = archivedCourse()
+        val index = index(retained)
+        val declaration = index.items("entries").single() as ObjectNode
+        when (indexProblem) {
+            "different member" -> declaration.put("path", "META-INF/sarga/other/course.splan")
+            "wrong member type" -> declaration.put("path", "META-INF/sarga/plans/course.json")
+            else -> declaration.put("sha256", "course")
+        }
+        val changed = rewriteIndex(retained, sdkIdeJson.writeValueAsBytes(index))
+
+        val problem =
+            assertThrows(IllegalArgumentException::class.java) {
+                SdkPlanArchiveIndex.project(ArtefactProjectionQuery(changed.ref, "planDeclarations"), changed)
+            }
+
+        assertEquals(message, problem.message)
+    }
+
+    @Test
+    fun rejectsAnArchiveWithoutItsDeclarationIndex() {
+        val changed = rewriteIndex(archivedCourse(), null)
+        val problem =
+            assertThrows(IllegalStateException::class.java) {
+                SdkPlanArchiveIndex.project(ArtefactProjectionQuery(changed.ref, "planDeclarations"), changed)
+            }
+        assertEquals("The saved archive has no declaration index.", problem.message)
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = [0, OVERSIZED_INDEX_BYTES])
+    fun rejectsAnEmptyOrOversizedDeclarationIndex(bytes: Int) {
+        val changed = rewriteIndex(archivedCourse(), ByteArray(bytes))
+        val problem =
+            assertThrows(IllegalArgumentException::class.java) {
+                SdkPlanArchiveIndex.project(ArtefactProjectionQuery(changed.ref, "planDeclarations"), changed)
+            }
+        assertEquals("Invalid plan archive index size.", problem.message)
+    }
+
+    private fun index(view: ArtefactView): ObjectNode =
+        JarFile(Path.of(view.ref.uri).toFile()).use { archive ->
+            archive.getInputStream(archive.getJarEntry(INDEX)).use { sdkIdeJson.readTree(it) as ObjectNode }
+        }
+
+    private fun rewriteIndex(
+        view: ArtefactView,
+        contents: ByteArray?,
+    ): ArtefactView {
+        val changed = root.resolve("course-with-index-edit.jar")
+        JarFile(Path.of(view.ref.uri).toFile()).use { original ->
+            ZipOutputStream(Files.newOutputStream(changed)).use { archive ->
+                for (member in original.entries()) {
+                    if (member.name == INDEX) continue
+                    archive.putNextEntry(ZipEntry(member.name))
+                    original.getInputStream(member).use { it.copyTo(archive) }
+                    archive.closeEntry()
+                }
+                if (contents != null) {
+                    archive.putNextEntry(ZipEntry(INDEX))
+                    archive.write(contents)
+                    archive.closeEntry()
+                }
+            }
+        }
+        return view.copy(ref = view.ref.copy(uri = changed.toUri(), identity = artefactDigest(changed)))
+    }
+
     private fun archivedCourse(): ArtefactView {
         val course = root.resolve("course.jar")
         checkNotNull(javaClass.getResourceAsStream("/sdk-build-observations/plan.jar")).use { Files.copy(it, course) }
@@ -92,5 +191,10 @@ class SdkPlanArchiveIndexTest {
             emptyList(),
             sources = listOf(URI("file:///course/src/main/sarga/example/Course.sarga")),
         )
+    }
+
+    private companion object {
+        const val INDEX = "META-INF/sarga/plans/index.json"
+        const val OVERSIZED_INDEX_BYTES = 4_194_305
     }
 }
