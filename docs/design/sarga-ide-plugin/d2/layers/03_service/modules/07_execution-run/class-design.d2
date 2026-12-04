@@ -53,3 +53,13 @@ RunPort: "«interface»\nRunPort" {
 
 RunService -> RunPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
 RunService -> RunSessions: "uses" {style.stroke-width: 2}
+
+RunSessions -> InstallReceipt: "validates the installed build and destination"
+
+InstallReceipt: "InstallReceipt" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ receiptId, buildReceiptId, inputDigest": ""
+  "+ entryId, roleId, destinationId": ""
+  "+ applicationId, nativeDeviceId": ""
+}

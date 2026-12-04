@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InstallReceipt
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
@@ -18,11 +19,13 @@ internal class SdkRunEvents(
     private val review: SdkReviewedRun,
     private val reference: SdkIdeOperation,
     private val operation: SdkOperation<RunSession>,
+    installed: InstallReceipt?,
 ) {
     private val build = requireNotNull(review.plan.resolvedBuild)
     private var role: RunRef? = null
     private var readyRole = false
-    private var installReceiptId: String? = null
+    private var installReceiptId = installed?.receiptId
+    private var installation = installed
 
     fun observe(onRun: (RunRef) -> Unit): Result<RunSession> {
         operation.cancelThrough(reference::cancel)
@@ -77,14 +80,8 @@ internal class SdkRunEvents(
         val state = sdkIdeText(record, "state")
         val readiness = sdkIdeText(record, "readiness")
         val process = record.path("processRef").textValue()
-        if (process != null) retainRole(record, process, readiness, onRun)
-        val installation = record.path("installReceiptId").textValue()
-        if (installation != null) {
-            require(installReceiptId == null || installReceiptId == installation) {
-                "Sarga changed the install receipt of the launched role."
-            }
-            installReceiptId = installation
-        }
+        rememberInstallation(record)
+        if (process != null && state != "installed") retainRole(record, process, readiness, onRun)
         val logUris = record.strings("logReferences").map(::URI)
         val running = phase == OperationPhase.RUNNING
         val logs = if (running) emptyList() else logUris.map(::log)
@@ -100,7 +97,23 @@ internal class SdkRunEvents(
             outputs,
             installReceiptId,
             state,
+            installation,
         )
+    }
+
+    private fun rememberInstallation(record: JsonNode) {
+        val receipt = record.get("installation")?.let(SdkRunInstallation(review)::decode)
+        val id = record.path("installReceiptId").textValue() ?: receipt?.receiptId ?: return
+        require(installReceiptId == null || installReceiptId == id) {
+            "Sarga changed the install receipt of the launched role."
+        }
+        if (receipt != null) {
+            require(receipt.receiptId == id && (installation == null || installation == receipt)) {
+                "Sarga changed the installed build or native device during launch."
+            }
+            installation = receipt
+        }
+        installReceiptId = id
     }
 
     private fun retainRole(

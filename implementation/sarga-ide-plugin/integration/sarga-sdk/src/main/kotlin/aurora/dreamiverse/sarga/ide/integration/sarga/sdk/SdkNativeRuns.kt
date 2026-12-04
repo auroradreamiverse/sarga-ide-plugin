@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InstallReceipt
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
@@ -75,9 +76,15 @@ internal class SdkNativeRuns(
                         "planRevision" to retained.review.planRevision,
                         "authorizationRef" to UUID.randomUUID().toString(),
                     )
-                when (val accepted = start(retained, review)) {
+                val installed =
+                    when (val install = SdkRunInstallation(retained).prepare(review, this)) {
+                        is Result.Failure -> return@sdkRunResult install
+                        is Result.Success -> install.value
+                    }
+                if (isCancelled) return@sdkRunResult sdkCancelled()
+                when (val accepted = start(retained, review, installed)) {
                     is Result.Failure -> accepted
-                    is Result.Success -> observe(retained, accepted.value, this)
+                    is Result.Success -> observe(retained, accepted.value, this, installed)
                 }
             }
         }
@@ -116,10 +123,15 @@ internal class SdkNativeRuns(
     private fun start(
         retained: SdkReviewedRun,
         review: Map<String, String>,
+        installation: InstallReceipt?,
     ): Result<SdkIdeOperation> {
-        val previous =
-            retained.plan.request.restartOf
-                ?: return retained.requests.start("run.launch", mapOf("review" to review))
+        val previous = retained.plan.request.restartOf
+        if (previous == null) {
+            val payload =
+                mapOf("review" to review) +
+                    listOfNotNull(installation?.receiptId?.let { "installReceiptId" to it })
+            return retained.requests.start("run.launch", payload)
+        }
         val original = find(previous)
         require(
             original.plan.resolvedBuild == retained.plan.resolvedBuild &&
@@ -137,11 +149,12 @@ internal class SdkNativeRuns(
         retained: SdkReviewedRun,
         reference: SdkIdeOperation,
         operation: SdkOperation<RunSession>,
+        installation: InstallReceipt?,
     ): Result<RunSession> =
         when (
             val result =
                 sdkRunResult {
-                    SdkRunEvents(channel, retained, reference, operation).observe { role ->
+                    SdkRunEvents(channel, retained, reference, operation, installation).observe { role ->
                         synchronized(runs) {
                             runs.keys.removeIf { it.nativeRunId == role.nativeRunId && it.role == role.role }
                             runs[role] = retained

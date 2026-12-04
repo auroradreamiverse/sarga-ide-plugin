@@ -238,6 +238,16 @@ export interface RunSession {
     readonly readiness?: string;
     readonly outputs: readonly ArtefactRef[];
     readonly installReceiptId?: string;
+    readonly installation?: {
+        readonly receiptId: string;
+        readonly buildReceiptId: string;
+        readonly inputDigest: string;
+        readonly entryId: string;
+        readonly roleId: string;
+        readonly destinationId: string;
+        readonly applicationId?: string;
+        readonly nativeDeviceId?: string;
+    };
     readonly nativeState?: string;
 }
 

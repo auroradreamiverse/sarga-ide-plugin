@@ -29,6 +29,7 @@ internal class IntellijRunDebugViews(private val project: Project) {
     private val views get() = project.service<IntellijEvidenceViews>()
     private val runInputs get() = IntellijRunSelection(requests)
     private val runs = ConcurrentHashMap<Pair<String, String>, RunRef>()
+    private val installations = ConcurrentHashMap.newKeySet<String>()
     private val inspection by lazy { IntellijRuntimeInspection(requests, views) }
 
     suspend fun build(file: VirtualFile?) {
@@ -236,7 +237,11 @@ internal class IntellijRunDebugViews(private val project: Project) {
                 console.print("${runLabel(role)}\n", ConsoleViewContentType.SYSTEM_OUTPUT)
             }
         }
-        session.installReceiptId?.let { console.print("Install receipt · $it\n", ConsoleViewContentType.SYSTEM_OUTPUT) }
+        session.installReceiptId?.takeIf(installations::add)?.let { id ->
+            val install = session.installation
+            val evidence = listOfNotNull(id, install?.applicationId, install?.nativeDeviceId, install?.destinationId)
+            console.print("Install receipt · ${evidence.joinToString(" · ")}\n", ConsoleViewContentType.SYSTEM_OUTPUT)
+        }
         session.nativeState?.let { console.print("Runtime state · $it\n", ConsoleViewContentType.SYSTEM_OUTPUT) }
         session.readiness?.let { console.print("Runtime readiness · $it\n", ConsoleViewContentType.SYSTEM_OUTPUT) }
         session.liveLogs.forEach { views.location(console, it) }

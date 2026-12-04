@@ -21,7 +21,9 @@ internal class RunSessions {
                 null
             } else {
                 (event.terminal as? Result.Success)?.value ?: event.snapshot
-                    ?: previous?.session?.takeIf { event.terminal is Result.Failure }
+                    ?: previous
+                        ?.session
+                        ?.takeIf { event.terminal is Result.Failure }
                         ?.copy(phase = event.phase, liveLogs = emptyList())
             }
         return when {
@@ -29,7 +31,7 @@ internal class RunSessions {
                 Result.success(Unit)
             }
 
-            !validSession(session, event, plan) -> {
+            !validSession(session, event, plan) || changedInstallation(previous, session) -> {
                 runFailure("run.session-mismatch", "The provider returned a different run, destination or artefact.")
             }
 
@@ -39,6 +41,11 @@ internal class RunSessions {
             }
         }
     }
+
+    private fun changedInstallation(
+        previous: RecordedRun?,
+        session: RunSession,
+    ): Boolean = previous?.session?.installation?.let { installed -> installed != session.installation } == true
 
     private fun validSession(
         session: RunSession,
@@ -50,7 +57,25 @@ internal class RunSessions {
             (session.logs + session.outputs).all {
                 it.target == plan.request.target && it.producer == session.id
             }
-        return ownedSession && ownedOutputs && validRoles(session, plan)
+        return ownedSession && ownedOutputs && validRoles(session, plan) && validInstallation(session, plan)
+    }
+
+    private fun validInstallation(
+        session: RunSession,
+        plan: LaunchPlan,
+    ): Boolean {
+        val installed = session.installation ?: return true
+        val request = plan.request
+        val sameBuild =
+            plan.resolvedBuild?.let {
+                installed.buildReceiptId == it.receiptId && installed.inputDigest == it.identity
+            } ==
+                true
+        val sameEntry = request.entry == null || installed.entryId == request.entry
+        val sameRole = request.roles.isEmpty() || installed.roleId in request.roles
+        val sameReceipt =
+            installed.receiptId == session.installReceiptId && installed.destinationId == plan.destination.id
+        return sameBuild && sameReceipt && sameEntry && sameRole
     }
 
     private fun validRoles(

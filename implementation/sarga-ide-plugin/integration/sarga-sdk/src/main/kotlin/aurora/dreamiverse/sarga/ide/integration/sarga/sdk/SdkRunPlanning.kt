@@ -184,14 +184,7 @@ internal class SdkRunPlanning(
         val install = response.required("installRequired")
         require(install.isBoolean) { "Sarga did not report whether this launch needs installation." }
         val diagnostics = sdkIdeDiagnostics(response, "prerequisites") + destination.prerequisites
-        val prerequisites =
-            if (install.booleanValue()) {
-                diagnostics +
-                    sdkDiagnostic("sdk.run-install-required", "The selected launch requires an SDK install receipt.")
-            } else {
-                diagnostics.distinct()
-            }
-        val plan = LaunchPlan(request, destination, request.build, prerequisites)
+        val plan = LaunchPlan(request, destination, request.build, diagnostics.distinct(), install.booleanValue())
         return Result.success(
             SdkReviewedRun(
                 requests,

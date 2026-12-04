@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.service.execution.run
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InstallReceipt
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationEvent
@@ -48,8 +49,21 @@ class RunSessionsTest {
     @Test
     fun `accepts an SDK installation snapshot before a process can be controlled`() {
         val sessions = RunSessions()
-        val plan = plan()
+        val base = plan()
+        val build = checkNotNull(base.resolvedBuild).copy(receiptId = "beacon-tablet-package")
+        val plan = base.copy(request = base.request.copy(entry = "BeaconLaunch", build = build), resolvedBuild = build)
         val role = RunRef("run-1", checkNotNull(plan.resolvedBuild), "local", "preview", "123")
+        val receipt =
+            InstallReceipt(
+                "installed-preview",
+                "beacon-tablet-package",
+                build.identity,
+                "BeaconLaunch",
+                "preview",
+                "local",
+                "com.aurora.beaconrun",
+                "emulator-5554",
+            )
         val installed =
             RunSession(
                 role.id,
@@ -60,9 +74,15 @@ class RunSessionsTest {
                 readiness = "pending",
                 installReceiptId = "installed-preview",
                 nativeState = "installed",
+                installation = receipt,
             )
         assertEquals(Result.Success(Unit), sessions.update(event(installed, 1), plan))
         assertInstanceOf(Result.Failure::class.java, sessions.read(role))
+
+        val unrelated = installed.copy(installation = receipt.copy(nativeDeviceId = "emulator-5556"))
+        assertInstanceOf(Result.Failure::class.java, sessions.update(event(unrelated, 2), plan))
+        val wrongBuild = installed.copy(installation = receipt.copy(inputDigest = "replaced-build"))
+        assertInstanceOf(Result.Failure::class.java, sessions.update(event(wrongBuild, 2), plan))
 
         val ready = installed.copy(roles = listOf(role), readiness = "ready", nativeState = "ready")
         assertEquals(Result.Success(Unit), sessions.update(event(ready, 2), plan))
@@ -121,7 +141,10 @@ class RunSessionsTest {
         assertInstanceOf(Result.Failure::class.java, sessions.read(role.copy(id = "never-started")))
     }
 
-    private fun event(session: RunSession, sequence: Long): OperationEvent<RunSession> =
+    private fun event(
+        session: RunSession,
+        sequence: Long,
+    ): OperationEvent<RunSession> =
         OperationEvent(session.id, sequence, "process", session.phase, null, emptyList(), emptyList(), null, session)
 
     private fun plan(): LaunchPlan {
@@ -129,8 +152,10 @@ class RunSessionsTest {
         val target = TargetRef(workspace, ":art", "main", "sarga", "graph", SourceDialect.KOTLIN)
         val build = ArtefactRef(root.resolve("review.splan").toUri(), "splan", "content", target, "build", null)
         val grant = ActionGrant(workspace, "run", true, target.graphFingerprint, "approved")
-        val request = LaunchRequest(target, build, "local", "main", null, null, emptyList(), listOf("preview"), false, grant)
-        val destination = RunDestination("local", "macOS", "local", "1", "aarch64", CapabilitySet(setOf("run"), emptyMap(), "1"))
+        val request =
+            LaunchRequest(target, build, "local", "main", null, null, emptyList(), listOf("preview"), false, grant)
+        val destination =
+            RunDestination("local", "macOS", "local", "1", "aarch64", CapabilitySet(setOf("run"), emptyMap(), "1"))
         return LaunchPlan(request, destination, build, emptyList())
     }
 }

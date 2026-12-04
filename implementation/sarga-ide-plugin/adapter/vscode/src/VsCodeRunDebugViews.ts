@@ -24,6 +24,7 @@ type DebugSelection = {
 export class VsCodeRunDebugViews {
     private readonly approvals = new Map<string, { target: TargetRef; selection: DebugSelection }>();
     private readonly observed = new Map<string, RunRef>();
+    private readonly installs = new Set<string>();
     private readonly inspection: VsCodeRuntimeInspection;
 
     constructor(
@@ -350,7 +351,12 @@ export class VsCodeRunDebugViews {
     private record(session: RunSession): void {
         for (const role of session.roles) this.observed.set(this.runKey(role), role);
         this.receipts(session.logs);
-        if (session.installReceiptId) this.output.info(`Install receipt · ${session.installReceiptId}`);
+        if (session.installReceiptId && !this.installs.has(session.installReceiptId)) {
+            this.installs.add(session.installReceiptId);
+            const install = session.installation;
+            const evidence = [session.installReceiptId, install?.applicationId, install?.nativeDeviceId, install?.destinationId];
+            this.output.info(`Install receipt · ${evidence.filter(Boolean).join(" · ")}`);
+        }
         if (session.nativeState) this.output.info(`Runtime state · ${session.nativeState}`);
         if (session.readiness) this.output.info(`Runtime readiness · ${session.readiness}`);
         for (const uri of session.liveLogs) this.output.info(uri);
