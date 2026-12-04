@@ -4,11 +4,13 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
@@ -233,6 +235,12 @@ class ShotPreviewFlowTest {
             ) = unexpected()
 
             override fun render(request: MediaRequest) = unexpected()
+
+            override fun renderOptions(request: MediaRequest) = unexpected()
+
+            override fun mediaHandoff(selection: MediaHandoffSelection) = unexpected()
+
+            override fun openMedia(request: ReviewedMediaHandoff) = unexpected()
 
             override fun openNative(
                 asset: ArtefactRef,

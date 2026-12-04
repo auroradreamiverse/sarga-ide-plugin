@@ -32,6 +32,9 @@ CreativeClient: "CreativeClient" {
   "+ compareMedia(before, after) → Result<ComparisonView>": ""
   "+ seek(view, time) → Result<MediaView>": ""
   "+ shotPreview(board, id, time, media?) → Result<MediaView>": ""
+  "+ renderOptions(request) → Result<List<MediaRenderChoice>>": ""
+  "+ mediaHandoff(selection) → Result<MediaHandoffPlan>": ""
+  "+ openMedia(reviewed) → Result<Uri>": ""
   "+ render(request) → Operation<RenderResult>": ""
   "+ openNative(ref, grant) → Result<Uri>": ""
 }
@@ -68,6 +71,9 @@ CreativeClientApi: "«interface»\nCreativeClientApi" {
   "+ compareMedia(before, after) → Result<ComparisonView>": ""
   "+ seek(view, time) → Result<MediaView>": ""
   "+ shotPreview(board, id, time, media?) → Result<MediaView>": ""
+  "+ renderOptions(request) → Result<List<MediaRenderChoice>>": ""
+  "+ mediaHandoff(selection) → Result<MediaHandoffPlan>": ""
+  "+ openMedia(reviewed) → Result<Uri>": ""
   "+ render(request) → Operation<RenderResult>": ""
   "+ openNative(ref, grant) → Result<Uri>": ""
 }

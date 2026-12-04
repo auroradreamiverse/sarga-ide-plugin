@@ -33,7 +33,7 @@ object LanguageServerMain {
         executor: ExecutorService,
     ): Launcher<SargaProtocolClient> =
         Launcher.Builder<SargaProtocolClient>()
-            .setLocalServices(listOf(server, server.workflows, server.delivery, server.authoring))
+            .setLocalServices(listOf(server, server.workflows, server.mediaReviews, server.delivery, server.authoring))
             .setRemoteInterface(SargaProtocolClient::class.java)
             .setClassLoader(SargaProtocolClient::class.java.classLoader)
             .setInput(input)

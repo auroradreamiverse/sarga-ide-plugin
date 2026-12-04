@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import { linkedUnrealAssetPipeline, nativeAssetStages } from "./AssetPipeline";
 import { readSavedArtefacts } from "./SavedArtefacts";
 import {
-    ArtefactView, AssetView, MediaRequest, MediaView,
+    ArtefactView, AssetView, MediaHandoffPlan, MediaRenderChoice, MediaRequest, MediaView, SavedMediaFrame,
     PipelineEntry, PipelineGraph, PipelineRun, PipelineSlot, RenderResult, StoryboardAction, StoryboardView,
 } from "./CreativeProtocol";
 import { escapeHtml, ReadOnlyViews } from "./ReadOnlyViews";
@@ -385,34 +385,46 @@ export class VsCodeCreativeViews {
         const target = await this.projects.activeTarget(location);
         const ref = target && await this.pickArtefact(target);
         if (!target || !ref) return;
-        const view = await this.requests.read<MediaView>("sarga/media/preview", { target, source: ref });
+        const base = { target, source: ref };
         if (!render) {
-            this.play("Sarga media", view);
+            const view = await this.requests.read<MediaView>("sarga/media/preview", base);
+            if (frameBundles.has(ref.format)) {
+                const savedFrame = await this.chooseSavedFrame(view);
+                if (!savedFrame) return;
+                this.play("Sarga media", await this.requests.read<MediaView>("sarga/media/preview", { ...base, savedFrame }));
+            } else {
+                this.play("Sarga media", view);
+            }
             return;
         }
-        if (!view.capabilities.available.includes("media.render")) {
-            throw new Error(view.capabilities.unavailable["media.render"]?.message ??
-                "The installed SDK has no reviewed render route for this media source.");
-        }
+        const options = await this.requests.read<MediaRenderChoice[]>("sarga/media/renderOptions", base);
+        const available = options.filter(choice => choice.prerequisites.length === 0 && choice.ranges.length > 0);
+        if (available.length === 0) throw new Error(options.flatMap(choice => choice.prerequisites)[0]?.message ??
+            "The selected source has no declared render products.");
+        const selected = await vscode.window.showQuickPick(available.map(choice => ({
+            label: choice.product ?? choice.pass, description: choice.profile, detail: choice.planes.join(", "), choice,
+        })), { title: "Sarga render product and profile" });
+        if (!selected) return;
+        const choice = selected.choice;
+        const intervals = choice.ranges.map(interval => `${interval.start}:${interval.endExclusive - 1}`);
         const range = await vscode.window.showInputBox({
-            title: "Render frame range", prompt: "Enter the first and last frame, for example 10:20",
-            validateInput: input => frameRange(input) ? undefined : "Enter two ordered whole frame numbers.",
+            title: "Render frame range", prompt: `Choose an interval within ${intervals.join(", ")}`, value: intervals[0],
+            validateInput: input => {
+                const frames = frameRange(input);
+                return frames && choice.ranges.some(row => row.start <= frames[0] && row.endExclusive > frames[1])
+                    ? undefined : "Enter an ordered interval within the selected render product's ranges.";
+            },
         });
         const frames = range && frameRange(range);
         if (!frames) return;
-        const pass = (await vscode.window.showInputBox({
-            title: "Declared render product", value: view.metadata.pass,
-        }))?.trim();
-        if (!pass) return;
-        const profile = (await vscode.window.showInputBox({
-            title: "Declared render profile", value: view.profile,
-        }))?.trim();
-        if (!profile) return;
+        const selection = { ...base, firstFrame: frames[0], lastFrame: frames[1], renderChoice: choice };
+        const [reviewed] = await this.requests.read<MediaRenderChoice[]>("sarga/media/renderOptions", selection);
+        if (!reviewed?.review) throw new Error("Sarga did not return a review for the selected interval.");
         const grant = await reviewGrant(target.workspace, "media.render", target.graphFingerprint, "Render the selected range?",
-            `${ref.identity} · ${range} · ${pass} · ${profile}`);
+            `${ref.identity} · ${range} · ${reviewed.product ?? reviewed.pass} · ${reviewed.profile}`);
         if (!grant) return;
         const request: MediaRequest = {
-            target, source: ref, variant: pass, firstFrame: frames[0], lastFrame: frames[1], profile, grant,
+            ...selection, variant: reviewed.pass, profile: reviewed.profile, renderChoice: reviewed, grant,
         };
         let evidence: RenderResult | undefined;
         try {
@@ -451,11 +463,46 @@ export class VsCodeCreativeViews {
         if (!target || !ref) return;
         const kind = await vscode.window.showQuickPick(["Asset", "Media"], { title: "Native Sarga tool" });
         if (!kind) return;
+        if (kind === "Media") return this.openNativeMedia(target, ref);
         const grant = await reviewGrant(target.workspace, `${kind.toLowerCase()}.open-native`, target.graphFingerprint,
             "Open this output in its configured native tool?", ref.uri);
         if (!grant) return;
         const destination = await this.requests.read<string>("sarga/creative/openNative", { selection: ref, grant });
         await vscode.env.openExternal(vscode.Uri.parse(destination));
+    }
+
+    private async openNativeMedia(target: TargetRef, source: ArtefactRef): Promise<void> {
+        let frame: SavedMediaFrame | undefined;
+        if (frameBundles.has(source.format)) {
+            frame = await this.chooseSavedFrame(await this.requests.read<MediaView>("sarga/media/preview", { target, source }));
+            if (!frame) return;
+        }
+        const plan = await this.requests.read<MediaHandoffPlan>("sarga/media/handoffPlan", { source, frame });
+        const [tool] = plan.tools;
+        if (!tool || plan.tools.length !== 1 || !plan.review || plan.prerequisites.length > 0) {
+            throw new Error(plan.prerequisites[0]?.message ?? "Sarga has no qualified native application for this selection.");
+        }
+        const frameDetail = frame ? ` · ${frame.product ?? frame.pass} frame ordinal ${frame.ordinal}` : "";
+        const grant = await reviewGrant(target.workspace, "media.open-native", target.graphFingerprint,
+            `Open ${plan.format} in ${tool.id} (${tool.profile})?`, `${source.uri}${frameDetail}`);
+        if (!grant) return;
+        const snapshot = await this.requests.read<string>("sarga/media/handoffOpen", { plan, grant });
+        await this.views.open("Sarga native media", `${tool.id}\n${snapshot}`);
+    }
+
+    private async chooseSavedFrame(view: MediaView): Promise<SavedMediaFrame | undefined> {
+        const pass = view.metadata.pass || (await vscode.window.showInputBox({
+            title: "Saved render product", prompt: "Enter the declared product ID.",
+        }))?.trim();
+        if (!pass) return undefined;
+        const profile = view.profile;
+        if (!profile) throw new Error("Sarga did not report the saved render profile.");
+        const input = await vscode.window.showInputBox({
+            title: "Saved frame", prompt: `Enter the frame ordinal within ${pass}.`, value: "0",
+            validateInput: value => /^\d+$/.test(value.trim()) && Number.isSafeInteger(Number(value))
+                ? undefined : "Enter a nonnegative frame ordinal.",
+        });
+        return input === undefined ? undefined : { pass, profile, ordinal: Number(input), product: view.settings.productId ?? pass };
     }
 
     private async artefacts(target: TargetRef): Promise<ArtefactRef[]> {
@@ -490,8 +537,10 @@ function summary(ref: ArtefactRef, fields: Readonly<Record<string, string>>, dia
         content ?? ""].join("\n");
 }
 
+const frameBundles = new Set(["unreal.storyboard.media", "sarga.rendering.frame-sequence-files", "sarga.blender.rendered-frame-files"]);
+
 function frameRange(input: string): readonly [number, number] | undefined {
-    const match = input.match(/^(\d+):(\d+)$/);
+    const match = input.trim().match(/^(-?\d+)\s*:\s*(-?\d+)$/);
     if (!match) return undefined;
     const start = Number(match[1]);
     const end = Number(match[2]);

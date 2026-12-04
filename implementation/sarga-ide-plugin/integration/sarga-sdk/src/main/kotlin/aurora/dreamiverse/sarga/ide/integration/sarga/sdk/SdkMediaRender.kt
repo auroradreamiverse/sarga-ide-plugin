@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaFrameOutcome
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRange
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRenderChoice
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
@@ -22,17 +23,22 @@ internal class SdkMediaRender(
         operation: SdkOperation<RenderResult>,
         source: ArtefactView,
     ): Result<RenderResult> {
-        val pipeline = source.metadata["pipelineRef"]
         val revision = source.metadata["workflowGraphRevision"]
-        if (pipeline == null || revision == null) {
+        if (revision == null) {
             return sdkFailure("media.render-source", "Select a retained output from a reviewed render graph.")
         }
-        val selection = selection()
+        val selection = request.renderChoice
         return when {
-            selection == null -> {
+            selection == null || selection.review == null || selection.graphRevision != revision ||
+                selection.pass != request.variant || selection.profile != request.profile ||
+                selection.prerequisites.isNotEmpty() ||
+                selection.ranges.none {
+                    it.unit == range.unit && it.start <= range.start &&
+                        it.endExclusive >= range.endExclusive
+                } -> {
                 sdkFailure(
                     "media.render-settings",
-                    "Select the render pass and tool profile declared by the source workflow.",
+                    "Review the exact render product, profile and frame interval before rendering.",
                 )
             }
 
@@ -41,7 +47,7 @@ internal class SdkMediaRender(
             }
 
             else -> {
-                start(operation, source, pipeline, revision, selection)
+                start(operation, source, selection)
             }
         }
     }
@@ -49,40 +55,34 @@ internal class SdkMediaRender(
     private fun start(
         operation: SdkOperation<RenderResult>,
         source: ArtefactView,
-        pipeline: String,
-        revision: String,
-        selection: RenderSelection,
+        selection: MediaRenderChoice,
     ): Result<RenderResult> {
+        val review = checkNotNull(selection.review)
         val payload =
             mapOf(
                 "sourceReceiptId" to checkNotNull(source.ref.receiptId),
                 "digest" to source.ref.identity,
                 "passId" to selection.pass,
                 "profileId" to selection.profile,
+                "optionRevision" to selection.revision,
                 "ranges" to listOf(range.payload()),
                 "review" to
                     mapOf(
-                        "planId" to pipeline,
-                        "planRevision" to revision,
+                        "planId" to review.planId,
+                        "planRevision" to review.planRevision,
                         "authorizationRef" to UUID.randomUUID().toString(),
                     ),
-            )
+            ) + listOfNotNull(selection.product?.let { "productId" to it })
         return when (val admission = requests.start("media.render", payload)) {
             is Result.Failure -> admission
             is Result.Success -> observe(operation, admission.value, selection)
         }
     }
 
-    private fun selection(): RenderSelection? {
-        val pass = request.variant ?: return null
-        val profile = request.profile
-        return profile?.let { RenderSelection(pass, it) }
-    }
-
     private fun observe(
         operation: SdkOperation<RenderResult>,
         native: SdkIdeOperation,
-        selection: RenderSelection,
+        selection: MediaRenderChoice,
     ): Result<RenderResult> {
         operation.cancelThrough(native::cancel)
         val terminal =
@@ -142,7 +142,7 @@ internal class SdkMediaRender(
         reply: JsonNode,
         nativeId: String,
         operationId: String,
-        selection: RenderSelection,
+        selection: MediaRenderChoice,
     ): RenderResult {
         val source = request.source
         val expected =
@@ -186,7 +186,7 @@ internal class SdkMediaRender(
         state: String,
         nativeId: String,
         operationId: String,
-        selection: RenderSelection,
+        selection: MediaRenderChoice,
     ): ArtefactRef {
         val receipt = SdkReceiptRecord(record, scope, "current").summary(request.target, emptyList())
         val details = record.required("media")
@@ -196,7 +196,7 @@ internal class SdkMediaRender(
                 sdkIdeText(details, "passId") == selection.pass &&
                 sdkIdeText(record, "profileId") == selection.profile &&
                 ranges.any {
-                    it.unit == range.unit && it.start <= range.start && it.endExclusive >= range.endExclusive
+                    it.contains(range)
                 },
         ) { "Sarga returned a render receipt that does not contain the selected frames." }
         require(state == "reused" || receipt.ref.nativeOperationId == nativeId) {
@@ -215,9 +215,4 @@ internal class SdkMediaRender(
             "cancelled" -> OperationPhase.CANCELLED
             else -> error("Sarga returned an unknown render stage state.")
         }
-
-    private data class RenderSelection(
-        val pass: String,
-        val profile: String,
-    )
 }

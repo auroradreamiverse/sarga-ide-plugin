@@ -197,22 +197,27 @@ internal class IntellijCreativeViews(
         val target = projects.activeTarget(file) ?: return
         val ref = chooseRef("Sarga Media Source", artefacts(target)) ?: return
         val base = MediaRequest(target, ref, null, null, null, null, null)
-        val view = requests.query<MediaView>(base, SargaWorkflowServer::preview)
-        if (render) {
-            IntellijMediaViews(requests, views).render(base, view)
-        } else {
-            views.media("Sarga Media", view)
-        }
+        val media = IntellijMediaViews(requests, views)
+        if (render) media.render(base) else media.preview(base)
     }
 
     suspend fun openNative(file: VirtualFile?) {
         val target = projects.activeTarget(file) ?: return
         val ref = chooseRef("Sarga Native Tool Output", artefacts(target)) ?: return
         val kind = requests.choose("Sarga Native Tool", listOf("Asset", "Media")) { it } ?: return
-        val grant = requests.review(target.workspace, "${kind.lowercase()}.open-native", target.graphFingerprint,
-            "Open ${ref.uri} in its configured native tool?") ?: return
-        val returned = requests.query<URI>(Confirmed(ref, grant), SargaWorkflowServer::openNative)
-        withContext(Dispatchers.EDT) { BrowserUtil.browse(returned) }
+        if (kind == "Media") {
+            IntellijMediaViews(requests, views).openNative(MediaRequest(target, ref, null, null, null, null, null))
+        } else {
+            val grant =
+                requests.review(
+                    target.workspace,
+                    "asset.open-native",
+                    target.graphFingerprint,
+                    "Open ${ref.uri} in its configured native tool?",
+                ) ?: return
+            val returned = requests.query<URI>(Confirmed(ref, grant), SargaWorkflowServer::openNative)
+            withContext(Dispatchers.EDT) { BrowserUtil.browse(returned) }
+        }
     }
 
     private suspend fun artefacts(target: TargetRef): List<ArtefactRef> =

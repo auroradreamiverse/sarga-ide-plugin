@@ -11,6 +11,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CreativeClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Duration
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
@@ -18,6 +19,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelinePort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
@@ -55,11 +57,18 @@ class CreativeClient(
     override fun produceBoard(request: StoryboardProductionRequest) = boards.produce(request)
     override fun runBoard(board: ArtefactRef, grant: ActionGrant) = boards.run(board, grant)
     override fun preview(request: MediaRequest) = media.preview(request)
+
+    override fun renderOptions(request: MediaRequest) = media.renderOptions(request)
+
     override fun compareMedia(before: MediaView, after: MediaView) = media.compare(before, after)
     override fun seek(view: MediaView, time: Duration) = media.seek(view, time)
     override fun shotPreview(board: ArtefactRef, id: String, time: Duration, media: ArtefactRef?) =
         shots.open(board, id, time, media)
     override fun render(request: MediaRequest) = media.render(request)
+
+    override fun mediaHandoff(selection: MediaHandoffSelection) = media.mediaHandoff(selection)
+
+    override fun openMedia(request: ReviewedMediaHandoff) = media.openMedia(request)
 
     override fun openNative(ref: ArtefactRef, grant: ActionGrant): Result<Uri> = when (grant.action) {
         "asset.open-native" -> assets.openNative(ref, grant)

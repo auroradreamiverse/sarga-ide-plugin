@@ -34,8 +34,10 @@ IntellijEvidenceViews -> SargaToolWindow: "opens tab"
 IntellijMediaViews: "IntellijMediaViews" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ render(base, view)": ""
-  "- reviewedMediaRange(base, view) → MediaRequest?": ""
+  "+ preview(base)": ""
+  "+ render(base)": ""
+  "- reviewedMediaRange(base) → MediaRequest?": ""
+  "+ openNative(request)": ""
 }
 
 IntellijCreativeViews -> IntellijMediaViews: "renders selected frames"

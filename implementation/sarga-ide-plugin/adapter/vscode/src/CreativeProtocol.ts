@@ -224,6 +224,32 @@ export interface MediaRequest {
     readonly time?: string;
     readonly grant?: ActionGrant;
     readonly profile?: string;
+    readonly renderChoice?: MediaRenderChoice;
+    readonly savedFrame?: SavedMediaFrame;
+}
+
+export interface SavedMediaFrame {
+    readonly pass: string;
+    readonly profile: string;
+    readonly ordinal: number;
+    readonly product?: string;
+}
+
+export interface MediaRenderChoice {
+    readonly id: string;
+    readonly revision: string;
+    readonly graphRevision: string;
+    readonly inputRevision: string;
+    readonly pass: string;
+    readonly product?: string;
+    readonly planes: readonly string[];
+    readonly profile: string;
+    readonly profileRevision: string;
+    readonly clock: { readonly timelineId: string; readonly unit: string; readonly numerator: number; readonly denominator: number };
+    readonly ranges: readonly { readonly unit: string; readonly start: number; readonly endExclusive: number }[];
+    readonly formats: readonly string[];
+    readonly prerequisites: readonly Diagnostic[];
+    readonly review?: { readonly planId: string; readonly planRevision: string };
 }
 
 export interface RenderResult {
@@ -235,6 +261,17 @@ export interface RenderResult {
         receipt?: ArtefactRef;
     }[];
     readonly diagnostics: readonly Diagnostic[];
+}
+
+export interface MediaHandoffPlan {
+    readonly selection: {
+        readonly source: ArtefactRef;
+        readonly frame?: SavedMediaFrame;
+    };
+    readonly format: string;
+    readonly tools: readonly { readonly id: string; readonly profile: string; readonly revision: string }[];
+    readonly prerequisites: readonly Diagnostic[];
+    readonly review?: { readonly planId: string; readonly planRevision: string };
 }
 
 export interface DeliveryChannel {

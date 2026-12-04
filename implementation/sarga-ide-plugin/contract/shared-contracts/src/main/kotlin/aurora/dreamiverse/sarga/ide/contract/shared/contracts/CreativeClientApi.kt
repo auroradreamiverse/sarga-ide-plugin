@@ -34,9 +34,19 @@ interface CreativeClientApi : ArtefactProjectionAccess {
     fun produceBoard(request: StoryboardProductionRequest): Operation<List<ArtefactRef>>
     fun runBoard(board: ArtefactRef, grant: ActionGrant): Operation<List<ArtefactRef>>
     fun preview(request: MediaRequest): Result<MediaView>
+
+    /** Reads the SDK's products or reviews the selected frame interval. */
+    fun renderOptions(request: MediaRequest): Result<List<MediaRenderChoice>>
+
     fun compareMedia(before: MediaView, after: MediaView): Result<ComparisonView>
     fun seek(view: MediaView, time: Duration): Result<MediaView>
     fun shotPreview(board: ArtefactRef, id: String, time: Duration, media: ArtefactRef? = null): Result<MediaView>
     fun render(request: MediaRequest): Operation<RenderResult>
     fun openNative(ref: ArtefactRef, grant: ActionGrant): Result<Uri>
+
+    /** Reviews a retained media selection and its qualified native application. */
+    fun mediaHandoff(selection: MediaHandoffSelection): Result<MediaHandoffPlan>
+
+    /** Opens the exact approved media selection in the reviewed application. */
+    fun openMedia(request: ReviewedMediaHandoff): Result<Uri>
 }

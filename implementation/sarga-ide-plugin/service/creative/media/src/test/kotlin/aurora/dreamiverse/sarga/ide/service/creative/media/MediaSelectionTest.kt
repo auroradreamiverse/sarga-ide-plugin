@@ -3,11 +3,13 @@ package aurora.dreamiverse.sarga.ide.service.creative.media
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkMediaAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -202,6 +204,12 @@ class MediaSelectionTest {
         override fun preview(request: MediaRequest): Result<MediaView> = checkNotNull(preview)
 
         override fun render(request: MediaRequest): Operation<RenderResult> = error("Rejected before native rendering.")
+
+        override fun renderOptions(request: MediaRequest) = error("Rejected before native render discovery.")
+
+        override fun mediaHandoff(selection: MediaHandoffSelection) = error("Rejected before native media review.")
+
+        override fun openMedia(request: ReviewedMediaHandoff) = error("Rejected before native media opening.")
 
         override fun openNative(
             asset: ArtefactRef,

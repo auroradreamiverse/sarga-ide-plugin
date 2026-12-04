@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaTimebase
@@ -125,6 +126,9 @@ internal class SdkMediaPresentation(
         current: ArtefactView,
         item: MediaItem?,
     ): Result<ArtefactRef?> {
+        request.savedFrame?.let { frame ->
+            return SdkMediaHandoff(scope, requests, MediaHandoffSelection(request.source, frame)).framePreview()
+        }
         val frame = request.firstFrame?.takeIf { it == request.lastFrame }
         val bundle = item?.receipt
         return if (frame != null && item?.availability == "available" && bundle?.format == UNREAL_STORYBOARD_MEDIA) {
@@ -202,10 +206,10 @@ internal class SdkMediaPresentation(
         preview: ArtefactRef?,
     ): String? =
         when {
+            preview != null -> null
             selected == null -> "Select a render product and profile for this media source."
             selected.availability != "available" -> "The selected SDK preview is ${selected.availability}."
-            preview == null -> "The SDK returned a saved media bundle without an individual preview file."
-            else -> null
+            else -> "The SDK returned a saved media bundle without an individual preview file."
         }
 
     private fun renderCapabilities(source: ArtefactView): CapabilitySet {

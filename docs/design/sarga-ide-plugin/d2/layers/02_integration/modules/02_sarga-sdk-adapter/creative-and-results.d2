@@ -101,6 +101,9 @@ SdkMedia: "SdkMedia" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ preview(request) → Result<MediaView>": ""
+  "+ renderOptions(request) → Result<List<MediaRenderChoice>>": ""
+  "+ mediaHandoff(selection) → Result<MediaHandoffPlan>": ""
+  "+ openMedia(reviewed) → Result<Uri>": ""
   "+ render(request) → Operation<RenderResult>": ""
   "+ openNative(asset, grant) → Result<Uri>": ""
 }
@@ -138,3 +141,22 @@ SdkStoryboardPreviews: "SdkStoryboardPreviews" {
 
 SdkStoryboards -> SdkStoryboardTimeline: "resolves the selected clock and cues"
 SdkStoryboardRecords -> SdkStoryboardPreviews: "projects retained preview evidence"
+
+SdkMediaOptions: "SdkMediaOptions" {
+  shape: class
+  style: {fill: "#c9e6f4"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ read(request, source) → Result<List<MediaRenderChoice>>": ""
+}
+
+SdkMediaHandoff: "SdkMediaHandoff" {
+  shape: class
+  style: {fill: "#c9e6f4"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ plan(profile) → Result<MediaHandoffPlan>": ""
+  "+ open(approved) → Result<Uri>": ""
+  "+ framePreview() → Result<ArtefactRef>": ""
+}
+
+SdkMedia -> SdkMediaOptions: "reads and reviews render choices"
+SdkMedia -> SdkMediaHandoff: "reviews and opens native media"
+
+SdkMediaPresentation -> SdkMediaHandoff: "reads exact saved frame"

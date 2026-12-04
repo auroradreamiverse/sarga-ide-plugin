@@ -131,3 +131,14 @@ LspAuthoringEdits: "LspAuthoringEdits" {
 SargaLanguageServer -> SargaAuthoringRequests: "versioned edit requests"
 SargaAuthoringRequests -> SargaTextDocumentService: "resolves the open document"
 SargaTextDocumentService -> LspAuthoringEdits: "projects SDK proposals"
+
+SargaMediaReviewRequests: "SargaMediaReviewRequests" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ renderOptions(request)": ""
+  "+ mediaHandoff(selection)": ""
+  "+ openMedia(reviewed)": ""
+}
+
+SargaLanguageServer -> SargaMediaReviewRequests: "routes media review"
+SargaMediaReviewRequests -> SargaClientComposition: "binds current target"
