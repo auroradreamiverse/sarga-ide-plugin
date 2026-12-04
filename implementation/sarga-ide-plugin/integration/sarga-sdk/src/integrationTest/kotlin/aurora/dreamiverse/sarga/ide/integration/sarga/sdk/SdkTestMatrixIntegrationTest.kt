@@ -149,13 +149,11 @@ class SdkTestMatrixIntegrationTest {
             val results = matrix(tests.run(request))
             val incorrect = assertDistanceEvidence(request, results)
             val correct = results.cases.single { it.test.id == "correct-distance" }
-            val correctChoice = checkNotNull(correct.native?.choice)
-            val onlyPassing = request.copy(cases = listOf(correct.test), choiceIds = listOf(correctChoice.choiceId))
-            val passed = matrix(tests.run(onlyPassing)).cases.single()
-            assertEquals("passed", passed.status)
+            verifyDifferentCasesCannotProduceAPerformanceDelta(tests, correct, incorrect)
+            val passedMatrix = runPassingCell(tests, request, correct)
 
             adapter.close(target.workspace)
-            retryInFreshSession(request, incorrect, checkNotNull(passed.native?.matrixReceipt))
+            retryInFreshSession(request, incorrect, passedMatrix)
         }
     }
 
@@ -205,6 +203,44 @@ class SdkTestMatrixIntegrationTest {
         assertEquals(request.destinations.single(), incorrect.destination)
         assertEquals(request.build, incorrect.build)
         return incorrect
+    }
+
+    private fun verifyDifferentCasesCannotProduceAPerformanceDelta(
+        tests: SdkTestAccess,
+        passed: TestCaseResult,
+        failed: TestCaseResult,
+    ) {
+        val baseline = passed.evidence.single()
+        val candidate = failed.evidence.single()
+        val comparison = courseValue(tests.compare(ResultComparison(baseline, candidate, "test")))
+        assertEquals(baseline, comparison.before)
+        assertEquals(candidate, comparison.after)
+        val metric = comparison.differences.getValue("test-cell-elapsed")
+        val duration = Regex("[0-9]+ ms → [0-9]+ ms")
+        assertTrue(duration.matches(metric), metric)
+        assertEquals("main → main", comparison.differences["measurement.roleId"])
+        val build = checkNotNull(failed.build)
+        assertEquals("${build.identity} → ${build.identity}", comparison.differences["measurement.inputDigest"])
+        val unavailable = comparison.diagnostics.single()
+        assertEquals("testing.metric-unavailable", unavailable.code)
+        assertTrue("settings" in unavailable.message, unavailable.message)
+
+        val mixedReceipts = courseValue(tests.compare(ResultComparison(build, candidate, "test")))
+        val elapsed = mixedReceipts.differences.getValue("test-cell-elapsed")
+        assertTrue(elapsed.startsWith("unreported → "), elapsed)
+        assertTrue("metricUnavailable" in mixedReceipts.diagnostics.single().message)
+    }
+
+    private fun runPassingCell(
+        tests: SdkTestAccess,
+        request: TestRunRequest,
+        correct: TestCaseResult,
+    ): ArtefactRef {
+        val correctChoice = checkNotNull(correct.native?.choice)
+        val onlyPassing = request.copy(cases = listOf(correct.test), choiceIds = listOf(correctChoice.choiceId))
+        val passed = matrix(tests.run(onlyPassing)).cases.single()
+        assertEquals("passed", passed.status)
+        return checkNotNull(passed.native?.matrixReceipt)
     }
 
     private fun retryInFreshSession(
