@@ -3,8 +3,8 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
@@ -270,6 +270,60 @@ class SdkRunPlanningTest {
         }
     }
 
+    @Test
+    fun showsNativeDestinationsWithoutAnArchiveButRequiresAReviewedBuildToLaunch() {
+        val runs = SdkNativeRuns(replay.channel)
+        replay.respond("run.destinations.list", destinations)
+        val selected = request.copy(build = null)
+        val plan = successes(runs.resolve(selected))
+        assertEquals("local-desktop", plan.destination.id)
+        assertEquals("sdk.run-build-required", plan.prerequisites.single().code)
+        assertEquals("info", plan.prerequisites.single().severity)
+        assertFalse(replay.payload(0).hasNonNull("buildReceiptId"))
+        assertEquals("sdk.unapproved", failure(terminal(runs.launch(plan, selected.grant))))
+
+        replay.respond("run.destinations.list", destinations)
+        val unavailable = runs.resolve(selected.copy(destinationId = "phone"))
+        assertEquals("sdk.unsupported", failure(unavailable))
+        replay.fail("run.destinations.list", "PROFILE_REJECTED")
+        assertEquals("PROFILE_REJECTED", failure(runs.resolve(selected)))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["run.destinations.list", "run.launch"])
+    fun requiresFreshApprovalAfterTheSdkRejectsAReviewedLaunch(stage: String) {
+        val runs = SdkNativeRuns(replay.channel)
+        val selected =
+            request.copy(
+                grant = request.grant.copy(action = "run", selectionFingerprint = request.target.graphFingerprint),
+            )
+        replay.respond("receipts.open", opened)
+        replay.respond("run.plan", course)
+        val approved = successes(runs.resolve(selected))
+        assertEquals(approved, successes(runs.resolve(selected)))
+        val changed = approved.request.grant.copy(confirmation = "not-approved")
+        assertEquals("sdk.unapproved", failure(terminal(runs.launch(approved, changed))))
+        assertEquals(2L, replay.requestCount())
+
+        replay.respond("receipts.open", opened)
+        if (stage == "run.launch") replay.respond("run.destinations.list", page(course.required("destination")))
+        replay.fail(stage, "COURSE_DESTINATION_REJECTED")
+        assertEquals("COURSE_DESTINATION_REJECTED", failure(terminal(runs.launch(approved, selected.grant))))
+        val rejected = terminal(runs.launch(approved, selected.grant)) as Result.Failure
+        assertEquals("sdk.run-review", rejected.diagnostics.single().code)
+        assertEquals("Review the current SDK launch plan before applying it.", rejected.diagnostics.single().message)
+
+        replay.respond("receipts.open", opened)
+        val refreshed = course.deepCopy().put("planRevision", "course-review-renewed")
+        replay.respond("run.plan", refreshed)
+        val reviewedAgain = successes(runs.resolve(selected))
+        assertEquals(approved.destination, reviewedAgain.destination)
+        assertEquals(approved.resolvedBuild, reviewedAgain.resolvedBuild)
+    }
+
+    private fun terminal(operation: Operation<*>): Result<*> =
+        operation.events().use { checkNotNull(it.toList().last().terminal) }
+
     private fun reviewed(): SdkReviewedRun {
         replay.respond("receipts.open", opened)
         replay.respond("run.plan", course)
@@ -281,7 +335,7 @@ class SdkRunPlanningTest {
             putArray("items").add(row.deepCopy<JsonNode>())
         }
 
-    private fun successes(result: Result<List<RunDestination>>): List<RunDestination> = (result as Result.Success).value
+    private fun <T> successes(result: Result<T>): T = (result as Result.Success).value
 
     private fun failure(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code
 }

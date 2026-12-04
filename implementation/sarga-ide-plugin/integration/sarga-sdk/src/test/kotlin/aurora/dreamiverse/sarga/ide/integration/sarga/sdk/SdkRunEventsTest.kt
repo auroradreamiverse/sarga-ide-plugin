@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InstallReceipt
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationEvent
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
@@ -279,15 +281,265 @@ class SdkRunEventsTest {
         )
     }
 
+    @Test
+    fun keepsTheInlineInstallationBeforeAnyRoleExistsAndAcrossIdOnlyUpdates() {
+        val installed = snapshot(records.first())
+        installed.put("state", "installed").put("readiness", "pending")
+        installed.remove("processRef")
+        installed.remove("debugBinding")
+        val evidence = installEvidence()
+        installed.set<ObjectNode>("installation", evidence)
+        records.first().put("state", "installed")
+        snapshot(records[1]).put("installReceiptId", sdkIdeText(evidence, "receiptId"))
+        snapshot(records.last()).putNull("installReceiptId")
+
+        val observation = observe(records, 130)
+        val checkpoint = checkNotNull(observation.events.single { it.stage == "installed" }.snapshot)
+        val receipt = checkNotNull(checkpoint.installation)
+        assertTrue(checkpoint.roles.isEmpty())
+        assertEquals("pending", checkpoint.readiness)
+        assertEquals(reviewed.plan.resolvedBuild?.receiptId, receipt.buildReceiptId)
+        assertEquals("dev.aurora.course", receipt.applicationId)
+        assertEquals("course-test-device", receipt.nativeDeviceId)
+        assertEquals(receipt.receiptId, checkpoint.installReceiptId)
+        assertEquals(
+            receipt,
+            observation.events
+                .single { it.stage == "ready" }
+                .snapshot
+                ?.installation,
+        )
+        assertEquals(
+            receipt,
+            observation.events
+                .last { it.snapshot != null }
+                .snapshot
+                ?.installation,
+        )
+        assertEquals(1, observation.roles.size)
+    }
+
+    @Test
+    fun retainsTheInstallerReceiptWhenTheLaunchReportsTheIdAndLaterRepeatsItsEvidence() {
+        val evidence = installEvidence()
+        evidence.remove("applicationId")
+        evidence.putNull("nativeDeviceId")
+        val pinned = SdkRunInstallation(reviewed).decode(evidence)
+        snapshot(records.first()).put("installReceiptId", pinned.receiptId)
+        snapshot(records[1]).set<ObjectNode>("installation", evidence)
+        snapshot(records.last()).remove("installation")
+        val observation = observe(records, 130, pinned)
+        assertEquals(2, observation.roles.size)
+        val snapshots = observation.events.mapNotNull { it.snapshot }
+        assertTrue(snapshots.isNotEmpty())
+        assertTrue(snapshots.all { it.installation == pinned && it.installReceiptId == pinned.receiptId })
+        assertNull(pinned.applicationId)
+        assertNull(pinned.nativeDeviceId)
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "foreign id,Sarga changed the install receipt of the launched role.",
+        "conflicting id,Sarga changed the installed build or native device during launch.",
+        "changed device,Sarga changed the installed build or native device during launch.",
+        "blank id,Sarga did not return installReceiptId.",
+        "number id,Sarga did not return installReceiptId.",
+        "number device,Sarga did not return nativeDeviceId.",
+        "blank application,Sarga did not return applicationId.",
+    )
+    fun rejectsMalformedOrSwappedInstallationEvidenceBeforePublishingAReadyRole(
+        scenario: String,
+        message: String,
+    ) {
+        val evidence = installEvidence()
+        val initial = snapshot(records.first())
+        val ready = snapshot(records[1])
+        val receiptId = sdkIdeText(evidence, "receiptId")
+        initial.set<ObjectNode>("installation", evidence)
+        val second = evidence.deepCopy()
+        when (scenario) {
+            "foreign id" -> {
+                ready.put("installReceiptId", "another-install")
+            }
+
+            "conflicting id" -> {
+                ready.put("installReceiptId", receiptId)
+                second.put("receiptId", "another-install")
+            }
+
+            "changed device" -> {
+                second.put("nativeDeviceId", "another-device")
+            }
+
+            "blank id" -> {
+                ready.put("installReceiptId", " ")
+            }
+
+            "number id" -> {
+                ready.put("installReceiptId", 42)
+            }
+
+            "number device" -> {
+                second.put("nativeDeviceId", 42)
+            }
+
+            else -> {
+                second.put("applicationId", " ")
+            }
+        }
+        ready.set<ObjectNode>("installation", second)
+        val observed = observe(records, 130)
+        assertFailure(observed, message)
+        assertEquals(1, observed.roles.size)
+        assertNull(
+            observed.roles
+                .single()
+                .nativeBinding
+                ?.worldId,
+        )
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["buildReceiptId", "inputDigest", "destinationId", "entryId", "roleId"])
+    fun refusesAnInlineInstallationForADifferentSelection(field: String) {
+        val receipt = installEvidence().put(field, "different")
+        snapshot(records.first()).set<ObjectNode>("installation", receipt)
+        val observed = observe(records, 130)
+        assertTrue(observed.roles.isEmpty())
+        assertFailure(observed, "Sarga installed a different build, entry, role or destination.")
+    }
+
+    @Test
+    fun doesNotRegisterEitherARoleOrAReceiptFromAnInvalidFirstSnapshot() {
+        val first = snapshot(records.first())
+        val outputReceipt = snapshot(records.last()).items("receipts").single().deepCopy<ObjectNode>()
+        val invalid = outputReceipt.deepCopy().put("digest", "0".repeat(64))
+        first.putArray("receipts").add(outputReceipt).add(invalid)
+        val observation = observe(records, 130)
+        assertFailure(observation, "A run output no longer matches its SDK receipt.")
+        assertTrue(observation.roles.isEmpty())
+        assertTrue(observation.events.all { it.outputs.isEmpty() })
+    }
+
+    @Test
+    fun preservesTheNativeFailureAndVerifiedOutputFromAFailedRun() {
+        records.last().put("status", "failed")
+        val observed = observe(records, 1)
+        val terminal = observed.events.last()
+        assertEquals(OperationPhase.FAILED, terminal.phase)
+        assertEquals("RUN_LAUNCH", (terminal.terminal as Result.Failure).diagnostics.single().code)
+        assertEquals(setOf(stderr.toUri(), output.toUri()), terminal.outputs.map { it.uri }.toSet())
+    }
+
+    @Test
+    fun preparesTheReviewedInstallAndPreservesTheAdmissionUsedToObserveIt() {
+        val evidence = installEvidence()
+        val admission = records.first().required("result").required("operation")
+        val acknowledgement =
+            sdkIdeJson
+                .createObjectNode()
+                .put("status", "accepted")
+                .put("operationId", reference.id)
+                .set<ObjectNode>("result", admission)
+        val event = records.first().deepCopy().put("state", "installing")
+        event.putNull("result")
+        val completed = records.last().deepCopy().put("status", "ok")
+        completed.set<ObjectNode>("result", evidence)
+        completed.putArray("diagnostics")
+        replay.records("run.install", listOf(acknowledgement), 0)
+        replay.records("operation.observe", listOf(event, completed), 0)
+
+        val review =
+            mapOf(
+                "planId" to reviewed.review.planId,
+                "planRevision" to reviewed.review.planRevision,
+                "authorizationRef" to "observed-install-review",
+            )
+        val requiresInstall = reviewed.copy(plan = reviewed.plan.copy(installRequired = true))
+        val operation =
+            SdkOperation<RunSession>("run") {
+                when (val installer = SdkRunInstallation(requiresInstall).prepare(review, this)) {
+                    is Result.Failure -> {
+                        installer
+                    }
+
+                    is Result.Success -> {
+                        Result.success(
+                            RunSession(
+                                id,
+                                reviewed.plan,
+                                emptyList(),
+                                OperationPhase.COMPLETED,
+                                emptyList(),
+                                installation = checkNotNull(installer.value),
+                            ),
+                        )
+                    }
+                }
+            }
+        val events = operation.events().use { it.toList() }
+        val checkpoint = checkNotNull(events.single { it.stage == "installed" }.snapshot)
+        val final = (events.last().terminal as Result.Success).value
+        assertEquals(final.installation, checkpoint.installation)
+        assertEquals(sdkIdeText(evidence, "receiptId"), checkpoint.installReceiptId)
+        assertTrue(checkpoint.roles.isEmpty())
+        assertEquals(OperationPhase.RUNNING, events.single { it.stage == "install" }.phase)
+        assertEquals(sdkIdeJson.valueToTree<JsonNode>(review), replay.payload(0).required("review"))
+        assertEquals(admission, replay.payload(1).required("operation"))
+    }
+
+    @Test
+    fun preservesTheSdkInstallerRejectionBeforePublishingAnyInstalledRole() {
+        val rejected = sdkIdeJson.createObjectNode().put("status", "rejected")
+        rejected
+            .putArray("diagnostics")
+            .addObject()
+            .put("code", "INSTALL_UNAVAILABLE")
+            .put("message", "The reviewed launch recipe handles installation as part of running the archive.")
+        replay.records("run.install", listOf(rejected), 2)
+        val requiresInstall = reviewed.copy(plan = reviewed.plan.copy(installRequired = true))
+        val operation =
+            SdkOperation<RunSession>("run") {
+                val result =
+                    SdkRunInstallation(requiresInstall).prepare(
+                        mapOf("planId" to reviewed.review.planId),
+                        this,
+                    )
+                when (result) {
+                    is Result.Failure -> result
+                    is Result.Success -> error("The SDK disallowed separate installation for this Course recipe.")
+                }
+            }
+        val events = operation.events().use { it.toList() }
+        assertEquals("INSTALL_UNAVAILABLE", (events.last().terminal as Result.Failure).diagnostics.single().code)
+        assertTrue(events.none { it.stage == "installed" })
+        assertEquals(1L, replay.requestCount())
+    }
+
+    private fun installEvidence(): ObjectNode {
+        val saved = checkNotNull(reviewed.plan.resolvedBuild)
+        return sdkIdeJson
+            .createObjectNode()
+            .put("receiptId", "${saved.receiptId}.install")
+            .put("buildReceiptId", saved.receiptId)
+            .put("inputDigest", saved.identity)
+            .put("destinationId", reviewed.plan.destination.id)
+            .put("entryId", reviewed.entry)
+            .put("roleId", reviewed.role)
+            .put("applicationId", "dev.aurora.course")
+            .put("nativeDeviceId", "course-test-device")
+    }
+
     private fun observe(
         responses: List<ObjectNode>,
         exit: Int,
+        installed: InstallReceipt? = null,
     ): Observation {
         replay.records("operation.observe", responses, exit)
         val roles = mutableListOf<RunRef>()
         val operation =
             SdkOperation<RunSession>("run") {
-                SdkRunEvents(replay.channel, reviewed, reference, this, null).observe { roles += it }
+                SdkRunEvents(replay.channel, reviewed, reference, this, installed).observe { roles += it }
             }
         return Observation(operation.events().use { it.toList() }, roles)
     }

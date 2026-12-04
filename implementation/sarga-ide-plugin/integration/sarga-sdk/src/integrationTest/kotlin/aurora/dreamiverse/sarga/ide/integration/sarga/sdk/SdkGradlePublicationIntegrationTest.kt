@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
@@ -74,6 +75,110 @@ class SdkGradlePublicationIntegrationTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource(
+        "foreign workspace,The configured receipt producer registry belongs to another workspace.",
+        "unknown producer,The configured Gradle producer is absent from the SDK registry.",
+        "retired producer,The configured Gradle producer is absent from the SDK registry.",
+        "invalid schema,Unsupported SDK receipt producer configuration schema.",
+    )
+    fun rejectsRegistryChangesBeforeStartingTheSdk(
+        scenario: String,
+        message: String,
+    ) {
+        val project =
+            project { registry ->
+                val producer = registry.required("producers").required(0) as ObjectNode
+                when (scenario) {
+                    "foreign workspace" -> registry.put("workspaceUri", root.parent.toUri().toASCIIString())
+                    "unknown producer" -> producer.put("producerId", "unregistered-collection")
+                    "retired producer" -> producer.put("producerRevision", "previous-lotusring-revision")
+                    else -> registry.put("schemaVersion", "1")
+                }
+            }
+        assertRejectedPublication(project, message)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["", "invalid/name", "trailing.", "012345678901234567890123456789012345678901234567890"])
+    fun requiresAnExactValidSdkSessionName(session: String) {
+        val project = project()
+        val file = root.resolve("producer.json")
+        val json = ObjectMapper()
+        val producer = json.readTree(file.toFile()) as ObjectNode
+        producer.put("session", session)
+        json.writeValue(file.toFile(), producer)
+        val message =
+            if (session.isEmpty()) {
+                "Sarga did not return session."
+            } else {
+                "The configured receipt producer session name is invalid."
+            }
+        assertRejectedPublication(project, message)
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "missing,Select a regular SDK receipt producer configuration.",
+        "directory,Select a regular SDK receipt producer configuration.",
+        "alias,Select a regular SDK receipt producer configuration.",
+        "oversized,The SDK receipt producer configuration exceeds its size limit.",
+    )
+    fun rejectsConfigurationFilesThatCannotBeReadAsTheEnrolledManifest(
+        scenario: String,
+        message: String,
+    ) {
+        val project = project()
+        val file = root.resolve("producer.json")
+        when (scenario) {
+            "missing" -> {
+                Files.delete(file)
+            }
+
+            "directory" -> {
+                Files.delete(file)
+                Files.createDirectory(file)
+            }
+
+            "alias" -> {
+                val renamed = Files.move(file, root.resolve("other-producer.json"))
+                Files.createSymbolicLink(file, renamed.fileName)
+            }
+
+            else -> {
+                Files.writeString(file, " ".repeat(OVERSIZED_CONFIGURATION_BYTES))
+            }
+        }
+        assertRejectedPublication(project, message)
+    }
+
+    @Test
+    fun ignoresAProducerEnrolledForAnotherProjectWithoutStartingASession() {
+        val project = project()
+        val file = root.resolve("producer.json")
+        val json = ObjectMapper()
+        val producer = json.readTree(file.toFile()) as ObjectNode
+        producer.put("workspaceUri", root.parent.toUri().toASCIIString())
+        json.writeValue(file.toFile(), producer)
+        SargaSdkAdapter().use { sdk ->
+            courseValue(sdk.prepareGradlePublication(project.target))
+            assertTrue(producerHosts(project.session).isEmpty())
+        }
+    }
+
+    private fun assertRejectedPublication(
+        project: PublicationProject,
+        message: String,
+    ) {
+        SargaSdkAdapter().use { sdk ->
+            val failure = sdk.prepareGradlePublication(project.target) as Result.Failure
+            val diagnosis = failure.diagnostics.single()
+            assertEquals("artefact.producer", diagnosis.code)
+            assertEquals(message, diagnosis.message)
+            assertTrue(producerHosts(project.session).isEmpty())
+        }
+    }
+
     private fun project(adjustRegistry: (ObjectNode) -> Unit = {}): PublicationProject {
         val saved = Path.of(checkNotNull(System.getenv("SARGA_PUBLISHED_ARTEFACT_PROJECT"))).toRealPath()
         val project = root.toRealPath()
@@ -117,5 +222,6 @@ class SdkGradlePublicationIntegrationTest {
 
     private companion object {
         const val SDK_SHUTDOWN_TIMEOUT_SECONDS = 10L
+        const val OVERSIZED_CONFIGURATION_BYTES = 262_145
     }
 }

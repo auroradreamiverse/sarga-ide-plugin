@@ -80,19 +80,21 @@ internal class SdkRunEvents(
         val state = sdkIdeText(record, "state")
         val readiness = sdkIdeText(record, "readiness")
         val process = record.path("processRef").textValue()
-        rememberInstallation(record)
-        if (process != null && state != "installed") retainRole(record, process, readiness, onRun)
         val logUris = record.strings("logReferences").map(::URI)
         val running = phase == OperationPhase.RUNNING
         val logs = if (running) emptyList() else logUris.map(::log)
+        val liveLogs = if (running) logUris.map { workspaceFile(it).toUri() } else emptyList()
         val outputs = record.items("receipts").map(::output)
+        rememberInstallation(record)
+        if (process != null && state != "installed") retainRole(record, process, readiness, onRun)
+        outputs.forEach(channel.artefacts::record)
         return RunSession(
             operation.id,
             review.plan,
             listOfNotNull(role),
             phase,
             logs,
-            if (running) logUris.map { workspaceFile(it).toUri() } else emptyList(),
+            liveLogs,
             readiness,
             outputs,
             installReceiptId,
@@ -103,7 +105,12 @@ internal class SdkRunEvents(
 
     private fun rememberInstallation(record: JsonNode) {
         val receipt = record.get("installation")?.takeUnless(JsonNode::isNull)?.let(SdkRunInstallation(review)::decode)
-        val id = record.path("installReceiptId").textValue() ?: receipt?.receiptId ?: return
+        val id =
+            if (record.hasNonNull("installReceiptId")) {
+                sdkIdeText(record, "installReceiptId")
+            } else {
+                receipt?.receiptId ?: return
+            }
         require(installReceiptId == null || installReceiptId == id) {
             "Sarga changed the install receipt of the launched role."
         }
@@ -190,19 +197,16 @@ internal class SdkRunEvents(
         val uri = URI(sdkIdeText(record, "uri"))
         val digest = sdkIdeText(record, "digest")
         require(artefactDigest(workspaceFile(uri)) == digest) { "A run output no longer matches its SDK receipt." }
-        val ref =
-            ArtefactRef(
-                uri,
-                sdkIdeText(record, "format"),
-                digest,
-                review.plan.request.target,
-                operation.id,
-                null,
-                sdkIdeText(record, "receiptId"),
-                reference.id,
-            )
-        channel.artefacts.record(ref)
-        return ref
+        return ArtefactRef(
+            uri,
+            sdkIdeText(record, "format"),
+            digest,
+            review.plan.request.target,
+            operation.id,
+            null,
+            sdkIdeText(record, "receiptId"),
+            reference.id,
+        )
     }
 
     private fun log(uri: URI): ArtefactRef =

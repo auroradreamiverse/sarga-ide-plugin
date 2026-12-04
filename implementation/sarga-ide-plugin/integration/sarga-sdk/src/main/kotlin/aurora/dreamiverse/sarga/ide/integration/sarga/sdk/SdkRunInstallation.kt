@@ -62,8 +62,12 @@ internal class SdkRunInstallation(
                 sdkIdeText(record, "entryId"),
                 sdkIdeText(record, "roleId"),
                 sdkIdeText(record, "destinationId"),
-                record.path("applicationId").textValue(),
-                record.path("nativeDeviceId").textValue(),
+                record.get("applicationId")?.takeUnless(JsonNode::isNull)?.let { sdkIdeText(record, "applicationId") },
+                record
+                    .get(
+                        "nativeDeviceId",
+                    )?.takeUnless(JsonNode::isNull)
+                    ?.let { sdkIdeText(record, "nativeDeviceId") },
             )
         require(
             receipt.buildReceiptId == build.receiptId && receipt.inputDigest == build.identity &&
