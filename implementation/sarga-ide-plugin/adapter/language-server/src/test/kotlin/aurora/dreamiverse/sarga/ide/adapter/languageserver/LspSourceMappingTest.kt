@@ -141,6 +141,82 @@ class LspSourceMappingTest {
     }
 
     @Test
+    fun `preserves a catalogue insertion and rejects a conflicting or stale import`() {
+        val file = root.resolve("StudioLight.sarga").toUri()
+        val target =
+            TargetRef(
+                WorkspaceRef("studio", root.toUri(), 1),
+                ":",
+                "lighting",
+                "sarga",
+                "reviewed",
+                SourceDialect.KOTLIN,
+            )
+        val documents = LspDocuments()
+        val source = documents.open(file, 1, "package studio\n\nval action = ")
+        val mapper = LspSourceMapping(documents)
+        val offset = source.text.length
+        val insertion = "ActiveCamera(origin, camera)"
+        val declaration = "aurora.dreamiverse.sarga.authoring.blender.core.execution.BlenderScriptAction.ActiveCamera"
+        val template =
+            CompletionItem(declaration, "ActiveCamera", insertion, insertion, emptyList(), emptyList(), null, null)
+        val importOffset = source.text.indexOf("val action")
+        val importEdit =
+            SourceEdit(SourceSpan(file, 1, SourceRange(importOffset, importOffset)), "import $declaration\n")
+        val rendered = checkNotNull(mapper.completion(template, source, target, offset, true, listOf(importEdit)))
+        assertEquals(InsertTextFormat.PlainText, rendered.insertTextFormat)
+        assertEquals(insertion, rendered.insertText)
+        assertEquals(importEdit.replacement, rendered.additionalTextEdits.single().newText)
+        assertNull(rendered.textEdit)
+
+        val competing = importEdit.copy(span = SourceSpan(file, 1, SourceRange(offset, offset)))
+        assertNull(mapper.completion(template, source, target, offset, true, listOf(competing)))
+        val old = importEdit.copy(span = importEdit.span.copy(revision = 0))
+        assertNull(mapper.completion(template, source, target, offset, true, listOf(old)))
+        val elsewhere = importEdit.copy(span = importEdit.span.copy(uri = root.resolve("OtherLight.sarga").toUri()))
+        assertNull(mapper.edit(elsewhere, source))
+        val outOfBounds = importEdit.copy(span = importEdit.span.copy(range = SourceRange(offset, offset + 1)))
+        assertNull(mapper.edit(outOfBounds, source))
+    }
+
+    @Test
+    fun `preserves native replacements when template tab stops cannot be applied`() {
+        val file = root.resolve("CameraRig.sarga").toUri()
+        val target =
+            TargetRef(WorkspaceRef("studio", root.toUri(), 1), ":", "camera", "sarga", "reviewed", SourceDialect.KOTLIN)
+        val documents = LspDocuments()
+        val source = documents.open(file, 1, "BlenderCameraSchema()")
+        val mapper = LspSourceMapping(documents)
+        val insertion = "BlenderCameraSchema(registry, exactVersion)"
+        val declaration = "aurora.dreamiverse.sarga.authoring.blender.core.camera.authoring.BlenderCameraSchema"
+        val span = SourceSpan(file, 1, SourceRange(0, source.text.length))
+        val registry = SourceRange(insertion.indexOf("registry"), insertion.indexOf(','))
+        val template =
+            CompletionItem(
+                declaration,
+                "BlenderCameraSchema",
+                insertion,
+                insertion,
+                emptyList(),
+                listOf(registry),
+                null,
+                null,
+            )
+        val replacement = template.copy(edit = SourceEdit(span, "BlenderCameraSchema(sceneRegistry, engineVersion)"))
+        val explicit = checkNotNull(mapper.completion(replacement, source, target, 0, true, emptyList()))
+        assertEquals(InsertTextFormat.PlainText, explicit.insertTextFormat)
+        assertEquals(replacement.edit?.replacement, explicit.textEdit.left.newText)
+
+        val duplicate = template.copy(placeholders = listOf(registry, registry))
+        val beyond = template.copy(placeholders = listOf(SourceRange(registry.start, insertion.length + 1)))
+        for (invalid in listOf(duplicate, beyond)) {
+            val plain = checkNotNull(mapper.completion(invalid, source, target, 0, true, emptyList()))
+            assertEquals(InsertTextFormat.PlainText, plain.insertTextFormat)
+            assertEquals(insertion, plain.insertText)
+        }
+    }
+
+    @Test
     fun `encodes only known single-line semantic ranges for the selected revision`() {
         val uri = root.resolve("Scene.sarga").toUri()
         val documents = LspDocuments()
@@ -192,6 +268,9 @@ class LspSourceMappingTest {
         assertNull(mapper.location(owned.copy(uri = unrelated.toUri()), studio.toUri()))
         assertNull(mapper.location(owned.copy(revision = 1), studio.toUri()))
         assertNull(mapper.location(owned.copy(uri = studio.toUri()), studio.toUri()))
+        val unsaved = java.net.URI.create("untitled:StudioPreview.sarga")
+        assertNull(mapper.location(owned.copy(uri = unsaved), studio.toUri()))
+        assertNull(mapper.location(owned, unsaved))
         Files.delete(origin)
         assertNull(mapper.location(owned, studio.toUri()))
 

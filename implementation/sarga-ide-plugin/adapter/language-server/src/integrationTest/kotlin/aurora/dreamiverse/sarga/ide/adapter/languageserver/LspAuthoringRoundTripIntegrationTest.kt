@@ -69,7 +69,11 @@ class LspAuthoringRoundTripIntegrationTest {
 
     @Test
     fun usesOneUnsavedSourceRevisionForSdkAnalysisCompletionNavigationAndRename() {
-        val project = Files.createSymbolicLink(sandbox.resolve("linked-studio"), scaffold().toRealPath())
+        val project =
+            Files.createSymbolicLink(
+                sandbox.resolve("linked-studio"),
+                scaffoldAuthoringProject(sandbox).toRealPath(),
+            )
         val path = project.resolve("src/main/sarga/example/Main.sarga")
         val saved = Files.readString(path)
         val source = saved + BAND_AUTHORING_SOURCE
@@ -93,12 +97,13 @@ class LspAuthoringRoundTripIntegrationTest {
             assertEquals(SOURCE_VERSION, editor.diagnostics.next().version)
             assertContentModified(service, completed)
             service.didClose(DidCloseTextDocumentParams(document))
+            assertDetachedAliasIsIgnored(service, editor, document, project, source)
         }
     }
 
     @Test
     fun refusesRenameForAnEditorWithoutVersionedWorkspaceEdits() {
-        val project = scaffold().toRealPath()
+        val project = scaffoldAuthoringProject(sandbox).toRealPath()
         val path = project.resolve("src/main/sarga/example/Main.sarga")
         val saved = Files.readString(path)
         val source = saved + BAND_AUTHORING_SOURCE
@@ -117,16 +122,44 @@ class LspAuthoringRoundTripIntegrationTest {
         }
     }
 
+    private fun assertDetachedAliasIsIgnored(
+        service: TextDocumentService,
+        editor: Editor,
+        document: TextDocumentIdentifier,
+        link: Path,
+        source: String,
+    ) {
+        assertTrue(
+            editor.diagnostics
+                .next()
+                .diagnostics
+                .isEmpty(),
+        )
+        val unrelated = Files.createDirectory(sandbox.resolve("other-studio"))
+        Files.delete(link)
+        Files.createSymbolicLink(link, unrelated)
+        service.didOpen(
+            DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, source)),
+        )
+        val unbound = editor.diagnostics.next()
+        assertEquals(document.uri, unbound.uri)
+        assertTrue(unbound.diagnostics.isEmpty())
+        val completion = await(service.completion(CompletionParams(document, Position(0, 0))))
+        assertTrue(completion.left.isEmpty())
+    }
+
     private fun selectProject(
         server: TestServer,
         editor: Editor,
         project: Path,
         supportsVersionedEdits: Boolean = true,
     ): TargetRef {
-        val params = initialize(project).apply { capabilities = authoringCapabilities(supportsVersionedEdits) }
+        val params = initialize(sandbox, project).apply { capabilities = authoringCapabilities(supportsVersionedEdits) }
         await(server.initialize(params))
         server.initialized(InitializedParams())
-        val workspace = checkNotNull(editor.changes.next().project).workspace
+        val actual = project.toRealPath().toUri()
+        val projects = List(params.workspaceFolders.size) { checkNotNull(editor.changes.next().project) }
+        val workspace = projects.single { it.workspace.root == actual }.workspace
         val grant = ActionGrant(workspace, "gradle.import", true, "", "reviewed authoring project")
         val response = await(server.refresh(WorkflowRequest(grant)))
         val imported = checkNotNull(response.value) { response.diagnostics.joinToString { it.message } }
@@ -289,32 +322,6 @@ class LspAuthoringRoundTripIntegrationTest {
             assertEquals(SOURCE_VERSION, change.textDocument.version)
             assertTrue(change.edits.all { it.left.newText == "keyLightShade" })
         }
-    }
-
-    private fun scaffold(): Path {
-        val project = sandbox.resolve("preview-studio")
-        val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
-        val log = sandbox.resolve("init.log")
-        val init =
-            ProcessBuilder(sdk, "init", project.toString())
-                .directory(sandbox.toFile())
-                .redirectErrorStream(true)
-                .redirectOutput(log.toFile())
-                .start()
-        try {
-            assertTrue(init.waitFor(AUTHORING_TIMEOUT_SECONDS, TimeUnit.SECONDS))
-            assertEquals(0, init.exitValue(), Files.readString(log))
-        } finally {
-            if (init.isAlive) init.destroyForcibly()
-        }
-        val model = project.resolve("src/main/sarga/example/Main.sarga")
-        val typed =
-            Files.readString(model).replace(
-                "aurora.dreamiverse.sarga.creative.foundation.",
-                "aurora.dreamiverse.sarga.libraries.foundation.",
-            )
-        Files.writeString(model, typed)
-        return project
     }
 
     private fun authoringCapabilities(supportsVersionedEdits: Boolean): ClientCapabilities {
@@ -506,3 +513,29 @@ private val AUTHORING_FEATURES =
         "inlayHint",
         "formatting",
     )
+
+internal fun scaffoldAuthoringProject(sandbox: Path): Path {
+    val project = sandbox.resolve("preview-studio")
+    val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
+    val log = sandbox.resolve("init.log")
+    val init =
+        ProcessBuilder(sdk, "init", project.toString())
+            .directory(sandbox.toFile())
+            .redirectErrorStream(true)
+            .redirectOutput(log.toFile())
+            .start()
+    try {
+        assertTrue(init.waitFor(AUTHORING_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        assertEquals(0, init.exitValue(), Files.readString(log))
+    } finally {
+        if (init.isAlive) init.destroyForcibly()
+    }
+    val model = project.resolve("src/main/sarga/example/Main.sarga")
+    val typed =
+        Files.readString(model).replace(
+            "aurora.dreamiverse.sarga.creative.foundation.",
+            "aurora.dreamiverse.sarga.libraries.foundation.",
+        )
+    Files.writeString(model, typed)
+    return project
+}
