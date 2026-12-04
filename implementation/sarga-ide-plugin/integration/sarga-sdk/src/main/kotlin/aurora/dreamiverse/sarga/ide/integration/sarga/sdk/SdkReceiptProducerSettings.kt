@@ -20,10 +20,13 @@ internal data class SdkReceiptProducerSettings(
             val configuration = checkNotNull(setting(CONFIGURATION))
             val registry = checkNotNull(setting(REGISTRY))
             val producer = read(root.resolve(configuration))
-            val ownsOutput =
-                URI(sdkIdeText(producer, "workspaceUri")) == root.toUri() &&
-                    producer.items("outputs").any { sdkIdeText(it, "targetId") == target }
-            if (!ownsOutput) return null
+            val outputs =
+                if (URI(sdkIdeText(producer, "workspaceUri")) == root.toUri()) {
+                    producer.items("outputs").filter { sdkIdeText(it, "targetId") == target }
+                } else {
+                    emptyList()
+                }
+            if (outputs.isEmpty()) return null
             val manifest = root.resolve(registry).normalize()
             val enrolled = read(manifest)
             require(URI(sdkIdeText(enrolled, "workspaceUri")) == root.toUri()) {
@@ -31,11 +34,15 @@ internal data class SdkReceiptProducerSettings(
             }
             val id = sdkIdeText(producer, "producerId")
             val revision = sdkIdeText(producer, "producerRevision")
+            val enrollment =
+                requireNotNull(
+                    enrolled.items("producers").find { entry ->
+                        sdkIdeText(entry, "producerId") == id && sdkIdeText(entry, "producerRevision") == revision
+                    },
+                ) { "The configured Gradle producer is absent from the SDK registry." }
             require(
-                enrolled.items("producers").any { entry ->
-                    sdkIdeText(entry, "producerId") == id && sdkIdeText(entry, "producerRevision") == revision
-                },
-            ) { "The configured Gradle producer is absent from the SDK registry." }
+                enrollment.items("outputs").toSet().containsAll(outputs),
+            ) { "The configured Gradle output is absent from the SDK registry." }
             val session = sdkIdeText(producer, "session")
             require(sessionName.matches(session) && !session.endsWith('.')) {
                 "The configured receipt producer session name is invalid."
