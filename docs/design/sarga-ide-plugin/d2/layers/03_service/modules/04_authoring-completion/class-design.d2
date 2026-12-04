@@ -8,6 +8,7 @@ CompletionService: "CompletionService" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- loader: CatalogueReader": ""
   "- filter: TemplateFilter": ""
+  "+ catalogueModules(dialect) → Map<String, String>": ""
   "+ complete(context) → Result<CompletionResult>": ""
   "+ resolve(context, id) → Result<CompletionItem>": ""
 }
@@ -50,6 +51,7 @@ TemplateFilter: "TemplateFilter" {
 CompletionPort: "«interface»\nCompletionPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ catalogueModules(dialect) → Map<String, String>": ""
   "+ complete(context) → Result<CompletionResult>": ""
   "+ resolve(context, id) → Result<CompletionItem>": ""
 }

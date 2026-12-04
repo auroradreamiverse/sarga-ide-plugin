@@ -14,6 +14,12 @@ class CompletionService internal constructor(private val loader: CatalogueReader
 
     fun bundledCatalogues() = SourceDialect.entries.associateWith(loader::bundled)
 
+    override fun catalogueModules(dialect: SourceDialect): Map<String, String> =
+        when (val loaded = loader.bundled(dialect)) {
+            is Result.Success -> loaded.value.moduleFingerprints
+            is Result.Failure -> emptyMap()
+        }
+
     override fun complete(context: SemanticContext): Result<CompletionResult> {
         val source = context.source
         if (!source.text.validOffset(context.offset) || source.version < 0) {
@@ -39,6 +45,7 @@ class CompletionService internal constructor(private val loader: CatalogueReader
             is Result.Failure -> Result.success(CompletionResult(context, symbols, loaded.diagnostics))
             is Result.Success -> {
                 val diagnostics = buildList {
+                    addAll(context.catalogueDiagnostics)
                     if (loaded.value.isEmpty()) {
                         add(catalogueDiagnostic(
                             "catalogue.authoring-unavailable",

@@ -27,9 +27,10 @@ class AnalysisService(
     override fun symbols(
         source: SourceSnapshot,
         offset: Int,
+        catalogueModules: Map<String, String>,
     ): Result<SemanticContext> {
         if (!source.text.containsOffset(offset)) return invalidPosition()
-        return evaluate(source, { language.symbols(source, offset) }) { context ->
+        return evaluate(source, { language.symbols(source, offset, catalogueModules) }) { context ->
             edits.validateSymbols(source, offset, context, snapshots)
         }
     }

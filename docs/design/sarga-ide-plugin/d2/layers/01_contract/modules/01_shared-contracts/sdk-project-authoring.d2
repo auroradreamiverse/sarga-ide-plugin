@@ -16,7 +16,7 @@ SdkLanguageAccess: "«interface»\nSdkLanguageAccess" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ analyse(source, editDocuments) → Result<AnalysisResult>": ""
-  "+ symbols(source, offset) → Result<SemanticContext>": ""
+  "+ symbols(source, offset, catalogueModules) → Result<SemanticContext>": ""
   "+ navigate(query) → Result<Page<SourceMatch>>": ""
   "+ edit(query) → Result<EditPlan>": ""
 }

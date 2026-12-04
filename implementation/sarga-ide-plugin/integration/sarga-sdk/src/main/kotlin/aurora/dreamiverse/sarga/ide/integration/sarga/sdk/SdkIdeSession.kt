@@ -18,13 +18,13 @@ internal class SdkIdeSession(
     private val root: Path,
 ) {
     private var host: Host? = null
+    val editorExports = SdkEditorExports()
 
-    fun request(
+    fun <T> editor(
         target: TargetRef,
         operation: String,
-        payload: Map<String, Any>,
-        projectScoped: Boolean = true,
-    ): Result<JsonNode> =
+        request: (SdkIdeRequests) -> Result<T>,
+    ): Result<T> =
         when {
             target.workspace != channel.workspace -> {
                 sdkFailure(
@@ -38,7 +38,7 @@ internal class SdkIdeSession(
             }
 
             else -> {
-                exchange(target, projectScoped) { requests, _ -> requests.query(operation, payload) }
+                exchange(target, projectScoped = true) { requests, _ -> request(requests) }
             }
         }
 

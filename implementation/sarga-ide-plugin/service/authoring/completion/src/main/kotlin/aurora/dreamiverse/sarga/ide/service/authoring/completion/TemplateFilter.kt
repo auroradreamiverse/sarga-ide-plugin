@@ -43,7 +43,8 @@ internal class TemplateFilter {
                 else -> ""
             }
             val compatibleReceiver = entry.receiver?.let { it.normalized() == receiver } ?: (!memberAccess || qualified && typed.isNotEmpty())
-            val compatibleType = expected == null || entry.requiredType == null || entry.requiredType.normalized() == expected
+            val resultType = context.catalogueResultTypes[export] ?: entry.requiredType
+            val compatibleType = resultType == null || expected?.equals(resultType.normalized()) != false
             if (entry.moduleId !in withCompatibleModules || entry.exportId != export || entry.dialect != dialect ||
                 !compatibleReceiver || !compatibleType || !item.label.removePrefix(typed).trimStart('`').startsWith(prefix) ||
                 !item.insertion.startsWith(typed) || item.placeholders.any { it.start < typed.length }) {

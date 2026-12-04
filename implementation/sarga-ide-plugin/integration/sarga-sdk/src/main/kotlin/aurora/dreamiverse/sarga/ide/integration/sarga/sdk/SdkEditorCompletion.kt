@@ -15,6 +15,7 @@ internal class SdkEditorCompletion(
     fun symbols(
         source: SourceSnapshot,
         offset: Int,
+        catalogueModules: Map<String, String>,
     ): Result<SemanticContext> =
         try {
             val document = SdkEditorDocument(source)
@@ -23,7 +24,23 @@ internal class SdkEditorCompletion(
                     "documents" to listOf(document.payload()),
                     "cursor" to document.wireRange(Range(offset, offset)),
                 )
-            when (val reply = channel.editorRequest(source.target, "editor.complete", payload)) {
+            val reply =
+                channel.editorScope(source.target) { session, selected ->
+                    session.editor(selected, "editor.complete") { requests ->
+                        when (val native = requests.query("editor.complete", payload)) {
+                            is Result.Failure -> {
+                                native
+                            }
+
+                            is Result.Success -> {
+                                Result.success(
+                                    native.value to session.editorExports.visible(requests, catalogueModules),
+                                )
+                            }
+                        }
+                    }
+                }
+            when (reply) {
                 is Result.Failure -> reply
                 is Result.Success -> Result.success(context(source, offset, document, reply.value))
             }
@@ -35,8 +52,9 @@ internal class SdkEditorCompletion(
         source: SourceSnapshot,
         offset: Int,
         document: SdkEditorDocument,
-        page: JsonNode,
+        completion: Pair<JsonNode, SdkExportVisibility>,
     ): SemanticContext {
+        val (page, exports) = completion
         val records = page.sdkRecords("items")
         val symbols =
             records.map { item ->
@@ -53,19 +71,25 @@ internal class SdkEditorCompletion(
                     item.sdkRecords("importEdits").map { sourceEdit(document, it) },
                 )
             }
-        val receivers = records.map { it.get("receiver")?.textValue() }.distinct()
+        val receiver = records.map { it.get("receiver")?.textValue() }.distinct().singleOrNull()
+        val canonicalReceiver =
+            records
+                .mapNotNull { record ->
+                    record.get("exportId")?.textValue()?.let(exports.receivers::get)
+                }.distinct()
+                .singleOrNull()
         val expectedTypes = records.map { it.get("expectedType")?.textValue() }.distinct()
         return SemanticContext(
             source,
             offset,
-            receivers.singleOrNull(),
+            canonicalReceiver ?: receiver,
             expectedTypes.singleOrNull(),
             symbols,
-            records.mapNotNull { it.get("exportId")?.textValue() }.toSet(),
-            // The wire fingerprint identifies a compiler snapshot.
-            // Match generated templates only with a public API fingerprint.
-            moduleFingerprints = emptyMap(),
-            incomplete = page.get("nextCursor")?.textValue() != null,
+            exports.visibleIds ?: records.mapNotNull { it.get("exportId")?.textValue() }.toSet(),
+            moduleFingerprints = exports.fingerprints,
+            incomplete = exports.loading || page.get("nextCursor")?.textValue() != null,
+            catalogueDiagnostics = exports.diagnostics,
+            catalogueResultTypes = exports.resultTypes,
         )
     }
 

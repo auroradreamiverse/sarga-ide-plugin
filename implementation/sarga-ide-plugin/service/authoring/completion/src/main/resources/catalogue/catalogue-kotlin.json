@@ -23879,6 +23879,7 @@
           [3474,"location","value",null,null,3473,null,null,null,3474,null],
           [3609,"baseline","value",null,null,9,null,null,null,3609,null],
           [3609,"installed","value","UnrealApiInventory.installed",null,3487,null,1049,null,null,null],
+          [3609,"supportedEngineBuilds","value",null,null,817,null,null,null,3609,null],
           [3695,"EDITOR","value","UnrealApplicationContext.EDITOR",null,null,null,1050,null,null,null],
           [3695,"NATIVE","value","UnrealApplicationContext.NATIVE",null,null,null,1050,null,null,null],
           [3482,"assetClass","value",null,null,3481,null,null,null,3482,null],
@@ -24099,7 +24100,7 @@
           [3600,"y","value",null,null,3599,null,null,null,3600,null],
           [3600,"z","value",null,null,3599,null,null,null,3600,null]
         ],
-        "exportFingerprint" : "3d044e09e9fbb103e0a13efc3f6e122f5f66a26c5aa5100ca75acf079f4b51a6",
+        "exportFingerprint" : "c5fd588eae317731f24ca31cf3ca1dd8cd5afa5507ae2368bf82eac0a3037e2a",
         "id" : ":authoring.unreal.core"
       },
       {

@@ -44,13 +44,21 @@ class SdkConnection internal constructor(
         target: TargetRef,
         operation: String,
         payload: Map<String, Any>,
-    ): Result<JsonNode> {
+    ): Result<JsonNode> =
+        editorScope(target) { session, selected ->
+            session.editor(selected, operation) { it.query(operation, payload) }
+        }
+
+    internal fun <T> editorScope(
+        target: TargetRef,
+        request: (SdkIdeSession, TargetRef) -> Result<T>,
+    ): Result<T> {
         if (target.workspace != workspace) {
             return sdkFailure("sdk.workspace", "Select the active IDE workspace revision.")
         }
         return try {
             val scope = SdkBuildScope.resolve(target)
-            ideAt(scope.root).request(scope.target, operation, payload)
+            request(ideAt(scope.root), scope.target)
         } catch (failure: IllegalArgumentException) {
             sdkFailure("sdk.editor-scope", failure)
         } catch (failure: IOException) {

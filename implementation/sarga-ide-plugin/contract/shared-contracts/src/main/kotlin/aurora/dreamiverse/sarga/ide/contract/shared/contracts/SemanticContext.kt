@@ -11,4 +11,8 @@ data class SemanticContext(
     val moduleFingerprints: Map<String, String>,
     /** Whether the SDK has more suggestions for the current editor request. */
     val incomplete: Boolean = false,
+    /** Native diagnostics from discovery of target-visible catalogue exports. */
+    val catalogueDiagnostics: List<Diagnostic> = emptyList(),
+    /** Canonical SDK result types keyed by the verified public export identity. */
+    val catalogueResultTypes: Map<String, String> = emptyMap(),
 )

@@ -18,6 +18,7 @@ internal class SdkIdeRequests(
     private val scope: Map<String, String>,
 ) {
     private val arguments = listOf("ide", "request", "--session", session)
+    val exportScope: Pair<String, Map<String, String>> get() = generation to scope
 
     fun query(
         operation: String,

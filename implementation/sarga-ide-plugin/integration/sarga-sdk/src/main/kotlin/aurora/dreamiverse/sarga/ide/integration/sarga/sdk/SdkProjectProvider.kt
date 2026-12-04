@@ -46,9 +46,10 @@ internal class SdkProjectProvider(
     override fun symbols(
         source: SourceSnapshot,
         offset: Int,
+        catalogueModules: Map<String, String>,
     ): Result<SemanticContext> =
         if ("ide" in channel.commands) {
-            SdkEditorCompletion(channel).symbols(source, offset)
+            SdkEditorCompletion(channel).symbols(source, offset, catalogueModules)
         } else {
             channel.unsupported("contextual symbol lookup")
         }

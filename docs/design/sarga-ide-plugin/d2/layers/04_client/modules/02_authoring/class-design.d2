@@ -23,6 +23,7 @@ CompletionFlow: "CompletionFlow" {
   "- analysis: AnalysisPort": ""
   "- completion: CompletionPort": ""
   "+ suggest(source, offset) → Result<CompletionResult>": ""
+  "- symbols(source, offset) → Result<SemanticContext>": ""
   "+ resolve(source, offset, id) → Result<CompletionItem>": ""
 }
 

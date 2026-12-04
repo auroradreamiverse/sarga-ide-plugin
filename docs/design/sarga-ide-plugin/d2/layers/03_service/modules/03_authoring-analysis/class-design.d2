@@ -10,7 +10,7 @@ AnalysisService: "AnalysisService" {
   "- snapshots: DocumentSnapshots": ""
   "- edits: EditValidator": ""
   "+ update(source) → Result<AnalysisResult>": ""
-  "+ symbols(source, offset) → Result<SemanticContext>": ""
+  "+ symbols(source, offset, catalogueModules) → Result<SemanticContext>": ""
   "+ navigate(query) → Result<Page<SourceMatch>>": ""
   "+ editContext(query) → Result<AnalysisResult>": ""
   "+ edit(query) → Result<EditPlan>": ""
@@ -39,7 +39,7 @@ AnalysisPort: "«interface»\nAnalysisPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ update(source) → Result<AnalysisResult>": ""
-  "+ symbols(source, offset) → Result<SemanticContext>": ""
+  "+ symbols(source, offset, catalogueModules) → Result<SemanticContext>": ""
   "+ navigate(query) → Result<Page<SourceMatch>>": ""
   "+ editContext(query) → Result<AnalysisResult>": ""
   "+ edit(query) → Result<EditPlan>": ""

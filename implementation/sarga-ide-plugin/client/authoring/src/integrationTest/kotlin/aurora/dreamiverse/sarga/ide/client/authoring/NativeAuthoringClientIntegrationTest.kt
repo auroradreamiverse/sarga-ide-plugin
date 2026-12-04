@@ -1,5 +1,7 @@
 package aurora.dreamiverse.sarga.ide.client.authoring
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoringClientApi
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CompletionResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
@@ -11,6 +13,8 @@ import aurora.dreamiverse.sarga.ide.service.authoring.analysis.AnalysisService
 import aurora.dreamiverse.sarga.ide.service.authoring.completion.CompletionService
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
@@ -18,6 +22,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.concurrent.TimeUnit
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
 class NativeAuthoringClientIntegrationTest {
@@ -56,6 +61,47 @@ class NativeAuthoringClientIntegrationTest {
             assertEquals("analysis.stale", stale.diagnostics.single().code)
             assertEquals(saved.text, Files.readString(Path.of(saved.uri)))
         }
+    }
+
+    @Test
+    fun retainsRealNativeSuggestionsWhenTheBundledModuleIsIncompatible() {
+        val original = scene()
+        val source = original.copy(version = original.version + 1, text = WORLD_SOURCE)
+        val cursor = source.text.indexOf("createMap") + "crea".length
+        SargaSdkAdapter().use { sdk ->
+            val completions = CompletionService()
+            val client = AuthoringClient(AnalysisService(sdk), completions)
+            success(client.update(source))
+            val discovered = awaitPublicExports(client, source, cursor)
+            assertEquals(source, discovered.context.source)
+            val actual = discovered.context.moduleFingerprints[UNREAL_MODULE]
+            assertNotNull(actual, discovered.diagnostics.toString())
+            val bundled = completions.catalogueModules(SourceDialect.KOTLIN).getValue(UNREAL_MODULE)
+            val native = discovered.items.single { it.label == "createMap" && it.placeholders.isEmpty() }
+            assertEquals(source.version, native.edit?.span?.revision)
+            assertEquals(native, success(client.resolve(source, cursor, native.id)))
+            if (actual != bundled) {
+                val diagnostic = discovered.diagnostics.single { it.code == "catalogue.incompatible" }
+                assertTrue(UNREAL_MODULE in diagnostic.message)
+                assertFalse(discovered.items.any { it.label == "createMap" && it.placeholders.isNotEmpty() })
+            }
+        }
+    }
+
+    private fun awaitPublicExports(
+        client: AuthoringClientApi,
+        source: SourceSnapshot,
+        cursor: Int,
+    ): CompletionResult {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(EXPORT_DISCOVERY_SECONDS)
+        var result = success(client.complete(source, cursor))
+        while (result.context.incomplete && result.context.moduleFingerprints.isEmpty() &&
+            System.nanoTime() < deadline
+        ) {
+            Thread.sleep(EXPORT_POLL_MILLIS)
+            result = success(client.complete(source, cursor))
+        }
+        return result
     }
 
     private fun assertSavedDeclaration(
@@ -134,6 +180,10 @@ class NativeAuthoringClientIntegrationTest {
         }
 
     private companion object {
+        const val EXPORT_DISCOVERY_SECONDS = 120L
+        const val EXPORT_POLL_MILLIS = 250L
+        const val UNREAL_MODULE = ":authoring.unreal.core"
+
         val TARGET_SOURCE =
             """
             package example

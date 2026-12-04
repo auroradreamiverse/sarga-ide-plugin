@@ -120,6 +120,30 @@ class BundledCatalogueIntegrationTest {
         assertEquals("catalogue.incompatible", incompatible.diagnostics.single().code)
     }
 
+    @Test
+    fun usesTheSdkPublicTypeIdentityAndCanonicalResultType() {
+        val bundled = success(service.bundledCatalogues().getValue(SourceDialect.KOTLIN))
+        val fingerprints = mapOf(UNREAL_MODULE to bundled.moduleFingerprints.getValue(UNREAL_MODULE))
+        val targetType = "kotlin:$UNREAL_MODULE:type:$UNREAL.UnrealTargetSpec"
+        val source = source("val target: UnrealTargetSp", SourceDialect.KOTLIN)
+        val type = SemanticContext(source, source.text.length, null, null, emptyList(), setOf(targetType), fingerprints)
+        val resolved = success(service.complete(type)).items.single()
+        assertEquals("UnrealTargetSpec", resolved.insertion)
+        assertEquals(listOf("$UNREAL.UnrealTargetSpec"), resolved.imports)
+        assertEquals(resolved, success(service.resolve(type, resolved.id)))
+
+        val world =
+            unrealContext(
+                "fun plan(world: UnrealWorldApi) = world.create",
+                "$UNREAL.UnrealWorldApi",
+                "$UNREAL.UnrealAssetRef",
+                fingerprints,
+            )
+        assertTrue(success(service.complete(world)).items.isEmpty())
+        val typed = world.copy(catalogueResultTypes = mapOf(WORLD_EXPORT to "$UNREAL.UnrealAssetRef"))
+        assertEquals(WORLD_EXPORT, success(service.complete(typed)).items.single().id)
+    }
+
     private fun unrealContext(
         text: String,
         receiver: String,

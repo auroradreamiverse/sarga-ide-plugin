@@ -30,7 +30,7 @@ internal class CatalogueTable(payload: JsonNode, private val dialect: SourceDial
             for (row in module.array("entries")) {
                 require(row.isArray && row.size() == columns.size) { "Invalid completion row for $moduleId." }
                 val entry = entry(moduleId, row)
-                require(put(entry.id, entry) == null) { "Duplicate completion entry ${entry.id}." }
+                require(put(entry.exportId, entry) == null) { "Duplicate completion export ${entry.exportId}." }
             }
         }
     }
@@ -61,7 +61,9 @@ internal class CatalogueTable(payload: JsonNode, private val dialect: SourceDial
         val qualifiedName = listOfNotNull(owner, name).joinToString(".")
         val receiver = row.string("receiver")
         val arguments = input.joinToString(",") { whitespace.replace(it.first, "") }
-        val id = "${dialect.id}:$moduleId:$kind:$qualifiedName:${receiver.orEmpty()}($arguments)"
+        val publicName = "${dialect.id}:$moduleId:$kind:$qualifiedName"
+        val id = "$publicName:${receiver.orEmpty()}($arguments)"
+        val exportId = if (kind == "type") publicName else id
         val declaredType = row.string("returnType")
         val call = row.string("insertion") ?: label
         val markers = placeholders.indexed(row.column("placeholders"))
@@ -73,15 +75,23 @@ internal class CatalogueTable(payload: JsonNode, private val dialect: SourceDial
                     strings.indexed(index)?.textValue() ?: error("Missing import for $name.")
                 }.orEmpty()
 
-        val signature = if (kind == "function" || kind == "constructor") {
-            label + input.joinToString(", ", "(", ")") { (type, parameter) -> "$parameter: $type" } +
-                declaredType?.let { ": $it" }.orEmpty()
-        } else {
-            declaredType
-        }
+        val signature = signature(kind, label, input, declaredType)
         val item = CompletionItem(id, label, signature, text, importPaths, ranges, row.string("documentation"), null)
-        return TemplateEntry(id, moduleId, id, dialect, owner, receiver, declaredType, item)
+        return TemplateEntry(id, moduleId, exportId, dialect, owner, receiver, declaredType, item)
     }
+
+    private fun signature(
+        kind: String,
+        label: String,
+        input: List<Pair<String, String>>,
+        type: String?,
+    ): String? =
+        if (kind == "function" || kind == "constructor") {
+            label + input.joinToString(", ", "(", ")") { (argument, parameter) -> "$parameter: $argument" } +
+                type?.let { ": $it" }.orEmpty()
+        } else {
+            type
+        }
 
     private fun snippet(template: String, expected: JsonNode?): Pair<String, List<Range>> {
         val output = StringBuilder()

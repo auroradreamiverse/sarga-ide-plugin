@@ -8,7 +8,7 @@ SdkProjectProvider: "SdkProjectProvider" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ capabilities(target) → Result<CapabilitySet>": ""
   "+ analyse(source, editDocuments) → Result<AnalysisResult>": ""
-  "+ symbols(source, offset) → Result<SemanticContext>": ""
+  "+ symbols(source, offset, catalogueModules) → Result<SemanticContext>": ""
   "+ navigate(query) → Result<Page<SourceMatch>>": ""
   "+ edit(query) → Result<EditPlan>": ""
 }
@@ -26,8 +26,8 @@ Editor: "Source tools" {
   SdkEditorCompletion: "SdkEditorCompletion" {
     shape: class
     style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-    "+ symbols(source, offset) → Result<SemanticContext>": ""
-    "- context(source, offset, document, page) → SemanticContext": ""
+    "+ symbols(source, offset, catalogueModules) → Result<SemanticContext>": ""
+    "- context(source, offset, document, completion) → SemanticContext": ""
     "- sourceEdit(document, edit) → SourceEdit": ""
   }
 
@@ -63,7 +63,7 @@ SdkIdeSession: "SdkIdeSession" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- host: Host?": ""
-  "+ request(target, operation, payload, projectScoped) → Result<JsonNode>": ""
+  "+ editor(target, operation, request) → Result<T>": ""
   "+ capabilities(target, operations, requireTarget) → Result<CapabilitySet>": ""
   "+ projectRequests(target, includeTarget) → SdkIdeRequests": ""
   "+ discoveryRequests(target, includeTarget) → SdkIdeRequests": ""
@@ -102,6 +102,7 @@ SdkTargetCapabilities: "SdkTargetCapabilities" {
 SdkIdeRequests: "SdkIdeRequests" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ exportScope: (HostGeneration, Scope)": ""
   "+ capabilities(operations) → Result<CapabilitySet>": ""
 }
 
@@ -123,3 +124,31 @@ Editor -> SdkConnection: "routes through the project owning the target"
 SdkConnection -> SdkIdeSession: "selects its native IDE session"
 SdkIdeSession -> Host: "stores the native readiness identity"
 SdkIdeSession -> SdkConnection: "starts and calls the selected CLI"
+
+SdkEditorExports: "SdkEditorExports" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ visible(requests, expected) → SdkExportVisibility": ""
+}
+
+ExportPages: "ExportPages" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ collect(cancelled) → SdkExportVisibility": ""
+  "- accept(page) → String?": ""
+  "- record(item) → String?": ""
+}
+
+SdkExportVisibility: "SdkExportVisibility" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ visibleIds: Set<String>?": ""
+  "+ fingerprints: Map<String, String>": ""
+  "+ receivers, resultTypes: Map<String, String>": ""
+  "+ diagnostics: List<Diagnostic>": ""
+  "+ loading: Boolean": ""
+}
+SdkIdeSession -> SdkEditorExports: "caches target and dialect visibility"
+SdkEditorExports -> ExportPages: "loads the captured scope in the background"
+ExportPages -> SdkExportVisibility: "returns verified public exports"
+ExportPages -> SdkIdeRequests: "queries editor.exports.list"

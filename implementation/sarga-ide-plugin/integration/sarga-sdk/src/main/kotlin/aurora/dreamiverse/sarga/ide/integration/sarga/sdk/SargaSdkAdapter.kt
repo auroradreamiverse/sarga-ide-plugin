@@ -65,8 +65,11 @@ class SargaSdkAdapter(
         editDocuments: List<SourceSnapshot>?,
     ): Result<AnalysisResult> = language(source.target) { it.analyse(source, editDocuments) }
 
-    override fun symbols(source: SourceSnapshot, offset: Int): Result<SemanticContext> =
-        language(source.target) { it.symbols(source, offset) }
+    override fun symbols(
+        source: SourceSnapshot,
+        offset: Int,
+        catalogueModules: Map<String, String>,
+    ): Result<SemanticContext> = language(source.target) { it.symbols(source, offset, catalogueModules) }
 
     override fun navigate(query: SourceQuery): Result<Page<SourceMatch>> =
         language(query.source.target) { it.navigate(query) }
