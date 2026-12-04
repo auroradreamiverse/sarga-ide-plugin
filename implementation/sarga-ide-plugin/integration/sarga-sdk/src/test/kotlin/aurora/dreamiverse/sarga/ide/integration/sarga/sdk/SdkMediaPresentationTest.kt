@@ -216,8 +216,11 @@ class SdkMediaPresentationTest {
             "profileId",
             "ordinal",
             "source frame",
+            "timeline tick",
             "native frame",
             "clock",
+            "product",
+            "format",
             "bytes",
             "sdk failure",
         ],
@@ -232,8 +235,11 @@ class SdkMediaPresentationTest {
             "passId", "profileId" -> reply.put(dimension, "foreign")
             "ordinal" -> reply.put("ordinal", 1)
             "source frame" -> reply.put("sourceFrame", 9)
+            "timeline tick" -> position.put("tick", 7)
             "native frame" -> position.put("nativeFrame", 7)
             "clock" -> (position.required("clock") as ObjectNode).put("denominator", 30)
+            "product" -> reply.put("productId", "beauty")
+            "format" -> reply.put("format", "exr")
             "bytes" -> Files.writeString(fixture.frame, "changed")
         }
         fixture.replay.respond(QUERY, fixture.page)

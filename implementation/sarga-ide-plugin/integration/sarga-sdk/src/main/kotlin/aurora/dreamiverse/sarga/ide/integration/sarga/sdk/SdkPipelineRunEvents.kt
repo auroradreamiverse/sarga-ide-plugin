@@ -15,6 +15,7 @@ internal class SdkPipelineRunEvents(
     private val graph: PipelineGraph,
     private val nativeId: String,
     private val operation: SdkOperation<PipelineRun>,
+    private val selectedStage: String?,
 ) {
     private val states = linkedMapOf<String, OperationPhase>()
     private val receiptLineage = linkedMapOf<String, PipelineReceiptLineage>()
@@ -44,14 +45,7 @@ internal class SdkPipelineRunEvents(
         require(
             status != "ok" || completed != null,
         ) { "Sarga ended a successful pipeline without an execution result." }
-        completed?.let { result ->
-            require(
-                sdkIdeText(result, "pipelineRef") == pipelineId &&
-                    sdkIdeText(result, "graphRevision") == graph.revision &&
-                    sdkIdeText(result, "runId") == nativeId,
-            ) { "Sarga completed a different pipeline selection." }
-            result.items("stages").forEach(::readStage)
-        }
+        if (completed != null) readCompletion(completed, succeeded = status == "ok")
         val snapshot = snapshot()
         val phase =
             when (status) {
@@ -78,6 +72,27 @@ internal class SdkPipelineRunEvents(
             (result as? Result.Failure)?.diagnostics ?: diagnostics,
         )
         return result
+    }
+
+    private fun readCompletion(
+        result: JsonNode,
+        succeeded: Boolean,
+    ) {
+        require(
+            sdkIdeText(result, "pipelineRef") == pipelineId &&
+                sdkIdeText(result, "graphRevision") == graph.revision && sdkIdeText(result, "runId") == nativeId,
+        ) { "Sarga completed a different pipeline selection." }
+        val rows = result.items("stages")
+        val stageIds = rows.map { sdkIdeText(it, "stageId") }.toSet()
+        require(stageIds.size == rows.size()) { "Sarga repeated a stage in the final pipeline result." }
+        val expected = selectedStage?.let(::setOf) ?: knownStages.keys
+        require(!succeeded || stageIds.containsAll(expected)) {
+            "Sarga omitted a reviewed stage from the successful pipeline result."
+        }
+        rows.forEach(::readStage)
+        require(!succeeded || selectedStage == null || states[selectedStage] != OperationPhase.SKIPPED) {
+            "Sarga skipped the individually reviewed pipeline stage."
+        }
     }
 
     private fun readStage(value: JsonNode): String {

@@ -102,7 +102,7 @@ internal class SdkResolvedPipeline(
             is Result.Success -> {
                 val native = admitted.value
                 operation.cancelThrough(native::cancel)
-                val events = SdkPipelineRunEvents(scope, pipeline, graph, native.id, operation)
+                val events = SdkPipelineRunEvents(scope, pipeline, graph, native.id, operation, request.stageId)
                 events.finish(native.observe(events::event))
             }
         }

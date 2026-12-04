@@ -254,16 +254,47 @@ class SdkPipelineRunEventsTest {
         assertEquals(completedReceipt(records[completed]), final.outputs.single().receiptId)
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["duplicate", "omitted", "omitted stage selection", "skipped stage selection"])
+    fun requiresAnUnambiguousTerminalRecordForTheReviewedExecution(dimension: String) {
+        val terminal = records.last()
+        val stages = (terminal.required("result") as ObjectNode).withArray("stages")
+        val last = stages.last() as ObjectNode
+        val requested = sdkIdeText(last, "stageId").takeIf { dimension.endsWith("stage selection") }
+        val expected =
+            when (dimension) {
+                "duplicate" -> {
+                    stages.add(last.deepCopy())
+                    "Sarga repeated a stage in the final pipeline result."
+                }
+
+                "skipped stage selection" -> {
+                    last.put("state", "unexecuted").putArray("receipts")
+                    "Sarga skipped the individually reviewed pipeline stage."
+                }
+
+                else -> {
+                    stages.remove(stages.size() - 1)
+                    "Sarga omitted a reviewed stage from the successful pipeline result."
+                }
+            }
+        val events = observe(listOf(terminal), selectedStage = requested)
+        assertRejected(events)
+        val result = events.last().terminal as Result.Failure
+        assertEquals(expected, result.diagnostics.single().message)
+    }
+
     private fun completedReceipt(event: ObjectNode): String =
         sdkIdeText(event.required("result").items("receipts").single(), "receiptId")
 
     private fun observe(
         rows: List<ObjectNode>,
         operationId: String = native,
+        selectedStage: String? = null,
     ): List<OperationEvent<PipelineRun>> {
         val operation =
             SdkOperation<PipelineRun>("pipeline") {
-                val stream = SdkPipelineRunEvents(scope, ":review-frame", graph, operationId, this)
+                val stream = SdkPipelineRunEvents(scope, ":review-frame", graph, operationId, this, selectedStage)
                 rows.dropLast(1).forEach(stream::event)
                 stream.finish(rows.last())
             }

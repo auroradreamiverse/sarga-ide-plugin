@@ -173,13 +173,20 @@ internal class SdkMediaPresentation(
     ): ArtefactRef {
         val reference = reply.required("bundle")
         val position = reply.required("timelinePosition")
+        val expected =
+            mapOf(
+                "passId" to item.pass,
+                "profileId" to item.profile,
+                "productId" to "main",
+                "format" to "png",
+            )
         require(
             sdkIdeText(reference, "receiptId") == bundle.receiptId &&
                 sdkIdeText(reference, "digest") == bundle.identity &&
-                sdkIdeText(reply, "passId") == item.pass &&
-                sdkIdeText(reply, "profileId") == item.profile &&
+                expected.all { (key, value) -> sdkIdeText(reply, key) == value } &&
                 reply.mediaLong("ordinal") == ordinal &&
                 reply.mediaLong("sourceFrame") == frame &&
+                position.mediaLong("tick") == frame &&
                 position.mediaLong("nativeFrame") == frame &&
                 mediaTimebase(position.required("clock")) == item.timebase,
         ) { "Sarga returned a different frame selection." }

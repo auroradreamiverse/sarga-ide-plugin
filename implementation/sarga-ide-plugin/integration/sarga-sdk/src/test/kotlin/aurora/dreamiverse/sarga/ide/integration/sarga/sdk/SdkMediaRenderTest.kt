@@ -25,6 +25,7 @@ import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.net.URI
 import java.nio.file.Path
@@ -313,8 +314,20 @@ class SdkMediaRenderTest {
 
     @EnabledOnOs(OS.LINUX, OS.MAC)
     @ParameterizedTest
-    @ValueSource(strings = ["failed", "cancelled", "missing result", "null result", "admission"])
-    fun preservesTheReviewedBlenderRenderSelectionAndNativeFailure(outcome: String) {
+    @CsvSource(
+        "failed,running,RUNNING",
+        "failed,completed,COMPLETED",
+        "failed,failed,FAILED",
+        "cancelled,cancelled,CANCELLED",
+        "missing result,unexecuted,SKIPPED",
+        "null result,reused,REUSED",
+        "admission,running,RUNNING",
+    )
+    fun preservesNativeRenderProgressAndTheReviewedInterval(
+        outcome: String,
+        state: String,
+        phaseOfStage: OperationPhase,
+    ) {
         SdkRequestReplay(root, "main").use { replay ->
             val evidence = reply("blender-render-failure.json")
             val range = mediaRange(evidence.items("frames").single().required("range"))
@@ -340,7 +353,7 @@ class SdkMediaRenderTest {
             if (outcome == "admission") {
                 replay.fail("media.render", "RENDER_OPTIONS_UNAVAILABLE")
             } else {
-                renderEvents(replay, evidence, outcome)
+                renderEvents(replay, evidence, outcome, state)
             }
             val operation =
                 SdkOperation<RenderResult>("render-one-frame") {
@@ -360,12 +373,12 @@ class SdkMediaRenderTest {
             assertTrue(terminal.outputs.isEmpty())
             assertPinnedRenderRequest(replay.payload(0), source, select, range)
             if (outcome != "admission") {
-                assertTrue(events.any { it.stage == "render-review/render" && it.phase == OperationPhase.RUNNING })
+                assertEquals(phaseOfStage, events.single { it.stage == "render-review/render" }.phase)
             }
             val saved = events.firstNotNullOfOrNull { it.snapshot }
             if (outcome == "failed" || outcome == "cancelled") {
                 assertEquals(range, checkNotNull(saved).frameOutcomes.single().range)
-                assertEquals("failed", saved.frameOutcomes.single().state)
+                assertEquals(outcome, saved.frameOutcomes.single().state)
             } else {
                 assertEquals(null, saved)
             }
@@ -389,6 +402,7 @@ class SdkMediaRenderTest {
         replay: SdkRequestReplay,
         evidence: ObjectNode,
         outcome: String,
+        state: String,
     ) {
         val nativeId = "reviewed-blender-render"
         val accepted = sdkIdeJson.createObjectNode().put("status", "accepted").put("operationId", nativeId)
@@ -403,10 +417,13 @@ class SdkMediaRenderTest {
                 record.path("stageId").textValue() == "render-review/render" &&
                     record.path("state").textValue() == "running"
             }
-        val update = (stage as ObjectNode).put("operationId", nativeId).put("sequence", 1)
+        val update = (stage as ObjectNode).put("operationId", nativeId).put("sequence", 1).put("state", state)
+        (update.required("result") as ObjectNode).put("state", state)
         val terminal = sdkIdeJson.createObjectNode().put("type", "terminal").put("operationId", nativeId)
         when (outcome) {
             "failed", "cancelled" -> {
+                val interval = evidence.items("frames").single() as ObjectNode
+                interval.put("state", outcome)
                 terminal.put("status", outcome)
                 terminal.set<JsonNode>("result", evidence)
                 terminal.set<JsonNode>("diagnostics", evidence.items("frames").single().required("diagnostics"))
