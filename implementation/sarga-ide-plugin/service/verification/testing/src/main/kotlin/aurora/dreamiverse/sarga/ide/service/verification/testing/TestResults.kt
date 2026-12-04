@@ -10,6 +10,11 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
 
+private val incomplete = setOf("skipped", "cancelled", "not-run", "unreported", "observed")
+private val statuses = incomplete + setOf("passed", "failed")
+private val retryable = incomplete + "failed"
+private val comparisonKinds = setOf("test", "build", "package", "performance")
+
 internal class TestResults {
     fun reconcile(
         request: TestRunRequest,
@@ -128,13 +133,6 @@ internal class TestResults {
                 "info",
             )
         return Result.success(ComparisonView(before, after, changes, listOf(diagnostic)))
-    }
-
-    private companion object {
-        val incomplete = setOf("skipped", "cancelled", "not-run", "unreported", "observed")
-        val statuses = incomplete + setOf("passed", "failed")
-        val retryable = incomplete + "failed"
-        val comparisonKinds = setOf("test", "build", "package", "performance")
     }
 }
 

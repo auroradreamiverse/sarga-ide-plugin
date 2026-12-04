@@ -25,7 +25,7 @@ class TestingServiceIntegrationTest {
     lateinit var root: Path
 
     @Test
-    fun `discovers the installed SDK starter smoke test and preserves observed Gradle evidence`() {
+    fun discoversAuthoredSmokeTestAndPreservesGradleEvidence() {
         val project = root.resolve("smoke-studio")
         prepare(project)
         val workspace = WorkspaceRef("smoke", project.toUri(), 1)
@@ -83,6 +83,26 @@ class TestingServiceIntegrationTest {
         } finally {
             if (sdk.isAlive) sdk.destroyForcibly()
         }
+        val main = project.resolve("src/main/sarga/example/Main.sarga")
+        val model =
+            Files.readString(main).replace(
+                "aurora.dreamiverse.sarga.creative.foundation.model.",
+                "aurora.dreamiverse.sarga.libraries.foundation.model.",
+            )
+        Files.writeString(main, model)
+        Files.writeString(
+            project.resolve("src/test/sarga/example/Smoke.sarga"),
+            """
+            package example
+
+            import aurora.dreamiverse.sarga.libraries.foundation.quantities.model.Length
+
+            fun main() {
+                val viewportWidth = Length.centimeters(250.0)
+                check(viewportWidth.inMeters() == 2.5) { "Incorrect viewport width in metres." }
+            }
+            """.trimIndent(),
+        )
     }
 
     private fun <T> success(result: Result<T>): T = when (result) {

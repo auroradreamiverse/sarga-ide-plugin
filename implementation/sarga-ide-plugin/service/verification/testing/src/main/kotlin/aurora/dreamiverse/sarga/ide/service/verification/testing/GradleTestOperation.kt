@@ -15,6 +15,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
 import java.util.stream.Stream
 
+private val taskOutcomes =
+    setOf(OperationPhase.COMPLETED, OperationPhase.FAILED, OperationPhase.SKIPPED, OperationPhase.REUSED)
+
 /** Projects observed Gradle task evidence without inventing a native assertion report. */
 internal class GradleTestOperation(
     private val native: Operation<BuildOutput>,
@@ -51,10 +54,6 @@ internal class GradleTestOperation(
             OperationEvent(id, event.sequence, event.stage, event.phase, event.progress, receipts, event.diagnostics,
                 outcome, snapshot, event.elapsed)
         }
-    }
-
-    private companion object {
-        val taskOutcomes = setOf(OperationPhase.COMPLETED, OperationPhase.FAILED, OperationPhase.SKIPPED, OperationPhase.REUSED)
     }
 
     private fun result(

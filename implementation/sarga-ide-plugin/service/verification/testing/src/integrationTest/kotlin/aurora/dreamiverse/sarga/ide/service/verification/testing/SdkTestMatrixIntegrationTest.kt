@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.service.verification.testing
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
@@ -10,6 +11,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuer
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import aurora.dreamiverse.sarga.ide.integration.gradle.GradleAdapter
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
@@ -48,13 +50,16 @@ class SdkTestMatrixIntegrationTest {
                 val events = testing.run(request).events().use { it.toList() }
                 assertEquals(OperationPhase.FAILED, events.last().phase)
                 val matrix = checkNotNull(events.lastOrNull { it.snapshot != null }?.snapshot)
-                assertEquals("passed", matrix.cases.single { it.test.id == "correct-distance" }.status)
+                val passed = matrix.cases.single { it.test.id == "correct-distance" }
+                assertEquals("passed", passed.status)
                 val failed = matrix.cases.single { it.test.id == "incorrect-distance" }
                 assertEquals("failed", failed.status)
                 val cell = checkNotNull(failed.native)
                 assertEquals("main", cell.roleId)
                 assertEquals(false, cell.assertions.single().passed)
                 assertTrue(cell.logs.any { Files.readString(Path.of(it)).contains("actual 2.5 m, expected 25.0 m") })
+                assertRetryRejected(testing.rerun(passed, grant), "testing.retry")
+                assertRetryRejected(testing.rerun(failed, grant.copy(trusted = false)), "testing.unapproved")
                 val again = testing.rerun(failed, grant).events().use { it.toList() }
                 assertEquals(OperationPhase.FAILED, again.last().phase)
                 val retried = checkNotNull(again.lastOrNull { it.snapshot != null }?.snapshot).cases.single()
@@ -73,6 +78,14 @@ class SdkTestMatrixIntegrationTest {
                 )
             }
         }
+    }
+
+    private fun assertRetryRejected(
+        operation: Operation<TestRunResult>,
+        code: String,
+    ) {
+        val terminal = operation.events().use { it.toList().single().terminal } as Result.Failure
+        assertEquals(code, terminal.diagnostics.single().code)
     }
 
     private fun compile(
