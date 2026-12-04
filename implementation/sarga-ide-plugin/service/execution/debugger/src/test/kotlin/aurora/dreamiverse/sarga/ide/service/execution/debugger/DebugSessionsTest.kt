@@ -11,11 +11,15 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugFrame
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSourceEvidence
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSourceMapping
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugThread
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GameplayEvent
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRuntimeBinding
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -25,6 +29,7 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -113,6 +118,224 @@ class DebugSessionsTest {
         assertEquals(native, unchecked.native)
         assertEquals("debug.mapping-unverified", unchecked.diagnostic?.code)
     }
+
+    @Test
+    fun rejectsSnapshotsForAnotherRunOrWorldAndPreservesCurrentThreads() {
+        val request = request()
+        val state = DebugSessions()
+        val attachment = (state.begin(request) as Result.Success).value
+        val snapshot = paused(request)
+        val thread = snapshot.threads.single()
+        val frame = snapshot.frames.single()
+        val foreign = request.run.copy(processId = "other-process")
+        val previous = snapshot.copy(revision = snapshot.revision - 1)
+        assertEquals(Result.Success(Unit), state.accept(attachment, snapshot))
+
+        val invalid =
+            listOf(
+                snapshot.copy(run = foreign),
+                snapshot.copy(sessionId = ""),
+                snapshot.copy(mode = ""),
+                snapshot.copy(revision = -1),
+                snapshot.copy(world = ""),
+                snapshot.copy(sessionId = "next-attachment"),
+                previous,
+                snapshot.copy(frames = listOf(frame.copy(frameId = ""))),
+                snapshot.copy(frames = listOf(frame.copy(threadId = ""))),
+                snapshot.copy(frames = listOf(frame, frame.copy(title = "Duplicate frame"))),
+                snapshot.copy(threads = listOf(thread.copy(id = ""))),
+                snapshot.copy(threads = listOf(thread.copy(name = ""))),
+                snapshot.copy(threads = listOf(thread, thread.copy(name = "Duplicate thread"))),
+                snapshot.copy(stoppedThreadId = ""),
+                snapshot.copy(stoppedThreadId = "foreign-thread"),
+                snapshot.copy(events = listOf(GameplayEvent(foreign, 1, "breakpoint", "Arena", emptyList(), null))),
+            )
+        for (report in invalid) {
+            assertEquals("debug.snapshot-mismatch", failure(state.accept(attachment, report)))
+            assertEquals(snapshot, attachment.snapshot)
+        }
+        val frameThread = snapshot.copy(threads = emptyList(), stoppedThreadId = frame.threadId)
+        assertEquals(Result.Success(Unit), state.accept(attachment, frameThread))
+        val marker = GameplayEvent(request.run, 2, "step", "Arena", emptyList(), null)
+        assertEquals(Result.Success(Unit), state.accept(attachment, frameThread.copy(events = listOf(marker))))
+    }
+
+    @Test
+    fun validatesTheExactScopeAndSavedSourceWhenReplacingBreakpoints() {
+        val request = request()
+        val state = DebugSessions()
+        val attachment = (state.begin(request) as Result.Success).value
+        val snap = paused(request)
+        val frame = snap.frames.single()
+        val source = root.resolve("Arena.sarga").toUri()
+        val point = BreakpointSpec(SourceSpan(source, 1L, Range(0, 7)), null, 2, null, null)
+        val update = BreakpointUpdate(source, "saved-arena", listOf(point))
+        val command =
+            DebugCommand(
+                request.run,
+                "breakpoints.replace",
+                frame.frameId,
+                null,
+                null,
+                snap.revision,
+                snap.sessionId,
+                threadId = frame.threadId,
+                breakpointUpdate = update,
+            )
+        assertEquals("debug.not-attached", failure(state.validate(command)))
+        assertEquals(Result.Success(Unit), state.accept(attachment, snap))
+        assertEquals(Result.Success(attachment), state.validate(command))
+        assertEquals(Result.Success(attachment), state.validate(command.copy(threadId = null, breakpointUpdate = null)))
+        val invalid =
+            listOf(
+                command.copy(scopeRevision = null) to "debug.stale-scope",
+                command.copy(threadId = "unrelated") to "debug.stale-scope",
+                command.copy(frameId = null, threadId = "") to "debug.stale-scope",
+                command.copy(frameId = null, threadId = "unrelated") to "debug.stale-scope",
+                command.copy(action = "") to "debug.command",
+                command.copy(expression = "") to "debug.command",
+                command.copy(breakpoint = point) to "debug.breakpoint",
+                command.copy(breakpointUpdate = update.copy(source = URI.create("Arena.sarga"))) to "debug.breakpoint",
+                command.copy(breakpointUpdate = update.copy(sourceFingerprint = "")) to "debug.breakpoint",
+                command.copy(breakpointUpdate = update.copy(breakpoints = listOf(point.copy(hitCount = 0)))) to
+                    "debug.breakpoint",
+                command.copy(
+                    breakpointUpdate = null,
+                    breakpoint = point.copy(location = point.location.copy(uri = URI.create("Arena.sarga"))),
+                ) to "debug.breakpoint",
+                command.copy(
+                    breakpointUpdate =
+                        update.copy(
+                            breakpoints = listOf(point.copy(location = point.location.copy(revision = -1))),
+                        ),
+                ) to "debug.breakpoint",
+            )
+        for ((request, expected) in invalid) {
+            assertEquals(expected, failure(state.validate(request)))
+        }
+    }
+
+    @Test
+    fun validatesObservationCapabilitiesAndIgnoresAStopReplayedAfterResume() {
+        val request = request()
+        val state = DebugSessions()
+        val attachment = (state.begin(request) as Result.Success).value
+        val paused = paused(request)
+        val ref = DebugSessionRef(request.run, paused.sessionId)
+        assertEquals("debug.not-attached", failure(state.observation(ref)))
+        assertEquals("debug.not-attached", failure(state.observe(attachment, paused)))
+        assertEquals(Result.Success(Unit), state.accept(attachment, paused))
+        assertEquals("debug.not-attached", failure(state.observation(ref.copy(sessionId = "another-session"))))
+
+        val noObservation = paused.copy(capabilities = paused.capabilities.copy(available = emptySet()))
+        assertEquals(Result.Success(Unit), state.accept(attachment, noObservation))
+        assertEquals("debug.unsupported", failure(state.observation(ref)))
+        val reason = Diagnostic("sdk.debug-disabled", "error", "Observations unavailable", null, null, null)
+        val declined =
+            paused.copy(
+                capabilities = paused.capabilities.copy(unavailable = mapOf("debug.observe" to reason)),
+            )
+        assertEquals(Result.Success(Unit), state.accept(attachment, declined))
+        assertEquals("sdk.debug-disabled", failure(state.observation(ref)))
+
+        val running = paused.copy(mode = "running", stoppedThreadId = null)
+        assertEquals(Result.Success(Unit), state.accept(attachment, running))
+        assertEquals(Result.Success(null), state.observe(attachment, paused))
+        assertEquals(running, attachment.snapshot)
+        assertEquals("debug.snapshot-mismatch", failure(state.observe(attachment, paused.copy(world = "lobby"))))
+        val nextStop = paused.copy(revision = paused.revision + 1)
+        assertEquals(Result.Success(nextStop), state.observe(attachment, nextStop))
+    }
+
+    @Test
+    fun keepsOnlyVerifiedSourceEvidenceForNativeAndAuthoredBreakpoints() {
+        val run = request().run
+        val authoredPath = Files.writeString(root.resolve("Arena.sarga"), "val collision = true")
+        val nativePath = Files.writeString(root.resolve("arena.py"), "collision = True")
+        val saved = SourceSpan(authoredPath.toUri(), 1L, Range(4, 13), "saved-arena")
+        val native = SourceSpan(nativePath.toUri(), null, Range(0, 9), "generated-arena")
+        val spec = BreakpointSpec(saved, null, null, null, null)
+        val mapper = DebugSourceMapper()
+        val binding = BreakpointBinding(spec, "bound", null, null)
+        assertEquals(binding, mapper.projectBinding(binding, run))
+        val direct = binding.copy(native = saved)
+        assertEquals(direct, mapper.projectBinding(direct, run))
+
+        val proof = DebugSourceEvidence("arena", "arena.py", native.contentDigest, 1, 1, "Arena.sarga", 1, 5)
+        val authored = binding.copy(authored = saved.copy(range = Range(4, 10)), sourceEvidence = proof)
+        assertEquals(authored, mapper.projectBinding(authored, run))
+        val retained = run.copy(nativeBinding = SdkRuntimeBinding(run.build.identity, "local", "client"))
+        val bound = binding.copy(native = saved.copy(range = Range(0, 3)))
+        assertEquals(bound, mapper.projectBinding(bound, retained))
+        val diagnostic = Diagnostic("STALE_GENERATED_SOURCE", "warning", "Rebuild the arena", saved, native, null)
+        val invalids =
+            listOf(
+                authored.copy(sourceEvidence = null, diagnostic = diagnostic),
+                authored.copy(authored = saved.copy(contentDigest = null)),
+                authored.copy(authored = saved.copy(contentDigest = "older")),
+                authored.copy(authored = native),
+                authored.copy(authored = saved.copy(revision = -1)),
+                bound.copy(native = native),
+            )
+        for (invalid in invalids) {
+            val mapped = mapper.projectBinding(invalid, retained)
+            assertEquals("pending", mapped.state)
+            assertNull(mapped.authored)
+            assertEquals(invalid.diagnostic?.code ?: "debug.mapping-unverified", mapped.diagnostic?.code)
+        }
+    }
+
+    @Test
+    fun dropsFramesThatOfferTheWrongMappingWhileRetainingValidNativeLocations() {
+        val run = request().run
+        val authored = SourceSpan(root.resolve("Arena.sarga").toUri(), null, Range(4, 13))
+        val native = SourceSpan(root.resolve("arena.py").toUri(), 1L, Range(0, 9))
+        val mapping = DebugSourceMapping(run.build.identity, native, authored)
+        val valid = DebugFrame("main", "frame", "Collision", native, authored, emptyList(), mapping)
+        val mapper = DebugSourceMapper()
+        val withoutSource = valid.copy(native = null, authored = null, mapping = null)
+        assertEquals(withoutSource, mapper.project(withoutSource, run))
+        val direct = withoutSource.copy(authored = authored)
+        assertEquals(direct, mapper.project(direct, run))
+
+        val invalid =
+            listOf(
+                valid.copy(mapping = null),
+                valid.copy(mapping = mapping.copy(native = native.copy(range = Range(0, 10)))),
+                valid.copy(mapping = mapping.copy(authored = authored.copy(range = Range(4, 11)))),
+                direct.copy(authored = authored.copy(uri = URI.create("Arena.sarga"))),
+                valid.copy(
+                    native = native.copy(revision = -1),
+                    mapping = mapping.copy(native = native.copy(revision = -1)),
+                ),
+                valid.copy(
+                    authored = authored.copy(revision = -1),
+                    mapping = mapping.copy(authored = authored.copy(revision = -1)),
+                ),
+            )
+        for (frame in invalid) {
+            val mapped = mapper.project(frame, run)
+            assertNull(mapped.authored)
+            assertNull(mapped.mapping)
+            assertEquals(frame.native?.takeIf { it.revision != -1L }, mapped.native)
+        }
+    }
+
+    private fun paused(request: DebugRequest): DebugSnapshot =
+        DebugSnapshot(
+            request.run,
+            "paused",
+            4L,
+            CapabilitySet(setOf("debug.observe", "breakpoints.replace"), emptyMap(), "runner"),
+            listOf(DebugFrame("physics", "frame-1", "Update collision", null, null, emptyList())),
+            emptyList(),
+            emptyList(),
+            emptyList(),
+            "debug-arena",
+            request.world,
+            listOf(DebugThread("physics", "Physics worker")),
+            stoppedThreadId = "physics",
+        )
 
     private fun request(): DebugRequest {
         val workspace = WorkspaceRef("arena", root.toUri(), 1)
