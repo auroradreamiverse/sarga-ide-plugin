@@ -7,9 +7,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -38,10 +38,8 @@ class NativeVerificationClientIntegrationTest {
     @Test
     fun keepsTheOriginalFailedCellAndComparesItsNewReceipt() {
         val target = target()
-        SargaSdkAdapter().use { sdk ->
-            GradleAdapter().use { gradle ->
-                val providers = success(sdk.bind(target))
-                val client = VerificationClient(TestingService(providers.testing, gradle))
+        val original =
+            withClient(target) { client, providers ->
                 val request = request(client, providers, target)
                 val initial = failedMatrix(client.run(request))
                 assertEquals(request, initial.request)
@@ -58,39 +56,68 @@ class NativeVerificationClientIntegrationTest {
                 assertEquals("local-jvm", native.mode)
                 assertFalse(native.assertions.single().passed)
                 assertTrue(native.logs.any { Files.readString(Path.of(it)).contains("actual 2.5 m, expected 25.0 m") })
-
-                val retried = failedMatrix(client.rerun(failed, request.grant)).cases.single()
-                assertEquals(failed.test, retried.test)
-                assertEquals(failed.build, retried.build)
-                assertEquals(failed.destination, retried.destination)
-                assertEquals(native.roleId, retried.native?.roleId)
-                assertEquals(native.cellId, retried.native?.cellId)
-                assertEquals(native.matrixId, retried.native?.retryOf)
-                val before = failed.evidence.single()
-                val after = retried.evidence.single()
-                assertNotEquals(before.receiptId, after.receiptId)
-                val compared = success(client.compare(ResultComparison(before, after, "test")))
-                assertEquals(before, compared.before)
-                assertEquals(after, compared.after)
-                assertTrue("test-cell-elapsed" in compared.differences)
+                failed
             }
+        withClient(target) { client, _ ->
+            val native = checkNotNull(original.native)
+            val failed = success(client.retainedTests(checkNotNull(native.matrixReceipt))).single()
+            assertEquals(native.cellId, failed.native?.cellId)
+            assertEquals(native.assertions, failed.native?.assertions)
+            val grant = ActionGrant(target.workspace, "testing.run", true, target.graphFingerprint, "reviewed retry")
+            val retried = failedMatrix(client.rerun(failed, grant)).cases.single()
+            assertEquals(failed.test, retried.test)
+            assertEquals(failed.build, retried.build)
+            assertEquals(failed.destination, retried.destination)
+            assertEquals(native.choice, retried.native?.choice)
+            assertEquals(native.cellId, retried.native?.cellId)
+            assertEquals(native.matrixId, retried.native?.retryOf)
+            val before = original.evidence.single()
+            val after = retried.evidence.single()
+            assertNotEquals(before.receiptId, after.receiptId)
+            val compared = success(client.compare(ResultComparison(before, after, "test")))
+            assertEquals(before, compared.before)
+            assertEquals(after, compared.after)
+            assertTrue("test-cell-elapsed" in compared.differences)
         }
     }
+
+    private fun <T> withClient(
+        target: TargetRef,
+        run: (VerificationClient, SdkProviders) -> T,
+    ): T =
+        SargaSdkAdapter().use { sdk ->
+            GradleAdapter().use { gradle ->
+                val providers = success(sdk.bind(target))
+                run(VerificationClient(TestingService(providers.testing, gradle)), providers)
+            }
+        }
 
     private fun request(
         client: VerificationClient,
         providers: SdkProviders,
         target: TargetRef,
     ): TestRunRequest {
-        val cases = success(client.discover(target)).filter { it.suite == "units" && it.native != null }
-        assertEquals(setOf("correct-distance", "incorrect-distance"), cases.map { it.id }.toSet())
         val build = build(providers, target)
-        val destination =
-            success(providers.run.destinationOptions(RunDestinationQuery(target)))
-                .single { it.id == "local-desktop" }
+        val cases = success(client.discoverBuild(TestBuildSelection(target, build))).filter { it.suite == "units" }
+        assertEquals(setOf("correct-distance", "incorrect-distance"), cases.map { it.id }.toSet())
+        val destination = checkNotNull(cases.first().native).destinations.single { it.id == "local-desktop" }
+        val choices =
+            cases.map { test ->
+                checkNotNull(test.native).cellChoices.single { it.evidenceMode == "local-jvm" }
+            }
         val grant =
             ActionGrant(target.workspace, "testing.run", true, target.graphFingerprint, "reviewed distance cases")
-        return TestRunRequest(cases, build, listOf(destination), grant, "local-jvm", listOf("main"))
+        return TestRunRequest(
+            cases,
+            build,
+            listOf(destination),
+            grant,
+            "local-jvm",
+            listOf("main"),
+            choices.map {
+                it.choiceId
+            },
+        )
     }
 
     private fun build(
