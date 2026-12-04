@@ -1,0 +1,42 @@
+{
+  "diagnostics": [],
+  "receipts": [],
+  "requestId": "9a0e065eda044cbe9b28d022cd60e44e",
+  "result": {
+    "availability": "current",
+    "contentUri": "file:///recorded/course-frames/.sarga-local/runtime-captures/71659c21-c478-4138-a5cf-f857a5871606.png",
+    "projection": {
+      "items": [
+        {
+          "authored": [],
+          "availability": "current",
+          "mediaType": "image/png",
+          "provenance": "reconstructed",
+          "sourceReceiptId": "71659c21-c478-4138-a5cf-f857a5871606.unreal-frame"
+        }
+      ],
+      "kind": "previewCapabilities",
+      "revision": "5187d5bd5c68e071299ffdabbbf96b16e07378938e6f24ebe828e521e6598178",
+      "version": 1
+    },
+    "receipt": {
+      "dependencyReceiptIds": [
+        "9b731825-6ccc-4028-a406-d559bba52bd0.package"
+      ],
+      "digest": "f71a35752ae71cab2ef3b9cff38146d2e1df195370d69121117e5df4c2792175",
+      "format": "sarga-unreal-frame",
+      "formatVersion": 1,
+      "operationId": "71659c21-c478-4138-a5cf-f857a5871606",
+      "producedOrReused": "produced",
+      "producerId": "sarga.execution.installed",
+      "profileId": "local-jvm",
+      "receiptId": "71659c21-c478-4138-a5cf-f857a5871606.unreal-frame",
+      "sourceRefs": [],
+      "stageId": "unreal-frame",
+      "targetId": ":course",
+      "uri": "file:///recorded/course-frames/.sarga-local/runtime-captures/71659c21-c478-4138-a5cf-f857a5871606.png"
+    }
+  },
+  "schemaVersion": 1,
+  "status": "ok"
+}

@@ -439,7 +439,7 @@ For an approved Gradle action, the SDK adapter starts a named receipt producer h
 
 `SdkReceiptRecord` projects the recorded URI, digest, availability, producer, format version, workflow and output identifiers, source URIs, dependency receipts and launch choices. On open, it checks the returned receipt against the selected identity and the SDK-provided content URI. A stale or missing output returns its availability diagnostic.
 
-`SdkArtefactPreview` verifies local bytes before presenting a bounded reconstructed archive index or exact recorded trace and engine log text. `SdkUnrealArtefactPreview` reads supported version-one Unreal receipts and SDK workflow artefacts. It verifies bounded project, plugin and build-receipt JSON, identifies saved map and asset packages by their native signature, and lists members of supported output directories. Cooked files and symbol references returned by the build receipt stay attributable to their producing receipt. Unknown schemas retain verified metadata.
+`SdkArtefactPreview` verifies local bytes before presenting a bounded reconstructed archive index or exact recorded trace and engine log text. `SdkUnrealArtefactPreview` reads supported version-one Unreal receipts and SDK workflow artefacts. It verifies bounded project and plugin descriptors with positive integer native versions and build receipts with the supported integer schema. It identifies saved map and asset packages by their native signature, and lists members of supported output directories. Cooked files and symbol references returned by the build receipt stay attributable to their producing receipt. Unknown schemas retain verified metadata.
 
 === Provider dispatch for creative work, tests and delivery
 
@@ -572,8 +572,9 @@ Loads the recipe catalogue for a current receipt, checks the reviewed choice aga
 |Class
 |`integration.sarga-sdk`
 |Reads revision-stable SDK media pages and retains pass, profile, timebase, ranges, and preview availability.
+Checks that preview receipts match the source or directly depend on it. Verifies local file contents against the selected receipt before offering a preview.
 For an exact Unreal storyboard frame, uses the retained bundle interval to convert the timeline frame to a stored ordinal.
-Opens the frame through `media.frames.open` and verifies the returned selection, frame position, path, and content digest.
+Opens the frame through `media.frames.open` and verifies the returned selection, ordinal, frame position, path, and content digest.
 |`preview(request, current, range) → Result<MediaView>` +
 `openStoryboardFrame(bundle, item, frame) → Result<ArtefactRef>`
 |SdkIdeRequests, SdkReceiptRecord, SdkSavedReceipts

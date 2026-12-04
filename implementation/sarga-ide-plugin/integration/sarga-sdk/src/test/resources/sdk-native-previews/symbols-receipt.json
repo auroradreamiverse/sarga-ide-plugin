@@ -1,0 +1,39 @@
+{
+  "diagnostics": [],
+  "receipts": [],
+  "requestId": "4196f06639a14691b425ce8cb891e1ee",
+  "result": {
+    "availability": "current",
+    "contentUri": "file:///recorded/native-package/native/Binaries/Mac/Course.dSYM/",
+    "receipt": {
+      "dependencyReceiptIds": [
+        "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.1"
+      ],
+      "digest": "57b6e04c88d84f67c8d6f880885bc44880cb99907e91c294196e4aa29669f9ee",
+      "format": "unreal-symbols",
+      "formatVersion": 1,
+      "operationId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+      "producedOrReused": "produced",
+      "producerId": "orchestration.installed",
+      "profileId": "unreal-packaged",
+      "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.12",
+      "sourceRefs": [
+        "file:///recorded/native-package/src/main/sarga/example/Course.sarga",
+        "file:///recorded/native-package/course-package-preview.yaml"
+      ],
+      "stageId": "package",
+      "targetId": ":course",
+      "toolchainId": "unreal",
+      "uri": "file:///recorded/native-package/native/Binaries/Mac/Course.dSYM/",
+      "variantId": "development",
+      "workflow": {
+        "directory": true,
+        "graphRevision": "388b2cc236bf227b7c8303be1c17c6dc1236638910a8d2e40018adcf460b3e49",
+        "outputId": "package-inventory-10",
+        "pipelineRef": ":course-package-preview"
+      }
+    }
+  },
+  "schemaVersion": 1,
+  "status": "ok"
+}

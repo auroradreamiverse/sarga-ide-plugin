@@ -1,0 +1,31 @@
+{
+  "diagnostics": [],
+  "receipts": [],
+  "requestId": "a09c0a0945a04cb2845272246c456e0f",
+  "result": {
+    "availability": "current",
+    "contentUri": "file:///recorded/native-artefacts/build/sarga/run/execution-3554760376312141867/Course.uproject",
+    "receipt": {
+      "dependencyReceiptIds": [],
+      "digest": "60af02a983e632d7bc1519dba25b5e153bfbf12701225e6ea70934dd01fdac31",
+      "format": "sarga.artifact.uri",
+      "formatVersion": 1,
+      "operationId": "919c9528-2ae0-45f7-a5e1-455e123dd56e",
+      "producedOrReused": "produced",
+      "producerId": "orchestration.installed",
+      "receiptId": "919c9528-2ae0-45f7-a5e1-455e123dd56e.stage.1",
+      "sourceRefs": [],
+      "stageId": "descriptor",
+      "targetId": ":course",
+      "uri": "file:///recorded/native-artefacts/build/sarga/run/execution-3554760376312141867/Course.uproject",
+      "workflow": {
+        "directory": false,
+        "graphRevision": "e3abf91ff677b52086c6c2bcc6e115dfe8cc99c25fadcbe75c2ef3382b9c4dc2",
+        "outputId": "project",
+        "pipelineRef": ":course-artefacts"
+      }
+    }
+  },
+  "schemaVersion": 1,
+  "status": "ok"
+}

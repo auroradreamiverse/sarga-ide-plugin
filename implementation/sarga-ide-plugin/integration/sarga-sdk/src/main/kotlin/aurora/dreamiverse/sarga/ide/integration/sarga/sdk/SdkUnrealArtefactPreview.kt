@@ -68,10 +68,12 @@ internal object SdkUnrealArtefactPreview {
         extension: String,
         view: ArtefactView,
     ): Result<ArtefactView>? {
+        val version = record.path("FileVersion")
+        val descriptorVersion = version.isIntegralNumber && version.canConvertToInt() && version.intValue() > 0
         val kind =
             when {
                 extension == "json" && record.isUnrealBuild() -> "Unreal build receipt"
-                record.path("FileVersion").isIntegralNumber -> descriptors[extension]
+                descriptorVersion -> descriptors[extension]
                 else -> null
             } ?: return null
         val verified = view.withKind(kind)
@@ -91,7 +93,8 @@ internal object SdkUnrealArtefactPreview {
         }
 
     private fun JsonNode.isUnrealBuild(): Boolean =
-        path("schemaVersion").intValue() == 1 && path("engine").asText().startsWith("unreal-") &&
+        path("schemaVersion").isInt && path("schemaVersion").intValue() == 1 &&
+            path("engine").textValue()?.startsWith("unreal-") == true &&
             path("launch").isArray && path("content").isArray && path("symbols").isArray &&
             path("buildDigest").asText().matches(sha256)
 

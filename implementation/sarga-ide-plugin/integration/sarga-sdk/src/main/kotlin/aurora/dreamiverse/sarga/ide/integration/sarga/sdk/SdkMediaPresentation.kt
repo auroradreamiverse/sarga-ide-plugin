@@ -75,6 +75,7 @@ internal class SdkMediaPresentation(
         val items = pages.rows.map { mediaItem(request, it) }
         val available = items.filter { it.availability == "available" }
         val selected = available.singleOrNull() ?: items.singleOrNull()
+        require(selected?.matches(request) != false) { "Sarga returned a different media product or profile." }
         val preview =
             when (val result = selectedPreview(request, current, selected)) {
                 is Result.Failure -> return result
@@ -159,7 +160,7 @@ internal class SdkMediaPresentation(
             )
         return when (val response = requests.query("media.frames.open", selection)) {
             is Result.Failure -> response
-            is Result.Success -> Result.success(readStoryboardFrame(bundle, response.value, frame, item))
+            is Result.Success -> Result.success(readStoryboardFrame(bundle, response.value, frame, ordinal, item))
         }
     }
 
@@ -167,6 +168,7 @@ internal class SdkMediaPresentation(
         bundle: ArtefactRef,
         reply: JsonNode,
         frame: Long,
+        ordinal: Long,
         item: MediaItem,
     ): ArtefactRef {
         val reference = reply.required("bundle")
@@ -176,6 +178,7 @@ internal class SdkMediaPresentation(
                 sdkIdeText(reference, "digest") == bundle.identity &&
                 sdkIdeText(reply, "passId") == item.pass &&
                 sdkIdeText(reply, "profileId") == item.profile &&
+                reply.mediaLong("ordinal") == ordinal &&
                 reply.mediaLong("sourceFrame") == frame &&
                 position.mediaLong("nativeFrame") == frame &&
                 mediaTimebase(position.required("clock")) == item.timebase,
@@ -237,7 +240,7 @@ internal class SdkMediaPresentation(
         val capability = verified?.items?.singleOrNull()
         return ref.takeIf {
             capability != null && capability.relatedReceiptId == it.receiptId &&
-                capability.attributes["availability"] == "current"
+                capability.attributes["availability"] == "current" && artefactDigest(Path.of(it.uri)) == it.identity
         }
     }
 
@@ -257,14 +260,23 @@ internal class SdkMediaPresentation(
         ) { "Sarga returned a different media source." }
         val state = sdkIdeText(row, "availability")
         val candidate =
-            row.get("previewReceipt")?.let {
-                SdkReceiptRecord(it, scope, "current").summary(request.target, listOf(request.source)).ref
+            row.get("previewReceipt")?.takeUnless(JsonNode::isNull)?.let {
+                val receipt = SdkReceiptRecord(it, scope, "current").summary(request.target, listOf(request.source))
+                val linked =
+                    if (receipt.ref.receiptId == source.receiptId) {
+                        receipt.ref == source
+                    } else {
+                        source.receiptId in receipt.dependencyReceiptIds
+                    }
+                require(linked) { "Sarga returned a preview for a different media source." }
+                receipt.ref
             }
         val preview =
             candidate?.takeIf {
-                state == "available" && localFile(it) && saved.open(scope, it) is Result.Success
+                state == "available" && localFile(it) && saved.open(scope, it) is Result.Success &&
+                    artefactDigest(Path.of(it.uri)) == it.identity
             }
-        val timebase = row.get("timebase")?.let(::mediaTimebase)
+        val timebase = row.get("timebase")?.takeUnless(JsonNode::isNull)?.let(::mediaTimebase)
         val ranges = row.items("availableRanges").map(::mediaRange)
         val retainedRange =
             candidate?.takeIf { it.format == UNREAL_STORYBOARD_MEDIA }?.let {
@@ -309,7 +321,11 @@ internal class SdkMediaPresentation(
         val controls: Set<String>,
         val settings: Map<String, String>,
         val retainedRange: MediaRange?,
-    )
+    ) {
+        fun matches(request: MediaRequest): Boolean =
+            availability != "available" ||
+                (request.variant?.let { it == pass } != false && request.profile?.let { it == profile } != false)
+    }
 }
 
 internal fun mediaRange(row: JsonNode): MediaRange =

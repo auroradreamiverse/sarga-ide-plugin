@@ -1,0 +1,31 @@
+{
+  "diagnostics": [],
+  "receipts": [],
+  "requestId": "327ea79c702e424e9a87e01502395112",
+  "result": {
+    "availability": "current",
+    "contentUri": "file:///recorded/native-artefacts/build/sarga/run/execution-12369085933070990263/ReceiptCourse.umap",
+    "receipt": {
+      "dependencyReceiptIds": [],
+      "digest": "3c3ed9cba9b24ebcd24d66b354298e2c8c3998b7e810a4baf54b4efa67bede61",
+      "format": "sarga.artifact.uri",
+      "formatVersion": 1,
+      "operationId": "919c9528-2ae0-45f7-a5e1-455e123dd56e",
+      "producedOrReused": "produced",
+      "producerId": "orchestration.installed",
+      "receiptId": "919c9528-2ae0-45f7-a5e1-455e123dd56e.stage.3",
+      "sourceRefs": [],
+      "stageId": "map",
+      "targetId": ":course",
+      "uri": "file:///recorded/native-artefacts/build/sarga/run/execution-12369085933070990263/ReceiptCourse.umap",
+      "workflow": {
+        "directory": false,
+        "graphRevision": "e3abf91ff677b52086c6c2bcc6e115dfe8cc99c25fadcbe75c2ef3382b9c4dc2",
+        "outputId": "content",
+        "pipelineRef": ":course-artefacts"
+      }
+    }
+  },
+  "schemaVersion": 1,
+  "status": "ok"
+}

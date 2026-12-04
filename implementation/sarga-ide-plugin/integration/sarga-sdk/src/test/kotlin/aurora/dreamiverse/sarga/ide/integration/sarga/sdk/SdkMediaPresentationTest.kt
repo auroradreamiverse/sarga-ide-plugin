@@ -98,6 +98,50 @@ class SdkMediaPresentationTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = ["passId", "profileId"])
+    fun refusesASingleAvailableProductThatDiffersFromTheRequestedSelection(field: String) {
+        val row = fixture.page.items("items").single() as ObjectNode
+        row.put(field, "another-selection")
+        fixture.replay.respond(QUERY, fixture.page)
+
+        val failure = assertThrows(IllegalArgumentException::class.java) { preview() }
+
+        assertEquals("Sarga returned a different media product or profile.", failure.message)
+        assertEquals(1L, fixture.replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["replaced receipt", "unrelated receipt", "derived receipt"])
+    fun requiresThePreviewReceiptToBelongToTheSelectedSource(relation: String) {
+        val row = fixture.page.items("items").single() as ObjectNode
+        val candidate = row.required("previewReceipt") as ObjectNode
+        if (relation == "replaced receipt") {
+            candidate.put("digest", "0".repeat(64))
+        } else {
+            candidate.put("receiptId", "derived-preview")
+            val dependencies = candidate.putArray("dependencyReceiptIds")
+            if (relation == "derived receipt") dependencies.add(checkNotNull(fixture.request.source.receiptId))
+        }
+        fixture.replay.respond(QUERY, fixture.page)
+        if (relation == "derived receipt") {
+            val pin = fixture.frameReply.required("bundle") as ObjectNode
+            pin.put("receiptId", "derived-preview")
+            fixture.replay.respond(FRAME, fixture.frameReply)
+            fixture.replay.fail("capabilities.list", "OPERATION_UNAVAILABLE")
+
+            val media = (preview() as Result.Success).value
+
+            assertEquals(fixture.frame.toUri(), media.preview?.uri)
+            assertEquals("derived-preview", sdkIdeText(fixture.replay.payload(1).required("bundle"), "receiptId"))
+        } else {
+            val failure = assertThrows(IllegalArgumentException::class.java) { preview() }
+
+            assertEquals("Sarga returned a preview for a different media source.", failure.message)
+            assertEquals(1L, fixture.replay.requestCount())
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = ["empty", "wrong revision", "repeated", "malformed cursor", "sdk page failure"])
     fun refusesIncompleteOrMismatchedMediaPages(dimension: String) {
         val first = fixture.page.deepCopy()
@@ -170,6 +214,7 @@ class SdkMediaPresentationTest {
             "digest",
             "passId",
             "profileId",
+            "ordinal",
             "source frame",
             "native frame",
             "clock",
@@ -185,6 +230,7 @@ class SdkMediaPresentationTest {
             "id" -> bundle.put("receiptId", "other")
             "digest" -> bundle.put("digest", "0".repeat(64))
             "passId", "profileId" -> reply.put(dimension, "foreign")
+            "ordinal" -> reply.put("ordinal", 1)
             "source frame" -> reply.put("sourceFrame", 9)
             "native frame" -> position.put("nativeFrame", 7)
             "clock" -> (position.required("clock") as ObjectNode).put("denominator", 30)
