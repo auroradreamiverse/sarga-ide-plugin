@@ -170,7 +170,7 @@ class BundledCatalogueIntegrationTest {
             "kotlin:$UNREAL_MODULE:function:$UNREAL.UnrealProjectApi.project:" +
                 "$UNREAL.UnrealProjectApi(UnrealProjectSpec,SourceLocation)"
         private const val module = ":orchestration.pipeline"
-        private const val fingerprint = "1b9f13033360592ad0a0c88b865b8b8780cbffb6c8a7ee8e549573b3a6f31af2"
+        private const val fingerprint = "75d376171eeda836f4b8dddedef3fb88b63f46b56f47e33fd1ed459ce362f249"
         private const val authoring = "aurora.dreamiverse.sarga.orchestration.pipeline.source.authoring"
         private const val receiver = "$authoring.PipelineDocumentBuilder"
         private const val pipeline = "kotlin:$module:function:$authoring.pipeline:(String,Int,PipelineDocumentBuilder.()->Unit)"

@@ -83,7 +83,7 @@ class CompletionFlowTest {
     private companion object {
         const val AUTHORING = "aurora.dreamiverse.sarga.orchestration.pipeline.source.authoring"
         const val MODULE = ":orchestration.pipeline"
-        const val FINGERPRINT = "1b9f13033360592ad0a0c88b865b8b8780cbffb6c8a7ee8e549573b3a6f31af2"
+        const val FINGERPRINT = "75d376171eeda836f4b8dddedef3fb88b63f46b56f47e33fd1ed459ce362f249"
         const val PIPELINE = "kotlin:$MODULE:function:$AUTHORING.pipeline:(String,Int,PipelineDocumentBuilder.()->Unit)"
     }
 }
