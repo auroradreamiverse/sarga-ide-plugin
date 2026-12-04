@@ -14,6 +14,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -61,6 +62,14 @@ class SdkMediaIntegrationTest {
             assertEquals(opened.metadata.getValue("operationId"), preview.metadata["operationId"])
             assertTrue(image.width > 0 && image.height > 0)
 
+            val log =
+                courseValue(providers.artefacts.browse(query.copy(format = "sarga-unreal-log")))
+                    .items
+                    .first()
+                    .ref
+            verifyUnavailableLogPreview(providers.media, request.copy(source = log))
+            verifyDirectHandoffReview(providers.media, request)
+
             val reversed = providers.media.preview(request.copy(firstFrame = 8, lastFrame = 3)) as Result.Failure
             assertEquals("media.range", reversed.diagnostics.single().code)
             val unapproved = providers.media.render(request.copy(firstFrame = 0, lastFrame = 0))
@@ -69,6 +78,42 @@ class SdkMediaIntegrationTest {
             assertEquals("media.unapproved", (terminal.terminal as Result.Failure).diagnostics.single().code)
             assertTrue(terminal.outputs.isEmpty())
         }
+    }
+
+    private fun verifyUnavailableLogPreview(
+        media: SdkMediaAccess,
+        request: MediaRequest,
+    ) {
+        val unavailable = courseValue(media.preview(request))
+        assertEquals(request.source, unavailable.source)
+        assertEquals("unavailable", unavailable.metadata["mediaAvailability"])
+        assertNull(unavailable.preview)
+        assertNull(unavailable.resource)
+        assertEquals("media.preview-unavailable", unavailable.diagnostics.single().code)
+        val plan = media.mediaHandoff(MediaHandoffSelection(request.source)) as Result.Failure
+        assertEquals("MEDIA_FORMAT_UNAVAILABLE", plan.diagnostics.single().code)
+    }
+
+    private fun verifyDirectHandoffReview(
+        media: SdkMediaAccess,
+        request: MediaRequest,
+    ) {
+        val selection = MediaHandoffSelection(request.source)
+        val plan = courseValue(media.mediaHandoff(selection))
+        assertEquals(selection, plan.selection)
+        assertEquals("png", plan.format)
+        if (plan.tools.isEmpty()) {
+            assertNull(plan.review)
+            assertEquals("MEDIA_NATIVE_TOOL_UNAVAILABLE", plan.prerequisites.single().code)
+        } else {
+            assertEquals("macos-preview", plan.tools.single().profile)
+            assertTrue(checkNotNull(plan.review).planRevision.isNotBlank())
+            assertTrue(plan.prerequisites.isEmpty())
+        }
+        val target = request.target
+        val grant = ActionGrant(target.workspace, "media.open-native", false, target.graphFingerprint, "saved frame")
+        val denied = media.openMedia(ReviewedMediaHandoff(plan, grant)) as Result.Failure
+        assertEquals("media.unapproved", denied.diagnostics.single().code)
     }
 
     @Test

@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
@@ -228,11 +229,15 @@ internal class SdkMediaPresentation(
         item: MediaItem?,
     ): ArtefactRef? {
         val original = request.variant == null && request.profile == null && request.firstFrame == null
-        return source.ref.takeIf {
-            original && item != null && source.metadata["directory"] == "false" &&
-                localFile(
-                    it,
-                )
+        val selected = original && item != null
+        val ref = source.ref
+        if (!selected || source.metadata["directory"] != "false" || !localFile(ref)) return null
+        val query = ArtefactProjectionQuery(ref, "previewCapabilities", limit = 1)
+        val verified = (saved.project(scope, query) as? Result.Success)?.value?.projection
+        val capability = verified?.items?.singleOrNull()
+        return ref.takeIf {
+            capability != null && capability.relatedReceiptId == it.receiptId &&
+                capability.attributes["availability"] == "current"
         }
     }
 
