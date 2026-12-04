@@ -108,9 +108,17 @@ internal class SdkStoryboardProduction(
         require(expected.all { (key, value) -> sdkIdeText(reply, key) == value }) {
             "Sarga completed a different storyboard action."
         }
-        val entries = action.review?.let { it.shotIds + it.entryIds }.orEmpty()
-        val shots = reply.items("shots").map { it.path("shotId").textValue() }
-        require(shots == entries.distinct().ifEmpty { listOf(action.shotId) }) {
+        if (action.review?.sequenceId != null || reply.hasNonNull("actionRevision")) {
+            require(sdkIdeText(reply, "actionRevision") == action.revision) {
+                "Sarga completed a different storyboard action revision."
+            }
+        }
+        val entries = selectedEntries().ifEmpty { listOf(action.shotId) }
+        val shots =
+            reply.items("shots").map { row ->
+                if (row.hasNonNull("shotId")) sdkIdeText(row, "shotId") else null
+            }
+        require(shots == entries) {
             "Sarga completed a different set of storyboard entries."
         }
         return if (outputs.isEmpty()) {
@@ -130,7 +138,7 @@ internal class SdkStoryboardProduction(
         id: String,
     ): List<ArtefactRef> =
         receipts.mapNotNull { receipt ->
-            val board = receipt.get("board") ?: return@mapNotNull null
+            val board = receipt.get("board")?.takeUnless(JsonNode::isNull) ?: return@mapNotNull null
             val expected =
                 mapOf(
                     "boardId" to id,
@@ -140,9 +148,15 @@ internal class SdkStoryboardProduction(
             require(expected.all { (key, value) -> sdkIdeText(board, key) == value }) {
                 "Sarga returned a receipt for a different storyboard action."
             }
-            require(request.action.shotId == null || board.path("shotId").textValue() == request.action.shotId) {
+            val shot = board.path("shotId").textValue()
+            require(request.action.shotId?.let { it == shot } != false) {
                 "Sarga returned a receipt for a different storyboard shot."
             }
+            val entries = selectedEntries()
+            require(shot == null || entries.isEmpty() || shot in entries) {
+                "Sarga returned a receipt for an unreviewed storyboard entry."
+            }
+            validateReceiptProfile(receipt, board)
             val ref =
                 SdkReceiptRecord(
                     receipt,
@@ -150,8 +164,37 @@ internal class SdkStoryboardProduction(
                     "current",
                 ).summary(checkNotNull(request.board.target), emptyList()).ref
             require(ref.nativeOperationId == nativeId) { "Sarga returned a receipt from another production run." }
-            ref.copy(producer = operationId).also { outputs[checkNotNull(it.receiptId)] = it }
+            val projected = ref.copy(producer = operationId)
+            val previous = outputs.putIfAbsent(checkNotNull(projected.receiptId), projected)
+            require(previous == null || previous == projected) { "Sarga changed an output receipt during production." }
+            projected
         }
+
+    private fun selectedEntries(): List<String> =
+        request.action.review?.let { it.shotIds + it.entryIds }.orEmpty().distinct().ifEmpty {
+            listOfNotNull(request.action.shotId)
+        }
+
+    private fun validateReceiptProfile(
+        receipt: JsonNode,
+        board: JsonNode,
+    ) {
+        val action = request.action
+        val preview = board.get("preview")?.takeUnless(JsonNode::isNull)
+        if (action.review?.sequenceId != null && sdkIdeText(receipt, "format") == "unreal.storyboard.media") {
+            require(sdkIdeText(receipt, "profileId") == action.profile && preview != null) {
+                "Sarga returned a receipt for a different storyboard profile."
+            }
+            require(sdkIdeText(preview, "profileId") == action.profile) {
+                "Sarga returned a preview of a different storyboard profile."
+            }
+        }
+        if (preview != null) {
+            require(sdkIdeText(preview, "actionRevision") == action.revision) {
+                "Sarga returned a preview of a different storyboard action."
+            }
+        }
+    }
 
     private fun stagePhase(state: String): OperationPhase =
         when (state) {

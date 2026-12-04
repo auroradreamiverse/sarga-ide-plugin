@@ -48,7 +48,7 @@ internal class SdkStoryboardTimeline(
                     require(timing == null || timing == received) { "Sarga changed storyboard timing while paging." }
                     timing = received
                     rows += page.items("items").toList()
-                    cursor = page.path("nextCursor").textValue()
+                    cursor = page.storyboardCursor()
                     require(cursor == null || seen.add(cursor)) { "Sarga repeated a storyboard timing cursor." }
                 }
             }
@@ -65,7 +65,14 @@ internal class SdkStoryboardTimeline(
         val byEntry = rows.groupBy { sdkIdeText(it, "entryId") }
         val shots =
             view.shots.map { shot ->
-                val timeline = byEntry[shot.id].orEmpty().groupBy { sdkIdeText(it, "kind") }
+                val timeline =
+                    byEntry[shot.id].orEmpty().groupBy {
+                        val kind = sdkIdeText(it, "kind")
+                        require(
+                            kind == "entry" || kind == "cue",
+                        ) { "Sarga returned an unknown storyboard timing item." }
+                        kind
+                    }
                 val range =
                     timeline["entry"]?.single()?.required("range")?.let {
                         StoryboardTickRange(it.storyboardLong("start"), it.storyboardLong("endExclusive"))
@@ -92,7 +99,7 @@ internal class SdkStoryboardTimeline(
             sdkIdeText(row, "cueId"),
             sdkIdeText(row, "trackId"),
             row.storyboardLong("tick"),
-            row.get("durationTicks")?.let { row.storyboardLong("durationTicks") },
+            row.get("durationTicks")?.takeUnless(JsonNode::isNull)?.let { row.storyboardLong("durationTicks") },
         )
 
     private fun duration(

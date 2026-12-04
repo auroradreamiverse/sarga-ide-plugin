@@ -39,7 +39,7 @@ internal class SdkStoryboards(
                     Result.success(
                         Page(
                             page.items("items").map { records.board(it) },
-                            page.path("nextCursor").textValue(),
+                            page.storyboardCursor(),
                             sdkIdeText(page, "revision"),
                         ),
                     )
@@ -157,7 +157,7 @@ internal class SdkStoryboards(
                     require(revision == null || revision == pin) { "Sarga changed the storyboard while paging." }
                     revision = pin
                     entries += page.items("items").toList()
-                    cursor = page.path("nextCursor").textValue()
+                    cursor = page.storyboardCursor()
                     require(cursor == null || seen.add(cursor)) { "Sarga repeated a storyboard cursor." }
                 }
             }
@@ -183,12 +183,15 @@ internal class SdkStoryboards(
             sdkIdeText(row, "profileId"),
             sdkIdeText(row, "producingTarget"),
             sdkIdeDiagnostics(row, "prerequisites"),
-            review(row),
+            review(row, entry),
         )
     }
 
-    private fun review(row: JsonNode): StoryboardActionReview? {
-        val plan = row.get("reviewPlan") ?: return null
+    private fun review(
+        row: JsonNode,
+        shot: String?,
+    ): StoryboardActionReview? {
+        val plan = row.get("reviewPlan")?.takeUnless(JsonNode::isNull) ?: return null
         val selection = row.required("selection")
         val planRevision = sdkIdeText(plan, "planRevision")
         require(
@@ -198,12 +201,17 @@ internal class SdkStoryboards(
                 sdkIdeText(selection, "profileId") == sdkIdeText(row, "profileId") &&
                 sdkIdeText(selection, "workflowRef") == sdkIdeText(row, "producingTarget"),
         ) { "Sarga reviewed a different storyboard action or profile." }
+        val shots = selection.strings("shotIds")
+        val entries = selection.strings("entryIds")
+        require(shot == null || (shots + entries).distinct() == listOf(shot)) {
+            "Sarga reviewed a different storyboard entry."
+        }
         val parameters = selection.path("nativeSequence").path("parameters")
         return StoryboardActionReview(
             sdkIdeText(plan, "planId"),
             planRevision,
-            selection.strings("shotIds"),
-            selection.strings("entryIds"),
+            shots,
+            entries,
             parameters.path("sequenceId").textValue(),
         )
     }
@@ -212,6 +220,9 @@ internal class SdkStoryboards(
         const val BOARD_PAGE_SIZE = 100
     }
 }
+
+internal fun JsonNode.storyboardCursor(): String? =
+    if (hasNonNull("nextCursor")) sdkIdeText(this, "nextCursor") else null
 
 internal fun ArtefactRef.payload(boardId: String): Map<String, String> =
     mapOf("boardId" to boardId, "boardRevision" to identity)
