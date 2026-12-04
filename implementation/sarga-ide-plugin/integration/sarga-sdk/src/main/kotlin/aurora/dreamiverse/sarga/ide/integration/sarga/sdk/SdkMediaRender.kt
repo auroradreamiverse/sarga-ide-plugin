@@ -95,7 +95,8 @@ internal class SdkMediaRender(
             }
         val status = sdkIdeText(terminal, "status")
         val diagnostics = sdkIdeDiagnostics(terminal)
-        val evidence = terminal.get("result")?.let { decode(it, native.id, operation.id, selection) }
+        val evidence =
+            terminal.get("result")?.takeUnless(JsonNode::isNull)?.let { decode(it, native.id, operation.id, selection) }
         val result =
             when {
                 status == "ok" && evidence != null -> {

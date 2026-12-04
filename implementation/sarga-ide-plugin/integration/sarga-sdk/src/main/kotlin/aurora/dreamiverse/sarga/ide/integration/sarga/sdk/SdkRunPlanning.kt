@@ -24,7 +24,7 @@ internal class SdkRunPlanning(
             }
 
             is Result.Success -> {
-                val launch = opened.value.get("launch")
+                val launch = opened.value.get("launch")?.takeUnless(JsonNode::isNull)
                 val entryMatches = query.entry == null || query.entry in launch?.strings("entryIds").orEmpty()
                 if (launch != null && entryMatches) listDestinations(requests, query) else Result.success(emptyList())
             }
@@ -68,9 +68,10 @@ internal class SdkRunPlanning(
                 query.build?.receiptId?.let { "buildReceiptId" to it },
                 query.role?.let { "roleId" to it },
             ).toMap()
-        val options = mutableListOf<RunDestination>()
+        val options = linkedMapOf<String, RunDestination>()
         val cursors = mutableSetOf<String>()
         var cursor: String? = null
+        var revision: String? = null
         do {
             val payload = filter + listOfNotNull(cursor?.let { "cursor" to it })
             when (val page = requests.query("run.destinations.list", payload)) {
@@ -79,13 +80,21 @@ internal class SdkRunPlanning(
                 }
 
                 is Result.Success -> {
-                    options += page.value.items("items").map { sdkDestination(it) }
-                    cursor = page.value.path("nextCursor").textValue()
+                    val current = sdkIdeText(page.value, "revision")
+                    require(revision == null || revision == current) { "Sarga changed the destinations during paging." }
+                    revision = current
+                    for (record in page.value.items("items")) {
+                        val destination = sdkDestination(record)
+                        require(options.putIfAbsent(destination.id, destination) == null) {
+                            "Sarga repeated a run destination."
+                        }
+                    }
+                    cursor = if (page.value.hasNonNull("nextCursor")) sdkIdeText(page.value, "nextCursor") else null
                     require(cursor == null || cursors.add(cursor)) { "Sarga repeated a run destination cursor." }
                 }
             }
         } while (cursor != null)
-        return Result.success(options)
+        return Result.success(options.values.toList())
     }
 
     fun preview(
@@ -140,7 +149,10 @@ internal class SdkRunPlanning(
         record: JsonNode,
         debugMode: String?,
     ): Result<SdkReviewedRun> {
-        val launch = requireNotNull(record.get("launch")) { "The selected SDK receipt is not a launchable archive." }
+        val launch =
+            requireNotNull(record.get("launch")?.takeUnless(JsonNode::isNull)) {
+                "The selected SDK receipt is not a launchable archive."
+            }
         val entries = launch.strings("entryIds")
         val roles = launch.strings("roleIds")
         val entry =

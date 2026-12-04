@@ -41,7 +41,7 @@ internal class SdkRuntimeInsights(
             "The saved Insights capture changed."
         }
         val evidence =
-            receipt.get("runtimeCapture")
+            receipt.get("runtimeCapture")?.takeUnless(JsonNode::isNull)
                 ?: return sdkFailure(
                     "sdk.runtime-insights-evidence",
                     "This trace receipt has no original runtime observation for handoff.",

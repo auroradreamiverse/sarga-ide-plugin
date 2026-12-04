@@ -1,0 +1,35 @@
+{
+  "items": [
+    {
+      "abi": "aarch64",
+      "acceptsArguments": false,
+      "destinationId": "local-desktop",
+      "kind": "desktop",
+      "launchFormats": [
+        "sarga-plan-archive"
+      ],
+      "platform": "macos",
+      "prerequisites": [],
+      "readiness": [],
+      "sdkVersion": "0.1.0-SNAPSHOT"
+    },
+    {
+      "abi": "aarch64",
+      "acceptsArguments": true,
+      "destinationId": "desktop-standalone",
+      "kind": "desktop",
+      "launchFormats": [
+        "sarga-plan-archive"
+      ],
+      "platform": "macos",
+      "prerequisites": [],
+      "readiness": [
+        "process",
+        "world",
+        "native-log"
+      ],
+      "sdkVersion": "5.8.4"
+    }
+  ],
+  "revision": "fb74508bf5b1c2187bd85e8505c30e78ecc838fc2298a396cf0372b78b7c391b"
+}

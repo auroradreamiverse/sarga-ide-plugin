@@ -21,6 +21,8 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -307,6 +309,129 @@ class SdkMediaRenderTest {
         val terminal = operation.events().use { it.toList().last() }
         assertEquals(OperationPhase.CANCELLED, terminal.phase)
         assertTrue(terminal.outputs.isEmpty())
+    }
+
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    @ParameterizedTest
+    @ValueSource(strings = ["failed", "cancelled", "missing result", "null result", "admission"])
+    fun preservesTheReviewedBlenderRenderSelectionAndNativeFailure(outcome: String) {
+        SdkRequestReplay(root, "main").use { replay ->
+            val evidence = reply("blender-render-failure.json")
+            val range = mediaRange(evidence.items("frames").single().required("range"))
+            val source =
+                ArtefactRef(
+                    root.resolve("blender-scene").toUri(),
+                    "sarga.blender.native-asset-bundle",
+                    sdkIdeText(evidence, "sourceDigest"),
+                    replay.target,
+                    null,
+                    null,
+                    sdkIdeText(evidence, "sourceReceiptId"),
+                )
+            val select =
+                choice(
+                    sdkIdeText(evidence, "passId"),
+                    sdkIdeText(evidence, "profileId"),
+                    MediaTimebase("blender", "frames", 1, 24),
+                    range,
+                )
+            val request = request(replay.target, source, select, range)
+            val reviewed = sourceView(source, select.graphRevision)
+            if (outcome == "admission") {
+                replay.fail("media.render", "RENDER_OPTIONS_UNAVAILABLE")
+            } else {
+                renderEvents(replay, evidence, outcome)
+            }
+            val operation =
+                SdkOperation<RenderResult>("render-one-frame") {
+                    SdkMediaRender(replay.scope, replay.requests, request, range).run(this, reviewed)
+                }
+            val events = operation.events().use { it.toList() }
+            val terminal = events.last()
+            val expected =
+                when (outcome) {
+                    "admission" -> "RENDER_OPTIONS_UNAVAILABLE"
+                    "missing result", "null result" -> "media.render-evidence"
+                    else -> "PIPELINE_START"
+                }
+            val phase = if (outcome == "cancelled") OperationPhase.CANCELLED else OperationPhase.FAILED
+            assertEquals(phase, terminal.phase)
+            assertEquals(expected, (terminal.terminal as Result.Failure).diagnostics.single().code)
+            assertTrue(terminal.outputs.isEmpty())
+            assertPinnedRenderRequest(replay.payload(0), source, select, range)
+            if (outcome != "admission") {
+                assertTrue(events.any { it.stage == "render-review/render" && it.phase == OperationPhase.RUNNING })
+            }
+            val saved = events.firstNotNullOfOrNull { it.snapshot }
+            if (outcome == "failed" || outcome == "cancelled") {
+                assertEquals(range, checkNotNull(saved).frameOutcomes.single().range)
+                assertEquals("failed", saved.frameOutcomes.single().state)
+            } else {
+                assertEquals(null, saved)
+            }
+        }
+    }
+
+    private fun assertPinnedRenderRequest(
+        payload: JsonNode,
+        source: ArtefactRef,
+        select: MediaRenderChoice,
+        range: MediaRange,
+    ) {
+        assertEquals(source.receiptId, sdkIdeText(payload, "sourceReceiptId"))
+        assertEquals(source.identity, sdkIdeText(payload, "digest"))
+        assertEquals(select.profile, sdkIdeText(payload, "profileId"))
+        assertEquals(select.product, sdkIdeText(payload, "productId"))
+        assertEquals(range, mediaRange(payload.items("ranges").single()))
+    }
+
+    private fun renderEvents(
+        replay: SdkRequestReplay,
+        evidence: ObjectNode,
+        outcome: String,
+    ) {
+        val nativeId = "reviewed-blender-render"
+        val accepted = sdkIdeJson.createObjectNode().put("status", "accepted").put("operationId", nativeId)
+        accepted
+            .putObject("result")
+            .put("operationId", nativeId)
+            .put("hostGeneration", "recorded-sdk-host")
+            .put("admittedRevision", "reviewed-interval")
+        replay.records("media.render", listOf(accepted), 0)
+        val stage =
+            sdkPipelineFixture("blender-observe.json").first { record ->
+                record.path("stageId").textValue() == "render-review/render" &&
+                    record.path("state").textValue() == "running"
+            }
+        val update = (stage as ObjectNode).put("operationId", nativeId).put("sequence", 1)
+        val terminal = sdkIdeJson.createObjectNode().put("type", "terminal").put("operationId", nativeId)
+        when (outcome) {
+            "failed", "cancelled" -> {
+                terminal.put("status", outcome)
+                terminal.set<JsonNode>("result", evidence)
+                terminal.set<JsonNode>("diagnostics", evidence.items("frames").single().required("diagnostics"))
+            }
+
+            "null result" -> {
+                terminal.put("status", "ok").putNull("result")
+            }
+
+            else -> {
+                terminal.put("status", "ok")
+            }
+        }
+        val status = sdkIdeText(terminal, "status")
+        replay.records(
+            "operation.observe",
+            listOf(update, terminal),
+            if (status ==
+                "ok"
+            ) {
+                0
+            } else {
+                sdkIdeFailureExit(status)
+            },
+        )
     }
 
     private fun arrival(): FrameReceipt {

@@ -1,0 +1,60 @@
+{
+  "availability": "saved",
+  "availableTopics": [
+    "process"
+  ],
+  "binding": {
+    "buildFingerprint": "60af02a983e632d7bc1519dba25b5e153bfbf12701225e6ea70934dd01fdac31",
+    "destinationId": "desktop-standalone",
+    "processRef": "89126",
+    "roleId": "game",
+    "runId": "95195c79-7440-4967-a3c2-12f61f1fa6b6",
+    "worldId": "/Game/Course"
+  },
+  "captureOptions": [
+    {
+      "format": "sarga-unreal-insights",
+      "id": "unreal-insights.open",
+      "prerequisites": [],
+      "reviewRevision": "13d9b06d8d925c7a3786ad4a39bce46dd2b190db4f52ecb78740d67e900e63f1",
+      "selectionMode": "retained",
+      "state": "supported",
+      "timeout": "immediate",
+      "version": 1
+    }
+  ],
+  "effectiveSettings": {
+    "buildDigest": "541fe6a9afbe815222e0daae3030525da1fd577fabc488adc0909ab3890cc5f1",
+    "destinationId": "desktop-standalone",
+    "profileId": "local-jvm",
+    "runtimeEventTimebase": "native-log-byte-offset",
+    "unrealEngine": "unreal-5.8.4-58902052",
+    "unrealTraceChannels": "bookmark,frame,log,screenshot",
+    "variantId": "jvm"
+  },
+  "mode": "recorded",
+  "observation": {
+    "binding": {
+      "buildFingerprint": "60af02a983e632d7bc1519dba25b5e153bfbf12701225e6ea70934dd01fdac31",
+      "destinationId": "desktop-standalone",
+      "processRef": "89126",
+      "roleId": "game",
+      "runId": "95195c79-7440-4967-a3c2-12f61f1fa6b6",
+      "worldId": "/Game/Course"
+    },
+    "ownerGeneration": "9af44f24-9675-4633-ba1a-6ef0cf868d3f",
+    "profileId": "local-jvm",
+    "revision": "275ac3467378784a6073bec63976a1c4f9bcb1b277d0b7ff63d679d18089cda6",
+    "sequence": 5
+  },
+  "profileId": "local-jvm",
+  "revision": "275ac3467378784a6073bec63976a1c4f9bcb1b277d0b7ff63d679d18089cda6",
+  "sequence": 5,
+  "sourceLinks": [],
+  "topics": [
+    "process"
+  ],
+  "values": {
+    "processRef": "89126"
+  }
+}

@@ -2,6 +2,11 @@
 set -eu
 
 directory=${0%/*}
+if [ "${1-}:${3-}:${4-}:${5-}" = "-C:ide:serve:--session" ]; then
+    [ -n "${6-}" ]
+    sed "s/sdk-test-session/$6/g" "$directory/ready.json"
+    exec sleep 60
+fi
 [ "${1-}:${2-}:${3-}" = "ide:request:--session" ]
 request=$(cat)
 request_id=$(printf '%s\n' "$request" | sed -n 's/^.*"requestId":"\([a-f0-9-]*\)".*$/\1/p')

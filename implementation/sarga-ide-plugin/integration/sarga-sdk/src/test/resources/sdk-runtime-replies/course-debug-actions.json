@@ -1,0 +1,49 @@
+{
+  "capabilities": {
+    "configurationStop": true,
+    "controls": [
+      "detach",
+      "evaluate",
+      "pause",
+      "replaceBreakpoints",
+      "resume",
+      "scopes",
+      "stack",
+      "stepIn",
+      "stepOut",
+      "stepOver",
+      "threads",
+      "variables"
+    ],
+    "observation": true
+  },
+  "pause": {
+    "action": "pause",
+    "sessionId": "c4f3289e-676b-4226-b81b-812acd9740f3",
+    "state": "pausing"
+  },
+  "resume": {
+    "action": "resume",
+    "sessionId": "c4f3289e-676b-4226-b81b-812acd9740f3",
+    "state": "continued",
+    "stopRevision": 1
+  },
+  "evaluate": {
+    "action": "evaluate",
+    "sessionId": "a8ab85f9-5479-438f-bb28-2e73786b787e",
+    "stopRevision": 1,
+    "value": {
+      "label": "1 + 6",
+      "value": [
+        "number",
+        "7"
+      ],
+      "valueType": "int"
+    }
+  },
+  "detach": {
+    "action": "detach",
+    "sessionId": "a8ab85f9-5479-438f-bb28-2e73786b787e",
+    "state": "detached"
+  }
+}

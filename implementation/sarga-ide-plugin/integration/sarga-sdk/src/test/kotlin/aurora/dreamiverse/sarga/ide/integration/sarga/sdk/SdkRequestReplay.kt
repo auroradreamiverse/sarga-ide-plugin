@@ -49,6 +49,18 @@ internal class SdkRequestReplay(
             )
     }
 
+    fun announceSession(generation: String) {
+        val record =
+            mapOf(
+                "schemaVersion" to SDK_IDE_SCHEMA,
+                "session" to "sdk-test-session",
+                "hostGeneration" to generation,
+                "sdkRevision" to "recorded-sdk",
+                "workspaceUri" to scope.root.toUri().toASCIIString(),
+            )
+        Files.writeString(runner.resolve("ready.json"), sdkIdeJson.writeValueAsString(record) + "\n")
+    }
+
     override fun close() = channel.close()
 
     fun respond(
