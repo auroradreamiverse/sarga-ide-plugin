@@ -138,7 +138,7 @@ internal class SdkMediaRender(
         return result
     }
 
-    private fun decode(
+    fun decode(
         reply: JsonNode,
         nativeId: String,
         operationId: String,

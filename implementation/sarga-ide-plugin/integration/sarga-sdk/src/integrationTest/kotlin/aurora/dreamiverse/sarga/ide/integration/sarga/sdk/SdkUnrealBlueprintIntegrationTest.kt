@@ -9,6 +9,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -19,6 +20,9 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_BLUEPRINT_COURSE_PROJECT", matches = ".+")
@@ -43,7 +47,9 @@ class SdkUnrealBlueprintIntegrationTest {
             val approval = fixture.grant("debug.launch")
             val request = DebugLaunchRequest(reviewed, approval)
             val initial = courseValue(courseTerminal(owner.launch(request)))
+            val editor = courseEditor(initial.run, fixture.root)
             try {
+                checkNotNull(editor) { "Select the Unreal Editor process owned by the Course fixture." }
                 SargaSdkAdapter().use { debugger ->
                     val adopted = courseValue(courseTerminal(debugger.adopt(DebugSessionAdoption(initial, approval))))
                     assertEquals(initial.sessionId, adopted.sessionId)
@@ -53,7 +59,50 @@ class SdkUnrealBlueprintIntegrationTest {
                     assertTrue(ProcessHandle.of(adopted.run.processId.toLong()).orElseThrow().isAlive)
                 }
             } finally {
-                courseValue(owner.stop(initial.run))
+                stopCourseEditor(owner, initial.run, editor)
+            }
+        }
+    }
+
+    private fun courseEditor(
+        run: RunRef,
+        root: Path,
+    ): ProcessHandle? {
+        val handle = ProcessHandle.of(run.processId.toLong()).orElse(null) ?: return null
+        val info = handle.info()
+        return handle.takeIf {
+            info.command().orElse("").endsWith("/UnrealEditor") &&
+                info.arguments().orElse(emptyArray()).any { argument ->
+                    argument.endsWith(".uproject") && Path.of(argument).normalize().startsWith(root)
+                }
+        }
+    }
+
+    private fun stopCourseEditor(
+        owner: SargaSdkAdapter,
+        run: RunRef,
+        editor: ProcessHandle?,
+    ) {
+        try {
+            courseValue(owner.stop(run))
+            if (editor == null) return
+            try {
+                editor.onExit().get(EDITOR_EXIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            } catch (_: TimeoutException) {
+                println(
+                    "Sarga acknowledged Stop for Course run ${run.nativeRunId}. " +
+                        "Editor PID ${editor.pid()} remained alive.",
+                )
+            }
+        } finally {
+            if (editor?.isAlive == true) {
+                editor.destroy()
+                try {
+                    editor.onExit().get(EDITOR_EXIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                } catch (_: TimeoutException) {
+                    editor.destroyForcibly()
+                    editor.onExit().get(EDITOR_EXIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                }
             }
         }
     }
@@ -122,3 +171,5 @@ class SdkUnrealBlueprintIntegrationTest {
     private fun DebugSnapshot.action(action: String): DebugCommand =
         DebugCommand(run, action, null, null, null, revision, sessionId, threadId = stoppedThreadId)
 }
+
+private const val EDITOR_EXIT_TIMEOUT_SECONDS = 5L

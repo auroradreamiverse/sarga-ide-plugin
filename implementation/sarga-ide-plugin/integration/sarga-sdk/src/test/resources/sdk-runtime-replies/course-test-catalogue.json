@@ -1,0 +1,113 @@
+{
+  "revision": "41906e68b65d4cd9443245be043936ea62cab2b21d1f051c32dc82ae055b7a43",
+  "items": [
+    {
+      "caseId": "Animation.ControlRig.LayerInstance.IgnoresUnrelatedReinstancing",
+      "cellChoices": [
+        {
+          "abi": "arm64",
+          "availability": "supported",
+          "build": {
+            "digest": "8932c7d70439d76fb7240cb2663ad3b95e5224103fb6014a2234ea829358ab2c",
+            "format": "sarga.artifact.uri",
+            "receiptId": "21d8e3c9-9e0d-4f08-8182-2609a2cf43ae.stage.2"
+          },
+          "caseId": "Animation.ControlRig.LayerInstance.IgnoresUnrelatedReinstancing",
+          "choiceId": "26be7eff79db7abef8755eb46a4aa8812ba787a3a95b149494ff25bd3dd1ae75",
+          "destinationId": "desktop-editor-play",
+          "destinationKind": "editor",
+          "evidenceMode": "unreal-automation",
+          "platform": "Mac",
+          "prerequisites": [],
+          "roleIds": [
+            "editor"
+          ],
+          "suiteId": "unreal.automation",
+          "toolchainId": "unreal-editor",
+          "toolchainRevision": "4fb8bd6c30be65fd008ef4feba2cd04d187c9f67501c354258083d53c8bf4e9b"
+        }
+      ],
+      "destinationIds": [
+        "desktop-editor-play"
+      ],
+      "destinationOptions": [
+        {
+          "abi": "arm64",
+          "acceptsArguments": false,
+          "destinationId": "desktop-editor-play",
+          "kind": "editor",
+          "launchFormats": [],
+          "platform": "Mac",
+          "prerequisites": [],
+          "readiness": [],
+          "sdkVersion": "eaa2383971fcb42b5c8ff8ee0462292b6e6bd694"
+        }
+      ],
+      "eligibleBuildIds": [
+        "21d8e3c9-9e0d-4f08-8182-2609a2cf43ae.stage.2"
+      ],
+      "modes": [
+        "unreal-automation"
+      ],
+      "roleIds": [
+        "editor"
+      ],
+      "suiteId": "unreal.automation",
+      "targetId": ":course"
+    },
+    {
+      "caseId": "Animation.ControlRig.LayerInstance.RemapsReinstancedSource",
+      "cellChoices": [
+        {
+          "abi": "arm64",
+          "availability": "supported",
+          "build": {
+            "digest": "8932c7d70439d76fb7240cb2663ad3b95e5224103fb6014a2234ea829358ab2c",
+            "format": "sarga.artifact.uri",
+            "receiptId": "21d8e3c9-9e0d-4f08-8182-2609a2cf43ae.stage.2"
+          },
+          "caseId": "Animation.ControlRig.LayerInstance.RemapsReinstancedSource",
+          "choiceId": "a0059dcd06d4e26d079c2b65d3dc276ebab79c656365627bd66c1ee179099c5d",
+          "destinationId": "desktop-editor-play",
+          "destinationKind": "editor",
+          "evidenceMode": "unreal-automation",
+          "platform": "Mac",
+          "prerequisites": [],
+          "roleIds": [
+            "editor"
+          ],
+          "suiteId": "unreal.automation",
+          "toolchainId": "unreal-editor",
+          "toolchainRevision": "4fb8bd6c30be65fd008ef4feba2cd04d187c9f67501c354258083d53c8bf4e9b"
+        }
+      ],
+      "destinationIds": [
+        "desktop-editor-play"
+      ],
+      "destinationOptions": [
+        {
+          "abi": "arm64",
+          "acceptsArguments": false,
+          "destinationId": "desktop-editor-play",
+          "kind": "editor",
+          "launchFormats": [],
+          "platform": "Mac",
+          "prerequisites": [],
+          "readiness": [],
+          "sdkVersion": "eaa2383971fcb42b5c8ff8ee0462292b6e6bd694"
+        }
+      ],
+      "eligibleBuildIds": [
+        "21d8e3c9-9e0d-4f08-8182-2609a2cf43ae.stage.2"
+      ],
+      "modes": [
+        "unreal-automation"
+      ],
+      "roleIds": [
+        "editor"
+      ],
+      "suiteId": "unreal.automation",
+      "targetId": ":course"
+    }
+  ]
+}

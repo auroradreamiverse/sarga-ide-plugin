@@ -154,7 +154,7 @@ internal class SdkDeliveryPlanning(
         }
     }
 
-    private fun decodePlan(
+    fun decodePlan(
         scope: SdkBuildScope,
         request: DeliveryRequest,
         selected: DeliveryChannel,
@@ -197,7 +197,7 @@ internal class SdkDeliveryPlanning(
         )
     }
 
-    private fun decodeChannel(
+    fun decodeChannel(
         scope: SdkBuildScope,
         target: TargetRef,
         record: JsonNode,

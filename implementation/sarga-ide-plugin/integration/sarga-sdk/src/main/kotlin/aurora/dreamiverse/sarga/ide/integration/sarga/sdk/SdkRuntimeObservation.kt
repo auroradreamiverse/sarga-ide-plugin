@@ -76,7 +76,7 @@ internal class SdkRuntimeObservation(
         }
     }
 
-    private fun decode(
+    fun decode(
         query: InspectionQuery,
         topics: Set<String>,
         native: JsonNode,

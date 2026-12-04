@@ -1,0 +1,36 @@
+{
+  "binding": {
+    "buildFingerprint": "a223d913461dbcb35f0368f573f42a9b2468927b349eea132ad85293a0d8d221",
+    "destinationId": "local-desktop",
+    "processRef": "f551a68f-76da-49dc-8b2f-8754580a034d",
+    "roleId": "main",
+    "runId": "43ca9d9d-4a96-41c3-889f-d58526dccc42"
+  },
+  "effectiveSettings": {
+    "buildDigest": "e3d6954f7842e011db0e820824fd633cb4fe660ca0c467843db5aa11d8108448",
+    "destinationId": "local-desktop",
+    "profileId": "local-jvm",
+    "variantId": "jvm"
+  },
+  "mode": "live",
+  "profileId": "local-jvm",
+  "revision": "409d3f19019a36c7c87bfaac97bcac915a3ab03ec70cc00196915afa38334d2b",
+  "sequence": 2,
+  "sourceLinks": [
+    {
+      "generatedDigest": "6b5b8c54ce7ec8b095b6e4f1a8ddf0e0605dfe1005bc00277571e23dfdb82136",
+      "nativeInputId": "blender-script-83efa76a-8958-4dca-9bf3-13e869e38cfb.py",
+      "unitId": ":band"
+    }
+  ],
+  "topics": [
+    "boundary",
+    "process",
+    "source"
+  ],
+  "values": {
+    "boundary": "translation",
+    "invocationId": ":band",
+    "phase": "prepared"
+  }
+}

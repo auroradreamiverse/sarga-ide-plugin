@@ -72,7 +72,7 @@ internal class SdkTestCatalogue(
                     val pin = sdkIdeText(page, "revision")
                     require(revision == null || revision == pin) { "Sarga changed the test catalogue while paging." }
                     revision = pin
-                    items += page.items("items").map { test(scope, target, pin, it) }
+                    items += page.items("items").map { decodeCase(scope, target, pin, it) }
                     cursor = page.path("nextCursor").textValue()
                     require(cursor == null || seen.add(cursor)) { "Sarga repeated a test catalogue cursor." }
                 }
@@ -82,7 +82,7 @@ internal class SdkTestCatalogue(
         return Result.success(items)
     }
 
-    private fun test(
+    fun decodeCase(
         scope: SdkBuildScope,
         target: TargetRef,
         revision: String,

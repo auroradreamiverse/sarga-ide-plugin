@@ -1,0 +1,114 @@
+{
+  "threads": {
+    "action": "threads",
+    "sessionId": "a8ab85f9-5479-438f-bb28-2e73786b787e",
+    "stopRevision": 1,
+    "threads": [
+      {
+        "label": "Thread 1 Queue: com.apple.main-thread (serial)",
+        "sessionId": "a8ab85f9-5479-438f-bb28-2e73786b787e",
+        "stopRevision": 1,
+        "threadId": "1397800"
+      },
+      {
+        "label": "com.apple.NSEventThread",
+        "sessionId": "a8ab85f9-5479-438f-bb28-2e73786b787e",
+        "stopRevision": 1,
+        "threadId": "1397923"
+      }
+    ]
+  },
+  "stack": {
+    "action": "stack",
+    "frames": [
+      {
+        "frameId": "524288",
+        "label": "mach_msg2_trap",
+        "sessionId": "a8ab85f9-5479-438f-bb28-2e73786b787e",
+        "source": {
+          "authored": {
+            "column": 1,
+            "file": "/usr/lib/system/libsystem_kernel.dylib`mach_msg2_trap",
+            "line": 3
+          },
+          "firstLine": 3,
+          "lastLine": 3,
+          "nativeInputId": "92774",
+          "unitId": "139afc19-d4c1-429a-b560-b043672a31a7"
+        },
+        "stopRevision": 1,
+        "threadId": "1397800"
+      },
+      {
+        "frameId": "524289",
+        "label": "mach_msg2_internal",
+        "sessionId": "a8ab85f9-5479-438f-bb28-2e73786b787e",
+        "source": {
+          "authored": {
+            "column": 1,
+            "file": "/usr/lib/system/libsystem_kernel.dylib`mach_msg2_internal",
+            "line": 20
+          },
+          "firstLine": 20,
+          "lastLine": 20,
+          "nativeInputId": "92774",
+          "unitId": "139afc19-d4c1-429a-b560-b043672a31a7"
+        },
+        "stopRevision": 1,
+        "threadId": "1397800"
+      }
+    ],
+    "sessionId": "a8ab85f9-5479-438f-bb28-2e73786b787e",
+    "stopRevision": 1
+  },
+  "scopes": {
+    "action": "scopes",
+    "scopes": [
+      {
+        "category": "locals",
+        "frameId": "524288",
+        "label": "Locals",
+        "scopeId": "1",
+        "sessionId": "a8ab85f9-5479-438f-bb28-2e73786b787e",
+        "stopRevision": 1,
+        "threadId": "1397800",
+        "variableReference": "1"
+      },
+      {
+        "category": "Globals",
+        "frameId": "524288",
+        "label": "Globals",
+        "scopeId": "2",
+        "sessionId": "a8ab85f9-5479-438f-bb28-2e73786b787e",
+        "stopRevision": 1,
+        "threadId": "1397800",
+        "variableReference": "2"
+      }
+    ],
+    "sessionId": "a8ab85f9-5479-438f-bb28-2e73786b787e",
+    "stopRevision": 1
+  },
+  "variables": {
+    "action": "variables",
+    "sessionId": "a8ab85f9-5479-438f-bb28-2e73786b787e",
+    "stopRevision": 1,
+    "variables": [
+      {
+        "label": "x0",
+        "value": [
+          "text",
+          "0x0000000010004005"
+        ],
+        "valueType": "unsigned long"
+      },
+      {
+        "label": "x1",
+        "value": [
+          "text",
+          "0x0000000507000806"
+        ],
+        "valueType": "unsigned long"
+      }
+    ]
+  }
+}

@@ -114,6 +114,73 @@ class SdkReceiptProjectionTest {
         }
     }
 
+    @Test
+    fun preservesTheAuthoredRangeAndItsRevisionOnTheLotusDeclaration() {
+        val record = authoredLotus()
+        val reference =
+            SdkReceiptProjection
+                .read(query, record)
+                .items
+                .single()
+                .authored
+                .single()
+        assertEquals(URI("file:///lotus-ring/src/main/sarga/artwork/lotus/LotusLibrary.sarga"), reference.uri)
+        assertEquals("lotus-source", reference.revision)
+        assertEquals(5, reference.line)
+        assertEquals(1, reference.column)
+        val range = checkNotNull(reference.range)
+        assertEquals(4, range.startLine)
+        assertEquals(0, range.startCharacter)
+        assertEquals(5, range.endLine)
+        assertEquals(2, range.endCharacter)
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = ["uri", "range uri", "revision", "line", "column", "column without line", "reversed", "fraction"],
+    )
+    fun refusesAnAuthoredRangeFromAnotherDocumentOrWithInvalidCoordinates(dimension: String) {
+        val record = authoredLotus()
+        val authored =
+            record
+                .items("items")
+                .single()
+                .items("authored")
+                .single() as ObjectNode
+        val range = authored.required("range") as ObjectNode
+        val start = range.required("start") as ObjectNode
+        val end = range.required("end") as ObjectNode
+        when (dimension) {
+            "uri" -> authored.put("uri", "LotusLibrary.sarga")
+            "range uri" -> range.put("uri", "file:///lotus-ring/src/main/sarga/artwork/moon/MoonLibrary.sarga")
+            "revision" -> range.put("revision", "stale-source")
+            "line" -> authored.put("line", 0)
+            "column" -> authored.put("column", 0)
+            "column without line" -> authored.remove("line")
+            "reversed" -> end.put("line", 3)
+            else -> start.put("line", 4.5)
+        }
+        assertThrows(IllegalArgumentException::class.java) { SdkReceiptProjection.read(query, record) }
+    }
+
+    private fun authoredLotus(): ObjectNode {
+        val file = "file:///lotus-ring/src/main/sarga/artwork/lotus/LotusLibrary.sarga"
+        val updated = page.deepCopy()
+        val item = updated.items("items").single() as ObjectNode
+        val source =
+            item
+                .putArray("authored")
+                .addObject()
+                .put("uri", file)
+                .put("revision", "lotus-source")
+                .put("line", 5)
+                .put("column", 1)
+        val range = source.putObject("range").put("uri", file).put("revision", "lotus-source")
+        range.putObject("start").put("line", 4).put("character", 0)
+        range.putObject("end").put("line", 5).put("character", 2)
+        return updated
+    }
+
     private fun courseInventory() =
         checkNotNull(javaClass.getResourceAsStream("/sdk-batch/course-native-inventory.json")).use {
             sdkIdeJson.readTree(it)

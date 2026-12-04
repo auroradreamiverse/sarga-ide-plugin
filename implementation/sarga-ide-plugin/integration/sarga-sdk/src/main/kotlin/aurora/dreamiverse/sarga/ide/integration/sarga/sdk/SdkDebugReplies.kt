@@ -118,32 +118,43 @@ internal class SdkDebugReplies(
         )
 
     private fun display(value: JsonNode): String {
-        require(value.isArray && value.size() > 0) { "Sarga did not return a typed debugger value." }
-        return when (value[0].textValue()) {
+        val tag = value.path(0).textValue()
+        val size = if (tag == "null") 1 else 2
+        require(tag != null && value.isArray && value.size() == size) {
+            "Sarga did not return a typed debugger value."
+        }
+        val payload = value.path(1)
+        return when (tag) {
             "null" -> {
                 "null"
             }
 
             "logical" -> {
-                value[1].booleanValue().toString()
+                require(payload.isBoolean) { "Sarga returned an invalid logical debugger value." }
+                payload.booleanValue().toString()
             }
 
             "text", "number", "section" -> {
-                requireNotNull(value[1].textValue())
+                requireNotNull(payload.textValue()) { "Sarga returned a debugger value with invalid text." }
             }
 
             "sequence" -> {
-                value[1].joinToString(prefix = "[", postfix = "]", transform = ::display)
+                require(payload.isArray) { "Sarga returned an invalid debugger sequence." }
+                payload.joinToString(prefix = "[", postfix = "]", transform = ::display)
             }
 
             "record" -> {
-                value[1].properties().joinToString(prefix = "{", postfix = "}") { (key, field) ->
+                require(payload.isObject) { "Sarga returned an invalid debugger record." }
+                payload.properties().joinToString(prefix = "{", postfix = "}") { (key, field) ->
                     "$key: ${display(field)}"
                 }
             }
 
             "reference" -> {
-                value[1].joinToString(":") { it.asText() }
+                require(
+                    payload.isArray && payload.all(JsonNode::isTextual),
+                ) { "Sarga returned an invalid debugger reference." }
+                payload.joinToString(":") { it.textValue() }
             }
 
             else -> {

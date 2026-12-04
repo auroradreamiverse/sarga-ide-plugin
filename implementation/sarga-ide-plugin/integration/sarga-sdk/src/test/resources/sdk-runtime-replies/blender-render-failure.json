@@ -1,0 +1,23 @@
+{
+  "frames": [
+    {
+      "diagnostics": [
+        {
+          "category": "providerFailure",
+          "code": "PIPELINE_START",
+          "message": "pipeline :review-frame / stage render-review/render / :pl-0a10696f821c92d8add048e768c45688207ad3f8b4ea3610595efb9aad48 failed."
+        }
+      ],
+      "range": {
+        "endExclusive": 1,
+        "start": 0,
+        "unit": "frames"
+      },
+      "state": "failed"
+    }
+  ],
+  "passId": "beauty",
+  "profileId": "sarga.blender.render-tool",
+  "sourceDigest": "13d7b50ea4d04ccbe6e62e05ce6273f97f3c6f84e85d1702ba83664648e49f01",
+  "sourceReceiptId": "2fa66904-a7a5-4121-8c9a-13406cbe680f.stage.3"
+}
