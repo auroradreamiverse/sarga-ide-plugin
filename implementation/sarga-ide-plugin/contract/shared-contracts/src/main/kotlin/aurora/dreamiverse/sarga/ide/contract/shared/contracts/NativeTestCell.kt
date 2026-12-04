@@ -18,6 +18,8 @@ data class NativeTestCell(
     val assertions: List<NativeTestAssertion>,
     /** Native log files within this cell's retained receipt. */
     val logs: List<Uri>,
+    /** Verified SDK matrix receipt used to review a retry after the IDE host restarts. */
+    val matrixReceipt: ArtefactRef? = null,
 )
 
 /** Result of one reported assertion. */

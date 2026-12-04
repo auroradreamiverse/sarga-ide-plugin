@@ -73,7 +73,7 @@ internal class SdkTesting(
             if (previous == null) {
                 requests.start("tests.start", selection.start(request))
             } else {
-                retryCell(requests, previous, selection)
+                retryCell(requests, request, previous, selection)
             }
         return when (native) {
             is Result.Failure -> {
@@ -92,23 +92,47 @@ internal class SdkTesting(
 
     private fun retryCell(
         requests: SdkIdeRequests,
+        request: TestRunRequest,
         previous: TestCaseResult,
         selection: ReviewedTestMatrix,
     ): Result<SdkIdeOperation> {
         val prior = previous.native
-        if (prior == null || prior.selectionRevision != selection.revision || previous.status !in retryable) {
-            return sdkFailure("testing.retry", "Review the retained failed or interrupted SDK cell.")
+        val archive = prior?.matrixReceipt
+        return when {
+            prior == null || previous.status !in retryable -> {
+                sdkFailure("testing.retry", "Review the retained failed or interrupted SDK cell.")
+            }
+
+            !matchesSelectedCell(request, previous) ||
+                prior.selectionRevision != selection.revision || prior.mode != selection.mode -> {
+                sdkFailure("TEST_RETRY_SELECTION_CHANGED", "Review the original build and exact eligible test cell.")
+            }
+
+            archive != null -> {
+                SdkRetainedTestRetry(requests).start(previous, selection, prior, archive)
+            }
+
+            else -> {
+                requests.start(
+                    "tests.retry",
+                    mapOf(
+                        "matrixId" to prior.matrixId,
+                        "cellId" to prior.cellId,
+                        "selectionRevision" to prior.selectionRevision,
+                        "review" to testReview(prior.matrixId, prior.selectionRevision),
+                    ),
+                )
+            }
         }
-        return requests.start(
-            "tests.retry",
-            mapOf(
-                "matrixId" to prior.matrixId,
-                "cellId" to prior.cellId,
-                "selectionRevision" to prior.selectionRevision,
-                "review" to testReview(prior.matrixId, prior.selectionRevision),
-            ),
-        )
     }
+
+    private fun matchesSelectedCell(
+        request: TestRunRequest,
+        previous: TestCaseResult,
+    ): Boolean =
+        request.cases.singleOrNull() == previous.test &&
+            request.destinations.singleOrNull()?.id == previous.destination.id &&
+            request.build == previous.build
 
     private companion object {
         val retryable = setOf("failed", "cancelled")
@@ -135,7 +159,7 @@ internal data class ReviewedTestMatrix(
         )
 }
 
-private fun testReview(
+internal fun testReview(
     id: String,
     revision: String,
 ): Map<String, String> =

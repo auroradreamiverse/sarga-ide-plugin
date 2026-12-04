@@ -53,7 +53,7 @@ internal class SdkTestMatrix(
             evidence
                 ?.cases
                 .orEmpty()
-                .flatMap { it.evidence }
+                .flatMap { it.evidence + listOfNotNull(it.native?.matrixReceipt) }
                 .distinct()
         if (evidence != null && result is Result.Failure) {
             operation.publish("testing.evidence", OperationPhase.RUNNING, snapshot = evidence, outputs = outputs)
@@ -86,7 +86,10 @@ internal class SdkTestMatrix(
         }
         val retryOf = matrix.path("retryOf").textValue()
         require(retryOf == prior?.matrixId) { "Sarga reported a retry of another matrix." }
-        val cells = matrix.items("cells").map { cell(it, nativeId, operationId, retryOf) }
+        val target = request.cases.first().target
+        val archived = matrix.get("matrixReceipt")
+        val archive = archived?.let { receipt(it, target, nativeId, operationId, "sarga-test-matrix") }
+        val cells = matrix.items("cells").map { cell(it, nativeId, operationId, retryOf, archive) }
         val expected = request.cases.size.toLong() * selection.roles.size * request.destinations.size
         val coordinates = cells.map { Triple(it.test.id, it.destination.id, it.native?.roleId) }
         require(cells.size.toLong() == expected && coordinates.distinct().size == cells.size) {
@@ -105,6 +108,7 @@ internal class SdkTestMatrix(
         nativeId: String,
         operationId: String,
         retryOf: String?,
+        archive: ArtefactRef?,
     ): TestCaseResult {
         val test =
             request.cases.single {
@@ -115,7 +119,8 @@ internal class SdkTestMatrix(
         require(role in selection.roles) { "Sarga returned a different test role." }
         val state = sdkIdeText(row, "status")
         phase(state)
-        val evidence = row.items("receipts").map { receipt(it, test.target, nativeId, operationId) }
+        val evidence =
+            row.items("receipts").map { receipt(it, test.target, nativeId, operationId, "sarga-test-cell") }
         val assertions =
             row.items("assertions").map { claim ->
                 val passed = claim.required("passed")
@@ -132,6 +137,7 @@ internal class SdkTestMatrix(
                 retryOf,
                 assertions,
                 row.strings("logs").map(::URI).filter { log -> insideTestReceipt(log, evidence) },
+                archive,
             )
         val elapsed =
             row.get("elapsedMillis")?.let {
@@ -158,11 +164,12 @@ internal class SdkTestMatrix(
         target: TargetRef,
         nativeId: String,
         operationId: String,
+        format: String,
     ): ArtefactRef {
         val receipt = SdkReceiptRecord(row, scope, "current").summary(target, emptyList())
         require(
             receipt.ref.nativeOperationId == nativeId &&
-                receipt.ref.format == "sarga-test-cell" &&
+                receipt.ref.format == format &&
                 selection.build.receiptId in receipt.dependencyReceiptIds,
         ) { "Sarga returned test evidence from another matrix or build." }
         return receipt.ref.copy(producer = operationId)

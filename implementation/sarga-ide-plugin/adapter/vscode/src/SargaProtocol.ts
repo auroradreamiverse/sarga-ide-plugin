@@ -272,6 +272,7 @@ export interface TestCaseResult {
     readonly build?: ArtefactRef;
     readonly native?: {
         readonly matrixId: string;
+        readonly matrixReceipt?: ArtefactRef;
         readonly cellId: string;
         readonly roleId: string;
         readonly mode: string;

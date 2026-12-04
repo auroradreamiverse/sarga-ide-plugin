@@ -5,6 +5,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -26,7 +27,7 @@ class SdkTestMatrixIntegrationTest {
     lateinit var root: Path
 
     @Test
-    fun reportsRealUnitConversionAssertionsAndRetriesTheFailedCellInTheSameSdkSession() {
+    fun reportsRealUnitConversionAssertionsAndRetriesTheFailedCellInAFreshSdkSession() {
         val fixture = InstalledSdkProject(root)
         val initial = fixture.initialize()
         val project = fixture.root
@@ -69,11 +70,40 @@ class SdkTestMatrixIntegrationTest {
             assertEquals(destination, incorrect.destination)
             assertEquals(compiled, incorrect.build)
 
-            val retry = matrix(tests.retry(request.copy(cases = listOf(incorrect.test)), incorrect)).cases.single()
+            adapter.close(target.workspace)
+            retryInFreshSession(request, incorrect)
+        }
+    }
+
+    private fun retryInFreshSession(
+        request: TestRunRequest,
+        incorrect: TestCaseResult,
+    ) {
+        val native = checkNotNull(incorrect.native)
+        val archived = checkNotNull(native.matrixReceipt)
+        assertEquals("sarga-test-matrix", archived.format)
+        assertEquals(native.matrixId, archived.nativeOperationId)
+
+        SargaSdkAdapter().use { fresh ->
+            val reopened = courseValue(fresh.bind(incorrect.test.target))
+            val retryRequest = request.copy(cases = listOf(incorrect.test))
+            val missingRef = native.copy(matrixReceipt = archived.copy(receiptId = "missing-matrix"))
+            val missing =
+                courseTerminal(
+                    reopened.testing.retry(retryRequest, incorrect.copy(native = missingRef)),
+                ) as Result.Failure
+            assertEquals("TEST_MATRIX_UNAVAILABLE", missing.diagnostics.single().code)
+
+            val changed = courseTerminal(reopened.testing.retry(request, incorrect)) as Result.Failure
+            assertEquals("TEST_RETRY_SELECTION_CHANGED", changed.diagnostics.single().code)
+            val retry = matrix(reopened.testing.retry(retryRequest, incorrect)).cases.single()
             assertEquals("failed", retry.status)
             assertEquals(incorrect.test, retry.test)
-            assertEquals(incorrect.native?.cellId, retry.native?.cellId)
-            assertEquals(incorrect.native?.matrixId, retry.native?.retryOf)
+            assertEquals(native.cellId, retry.native?.cellId)
+            assertEquals(native.matrixId, retry.native?.retryOf)
+            val retainedRetry = checkNotNull(retry.native?.matrixReceipt)
+            val evidence = courseValue(reopened.artefacts.open(retainedRetry))
+            assertTrue(archived.receiptId in evidence.dependencyReceiptIds)
         }
     }
 
