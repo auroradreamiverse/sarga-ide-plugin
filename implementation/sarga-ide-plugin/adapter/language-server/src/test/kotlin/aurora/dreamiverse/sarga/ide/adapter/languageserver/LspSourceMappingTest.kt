@@ -123,7 +123,7 @@ class LspSourceMappingTest {
 
         assertEquals(DiagnosticSeverity.Error, mapped.severity)
         assertEquals(diagnostic.code, mapped.code.left)
-        assertEquals(diagnostic.message, mapped.message)
+        assertEquals(diagnostic.message, mapped.message.left)
         assertEquals(Range(Position(0, 0), Position(0, 0)), mapped.range)
         val stale = diagnostic.copy(authored = SourceSpan(uri, 8, SourceRange(4, 16)))
         assertNull(mapper.diagnostic(stale, document))

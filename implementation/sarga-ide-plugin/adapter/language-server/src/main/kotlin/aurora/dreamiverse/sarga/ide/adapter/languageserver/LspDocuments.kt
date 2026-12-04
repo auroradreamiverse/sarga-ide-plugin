@@ -10,8 +10,12 @@ internal class LspDocuments {
     private val open = mutableMapOf<URI, LspDocument>()
 
     @Synchronized
-    fun open(uri: URI, version: Int, text: String): LspDocument =
-        LspDocument(uri, version, text).also { open[uri] = it }
+    fun open(
+        uri: URI,
+        version: Int,
+        text: String,
+        sourceUri: URI = uri,
+    ): LspDocument = LspDocument(uri, version, text, sourceUri).also { open[uri] = it }
 
     @Synchronized
     fun change(uri: URI, version: Int, changes: List<TextDocumentContentChangeEvent>): LspDocument? {
@@ -20,18 +24,25 @@ internal class LspDocuments {
         var text = previous.text
         for (change in changes) {
             val selection = change.range
-            text = if (selection == null) {
-                change.text
-            } else {
-                val offsets = Utf16Positions(text).offsets(selection) ?: return null
-                text.replaceRange(offsets.start, offsets.end, change.text)
-            }
+            text =
+                if (selection == null) {
+                    change.text
+                } else {
+                    val offsets = Utf16Positions(text).offsets(selection) ?: return null
+                    text.replaceRange(offsets.start, offsets.end, change.text)
+                }
         }
-        return open(uri, version, text)
+        return open(uri, version, text, previous.sourceUri)
     }
 
     @Synchronized
     fun get(uri: URI): LspDocument? = open[uri]
+
+    @Synchronized
+    fun forSource(
+        uri: URI,
+        current: LspDocument?,
+    ): LspDocument? = current?.takeIf { it.sourceUri == uri } ?: open.values.singleOrNull { it.sourceUri == uri }
 
     @Synchronized
     fun close(uri: URI): LspDocument? = open.remove(uri)
@@ -40,7 +51,12 @@ internal class LspDocuments {
     fun all(): List<LspDocument> = open.values.toList()
 }
 
-internal class LspDocument(val uri: URI, val version: Int, val text: String) {
+internal class LspDocument(
+    val uri: URI,
+    val version: Int,
+    val text: String,
+    val sourceUri: URI,
+) {
     val positions = Utf16Positions(text)
 }
 

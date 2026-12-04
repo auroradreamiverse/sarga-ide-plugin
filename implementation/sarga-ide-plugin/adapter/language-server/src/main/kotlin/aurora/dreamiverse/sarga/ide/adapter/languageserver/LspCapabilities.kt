@@ -40,56 +40,82 @@ internal class LspCapabilities(
         }
         if (add.isNotEmpty()) {
             remote.registerCapability(RegistrationParams(add)).whenComplete { _, failure ->
-                if (failure != null) synchronized(this) {
-                    for (registration in add) registered.remove(registration.method, registration)
+                if (failure != null) {
+                    synchronized(this) {
+                        for (registration in add) registered.remove(registration.method, registration)
+                    }
                 }
             }
         }
     }
 
-    private fun desired(editor: ClientCapabilities): List<Registration> = buildList {
-        if (editor.workspace?.didChangeWatchedFiles?.dynamicRegistration == true) {
-            val paths = listOf("gradle.properties", "build.gradle", "build.gradle.kts", "settings.gradle",
-                "settings.gradle.kts", "sarga.project.json")
-            add(Registration("sarga-workspace-files", "workspace/didChangeWatchedFiles",
-                DidChangeWatchedFilesRegistrationOptions(paths.map { FileSystemWatcher(Either.forLeft("**/$it")) })))
-        }
-        val doc = editor.textDocument ?: return@buildList
-        val selector = listOf(DocumentFilter(null, "file", Either.forLeft("**/*.sarga")))
-        if (doc.completion?.dynamicRegistration == true && workspaces.requires("textDocument/completion")) {
-            add(Registration("sarga-completion", "textDocument/completion",
-                mapOf("documentSelector" to selector, "resolveProvider" to true)))
-        }
-        if (doc.semanticTokens?.dynamicRegistration == true && workspaces.requires("textDocument/semanticTokens")) {
-            val legend = SemanticTokensLegend(SargaTextDocumentService.tokenTypes, emptyList())
-            add(Registration("sarga-semantic-tokens", "textDocument/semanticTokens",
-                SemanticTokensWithRegistrationOptions(legend, true).apply { documentSelector = selector }))
-        }
-        if (doc.signatureHelp?.dynamicRegistration == true && workspaces.requires("textDocument/signatureHelp")) {
-            add(Registration("sarga-signature-help", "textDocument/signatureHelp", mapOf("documentSelector" to selector)))
-        }
-        val versioned = editor.workspace?.workspaceEdit?.documentChanges == true
-        val features = mapOf(
-            "hover" to doc.hover?.dynamicRegistration,
-            "declaration" to doc.declaration?.dynamicRegistration,
-            "definition" to doc.definition?.dynamicRegistration,
-            "typeDefinition" to doc.typeDefinition?.dynamicRegistration,
-            "implementation" to doc.implementation?.dynamicRegistration,
-            "references" to doc.references?.dynamicRegistration,
-            "documentHighlight" to doc.documentHighlight?.dynamicRegistration,
-            "documentSymbol" to doc.documentSymbol?.dynamicRegistration,
-            "foldingRange" to doc.foldingRange?.dynamicRegistration,
-            "inlayHint" to doc.inlayHint?.dynamicRegistration,
-            "formatting" to doc.formatting?.dynamicRegistration,
-            "rangeFormatting" to doc.rangeFormatting?.dynamicRegistration,
-            "rename" to (versioned && doc.rename?.dynamicRegistration == true),
-            "codeAction" to (versioned && doc.codeAction?.dynamicRegistration == true),
-        )
-        for ((name, supported) in features) {
-            val method = "textDocument/$name"
-            if (supported == true && workspaces.requires(method)) {
-                add(Registration("sarga-$name", method, mapOf("documentSelector" to selector)))
+    private fun desired(editor: ClientCapabilities): List<Registration> =
+        buildList {
+            if (editor.workspace?.didChangeWatchedFiles?.dynamicRegistration == true) {
+                add(workspaceFiles())
+            }
+            val doc = editor.textDocument ?: return@buildList
+            val selector = listOf(DocumentFilter(null, "file", Either.forLeft("**/*.sarga")))
+            if (doc.completion?.dynamicRegistration == true && workspaces.requires("editor.complete")) {
+                add(
+                    Registration(
+                        "sarga-completion",
+                        "textDocument/completion",
+                        mapOf("documentSelector" to selector, "resolveProvider" to true),
+                    ),
+                )
+            }
+            if (doc.semanticTokens?.dynamicRegistration == true && workspaces.requires("editor.analyze")) {
+                val legend = SemanticTokensLegend(SargaTextDocumentService.tokenTypes, emptyList())
+                add(
+                    Registration(
+                        "sarga-semantic-tokens",
+                        "textDocument/semanticTokens",
+                        SemanticTokensWithRegistrationOptions(legend, true).apply { documentSelector = selector },
+                    ),
+                )
+            }
+            val versioned = editor.workspace?.workspaceEdit?.documentChanges == true
+            val features =
+                mapOf(
+                    "signatureHelp" to (doc.signatureHelp?.dynamicRegistration to "editor.describe"),
+                    "hover" to (doc.hover?.dynamicRegistration to "editor.describe"),
+                    "declaration" to (doc.declaration?.dynamicRegistration to "editor.navigate"),
+                    "definition" to (doc.definition?.dynamicRegistration to "editor.navigate"),
+                    "typeDefinition" to (doc.typeDefinition?.dynamicRegistration to "editor.navigate"),
+                    "implementation" to (doc.implementation?.dynamicRegistration to "editor.navigate"),
+                    "references" to (doc.references?.dynamicRegistration to "editor.navigate"),
+                    "documentHighlight" to (doc.documentHighlight?.dynamicRegistration to "editor.navigate"),
+                    "documentSymbol" to (doc.documentSymbol?.dynamicRegistration to "editor.analyze"),
+                    "foldingRange" to (doc.foldingRange?.dynamicRegistration to "editor.analyze"),
+                    "inlayHint" to (doc.inlayHint?.dynamicRegistration to "editor.analyze"),
+                    "formatting" to (doc.formatting?.dynamicRegistration to "editor.edits.preview"),
+                    "rename" to ((versioned && doc.rename?.dynamicRegistration == true) to "editor.edits.preview"),
+                )
+            for ((name, feature) in features) {
+                val (supported, sdkOperation) = feature
+                val method = "textDocument/$name"
+                if (supported == true && workspaces.requires(sdkOperation)) {
+                    add(Registration("sarga-$name", method, mapOf("documentSelector" to selector)))
+                }
             }
         }
+
+    private fun workspaceFiles(): Registration {
+        val paths =
+            listOf(
+                "gradle.properties",
+                "build.gradle",
+                "build.gradle.kts",
+                "settings.gradle",
+                "settings.gradle.kts",
+                "sarga.project.json",
+            )
+        val watches = paths.map { FileSystemWatcher(Either.forLeft("**/$it")) }
+        return Registration(
+            "sarga-workspace-files",
+            "workspace/didChangeWatchedFiles",
+            DidChangeWatchedFilesRegistrationOptions(watches),
+        )
     }
 }

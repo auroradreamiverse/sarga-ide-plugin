@@ -15,18 +15,26 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 
+@Suppress("TooManyFunctions") // Owns workspace notification handling and target resolution.
 internal class SargaWorkspaceService(
     private val projects: ProjectClientApi,
     private val changed: (ProjectChange) -> Unit,
-) : WorkspaceService, AutoCloseable {
+) : WorkspaceService,
+    AutoCloseable {
     private val roots = linkedSetOf<URI>()
+    private val aliases = mutableMapOf<Path, Path>()
     private val snapshots = mutableMapOf<URI, ProjectSnapshot>()
     private val changedGraphs = mutableSetOf<URI>()
 
     @Synchronized
     fun open(root: URI): Result<ProjectSnapshot> {
-        val directory = localPath(root)?.let { runCatching { it.toRealPath().toUri() }.getOrNull() }
-            ?: return workspaceFailure("workspace.root", "Choose an existing local project folder.")
+        val location =
+            localPath(root)?.let { path ->
+                runCatching { path to path.toRealPath() }.getOrNull()
+            } ?: return workspaceFailure("workspace.root", "Choose an existing local project folder.")
+        val (path, canonical) = location
+        val directory = canonical.toUri()
+        if (path != canonical) aliases[path] = canonical
         roots.add(directory)
         val result = projects.open(directory)
         when (result) {
@@ -62,14 +70,33 @@ internal class SargaWorkspaceService(
     }
 
     @Synchronized
+    fun sourceUri(uri: URI): URI {
+        val path = localPath(uri) ?: return uri
+        val alias = aliases.keys.filter(path::startsWith).maxByOrNull(Path::getNameCount)
+        // Resolve only the declared workspace root so the SDK still checks links inside it.
+        return alias?.let {
+            val selected = aliases.getValue(it)
+            if (runCatching { it.toRealPath() }.getOrNull() == selected) {
+                selected.resolve(it.relativize(path)).toUri()
+            } else {
+                uri
+            }
+        } ?: uri
+    }
+
+    @Synchronized
     fun targetFor(uri: URI): TargetModel? {
-        val file = localPath(uri) ?: return null
-        val directory = roots.mapNotNull { root -> localPath(root)?.let { root to it } }
-            .filter { (_, path) -> file.startsWith(path) }
-            .maxByOrNull { (_, path) -> path.nameCount }?.first ?: return null
+        val source = sourceUri(uri)
+        val file = localPath(source) ?: return null
+        val directory =
+            roots
+                .mapNotNull { root -> localPath(root)?.let { root to it } }
+                .filter { (_, path) -> file.startsWith(path) }
+                .maxByOrNull { (_, path) -> path.nameCount }
+                ?.first ?: return null
         val cached = snapshots[directory] ?: return null
         if (directory in changedGraphs) return null
-        val targets = projects.forSource(cached.workspace, uri) as? Result.Success ?: return null
+        val targets = projects.forSource(cached.workspace, source) as? Result.Success ?: return null
         return targets.value.firstOrNull { it.ref == cached.active } ?: targets.value.singleOrNull()
     }
 
@@ -107,15 +134,7 @@ internal class SargaWorkspaceService(
 
     @Synchronized
     override fun didChangeWatchedFiles(params: DidChangeWatchedFilesParams) {
-        val watched =
-            params.changes
-                .mapNotNull { file -> uri(file.uri)?.let(::localPath) }
-                .map { path ->
-                    runCatching {
-                        val parent = generateSequence(path, Path::getParent).first { Files.exists(it) }
-                        parent.toRealPath().resolve(parent.relativize(path))
-                    }.getOrDefault(path)
-                }
+        val watched = params.changes.mapNotNull { event -> uri(event.uri)?.let(::workspacePath) }
         for (root in roots.toList()) {
             val directory = localPath(root) ?: continue
             if (directory.resolve("gradle.properties") in watched) open(root)
@@ -134,8 +153,10 @@ internal class SargaWorkspaceService(
 
     @Synchronized
     fun remove(root: URI) {
-        val directory = localPath(root)?.let { runCatching { it.toRealPath().toUri() }.getOrDefault(it.toUri()) } ?: return
+        val directory =
+            localPath(root)?.let { runCatching { it.toRealPath().toUri() }.getOrDefault(it.toUri()) } ?: return
         roots.remove(directory)
+        aliases.values.removeAll { it.toUri() == directory }
         changedGraphs.remove(directory)
         snapshots.remove(directory)?.let { projects.close(it.workspace) }
         changed(ProjectChange(directory, null, emptyList()))
@@ -146,6 +167,7 @@ internal class SargaWorkspaceService(
         snapshots.values.forEach { projects.close(it.workspace) }
         snapshots.clear()
         roots.clear()
+        aliases.clear()
         changedGraphs.clear()
     }
 
@@ -167,5 +189,15 @@ internal fun uri(value: String?): URI? = value?.let { runCatching { URI.create(i
 internal fun localPath(uri: URI): Path? =
     if (uri.scheme == "file") runCatching { Path.of(uri).normalize() }.getOrNull() else null
 
-internal fun workspaceFailure(code: String, message: String) =
-    Result.Failure(listOf(Diagnostic(code, "error", message, null, null, null)))
+internal fun workspacePath(uri: URI): Path? =
+    localPath(uri)?.let { path ->
+        runCatching {
+            val existing = generateSequence(path, Path::getParent).first(Files::exists)
+            existing.toRealPath().resolve(existing.relativize(path))
+        }.getOrDefault(path)
+    }
+
+internal fun workspaceFailure(
+    code: String,
+    message: String,
+) = Result.Failure(listOf(Diagnostic(code, "error", message, null, null, null)))

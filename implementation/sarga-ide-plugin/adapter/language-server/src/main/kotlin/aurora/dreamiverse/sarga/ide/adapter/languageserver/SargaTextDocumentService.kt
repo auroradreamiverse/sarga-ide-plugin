@@ -85,7 +85,7 @@ internal class SargaTextDocumentService(
         val path = localPath(resource) ?: return
         if (!path.fileName.toString().endsWith(".sarga") || item.version < 0) return
         clear(resource)
-        refresh(documents.open(resource, item.version, item.text))
+        refresh(documents.open(resource, item.version, item.text, workspaces.sourceUri(resource)))
     }
 
     override fun didChange(params: DidChangeTextDocumentParams) {
@@ -109,7 +109,7 @@ internal class SargaTextDocumentService(
 
     fun projectChanged(root: URI) {
         val folder = localPath(root) ?: return
-        documents.all().filter { localPath(it.uri)?.startsWith(folder) == true }.forEach { document ->
+        documents.all().filter { localPath(it.sourceUri)?.startsWith(folder) == true }.forEach { document ->
             executor.execute {
                 clear(document.uri)
                 refreshCurrent(document)
@@ -170,11 +170,12 @@ internal class SargaTextDocumentService(
         return mapping.completion(entry, document, source.target, offset, snippets, imports + entry.additionalEdits)
     }
 
-    override fun hover(params: HoverParams): CompletableFuture<Hover?> = request(params.textDocument.uri, null) { document, evaluation ->
-        val offset = document.positions.offset(params.position) ?: return@request null
-        val item = matches(evaluation, "hover", offset).firstOrNull() ?: return@request null
-        Hover(MarkupContent("plaintext", item.detail ?: item.label), mapping.authored(item.source))
-    }
+    override fun hover(params: HoverParams): CompletableFuture<Hover?> =
+        request(params.textDocument.uri, null) { document, evaluation ->
+            val offset = document.positions.offset(params.position) ?: return@request null
+            val item = matches(evaluation, "hover", offset).firstOrNull() ?: return@request null
+            Hover(MarkupContent("plaintext", item.detail ?: item.label), mapping.authored(item.source, document))
+        }
 
     override fun signatureHelp(params: SignatureHelpParams): CompletableFuture<SignatureHelp?> =
         request(params.textDocument.uri, null) { document, evaluation ->
@@ -199,28 +200,33 @@ internal class SargaTextDocumentService(
     ): CompletableFuture<Either<List<Location>, List<LocationLink>>> =
         request(params.textDocument.uri, Either.forLeft(emptyList())) { document, evaluation ->
             val offset = document.positions.offset(params.position) ?: return@request Either.forLeft(emptyList())
-            Either.forLeft(locations(evaluation, matches(evaluation, action, offset)))
+            Either.forLeft(locations(document, evaluation, matches(evaluation, action, offset)))
         }
 
     override fun references(params: ReferenceParams): CompletableFuture<List<Location>> =
         request(params.textDocument.uri, emptyList()) { document, evaluation ->
             val offset = document.positions.offset(params.position) ?: return@request emptyList()
-            locations(evaluation, matches(evaluation, "references", offset, params.context.isIncludeDeclaration.toString()))
+            locations(
+                document,
+                evaluation,
+                matches(evaluation, "references", offset, params.context.isIncludeDeclaration.toString()),
+            )
         }
 
     override fun documentHighlight(params: DocumentHighlightParams): CompletableFuture<List<DocumentHighlight>> =
         request(params.textDocument.uri, emptyList()) { document, evaluation ->
             val offset = document.positions.offset(params.position) ?: return@request emptyList()
             matches(evaluation, "documentHighlight", offset).mapNotNull { match ->
-                if (match.source.uri != document.uri) return@mapNotNull null
-                mapping.authored(match.source)?.let { DocumentHighlight(it) }
+                if (match.source.uri != document.sourceUri) return@mapNotNull null
+                mapping.authored(match.source, document)?.let { DocumentHighlight(it) }
             }
         }
 
     override fun documentSymbol(params: DocumentSymbolParams): CompletableFuture<List<Either<SymbolInformation, DocumentSymbol>>> =
         request(params.textDocument.uri, emptyList()) { document, evaluation ->
             evaluation.result.value()?.outline.orEmpty().mapNotNull { symbol ->
-                val range = mapping.authored(symbol.source)?.takeIf { symbol.source.uri == document.uri } ?: return@mapNotNull null
+                if (symbol.source.uri != document.sourceUri) return@mapNotNull null
+                val range = mapping.authored(symbol.source, document) ?: return@mapNotNull null
                 val kind = symbolKinds[symbol.kind.lowercase()] ?: SymbolKind.Object
                 Either.forRight(DocumentSymbol(symbol.label, kind, range, range, symbol.detail))
             }
@@ -238,8 +244,12 @@ internal class SargaTextDocumentService(
         request(params.textDocument.uri, emptyList()) { document, evaluation ->
             val range = document.positions.offsets(params.range) ?: return@request emptyList()
             evaluation.result.value()?.hints.orEmpty().mapNotNull { hint ->
-                if (hint.source.uri != document.uri || hint.source.range.start !in range.start until range.end) return@mapNotNull null
-                mapping.authored(hint.source)?.let { InlayHint(it.start, Either.forLeft(hint.label)) }
+                if (hint.source.uri != document.sourceUri ||
+                    hint.source.range.start !in range.start until range.end
+                ) {
+                    return@mapNotNull null
+                }
+                mapping.authored(hint.source, document)?.let { InlayHint(it.start, Either.forLeft(hint.label)) }
             }
         }
 
@@ -252,7 +262,13 @@ internal class SargaTextDocumentService(
         request(params.textDocument.uri, null) { document, evaluation ->
             val offset = document.positions.offset(params.position) ?: return@request null
             if (!versionedEdits) return@request null
-            edit(evaluation, "rename", offset, null, params.newName)?.let { mapping.workspaceEdit(it.changes) }
+            edit(
+                evaluation,
+                "rename",
+                offset,
+                null,
+                params.newName,
+            )?.let { mapping.workspaceEdit(it.changes, document) }
         }
 
     override fun formatting(params: DocumentFormattingParams): CompletableFuture<List<TextEdit>> =
@@ -273,20 +289,41 @@ internal class SargaTextDocumentService(
         request(params.textDocument.uri, emptyList()) { document, evaluation ->
             val range = document.positions.offsets(params.range) ?: return@request emptyList()
             if (!versionedEdits) return@request emptyList()
-            val plan = edit(evaluation, "codeAction", null, range, gson.toJson(params.context)) ?: return@request emptyList()
-            val edits = mapping.workspaceEdit(plan.changes) ?: return@request emptyList()
+            val plan =
+                edit(evaluation, "codeAction", null, range, gson.toJson(params.context)) ?: return@request emptyList()
+            val edits = mapping.workspaceEdit(plan.changes, document) ?: return@request emptyList()
             if (plan.changes.isEmpty()) return@request emptyList()
             listOf(Either.forRight(CodeAction("Apply Sarga changes").apply { edit = edits }))
         }
 
-    private fun matches(evaluation: Evaluation, action: String, offset: Int, text: String? = null): List<SourceMatch> =
-        authoring.navigate(SourceQuery(evaluation.source, action, offset, null, text, null)).value()?.items.orEmpty()
+    private fun matches(
+        evaluation: Evaluation,
+        action: String,
+        offset: Int,
+        text: String? = null,
+    ): List<SourceMatch> =
+        authoring
+            .navigate(SourceQuery(evaluation.source, action, offset, null, text, null))
+            .value()
+            ?.items
+            .orEmpty()
 
-    private fun locations(evaluation: Evaluation, matches: List<SourceMatch>): List<Location> =
-        matches.mapNotNull { match -> mapping.location(match.source, evaluation.source.target.workspace.root) }
+    private fun locations(
+        document: LspDocument,
+        evaluation: Evaluation,
+        matches: List<SourceMatch>,
+    ): List<Location> =
+        matches.mapNotNull { match ->
+            mapping.location(match.source, evaluation.source.target.workspace.root, document)
+        }
 
-    private fun edit(evaluation: Evaluation, action: String, offset: Int?, range: SourceRange?, text: String?): EditPlan? =
-        authoring.edit(SourceQuery(evaluation.source, action, offset, range, text, null)).value()
+    private fun edit(
+        evaluation: Evaluation,
+        action: String,
+        offset: Int?,
+        range: SourceRange?,
+        text: String?,
+    ): EditPlan? = authoring.edit(SourceQuery(evaluation.source, action, offset, range, text, null)).value()
 
     private fun <T> request(rawUri: String, empty: T, reader: (LspDocument, Evaluation) -> T): CompletableFuture<T> =
         CompletableFutures.computeAsync(executor) { cancelled ->
@@ -303,17 +340,24 @@ internal class SargaTextDocumentService(
 
     private fun evaluate(document: LspDocument): Evaluation? {
         val target = workspaces.targetFor(document.uri)?.ref ?: return null
-        val source = SourceSnapshot(target, document.uri, document.version.toLong(), document.text)
-        return evaluations.compute(document.uri) { _, prior ->
-            when {
-                documents.get(document.uri) != document -> prior
-                prior?.source == source -> prior
-                else -> {
-                    if (prior != null && prior.source.target != target) authoring.close(prior.source)
-                    Evaluation(source, authoring.update(source))
+        val source = SourceSnapshot(target, document.sourceUri, document.version.toLong(), document.text)
+        return evaluations
+            .compute(document.uri) { _, prior ->
+                when {
+                    documents.get(document.uri) != document -> {
+                        prior
+                    }
+
+                    prior?.source == source -> {
+                        prior
+                    }
+
+                    else -> {
+                        if (prior != null && prior.source.target != target) authoring.close(prior.source)
+                        Evaluation(source, authoring.update(source))
+                    }
                 }
-            }
-        }?.takeIf { it.source == source }
+            }?.takeIf { it.source == source }
     }
 
     private fun stillCurrent(document: LspDocument, source: SourceSnapshot): Boolean =

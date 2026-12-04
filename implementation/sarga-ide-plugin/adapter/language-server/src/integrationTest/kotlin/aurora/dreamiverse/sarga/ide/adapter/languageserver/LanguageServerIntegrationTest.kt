@@ -1,17 +1,34 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ComparisonView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryChannel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryReceipt
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.google.gson.GsonBuilder
@@ -39,6 +56,7 @@ import org.eclipse.lsp4j.TextDocumentContentChangeEvent
 import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.eclipse.lsp4j.TextDocumentItem
 import org.eclipse.lsp4j.TextDocumentSyncKind
+import org.eclipse.lsp4j.UnregistrationParams
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.eclipse.lsp4j.WorkspaceClientCapabilities
 import org.eclipse.lsp4j.WorkspaceFolder
@@ -259,12 +277,18 @@ private const val PROTOCOL_UPDATE_TIMEOUT_SECONDS = 20L
 internal fun <T> LinkedBlockingQueue<T>.next(): T =
     checkNotNull(poll(PROTOCOL_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) { "No protocol update arrived." }
 
-internal interface TestServer : LanguageServer {
+internal interface TestServer :
+    LanguageServer,
+    CreativeAssetRequests,
+    StoryboardPreviewRequests {
     @JsonRequest("sarga/project/current")
     fun currentProject(workspace: WorkspaceRef): CompletableFuture<WorkflowReply<ProjectSnapshot>>
 
     @JsonRequest("sarga/project/refresh")
     fun refresh(request: WorkflowRequest<ActionGrant>): CompletableFuture<WorkflowReply<ProjectSnapshot>>
+
+    @JsonRequest("sarga/project/select")
+    fun selectTarget(target: TargetRef): CompletableFuture<WorkflowReply<TargetModel>>
 
     @JsonRequest("sarga/run/destinations")
     fun destinations(target: TargetRef): CompletableFuture<WorkflowReply<List<RunDestination>>>
@@ -293,11 +317,64 @@ internal interface TestServer : LanguageServer {
     fun cancel(request: CancelOperation): CompletableFuture<WorkflowReply<Unit>>
 }
 
+internal interface CreativeAssetRequests {
+    @JsonRequest("sarga/artefacts/list")
+    fun artefacts(request: ArtefactQuery): CompletableFuture<WorkflowReply<Page<ArtefactView>>>
+
+    @JsonRequest("sarga/artefacts/open")
+    fun openArtefact(request: ArtefactRef): CompletableFuture<WorkflowReply<ArtefactView>>
+
+    @JsonRequest("sarga/assets/search")
+    fun assets(request: AssetQuery): CompletableFuture<WorkflowReply<Page<AssetView>>>
+
+    @JsonRequest("sarga/assets/inspect")
+    fun asset(request: ArtefactRef): CompletableFuture<WorkflowReply<AssetView>>
+
+    @JsonRequest("sarga/assets/compare")
+    fun compareAssets(request: Comparison<AssetView>): CompletableFuture<WorkflowReply<ComparisonView>>
+
+    @JsonRequest("sarga/pipelines/discover")
+    fun pipelines(request: PipelineQuery): CompletableFuture<WorkflowReply<Page<PipelineEntry>>>
+
+    @JsonRequest("sarga/pipelines/graph")
+    fun pipelineGraph(request: PipelineRequest): CompletableFuture<WorkflowReply<PipelineGraph>>
+
+    @JsonRequest("sarga/pipelines/run")
+    fun runPipeline(request: WorkflowRequest<PipelineRequest>): CompletableFuture<WorkflowReply<PipelineRun>>
+}
+
+internal interface StoryboardPreviewRequests {
+    @JsonRequest("sarga/storyboards/list")
+    fun storyboards(request: BoardList): CompletableFuture<WorkflowReply<Page<StoryboardView>>>
+
+    @JsonRequest("sarga/storyboards/open")
+    fun storyboard(request: ArtefactRef): CompletableFuture<WorkflowReply<StoryboardView>>
+
+    @JsonRequest("sarga/storyboards/shot")
+    fun shot(request: ShotSelection): CompletableFuture<WorkflowReply<StoryboardShot>>
+
+    @JsonRequest("sarga/storyboards/shotAt")
+    fun shotAt(request: BoardTime): CompletableFuture<WorkflowReply<StoryboardShot>>
+
+    @JsonRequest("sarga/storyboards/shotPreview")
+    fun shotPreview(request: ShotPreview): CompletableFuture<WorkflowReply<MediaView>>
+
+    @JsonRequest("sarga/media/preview")
+    fun previewMedia(request: MediaRequest): CompletableFuture<WorkflowReply<MediaView>>
+
+    @JsonRequest("sarga/media/compare")
+    fun compareMedia(request: Comparison<MediaView>): CompletableFuture<WorkflowReply<ComparisonView>>
+
+    @JsonRequest("sarga/media/seek")
+    fun seek(request: MediaTime): CompletableFuture<WorkflowReply<MediaView>>
+}
+
 internal class Editor : SargaProtocolClient {
     val changes = LinkedBlockingQueue<ProjectChange>()
     val diagnostics = LinkedBlockingQueue<PublishDiagnosticsParams>()
     val progress = LinkedBlockingQueue<ProgressParams>()
     val registrations = LinkedBlockingQueue<RegistrationParams>()
+    val unregistrations = LinkedBlockingQueue<UnregistrationParams>()
 
     override fun projectChanged(change: ProjectChange) {
         changes.add(change)
@@ -313,6 +390,11 @@ internal class Editor : SargaProtocolClient {
 
     override fun registerCapability(params: RegistrationParams): CompletableFuture<Void> {
         registrations.add(params)
+        return CompletableFuture.completedFuture(null)
+    }
+
+    override fun unregisterCapability(params: UnregistrationParams): CompletableFuture<Void> {
+        unregistrations.add(params)
         return CompletableFuture.completedFuture(null)
     }
 

@@ -1,0 +1,117 @@
+package aurora.dreamiverse.sarga.ide.adapter.languageserver
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import org.eclipse.lsp4j.InitializedParams
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import java.nio.file.Path
+import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+
+@EnabledIfEnvironmentVariable(named = "SARGA_LSP_LOTUS_PROJECT", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
+@Timeout(LOTUS_WORKFLOW_TIMEOUT_SECONDS)
+class LotusRingCreativeLanguageServerIntegrationTest {
+    @Test
+    fun opensTheReviewedLotusRingBoardAndItsAssetOnTheWire() =
+        withLotusRing { server, graph ->
+            val target = graph.selected(":lotus-ring-production", "storyboards")
+            val board = value(server.storyboards(BoardList(target))).items.single()
+            val view = value(server.storyboard(board.board))
+            assertEquals(board.board, view.board)
+            val hero = value(server.shot(ShotSelection(view.board, "entry-c9a05")))
+            val media = hero.media.single()
+            assertEquals(
+                "storyboard.timeline-unavailable",
+                failure(server.shotAt(BoardTime(view.board, Duration.ZERO))),
+            )
+
+            val preview = value(server.shotPreview(ShotPreview(view.board, hero.id, Duration.ZERO, media)))
+            assertEquals(media, preview.source)
+            assertEquals(view.board.identity, preview.metadata["boardRevision"])
+            assertEquals("product_hero_key.png", Path.of(checkNotNull(preview.resource)).fileName.toString())
+            val direct = value(server.previewMedia(MediaRequest(target, media, null, null, null, null, null)))
+            val comparison = value(server.compareMedia(Comparison(preview.copy(metadata = direct.metadata), direct)))
+            assertTrue(comparison.differences.isEmpty())
+            assertEquals("media.seek-unavailable", failure(server.seek(MediaTime(preview, Duration.ZERO))))
+
+            val search = AssetQuery(target, "product_hero_key", null, null, null, listOf(media.uri))
+            assertEquals(
+                media.identity,
+                value(server.assets(search))
+                    .items
+                    .single()
+                    .asset.identity,
+            )
+            val asset = value(server.asset(media))
+            assertEquals(media, asset.asset)
+            assertTrue(value(server.compareAssets(Comparison(asset, asset))).differences.isEmpty())
+            assertEquals(media, value(server.openArtefact(media)).ref)
+            assertTrue(value(server.artefacts(ArtefactQuery(target, "jar", null, null))).items.isEmpty())
+
+            val stale = media.copy(target = target.copy(graphFingerprint = "prior-graph"))
+            assertEquals("workspace.target", failure(server.openArtefact(stale)))
+        }
+
+    @Test
+    fun preservesTheReviewedPipelineAndRequiresApprovalToRunIt() =
+        withLotusRing { server, graph ->
+            val target = graph.selected(":lotus-ring", "main")
+            val query = PipelineQuery(target, "lotus-m1-studio-assets", null, grant(target, "pipeline.discover"))
+            val pipeline = value(server.pipelines(query)).items.single()
+            val ref = checkNotNull(pipeline.ref)
+            val inspect =
+                PipelineRequest(target, ref, null, emptyList(), null, grant(target, "pipeline.inspect"), pipeline)
+            val workflow = value(server.pipelineGraph(inspect))
+            assertEquals(ref, workflow.pipeline)
+            assertTrue(workflow.nodes.isNotEmpty())
+            assertEquals("pipeline.unapproved", failure(server.runPipeline(WorkflowRequest(inspect))))
+        }
+
+    private fun withLotusRing(exercise: (TestServer, ProjectSnapshot) -> Unit) {
+        val root = Path.of(checkNotNull(System.getenv("SARGA_LSP_LOTUS_PROJECT"))).toRealPath()
+        session { server, editor ->
+            server.initialize(initialize(root)).get(INITIALIZE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+            val workspace = checkNotNull(editor.changes.next().project).workspace
+            val import = ActionGrant(workspace, "gradle.import", true, "", "Review the LotusRing authoring model")
+            exercise(server, value(server.refresh(WorkflowRequest(import))))
+        }
+    }
+
+    private fun ProjectSnapshot.selected(
+        module: String,
+        target: String,
+    ): TargetRef = targets.single { it.ref.module == module && it.ref.target == target }.ref
+
+    private fun grant(
+        target: TargetRef,
+        action: String,
+    ) = ActionGrant(target.workspace, action, true, target.graphFingerprint, "Review the LotusRing pipeline")
+
+    private fun <T> value(response: CompletableFuture<WorkflowReply<T>>): T {
+        val reply = response.get(120, TimeUnit.SECONDS)
+        return checkNotNull(reply.value) { reply.diagnostics.joinToString { "${it.code}: ${it.message}" } }
+    }
+
+    private fun failure(response: CompletableFuture<out WorkflowReply<*>>): String {
+        val reply = response.get(45, TimeUnit.SECONDS)
+        assertNull(reply.value)
+        return reply.diagnostics.single().code
+    }
+}
+
+private const val LOTUS_WORKFLOW_TIMEOUT_SECONDS = 180L
+private const val INITIALIZE_TIMEOUT_SECONDS = 30L

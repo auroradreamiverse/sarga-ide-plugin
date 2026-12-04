@@ -26,21 +26,32 @@ import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.HexFormat
 
-internal class LspSourceMapping(private val documents: LspDocuments) {
-    fun authored(span: SourceSpan): Range? {
-        val source = documents.get(span.uri) ?: return null
-        return source.positions.range(span.range).takeIf { span.revision == source.version.toLong() }
-    }
+internal class LspSourceMapping(
+    private val documents: LspDocuments,
+) {
+    fun authored(
+        span: SourceSpan,
+        current: LspDocument? = null,
+    ): Range? =
+        documents
+            .forSource(span.uri, current)
+            ?.takeIf { span.revision == it.version.toLong() }
+            ?.positions
+            ?.range(span.range)
 
-    fun location(span: SourceSpan, root: URI): Location? {
-        val open = documents.get(span.uri)
+    fun location(
+        span: SourceSpan,
+        root: URI,
+        current: LspDocument? = null,
+    ): Location? {
+        val open = documents.forSource(span.uri, current)
         val positions =
             when {
                 open != null -> open.positions.takeIf { span.revision == open.version.toLong() }
                 span.revision != null -> null
                 else -> savedPositions(span, root)
             }
-        return positions?.range(span.range)?.let { Location(span.uri.toString(), it) }
+        return positions?.range(span.range)?.let { Location((open?.uri ?: span.uri).toString(), it) }
     }
 
     private fun savedPositions(
@@ -68,7 +79,7 @@ internal class LspSourceMapping(private val documents: LspDocuments) {
         val range =
             when {
                 source == null -> Range(Position(0, 0), Position(0, 0))
-                source.uri == current.uri -> authored(source)
+                source.uri == current.sourceUri -> authored(source, current)
                 else -> null
             } ?: return null
         val severity = when (diagnostic.severity.lowercase()) {
@@ -80,20 +91,28 @@ internal class LspSourceMapping(private val documents: LspDocuments) {
         return Diagnostic(range, diagnostic.message, severity, "Sarga", diagnostic.code)
     }
 
-    fun workspaceEdit(changes: List<SourceEdit>): WorkspaceEdit? {
-        val edits = changes.groupBy { it.span.uri }.map { (uri, values) ->
-            val source = documents.get(uri) ?: return null
-            val replacements = values.map { change -> edit(change, source) ?: return null }
-            val version = VersionedTextDocumentIdentifier(uri.toString(), source.version)
-            Either.forLeft<TextDocumentEdit, org.eclipse.lsp4j.ResourceOperation>(
-                TextDocumentEdit(version, replacements.map { Either.forLeft(it) }),
-            )
-        }
+    fun workspaceEdit(
+        changes: List<SourceEdit>,
+        current: LspDocument? = null,
+    ): WorkspaceEdit? {
+        val edits =
+            changes.groupBy { it.span.uri }.map { (uri, values) ->
+                val source = documents.forSource(uri, current)
+                val replacements = values.mapNotNull { change -> source?.let { edit(change, it) } }
+                if (source == null || replacements.size != values.size) return null
+                val version = VersionedTextDocumentIdentifier(source.uri.toString(), source.version)
+                Either.forLeft<TextDocumentEdit, org.eclipse.lsp4j.ResourceOperation>(
+                    TextDocumentEdit(version, replacements.map { Either.forLeft(it) }),
+                )
+            }
         return WorkspaceEdit(edits)
     }
 
-    fun edit(change: SourceEdit, current: LspDocument): TextEdit? {
-        if (change.span.uri != current.uri || change.span.revision != current.version.toLong()) return null
+    fun edit(
+        change: SourceEdit,
+        current: LspDocument,
+    ): TextEdit? {
+        if (change.span.uri != current.sourceUri || change.span.revision != current.version.toLong()) return null
         return current.positions.range(change.span.range)?.let { TextEdit(it, change.replacement) }
     }
 
@@ -133,10 +152,10 @@ internal class LspSourceMapping(private val documents: LspDocuments) {
         var previousCharacter = 0
         var previousEnd = 0
         val data = mutableListOf<Int>()
-        val sorted = matches.filter { it.source.uri == current.uri }.sortedBy { it.source.range.start }
+        val sorted = matches.filter { it.source.uri == current.sourceUri }.sortedBy { it.source.range.start }
         for (match in sorted) {
             val type = types.indexOf(match.kind)
-            val range = authored(match.source) ?: continue
+            val range = authored(match.source, current) ?: continue
             val start = range.start
             val end = range.end
             if (type < 0 || start.line != end.line || start.character >= end.character ||
