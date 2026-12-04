@@ -8,6 +8,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.fasterxml.jackson.databind.ObjectMapper
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -114,6 +115,10 @@ class SdkUnrealArtefactIntegrationTest {
             val notes = courseValue(provider.open(symbols))
             assertTrue(notes.representation.orEmpty().contains("Contents/Resources/DWARF"))
             assertTrue(notes.dependencyReceiptIds.contains(receipt))
+            val metadata = ObjectMapper().readTree(checkNotNull(artefact.representation))
+            val reportedContainers = metadata.required("cookedFiles").mapNotNull { it.path("container").textValue() }
+            assertTrue(reportedContainers.containsAll(listOf("pak", "ioStoreTable", "ioStoreContainer")))
+            assertEquals("DEVELOPMENT", metadata.required("packagingChannel").textValue())
         }
     }
 

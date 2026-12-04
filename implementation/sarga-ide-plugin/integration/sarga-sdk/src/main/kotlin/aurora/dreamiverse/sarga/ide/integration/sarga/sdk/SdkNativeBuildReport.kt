@@ -22,8 +22,10 @@ internal class SdkNativeBuildReport(
     ): NativeBuildReport? {
         if (!file.fileName.toString().endsWith(".json") || Files.size(file) !in 1..MAX_BYTES.toLong()) return null
         return verifiedJson(file, expectedDigest)
-            ?.takeIf { it.path("schemaVersion").intValue() == 1 && it.path("engine").textValue() == engine }
-            ?.let(::report)
+            ?.takeIf {
+                val version = it.path("schemaVersion")
+                version.isInt && version.intValue() == 1 && it.path("engine").textValue() == engine
+            }?.let(::report)
     }
 
     private fun verifiedJson(
