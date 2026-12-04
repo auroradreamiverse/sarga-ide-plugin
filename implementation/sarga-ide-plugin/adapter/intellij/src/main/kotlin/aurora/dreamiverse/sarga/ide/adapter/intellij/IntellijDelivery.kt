@@ -79,7 +79,14 @@ internal class IntellijDelivery(
             requests.chooseMultiple(
                 "Select Delivery Outputs",
                 refs,
-            ) { "${it.format} · ${it.identity} · ${it.uri}" }
+            ) { ref ->
+                val fileName =
+                    ref.uri.path
+                        ?.trimEnd('/')
+                        ?.substringAfterLast('/')
+                        ?.takeIf(String::isNotBlank)
+                listOfNotNull(fileName, ref.format, ref.receiptId ?: ref.identity, ref.uri).joinToString(" · ")
+            }
         return outputs.takeIf { it.isNotEmpty() }?.let { DeliveryRequest(target, channel.id, it, action) }
     }
 

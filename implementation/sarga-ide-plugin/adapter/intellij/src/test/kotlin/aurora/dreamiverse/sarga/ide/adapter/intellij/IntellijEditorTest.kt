@@ -92,7 +92,10 @@ class IntellijEditorTest : BasePlatformTestCase() {
             val refresh = checkNotNull(menu.getAction("Sarga.Refresh"))
             val debug = checkNotNull(menu.getAction("Sarga.Debug"))
             val status = checkNotNull(menu.getAction("Sarga.DeliveryStatus"))
-            for (action in listOf(debug, status)) {
+            val delivery = checkNotNull(menu.getAction("Sarga.Delivery"))
+            val retry = checkNotNull(menu.getAction("Sarga.RetryTest"))
+            val nativeActions = listOf(debug, delivery, status, retry)
+            for (action in nativeActions) {
                 val event = TestActionEvent.createTestEvent(action, data)
                 action.update(event)
                 assertFalse(event.presentation.isEnabled)
@@ -102,9 +105,11 @@ class IntellijEditorTest : BasePlatformTestCase() {
             assertTrue(reimport.presentation.isEnabled)
             adapter.projectChanged(ProjectChange(root, snapshot.copy(workspace = workspace.copy(revision = 2)), false))
             UIUtil.dispatchAllInvocationEvents()
-            val current = TestActionEvent.createTestEvent(debug, data)
-            debug.update(current)
-            assertTrue(current.presentation.isEnabled)
+            for (action in nativeActions) {
+                val current = TestActionEvent.createTestEvent(action, data)
+                action.update(current)
+                assertTrue(current.presentation.isEnabled)
+            }
         } finally {
             folder.toFile().deleteRecursively()
         }
