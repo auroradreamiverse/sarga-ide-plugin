@@ -65,6 +65,24 @@ class NativeCreativeClientIntegrationTest {
         }
 
     @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_HANDOFF_PROJECT", matches = ".+")
+    fun reopensTheRetainedCourseMeshAndDescriptorReceipts() =
+        withCourse("SARGA_UNREAL_HANDOFF_PROJECT") { client, target ->
+            val query = ArtefactQuery(target, "sarga.artifact.uri", null, null)
+            val retained = success(client.artefacts(query)).items
+            val meshes =
+                retained.filter { it.metadata["stageId"] == "blender-import" && it.metadata["availability"] == "current" }
+            val mesh = meshes.map { success(client.open(it.ref)) }.first { it.dependencyReceiptIds.isNotEmpty() }
+            val descriptor =
+                retained.single { it.ref.receiptId in mesh.dependencyReceiptIds && it.metadata["stageId"] == "descriptor" }
+            val opened = success(client.open(descriptor.ref))
+            val asset = success(client.asset(mesh.ref))
+            val upstream = checkNotNull(asset.provenance).dependencies.single { it.receiptId == opened.ref.receiptId }
+            assertEquals(opened.ref.identity, upstream.digest)
+            assertEquals(mesh.ref, asset.asset)
+        }
+
+    @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_MEDIA_PROJECT", matches = ".+")
     fun opensTheSameCourseFrameAsAnArtefactAndMediaPreview() =
         withCourse("SARGA_UNREAL_MEDIA_PROJECT") { client, target ->

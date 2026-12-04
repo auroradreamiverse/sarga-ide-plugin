@@ -83,6 +83,57 @@ class ShotPreviewFlowTest {
         assertEditorialEvidence(preserved, masked, checkNotNull(shot.source))
     }
 
+    @Test
+    fun refusesLinkedMediaWithoutTheExactWorkspaceAndTarget() {
+        val (board, shot, media) = reviewedShot()
+        val target = checkNotNull(media.target)
+        val otherWorkspace = target.workspace.copy(revision = target.workspace.revision + 1)
+        val invalids = listOf(media.copy(target = null), media.copy(target = target.copy(workspace = otherWorkspace)))
+        for (invalid in invalids) {
+            val flow = ShotPreviewFlow(boardPort(shot.copy(media = listOf(invalid))), mediaPort { unexpected() })
+            assertEquals("creative.shot-media", failure(flow.open(board, shot.id, checkNotNull(shot.start), invalid)))
+        }
+        val flow = ShotPreviewFlow(boardPort(shot.copy(media = listOf(media))), mediaPort { unexpected() })
+        assertEquals(
+            "creative.shot-media",
+            failure(flow.open(board.copy(target = null), shot.id, checkNotNull(shot.start))),
+        )
+    }
+
+    @Test
+    fun keepsAuthoredMediaWhenTimingAndSourceDigestAreUnavailable() {
+        val (board, shot, media) = reviewedShot()
+        val source = checkNotNull(shot.source).copy(contentDigest = null)
+        val untimed = shot.copy(length = null, media = listOf(media, media), source = source)
+        val target = checkNotNull(media.target)
+        val requests = mutableListOf<MediaRequest>()
+        val result =
+            MediaView(
+                media,
+                media.uri,
+                "image",
+                CapabilitySet(setOf("zoom"), emptyMap(), "saved"),
+                null,
+                null,
+                emptyList(),
+                emptyList(),
+                preview = media,
+            )
+        val flow =
+            ShotPreviewFlow(
+                boardPort(untimed),
+                mediaPort { request ->
+                    requests += request
+                    Result.Success(result)
+                },
+            )
+        val position = checkNotNull(shot.start).plusSeconds(10)
+        val preview = (flow.open(board, shot.id, position) as Result.Success).value
+        assertEquals(listOf(MediaRequest(target, media, null, null, null, Duration.ofSeconds(10), null)), requests)
+        assertEquals(source.uri.toASCIIString(), preview.metadata["shotSource"])
+        assertEquals(false, "shotSourceDigest" in preview.metadata)
+    }
+
     private fun reviewedShot(): ReviewedShot {
         val workspace = WorkspaceRef("animatic-review", root.toUri(), 1)
         val boardTarget = TargetRef(workspace, ":editorial", "storyboards", "sarga", "review", SourceDialect.KOTLIN)
