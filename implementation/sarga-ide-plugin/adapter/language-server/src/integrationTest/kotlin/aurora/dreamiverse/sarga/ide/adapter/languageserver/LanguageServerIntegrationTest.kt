@@ -9,11 +9,14 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ComparisonView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryChannel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryReceipt
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
@@ -24,20 +27,30 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import org.eclipse.lsp4j.ClientCapabilities
+import org.eclipse.lsp4j.DidChangeConfigurationParams
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidChangeWatchedFilesCapabilities
 import org.eclipse.lsp4j.DidChangeWatchedFilesParams
+import org.eclipse.lsp4j.DidChangeWorkspaceFoldersParams
 import org.eclipse.lsp4j.DidCloseTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.FileChangeType
@@ -60,13 +73,18 @@ import org.eclipse.lsp4j.UnregistrationParams
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.eclipse.lsp4j.WorkspaceClientCapabilities
 import org.eclipse.lsp4j.WorkspaceFolder
+import org.eclipse.lsp4j.WorkspaceFoldersChangeEvent
 import org.eclipse.lsp4j.jsonrpc.Launcher
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.json.adapters.EnumTypeAdapter
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import org.eclipse.lsp4j.jsonrpc.services.JsonRequest
 import org.eclipse.lsp4j.services.LanguageServer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -78,6 +96,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
@@ -146,6 +165,56 @@ class LanguageServerIntegrationTest {
             assertEquals(newProject, server.currentProject(newProject.workspace).get(10, TimeUnit.SECONDS).value)
         }
     }
+
+    @Test
+    fun refusesWorkflowRequestsOutsideTheInitializedWorkspace() {
+        val studio = Files.createDirectory(root.resolve("storyboard-studio")).toRealPath()
+        val location = studio.toUri()
+        val properties = Files.writeString(studio.resolve("gradle.properties"), "sarga.dialect=kotlin\n")
+        val folder = WorkspaceFolder(location.toString(), "storyboard-studio")
+        session { server, editor ->
+            protocolFailure(ResponseErrorCode.ServerNotInitialized, server.openProject(OpenProject(location)))
+            val params = initialize().apply { rootUri = location.toString() }
+            protocolReply(server.initialize(params))
+            protocolFailure(ResponseErrorCode.InvalidRequest, server.initialize(params))
+            server.initialized(InitializedParams())
+            val original = checkNotNull(editor.changes.next().project)
+            assertEquals(SourceDialect.KOTLIN, original.dialect)
+
+            val missing = protocolReply(server.openProject(OpenProject(studio.resolve("missing").toUri())))
+            assertEquals("workspace.root", missing.diagnostics.single().code)
+            val previousOperation = protocolReply(server.cancel(CancelOperation("finished-preview")))
+            assertEquals("operation.unavailable", previousOperation.diagnostics.single().code)
+
+            Files.writeString(properties, "sarga.dialect=java\n")
+            server.workspaceService.didChangeConfiguration(DidChangeConfigurationParams(JsonObject()))
+            val configured = checkNotNull(editor.changes.next().project)
+            assertEquals(SourceDialect.JAVA, configured.dialect)
+            val change = WorkspaceFoldersChangeEvent(emptyList(), listOf(folder))
+            server.workspaceService.didChangeWorkspaceFolders(DidChangeWorkspaceFoldersParams(change))
+            assertNull(editor.changes.next().project)
+            val removed = protocolReply(server.currentProject(configured.workspace))
+            assertEquals("workspace.revision", removed.diagnostics.single().code)
+            server.workspaceService.didChangeWorkspaceFolders(
+                DidChangeWorkspaceFoldersParams(WorkspaceFoldersChangeEvent(listOf(folder), emptyList())),
+            )
+            val reopened = checkNotNull(editor.changes.next().project)
+            assertNotEquals(configured.workspace.id, reopened.workspace.id)
+            assertEquals(SourceDialect.JAVA, reopened.dialect)
+        }
+    }
+
+    private fun protocolFailure(
+        code: ResponseErrorCode,
+        response: CompletableFuture<*>,
+    ) {
+        val failure = assertThrows(ExecutionException::class.java) { protocolReply(response) }
+        val protocol = assertInstanceOf(ResponseErrorException::class.java, failure.cause)
+        assertEquals(code.value, protocol.responseError.code)
+    }
+
+    private fun <T> protocolReply(response: CompletableFuture<T>): T =
+        response.get(PROTOCOL_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
 
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
@@ -280,16 +349,10 @@ internal fun <T> LinkedBlockingQueue<T>.next(): T =
 internal interface TestServer :
     LanguageServer,
     CreativeAssetRequests,
-    StoryboardPreviewRequests {
-    @JsonRequest("sarga/project/current")
-    fun currentProject(workspace: WorkspaceRef): CompletableFuture<WorkflowReply<ProjectSnapshot>>
-
-    @JsonRequest("sarga/project/refresh")
-    fun refresh(request: WorkflowRequest<ActionGrant>): CompletableFuture<WorkflowReply<ProjectSnapshot>>
-
-    @JsonRequest("sarga/project/select")
-    fun selectTarget(target: TargetRef): CompletableFuture<WorkflowReply<TargetModel>>
-
+    StoryboardPreviewRequests,
+    VerificationRequests,
+    TestProjectRequests,
+    TestRunRequests {
     @JsonRequest("sarga/run/destinations")
     fun destinations(target: TargetRef): CompletableFuture<WorkflowReply<List<RunDestination>>>
 
@@ -315,6 +378,20 @@ internal interface TestServer :
 
     @JsonRequest("sarga/operations/cancel")
     fun cancel(request: CancelOperation): CompletableFuture<WorkflowReply<Unit>>
+}
+
+internal interface TestProjectRequests {
+    @JsonRequest("sarga/project/open")
+    fun openProject(request: OpenProject): CompletableFuture<WorkflowReply<ProjectSnapshot>>
+
+    @JsonRequest("sarga/project/current")
+    fun currentProject(workspace: WorkspaceRef): CompletableFuture<WorkflowReply<ProjectSnapshot>>
+
+    @JsonRequest("sarga/project/refresh")
+    fun refresh(request: WorkflowRequest<ActionGrant>): CompletableFuture<WorkflowReply<ProjectSnapshot>>
+
+    @JsonRequest("sarga/project/select")
+    fun selectTarget(target: TargetRef): CompletableFuture<WorkflowReply<TargetModel>>
 }
 
 internal interface CreativeAssetRequests {
@@ -367,6 +444,40 @@ internal interface StoryboardPreviewRequests {
 
     @JsonRequest("sarga/media/seek")
     fun seek(request: MediaTime): CompletableFuture<WorkflowReply<MediaView>>
+}
+
+internal interface TestRunRequests {
+    @JsonRequest("sarga/build/validate")
+    fun validateBuild(request: BuildRequest): CompletableFuture<WorkflowReply<List<Diagnostic>>>
+
+    @JsonRequest("sarga/run/buildAndRun")
+    fun buildAndRun(request: WorkflowRequest<BuildRunRequest>): CompletableFuture<WorkflowReply<RunSession>>
+
+    @JsonRequest("sarga/run/existing")
+    fun runExisting(request: WorkflowRequest<LaunchRequest>): CompletableFuture<WorkflowReply<RunSession>>
+
+    @JsonRequest("sarga/run/rerun")
+    fun rerun(request: WorkflowRequest<Confirmed<RunRef>>): CompletableFuture<WorkflowReply<RunSession>>
+
+    @JsonRequest("sarga/run/stop")
+    fun stopRun(request: RunRef): CompletableFuture<WorkflowReply<Unit>>
+}
+
+internal interface VerificationRequests {
+    @JsonRequest("sarga/run/destinationOptions")
+    fun destinationOptions(query: RunDestinationQuery): CompletableFuture<WorkflowReply<List<RunDestination>>>
+
+    @JsonRequest("sarga/tests/discover")
+    fun tests(target: TargetRef): CompletableFuture<WorkflowReply<List<TestCaseRef>>>
+
+    @JsonRequest("sarga/tests/run")
+    fun runTests(request: WorkflowRequest<TestRunRequest>): CompletableFuture<WorkflowReply<TestRunResult>>
+
+    @JsonRequest("sarga/tests/rerun")
+    fun rerunTest(request: WorkflowRequest<Confirmed<TestCaseResult>>): CompletableFuture<WorkflowReply<TestRunResult>>
+
+    @JsonRequest("sarga/tests/compare")
+    fun compareTests(request: ResultComparison): CompletableFuture<WorkflowReply<ComparisonView>>
 }
 
 internal class Editor : SargaProtocolClient {

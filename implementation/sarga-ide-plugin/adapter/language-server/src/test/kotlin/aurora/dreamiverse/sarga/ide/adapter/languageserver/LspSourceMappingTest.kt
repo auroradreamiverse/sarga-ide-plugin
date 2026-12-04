@@ -82,6 +82,40 @@ class LspSourceMappingTest {
     }
 
     @Test
+    fun `leaves unsupported placeholders as plain text and rejects an overlapping import`() {
+        val file = root.resolve("HeroShot.sarga").toUri()
+        val target =
+            TargetRef(WorkspaceRef("studio", root.toUri(), 1), ":", "hero", "sarga", "current", SourceDialect.KOTLIN)
+        val documents = LspDocuments()
+        val document = documents.open(file, 3, "val shot = ren\n")
+        val prefix = document.text.indexOf("ren")
+        val original = SourceRange(prefix, prefix + "ren".length)
+        val span = SourceSpan(file, 3, original)
+        val replacement = "render(camera)"
+        val item =
+            CompletionItem(
+                "studio.render",
+                "render",
+                "render(camera)",
+                replacement,
+                emptyList(),
+                listOf(SourceRange(replacement.indexOf("camera"), replacement.indexOf(')'))),
+                null,
+                SourceEdit(span, replacement),
+            )
+        val mapper = LspSourceMapping(documents)
+        val plain = checkNotNull(mapper.completion(item, document, target, original.end, false, emptyList()))
+        assertEquals(InsertTextFormat.PlainText, plain.insertTextFormat)
+        assertEquals(replacement, plain.textEdit.left.newText)
+        assertEquals(Range(Position(0, prefix), Position(0, original.end)), plain.textEdit.left.range)
+
+        val overlap = SourceEdit(SourceSpan(file, 3, SourceRange(prefix, prefix)), "import studio.render\n")
+        assertNull(mapper.completion(item, document, target, original.end, true, listOf(overlap)))
+        val past = item.copy(edit = SourceEdit(span.copy(revision = 2), replacement))
+        assertNull(mapper.completion(past, document, target, original.end, true, emptyList()))
+    }
+
+    @Test
     fun `encodes only known single-line semantic ranges for the selected revision`() {
         val uri = root.resolve("Scene.sarga").toUri()
         val documents = LspDocuments()

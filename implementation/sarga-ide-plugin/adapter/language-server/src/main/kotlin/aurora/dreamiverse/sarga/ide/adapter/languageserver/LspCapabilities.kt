@@ -90,6 +90,7 @@ internal class LspCapabilities(
                     "foldingRange" to (doc.foldingRange?.dynamicRegistration to "editor.analyze"),
                     "inlayHint" to (doc.inlayHint?.dynamicRegistration to "editor.analyze"),
                     "formatting" to (doc.formatting?.dynamicRegistration to "editor.edits.preview"),
+                    "rangeFormatting" to (doc.rangeFormatting?.dynamicRegistration to "editor.edits.preview"),
                     "rename" to ((versioned && doc.rename?.dynamicRegistration == true) to "editor.edits.preview"),
                 )
             for ((name, feature) in features) {

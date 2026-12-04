@@ -12,12 +12,21 @@ import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidChangeWatchedFilesParams
 import org.eclipse.lsp4j.DidCloseTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
+import org.eclipse.lsp4j.DidSaveTextDocumentParams
+import org.eclipse.lsp4j.DocumentFormattingParams
+import org.eclipse.lsp4j.DocumentHighlightParams
+import org.eclipse.lsp4j.DocumentRangeFormattingParams
 import org.eclipse.lsp4j.DocumentSymbolParams
 import org.eclipse.lsp4j.FileChangeType
 import org.eclipse.lsp4j.FileEvent
+import org.eclipse.lsp4j.FoldingRangeRequestParams
+import org.eclipse.lsp4j.FormattingOptions
 import org.eclipse.lsp4j.HoverParams
 import org.eclipse.lsp4j.InitializedParams
 import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.ReferenceContext
+import org.eclipse.lsp4j.ReferenceParams
 import org.eclipse.lsp4j.RenameParams
 import org.eclipse.lsp4j.SemanticTokensParams
 import org.eclipse.lsp4j.TextDocumentContentChangeEvent
@@ -56,7 +65,7 @@ class LspAuthoringRoundTripIntegrationTest {
         val project = Files.createSymbolicLink(sandbox.resolve("linked-studio"), scaffold().toRealPath())
         val path = project.resolve("src/main/sarga/example/Main.sarga")
         val saved = Files.readString(path)
-        val source = saved + "\nfun shadeValue() = 1\nfun frameShade() = shadeValue()\n"
+        val source = saved + "\nfun shadeValue() = 1   \nfun frameShade(): Int {\n    return shadeValue()   \n}\n"
         val document = TextDocumentIdentifier(path.toUri().toString())
         session { server, editor ->
             val target = selectProject(server, editor, project)
@@ -64,6 +73,8 @@ class LspAuthoringRoundTripIntegrationTest {
             val use = position(source, source.lastIndexOf("shadeValue") + 1)
             val service = server.textDocumentService
             val completed = assertUnsavedAuthoring(service, editor, document, source, use)
+            assertReferences(service, document, source, use)
+            assertFormatAndFold(service, editor, document, source)
             assertRevisionChange(service, editor, document, source, completed)
             assertEquals(saved, Files.readString(path))
             assertGraphInvalidation(server, editor, project, target, features)
@@ -102,7 +113,16 @@ class LspAuthoringRoundTripIntegrationTest {
                 .registrations
                 .map { it.method }
                 .toSet()
-        val advertised = setOf("completion", "semanticTokens", "definition", "hover", "rename", "documentSymbol")
+        val advertised =
+            setOf(
+                "completion",
+                "semanticTokens",
+                "definition",
+                "hover",
+                "rename",
+                "documentSymbol",
+                "rangeFormatting",
+            )
         assertEquals(advertised.map { "textDocument/$it" }.toSet(), features)
         return features
     }
@@ -238,22 +258,69 @@ class LspAuthoringRoundTripIntegrationTest {
               "textDocument":{"completion":{"dynamicRegistration":true,"completionItem":{"snippetSupport":true}},
               "semanticTokens":{"dynamicRegistration":true},"definition":{"dynamicRegistration":true},
               "hover":{"dynamicRegistration":true},"rename":{"dynamicRegistration":true},
-              "documentSymbol":{"dynamicRegistration":true}}}""",
+              "documentSymbol":{"dynamicRegistration":true},"rangeFormatting":{"dynamicRegistration":true}}}""",
             ClientCapabilities::class.java,
         )
-
-    private fun position(
-        source: String,
-        offset: Int,
-    ): Position {
-        val before = source.substring(0, offset)
-        return Position(before.count { it == '\n' }, before.substringAfterLast('\n').length)
-    }
-
-    private fun <T> await(reply: CompletableFuture<T>): T = reply.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
 }
+
+private fun assertReferences(
+    service: TextDocumentService,
+    document: TextDocumentIdentifier,
+    source: String,
+    use: Position,
+) {
+    val expectedUse = position(source, source.lastIndexOf("shadeValue"))
+    val expectedDefinition = position(source, source.indexOf("shadeValue"))
+    val usages = await(service.references(ReferenceParams(document, use, ReferenceContext(false))))
+    assertEquals(document.uri, usages.single().uri)
+    assertEquals(expectedUse, usages.single().range.start)
+    val references = await(service.references(ReferenceParams(document, use, ReferenceContext(true))))
+    assertTrue(references.all { it.uri == document.uri })
+    assertEquals(setOf(expectedUse, expectedDefinition), references.map { it.range.start }.toSet())
+    val highlights = await(service.documentHighlight(DocumentHighlightParams(document, use)))
+    assertEquals(expectedUse, highlights.single().range.start)
+}
+
+private fun assertFormatAndFold(
+    service: TextDocumentService,
+    editor: Editor,
+    document: TextDocumentIdentifier,
+    source: String,
+) {
+    val trailingSpaces = source.indexOf("   \n}")
+    val trailingStart = position(source, trailingSpaces)
+    val trailingEnd = position(source, source.indexOf('\n', trailingSpaces))
+    val options = FormattingOptions(INDENT_SIZE, true)
+    val format = await(service.formatting(DocumentFormattingParams(document, options)))
+    val selected = Range(trailingStart, trailingEnd)
+    val lineOfFunction = position(source, source.indexOf("fun frameShade")).line
+    val closingBrace = position(source, source.lastIndexOf('}')).line
+    val editorRange = Range(Position(trailingStart.line, 0), Position(closingBrace, 0))
+    val rangeFormat = await(service.rangeFormatting(DocumentRangeFormattingParams(document, options, editorRange)))
+    assertTrue(format.any { it.range == selected && it.newText.isEmpty() })
+    assertEquals(selected, rangeFormat.single().range)
+    assertEquals("", rangeFormat.single().newText)
+    assertTrue(format.any { it.range.start.line < lineOfFunction && it.newText.isEmpty() })
+    val point = Range(trailingStart, trailingStart)
+    assertTrue(await(service.rangeFormatting(DocumentRangeFormattingParams(document, options, point))).isEmpty())
+    val folds = await(service.foldingRange(FoldingRangeRequestParams(document)))
+    assertTrue(folds.any { it.startLine == lineOfFunction && it.endLine == closingBrace })
+    service.didSave(DidSaveTextDocumentParams(document))
+    assertEquals(SOURCE_VERSION, editor.diagnostics.next().version)
+}
+
+private fun position(
+    source: String,
+    offset: Int,
+): Position {
+    val before = source.substring(0, offset)
+    return Position(before.count { it == '\n' }, before.substringAfterLast('\n').length)
+}
+
+private fun <T> await(reply: CompletableFuture<T>): T = reply.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
 
 private const val AUTHORING_TIMEOUT_SECONDS = 180L
 private const val RESPONSE_TIMEOUT_SECONDS = 45L
 
 private const val SOURCE_VERSION = 7
+private const val INDENT_SIZE = 4

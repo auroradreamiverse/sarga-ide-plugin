@@ -206,11 +206,10 @@ internal class SargaTextDocumentService(
     override fun references(params: ReferenceParams): CompletableFuture<List<Location>> =
         request(params.textDocument.uri, emptyList()) { document, evaluation ->
             val offset = document.positions.offset(params.position) ?: return@request emptyList()
-            locations(
-                document,
-                evaluation,
-                matches(evaluation, "references", offset, params.context.isIncludeDeclaration.toString()),
-            )
+            val references = matches(evaluation, "references", offset)
+            val declarations =
+                if (params.context.isIncludeDeclaration) matches(evaluation, "declaration", offset) else emptyList()
+            locations(document, evaluation, references + declarations).distinct()
         }
 
     override fun documentHighlight(params: DocumentHighlightParams): CompletableFuture<List<DocumentHighlight>> =
@@ -281,8 +280,10 @@ internal class SargaTextDocumentService(
     override fun rangeFormatting(params: DocumentRangeFormattingParams): CompletableFuture<List<TextEdit>> =
         request(params.textDocument.uri, emptyList()) { document, evaluation ->
             val range = document.positions.offsets(params.range) ?: return@request emptyList()
-            val plan = edit(evaluation, "rangeFormat", null, range, gson.toJson(params.options)) ?: return@request emptyList()
-            plan.changes.map { mapping.edit(it, document) ?: return@request emptyList() }
+            if (range.start == range.end) return@request emptyList()
+            val options = gson.toJson(params.options)
+            val changes = edit(evaluation, "format", null, range, options)?.changes.orEmpty()
+            changes.map { mapping.edit(it, document) ?: return@request emptyList() }
         }
 
     override fun codeAction(params: CodeActionParams): CompletableFuture<List<Either<Command, CodeAction>>> =
@@ -300,10 +301,9 @@ internal class SargaTextDocumentService(
         evaluation: Evaluation,
         action: String,
         offset: Int,
-        text: String? = null,
     ): List<SourceMatch> =
         authoring
-            .navigate(SourceQuery(evaluation.source, action, offset, null, text, null))
+            .navigate(SourceQuery(evaluation.source, action, offset, null, null, null))
             .value()
             ?.items
             .orEmpty()
