@@ -1,5 +1,5 @@
 {
-  "contentDigest" : "3b2a465ea2c8274983f2298120c8c4e4b5ca48d558693520ef19eaeddd4dd29d",
+  "contentDigest" : "66d67c79276cf26c097a402b6b1f4c69f6b0c0334829076d864dfd2daabea897",
   "dialects" : {
     "java" : {
       "authoringAvailable" : true,
@@ -17,15 +17,15 @@
         "origin" : "https://github.com/Kotlin/kotlin-lsp/blob/133997b4cd8991f11468d5eae721aabdc717e253/kotlin-vscode/syntaxes/kotlin.tmLanguage.json",
         "sha256" : "1e6ca14a452570d319b39700f60462b90f9710381520ddc37c0fc1998d18eb18"
       },
-      "sha256" : "f2fb8a8c6894dd9217cd9bb303332728d464a43df73bcd594f7364d50a50ebc5"
+      "sha256" : "4a65cfcfa87cf4d67aadf9015a6c2e718cbc13badd6563d1807fcdffa77a57c1"
     }
   },
   "generatorVersion" : "1.0.0",
   "inputDigests" : {
     "completionTemplates" : "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "productModules" : "9c4855b21f43828572863d80dce1d2d085b7f4a2be62a5ad2840aacea6a427a0",
+    "productModules" : "513412deda831cfc2c856c18f8aca9c5c335c6ba9eb0673aa5e411fcf86d31d0",
     "publicAuthoring" : "ed24fc49e8eadaefc4b61b5d7e4f63675eb1288d8af9e6436882e76f017d93ca"
   },
   "schemaVersion" : 2,
-  "sourceRevision" : "eaa2383971fcb42b5c8ff8ee0462292b6e6bd694"
+  "sourceRevision" : "ba009b33b0dd21791ea2669b5907559dcae7a01b"
 }
