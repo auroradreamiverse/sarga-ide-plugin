@@ -2,10 +2,12 @@ package aurora.dreamiverse.sarga.ide.adapter.debugprotocol
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
-import org.eclipse.lsp4j.jsonrpc.json.adapters.EnumTypeAdapter
+import com.google.gson.JsonDeserializer
+import com.google.gson.JsonParseException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -37,7 +39,13 @@ internal class DapConfiguration(
     ): T {
         val selection =
             arguments["sarga"] ?: throw IllegalArgumentException("The debug configuration requires a Sarga selection.")
-        return checkNotNull(gson.fromJson(gson.toJsonTree(selection), type))
+        return try {
+            requireNotNull(gson.fromJson(gson.toJsonTree(selection), type)) {
+                "The debug configuration requires a Sarga selection."
+            }
+        } catch (failure: JsonParseException) {
+            throw IllegalArgumentException(failure.message, failure)
+        }
     }
 
     companion object {
@@ -62,4 +70,28 @@ internal data class DapLaunchSelection(
     val role: String,
 )
 
-private val protocolJson = GsonBuilder().registerTypeAdapterFactory(EnumTypeAdapter.Factory()).create()
+private val protocolJson =
+    GsonBuilder()
+        .registerTypeAdapter(
+            SourceDialect::class.java,
+            JsonDeserializer<SourceDialect> { json, _, _ ->
+                val value = json.takeIf { it.isJsonPrimitive }?.asJsonPrimitive
+                val dialect =
+                    when {
+                        value == null -> {
+                            null
+                        }
+
+                        value.isNumber -> {
+                            runCatching { value.asBigDecimal.intValueExact() }.getOrNull()?.let(
+                                SourceDialect.entries::getOrNull,
+                            )
+                        }
+
+                        else -> {
+                            SourceDialect.entries.firstOrNull { it.id == value.asString || it.name == value.asString }
+                        }
+                    }
+                dialect ?: throw JsonParseException("Unknown Sarga project dialect.")
+            },
+        ).create()

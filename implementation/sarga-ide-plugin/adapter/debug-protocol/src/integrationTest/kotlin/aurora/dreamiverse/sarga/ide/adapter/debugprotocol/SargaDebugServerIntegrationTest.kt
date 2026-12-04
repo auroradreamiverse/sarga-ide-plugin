@@ -29,6 +29,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import aurora.dreamiverse.sarga.ide.integration.gradle.GradleAdapter
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
+import org.eclipse.lsp4j.debug.CancelArguments
 import org.eclipse.lsp4j.debug.ConfigurationDoneArguments
 import org.eclipse.lsp4j.debug.ContinueArguments
 import org.eclipse.lsp4j.debug.DisconnectArguments
@@ -46,8 +47,10 @@ import org.eclipse.lsp4j.debug.VariablesArguments
 import org.eclipse.lsp4j.debug.launch.DSPLauncher
 import org.eclipse.lsp4j.debug.services.IDebugProtocolClient
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -62,6 +65,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -96,7 +100,8 @@ class SargaDebugServerIntegrationTest {
             val failed = assertThrows(ExecutionException::class.java) {
                 server.launch(mapOf("sarga" to DapLaunchSelection(request, "client"))).get(25, TimeUnit.SECONDS)
             }
-            assertTrue(failed.cause?.message.orEmpty().contains("sdk.unsupported"))
+            val reason = failed.cause?.message.orEmpty()
+            assertTrue(reason.contains("sdk.unsupported"), reason)
             assertTrue(editor.initialized.isEmpty())
             assertFalse(Files.exists(root.resolve("build")))
             server.disconnect(DisconnectArguments()).get(10, TimeUnit.SECONDS)
@@ -233,6 +238,44 @@ class SargaDebugServerIntegrationTest {
         }
     }
 
+    @Test
+    fun keepsAnUnstartedAdapterUsableAfterTheEditorSendsInvalidRequests() {
+        val target = target()
+        val path = Files.writeString(root.resolve("Course.sarga"), "startPractice()")
+        val request =
+            SetBreakpointsArguments().apply {
+                source = Source().apply { this.path = path.toString() }
+                lines = intArrayOf(1)
+            }
+        session(target) { server, editor ->
+            assertDapFailure("Initialize the adapter", server.attach(emptyMap()))
+            assertDapFailure("Initialize the adapter", server.setBreakpoints(request))
+            val nonlocal = initialize().apply { pathFormat = "vscode-remote" }
+            assertDapFailure("local source paths", server.initialize(nonlocal))
+            val uri = initialize().apply { pathFormat = "uri" }
+            server.initialize(uri).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            assertDapFailure("already initialized", server.initialize(uri))
+            assertDapFailure("active Sarga run", server.configurationDone(ConfigurationDoneArguments()))
+            assertDapFailure("active Sarga run", server.threads())
+            assertDapFailure("requires a Sarga selection", server.attach(emptyMap()))
+            val ignored = CancelArguments().apply { progressId = "already-finished" }
+            server.cancel(ignored).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val breakpoint =
+                server
+                    .setBreakpoints(
+                        request,
+                    ).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    .breakpoints
+                    .single()
+            assertFalse(breakpoint.isVerified)
+            assertTrue(breakpoint.message.contains("cannot replace"))
+            assertTrue(editor.processes.isEmpty())
+            server.disconnect(DisconnectArguments()).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            assertDapFailure("already initialized or closed", server.initialize(uri))
+            assertDapFailure("Initialize the adapter", server.attach(emptyMap()))
+        }
+    }
+
     private fun courseDebugLaunch(target: TargetRef): DapLaunchSelection {
         val action =
             SargaSdkAdapter().use { sdk ->
@@ -360,7 +403,15 @@ class SargaDebugServerIntegrationTest {
         }
     }
 
-    private fun initialize() = InitializeRequestArguments().apply {
+    private fun target() = TargetRef(WorkspaceRef("ring-preview", root.toRealPath().toUri(), 1), ":", "main",
+        System.getenv("SARGA_SDK_EXECUTABLE"), "reviewed-graph", SourceDialect.KOTLIN)
+
+    private fun grant(target: TargetRef, action: String) =
+        ActionGrant(target.workspace, action, true, target.graphFingerprint, "approved ring preview")
+}
+
+private fun initialize() =
+    InitializeRequestArguments().apply {
         adapterID = "sarga"
         linesStartAt1 = true
         columnsStartAt1 = true
@@ -368,11 +419,13 @@ class SargaDebugServerIntegrationTest {
         supportsVariableType = true
     }
 
-    private fun target() = TargetRef(WorkspaceRef("ring-preview", root.toRealPath().toUri(), 1), ":", "main",
-        System.getenv("SARGA_SDK_EXECUTABLE"), "reviewed-graph", SourceDialect.KOTLIN)
-
-    private fun grant(target: TargetRef, action: String) =
-        ActionGrant(target.workspace, action, true, target.graphFingerprint, "approved ring preview")
+private fun assertDapFailure(
+    message: String,
+    reply: CompletableFuture<*>,
+) {
+    val failure = assertThrows(ExecutionException::class.java) { reply.get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+    val protocol = assertInstanceOf(ResponseErrorException::class.java, failure.cause)
+    assertTrue(protocol.responseError.message.contains(message), protocol.responseError.message)
 }
 
 private class DebugEditor : IDebugProtocolClient {

@@ -2,6 +2,8 @@ package aurora.dreamiverse.sarga.ide.adapter.debugprotocol
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BreakpointBinding
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BreakpointUpdate
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import org.eclipse.lsp4j.debug.InitializeRequestArguments
 import org.eclipse.lsp4j.debug.SetBreakpointsArguments
 import org.eclipse.lsp4j.debug.Source
@@ -12,6 +14,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -78,5 +81,67 @@ class DapSourceFilesTest {
         }.single()
         assertFalse(result.isVerified)
         assertTrue(result.message.contains("Save the source"))
+    }
+
+    @Test
+    fun rejectsForeignAndUnsavedSourcesBeforeNativeBreakpointReplacement() {
+        val project = Files.createDirectory(root.resolve("course"))
+        val foreign = Files.writeString(root.resolve("OtherCourse.sarga"), "startPractice()")
+        val link = Files.createSymbolicLink(project.resolve("LinkedCourse.sarga"), foreign)
+        val authored = Files.writeString(project.resolve("PracticeCourse.sarga"), "startPractice()")
+        val directory = Files.createDirectory(project.resolve("src"))
+        val files = DapSourceFiles(project.toUri(), InitializeRequestArguments())
+        val adapter = DapBreakpoints(files)
+        val request =
+            SetBreakpointsArguments().apply {
+                source = Source()
+                lines = intArrayOf(1)
+            }
+        for (path in listOf(link, directory, project.resolve("deleted.sarga"))) {
+            request.source.path = path.toString()
+            val breakpoint =
+                adapter
+                    .apply(request, setOf("breakpoints.replace")) {
+                        error("Only an existing saved file in the project may replace breakpoints.")
+                    }.single()
+            assertFalse(breakpoint.isVerified)
+            assertTrue(breakpoint.message.contains("saved source file"))
+        }
+        request.source.path = authored.toString()
+        val unsupported =
+            adapter
+                .apply(request, emptySet()) {
+                    error("The SDK did not advertise breakpoint replacement.")
+                }.single()
+        assertFalse(unsupported.isVerified)
+        assertTrue(unsupported.message.contains("cannot replace"))
+        request.lines = null
+        assertTrue(adapter.apply(request, emptySet()) { error("There are no breakpoints.") }.isEmpty())
+    }
+
+    @Test
+    fun mapsOnlyPositionsThatBelongToTheSavedSourceBytes() {
+        val text = "shot(\"🎮\")\rpreview()\r\n"
+        val file = Files.writeString(root.resolve("Preview.sarga"), text)
+        val files = DapSourceFiles(root.toUri(), InitializeRequestArguments())
+        val saved = checkNotNull(files.breakpointSource(Source().apply { path = file.toString() }))
+        assertEquals(0, saved.span(1, null)?.range?.start)
+        assertEquals(text.indexOf("preview"), saved.span(2, 1)?.range?.start)
+        assertEquals(DapPosition(3, 1), saved.position(text.length))
+        assertNull(saved.span(0, 1))
+        assertNull(saved.span(1, 0))
+        assertNull(saved.span(4, 1))
+        assertNull(saved.span(1, 30))
+        assertNull(saved.position(text.indexOf('\n')))
+        assertNull(saved.position(-1))
+
+        val seen = SourceSpan(file.toUri(), null, Range(0, 4), saved.fingerprint)
+        assertEquals(file.toRealPath().toString(), files.coordinates(seen)?.source?.path)
+        assertNull(files.coordinates(seen.copy(uri = URI.create("untitled:Preview.sarga"))))
+        assertNull(files.coordinates(seen.copy(uri = root.toUri())))
+        val emoji = text.indexOf("🎮")
+        val split = emoji + 1
+        assertNull(files.coordinates(seen.copy(range = Range(split, split))))
+        assertNull(files.coordinates(seen.copy(range = Range(0, text.length + 1))))
     }
 }
