@@ -4,16 +4,20 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AnalysisResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoringClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceEdit
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import org.eclipse.lsp4j.CodeActionContext
+import org.eclipse.lsp4j.CodeActionParams
 import org.eclipse.lsp4j.CompletionParams
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.DocumentFormattingParams
+import org.eclipse.lsp4j.DocumentHighlightParams
 import org.eclipse.lsp4j.DocumentRangeFormattingParams
 import org.eclipse.lsp4j.DocumentSymbolParams
 import org.eclipse.lsp4j.FoldingRangeRequestParams
@@ -22,6 +26,7 @@ import org.eclipse.lsp4j.InlayHintParams
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.RenameParams
+import org.eclipse.lsp4j.SymbolKind
 import org.eclipse.lsp4j.TextDocumentContentChangeEvent
 import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.eclipse.lsp4j.TextDocumentItem
@@ -155,6 +160,12 @@ class InvalidSdkEvidenceLanguageServerIntegrationTest {
         val symbols = service.documentSymbol(DocumentSymbolParams(document)).get(RESPONSE_SECONDS, TimeUnit.SECONDS)
         assertTrue(symbols.any { it.right?.name == "ratedExposure" })
         assertFalse(symbols.any { it.right?.name == STALE_MARKER })
+        assertEquals(SymbolKind.Object, symbols.single { it.right?.name == PROVIDER_MARKER }.right.kind)
+        val usage = source.lineSequence().indexOfFirst { it.contains("return power") }
+        val position = Position(usage, source.lineSequence().elementAt(usage).indexOf("power") + 1)
+        val highlights = service.documentHighlight(DocumentHighlightParams(document, position))
+        val retained = highlights.get(RESPONSE_SECONDS, TimeUnit.SECONDS).single()
+        assertEquals(usage, retained.range.start.line)
         val folds = service.foldingRange(FoldingRangeRequestParams(document)).get(RESPONSE_SECONDS, TimeUnit.SECONDS)
         assertTrue(folds.isNotEmpty())
         val bound = Range(Position(0, 0), Position(source.count { it == '\n' }, 0))
@@ -180,6 +191,8 @@ class InvalidSdkEvidenceLanguageServerIntegrationTest {
         assertTrue(rangeFormat.get(RESPONSE_SECONDS, TimeUnit.SECONDS).isEmpty())
         val rename = service.rename(RenameParams(document, Position(0, 0), "studioExposure"))
         assertNull(rename.get(RESPONSE_SECONDS, TimeUnit.SECONDS))
+        val action = CodeActionParams(document, range, CodeActionContext(emptyList()))
+        assertTrue(service.codeAction(action).get(RESPONSE_SECONDS, TimeUnit.SECONDS).isEmpty())
     }
 
     private fun <T> value(result: Result<T>): T =
@@ -199,6 +212,15 @@ private class StaleSdkEvidence(
             is Result.Success -> Result.success(withStaleAnnotations(result.value))
         }
 
+    override fun navigate(query: SourceQuery): Result<Page<SourceMatch>> {
+        val native = authoring.navigate(query)
+        if (native !is Result.Success || query.action != "documentHighlight") return native
+        val match = native.value.items.single()
+        val expired = match.copy(source = match.source.copy(revision = query.source.version - 1))
+        val otherFile = match.copy(source = match.source.copy(uri = match.source.uri.resolve("AnotherShot.sarga")))
+        return Result.success(native.value.copy(items = native.value.items + listOf(expired, otherFile)))
+    }
+
     override fun edit(query: SourceQuery): Result<EditPlan> {
         val source = query.source
         val original = SourceSpan(source.uri, source.version, SourceRange(0, 0))
@@ -217,7 +239,7 @@ private class StaleSdkEvidence(
             listOf(older, original.copy(range = beyondEnd), wrongFile)
                 .map { SourceMatch(STALE_MARKER, "function", it, null) }
         return analysis.copy(
-            outline = analysis.outline + rejected,
+            outline = analysis.outline + rejected + SourceMatch(PROVIDER_MARKER, "providerType", original, null),
             hints = analysis.hints + rejected,
             folds = analysis.folds + listOf(beyondEnd, original.range),
         )
@@ -244,6 +266,7 @@ private class HeldCompletion(
     }
 }
 
+private const val PROVIDER_MARKER = "specialized studio role"
 private const val STALE_MARKER = "prior shot"
 private const val AUTHORING_EVIDENCE_TIMEOUT_SECONDS = 120L
 private const val RESPONSE_SECONDS = 30L

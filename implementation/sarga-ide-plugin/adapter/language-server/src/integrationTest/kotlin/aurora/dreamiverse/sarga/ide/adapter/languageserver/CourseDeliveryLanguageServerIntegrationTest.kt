@@ -40,6 +40,16 @@ class CourseDeliveryLanguageServerIntegrationTest {
             val stale = server.deliveryStatus(changed).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             assertNull(stale.value)
             assertEquals("workspace.target", stale.diagnostics.single().code)
+            val foreign = target.workspace.copy(root = course.resolveSibling("another-course").toUri())
+            val wrongSelections = listOf(target.copy(workspace = foreign), target.copy(target = "editor-preview"))
+            for (wrong in wrongSelections) {
+                val unrelated =
+                    server
+                        .deliveryStatus(selection.copy(target = wrong))
+                        .get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                assertNull(unrelated.value)
+                assertEquals("delivery.target", unrelated.diagnostics.single().code)
+            }
         }
     }
 

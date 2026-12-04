@@ -13,12 +13,27 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.stream.Stream
 
 class WorkflowOperationBoundaryTest {
+    @Test
+    fun refusesToAdmitAnOperationBeforeTheEditorSessionIsReady() {
+        WorkflowOperations(Runnable::run, { null }, { false }).use { workflows ->
+            val response = workflows.run<String>("review-frame") { error("The editor session is still starting.") }
+            val refused =
+                assertThrows(ExecutionException::class.java) {
+                    response.get(OPERATION_TEST_SECONDS, TimeUnit.SECONDS)
+                }
+            val protocol = assertInstanceOf(ResponseErrorException::class.java, refused.cause)
+            assertEquals(ResponseErrorCode.ServerNotInitialized.value, protocol.responseError.code)
+        }
+    }
+
     @Test
     fun refusesATerminalResultDeliveredForTheWrongOperation() {
         val event =
@@ -133,6 +148,63 @@ class WorkflowOperationBoundaryTest {
             assertTrue(operation.streamRead)
         }
     }
+
+    @Test
+    fun releasesAnOperationAdmittedAfterTheEditorCancelledItsRequest() {
+        val opening = CountDownLatch(1)
+        val admitted = CountDownLatch(1)
+        val id = "render-opening"
+        val event =
+            OperationEvent<String>(id, 1, "render", OperationPhase.RUNNING, null, emptyList(), emptyList(), null)
+        val operation = LostEventStream(id, event)
+        Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+            WorkflowOperations(executor, { null }, { true }).use { workflows ->
+                val future =
+                    workflows.run("render") {
+                        opening.countDown()
+                        check(admitted.await(OPERATION_TEST_SECONDS, TimeUnit.SECONDS))
+                        Result.success(operation)
+                    }
+                try {
+                    assertTrue(opening.await(OPERATION_TEST_SECONDS, TimeUnit.SECONDS))
+                    assertTrue(future.cancel(true))
+                } finally {
+                    admitted.countDown()
+                }
+                assertTrue(operation.cancellation.await(OPERATION_TEST_SECONDS, TimeUnit.SECONDS))
+                assertFalse(operation.streamRead)
+            }
+        }
+        assertTrue(operation.cancelled)
+    }
+
+    @Test
+    fun cancelsTheProviderWhenTheEditorCancelsAfterProgressCollectionBegins() {
+        val reading = CountDownLatch(1)
+        val delivered = CountDownLatch(1)
+        val id = "render-active"
+        val event =
+            OperationEvent<String>(id, 1, "render", OperationPhase.RUNNING, null, emptyList(), emptyList(), null)
+        val operation =
+            LostEventStream(id, event, beforeEvent = {
+                reading.countDown()
+                check(delivered.await(OPERATION_TEST_SECONDS, TimeUnit.SECONDS))
+            })
+        Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+            WorkflowOperations(executor, { null }, { true }).use { workflows ->
+                val future = workflows.run("render") { Result.success(operation) }
+                try {
+                    assertTrue(reading.await(OPERATION_TEST_SECONDS, TimeUnit.SECONDS))
+                    assertTrue(future.cancel(true))
+                    assertTrue(operation.cancellation.await(OPERATION_TEST_SECONDS, TimeUnit.SECONDS))
+                } finally {
+                    delivered.countDown()
+                }
+            }
+        }
+        assertTrue(operation.cancelled)
+        assertTrue(operation.streamRead)
+    }
 }
 
 // These streams exercise recovery when a transport ends early or delivers the wrong operation ID.
@@ -140,7 +212,9 @@ private class LostEventStream(
     override val id: String,
     private val event: OperationEvent<String>,
     private val failure: java.io.IOException? = null,
+    private val beforeEvent: () -> Unit = {},
 ) : Operation<String> {
+    val cancellation = CountDownLatch(1)
     var cancelled = false
         private set
 
@@ -150,11 +224,12 @@ private class LostEventStream(
     override fun events(): Stream<OperationEvent<String>> {
         streamRead = true
         failure?.let { throw it }
-        return Stream.of(event)
+        return Stream.of(event).peek { beforeEvent() }
     }
 
     override fun cancel(): Result<Unit> {
         cancelled = true
+        cancellation.countDown()
         return Result.success(Unit)
     }
 }

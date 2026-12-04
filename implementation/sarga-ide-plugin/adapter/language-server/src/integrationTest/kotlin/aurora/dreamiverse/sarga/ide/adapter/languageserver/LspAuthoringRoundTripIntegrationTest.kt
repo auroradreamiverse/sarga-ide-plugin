@@ -109,7 +109,7 @@ class LspAuthoringRoundTripIntegrationTest {
         val source = saved + BAND_AUTHORING_SOURCE
         val document = TextDocumentIdentifier(path.toUri().toString())
         session { server, editor ->
-            selectProject(server, editor, project, supportsVersionedEdits = false)
+            selectProject(server, editor, project, authoringCapabilities(supportsVersionedEdits = false))
             registeredAuthoringFeatures(editor, AUTHORING_FEATURES - "rename")
             val service = server.textDocumentService
             service.didOpen(
@@ -118,7 +118,64 @@ class LspAuthoringRoundTripIntegrationTest {
             assertEquals(SOURCE_VERSION, editor.diagnostics.next().version)
             val use = position(source, source.lastIndexOf("shadeValue") + 1)
             assertNull(await(service.rename(RenameParams(document, use, "keyLightShade"))))
+            val selection = Range(Position(0, 0), position(source, source.length))
+            val action = CodeActionParams(document, selection, CodeActionContext(emptyList()))
+            assertTrue(await(service.codeAction(action)).isEmpty())
             assertEquals(saved, Files.readString(path))
+        }
+    }
+
+    @Test
+    fun registersOnlyTheFeatureTheEditorSupports() {
+        val project = scaffoldAuthoringProject(sandbox).toRealPath()
+        val options =
+            Gson().fromJson(
+                """{"workspace":{"didChangeWatchedFiles":{"dynamicRegistration":true},"workspaceEdit":{"documentChanges":true}},
+                "textDocument":{"hover":{"dynamicRegistration":true},"completion":{"dynamicRegistration":false},
+                "semanticTokens":{"dynamicRegistration":false},"rename":{"dynamicRegistration":false}}}""",
+                ClientCapabilities::class.java,
+            )
+        session { server, editor ->
+            selectProject(server, editor, project, options)
+            registeredAuthoringFeatures(editor, setOf("hover"))
+        }
+    }
+
+    @Test
+    fun withdrawsDiagnosticsFromAnOpenBufferWhenItsBuildGraphChanges() {
+        val real = scaffoldAuthoringProject(sandbox).toRealPath()
+        val project = Files.createSymbolicLink(sandbox.resolve("studio-graph"), real)
+        val authored = project.resolve("src/main/sarga/example/Main.sarga")
+        val saved = Files.readString(authored)
+        val invalid = saved + "\nval cameraExposure: Int = \"bright\"\n"
+        val document = TextDocumentIdentifier(authored.toUri().toString())
+        session { server, editor ->
+            selectProject(server, editor, project)
+            val features = registeredAuthoringFeatures(editor)
+            val service = server.textDocumentService
+            service.didOpen(
+                DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, invalid)),
+            )
+            val current = editor.diagnostics.next()
+            assertTrue(current.diagnostics.any { it.severity == DiagnosticSeverity.Error })
+            val settings = project.resolve("build.gradle.kts")
+            Files.writeString(settings, "\n// Graph configuration changed.\n", StandardOpenOption.APPEND)
+            val event = FileEvent(settings.toUri().toString(), FileChangeType.Changed)
+            server.workspaceService.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(event)))
+            val revoked =
+                editor.unregistrations
+                    .next()
+                    .unregisterations
+                    .map { it.method }
+                    .toSet()
+            assertEquals(features, revoked)
+            val cleared = editor.diagnostics.next()
+            assertEquals(document.uri, cleared.uri)
+            assertEquals(SOURCE_VERSION, cleared.version)
+            assertTrue(cleared.diagnostics.isEmpty())
+            val unbound = await(service.completion(CompletionParams(document, Position(0, 0))))
+            assertTrue(unbound.left.isEmpty())
+            assertEquals(saved, Files.readString(authored))
         }
     }
 
@@ -152,9 +209,9 @@ class LspAuthoringRoundTripIntegrationTest {
         server: TestServer,
         editor: Editor,
         project: Path,
-        supportsVersionedEdits: Boolean = true,
+        editorCapabilities: ClientCapabilities = authoringCapabilities(supportsVersionedEdits = true),
     ): TargetRef {
-        val params = initialize(sandbox, project).apply { capabilities = authoringCapabilities(supportsVersionedEdits) }
+        val params = initialize(sandbox, project).apply { capabilities = editorCapabilities }
         await(server.initialize(params))
         server.initialized(InitializedParams())
         val actual = project.toRealPath().toUri()
@@ -213,6 +270,7 @@ class LspAuthoringRoundTripIntegrationTest {
         val resolved = await(service.resolveCompletionItem(completed))
         assertEquals(completed.label, resolved.label)
         assertEquals("shadeValue", resolved.textEdit.left.newText)
+        assertUnavailableCompletionIsPreserved(service, completed)
         val declaration = await(service.definition(DefinitionParams(document, use))).left.single()
         assertEquals(document.uri, declaration.uri)
         assertEquals(position(source, source.indexOf("shadeValue")), declaration.range.start)
@@ -323,25 +381,37 @@ class LspAuthoringRoundTripIntegrationTest {
             assertTrue(change.edits.all { it.left.newText == "keyLightShade" })
         }
     }
+}
 
-    private fun authoringCapabilities(supportsVersionedEdits: Boolean): ClientCapabilities {
-        val textDocument =
-            (AUTHORING_FEATURES + "codeAction").associateWith { feature ->
-                if (feature == "completion") {
-                    mapOf("dynamicRegistration" to true, "completionItem" to mapOf("snippetSupport" to true))
-                } else {
-                    mapOf("dynamicRegistration" to true)
-                }
+private fun authoringCapabilities(supportsVersionedEdits: Boolean): ClientCapabilities {
+    val textDocument =
+        (AUTHORING_FEATURES + "codeAction").associateWith { feature ->
+            if (feature == "completion") {
+                mapOf("dynamicRegistration" to true, "completionItem" to mapOf("snippetSupport" to true))
+            } else {
+                mapOf("dynamicRegistration" to true)
             }
-        val workspace =
-            mapOf(
-                "didChangeWatchedFiles" to mapOf("dynamicRegistration" to true),
-                "workspaceEdit" to mapOf("documentChanges" to supportsVersionedEdits),
-            )
-        val capabilities = mapOf("workspace" to workspace, "textDocument" to textDocument)
-        val json = Gson()
-        return json.fromJson(json.toJsonTree(capabilities), ClientCapabilities::class.java)
-    }
+        }
+    val workspace =
+        mapOf(
+            "didChangeWatchedFiles" to mapOf("dynamicRegistration" to true),
+            "workspaceEdit" to mapOf("documentChanges" to supportsVersionedEdits),
+        )
+    val capabilities = mapOf("workspace" to workspace, "textDocument" to textDocument)
+    val json = Gson()
+    return json.fromJson(json.toJsonTree(capabilities), ClientCapabilities::class.java)
+}
+
+private fun assertUnavailableCompletionIsPreserved(
+    service: TextDocumentService,
+    completion: CompletionItem,
+) {
+    val cached = Gson().toJsonTree(completion.data).asJsonObject
+    cached.addProperty("id", "removed-camera-shading-suggestion")
+    val item = CompletionItem("Previously offered camera shading").apply { data = cached }
+    val unchanged = await(service.resolveCompletionItem(item))
+    assertEquals(item, unchanged)
+    assertNull(unchanged.textEdit)
 }
 
 private fun assertContentModified(

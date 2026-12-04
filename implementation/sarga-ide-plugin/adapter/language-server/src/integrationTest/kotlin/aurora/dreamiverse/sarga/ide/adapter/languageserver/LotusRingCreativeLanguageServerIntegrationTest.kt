@@ -47,6 +47,8 @@ class LotusRingCreativeLanguageServerIntegrationTest {
 
             val preview = value(server.shotPreview(ShotPreview(view.board, hero.id, Duration.ZERO, media)))
             assertEquals(media, preview.source)
+            val byShot = value(server.shotPreview(ShotPreview(view.board, hero.id, Duration.ZERO)))
+            assertEquals(preview, byShot)
             assertEquals(view.board.identity, preview.metadata["boardRevision"])
             assertEquals("product_hero_key.png", Path.of(checkNotNull(preview.resource)).fileName.toString())
             val direct = value(server.previewMedia(MediaRequest(target, media, null, null, null, null, null)))
