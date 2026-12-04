@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRuntimeBinding
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.awt.Color
 import java.awt.image.BufferedImage
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -64,6 +66,99 @@ class CaptureComparatorTest {
         assertEquals("inspection.capture-evidence", missing.diagnostics.single().code)
     }
 
+    @Test
+    fun comparesNativeRolesAndMissingSettingsWithoutMixingImagesIntoTraceEvidence() {
+        val baseline = capture("first", Color.BLACK)
+        val before = baseline.copy(kind = "trace", world = null, scene = null, observationSequence = null)
+        val second = capture("second", Color.RED)
+        val native = SdkRuntimeBinding(second.run.build.identity, "preview-device", "server")
+        val after =
+            second.copy(
+                kind = "trace",
+                world = "Arena",
+                scene = "Collision",
+                observationSequence = 11L,
+                run = second.run.copy(nativeBinding = native),
+                settings = mapOf("exposure" to "low"),
+            )
+        val comparator = CaptureComparator()
+        val comparison = (comparator.compare(before, after) as Result.Success).value
+        assertEquals("local → preview-device", comparison.differences["destination"])
+        assertEquals("client → server", comparison.differences["role"])
+        assertEquals("unreported → Arena", comparison.differences["world"])
+        assertEquals("unreported → 11", comparison.differences["observation"])
+        assertEquals("final → unreported", comparison.differences["settings.quality"])
+        assertEquals("unreported → low", comparison.differences["settings.exposure"])
+        assertFalse(comparison.differences.keys.any { it.startsWith("image.") })
+        assertEquals("inspection.conditions-differ", comparison.diagnostics.single().code)
+    }
+
+    @Test
+    fun comparesImageDimensionsAndRequiresAnExactReadableLocalReceipt() {
+        val before = capture("first", Color.BLACK)
+        val second = capture("second", Color.RED).copy(kind = "unreal-frame")
+        val file = Path.of(second.artefact.uri)
+        val resized = BufferedImage(3, 5, BufferedImage.TYPE_INT_ARGB)
+        assertTrue(ImageIO.write(resized, "png", file.toFile()))
+        val after = second.copy(artefact = second.artefact.copy(identity = digest(file)))
+        val reference = before.copy(kind = after.kind)
+        val comparator = CaptureComparator()
+        val resizedReport = (comparator.compare(reference, after) as Result.Success).value
+        assertEquals("3 × 2 → 3 × 5", resizedReport.differences["image.dimensions"])
+
+        assertTrue(ImageIO.write(BufferedImage(5, 2, BufferedImage.TYPE_INT_ARGB), "png", file.toFile()))
+        val changedWidth = after.copy(artefact = after.artefact.copy(identity = digest(file)))
+        val widthReport = (comparator.compare(reference, changedWidth) as Result.Success).value
+        assertEquals("3 × 2 → 5 × 2", widthReport.differences["image.dimensions"])
+
+        Files.writeString(file, "retained metadata, without its expected PNG")
+        val invalidImage = after.artefact.copy(identity = digest(file))
+        val unavailable = after.artefact.copy(uri = root.resolve("missing.png").toUri())
+        val remote = after.artefact.copy(uri = URI.create("https://example.invalid/arena.png"))
+        val badDigest = after.artefact.copy(identity = "unverified")
+        for (invalid in listOf(unavailable, invalidImage, remote, badDigest)) {
+            val result = (comparator.compare(reference, after.copy(artefact = invalid)) as Result.Success).value
+            assertEquals("inspection.image-evidence", result.diagnostics.single().code)
+            assertFalse(result.differences.keys.any { it.startsWith("image.") })
+        }
+        val metadataOnly = after.copy(artefact = invalidImage.copy(format = "sarga-runtime-trace"))
+        val result = (comparator.compare(reference, metadataOnly) as Result.Success).value
+        assertTrue(result.diagnostics.isEmpty())
+        assertEquals("png → sarga-runtime-trace", result.differences["format"])
+    }
+
+    @Test
+    fun rejectsCapturesWithoutAnExactBuildAndOutputOwner() {
+        val capture = capture("first", Color.BLACK)
+        val run = capture.run
+        val artefact = capture.artefact
+        val invalid =
+            listOf(
+                capture.copy(run = run.copy(id = "")),
+                capture.copy(run = run.copy(role = "")),
+                capture.copy(run = run.copy(processId = "")),
+                capture.copy(run = run.copy(destinationId = "")),
+                capture.copy(run = run.copy(build = run.build.copy(target = null))),
+                capture.copy(run = run.copy(build = run.build.copy(identity = ""))),
+                capture.copy(run = run.copy(build = run.build.copy(uri = URI.create("course.jar")))),
+                capture.copy(kind = ""),
+                capture.copy(profile = ""),
+                capture.copy(frame = -1),
+                capture.copy(observationSequence = -1L),
+                capture.copy(artefact = artefact.copy(target = null)),
+                capture.copy(artefact = artefact.copy(uri = URI.create("arena.png"))),
+                capture.copy(artefact = artefact.copy(identity = "")),
+                capture.copy(artefact = artefact.copy(format = "")),
+            )
+        val comparator = CaptureComparator()
+        for (evidence in invalid) {
+            val result = comparator.compare(capture, evidence)
+            val diagnostic = assertInstanceOf(Result.Failure::class.java, result).diagnostics.single()
+            assertEquals("inspection.capture-evidence", diagnostic.code)
+        }
+        assertInstanceOf(Result.Failure::class.java, comparator.compare(invalid.first(), capture))
+    }
+
     private fun capture(buildId: String, pixel: Color, settings: Map<String, String> = mapOf("quality" to "final")): RuntimeCapture {
         val workspace = WorkspaceRef("arena", root.toUri(), 1)
         val target = TargetRef(workspace, ":game", "client", "sarga", "graph", SourceDialect.KOTLIN)
@@ -71,8 +166,7 @@ class CaptureComparatorTest {
         val run = RunRef("run-$buildId", build, "local", "client", "123")
         val file = root.resolve("$buildId.png")
         image(file, pixel)
-        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)))
-        val fileRef = ArtefactRef(file.toUri(), "png", digest, target, "capture-$buildId", null)
+        val fileRef = ArtefactRef(file.toUri(), "png", digest(file), target, "capture-$buildId", null)
         return RuntimeCapture(run, fileRef, "Arena", 8, "default", settings, "screenshot", "world", "camera")
     }
 
@@ -82,4 +176,7 @@ class CaptureComparatorTest {
         content.setRGB(1, 0, pixel.rgb)
         assertTrue(ImageIO.write(content, "png", path.toFile()))
     }
+
+    private fun digest(file: Path): String =
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)))
 }

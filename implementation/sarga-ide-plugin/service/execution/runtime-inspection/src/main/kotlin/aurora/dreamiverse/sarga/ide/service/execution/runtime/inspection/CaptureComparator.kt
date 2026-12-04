@@ -22,9 +22,11 @@ internal class CaptureComparator {
         }
         val left = before.run
         val right = after.run
-        compareField("project", left.build.target?.workspace?.root, right.build.target?.workspace?.root)
-        compareField("module", left.build.target?.module, right.build.target?.module)
-        compareField("target", left.build.target?.target, right.build.target?.target)
+        val leftTarget = checkNotNull(left.build.target)
+        val rightTarget = checkNotNull(right.build.target)
+        compareField("project", leftTarget.workspace.root, rightTarget.workspace.root)
+        compareField("module", leftTarget.module, rightTarget.module)
+        compareField("target", leftTarget.target, rightTarget.target)
         compareField("build", left.build.identity, right.build.identity)
         compareField("role", left.observedRole, right.observedRole)
         compareField("destination", left.observedDestination, right.observedDestination)
@@ -41,7 +43,7 @@ internal class CaptureComparator {
         }
 
         val diagnostics = mutableListOf<Diagnostic>()
-        val comparable = differences.keys.none { it in conditions || it.startsWith("settings.") }
+        val comparable = differences.keys.none { it in comparisonConditions || it.startsWith("settings.") }
         if (!comparable) {
             diagnostics += inspectionDiagnostic(
                 "inspection.conditions-differ", "The captures report different runtime or rendering conditions.", "warning",
@@ -55,11 +57,10 @@ internal class CaptureComparator {
         }
         return Result.success(ComparisonView(before.artefact, after.artefact, differences, diagnostics))
     }
-
-    private companion object {
-        val conditions = setOf("project", "module", "target", "role", "destination", "world", "entity", "scene", "frame", "profile")
-    }
 }
+
+private val comparisonConditions =
+    setOf("project", "module", "target", "role", "destination", "world", "entity", "scene", "frame", "profile")
 
 private val RunRef.observedRole: String get() = nativeBinding?.roleId ?: role
 private val RunRef.observedDestination: String get() = nativeBinding?.destinationId ?: destinationId

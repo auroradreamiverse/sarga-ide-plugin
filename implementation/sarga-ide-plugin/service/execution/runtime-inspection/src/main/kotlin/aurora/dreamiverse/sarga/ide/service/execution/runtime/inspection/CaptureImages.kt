@@ -51,10 +51,8 @@ internal class CaptureImages {
         require(digest == artefact.identity) { "A recorded image differs from its capture receipt." }
         return ImageIO.read(ByteArrayInputStream(bytes)) ?: error("The recorded image format could not be decoded.")
     }
-
-    private companion object {
-        val imageKinds = setOf("screenshot", "unreal-frame")
-        val imageFormats = setOf("png", "jpeg", "jpg", "sarga-unreal-frame")
-        val sha256 = Regex("[0-9a-f]{64}")
-    }
 }
+
+private val imageKinds = setOf("screenshot", "unreal-frame")
+private val imageFormats = setOf("png", "jpeg", "jpg", "sarga-unreal-frame")
+private val sha256 = Regex("[0-9a-f]{64}")

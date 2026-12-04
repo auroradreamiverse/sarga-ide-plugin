@@ -20,16 +20,7 @@ class RuntimeInspectionService(private val sdk: SdkInspectionAccess) : RuntimeIn
         if (!valid(query)) return inspectionFailure("inspection.selection", "Choose an exact run and observation scope.")
         return when (val result = sdk.inspect(query)) {
             is Result.Failure -> result
-            is Result.Success -> {
-                val observation = result.value
-                if (observation.run != query.run || (query.world != null && observation.world != query.world) ||
-                    (query.entity != null && observation.entity != query.entity) || observation.mode.isBlank() ||
-                    observation.sequence < 0 || (query.observedAt != null && observation.sequence != query.observedAt)) {
-                    inspectionFailure("inspection.observation-mismatch", "The returned observation does not match the selected run and scope.")
-                } else {
-                    result
-                }
-            }
+            is Result.Success -> reviewObservation(query, result.value)
         }
     }
 
@@ -52,8 +43,7 @@ class RuntimeInspectionService(private val sdk: SdkInspectionAccess) : RuntimeIn
         }
         return when (val result = sdk.openNative(run, tool, grant)) {
             is Result.Failure -> result
-            is Result.Success -> if (result.value.isAbsolute) result
-            else inspectionFailure("inspection.handoff", "The SDK returned an invalid native tool location.")
+            is Result.Success -> reviewNativeLocation(result.value)
         }
     }
 
@@ -69,3 +59,28 @@ class RuntimeInspectionService(private val sdk: SdkInspectionAccess) : RuntimeIn
             grant.selectionFingerprint == target.graphFingerprint
     }
 }
+
+internal fun reviewObservation(
+    query: InspectionQuery,
+    observation: RuntimeObservation,
+): Result<RuntimeObservation> {
+    val currentRun = observation.run == query.run && observation.mode.isNotBlank() && observation.sequence >= 0
+    val sameWorld = query.world == null || query.world == observation.world
+    val sameEntity = query.entity == null || query.entity == observation.entity
+    val sameSequence = query.observedAt == null || query.observedAt == observation.sequence
+    val sameScope = sameWorld && sameEntity && sameSequence
+    if (!currentRun || !sameScope) {
+        return inspectionFailure(
+            "inspection.observation-mismatch",
+            "The returned observation does not match the selected run and scope.",
+        )
+    }
+    return Result.success(observation)
+}
+
+internal fun reviewNativeLocation(location: Uri): Result<Uri> =
+    if (location.isAbsolute) {
+        Result.success(location)
+    } else {
+        inspectionFailure("inspection.handoff", "The SDK returned an invalid native tool location.")
+    }
