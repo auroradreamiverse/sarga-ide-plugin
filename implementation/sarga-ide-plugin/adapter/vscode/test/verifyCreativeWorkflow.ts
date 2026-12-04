@@ -3,6 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import * as vscode from "vscode";
 import { chooseDialogButton, chooseQuickPickItem } from "./WorkbenchSelection";
 import { verifyBlenderRun } from "./verifyBlenderRun";
+import { verifyDeliveryRoundTrip } from "./verifyDeliveryRoundTrip";
 
 export async function verifyCreativeWorkflow(root: vscode.Uri, portFile: string): Promise<void> {
     const importApproval = chooseDialogButton(portFile, "Import the selected Sarga project?", "Approve");
@@ -13,6 +14,7 @@ export async function verifyCreativeWorkflow(root: vscode.Uri, portFile: string)
     await verifyStoryboard(root, portFile);
     await selectTarget(root, portFile, ":lotus-ring · component-band");
     await verifyBlenderRun(root, portFile);
+    await verifyDeliveryRoundTrip(root, portFile);
 }
 
 async function selectTarget(root: vscode.Uri, portFile: string, target: string): Promise<void> {

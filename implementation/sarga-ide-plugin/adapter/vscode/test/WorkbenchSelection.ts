@@ -19,7 +19,7 @@ export async function chooseDialogButton(portFile: string, title: string, label:
     await select(portFile, expression, `button "${label}" for "${title}"`);
 }
 
-export async function chooseQuickPickItem(portFile: string, title: string, label: string): Promise<void> {
+export async function chooseQuickPickItem(portFile: string, title: string, label: string, check = false): Promise<void> {
     const expression = `[...document.querySelectorAll('.quick-input-widget')].some(widget => {
         if (!widget.getBoundingClientRect().width ||
             !widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)})) return false;
@@ -34,7 +34,15 @@ export async function chooseQuickPickItem(portFile: string, title: string, label
             }
             return false;
         }
-        row.click();
+        if (${JSON.stringify(check)}) {
+            const checkbox = row.querySelector('[role="checkbox"], input[type="checkbox"], .monaco-checkbox');
+            if (!checkbox) return false;
+            if (checkbox.getAttribute('aria-checked') !== 'true' && !(checkbox instanceof HTMLInputElement && checkbox.checked)) {
+                checkbox.click();
+            }
+        } else {
+            row.click();
+        }
         return true;
     })`;
     await select(portFile, expression, `item "${label}" for "${title}"`);

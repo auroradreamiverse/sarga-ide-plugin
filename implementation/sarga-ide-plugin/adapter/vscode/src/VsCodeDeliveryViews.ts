@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import * as vscode from "vscode";
 import { DeliveryChannel, DeliveryPackageManifest, DeliveryPlan, DeliveryReceipt } from "./CreativeProtocol";
 import { ReadOnlyViews } from "./ReadOnlyViews";
@@ -54,7 +55,8 @@ export class VsCodeDeliveryViews {
                 (!channel.formats.length || channel.formats.includes(ref.format)) &&
                 (!channel.actions.length || !!ref.receiptId)).map(({ ref }) => ref);
         const picked = await vscode.window.showQuickPick(refs.map(ref => ({
-            label: ref.format, description: ref.uri, detail: ref.receiptId ?? ref.identity, ref,
+            label: posix.basename(vscode.Uri.parse(ref.uri).path) || ref.format,
+            description: ref.format, detail: [ref.receiptId ?? ref.identity, ref.uri].join(" · "), ref,
         })), { title: "Exact delivery outputs", canPickMany: true });
         if (!picked?.length) return;
         const plan = await this.requests.read<DeliveryPlan>("sarga/delivery/prepare",
