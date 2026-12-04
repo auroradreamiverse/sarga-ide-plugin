@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.net.URI
 import java.nio.file.Path
 
 class VersionedSourceTest {
@@ -74,6 +75,45 @@ class VersionedSourceTest {
     }
 
     @Test
+    fun keepsOnlyCurrentAbsoluteDocumentsAndReleasesAClosedProjectBinding() {
+        val scene = source("Scene", "val lighting = keyLight()")
+        val snapshots = DocumentSnapshots()
+        val revision = scene.target.workspace
+        val relative = scene.copy(uri = URI.create("src/main/sarga/Scene.sarga"))
+        assertEquals("analysis.stale", failure(snapshots.replace(relative)))
+        assertEquals("analysis.stale", failure(snapshots.replace(scene.copy(version = -1))))
+        assertEquals(Result.Success(Unit), snapshots.replace(scene))
+        assertEquals(Result.Success(Unit), snapshots.replace(scene))
+        assertTrue(snapshots.accepts(scene))
+        assertTrue(snapshots.matches(revision, span(scene, 0, scene.text.length)))
+        assertFalse(snapshots.matches(revision, span(scene.copy(version = scene.version - 1), 0, 3)))
+        assertFalse(snapshots.matches(revision, span(scene, 0, scene.text.length + 1)))
+        assertFalse(snapshots.matches(revision.copy(revision = 2L), span(scene, 0, 3)))
+        val onDiskOnly = source("Mesh", "val parts = listOf(\"body\")")
+        assertTrue(snapshots.matches(revision, span(onDiskOnly, 0, 3)))
+
+        snapshots.remove(scene)
+        val reopened = scene.copy(target = scene.target.copy(dialect = SourceDialect.JAVA), version = 0)
+        assertEquals(Result.Success(Unit), snapshots.replace(reopened))
+        assertTrue(snapshots.accepts(reopened))
+    }
+
+    @Test
+    fun interpretsOffsetsAsUtf16AndPreservesCompleteUnicodeCharacters() {
+        val text = "val flower = \"🌸\""
+        val flower = text.indexOf("🌸")
+        assertTrue(text.containsOffset(0))
+        assertTrue(text.containsOffset(text.length))
+        assertTrue(text.containsOffset(flower))
+        assertFalse(text.containsOffset(flower + 1))
+        assertTrue(text.containsOffset(flower + 2))
+        assertFalse(text.containsOffset(-1))
+        assertFalse(text.containsOffset(text.length + 1))
+        assertTrue(text.containsRange(Range(flower, flower + 2)))
+        assertFalse(text.containsRange(Range(flower, flower + 1)))
+    }
+
+    @Test
     fun `accepts an atomic review across current documents and rejects stale versions and overlapping edits`() {
         val model = source("Model", "model🌸()")
         val scene = source("Scene", "model()")
@@ -90,6 +130,12 @@ class VersionedSourceTest {
         assertEquals("analysis.edit-stale", failure(validator.validate(split, snapshots)))
         val overlap = rename.copy(changes = rename.changes + SourceEdit(span(model, 1, 3), "parts"))
         assertEquals("analysis.edit-overlap", failure(validator.validate(overlap, snapshots)))
+        val sameAnchor = rename.copy(changes = rename.changes + SourceEdit(span(model, 0, 0), "preview"))
+        assertEquals("analysis.edit-overlap", failure(validator.validate(sameAnchor, snapshots)))
+        val adjacent = rename.copy(changes = rename.changes + SourceEdit(span(model, 5, 7), ""))
+        assertEquals(Result.Success(adjacent), validator.validate(adjacent, snapshots))
+        val wrongDialect = rename.copy(target = model.target.copy(dialect = SourceDialect.JAVA))
+        assertEquals("analysis.edit-stale", failure(validator.validate(wrongDialect, snapshots)))
         snapshots.replace(scene.copy(version = scene.version + 1, text = "val updated = true"))
         assertEquals("analysis.edit-stale", failure(validator.validate(rename, snapshots)))
         snapshots.remove(model)

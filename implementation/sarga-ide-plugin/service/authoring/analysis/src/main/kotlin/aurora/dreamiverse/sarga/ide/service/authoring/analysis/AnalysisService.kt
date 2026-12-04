@@ -18,29 +18,13 @@ class AnalysisService(private val language: SdkLanguageAccess) : AnalysisPort {
     override fun update(source: SourceSnapshot): Result<AnalysisResult> {
         val replaced = snapshots.replace(source)
         if (replaced is Result.Failure) return replaced
-        return evaluate(source, { language.analyse(source) }) { result ->
-            val annotations = result.semanticTokens + result.outline + result.hints
-            val spans = result.diagnostics.mapNotNull { it.authored } + annotations.map { it.source }
-            if (result.source != source || result.folds.any { !source.text.containsRange(it) } ||
-                spans.any { !snapshots.matches(source.target.workspace, it) }) {
-                invalid()
-            } else {
-                Result.success(result)
-            }
-        }
+        return evaluate(source, { language.analyse(source) }) { result -> validateAnalysis(source, result, snapshots) }
     }
 
     override fun symbols(source: SourceSnapshot, offset: Int): Result<SemanticContext> {
         if (!source.text.containsOffset(offset)) return invalidPosition()
         return evaluate(source, { language.symbols(source, offset) }) { context ->
-            if (context.source != source || context.offset != offset) return@evaluate invalid()
-            val validSymbols = context.symbols.filter { item ->
-                val changes = listOfNotNull(item.edit) + item.additionalEdits
-                item.placeholders.all(item.insertion::containsRange) &&
-                    changes.all { it.span.uri == source.uri } &&
-                    edits.validate(EditPlan(source.target, changes, emptyList()), snapshots) is Result.Success
-            }
-            Result.success(context.copy(symbols = validSymbols))
+            edits.validateSymbols(source, offset, context, snapshots)
         }
     }
 
@@ -58,13 +42,13 @@ class AnalysisService(private val language: SdkLanguageAccess) : AnalysisPort {
         val source = query.source
         val scoped = query.copy(relatedDocuments = snapshots.relatedTo(source))
         return evaluate(source, { language.edit(scoped) }) { plan ->
-            if (plan.target == source.target) edits.validate(plan, snapshots) else invalid()
+            edits.validateReview(source.target, plan, snapshots)
         }
     }
 
     override fun close(source: SourceSnapshot) = snapshots.remove(source)
 
-    private inline fun <T> evaluate(
+    private fun <T> evaluate(
         source: SourceSnapshot,
         run: () -> Result<T>,
         validate: (T) -> Result<T>,
@@ -84,9 +68,25 @@ class AnalysisService(private val language: SdkLanguageAccess) : AnalysisPort {
         query.offset?.let(query.source.text::containsOffset) != false &&
             query.selection?.let(query.source.text::containsRange) != false
 
-    private fun invalid(): Result.Failure =
-        analysisFailure("analysis.invalid-result", "The SDK returned annotations for a different source revision or invalid ranges.")
-
     private fun invalidPosition(): Result.Failure =
         analysisFailure("analysis.position", "Choose an offset or selection within the current document.")
 }
+
+internal fun validateAnalysis(
+    source: SourceSnapshot,
+    result: AnalysisResult,
+    snapshots: DocumentSnapshots,
+): Result<AnalysisResult> {
+    val annotations = result.semanticTokens + result.outline + result.hints
+    val spans = result.diagnostics.mapNotNull { it.authored } + annotations.map { it.source }
+    if (result.source != source ||
+        result.folds.any { !source.text.containsRange(it) } ||
+        spans.any { !snapshots.matches(source.target.workspace, it) }
+    ) {
+        return invalidAnalysisResult()
+    }
+    return Result.success(result)
+}
+
+internal fun invalidAnalysisResult(): Result.Failure =
+    analysisFailure("analysis.invalid-result", "The SDK returned annotations for a different source revision or invalid ranges.")
