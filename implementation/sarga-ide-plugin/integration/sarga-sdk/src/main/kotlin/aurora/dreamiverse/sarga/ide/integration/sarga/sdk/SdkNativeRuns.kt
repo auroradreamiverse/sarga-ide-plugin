@@ -90,22 +90,7 @@ internal class SdkNativeRuns(
         }
 
     fun stop(run: RunRef): Result<Unit> =
-        sdkRunResult {
-            val retained = find(run)
-            when (val reply = retained.requests.query("run.control", nativeRunControl(run, "stop"))) {
-                is Result.Failure -> {
-                    reply
-                }
-
-                is Result.Success -> {
-                    require(
-                        sdkIdeText(reply.value, "runId") == run.nativeRunId &&
-                            sdkIdeText(reply.value, "roleId") == run.role,
-                    ) { "Sarga acknowledged a different run control request." }
-                    Result.success(Unit)
-                }
-            }
-        }
+        sdkRunResult { find(run).requests.stopRun(checkNotNull(run.nativeRunId), run.role) }
 
     fun inputs(run: RunRef): Result<LaunchRequest> =
         sdkRunResult {
@@ -200,6 +185,23 @@ internal class SdkNativeRuns(
             }
     }
 }
+
+internal fun SdkIdeRequests.stopRun(
+    runId: String,
+    role: String,
+): Result<Unit> =
+    when (val reply = query("run.control", mapOf("runId" to runId, "roleId" to role, "action" to "stop"))) {
+        is Result.Failure -> {
+            reply
+        }
+
+        is Result.Success -> {
+            require(sdkIdeText(reply.value, "runId") == runId && sdkIdeText(reply.value, "roleId") == role) {
+                "Sarga acknowledged a different run control request."
+            }
+            Result.success(Unit)
+        }
+    }
 
 private fun nativeRunControl(
     run: RunRef,

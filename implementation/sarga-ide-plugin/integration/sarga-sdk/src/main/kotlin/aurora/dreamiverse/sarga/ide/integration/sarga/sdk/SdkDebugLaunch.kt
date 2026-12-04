@@ -87,12 +87,18 @@ internal class SdkDebugLaunch(
                     diagnostics = sdkIdeDiagnostics(event),
                 )
             }
-        if (sdkIdeText(terminal, "status") != "ok") return Result.failure(sdkIdeDiagnostics(terminal))
+        operation
+            .ideFailure(terminal, "sdk.debug-launch", "Sarga ended debugger launch without a stop or diagnostic.")
+            ?.let { return it }
         val session = terminal.required("result")
+        require(sdkIdeText(session, "ownerGeneration") == selected.review.hostGeneration) {
+            "Sarga returned a configuration stop from a different SDK owner."
+        }
         val binding = session.required("binding")
-        val run = runRef(selected, reference.id, operation.id, binding)
+        val nativeRunId = sdkIdeText(binding, "runId")
         var retained = false
         try {
+            val run = runRef(selected, reference.id, operation.id, binding)
             val selectedRun = SdkRunBinding(channel, run, run.nativeBinding?.worldId)
             require(
                 sdkIdeText(session, "mode") == "interactive" &&
@@ -106,14 +112,24 @@ internal class SdkDebugLaunch(
             }
             return accepted
         } finally {
-            if (!retained) {
-                runCatching {
-                    selected.requests.query(
-                        "run.control",
-                        mapOf("runId" to checkNotNull(run.nativeRunId), "roleId" to run.role, "action" to "stop"),
-                    )
-                }
+            if (!retained) stopUnadoptedRun(selected, nativeRunId, operation)
+        }
+    }
+
+    private fun stopUnadoptedRun(
+        selected: SdkReviewedRun,
+        runId: String,
+        operation: SdkOperation<DebugSnapshot>,
+    ) {
+        val cleanup =
+            runCatching { selected.requests.stopRun(runId, selected.role) }.getOrElse { failure ->
+                sdkFailure(
+                    "sdk.debug-launch-stop",
+                    failure.message ?: "Sarga could not stop the rejected debugger launch.",
+                )
             }
+        if (cleanup is Result.Failure) {
+            operation.publish("configuration", OperationPhase.RUNNING, diagnostics = cleanup.diagnostics)
         }
     }
 

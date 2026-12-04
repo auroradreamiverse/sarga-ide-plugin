@@ -76,11 +76,8 @@ internal class SdkNativeDebugger(
                 val operation = started.value
                 cancelThrough(operation::cancel)
                 val completed = operation.observe {}
-                if (sdkIdeText(completed, "status") != "ok") {
-                    Result.failure(sdkIdeDiagnostics(completed))
-                } else {
-                    acceptAttachment(run, binding, completed.required("result"), isCancelled)
-                }
+                ideFailure(completed, "sdk.debug-attach", "Sarga ended attachment without a debugger or diagnostic.")
+                    ?: acceptAttachment(run, binding, completed.required("result"), isCancelled)
             }
         }
     }

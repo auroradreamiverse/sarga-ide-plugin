@@ -32,15 +32,9 @@ internal class SdkRunInstallation(
             reference.observe { event ->
                 operation.publish("install", OperationPhase.RUNNING, diagnostics = sdkIdeDiagnostics(event))
             }
-        val status = sdkIdeText(terminal, "status")
-        if (status != "ok") {
-            val diagnostics = sdkIdeDiagnostics(terminal)
-            return when {
-                diagnostics.isNotEmpty() -> Result.failure(diagnostics)
-                status == "cancelled" -> sdkCancelled()
-                else -> sdkFailure("sdk.run-install", "Sarga ended installation without a receipt or diagnostic.")
-            }
-        }
+        operation
+            .ideFailure(terminal, "sdk.run-install", "Sarga ended installation without a receipt or diagnostic.")
+            ?.let { return it }
         val receipt = decode(terminal.required("result"))
         val installed =
             RunSession(

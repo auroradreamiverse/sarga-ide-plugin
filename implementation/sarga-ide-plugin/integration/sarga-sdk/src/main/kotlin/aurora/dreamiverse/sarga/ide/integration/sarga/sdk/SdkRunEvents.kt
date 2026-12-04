@@ -37,7 +37,7 @@ internal class SdkRunEvents(
                 "cancelled" -> OperationPhase.CANCELLED
                 else -> OperationPhase.FAILED
             }
-        val snapshot = terminal.get("result")?.let { session(it, phase, onRun) }
+        val snapshot = terminal.get("result")?.takeUnless(JsonNode::isNull)?.let { session(it, phase, onRun) }
         val output = snapshot?.outputs.orEmpty() + snapshot?.logs.orEmpty()
         val result =
             if (phase == OperationPhase.COMPLETED) {
@@ -61,7 +61,7 @@ internal class SdkRunEvents(
     ) {
         val phase = OperationPhase.RUNNING
         val state = sdkIdeText(event, "state")
-        val snapshot = event.get("result")?.let { session(it, phase, onRun) }
+        val snapshot = event.get("result")?.takeUnless(JsonNode::isNull)?.let { session(it, phase, onRun) }
         operation.publish(state, phase, snapshot, snapshot?.outputs.orEmpty(), sdkIdeDiagnostics(event))
     }
 
@@ -102,7 +102,7 @@ internal class SdkRunEvents(
     }
 
     private fun rememberInstallation(record: JsonNode) {
-        val receipt = record.get("installation")?.let(SdkRunInstallation(review)::decode)
+        val receipt = record.get("installation")?.takeUnless(JsonNode::isNull)?.let(SdkRunInstallation(review)::decode)
         val id = record.path("installReceiptId").textValue() ?: receipt?.receiptId ?: return
         require(installReceiptId == null || installReceiptId == id) {
             "Sarga changed the install receipt of the launched role."
@@ -124,7 +124,12 @@ internal class SdkRunEvents(
     ) {
         val previous = role
         val runId = sdkIdeText(record, "runId")
-        val binding = record.get("debugBinding")?.let { nativeBinding(it, runId, process) }
+        val binding =
+            record
+                .get(
+                    "debugBinding",
+                )?.takeUnless(JsonNode::isNull)
+                ?.let { nativeBinding(it, runId, process) }
         val current =
             RunRef(
                 operation.id,
@@ -172,7 +177,7 @@ internal class SdkRunEvents(
             sdkIdeText(record, "buildFingerprint"),
             sdkIdeText(record, "destinationId"),
             sdkIdeText(record, "roleId"),
-            record.get("worldId")?.let { sdkIdeText(record, "worldId") },
+            record.get("worldId")?.takeUnless(JsonNode::isNull)?.let { sdkIdeText(record, "worldId") },
         )
     }
 

@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import com.fasterxml.jackson.databind.JsonNode
 
@@ -74,4 +75,26 @@ internal class SdkIdeOperation(
         require(reply.exitCode == expected) { "Sarga returned an inconsistent operation exit status." }
         return completion
     }
+}
+
+/** Carries the terminal phase and diagnostics for SDK operations that return no partial results. */
+internal fun <T> SdkOperation<T>.ideFailure(
+    terminal: JsonNode,
+    code: String,
+    message: String,
+): Result.Failure? {
+    val status = sdkIdeText(terminal, "status")
+    if (status == "ok") return null
+    val cancelled = status == "cancelled"
+    val diagnostics =
+        sdkIdeDiagnostics(terminal).ifEmpty {
+            if (cancelled) {
+                listOf(sdkDiagnostic(SDK_CANCELLED_CODE, "The Sarga SDK operation was cancelled."))
+            } else {
+                listOf(sdkDiagnostic(code, message))
+            }
+        }
+    val failure = Result.Failure(diagnostics)
+    if (cancelled) finishNative(OperationPhase.CANCELLED, failure, emptyList(), diagnostics)
+    return failure
 }

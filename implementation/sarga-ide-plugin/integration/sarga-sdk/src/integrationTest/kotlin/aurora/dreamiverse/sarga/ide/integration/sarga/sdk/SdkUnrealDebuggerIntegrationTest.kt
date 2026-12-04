@@ -17,6 +17,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 
 /** Uses a writable Course fixture with its authored launch and generated standalone project. */
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
@@ -30,9 +31,11 @@ class SdkUnrealDebuggerIntegrationTest {
         SargaSdkAdapter().use { sdk ->
             val archive = fixture.archive(sdk)
             val launch = fixture.launch(archive).copy(destinationId = "desktop-standalone", debug = true)
+            courseValue(sdk.checkManagedAttach(fixture.target, launch.destinationId))
             val request = DebugLaunchRequest(launch, fixture.grant("debug.launch"))
             val initial = courseValue(courseTerminal(sdk.launch(request)))
             val run = initial.run
+            val process = ProcessHandle.of(run.processId.toLong()).orElseThrow()
             try {
                 assertEquals(archive, run.build)
                 assertEquals("main", run.role)
@@ -43,9 +46,10 @@ class SdkUnrealDebuggerIntegrationTest {
                 val threads = courseValue(sdk.command(command(initial, "threads"))).threads
                 assertTrue(threads.any { it.id == stopped })
                 courseValue(sdk.detach(run))
-                assertTrue(ProcessHandle.of(run.processId.toLong()).orElseThrow().isAlive)
+                assertTrue(process.isAlive)
             } finally {
                 courseValue(sdk.stop(run))
+                process.onExit().get(COURSE_STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             }
         }
     }
@@ -217,3 +221,5 @@ class SdkUnrealDebuggerIntegrationTest {
             variablesReference = reference,
         )
 }
+
+private const val COURSE_STOP_TIMEOUT_SECONDS = 15L

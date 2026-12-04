@@ -133,6 +133,51 @@ class SdkRunEventsTest {
         assertEquals(OperationPhase.CANCELLED, observation.events.last().phase)
     }
 
+    @Test
+    fun keepsNativeReadinessWhenProgressOmitsItsSnapshotOrOptionalEvidence() {
+        val first = snapshot(records.first())
+        first.putNull("installation")
+        val binding = first.required("debugBinding") as ObjectNode
+        binding.putNull("worldId")
+        val ready = snapshot(records[1])
+        ready.putNull("installation")
+        val progress = records[1].deepCopy().put("state", "waiting-for-native-readiness")
+        progress.putNull("result")
+        val sequence = records[1].required("sequence").longValue()
+        progress.put("sequence", sequence)
+        records[1].put("sequence", sequence + 1)
+
+        val observed = observe(listOf(records.first(), progress) + records.drop(1), 130)
+
+        assertNull(observed.events.single { it.stage == "waiting-for-native-readiness" }.snapshot)
+        assertNull(
+            observed.roles
+                .first()
+                .nativeBinding
+                ?.worldId,
+        )
+        assertEquals(
+            "/Game/Course",
+            observed.roles
+                .last()
+                .nativeBinding
+                ?.worldId,
+        )
+        assertEquals(OperationPhase.CANCELLED, observed.events.last().phase)
+    }
+
+    @Test
+    fun retainsTheProvenBindingAndNativeDiagnosticWhenFinalEvidenceIsNull() {
+        val terminal = records.last().putNull("result")
+        snapshot(records[1]).putNull("debugBinding")
+        val observed = observe(records.dropLast(1) + listOf(terminal), 130)
+
+        val initial = observed.roles.first()
+        assertEquals(initial, observed.roles.single())
+        assertEquals(OperationPhase.CANCELLED, observed.events.last().phase)
+        assertEquals("RUN_LAUNCH", (observed.events.last().terminal as Result.Failure).diagnostics.single().code)
+    }
+
     @ParameterizedTest
     @ValueSource(strings = ["buildReceiptId", "inputDigest", "destinationId", "entryId", "roleId", "operationId"])
     fun refusesAResponseForAnotherLaunchSelection(field: String) {
