@@ -7,6 +7,7 @@ dependencies {
     testImplementation(project(":sarga-ide-plugin:authoring.analysis"))
     testImplementation(project(":sarga-ide-plugin:authoring.completion"))
     testImplementation(project(":sarga-ide-plugin:integration.sarga-sdk"))
+    testImplementation(libs.jackson.databind)
     "integrationTestImplementation"(project(":sarga-ide-plugin:authoring.analysis"))
     "integrationTestImplementation"(project(":sarga-ide-plugin:authoring.completion"))
     "integrationTestImplementation"(project(":sarga-ide-plugin:integration.sarga-sdk"))

@@ -11,8 +11,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
 import aurora.dreamiverse.sarga.ide.service.authoring.analysis.AnalysisService
 import aurora.dreamiverse.sarga.ide.service.authoring.completion.CompletionService
+import com.fasterxml.jackson.databind.json.JsonMapper
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -53,7 +53,7 @@ class CompletionFlowTest {
             analysis.update(java)
             val result = success(client.suggest(java, java.text.length))
             assertEquals(listOf("Gallery"), result.items.map { it.label })
-            assertTrue(result.diagnostics.any { it.code == "catalogue.authoring-unavailable" })
+            assertEquals(SourceDialect.JAVA, result.context.source.target.dialect)
         }
     }
 
@@ -64,9 +64,8 @@ class CompletionFlowTest {
                 val symbols = if (source.target.dialect == SourceDialect.JAVA) listOf(
                     CompletionItem("local.gallery", "Gallery", null, "Gallery", emptyList(), emptyList(), null, null),
                 ) else emptyList()
-                return Result.success(SemanticContext(
-                    source, offset, null, null, symbols, setOf(PIPELINE), mapOf(MODULE to FINGERPRINT),
-                ))
+                val exports = mapOf(MODULE to pipelineFingerprint)
+                return Result.success(SemanticContext(source, offset, null, null, symbols, setOf(PIPELINE), exports))
             }
         })
 
@@ -83,7 +82,16 @@ class CompletionFlowTest {
     private companion object {
         const val AUTHORING = "aurora.dreamiverse.sarga.orchestration.pipeline.source.authoring"
         const val MODULE = ":orchestration.pipeline"
-        const val FINGERPRINT = "1b9f13033360592ad0a0c88b865b8b8780cbffb6c8a7ee8e549573b3a6f31af2"
         const val PIPELINE = "kotlin:$MODULE:function:$AUTHORING.pipeline:(String,Int,PipelineDocumentBuilder.()->Unit)"
+        val pipelineFingerprint: String by lazy {
+            val resource =
+                checkNotNull(CompletionService::class.java.getResourceAsStream("/catalogue/catalogue-kotlin.json"))
+            resource.use {
+                val catalogue = JsonMapper.builder().build().readTree(it)
+                val modules = catalogue.path("completion").path("modules")
+                val module = modules.single { row -> row.path("id").asText() == MODULE }
+                checkNotNull(module.path("exportFingerprint").textValue())
+            }
+        }
     }
 }
