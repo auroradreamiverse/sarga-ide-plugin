@@ -73,10 +73,17 @@ internal class SdkIdeSession(
             sdkFailure("sdk.ide-request", failure, "The selected Sarga SDK could not answer the IDE request.")
         }
 
-    fun projectRequests(target: TargetRef): SdkIdeRequests {
+    fun projectRequests(
+        target: TargetRef,
+        includeTarget: Boolean = true,
+    ): SdkIdeRequests {
         require(target.workspace == channel.workspace) { "Select the active IDE workspace revision." }
         val graph = requireNotNull(declarationsRevision()) { "Native operations require sarga.project.json." }
-        return targetRequests(target, graph)
+        return if (includeTarget) {
+            targetRequests(target, graph)
+        } else {
+            requests(target.dialect, mapOf("graphRevision" to graph, "moduleId" to target.module))
+        }
     }
 
     fun buildCatalogueRequests(target: TargetRef): SdkIdeRequests {

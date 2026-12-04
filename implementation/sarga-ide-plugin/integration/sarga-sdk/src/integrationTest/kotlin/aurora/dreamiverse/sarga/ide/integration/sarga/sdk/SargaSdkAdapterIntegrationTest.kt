@@ -96,8 +96,9 @@ class SargaSdkAdapterIntegrationTest {
                     "contextual completion",
                 )
             val common = explicit.available.filterNot { it.startsWith("editor.") || it in editorFeatures }.toSet()
-            assertEquals(common, java.available)
-            assertEquals("sdk.unsupported", java.unavailable.getValue("java authoring").code)
+            assertEquals(common + setOf("editor.analyze", "source analysis"), java.available)
+            assertTrue("source analysis" !in java.unavailable)
+            assertTrue(java.unavailable.keys.containsAll(editorFeatures - "source analysis"))
         }
     }
 

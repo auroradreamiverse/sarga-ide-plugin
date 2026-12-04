@@ -9,6 +9,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaTimebase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import com.fasterxml.jackson.databind.JsonNode
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -72,7 +73,11 @@ internal class SdkMediaPresentation(
         val items = pages.rows.map { mediaItem(request, it) }
         val available = items.filter { it.availability == "available" }
         val selected = available.singleOrNull() ?: items.singleOrNull()
-        val preview = selected?.preview ?: sourcePreview(request, current, selected)
+        val preview =
+            when (val result = selectedPreview(request, current, selected)) {
+                is Result.Failure -> return result
+                is Result.Success -> result.value
+            }
         val variants = available.mapNotNull { it.receipt }.distinct()
         val nativeRender = renderCapabilities(current)
         val playback = selected?.controls.orEmpty() + nativeRender.available
@@ -112,6 +117,83 @@ internal class SdkMediaPresentation(
                 timebase = timebase,
                 availableRanges = selected?.ranges.orEmpty(),
             ),
+        )
+    }
+
+    private fun selectedPreview(
+        request: MediaRequest,
+        current: ArtefactView,
+        item: MediaItem?,
+    ): Result<ArtefactRef?> {
+        val frame = request.firstFrame?.takeIf { it == request.lastFrame }
+        val bundle = item?.receipt
+        return if (frame != null && item?.availability == "available" && bundle?.format == UNREAL_STORYBOARD_MEDIA) {
+            openStoryboardFrame(bundle, item, frame)
+        } else {
+            Result.success(item?.preview ?: sourcePreview(request, current, item))
+        }
+    }
+
+    private fun openStoryboardFrame(
+        bundle: ArtefactRef,
+        item: MediaItem,
+        frame: Long,
+    ): Result<ArtefactRef> {
+        val retained = checkNotNull(item.retainedRange) { "Sarga omitted the retained Unreal frame range." }
+        require(retained.unit == "frames" && frame in retained.start until retained.endExclusive) {
+            "Sarga did not report the requested frame in the retained Unreal range."
+        }
+        val ordinal = Math.subtractExact(frame, retained.start)
+        val pin = mapOf("receiptId" to checkNotNull(bundle.receiptId), "digest" to bundle.identity)
+        val selection =
+            mapOf(
+                "bundle" to pin,
+                "passId" to checkNotNull(item.pass),
+                "profileId" to checkNotNull(item.profile),
+                "ordinal" to ordinal,
+            )
+        return when (val response = requests.query("media.frames.open", selection)) {
+            is Result.Failure -> response
+            is Result.Success -> Result.success(readStoryboardFrame(bundle, response.value, frame, item))
+        }
+    }
+
+    private fun readStoryboardFrame(
+        bundle: ArtefactRef,
+        reply: JsonNode,
+        frame: Long,
+        item: MediaItem,
+    ): ArtefactRef {
+        val reference = reply.required("bundle")
+        val position = reply.required("timelinePosition")
+        require(
+            sdkIdeText(reference, "receiptId") == bundle.receiptId &&
+                sdkIdeText(reference, "digest") == bundle.identity &&
+                sdkIdeText(reply, "passId") == item.pass &&
+                sdkIdeText(reply, "profileId") == item.profile &&
+                reply.mediaLong("sourceFrame") == frame &&
+                position.mediaLong("nativeFrame") == frame &&
+                mediaTimebase(position.required("clock")) == item.timebase,
+        ) { "Sarga returned a different frame selection." }
+
+        val content = reply.required("content")
+        val uri = URI.create(sdkIdeText(content, "uri"))
+        val file = Path.of(uri).toRealPath()
+        val directory = Path.of(bundle.uri).toRealPath()
+        val identity = sdkIdeText(content, "digest")
+        require(
+            directory.startsWith(scope.root) &&
+                file.startsWith(directory) &&
+                Files.isRegularFile(file, NOFOLLOW_LINKS) &&
+                artefactDigest(file) == identity,
+        ) { "The saved frame is unavailable or changed." }
+        return ArtefactRef(
+            file.toUri(),
+            sdkIdeText(reply, "format"),
+            identity,
+            bundle.target,
+            bundle.producer,
+            bundle.source,
         )
     }
 
@@ -175,6 +257,11 @@ internal class SdkMediaPresentation(
             }
         val timebase = row.get("timebase")?.let(::mediaTimebase)
         val ranges = row.items("availableRanges").map(::mediaRange)
+        val retainedRange =
+            candidate?.takeIf { it.format == UNREAL_STORYBOARD_MEDIA }?.let {
+                val evidence = row.required("previewReceipt").required("media")
+                evidence.items("ranges").singleOrNull()?.let(::mediaRange)
+            }
         require(ranges.all { it.unit == timebase?.unit }) { "Sarga returned a different media timebase." }
         return MediaItem(
             state,
@@ -186,11 +273,16 @@ internal class SdkMediaPresentation(
             ranges,
             row.strings("controls").toSet(),
             sdkAssetSettings(row.required("effectiveSettings")),
+            retainedRange,
         )
     }
 
     private fun localFile(ref: ArtefactRef): Boolean =
         ref.uri.takeIf { it.scheme == "file" }?.let { Files.isRegularFile(Path.of(it), NOFOLLOW_LINKS) } == true
+
+    private companion object {
+        const val UNREAL_STORYBOARD_MEDIA = "unreal.storyboard.media"
+    }
 
     private data class MediaPages(
         val revision: String,
@@ -207,6 +299,7 @@ internal class SdkMediaPresentation(
         val ranges: List<MediaRange>,
         val controls: Set<String>,
         val settings: Map<String, String>,
+        val retainedRange: MediaRange?,
     )
 }
 

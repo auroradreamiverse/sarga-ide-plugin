@@ -64,7 +64,7 @@ SdkIdeSession: "SdkIdeSession" {
   "- host: Host?": ""
   "+ request(target, operation, payload, projectScoped) → Result<JsonNode>": ""
   "+ capabilities(target, operations, requireTarget) → Result<CapabilitySet>": ""
-  "+ projectRequests(target) → SdkIdeRequests": ""
+  "+ projectRequests(target, includeTarget) → SdkIdeRequests": ""
   "- open() → Host": ""
 }
 

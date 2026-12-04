@@ -3,7 +3,6 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 
 /** Discovers the selected SDK's operations and projects their availability into the editor's target model. */
@@ -26,11 +25,7 @@ internal class SdkTargetCapabilities(
                 "typed storyboard catalogue",
                 "board-scoped storyboard production",
                 "device testing",
-            ).plus(authoring.values).plus(execution.values).associateWith(::unavailable).toMutableMap()
-        if (target.dialect == SourceDialect.JAVA) {
-            gaps["java authoring"] =
-                sdkDiagnostic("sdk.unsupported", "The installed Sarga SDK has no public Java authoring command.")
-        }
+            ).plus(authoring.values).plus(execution.values).associateWith { unavailable(it) }.toMutableMap()
         if ("ide" in channel.commands) {
             val scope = resolve(target)
             merge(scope, authoring, requireTarget = false, available, gaps)
@@ -81,15 +76,25 @@ internal class SdkTargetCapabilities(
                         available.add(feature)
                         gaps.remove(feature)
                     } else {
-                        gaps[feature] = result.value.unavailable[operation] ?: unavailable(feature)
+                        gaps[feature] = result.value.unavailable[operation] ?: unavailable(feature, operation)
                     }
                 }
             }
         }
     }
 
-    private fun unavailable(feature: String): Diagnostic =
-        sdkDiagnostic("sdk.unsupported", "The IDE cannot use $feature with the selected Sarga SDK.")
+    private fun unavailable(
+        feature: String,
+        operation: String? = null,
+    ): Diagnostic =
+        if (operation == NATIVE_EDITOR_OPEN) {
+            sdkDiagnostic(
+                "ASSET_EDITOR_UNAVAILABLE",
+                "Select a current Unreal project or asset receipt to open in the native editor.",
+            )
+        } else {
+            sdkDiagnostic("sdk.unsupported", "The IDE cannot use $feature with the selected Sarga SDK.")
+        }
 
     private companion object {
         const val NATIVE_EDITOR_OPEN = "assets.editor.open"

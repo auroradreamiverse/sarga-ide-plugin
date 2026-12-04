@@ -17,7 +17,7 @@ internal class SdkResolvedPipeline(
     fun graph(
         scope: SdkBuildScope,
         request: PipelineRequest,
-    ): Result<PipelineGraph> = graph(channel.ideAt(scope.root).projectRequests(scope.target), request)
+    ): Result<PipelineGraph> = graph(pipelineRequests(scope, request), request)
 
     fun scope(request: PipelineRequest): SdkBuildScope? =
         request.registration?.takeIf { it.runnable }?.let { saved.scope(request.target) }
@@ -28,7 +28,7 @@ internal class SdkResolvedPipeline(
         operation: SdkOperation<PipelineRun>,
         sourceCurrent: () -> Boolean,
     ): Result<PipelineRun> {
-        val requests = channel.ideAt(scope.root).projectRequests(scope.target)
+        val requests = pipelineRequests(scope, request)
         val pipeline = checkNotNull(request.registration).id
         return when (val live = graph(requests, request)) {
             is Result.Failure -> {
@@ -47,6 +47,15 @@ internal class SdkResolvedPipeline(
                 }
             }
         }
+    }
+
+    private fun pipelineRequests(
+        scope: SdkBuildScope,
+        request: PipelineRequest,
+    ): SdkIdeRequests {
+        val pipeline = checkNotNull(request.registration).id
+        val hasSeparateTarget = scope.target.sdkTargetId() != pipeline
+        return channel.ideAt(scope.root).projectRequests(scope.target, includeTarget = hasSeparateTarget)
     }
 
     private fun start(

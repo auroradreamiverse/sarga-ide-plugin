@@ -107,7 +107,7 @@ internal class SdkRunProvider(
             if (plan.destination.id != selection.destinationId) {
                 return@SdkOperation sdkFailure("sdk.run-selection", "Review the same destination before launch.")
             }
-            val checked = resolve(selection)
+            val checked = localRunRejection(channel, selection) ?: resolveLocal(selection, local())
             if (checked is Result.Failure) return@SdkOperation checked
             val build = plan.resolvedBuild
             if (plan != (checked as Result.Success).value || build == null) {
