@@ -250,6 +250,19 @@ export interface TestCaseRef {
         readonly destinationIds: readonly string[];
         readonly eligibleBuildIds?: readonly string[];
         readonly destinations?: readonly RunDestination[];
+        readonly cellChoices?: readonly {
+            readonly choiceId: string;
+            readonly toolchainId: string;
+            readonly toolchainRevision: string;
+            readonly roles: readonly string[];
+            readonly destinationId: string;
+            readonly destinationKind: string;
+            readonly evidenceMode: string;
+            readonly platform: string;
+            readonly abi: string;
+            readonly availability: string;
+            readonly prerequisites: readonly Diagnostic[];
+        }[];
         readonly source?: string;
     };
 }

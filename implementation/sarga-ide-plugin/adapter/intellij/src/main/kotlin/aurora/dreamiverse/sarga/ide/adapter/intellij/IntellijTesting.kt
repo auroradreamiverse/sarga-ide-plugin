@@ -117,12 +117,13 @@ internal class IntellijTesting(private val project: Project) {
         if (grant != null) {
             val request =
                 TestRunRequest(
-                    listOf(test),
+                    listOf(selection.reviewedCase ?: test),
                     selection.build,
                     selection.destinations,
                     grant,
                     selection.mode,
                     selection.roles,
+                    selection.choiceIds,
                 )
             execute(test, selection.destinations, request, SargaWorkflowServer::runTests)
         }
@@ -130,6 +131,18 @@ internal class IntellijTesting(private val project: Project) {
 
     private suspend fun selectNative(test: TestCaseRef): CaseSelection? {
         val native = checkNotNull(test.native) { "The selected case has no SDK test catalogue entry." }
+        val build = selectBuild(test.target, native.eligibleBuildIds) ?: return null
+        if (native.cellChoices != null) {
+            val cases = requests.query<List<TestCaseRef>>(build, SargaWorkflowServer::testsForBuild)
+            val reviewed = cases.singleOrNull { it.suite == test.suite && it.id == test.id } ?: return null
+            val offered = reviewed.native ?: return null
+            val choices = offered.cellChoices.orEmpty().filter { it.availability == "supported" && it.prerequisites.isEmpty() }
+            val choice = choices.singleOrNull() ?: requests.choose("Qualified Test Cell", choices) {
+                "${it.toolchainId} · ${it.destinationId} · ${it.roles.joinToString()} · ${it.evidenceMode} · ${it.platform}/${it.abi}"
+            } ?: return null
+            val destination = offered.destinations.singleOrNull { it.id == choice.destinationId } ?: return null
+            return CaseSelection(build, listOf(destination), choice.evidenceMode, choice.roles, reviewed, listOf(choice.choiceId))
+        }
         val mode =
             native.modes.singleOrNull() ?: requests.choose("Test Evidence Mode", native.modes) { it } ?: return null
         val available =
@@ -149,7 +162,7 @@ internal class IntellijTesting(private val project: Project) {
         return if (destinations.isEmpty() || roles.isEmpty()) {
             null
         } else {
-            selectBuild(test.target, native.eligibleBuildIds)?.let { CaseSelection(it, destinations, mode, roles) }
+            CaseSelection(build, destinations, mode, roles)
         }
     }
 
@@ -199,6 +212,8 @@ internal class IntellijTesting(private val project: Project) {
         val destinations: List<RunDestination> = emptyList(),
         val mode: String? = null,
         val roles: List<String> = emptyList(),
+        val reviewedCase: TestCaseRef? = null,
+        val choiceIds: List<String> = emptyList(),
     )
 
     private suspend fun show(

@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeTestChoice
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeTestCase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -115,8 +116,31 @@ internal class SdkTestCatalogue(
                             sdkIdeText(destination, "abi"), CapabilitySet(emptySet(), emptyMap(), revision),
                             prerequisites = sdkIdeDiagnostics(destination, "prerequisites"))
                     }.orEmpty(),
+                    row.get("cellChoices")?.map { testChoice(row, it) }?.also { choices ->
+                        require(choices.distinctBy { it.choiceId }.size == choices.size)
+                    },
                 ),
         )
+    }
+
+    private fun testChoice(case: JsonNode, row: JsonNode): NativeTestChoice {
+        for (field in listOf("suiteId", "caseId")) require(sdkIdeText(case, field) == sdkIdeText(row, field))
+        val roles = row.strings("roleIds")
+        val destination = sdkIdeText(row, "destinationId")
+        val mode = sdkIdeText(row, "evidenceMode")
+        val build = row.required("build")
+        val id = build.path("receiptId").textValue()
+        val digest = build.path("digest").textValue()
+        val availability = sdkIdeText(row, "availability")
+        require(availability in setOf("supported", "unsupported", "missingPrerequisites"))
+        require(roles.isNotEmpty() && case.strings("roleIds").containsAll(roles) &&
+            destination in case.strings("destinationIds") && mode in case.strings("modes"))
+        require((id == null) == (digest == null) && (id == null || id in case.strings("eligibleBuildIds") &&
+            checkNotNull(digest).matches(Regex("[0-9a-f]{64}"))))
+        return NativeTestChoice(sdkIdeText(row, "choiceId"), sdkIdeText(row, "toolchainId"),
+            sdkIdeText(row, "toolchainRevision"), roles, destination, sdkIdeText(row, "destinationKind"), mode,
+            sdkIdeText(row, "platform"), sdkIdeText(row, "abi"), sdkIdeText(build, "format"), id, digest,
+            availability, sdkIdeDiagnostics(row, "prerequisites"))
     }
 }
 

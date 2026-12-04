@@ -130,6 +130,25 @@ export class VsCodeTesting implements vscode.Disposable {
         if (!native) throw new Error("The selected case has no SDK test catalogue entry.");
         const build = await this.build(target, native.eligibleBuildIds ?? []);
         if (!build) return;
+        if (native.cellChoices) {
+            const catalogue = await this.requests.read<readonly TestCaseRef[]>("sarga/tests/discoverBuild", build);
+            const current = catalogue.find(row => row.suite === test.suite && row.id === test.id);
+            const choices = current?.native?.cellChoices?.filter(choice =>
+                choice.availability === "supported" && !choice.prerequisites.length) ?? [];
+            const selected = choices.length === 1 ? choices[0] : (await vscode.window.showQuickPick(choices.map(choice => ({
+                label: `${choice.toolchainId} · ${choice.destinationId}`,
+                description: `${choice.evidenceMode} · ${choice.roles.join(", ")} · ${choice.platform}/${choice.abi}`,
+                choice,
+            })), { title: "Qualified test cell" }))?.choice;
+            const destination = current?.native?.destinations?.find(option => option.id === selected?.destinationId);
+            if (!current || !selected || !destination) return;
+            const description = [`${test.suite} · ${test.id}`, build.identity, selected.evidenceMode,
+                selected.toolchainId, selected.roles.join(", "), selected.destinationId].join("\n");
+            const grant = await reviewGrant(target.workspace, "testing.run", target.graphFingerprint,
+                "Run the reviewed Sarga test cell?", description);
+            return grant && { method: "sarga/tests/run", input: { cases: [current], build, destinations: [destination],
+                mode: selected.evidenceMode, roleIds: selected.roles, choiceIds: [selected.choiceId], grant } };
+        }
         const mode = await this.choose("Test evidence mode", native.modes);
         if (!mode) return;
         const roles = await this.chooseRoles(test.roles);

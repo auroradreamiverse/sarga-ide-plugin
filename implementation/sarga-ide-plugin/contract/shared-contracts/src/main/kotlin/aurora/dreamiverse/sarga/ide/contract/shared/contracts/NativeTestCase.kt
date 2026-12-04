@@ -13,4 +13,22 @@ data class NativeTestCase(
     /** Declared source file when the SDK publishes its location. */
     val source: Uri? = null,
     val destinations: List<RunDestination> = emptyList(),
+    val cellChoices: List<NativeTestChoice>? = null,
+)
+
+data class NativeTestChoice(
+    val choiceId: String,
+    val toolchainId: String,
+    val toolchainRevision: String,
+    val roles: List<String>,
+    val destinationId: String,
+    val destinationKind: String,
+    val evidenceMode: String,
+    val platform: String,
+    val abi: String,
+    val buildFormat: String,
+    val buildReceiptId: String?,
+    val buildDigest: String?,
+    val availability: String,
+    val prerequisites: List<Diagnostic>,
 )

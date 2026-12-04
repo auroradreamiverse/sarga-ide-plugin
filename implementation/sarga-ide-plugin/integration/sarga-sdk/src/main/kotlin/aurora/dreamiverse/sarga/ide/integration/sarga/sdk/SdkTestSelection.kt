@@ -19,14 +19,30 @@ internal fun reviewedTests(
     val revision = native.map { it.catalogueRevision }.distinct().singleOrNull()
     val roles = request.roleIds.ifEmpty { selected.flatMap { it.roles }.distinct() }
     val mode = request.mode ?: selectedModes(selected).singleOrNull()
-    return if (
-        revision != null && mode != null &&
-        admits(request, build, selected, roles, mode)
-    ) {
-        ReviewedTestMatrix(build, revision, roles, mode)
-    } else {
-        null
+    if (revision == null || mode == null || !admits(request, build, selected, roles, mode)) return null
+    val currentChoices = selected.map { it.native?.cellChoices }
+    if (currentChoices.all { it == null }) {
+        return ReviewedTestMatrix(build, revision, roles, mode).takeIf { request.choiceIds.isEmpty() }
     }
+    val chosen = selected.flatMap { test ->
+        val options = test.native?.cellChoices ?: return null
+        request.destinations.map { destination ->
+            options.singleOrNull { choice ->
+                choice.availability == "supported" && choice.prerequisites.isEmpty() &&
+                    choice.destinationId == destination.id && choice.evidenceMode == mode &&
+                    choice.roles.toSet() == roles.toSet() && choice.buildFormat == build.format &&
+                    choice.buildReceiptId == build.receiptId && choice.buildDigest == build.identity
+            } ?: return null
+        }
+    }.map { it.choiceId }
+    if (request.choiceIds.isNotEmpty() && (request.choiceIds.distinct().size != request.choiceIds.size ||
+            request.choiceIds.toSet() != chosen.toSet())) return null
+    for (prior in request.cases) {
+        val pin = prior.native ?: continue
+        if (pin.cellChoices != null && build.receiptId in pin.eligibleBuildIds && pin.catalogueRevision != revision) return null
+    }
+    return ReviewedTestMatrix(build, revision, roles, mode, chosen)
+
 }
 
 private fun admits(

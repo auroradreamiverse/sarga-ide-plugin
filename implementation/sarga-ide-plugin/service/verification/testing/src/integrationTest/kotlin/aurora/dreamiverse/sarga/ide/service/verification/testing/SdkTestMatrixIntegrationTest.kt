@@ -36,7 +36,12 @@ class SdkTestMatrixIntegrationTest {
                 val providers = success(sdk.bind(target))
                 val build = compile(providers, target)
                 val testing = TestingService(providers.testing, gradle)
-                val cases = success(providers.testing.discover(target))
+                val cases = success(providers.testing.discover(target, build))
+                val choices = cases.map { test ->
+                    checkNotNull(test.native?.cellChoices).single { it.evidenceMode == "local-jvm" }
+                }
+                assertTrue(choices.all { it.destinationId == "local-desktop" && it.roles == listOf("main") &&
+                    it.buildReceiptId == build.receiptId && it.buildDigest == build.identity && it.availability == "supported" })
                 val destination =
                     success(providers.run.destinationOptions(RunDestinationQuery(target))).single {
                         it.id ==
@@ -44,7 +49,8 @@ class SdkTestMatrixIntegrationTest {
                     }
                 val grant =
                     ActionGrant(target.workspace, "testing.run", true, target.graphFingerprint, "reviewed units")
-                val request = TestRunRequest(cases, build, listOf(destination), grant, "local-jvm", listOf("main"))
+                val request = TestRunRequest(cases, build, listOf(destination), grant, "local-jvm", listOf("main"),
+                    choices.map { it.choiceId })
                 val events = testing.run(request).events().use { it.toList() }
                 assertEquals(OperationPhase.FAILED, events.last().phase)
                 val matrix = checkNotNull(events.lastOrNull { it.snapshot != null }?.snapshot)

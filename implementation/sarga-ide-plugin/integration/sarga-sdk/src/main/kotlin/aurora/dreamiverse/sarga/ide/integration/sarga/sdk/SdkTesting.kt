@@ -120,6 +120,7 @@ internal data class ReviewedTestMatrix(
     val revision: String,
     val roles: List<String>,
     val mode: String,
+    val choiceIds: List<String> = emptyList(),
 ) {
     fun start(request: TestRunRequest): Map<String, Any> =
         mapOf(
@@ -132,7 +133,7 @@ internal data class ReviewedTestMatrix(
             "settings" to emptyMap<String, String>(),
             "selectionRevision" to revision,
             "review" to testReview("test-matrix", revision),
-        )
+        ) + choiceIds.takeIf { it.isNotEmpty() }?.let { mapOf("choiceIds" to it) }.orEmpty()
 }
 
 private fun testReview(

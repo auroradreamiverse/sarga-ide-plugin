@@ -33,6 +33,7 @@ ReviewedTestMatrix: "ReviewedTestMatrix" {
   "+ revision: String": ""
   "+ roles: List<String>": ""
   "+ mode: String": ""
+  "+ choiceIds: List<String>": ""
   "+ start(request) → Map<String, Any>": ""
 }
 
@@ -50,7 +51,7 @@ SdkTestEvidence: "SdkTestEvidence" {
 
 SdkResultProvider -> SdkTesting: "tests"
 SdkResultProvider -> SdkTestEvidence: "evidence"
-SdkTesting -> SdkTestCatalogue: "discovers cases for the reviewed build"
+SdkTesting -> SdkTestCatalogue: "discovers qualified cells for the reviewed build"
 SdkTesting -> ReviewedTestMatrix: "pins approved choices"
 SdkTesting -> SdkTestMatrix: "observes and retries"
 SdkTestMatrix -> ReviewedTestMatrix: "correlates identity"
