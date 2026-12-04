@@ -166,11 +166,10 @@ internal class IntellijCreativeViews(
         val target = projects.activeTarget(file) ?: return
         val ref = chooseRef("Sarga Media Source", artefacts(target)) ?: return
         val base = MediaRequest(target, ref, null, null, null, null, null)
-        val view = requests.query<MediaView>(base, SargaWorkflowServer::preview)
         if (render) {
-            IntellijMediaViews(requests, views).render(base, view)
+            IntellijMediaViews(requests, views).render(base)
         } else {
-            views.media("Sarga Media", view)
+            views.media("Sarga Media", requests.query<MediaView>(base, SargaWorkflowServer::preview))
         }
     }
 

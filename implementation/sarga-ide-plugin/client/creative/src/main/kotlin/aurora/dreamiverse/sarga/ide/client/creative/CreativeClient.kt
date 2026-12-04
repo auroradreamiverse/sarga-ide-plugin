@@ -12,6 +12,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CreativeClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Duration
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRenderOptionsQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelinePort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
@@ -52,6 +53,7 @@ class CreativeClient(
 
     override fun produceBoard(request: StoryboardProductionRequest) = boards.produce(request)
     override fun runBoard(board: ArtefactRef, grant: ActionGrant) = boards.run(board, grant)
+    override fun renderOptions(request: MediaRenderOptionsQuery) = media.renderOptions(request)
     override fun preview(request: MediaRequest) = media.preview(request)
     override fun compareMedia(before: MediaView, after: MediaView) = media.compare(before, after)
     override fun seek(view: MediaView, time: Duration) = media.seek(view, time)

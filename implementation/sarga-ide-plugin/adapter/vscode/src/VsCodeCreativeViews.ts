@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { readSavedArtefacts } from "./SavedArtefacts";
 import {
-    ArtefactView, AssetView, DeliveryChannel, DeliveryPlan, DeliveryReceipt, MediaRequest, MediaView,
+    ArtefactView, AssetView, DeliveryChannel, DeliveryPlan, DeliveryReceipt, MediaRenderOption, MediaRequest, MediaView,
     PipelineEntry, PipelineGraph, PipelineRun, PipelineSlot, RenderResult, StoryboardAction, StoryboardView,
 } from "./CreativeProtocol";
 import { escapeHtml, ReadOnlyViews } from "./ReadOnlyViews";
@@ -275,34 +275,56 @@ export class VsCodeCreativeViews {
         const target = await this.projects.activeTarget(location);
         const ref = target && await this.pickArtefact(target);
         if (!target || !ref) return;
-        const view = await this.requests.read<MediaView>("sarga/media/preview", { target, source: ref });
         if (!render) {
+            const view = await this.requests.read<MediaView>("sarga/media/preview", { target, source: ref });
             this.play("Sarga media", view);
             return;
         }
-        if (!view.capabilities.available.includes("media.render")) {
-            throw new Error(view.capabilities.unavailable["media.render"]?.message ??
-                "The installed SDK has no reviewed render route for this media source.");
-        }
+        const options: MediaRenderOption[] = [];
+        const seen = new Set<string>();
+        let cursor: string | undefined;
+        do {
+            const page: Page<MediaRenderOption> = await this.requests.read("sarga/media/renderOptions",
+                { target, source: ref, cursor, limit: 50 });
+            options.push(...page.items);
+            cursor = page.next;
+            if (cursor && seen.has(cursor)) throw new Error("Sarga repeated a render-option cursor.");
+            if (cursor) seen.add(cursor);
+        } while (cursor);
+        const eligible = options.filter(option => option.prerequisites.length === 0);
+        if (!eligible.length) throw new Error(options.flatMap(option => option.prerequisites)[0]?.message ??
+            "The reviewed source has no eligible render option.");
+        const choice = await vscode.window.showQuickPick(eligible.map(option => ({
+            label: option.productId ?? option.passId, description: option.profileId,
+            detail: option.planes.join(", "), option,
+        })), { title: "Render product and profile" });
+        if (!choice) return;
+        const option = choice.option;
+        const valid = (frames: readonly [number, number]) => option.allowedRanges.some(interval =>
+            interval.start <= frames[0] && interval.endExclusive > frames[1]);
         const range = await vscode.window.showInputBox({
             title: "Render frame range", prompt: "Enter the first and last frame, for example 10:20",
-            validateInput: input => frameRange(input) ? undefined : "Enter two ordered whole frame numbers.",
+            validateInput: input => {
+                const frames = frameRange(input);
+                return frames && valid(frames) ? undefined : "Choose an ordered range inside the declared product interval.";
+            },
         });
         const frames = range && frameRange(range);
         if (!frames) return;
-        const pass = (await vscode.window.showInputBox({
-            title: "Declared render product", value: view.metadata.pass,
-        }))?.trim();
-        if (!pass) return;
-        const profile = (await vscode.window.showInputBox({
-            title: "Declared render profile", value: view.profile,
-        }))?.trim();
-        if (!profile) return;
+        const plan = await this.requests.read<Page<MediaRenderOption>>("sarga/media/renderOptions", {
+            target, source: ref, limit: 50, selection: {
+                optionId: option.optionId, optionRevision: option.optionRevision,
+                ranges: [{ unit: "frames", start: frames[0], endExclusive: frames[1] + 1 }],
+            },
+        });
+        const reviewed = plan.items[0];
+        if (plan.items.length !== 1 || !reviewed?.reviewPlan) throw new Error("Sarga returned no exact render review.");
         const grant = await reviewGrant(target.workspace, "media.render", target.graphFingerprint, "Render the selected range?",
-            `${ref.identity} · ${range} · ${pass} · ${profile}`);
+            `${ref.identity} · ${range} · ${reviewed.passId} · ${reviewed.profileId}`);
         if (!grant) return;
         const request: MediaRequest = {
-            target, source: ref, variant: pass, firstFrame: frames[0], lastFrame: frames[1], profile, grant,
+            target, source: ref, variant: reviewed.passId, firstFrame: frames[0], lastFrame: frames[1],
+            profile: reviewed.profileId, renderOption: reviewed, grant,
         };
         let evidence: RenderResult | undefined;
         try {
@@ -422,11 +444,11 @@ function summary(ref: ArtefactRef, fields: Readonly<Record<string, string>>, dia
 }
 
 function frameRange(input: string): readonly [number, number] | undefined {
-    const match = input.match(/^(\d+):(\d+)$/);
+    const match = input.match(/^(-?\d+):(-?\d+)$/);
     if (!match) return undefined;
     const start = Number(match[1]);
     const end = Number(match[2]);
-    return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start <= end ? [start, end] : undefined;
+    return Number.isSafeInteger(start) && Number.isSafeInteger(end + 1) && start <= end ? [start, end] : undefined;
 }
 
 function pipelineMarkup(graph: PipelineGraph): string {

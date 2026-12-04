@@ -4,6 +4,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRenderOption
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRenderOptionsQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
@@ -33,6 +36,18 @@ internal class SdkMedia(
                 is Result.Success -> {
                     SdkMediaPresentation(scope, requests(scope), saved).preview(request, current.value, range)
                 }
+            }
+        }
+
+    override fun renderOptions(request: MediaRenderOptionsQuery): Result<Page<MediaRenderOption>> =
+        sdkMediaResult {
+            val scope = saved.scope(request.target)
+            if (scope == null || request.source.receiptId == null || request.source.target != request.target) {
+                return@sdkMediaResult channel.unsupported("render options for a retained source")
+            }
+            when (val current = saved.open(scope, request.source)) {
+                is Result.Failure -> current
+                is Result.Success -> readRenderOptions(requests(scope), current.value, request.selection, request.cursor, request.limit)
             }
         }
 
@@ -69,8 +84,8 @@ internal class SdkMedia(
 
 internal fun MediaRequest.frameRange(): MediaRange? {
     val first = firstFrame
-    val last = lastFrame?.takeIf { it in 0 until Long.MAX_VALUE }
-    return if (first != null && last != null && first in 0..last) {
+    val last = lastFrame?.takeIf { it < Long.MAX_VALUE }
+    return if (first != null && last != null && first <= last) {
         MediaRange("frames", first, last + 1)
     } else {
         null
@@ -80,7 +95,7 @@ internal fun MediaRequest.frameRange(): MediaRange? {
 internal fun MediaRange.payload(): Map<String, Any> =
     mapOf("unit" to unit, "start" to start, "endExclusive" to endExclusive)
 
-private fun badRange() = sdkFailure("media.range", "Choose an ordered nonnegative frame range.")
+private fun badRange() = sdkFailure("media.range", "Choose an ordered frame range.")
 
 @Suppress("TooGenericExceptionCaught")
 private inline fun <T> sdkMediaResult(action: () -> Result<T>): Result<T> =

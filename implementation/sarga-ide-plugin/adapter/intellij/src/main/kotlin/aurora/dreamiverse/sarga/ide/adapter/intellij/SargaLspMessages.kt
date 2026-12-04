@@ -160,6 +160,9 @@ interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/media/preview")
     fun preview(request: JsonElement): CompletableFuture<JsonObject>
 
+    @JsonRequest("sarga/media/renderOptions")
+    fun renderOptions(request: JsonElement): CompletableFuture<JsonObject>
+
     @JsonRequest("sarga/media/render")
     fun render(request: JsonElement): CompletableFuture<JsonObject>
 

@@ -19,6 +19,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRenderOptionsQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
@@ -246,6 +247,10 @@ internal class SargaWorkflowRequests(
     fun compareMedia(request: Comparison<MediaView>) = operations.read {
         creative(request.before.source.target) { it.compareMedia(request.before, request.after) }
     }
+
+    @JsonRequest("media/renderOptions")
+    fun renderOptions(request: MediaRenderOptionsQuery) =
+        operations.read { creative(request.target) { it.renderOptions(request) } }
 
     @JsonRequest("media/render")
     fun render(request: WorkflowRequest<MediaRequest>) = operations.run(request.progressToken) {

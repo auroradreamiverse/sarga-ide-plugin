@@ -36,6 +36,9 @@ interface CreativeClientApi {
     /** Starts the approved SDK action and reports attributable stage outputs. */
     fun produceBoard(request: StoryboardProductionRequest): Operation<List<ArtefactRef>>
     fun runBoard(board: ArtefactRef, grant: ActionGrant): Operation<List<ArtefactRef>>
+    fun renderOptions(request: MediaRenderOptionsQuery): Result<Page<MediaRenderOption>> =
+        Result.failure(listOf(Diagnostic("media.render-options-unavailable", "error", "Render options are unavailable.", null, null, null)))
+
     fun preview(request: MediaRequest): Result<MediaView>
     fun compareMedia(before: MediaView, after: MediaView): Result<ComparisonView>
     fun seek(view: MediaView, time: Duration): Result<MediaView>

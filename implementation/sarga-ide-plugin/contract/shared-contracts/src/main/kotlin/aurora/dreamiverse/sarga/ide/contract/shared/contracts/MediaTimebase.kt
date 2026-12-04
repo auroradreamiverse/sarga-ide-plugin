@@ -27,7 +27,7 @@ data class MediaRange(
     val endExclusive: Long,
 ) {
     init {
-        require(unit in setOf("frames", "samples", "ticks") && start >= 0 && endExclusive > start)
+        require(unit in setOf("frames", "samples", "ticks") && (unit == "frames" || start >= 0) && endExclusive > start)
     }
 }
 

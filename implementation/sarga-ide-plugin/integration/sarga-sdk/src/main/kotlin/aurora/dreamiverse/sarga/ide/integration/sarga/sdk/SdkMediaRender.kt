@@ -8,6 +8,10 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRenderOption
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRenderOptionSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRenderReview
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import com.fasterxml.jackson.databind.JsonNode
 import java.util.UUID
 
@@ -53,6 +57,15 @@ internal class SdkMediaRender(
         revision: String,
         selection: RenderSelection,
     ): Result<RenderResult> {
+        val option = request.renderOption
+        val review = option?.reviewPlan
+        if (option != null && (review == null || option.sourceReceiptId != source.ref.receiptId ||
+                option.sourceDigest != source.ref.identity || option.graphRevision != revision ||
+                option.passId != selection.pass || option.profileId != selection.profile ||
+                option.prerequisites.isNotEmpty() || option.allowedRanges.none {
+                    it.unit == range.unit && it.start <= range.start && it.endExclusive >= range.endExclusive
+                })
+        ) return sdkFailure("media.render-review", "Review the exact render product, profile and frame interval.")
         val payload =
             mapOf(
                 "sourceReceiptId" to checkNotNull(source.ref.receiptId),
@@ -62,11 +75,14 @@ internal class SdkMediaRender(
                 "ranges" to listOf(range.payload()),
                 "review" to
                     mapOf(
-                        "planId" to pipeline,
-                        "planRevision" to revision,
+                        "planId" to (review?.planId ?: pipeline),
+                        "planRevision" to (review?.planRevision ?: revision),
                         "authorizationRef" to UUID.randomUUID().toString(),
                     ),
-            )
+            ) + if (option == null) emptyMap() else buildMap {
+                option.productId?.let { put("productId", it) }
+                put("optionRevision", option.optionRevision)
+            }
         return when (val admission = requests.start("media.render", payload)) {
             is Result.Failure -> admission
             is Result.Success -> observe(operation, admission.value, selection)
@@ -220,4 +236,55 @@ internal class SdkMediaRender(
         val pass: String,
         val profile: String,
     )
+}
+
+
+internal fun readRenderOptions(
+    requests: SdkIdeRequests,
+    source: ArtefactView,
+    selection: MediaRenderOptionSelection?,
+    cursor: String?,
+    limit: Int,
+): Result<Page<MediaRenderOption>> {
+    val graph = source.metadata["workflowGraphRevision"] ?: return sdkFailure(
+        "media.render-source", "Select an output from a reviewed render graph.")
+    val receiptId = checkNotNull(source.ref.receiptId)
+    val payload = buildMap {
+        put("sourceReceipt", mapOf("receiptId" to receiptId, "digest" to source.ref.identity))
+        put("graphRevision", graph)
+        put("limit", limit)
+        cursor?.let { put("cursor", it) }
+        selection?.let { put("selection", mapOf("optionId" to it.optionId, "optionRevision" to it.optionRevision,
+            "ranges" to it.ranges.map(MediaRange::payload))) }
+    }
+    return when (val reply = requests.query("media.render.options", payload)) {
+        is Result.Failure -> reply
+        is Result.Success -> Result.success(decodeRenderOptionPage(reply.value, receiptId, source.ref.identity, graph, selection, limit))
+    }
+}
+
+internal fun decodeRenderOptionPage(
+    row: JsonNode,
+    receiptId: String,
+    digest: String,
+    graph: String,
+    selection: MediaRenderOptionSelection?,
+    limit: Int,
+): Page<MediaRenderOption> {
+    val options = row.items("items").map { item ->
+        val pin = item.required("sourceReceipt")
+        require(sdkIdeText(pin, "receiptId") == receiptId &&
+            sdkIdeText(pin, "digest") == digest && sdkIdeText(item, "graphRevision") == graph
+        ) { "Sarga returned a render option for a different source or graph." }
+        val id = sdkIdeText(item, "optionId")
+        val revision = sdkIdeText(item, "optionRevision")
+        val plan = item.get("reviewPlan")?.let { MediaRenderReview(sdkIdeText(it, "planId"), sdkIdeText(it, "planRevision")) }
+        require(selection == null || (selection.optionId == id && selection.optionRevision == revision && plan != null))
+        MediaRenderOption(id, revision, receiptId, digest, graph, sdkIdeText(item, "inputRevision"),
+            sdkIdeText(item, "passId"), item.path("productId").textValue(), item.strings("planes"),
+            sdkIdeText(item, "profileId"), sdkIdeText(item, "profileRevision"), mediaTimebase(item.required("clock")),
+            item.items("allowedRanges").map(::mediaRange), item.strings("formats"), sdkIdeDiagnostics(item, "prerequisites"), plan)
+    }
+    require(options.size <= limit && (selection == null || options.size == 1))
+    return Page(options, row.path("nextCursor").textValue(), sdkIdeText(row, "revision"))
 }

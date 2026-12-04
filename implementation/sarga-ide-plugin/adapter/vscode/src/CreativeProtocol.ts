@@ -182,6 +182,24 @@ export interface MediaView {
     readonly diagnostics: readonly Diagnostic[];
 }
 
+export interface MediaRenderOption {
+    readonly optionId: string;
+    readonly optionRevision: string;
+    readonly sourceReceiptId: string;
+    readonly sourceDigest: string;
+    readonly graphRevision: string;
+    readonly inputRevision: string;
+    readonly passId: string;
+    readonly productId?: string;
+    readonly planes: readonly string[];
+    readonly profileId: string;
+    readonly profileRevision: string;
+    readonly allowedRanges: readonly { readonly start: number; readonly endExclusive: number }[];
+    readonly formats: readonly string[];
+    readonly prerequisites: readonly Diagnostic[];
+    readonly reviewPlan?: { readonly planId: string; readonly planRevision: string };
+}
+
 export interface MediaRequest {
     readonly target: TargetRef;
     readonly source: ArtefactRef;
@@ -191,6 +209,7 @@ export interface MediaRequest {
     readonly time?: string;
     readonly grant?: ActionGrant;
     readonly profile?: string;
+    readonly renderOption?: MediaRenderOption;
 }
 
 export interface RenderResult {

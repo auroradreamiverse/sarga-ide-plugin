@@ -7,6 +7,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Duration
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRenderOptionsQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
@@ -51,6 +52,9 @@ class MediaService(private val sdk: SdkMediaAccess) : MediaPort {
 
     override fun compare(before: MediaView, after: MediaView): Result<ComparisonView> =
         if (validView(before) && validView(after)) playback.align(before, after) else wrongSelection()
+
+    override fun renderOptions(request: MediaRenderOptionsQuery) =
+        if (request.source.target == request.target && request.source.receiptId != null) sdk.renderOptions(request) else wrongSelection()
 
     override fun render(request: MediaRequest): Operation<RenderResult> {
         if (!approved(request.grant, request.target, "media.render")) return MediaRenderOperation.rejected(unapproved())

@@ -17,6 +17,7 @@ SdkMediaAccess: "«interface»\nSdkMediaAccess" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ preview(request) → Result<MediaView>": ""
+  "+ renderOptions(query) → Result<Page<MediaRenderOption>>": ""
   "+ render(request) → Operation<RenderResult>": ""
   "+ openNative(asset, grant) → Result<Uri>": ""
 }
