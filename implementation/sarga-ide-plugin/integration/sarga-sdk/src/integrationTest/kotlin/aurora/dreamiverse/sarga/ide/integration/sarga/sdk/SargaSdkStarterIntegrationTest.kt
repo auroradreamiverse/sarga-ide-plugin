@@ -1,5 +1,14 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
+import java.security.MessageDigest
+import java.util.HexFormat
+import java.util.UUID
+import java.util.concurrent.TimeUnit
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
@@ -57,6 +66,95 @@ class SargaSdkStarterIntegrationTest {
             }
             assertEquals(0L, Files.list(root).use { it.count() })
         }
+    }
+
+    @Test
+    @EnabledOnOs(OS.MAC, OS.LINUX)
+    fun compilesTheUnchangedDefaultModelThroughPublishedDeclarationsAndTheSdk() {
+        val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
+        val project = root.resolve("unchanged")
+        val init = ProcessBuilder(sdk, "init", project.toString())
+            .directory(root.toFile()).redirectErrorStream(true).redirectOutput(root.resolve("starter-init.log").toFile()).start()
+        requireExit(init, root.resolve("starter-init.log"))
+        val source = project.resolve("src/main/sarga/example/Main.sarga")
+        val original = Files.readAllBytes(source)
+        val declarations = """
+            {"schemaVersion":1,"projects":[{"projectPath":":","directory":""}],
+             "targets":[{"id":":main","kind":"MODEL","providerClass":"example.MainModel"},
+                        {"id":":smoke","kind":"TEST","testMainClass":"example.SmokeKt"}]}
+        """.trimIndent()
+        val authored = Files.writeString(project.resolve("declarations.json"), declarations)
+        publishStarterDeclarations(sdk, project.toRealPath(), authored)
+        val workspace = WorkspaceRef("unchanged-starter", project.toUri(), 1)
+        val target = TargetRef(workspace, ":", "main", sdk, "reviewed", SourceDialect.KOTLIN)
+        SargaSdkAdapter().use { adapter ->
+            val build = requireSuccess(adapter.bind(target)).build
+            val action = requireSuccess(build.actions(target)).single { it.id == "compile" }
+            val grant = ActionGrant(workspace, action.id, true, action.selectionFingerprint, "approve unchanged starter compile")
+            val request = BuildRequest(target, action.variant, action.roles.single(), action.platform, action.architecture,
+                action.profile, action.id, grant, action)
+            val events = build.build(request).events().use { it.toList() }
+            assertEquals(OperationPhase.COMPLETED, events.last().phase, events.last().diagnostics.toString())
+            val archive = events.flatMap { it.outputs }.distinct().single { it.format == "jvm-class-archive" }
+            assertTrue(Files.isRegularFile(Path.of(archive.uri)))
+            ZipInputStream(Files.newInputStream(Path.of(archive.uri))).use { zip ->
+                assertTrue(generateSequence { zip.nextEntry }.any { it.name == "example/MainModel.class" })
+            }
+        }
+        assertTrue(original.contentEquals(Files.readAllBytes(source)))
+    }
+
+    private fun publishStarterDeclarations(sdk: String, project: Path, source: Path) {
+        val json = ObjectMapper()
+        val name = "starter-" + UUID.randomUUID()
+        val errors = root.resolve("starter-host.log")
+        val host = ProcessBuilder(sdk, "-C", project.toString(), "ide", "serve", "--session", name)
+            .redirectError(errors.toFile()).start()
+        try {
+            val reader = host.inputStream.bufferedReader()
+            val ready = java.util.concurrent.FutureTask { reader.readLine() }
+            Thread.startVirtualThread(ready)
+            val session = json.readTree(checkNotNull(ready.get(30, TimeUnit.SECONDS)))
+            val scope = mapOf("workspaceUri" to project.toUri().toASCIIString(),
+                "sdkRevision" to session.required("sdkRevision").asText(), "dialect" to "kotlin")
+            fun exchange(operation: String, input: Map<String, Any>, stream: Boolean = false): JsonNode {
+                val command = listOf(sdk, "-C", project.toString(), "ide", "request", "--session", name) +
+                    if (stream) listOf("--events") else emptyList()
+                val out = root.resolve("starter-$operation.json")
+                val child = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(out.toFile()).start()
+                child.outputStream.use { json.writeValue(it, mapOf("schemaVersion" to 1,
+                    "requestId" to UUID.randomUUID().toString(), "operation" to operation, "scope" to scope, "payload" to input)) }
+                requireExit(child, out)
+                val response = Files.readAllLines(out).filter(String::isNotBlank).map { json.readTree(it) }.last()
+                assertEquals(if (operation == "project.apply") "accepted" else "ok", response.required("status").asText(),
+                    response.toString())
+                return response
+            }
+            val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(source)))
+            val plan = exchange("project.plan", mapOf("selection" to mapOf("kind" to "publishDeclarations",
+                "sourcePath" to source.fileName.toString(), "expectedDigest" to digest))).required("result")
+            val operation = exchange("project.apply", mapOf("review" to mapOf("planId" to plan.required("planId").asText(),
+                "planRevision" to plan.required("planRevision").asText(), "authorizationRef" to UUID.randomUUID().toString())))
+            exchange("operation.observe", mapOf("operation" to operation.required("result")), stream = true)
+            assertTrue(Files.isRegularFile(project.resolve("sarga.project.json")))
+        } finally {
+            host.destroy()
+            if (!host.waitFor(5, TimeUnit.SECONDS)) host.destroyForcibly()
+        }
+    }
+
+    private fun requireExit(process: Process, log: Path) {
+        try {
+            assertTrue(process.waitFor(90, TimeUnit.SECONDS), "Starter command exceeded its test budget.")
+            assertEquals(0, process.exitValue(), Files.readString(log))
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
+        }
+    }
+
+    private fun <T> requireSuccess(result: Result<T>): T = when (result) {
+        is Result.Success -> result.value
+        is Result.Failure -> error(result.diagnostics.joinToString { it.message })
     }
 
     @Test
