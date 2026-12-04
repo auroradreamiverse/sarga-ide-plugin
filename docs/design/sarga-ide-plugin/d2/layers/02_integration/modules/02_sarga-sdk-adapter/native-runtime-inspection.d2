@@ -16,18 +16,21 @@ SdkRunBinding: "SdkRunBinding" {
   "+ scope: SdkBuildScope": ""
   "+ requests: SdkIdeRequests": ""
   "+ binding() → Map<String, String>": ""
+  "+ observationReference(sequence, profileId, revision) → Map": ""
 }
 
 SdkRuntimeObservation: "SdkRuntimeObservation" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ read(query) → Result<RuntimeObservation>": ""
+  "- captureReviews(native, mode, sequence, profile, revision) → Map?": ""
 }
 
 SdkRuntimeCapture: "SdkRuntimeCapture" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ capture(reviewed, kind, operation) → Result<RuntimeCapture>": ""
+  "- captureSelection(reviewed, kind) → Map": ""
 }
 
 RuntimeObservation: "RuntimeObservation" {
@@ -36,6 +39,7 @@ RuntimeObservation: "RuntimeObservation" {
   "+ sequence, revision, profile": ""
   "+ values, sources, settings": ""
   "+ world, captureKinds": ""
+  "+ availability, captureReviewRevisions": ""
 }
 
 RuntimeCapture: "RuntimeCapture" {

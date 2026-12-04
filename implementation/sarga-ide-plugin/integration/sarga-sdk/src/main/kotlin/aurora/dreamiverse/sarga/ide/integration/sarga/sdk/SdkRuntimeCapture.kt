@@ -10,7 +10,6 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
-import java.util.UUID
 
 /** Admits a reviewed SDK capture and verifies the native capture receipt before publishing it. */
 internal class SdkRuntimeCapture(
@@ -23,23 +22,33 @@ internal class SdkRuntimeCapture(
         operation: SdkOperation<RuntimeCapture>,
     ): Result<RuntimeCapture> {
         if (operation.isCancelled) return sdkCancelled()
-        val payload =
-            mapOf(
-                "binding" to selected.binding(),
-                "kind" to kind,
-                "observationSequence" to reviewed.sequence,
-                "profileId" to checkNotNull(reviewed.profile),
-                "settings" to emptyMap<String, String>(),
-                "review" to
-                    mapOf(
-                        "planId" to checkNotNull(selected.run.nativeRunId),
-                        "planRevision" to checkNotNull(reviewed.revision),
-                        "authorizationRef" to UUID.randomUUID().toString(),
-                    ),
-            )
+        val payload = captureSelection(reviewed, kind)
         return when (val admitted = selected.requests.start("runtime.capture", payload)) {
             is Result.Failure -> admitted
             is Result.Success -> complete(reviewed, kind, operation, admitted.value)
+        }
+    }
+
+    private fun captureSelection(
+        reviewed: RuntimeObservation,
+        kind: String,
+    ): Map<String, Any> {
+        val profile = checkNotNull(reviewed.profile)
+        val revision = checkNotNull(reviewed.revision)
+        val captureReview = reviewed.captureReviewRevisions?.getValue(kind)
+        return buildMap {
+            put("binding", selected.binding())
+            put("kind", kind)
+            put("observationSequence", reviewed.sequence)
+            put("profileId", profile)
+            put("settings", emptyMap<String, String>())
+            put(
+                "review",
+                selected.approval(checkNotNull(selected.run.nativeRunId), captureReview ?: revision),
+            )
+            if (captureReview != null) {
+                put("observation", selected.observationReference(reviewed.sequence, profile, revision))
+            }
         }
     }
 

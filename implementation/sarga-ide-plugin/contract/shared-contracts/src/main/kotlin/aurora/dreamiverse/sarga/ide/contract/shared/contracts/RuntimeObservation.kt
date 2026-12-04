@@ -6,7 +6,9 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
  * @property revision The native observation revision used to review a trace capture.
  * @property profile The enrolled runtime profile.
  * @property sources Source evidence reported for the selected checkpoint.
- * @property captureKinds Capture operations available for this live checkpoint.
+ * @property captureKinds Capture operations available for this checkpoint.
+ * @property availability SDK-reported live, retained or saved checkpoint availability.
+ * @property captureReviewRevisions SDK-issued revisions for the available capture selections.
  */
 data class RuntimeObservation(
     val run: RunRef,
@@ -20,4 +22,6 @@ data class RuntimeObservation(
     val profile: String? = null,
     val sources: List<DebugSourceEvidence> = emptyList(),
     val captureKinds: List<String> = emptyList(),
+    val availability: String? = null,
+    val captureReviewRevisions: Map<String, String>? = null,
 )

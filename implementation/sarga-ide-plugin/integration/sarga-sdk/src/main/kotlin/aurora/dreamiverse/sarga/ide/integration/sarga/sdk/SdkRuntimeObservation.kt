@@ -54,19 +54,50 @@ internal class SdkRuntimeObservation(
                 native.strings("topics").toSet() == topics && settings["buildDigest"] == query.run.build.identity &&
                 settings["destinationId"] == query.run.destinationId && settings["profileId"] == profile,
         ) { "Sarga returned a different runtime observation." }
+        val revision = sdkIdeText(native, "revision")
+        val sequenceNumber = sequence.longValue()
+        val captureReviews = captureReviews(native, mode, sequenceNumber, profile, revision)
         return RuntimeObservation(
             query.run,
             selected.world,
             mode,
-            sequence.longValue(),
+            sequenceNumber,
             native.inspectionValues(),
             query.entity,
             settings,
-            sdkIdeText(native, "revision"),
+            revision,
             profile,
             native.items("sourceLinks").map { sdkSourceEvidence(it, "source") },
-            captureKinds(query, mode, settings),
+            captureReviews?.keys?.toList() ?: captureKinds(query, mode, settings),
+            native.path("availability").textValue(),
+            captureReviews,
         )
+    }
+
+    private fun captureReviews(
+        native: JsonNode,
+        mode: String,
+        sequence: Long,
+        profile: String,
+        revision: String,
+    ): Map<String, String>? {
+        if (mode != "live" || !native.has("captureOptions")) return null
+        val reference = native.required("observation")
+        selected.requireBinding(reference)
+        val ordinal = reference.required("sequence")
+        require(
+            sdkIdeText(reference, "ownerGeneration") == selected.review.hostGeneration &&
+                sdkIdeText(reference, "profileId") == profile &&
+                sdkIdeText(reference, "revision") == revision &&
+                ordinal.isIntegralNumber && ordinal.canConvertToLong() && ordinal.longValue() == sequence,
+        ) { "Sarga reviewed a different runtime checkpoint or owner." }
+        return native
+            .items("captureOptions")
+            .filter { it.path("state").textValue() == "supported" }
+            .associate { option ->
+                require(option.path("version").asInt() == 1) { "Sarga returned an unsupported capture option version." }
+                sdkIdeText(option, "id") to sdkIdeText(option, "reviewRevision")
+            }
     }
 
     private fun captureKinds(

@@ -61,6 +61,19 @@ internal class SdkRunBinding(
             world?.let { put("worldId", it) }
         }
 
+    fun observationReference(
+        sequence: Long,
+        profileId: String,
+        revision: String,
+    ): Map<String, Any> =
+        mapOf(
+            "ownerGeneration" to review.hostGeneration,
+            "binding" to binding(),
+            "sequence" to sequence,
+            "profileId" to profileId,
+            "revision" to revision,
+        )
+
     fun approval(
         planId: String = review.planId,
         planRevision: String = review.planRevision,
