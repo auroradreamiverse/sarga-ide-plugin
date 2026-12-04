@@ -198,8 +198,15 @@ class SdkTestMatrixIntegrationTest {
 
             val changed = courseTerminal(reopened.testing.retry(request, incorrect)) as Result.Failure
             assertEquals("TEST_RETRY_SELECTION_CHANGED", changed.diagnostics.single().code)
-            val retry = matrix(reopened.testing.retry(retryRequest, saved)).cases.single()
+            val retainedRequest =
+                retryRequest.copy(
+                    build = checkNotNull(saved.build),
+                    destinations = listOf(saved.destination),
+                )
+            val retry = matrix(reopened.testing.retry(retainedRequest, saved)).cases.single()
             assertEquals("failed", retry.status)
+            assertEquals(saved.build, retry.build)
+            assertEquals(saved.destination, retry.destination)
             assertEquals(incorrect.test, retry.test)
             assertEquals(native.cellId, retry.native?.cellId)
             assertEquals(native.matrixId, retry.native?.retryOf)

@@ -33,11 +33,16 @@ class SdkCallerCancellationIntegrationTest {
     lateinit var root: Path
 
     @ParameterizedTest
-    @ValueSource(strings = ["version", "operation-search", "pipeline-search", "convert", "init"])
+    @ValueSource(strings = ["version", "operation-search", "pipeline-search", "pipeline-graph", "init"])
     fun preservesTheInterruptAndCancelsTheSelectedSdkRequest(command: String) {
         val project = InstalledSdkProject(root)
         val launcher = writeSdkLauncher(root, "/sdk-interrupted-request.sh")
-        val installed = project.initialize()
+        val installed =
+            if (command == "pipeline-graph") {
+                project.initializePublishedStarter("acting-preview")
+            } else {
+                project.initialize()
+            }
         val target = installed.copy(sdk = launcher.toString(), target = "acting-preview")
         registerPreview(project.root)
         val fault = launcher.resolveSibling("interrupted-command")
@@ -115,7 +120,7 @@ class SdkCallerCancellationIntegrationTest {
                 value(adapter.bind(target)).pipelines.discover(query)
             }
 
-            "convert" -> {
+            "pipeline-graph" -> {
                 val pipelines = value(adapter.bind(target)).pipelines
                 val entry = value(pipelines.discover(query)).items.single()
                 val approval = grant(target, "pipeline.inspect")
@@ -146,7 +151,12 @@ class SdkCallerCancellationIntegrationTest {
             val marker = launcher.resolveSibling("waiting-process")
             val child =
                 assertTimeoutPreemptively<ProcessHandle>(REQUEST_TIMEOUT) {
-                    while (Files.notExists(marker)) Thread.sleep(POLL_MILLIS)
+                    while (Files.notExists(marker)) {
+                        check(!completed.isDone) {
+                            "The SDK request returned before it could be interrupted: ${completed.get().first}"
+                        }
+                        Thread.sleep(POLL_MILLIS)
+                    }
                     val pid = Files.readString(marker).trim().toLong()
                     ProcessHandle.of(pid).orElseThrow()
                 }
@@ -164,10 +174,14 @@ class SdkCallerCancellationIntegrationTest {
 
     private fun registerPreview(project: Path) {
         val reference = Path.of(checkNotNull(System.getenv("SARGA_REFERENCE_CHECKOUT")))
-        Files.copy(reference.resolve("examples/blender/acting/pipelines/preview.yaml"), project.resolve("preview.yaml"))
+        val workflows = Files.createDirectories(project.resolve("src/main/pipelines"))
+        Files.copy(
+            reference.resolve("examples/blender/acting/pipelines/preview.yaml"),
+            workflows.resolve("preview.yaml"),
+        )
         Files.writeString(
             project.resolve("sarga.run.json"),
-            """{"pipelines":[{"id":":acting-preview","source":"preview.yaml"}]}""",
+            """{"pipelines":[{"id":":acting-preview","source":"src/main/pipelines/preview.yaml"}]}""",
         )
     }
 

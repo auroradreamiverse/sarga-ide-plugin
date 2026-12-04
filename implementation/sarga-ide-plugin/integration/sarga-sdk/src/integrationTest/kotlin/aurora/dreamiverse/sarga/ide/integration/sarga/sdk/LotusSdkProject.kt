@@ -1,7 +1,13 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import java.nio.file.Files
 import java.nio.file.Path
+
+internal const val LOTUS_UNSUPPORTED_UNREAL = "Unsupported official library capability requirement: sarga.unreal"
+
+internal fun Result<*>.rejectsLotusOfficialCapability(): Boolean =
+    this is Result.Failure && diagnostics.any { it.message.removeSuffix(".") == LOTUS_UNSUPPORTED_UNREAL }
 
 internal fun copyLotusProject(
     root: Path,

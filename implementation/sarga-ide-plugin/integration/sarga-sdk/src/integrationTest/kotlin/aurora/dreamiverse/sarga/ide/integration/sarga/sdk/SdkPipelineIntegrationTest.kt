@@ -120,7 +120,7 @@ class SdkPipelineIntegrationTest {
     @Test
     fun convertsTheAuthoredPreviewAndKeepsItsTypedHandoff() {
         val project = InstalledSdkProject(root)
-        val target = project.initialize()
+        val target = project.initialize().copy(sdk = authoredConverter(root).toString())
         val source = copyPreview(project.root)
         register(project.root, listOf(":acting-preview"))
 

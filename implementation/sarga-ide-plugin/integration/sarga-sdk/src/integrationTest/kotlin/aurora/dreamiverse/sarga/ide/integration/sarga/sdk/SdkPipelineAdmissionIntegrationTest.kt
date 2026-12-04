@@ -30,7 +30,7 @@ class SdkPipelineAdmissionIntegrationTest {
 
     @Test
     fun keepsPipelineApprovalsScopedToTheirActionAndWorkspaceRevision() {
-        val target = previewTarget()
+        val target = previewTarget().copy(sdk = authoredConverter(root).toString())
         SargaSdkAdapter().use { adapter ->
             val pipelines = value(adapter.bind(target)).pipelines
             val inspect = request(pipelines, target)
@@ -59,7 +59,7 @@ class SdkPipelineAdmissionIntegrationTest {
 
     @Test
     fun refusesOtherPipelineSourcesAndRegistrationsBeforeNativeExecution() {
-        val target = previewTarget()
+        val target = previewTarget().copy(sdk = authoredConverter(root).toString())
         SargaSdkAdapter().use { adapter ->
             val pipelines = value(adapter.bind(target)).pipelines
             val inspect = request(pipelines, target)

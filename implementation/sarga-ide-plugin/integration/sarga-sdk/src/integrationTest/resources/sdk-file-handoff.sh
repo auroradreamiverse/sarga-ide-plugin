@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 
-installed_sdk=$(cat "${0%/*}/installed-sdk")
+directory=${0%/*}
+installed_sdk=$(cat "$directory/installed-sdk")
 
 patch_conversion() {
     case "$1" in
@@ -47,6 +48,11 @@ patch_conversion() {
     esac
 }
 
+if [ "${1-}" = "--help" ]; then
+    "$installed_sdk" "$@" | awk '$1 != "ide"'
+    exit
+fi
+
 case "${3-}" in
     convert)
         if [ -e "$2/move-before-conversion" ]; then
@@ -55,6 +61,9 @@ case "${3-}" in
             exec "$installed_sdk" "$@"
         fi
         "$installed_sdk" "$@"
+        if [ -f "$directory/authored-inspection-only" ]; then
+            exit
+        fi
         if [ -f "$2/conversion-fault" ]; then
             patch_conversion "$(cat "$2/conversion-fault")" "$9" > "$9.updated"
             mv "$9.updated" "$9"

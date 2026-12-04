@@ -99,7 +99,7 @@ class SdkNativeDebuggerIntegrationTest {
         return TargetRef(
             workspace,
             ":",
-            "component-band",
+            "direct-ring",
             sdk,
             digest(project.resolve("sarga.project.json")),
             SourceDialect.KOTLIN,
@@ -139,7 +139,7 @@ class SdkNativeDebuggerIntegrationTest {
             )
         val interactive = (adapter.resolve(run.copy(debug = true)) as Result.Failure).diagnostics.single()
         assertEquals("sdk.unsupported", interactive.code, interactive.message)
-        assertTrue(interactive.message.contains("Attach to an existing reviewed run"), interactive.message)
+        assertTrue(interactive.message.contains("reviewed debugger launch"), interactive.message)
         val plan = value(adapter.resolve(run))
         return adapter.launch(plan, approval)
     }

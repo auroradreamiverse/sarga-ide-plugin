@@ -19,6 +19,25 @@ internal class InstalledSdkProject(
         return TargetRef(workspace, ":", "main", sdk.toString(), "gallery-graph", SourceDialect.KOTLIN)
     }
 
+    fun initializePublishedStarter(targetId: String = "main"): TargetRef =
+        initialize().copy(target = targetId).also {
+            Files.writeString(
+                root.resolve("sarga.project.json"),
+                """
+                {
+                  "schemaVersion": 1,
+                  "projects": [{"projectPath": ":", "directory": ""}],
+                  "targets": [{
+                    "id": ":$targetId",
+                    "kind": "MODEL",
+                    "providerClass": "example.MainModel",
+                    "sourceRoots": [{"id": "main", "sargaRoot": "src/main/sarga", "kotlinRoot": "src/main/kotlin"}]
+                  }]
+                }
+                """.trimIndent(),
+            )
+        }
+
     fun sdkCommand(arguments: List<String>): String = run(root, listOf(sdk.toString()) + arguments)
 
     private fun run(

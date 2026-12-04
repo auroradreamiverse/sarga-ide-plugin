@@ -23,6 +23,11 @@ internal fun writeSdkLauncher(
     return launcher
 }
 
+internal fun authoredConverter(root: Path): Path =
+    writeSdkLauncher(root, "/sdk-file-handoff.sh").also {
+        Files.createFile(it.resolveSibling("authored-inspection-only"))
+    }
+
 internal fun awaitSdkDigestRead(
     thread: Thread,
     caller: String,

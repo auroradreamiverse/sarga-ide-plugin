@@ -69,7 +69,7 @@ class SdkUnavailableCapabilitiesIntegrationTest {
     }
 
     @Test
-    fun reportsUnsupportedTestAndDeliveryActionsForTheGeneratedStarter() {
+    fun requiresDeclarationsAndReviewedReceiptsForTheGeneratedStarter() {
         val project = InstalledSdkProject(root)
         val target = project.initialize()
         val smoke = project.root.resolve("src/test/sarga/example/Smoke.sarga")
@@ -84,7 +84,8 @@ class SdkUnavailableCapabilitiesIntegrationTest {
             val available = value(providers.project.capabilities(target))
             val local = value(adapter.destinations(target)).single()
             val run = TestRunRequest(listOf(testCase), null, listOf(local), grant(smokeTarget, "test.run"))
-            assertSdkUnavailable(testing.discover(smokeTarget), "typed test discovery")
+            val discovery = testing.discover(smokeTarget) as Result.Failure
+            assertEquals("PROJECT_DECLARATIONS_REQUIRED", discovery.diagnostics.single().code)
             assertSdkUnavailable(sdkTerminal(testing.run(run)), "native test cases")
             val identity = verifiedArtefact(project.root.resolve("sarga.build.json"), target, "json")
             assertSdkUnavailable(

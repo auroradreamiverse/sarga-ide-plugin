@@ -14,6 +14,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -59,13 +60,22 @@ class SdkLotusPipelineIntegrationTest {
                     grant(target, "pipeline.inspect"),
                     registration,
                 )
-            val graph = value(pipelines.graph(inspection))
+            val inspected = pipelines.graph(inspection)
+            assumeFalse(inspected.rejectsLotusOfficialCapability(), LOTUS_UNSUPPORTED_UNREAL)
+            val graph = value(inspected)
             val requested =
                 inspection.copy(graphRevision = graph.revision, grant = grant(target, "pipeline.run"))
 
             val operation = pipelines.run(requested)
             val events = operation.events().use { it.toList() }
-            val receipt = value(checkNotNull(events.last().terminal))
+            val terminal = checkNotNull(events.last().terminal)
+            val sdkCapabilityRejected = terminal.rejectsLotusOfficialCapability()
+            if (sdkCapabilityRejected) {
+                assertEquals(OperationPhase.FAILED, events.last().phase)
+                assertFalse(Files.exists(output))
+            }
+            assumeFalse(sdkCapabilityRejected, LOTUS_UNSUPPORTED_UNREAL)
+            val receipt = value(terminal)
             assertEquals(OperationPhase.COMPLETED, events.last().phase)
             assertEquals(source, receipt.pipeline)
             assertTrue(receipt.diagnostics.isEmpty())

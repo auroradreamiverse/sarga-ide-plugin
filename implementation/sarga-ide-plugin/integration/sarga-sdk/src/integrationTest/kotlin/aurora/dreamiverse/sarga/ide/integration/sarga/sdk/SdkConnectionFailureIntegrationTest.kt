@@ -85,7 +85,7 @@ class SdkConnectionFailureIntegrationTest {
     @EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
     fun refusesCommandsOnReleasedProvidersAndInspectsAgainAfterRebinding() {
         val project = InstalledSdkProject(root)
-        val target = project.initialize().copy(target = "acting-preview")
+        val target = project.initialize().copy(target = "acting-preview", sdk = authoredConverter(root).toString())
         registerPreview(project.root, ":acting-preview")
         val build =
             BuildRequest(target, target.target, "pipeline", "jvm", "any", null, "compile", grant(target, "compile"))

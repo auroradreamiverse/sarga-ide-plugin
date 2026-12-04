@@ -25,7 +25,7 @@ class SdkAuthoredGraphIntegrationTest {
     @Test
     fun keepsStoryboardOrderingSeparateFromTypedMediaHandoffs() {
         val project = InstalledSdkProject(root)
-        val target = project.initialize()
+        val target = authoredTarget(project)
         val source = copyPipeline(project, "storyboard/animatic/workflows/typed-review.yaml")
         val original = Files.readString(source)
 
@@ -53,7 +53,7 @@ class SdkAuthoredGraphIntegrationTest {
     @Test
     fun reportsTheTypedInputsOfAnAuthoredCompositionAndChecksItsSource() {
         val project = InstalledSdkProject(root)
-        val target = project.initialize()
+        val target = authoredTarget(project)
         val source = copyPipeline(project, "blender/acting/pipelines/workflow.yaml")
 
         SargaSdkAdapter().use { adapter ->
@@ -87,7 +87,7 @@ class SdkAuthoredGraphIntegrationTest {
     @Test
     fun keepsBlenderPreviewParametersSeparateFromItsArtifactAndToolInputs() {
         val project = InstalledSdkProject(root)
-        val target = project.initialize()
+        val target = authoredTarget(project)
         val source = Files.writeString(project.root.resolve("workspace-preview.yaml"), previewSource)
 
         SargaSdkAdapter().use { adapter ->
@@ -112,7 +112,7 @@ class SdkAuthoredGraphIntegrationTest {
     @Test
     fun showsAProjectTitleFontAsATypedInputToTheVideoTimeline() {
         val project = InstalledSdkProject(root)
-        val target = project.initialize()
+        val target = authoredTarget(project)
         val source = Files.writeString(project.root.resolve("timeline-with-titles.yaml"), titledTimeline)
 
         SargaSdkAdapter().use { adapter ->
@@ -136,7 +136,7 @@ class SdkAuthoredGraphIntegrationTest {
     @Test
     fun leavesInheritedBlenderStagesUnexpandedInAnAuthoredReview() {
         val project = InstalledSdkProject(root)
-        val target = project.initialize()
+        val target = authoredTarget(project)
         val source = copyPipeline(project, "blender/acting/pipelines/review.yaml")
 
         SargaSdkAdapter().use { adapter ->
@@ -156,6 +156,9 @@ class SdkAuthoredGraphIntegrationTest {
             assertTrue(direct.dependencies.isEmpty())
         }
     }
+
+    private fun authoredTarget(project: InstalledSdkProject): TargetRef =
+        project.initialize().copy(sdk = authoredConverter(root).toString())
 
     private fun copyPipeline(
         project: InstalledSdkProject,

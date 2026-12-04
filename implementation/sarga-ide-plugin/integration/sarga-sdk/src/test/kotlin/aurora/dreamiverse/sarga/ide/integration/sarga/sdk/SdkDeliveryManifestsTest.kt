@@ -74,6 +74,31 @@ class SdkDeliveryManifestsTest {
         assertEquals(emptyList<Any>(), mapper.createObjectNode().deliveryManifests(":course", listOf(chunk)))
     }
 
+    @Test
+    fun refusesUnsupportedOrIncompleteEvidenceBeforeApproval() {
+        val chunk = packagedCourseChunk()
+        val release = manifest(chunk, "application", "1.0", null)
+        val patch = manifest(chunk, "platformPatch", "1.1", digest("course-1.0".toByteArray()))
+        val rejected =
+            listOf(
+                release.deepCopy().put("schemaVersion", 2),
+                release.deepCopy().put("kind", "unrecognized"),
+                release.deepCopy().apply { putArray("content") },
+                patch.deepCopy().apply { remove("baseDigest") },
+                patch.deepCopy().apply {
+                    (path("content").first() as ObjectNode).put("byteSize", -1)
+                },
+                patch.deepCopy().apply {
+                    (path("content").first() as ObjectNode).put("digest", "unknown")
+                },
+            )
+        for (invalid in rejected) {
+            assertThrows(IllegalArgumentException::class.java) {
+                reply(invalid).deliveryManifests(":course", listOf(chunk, packageOf(invalid)))
+            }
+        }
+    }
+
     private fun packagedCourseChunk(): DeliveryPackage {
         val file = root.resolve("course-map-content.zip")
         ZipOutputStream(Files.newOutputStream(file)).use {
