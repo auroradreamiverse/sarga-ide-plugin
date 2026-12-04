@@ -41,7 +41,7 @@ internal class SdkStarterCatalogue {
                     page.value.items("items").flatMap { decode(it, query, current, filter) }.forEach { starter ->
                         require(starters.add(starter)) { "Sarga returned a duplicate starter choice." }
                     }
-                    cursor = page.value.path("nextCursor").textValue()
+                    cursor = if (page.value.hasNonNull("nextCursor")) sdkIdeText(page.value, "nextCursor") else null
                     require(cursor == null || cursors.add(cursor)) { "Sarga repeated a starter catalogue cursor." }
                 }
             }

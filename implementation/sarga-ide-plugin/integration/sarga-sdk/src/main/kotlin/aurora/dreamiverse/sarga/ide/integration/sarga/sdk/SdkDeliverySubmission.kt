@@ -153,7 +153,7 @@ internal class SdkDeliverySubmission(
         }
     }
 
-    private fun decode(
+    fun decode(
         plan: DeliveryPlan,
         key: String,
         record: JsonNode,

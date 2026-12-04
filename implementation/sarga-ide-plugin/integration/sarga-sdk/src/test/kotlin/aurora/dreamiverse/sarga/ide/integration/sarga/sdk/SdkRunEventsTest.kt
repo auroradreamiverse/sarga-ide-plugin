@@ -1,0 +1,274 @@
+package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationEvent
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.node.ObjectNode
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.nio.file.Files
+import java.nio.file.Path
+
+@EnabledOnOs(OS.LINUX, OS.MAC)
+class SdkRunEventsTest {
+    @TempDir
+    lateinit var root: Path
+
+    private lateinit var replay: SdkRequestReplay
+    private lateinit var records: List<ObjectNode>
+    private lateinit var reviewed: SdkReviewedRun
+    private lateinit var output: Path
+    private lateinit var stderr: Path
+    private lateinit var reference: SdkIdeOperation
+
+    @BeforeEach
+    fun loadTheRecordedCourseRunAndItsSavedFiles() {
+        records = sdkObservationFixture("course-run-events.json").map { it as ObjectNode }
+        val selection = sdkObservationFixture("course-run-plan.json")
+        val admission = records.first().required("result").required("operation")
+        val generation = sdkIdeText(admission, "hostGeneration")
+        replay = SdkRequestReplay(root, "course", generation)
+        val project = replay.scope.root
+        val logs = Files.createDirectory(project.resolve("logs"))
+        output = materialize("course-run.json", logs.resolve("course-run.json"))
+        stderr = materialize("course-stderr.log", logs.resolve("stderr.log"))
+        for (envelope in records) {
+            val result = snapshot(envelope)
+            val named = result.strings("logReferences")
+            if (named.isNotEmpty()) result.putArray("logReferences").add(stderr.toUri().toString())
+            for (record in result.items("receipts")) {
+                (record as ObjectNode).put("uri", output.toUri().toString())
+            }
+        }
+        val target = replay.target
+        val nativeSelection = selection.required("selection")
+        val launch = selection.required("launchReceipt")
+        val destination = sdkDestination(selection.required("destination"))
+        val archive =
+            ArtefactRef(
+                project.resolve("plan.jar").toUri(),
+                sdkIdeText(launch, "format"),
+                sdkIdeText(launch, "digest"),
+                target,
+                null,
+                null,
+                sdkIdeText(launch, "receiptId"),
+            )
+        val entry = sdkIdeText(nativeSelection, "entryId")
+        val role = sdkIdeText(nativeSelection, "roleId")
+        val grant = ActionGrant(target.workspace, "run", true, target.graphFingerprint, "Launch Course")
+        val request =
+            LaunchRequest(target, archive, destination.id, "jvm", entry, null, emptyList(), listOf(role), false, grant)
+        val sdkReview =
+            replay.requests.runReview(
+                sdkIdeText(selection, "planId"),
+                sdkIdeText(selection, "planRevision"),
+                sdkIdeText(launch, "buildFingerprint"),
+            )
+        reviewed =
+            SdkReviewedRun(
+                replay.requests,
+                replay.scope,
+                LaunchPlan(request, destination, archive, emptyList()),
+                sdkReview,
+                entry,
+                role,
+            )
+        reference = replay.requests.bindOperation(admission)
+    }
+
+    @AfterEach
+    fun closeWorkspaceBinding() = replay.close()
+
+    @Test
+    fun retainsTheRoleThroughReadinessAndPublishesTheOriginalFilesOnCancellation() {
+        val observation = observe(records, 130)
+        val first = observation.roles.first()
+        val ready = observation.roles.last()
+        assertEquals(2, observation.roles.size)
+        assertEquals(ready.processId, first.processId)
+        assertNull(first.nativeBinding?.worldId)
+        assertEquals("/Game/Course", ready.nativeBinding?.worldId)
+        val published = observation.events.single { it.stage == "ready" }.snapshot
+        assertEquals(listOf(stderr.toUri()), published?.liveLogs)
+        assertTrue(checkNotNull(published).logs.isEmpty())
+        val terminal = observation.events.last()
+        assertEquals(OperationPhase.CANCELLED, terminal.phase)
+        assertEquals(setOf(stderr.toUri(), output.toUri()), terminal.outputs.map { it.uri }.toSet())
+        assertEquals("RUN_LAUNCH", (terminal.terminal as Result.Failure).diagnostics.single().code)
+        assertEquals(reference.id, sdkIdeText(replay.payload(0).required("operation"), "operationId"))
+    }
+
+    @Test
+    fun allowsTheNativeProcessAndWorldToBecomeKnownAtTheReadyTransition() {
+        val first = snapshot(records.first())
+        first.remove("debugBinding")
+        first.put("processRef", "1")
+        val observation = observe(records, 130)
+        assertEquals("1", observation.roles.first().processId)
+        assertNull(observation.roles.first().nativeBinding)
+        assertEquals(
+            "/Game/Course",
+            observation.roles
+                .last()
+                .nativeBinding
+                ?.worldId,
+        )
+        assertEquals(OperationPhase.CANCELLED, observation.events.last().phase)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["buildReceiptId", "inputDigest", "destinationId", "entryId", "roleId", "operationId"])
+    fun refusesAResponseForAnotherLaunchSelection(field: String) {
+        val event = snapshot(records.first())
+        if (field == "operationId") {
+            (event.required("operation") as ObjectNode).put(field, "different")
+        } else {
+            event.put(field, "different")
+        }
+        val observation = observe(records, 130)
+        assertTrue(observation.roles.isEmpty())
+        assertFailure(observation, "Sarga returned a run for a different launch selection.")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["runId", "processRef"])
+    fun refusesNativeBindingEvidenceFromADifferentRunOrProcess(field: String) {
+        val binding = snapshot(records.first()).required("debugBinding") as ObjectNode
+        binding.put(field, "foreign")
+        val observation = observe(records, 130)
+        assertTrue(observation.roles.isEmpty())
+        assertFailure(observation, "Sarga reported runtime binding evidence for a different run or process.")
+    }
+
+    @Test
+    fun rejectsAnIdentityChangeAfterTheRoleIsReady() {
+        val terminal = snapshot(records.last())
+        terminal.put("processRef", "other")
+        (terminal.required("debugBinding") as ObjectNode).put("processRef", "other")
+        assertFailure(observe(records, 130), "Sarga changed the identity of the launched role.")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["operationId", "targetId", "dependencyReceiptIds", "digest"])
+    fun refusesToPublishAnUnrelatedOrChangedRunOutput(field: String) {
+        val receipt = snapshot(records.last()).items("receipts").single() as ObjectNode
+        if (field == "dependencyReceiptIds") receipt.putArray(field).add("foreign") else receipt.put(field, "foreign")
+        val intended =
+            if (field == "digest") {
+                "A run output no longer matches its SDK receipt."
+            } else {
+                "Sarga returned a receipt for a different run."
+            }
+        val observation = observe(records, 130)
+        assertFailure(observation, intended)
+        assertTrue(
+            observation.events
+                .last()
+                .outputs
+                .isEmpty(),
+        )
+    }
+
+    @Test
+    fun refusesToOpenAnOutputPathFromAnotherProject() {
+        val sibling =
+            Files.writeString(
+                root.toRealPath().parent.resolve(root.fileName.toString() + "-foreign.log"),
+                "foreign",
+            )
+        try {
+            val event = snapshot(records[1])
+            event.putArray("logReferences").add(sibling.toUri().toString())
+            assertFailure(observe(records, 130), "The SDK run output is outside the selected Sarga project.")
+        } finally {
+            Files.deleteIfExists(sibling)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["ok", "failed"])
+    fun rejectsAnIncompleteTerminalOutcome(status: String) {
+        val terminal = records.last().put("status", status)
+        terminal.remove("result")
+        terminal.putArray("diagnostics")
+        val expected =
+            if (status == "ok") {
+                "Sarga ended without returning the launched role."
+            } else {
+                "Sarga ended the run without a diagnostic."
+            }
+        assertFailure(observe(listOf(terminal), if (status == "ok") 0 else 1), expected)
+    }
+
+    @Test
+    fun keepsACompletedLaunchAndItsFinalSnapshot() {
+        val terminal = records.last().put("status", "ok")
+        terminal.putArray("diagnostics")
+        val observed = observe(records, 0)
+        val outcome = observed.events.last().terminal as Result.Success
+        assertEquals(OperationPhase.COMPLETED, observed.events.last().phase)
+        assertEquals(OperationPhase.COMPLETED, outcome.value.phase)
+        assertEquals(observed.roles.last(), outcome.value.roles.single())
+        assertEquals(
+            output.toUri(),
+            outcome.value.outputs
+                .single()
+                .uri,
+        )
+    }
+
+    private fun observe(
+        responses: List<ObjectNode>,
+        exit: Int,
+    ): Observation {
+        replay.records("operation.observe", responses, exit)
+        val roles = mutableListOf<RunRef>()
+        val operation =
+            SdkOperation<RunSession>("run") {
+                SdkRunEvents(replay.channel, reviewed, reference, this, null).observe { roles += it }
+            }
+        return Observation(operation.events().use { it.toList() }, roles)
+    }
+
+    private fun assertFailure(
+        observed: Observation,
+        message: String,
+    ) {
+        val terminal = observed.events.last()
+        val failure = terminal.terminal as Result.Failure
+        assertEquals(OperationPhase.FAILED, terminal.phase)
+        assertEquals(message, failure.diagnostics.single().message)
+    }
+
+    private fun snapshot(response: JsonNode): ObjectNode = response.required("result") as ObjectNode
+
+    private fun materialize(
+        name: String,
+        path: Path,
+    ): Path =
+        checkNotNull(javaClass.getResourceAsStream("/sdk-observation-replies/$name"))
+            .use { Files.copy(it, path) }
+            .let { path }
+
+    private data class Observation(
+        val events: List<OperationEvent<RunSession>>,
+        val roles: List<RunRef>,
+    )
+}

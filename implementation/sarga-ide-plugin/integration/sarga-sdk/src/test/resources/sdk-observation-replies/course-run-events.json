@@ -1,0 +1,175 @@
+[
+  {
+    "diagnostics": [],
+    "invocationId": "f6bce25f-590e-4234-974e-c46e638b3527",
+    "logRefs": [],
+    "operationId": "3d2b9d0c-b160-4417-9889-17c9c6da549c",
+    "receiptIds": [],
+    "receipts": [],
+    "result": {
+      "buildReceiptId": "3be1903e-cfad-4377-a0cf-3d9296956b3a.package",
+      "debugBinding": {
+        "buildFingerprint": "60af02a983e632d7bc1519dba25b5e153bfbf12701225e6ea70934dd01fdac31",
+        "destinationId": "desktop-standalone",
+        "processRef": "34037",
+        "roleId": "game",
+        "runId": "f6bce25f-590e-4234-974e-c46e638b3527"
+      },
+      "destinationId": "local-desktop",
+      "diagnostics": [],
+      "entryId": ":course-play",
+      "inputDigest": "028510a5f7993ce25ec9b1291ef0a4b3483532eb7a46b6df787e1da839eef30a",
+      "logReferences": [],
+      "operation": {
+        "admittedRevision": "14bb7f463c8a766578c64e654496e508574d16bb2d25df4e47fa0042de2e5e0a",
+        "hostGeneration": "d9f85631-f76c-486f-a2e1-007ace34dcf1",
+        "operationId": "3d2b9d0c-b160-4417-9889-17c9c6da549c"
+      },
+      "processRef": "34037",
+      "readiness": "pending",
+      "receipts": [],
+      "roleId": "main",
+      "runId": "f6bce25f-590e-4234-974e-c46e638b3527",
+      "state": "started"
+    },
+    "schemaVersion": 1,
+    "sequence": 1,
+    "stageId": "launch",
+    "state": "started",
+    "type": "event"
+  },
+  {
+    "diagnostics": [],
+    "invocationId": "f6bce25f-590e-4234-974e-c46e638b3527",
+    "logRefs": [],
+    "operationId": "3d2b9d0c-b160-4417-9889-17c9c6da549c",
+    "receiptIds": [],
+    "receipts": [],
+    "result": {
+      "buildReceiptId": "3be1903e-cfad-4377-a0cf-3d9296956b3a.package",
+      "debugBinding": {
+        "buildFingerprint": "60af02a983e632d7bc1519dba25b5e153bfbf12701225e6ea70934dd01fdac31",
+        "destinationId": "desktop-standalone",
+        "processRef": "34037",
+        "roleId": "game",
+        "runId": "f6bce25f-590e-4234-974e-c46e638b3527",
+        "worldId": "/Game/Course"
+      },
+      "destinationId": "local-desktop",
+      "diagnostics": [],
+      "entryId": ":course-play",
+      "inputDigest": "028510a5f7993ce25ec9b1291ef0a4b3483532eb7a46b6df787e1da839eef30a",
+      "logReferences": [
+        "file:///course/logs/stderr.log"
+      ],
+      "operation": {
+        "admittedRevision": "14bb7f463c8a766578c64e654496e508574d16bb2d25df4e47fa0042de2e5e0a",
+        "hostGeneration": "d9f85631-f76c-486f-a2e1-007ace34dcf1",
+        "operationId": "3d2b9d0c-b160-4417-9889-17c9c6da549c"
+      },
+      "processRef": "34037",
+      "readiness": "ready",
+      "receipts": [],
+      "roleId": "main",
+      "runId": "f6bce25f-590e-4234-974e-c46e638b3527",
+      "state": "ready"
+    },
+    "schemaVersion": 1,
+    "sequence": 2,
+    "stageId": "launch",
+    "state": "ready",
+    "type": "event"
+  },
+  {
+    "diagnostics": [
+      {
+        "category": "cancelled",
+        "code": "RUN_LAUNCH",
+        "message": "Unreal execution cancelled"
+      }
+    ],
+    "operationId": "3d2b9d0c-b160-4417-9889-17c9c6da549c",
+    "receiptIds": [
+      "3d2b9d0c-b160-4417-9889-17c9c6da549c.output.0"
+    ],
+    "receipts": [
+      {
+        "dependencyReceiptIds": [
+          "3be1903e-cfad-4377-a0cf-3d9296956b3a.package"
+        ],
+        "digest": "7d36dce9ae774bac8b73376bc878f1c46d2882b35d3cc09770c73d47470239e2",
+        "format": "sarga-run-output",
+        "formatVersion": 1,
+        "operationId": "3d2b9d0c-b160-4417-9889-17c9c6da549c",
+        "producedOrReused": "produced",
+        "producerId": "sarga.execution.installed",
+        "profileId": "local-jvm",
+        "receiptId": "3d2b9d0c-b160-4417-9889-17c9c6da549c.output.0",
+        "sourceRefs": [],
+        "stageId": "launch",
+        "targetId": ":course",
+        "toolchainId": "jvm",
+        "uri": "file:///course/logs/course-run.json",
+        "variantId": "jvm"
+      }
+    ],
+    "result": {
+      "buildReceiptId": "3be1903e-cfad-4377-a0cf-3d9296956b3a.package",
+      "debugBinding": {
+        "buildFingerprint": "60af02a983e632d7bc1519dba25b5e153bfbf12701225e6ea70934dd01fdac31",
+        "destinationId": "desktop-standalone",
+        "processRef": "34037",
+        "roleId": "game",
+        "runId": "f6bce25f-590e-4234-974e-c46e638b3527",
+        "worldId": "/Game/Course"
+      },
+      "destinationId": "local-desktop",
+      "diagnostics": [
+        {
+          "category": "cancelled",
+          "code": "RUN_LAUNCH",
+          "message": "Unreal execution cancelled"
+        }
+      ],
+      "entryId": ":course-play",
+      "inputDigest": "028510a5f7993ce25ec9b1291ef0a4b3483532eb7a46b6df787e1da839eef30a",
+      "logReferences": [
+        "file:///course/logs/stderr.log"
+      ],
+      "operation": {
+        "admittedRevision": "14bb7f463c8a766578c64e654496e508574d16bb2d25df4e47fa0042de2e5e0a",
+        "hostGeneration": "d9f85631-f76c-486f-a2e1-007ace34dcf1",
+        "operationId": "3d2b9d0c-b160-4417-9889-17c9c6da549c"
+      },
+      "processRef": "34037",
+      "readiness": "ready",
+      "receipts": [
+        {
+          "dependencyReceiptIds": [
+            "3be1903e-cfad-4377-a0cf-3d9296956b3a.package"
+          ],
+          "digest": "7d36dce9ae774bac8b73376bc878f1c46d2882b35d3cc09770c73d47470239e2",
+          "format": "sarga-run-output",
+          "formatVersion": 1,
+          "operationId": "3d2b9d0c-b160-4417-9889-17c9c6da549c",
+          "producedOrReused": "produced",
+          "producerId": "sarga.execution.installed",
+          "profileId": "local-jvm",
+          "receiptId": "3d2b9d0c-b160-4417-9889-17c9c6da549c.output.0",
+          "sourceRefs": [],
+          "stageId": "launch",
+          "targetId": ":course",
+          "toolchainId": "jvm",
+          "uri": "file:///course/logs/course-run.json",
+          "variantId": "jvm"
+        }
+      ],
+      "roleId": "main",
+      "runId": "f6bce25f-590e-4234-974e-c46e638b3527",
+      "state": "cancelled"
+    },
+    "schemaVersion": 1,
+    "status": "cancelled",
+    "type": "terminal"
+  }
+]

@@ -58,7 +58,7 @@ internal class SdkMediaPresentation(
                     require(revision == null || revision == pin) { "Sarga changed the media selection while paging." }
                     revision = pin
                     rows.addAll(page.items("items").toList())
-                    cursor = page.path("nextCursor").textValue()
+                    cursor = if (page.hasNonNull("nextCursor")) sdkIdeText(page, "nextCursor") else null
                     require(cursor == null || seen.add(cursor)) { "Sarga repeated a media cursor." }
                 }
             }

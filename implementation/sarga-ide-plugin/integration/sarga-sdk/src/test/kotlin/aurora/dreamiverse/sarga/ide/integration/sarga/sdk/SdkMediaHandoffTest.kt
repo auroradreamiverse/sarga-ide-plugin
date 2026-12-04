@@ -1,0 +1,144 @@
+package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaFrame
+import com.fasterxml.jackson.databind.node.ObjectNode
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.nio.file.Files
+import java.nio.file.Path
+
+@EnabledOnOs(OS.LINUX, OS.MAC)
+class SdkMediaHandoffTest {
+    @TempDir
+    lateinit var root: Path
+
+    private lateinit var fixture: SdkArrivalReplay
+    private lateinit var selection: MediaHandoffSelection
+    private lateinit var handoff: SdkMediaHandoff
+
+    @BeforeEach
+    fun bindTheExactArrivalFrame() {
+        fixture = SdkArrivalReplay(root)
+        selection = MediaHandoffSelection(fixture.current.ref, SavedMediaFrame("main", "production", 0))
+        handoff = SdkMediaHandoff(fixture.replay.scope, fixture.replay.requests, selection)
+    }
+
+    @AfterEach
+    fun closeWorkspaceBinding() = fixture.close()
+
+    @Test
+    fun approvesTheRecordedPreviewToolAndReopensTheExactSavedPng() {
+        fixture.replay.respond(PLAN, fixture.handoff)
+        fixture.replay.respond(FRAME, fixture.frameReply)
+        val planned = planned(handoff)
+        assertEquals(selection, planned.selection)
+        assertEquals("png", planned.format)
+        assertEquals("macos-preview", planned.tools.single().profile)
+        assertNotNull(planned.review)
+        val preview = (handoff.framePreview() as Result.Success).value
+        assertEquals(fixture.frame.toUri(), preview.uri)
+        assertEquals(artefactDigest(fixture.frame), preview.identity)
+        assertEquals("png", preview.format)
+        val payload = fixture.replay.payload(1)
+        assertEquals(0L, payload.required("ordinal").longValue())
+        assertEquals("production", sdkIdeText(payload, "profileId"))
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = ["kind", "id", "digest", "passId", "profileId", "ordinal", "fractional ordinal", "overflow ordinal"],
+    )
+    fun refusesApprovalForAnotherReceiptOrFrame(dimension: String) {
+        val record = fixture.handoff.required("selection") as ObjectNode
+        val bundle = record.required("bundle") as ObjectNode
+        when (dimension) {
+            "kind" -> record.put("kind", "savedMedia")
+            "id" -> bundle.put("receiptId", "another")
+            "digest" -> bundle.put("digest", "other")
+            "passId", "profileId" -> record.put(dimension, "foreign")
+            "ordinal" -> record.put("ordinal", 3)
+            "fractional ordinal" -> record.put("ordinal", 0.5)
+            else -> record.replace("ordinal", sdkIdeJson.readTree("18446744073709551616"))
+        }
+        fixture.replay.respond(PLAN, fixture.handoff)
+        assertThrows(IllegalArgumentException::class.java) { handoff.plan() }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["product", "content", "digest"])
+    fun refusesAnUnexpectedProductOrFrameFile(dimension: String) {
+        val exact = checkNotNull(selection.frame).copy(product = "main")
+        val reviewed = SdkMediaHandoff(fixture.replay.scope, fixture.replay.requests, selection.copy(frame = exact))
+        val reply = fixture.frameReply
+        val content = reply.required("content") as ObjectNode
+        when (dimension) {
+            "product" -> {
+                reply.put("productId", "other")
+            }
+
+            "content" -> {
+                val wrong =
+                    Files.writeString(
+                        fixture.replay.scope.root
+                            .resolve("different.txt"),
+                        "not a frame",
+                    )
+                content.put("uri", wrong.toUri().toASCIIString())
+            }
+
+            else -> {
+                content.put("digest", "0".repeat(64))
+            }
+        }
+        fixture.replay.respond(FRAME, reply)
+        assertThrows(IllegalArgumentException::class.java) { reviewed.framePreview() }
+        assertEquals("main", sdkIdeText(fixture.replay.payload(0), "productId"))
+    }
+
+    @Test
+    fun refusesToOpenWhenTheQualifiedNativeToolChangesAfterReview() {
+        val original = fixture.handoff
+        val current = original.deepCopy()
+        (current.items("tools").single() as ObjectNode).put("profileRevision", "new-profile")
+        fixture.replay.respond(PLAN, original)
+        fixture.replay.respond(PLAN, current)
+        val selected = planned(handoff)
+        val rejected = handoff.open(selected) as Result.Failure
+        assertEquals("media.handoff-review", rejected.diagnostics.single().code)
+        assertEquals("macos-preview", sdkIdeText(fixture.replay.payload(1), "toolProfileId"))
+        assertEquals(2L, fixture.replay.requestCount())
+    }
+
+    @Test
+    fun propagatesAnUnavailableNativeToolAfterRecheckingTheSavedFrame() {
+        fixture.replay.respond(PLAN, fixture.handoff)
+        fixture.replay.respond(PLAN, fixture.handoff)
+        fixture.replay.respond(FRAME, fixture.frameReply)
+        fixture.replay.fail("media.handoff.open", "NATIVE_TOOL_UNAVAILABLE")
+        val plan = planned(handoff)
+        val declined = handoff.open(plan) as Result.Failure
+        assertEquals("NATIVE_TOOL_UNAVAILABLE", declined.diagnostics.single().code)
+        val offered = fixture.replay.payload(3).required("review")
+        assertEquals(plan.review?.planId, sdkIdeText(offered, "planId"))
+        assertEquals(plan.review?.planRevision, sdkIdeText(offered, "planRevision"))
+    }
+
+    private fun planned(value: SdkMediaHandoff): MediaHandoffPlan = (value.plan() as Result.Success).value
+
+    private companion object {
+        const val PLAN = "media.handoff.plan"
+        const val FRAME = "media.frames.open"
+    }
+}
