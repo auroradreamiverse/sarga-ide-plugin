@@ -2,7 +2,11 @@ package aurora.dreamiverse.sarga.ide.service.creative.storyboards
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardClock
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTickRange
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTiming
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTimingSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -50,7 +54,38 @@ class ShotSelectionTest {
         assertEquals("storyboard.time", gap.diagnostics.single().code)
     }
 
+    @Test
+    fun usesTheExactClockForAStoryboardBoundaryBetweenNanoseconds() {
+        val firstTick = HARBOUR_CLOCK_ORIGIN
+        val secondTick = firstTick + 1
+        val endTick = firstTick + HARBOUR_TICKS_PER_SECOND
+        val arrival = shot("arrival", 0, 0).copy(resolvedRange = StoryboardTickRange(firstTick, secondTick))
+        val exchange = shot("exchange", 1, 0).copy(resolvedRange = StoryboardTickRange(secondTick, endTick))
+        val pin =
+            StoryboardTimingSelection("harbour", board.identity, "timeline", "review", "v1", "profile", "authored")
+        val clock = StoryboardClock(HARBOUR_TICKS_PER_SECOND, HARBOUR_CLOCK_ORIGIN)
+        val timing = StoryboardTiming(pin, clock, "harbour-timed")
+        val view =
+            StoryboardView(
+                board,
+                "Harbour review",
+                board.identity,
+                listOf(arrival, exchange),
+                emptyList(),
+                timing = timing,
+            )
+
+        assertEquals(Result.Success(arrival), selector.atTime(view, Duration.ofNanos(NANOSECOND_BEFORE_EXCHANGE)))
+        assertEquals(Result.Success(exchange), selector.atTime(view, Duration.ofNanos(NANOSECOND_BEFORE_EXCHANGE + 1)))
+        val end = selector.atTime(view, Duration.ofSeconds(1)) as Result.Failure
+        assertEquals("storyboard.time", end.diagnostics.single().code)
+    }
+
     private fun shot(id: String, position: Int, start: Long): StoryboardShot =
         StoryboardShot(id, id, position, Duration.ofMillis(start), Duration.ofSeconds(2),
             emptyList(), emptyList(), emptyList(), null)
 }
+
+private const val NANOSECOND_BEFORE_EXCHANGE = 333_333_333L
+private const val HARBOUR_TICKS_PER_SECOND = 3L
+private const val HARBOUR_CLOCK_ORIGIN = 30L

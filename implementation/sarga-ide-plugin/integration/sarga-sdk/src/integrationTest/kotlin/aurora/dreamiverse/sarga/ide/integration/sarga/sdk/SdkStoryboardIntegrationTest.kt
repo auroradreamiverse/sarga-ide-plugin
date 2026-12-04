@@ -7,12 +7,14 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTickRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import java.nio.file.Path
 import javax.imageio.ImageIO
@@ -77,9 +79,17 @@ class SdkStoryboardIntegrationTest {
             val arrival = storyboard.shots.single { it.id == "arrival" }
             val receipts = arrival.media.filter { it.format == "unreal.storyboard.media" }
             assertEquals(2, receipts.map { checkNotNull(it.receiptId) }.toSet().size)
+            val previews = arrival.savedPreviews.associateBy { it.content.receiptId }
+            assertEquals(receipts.map { it.receiptId }.toSet(), previews.keys)
+            assertTrue(storyboard.savedPreviews.containsAll(arrival.savedPreviews))
             val requestedFrame = 8L
             val kinds =
                 receipts.map { receipt ->
+                    val saved = previews.getValue(receipt.receiptId)
+                    assertEquals(receipt.identity, saved.content.digest)
+                    assertEquals(receipt.nativeOperationId, saved.operationId)
+                    assertEquals(arrival.id, saved.entryId)
+                    assertEquals(storyboard.revision, saved.boardRevision)
                     val request = MediaRequest(target, receipt, "main", requestedFrame, requestedFrame, null, null)
                     val view = value(providers.media.preview(request))
                     assertEquals(receipt, view.source)
@@ -134,6 +144,36 @@ class SdkStoryboardIntegrationTest {
         }
     }
 
+    @Test
+    @Timeout(TIMED_HARBOUR_TIMEOUT)
+    @EnabledIfEnvironmentVariable(named = "SARGA_TIMED_STORYBOARD_PROJECT", matches = ".+")
+    fun resolvesTheAdmittedHarbourBoardAtItsAuthoredOrigin() {
+        val root = Path.of(checkNotNull(System.getenv("SARGA_TIMED_STORYBOARD_PROJECT"))).toRealPath()
+        val target =
+            TargetRef(
+                WorkspaceRef("timed-harbour", root.toUri(), 1L),
+                ":",
+                "main",
+                checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE")),
+                sdkFixtureDigest(root.resolve("sarga.project.json")),
+                SourceDialect.KOTLIN,
+            )
+        SargaSdkAdapter().use { adapter ->
+            val boards = value(adapter.bind(target)).storyboards
+            val selected = value(boards.boards(target, null)).items.single { it.title == "Harbour review" }
+            val view = value(boards.openBoard(selected.board))
+            val timing = checkNotNull(view.timing)
+            assertEquals(selected.revision, timing.selection.boardRevision)
+            assertEquals("review-playback", timing.selection.profileId)
+            val clock = checkNotNull(timing.clock)
+            assertEquals(1L, clock.ticksPerSecond)
+            assertEquals(0L, clock.originTick)
+            assertTrue(checkNotNull(timing.resolvedRevision).isNotBlank())
+            val arrival = view.shots.single { it.id == "arrival" }
+            assertEquals(StoryboardTickRange(HARBOUR_START_TICK, HARBOUR_START_TICK + 1), arrival.resolvedRange)
+        }
+    }
+
     private fun arrivalTarget(environment: String): TargetRef {
         val root = Path.of(checkNotNull(System.getenv(environment))).toRealPath()
         return TargetRef(
@@ -152,3 +192,6 @@ class SdkStoryboardIntegrationTest {
             is Result.Failure -> error(result.diagnostics.joinToString { it.message })
         }
 }
+
+private const val TIMED_HARBOUR_TIMEOUT = 600L
+private const val HARBOUR_START_TICK = 10L

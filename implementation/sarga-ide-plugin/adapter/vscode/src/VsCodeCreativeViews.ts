@@ -323,10 +323,20 @@ export class VsCodeCreativeViews {
         if (run) {
             await this.produceStoryboard(target, board);
         } else {
-            const shot = (await vscode.window.showQuickPick(board.shots.map(item => ({
-                label: item.title, description: item.length, item,
-            })), { title: "Preview a storyboard shot", placeHolder: "Escape keeps the board open" }))?.item;
-            if (!shot) return;
+            const choices = [
+                ...board.shots.map(shot => ({ label: shot.title, description: shot.length, shot })),
+                ...(board.outputs.length ? [{ label: "Whole-board outputs", description: board.revision, shot: undefined }] : []),
+            ];
+            const choice = await vscode.window.showQuickPick(choices,
+                { title: "Preview a storyboard", placeHolder: "Escape keeps the board open" });
+            if (!choice) return;
+            const shot = choice.shot;
+            if (!shot) {
+                const source = board.outputs.length === 1 ? board.outputs[0] : await this.pick(board.outputs);
+                if (source) this.play(board.title, await this.requests.read<MediaView>("sarga/media/preview",
+                    { target: source.target ?? target, source }));
+                return;
+            }
             const media = shot.media.length > 1 ? await this.pick(shot.media) : shot.media[0];
             if (!media) return;
             const view = await this.requests.read<MediaView>("sarga/storyboards/shotPreview",
@@ -531,14 +541,19 @@ ${issues(graph.diagnostics)}`;
 
 function storyboardMarkup(view: StoryboardView): string {
     const identity = view.sdkIdentity;
-    const context = [identity?.kind, identity?.subject, identity?.source, view.revision].filter(Boolean).join(" · ");
+    const clock = view.timing?.clock;
+    const context = [identity?.kind, identity?.subject, identity?.source, view.revision,
+        clock && `${clock.ticksPerSecond} ticks per second · origin ${clock.originTick}`].filter(Boolean).join(" · ");
     const groups = new Map((view.groups ?? []).map(group => [group.id, group]));
     const memberships = (id: string) => [...groups.values()].filter(group => group.entries.includes(id))
         .map(group => [group.parent ? groups.get(group.parent)?.title : undefined, group.title].filter(Boolean).join(" / "));
     const shots = view.shots.map(shot => {
-        const timing = [shot.start && `Start ${shot.start}`, shot.length && `Hold ${shot.length}`]
+        const range = shot.resolvedRange;
+        const timing = [shot.start && `Start ${shot.start}`, shot.length && `Hold ${shot.length}`,
+            range && `Ticks ${range.start} to ${range.endExclusive} (exclusive)`]
             .filter((value): value is string => value !== undefined);
-        const facts = [...memberships(shot.id), ...timing, ...shot.annotations, ...shot.cues, ...(shot.cueTiming ?? [])];
+        const positions = (shot.resolvedCues ?? []).map(cue => `${cue.cueId} · ${cue.trackId} · tick ${cue.tick}`);
+        const facts = [...memberships(shot.id), ...timing, ...positions, ...shot.annotations, ...shot.cues, ...(shot.cueTiming ?? [])];
         const media = shot.media.map(ref => `${ref.format} · ${ref.receiptId ?? vscode.Uri.parse(ref.uri).path}`);
         return `<li><article><h2>${escapeHtml(shot.title)}</h2>
 ${[...facts, ...media].map(fact => `<p>${escapeHtml(fact)}</p>`).join("")}</article></li>`;

@@ -160,6 +160,8 @@ export interface StoryboardShot {
     readonly media: readonly ArtefactRef[];
     readonly directionDigests?: readonly string[];
     readonly cueTiming?: readonly string[];
+    readonly resolvedRange?: { readonly start: number; readonly endExclusive: number };
+    readonly resolvedCues?: readonly { readonly cueId: string; readonly trackId: string; readonly tick: number }[];
 }
 
 export interface StoryboardView {
@@ -170,6 +172,7 @@ export interface StoryboardView {
     readonly diagnostics: readonly Diagnostic[];
     readonly outputs: readonly ArtefactRef[];
     readonly groups: readonly { id: string; title: string; parent?: string; entries: readonly string[] }[];
+    readonly timing?: { readonly clock?: { readonly ticksPerSecond: number; readonly originTick: number } };
     readonly sdkIdentity?: {
         readonly id: string;
         readonly kind: string;

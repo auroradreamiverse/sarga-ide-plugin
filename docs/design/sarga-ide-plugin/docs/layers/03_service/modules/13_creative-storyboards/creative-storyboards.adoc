@@ -125,6 +125,8 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABh4AAAr6CAIAAAB1QvVsAAAALWV
 
 === Review and produce
 
+For a timed SDK board, select the shot using the resolved half-open tick range on the reported clock. Show cue positions alongside the authored notes. A fresh IDE session reopens current preview content by the exact associated receipt and digest.
+
 . Request the board catalogue from the selected Sarga SDK. When typed queries are unavailable, read the selected target's explicit project and file-backed board registrations. Use the registered selected source with its fingerprint.
 . Show ordered entries, groups, notes, declared hold durations, cue IDs and available linked images. Report missing media with the board view. Preserve separate receipts for the document and media.
 . Select by ID for saved and resolved views. Time selection uses a resolved timeline, reports gaps, and requests a more precise selection for overlapping entries.

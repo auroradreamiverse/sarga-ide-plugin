@@ -306,7 +306,7 @@ internal class SdkMediaPresentation(
 internal fun mediaRange(row: JsonNode): MediaRange =
     MediaRange(sdkIdeText(row, "unit"), row.mediaLong("start"), row.mediaLong("endExclusive"))
 
-private fun mediaTimebase(row: JsonNode): MediaTimebase =
+internal fun mediaTimebase(row: JsonNode): MediaTimebase =
     MediaTimebase(
         sdkIdeText(row, "timelineId"),
         sdkIdeText(row, "unit"),

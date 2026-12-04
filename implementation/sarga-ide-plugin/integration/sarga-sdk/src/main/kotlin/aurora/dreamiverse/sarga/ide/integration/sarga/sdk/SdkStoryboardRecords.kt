@@ -5,6 +5,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardGroup
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardIdentity
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTiming
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.fasterxml.jackson.databind.JsonNode
@@ -21,6 +22,8 @@ internal class SdkStoryboardRecords(
     private val scope: SdkBuildScope,
     private val target: TargetRef,
 ) {
+    private val previews = SdkStoryboardPreviews(scope.root)
+
     fun board(
         header: JsonNode,
         entries: List<JsonNode>? = null,
@@ -31,8 +34,25 @@ internal class SdkStoryboardRecords(
         }
         val rows = entries.orEmpty()
         checkEntries(header, rows)
-        val outputs = attached(header, board, null)
-        val diagnostics = mutableListOf<Diagnostic>()
+        val (savedPreviews, outputs) = previews.read(header, board, attached(header, board, null))
+        val diagnostics =
+            header
+                .get(
+                    "timingPrerequisites",
+                )?.let { sdkIdeDiagnostics(header, "timingPrerequisites") }
+                .orEmpty()
+                .toMutableList()
+        val identity = identity(header)
+        val timing =
+            header.get("timingSelection")?.storyboardTimingSelection()?.let { selection ->
+                require(
+                    selection.boardId == identity.id && selection.boardRevision == board.identity &&
+                        identity.sourceDigest?.let { it == selection.sourceDigest } != false &&
+                        identity.timelineDigest?.let { it == selection.timelineDigest } != false &&
+                        identity.profileDigest?.let { it == selection.profileDigest } != false,
+                ) { "Sarga advertised timing for a different storyboard source or profile." }
+                StoryboardTiming(selection)
+            }
         val shots =
             rows.filter { it.path("kind").textValue() == "panel" }.mapIndexed { index, entry ->
                 shot(entry, board, index, diagnostics)
@@ -58,7 +78,9 @@ internal class SdkStoryboardRecords(
             outputs,
             groups,
             diagnostics,
-            identity(header),
+            identity,
+            timing,
+            savedPreviews,
         )
     }
 
@@ -115,7 +137,7 @@ internal class SdkStoryboardRecords(
         val source = row.required("source")
         val declared = row.required("declared")
         val pin = source.path("digest").textValue()
-        val path = source.path("path").textValue()?.let { localFile(scope.root, it) }
+        val path = source.path("path").textValue()?.let { verifiedStoryboardFile(scope.root, it) }
         val verified = path?.takeIf { pin != null && artefactDigest(it) == pin }
         return StoryboardIdentity(
             sdkIdeText(row, "boardId"),
@@ -157,7 +179,7 @@ internal class SdkStoryboardRecords(
                 .takeIf { it.path("tag").textValue() == "duration" }
                 ?.required("value")
                 ?.let(::boardDuration)
-        val media = attached(row, board, id)
+        val (savedPreviews, media) = previews.read(row, board, attached(row, board, id))
         val saved = row.path("savedPreview")
         val preview = saved.takeIf(JsonNode::isObject)?.let(::preview)
         if (!saved.isMissingNode && preview == null && media.isEmpty()) {
@@ -176,6 +198,7 @@ internal class SdkStoryboardRecords(
             null,
             declared.path("directionDigests").map(JsonNode::asText),
             declared.path("cueTiming").map(JsonNode::toString),
+            savedPreviews = savedPreviews,
         )
     }
 
@@ -188,7 +211,7 @@ internal class SdkStoryboardRecords(
             }
         val directory = row.path("root").textValue()?.let { scope.root.resolve(it).normalize() }
         if (format == null || directory == null || !directory.startsWith(scope.root)) return null
-        return localFile(directory, sdkIdeText(row, "path"))?.let { path ->
+        return verifiedStoryboardFile(directory, sdkIdeText(row, "path"))?.let { path ->
             val digest = artefactDigest(path)
             val reported = row.path("sha256").textValue()
             if (reported == null || reported == digest) {
@@ -222,7 +245,7 @@ internal fun ArtefactRef.sdkBoardId(): String? =
         format == "sdk-storyboard" && uri.scheme == "sarga" && uri.host == "storyboard" && it.isNotBlank()
     }
 
-private fun localFile(
+internal fun verifiedStoryboardFile(
     root: Path,
     relative: String,
 ): Path? {

@@ -121,3 +121,20 @@ SdkMediaRender: "SdkMediaRender" {
 SdkCreativeProvider -> SdkMedia: "delegates media workflows"
 SdkMedia -> SdkMediaPresentation: "queries media"
 SdkMedia -> SdkMediaRender: "renders ranges"
+
+SdkStoryboardTimeline: "SdkStoryboardTimeline" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(view) → Result<StoryboardView>": ""
+  "- project(view, timing, rows)": ""
+}
+
+SdkStoryboardPreviews: "SdkStoryboardPreviews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(row, board, media)": ""
+  "- readPreview(row, board, entry, media)": ""
+}
+
+SdkStoryboards -> SdkStoryboardTimeline: "resolves the selected clock and cues"
+SdkStoryboardRecords -> SdkStoryboardPreviews: "projects retained preview evidence"

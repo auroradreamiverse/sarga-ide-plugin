@@ -57,7 +57,8 @@ internal class SdkStoryboards(
             ) {
                 return@sdkStoryboardResult channel.unsupported("resolved storyboard inspection")
             }
-            when (val result = entries(requests(scope), board)) {
+            val requests = requests(scope)
+            when (val result = entries(requests, board)) {
                 is Result.Failure -> {
                     result
                 }
@@ -67,7 +68,7 @@ internal class SdkStoryboards(
                     val entries = result.value.filter { it !== header }
                     val view = SdkStoryboardRecords(scope, target).board(header, entries)
                     require(view.board == board) { "Sarga resolved a different storyboard selection." }
-                    Result.success(view)
+                    SdkStoryboardTimeline(requests).resolve(view)
                 }
             }
         }

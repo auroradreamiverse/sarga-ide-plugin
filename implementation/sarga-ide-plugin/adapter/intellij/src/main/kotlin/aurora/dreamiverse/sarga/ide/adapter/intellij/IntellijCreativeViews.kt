@@ -169,11 +169,22 @@ internal class IntellijCreativeViews(
         if (run) {
             produceStoryboard(board, target, requests, views)
         } else {
-            requests.choose("Preview Storyboard Shot", board.shots) { it.title }?.let { shot ->
-                val selectedMedia = shot.media.singleOrNull() ?: chooseRef("Shot Media", shot.media)
-                selectedMedia?.let { ref ->
-                    val preview = ShotPreview(board.board, shot.id, shot.start ?: Duration.ZERO, ref)
-                    views.media(shot.title, requests.query<MediaView>(preview, SargaWorkflowServer::shotPreview))
+            val choices =
+                board.shots.map { it to it.title } +
+                    if (board.outputs.isEmpty()) emptyList() else listOf(null to "Whole-board outputs")
+            requests.choose("Preview Storyboard", choices) { it.second }?.let { (shot, _) ->
+                if (shot == null) {
+                    val source = board.outputs.singleOrNull() ?: chooseRef("Storyboard Outputs", board.outputs)
+                    source?.let {
+                        val request = MediaRequest(it.target ?: target, it, null, null, null, null, null)
+                        views.media(board.title, requests.query<MediaView>(request, SargaWorkflowServer::preview))
+                    }
+                } else {
+                    val selectedMedia = shot.media.singleOrNull() ?: chooseRef("Shot Media", shot.media)
+                    selectedMedia?.let { ref ->
+                        val preview = ShotPreview(board.board, shot.id, shot.start ?: Duration.ZERO, ref)
+                        views.media(shot.title, requests.query<MediaView>(preview, SargaWorkflowServer::shotPreview))
+                    }
                 }
             }
         }
@@ -490,6 +501,9 @@ private fun storyboardSummary(board: StoryboardView): String =
         val fields =
             buildMap {
                 put("Revision", board.revision)
+                board.timing?.clock?.let {
+                    put("Clock", "${it.ticksPerSecond} ticks per second · origin ${it.originTick}")
+                }
                 board.sdkIdentity?.let {
                     put("Board", it.id)
                     put("Type", it.kind)
@@ -502,13 +516,20 @@ private fun storyboardSummary(board: StoryboardView): String =
         for (shot in board.shots) {
             appendLine()
             appendLine(shot.title)
-            val timing = listOfNotNull(shot.start?.let { "Start $it" }, shot.length?.let { "Hold $it" })
+            val timing =
+                listOfNotNull(
+                    shot.start?.let { "Start $it" },
+                    shot.length?.let { "Hold $it" },
+                    shot.resolvedRange?.let { "Ticks ${it.start} to ${it.endExclusive} (exclusive)" },
+                )
+            val cuePositions = shot.resolvedCues.map { cue -> "${cue.cueId} · ${cue.trackId} · tick ${cue.tick}" }
             val memberships =
                 groups.values.filter { shot.id in it.entries }.map {
                     listOfNotNull(groups[it.parent]?.title, it.title).joinToString(" / ")
                 }
             val media = shot.media.map { "${it.format} · ${it.receiptId ?: it.uri}" }
-            val details = memberships + timing + shot.annotations + shot.cues + shot.cueTiming.orEmpty() + media
+            val details =
+                memberships + timing + cuePositions + shot.annotations + shot.cues + shot.cueTiming.orEmpty() + media
             details.forEach { appendLine(it) }
         }
     }
