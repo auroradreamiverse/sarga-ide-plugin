@@ -67,6 +67,7 @@ internal class SdkReceiptRecord(
             put("formatVersion", version.asText())
             for (field in fields) record.path(field).textValue()?.let { put(field, it) }
             for (field in extensions) record.get(field)?.let { put(field, it.toString()) }
+            record.path("media").path("passId").textValue()?.let { put("mediaPassId", it) }
             record
                 .path("workflow")
                 .path("pipelineRef")

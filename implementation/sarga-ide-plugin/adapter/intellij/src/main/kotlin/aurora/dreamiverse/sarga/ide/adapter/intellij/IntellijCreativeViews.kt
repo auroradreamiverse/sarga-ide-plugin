@@ -1,5 +1,11 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeMediaPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaOpen
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedFrameSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedFrameView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
@@ -20,7 +26,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQu
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
-import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
@@ -177,10 +182,40 @@ internal class IntellijCreativeViews(
         val target = projects.activeTarget(file) ?: return
         val ref = chooseRef("Sarga Native Tool Output", artefacts(target)) ?: return
         val kind = requests.choose("Sarga Native Tool", listOf("Asset", "Media")) { it } ?: return
-        val grant = requests.review(target.workspace, "${kind.lowercase()}.open-native", target.graphFingerprint,
+        if (kind == "Media") {
+            openReviewedMedia(target, ref)
+            return
+        }
+        val grant = requests.review(target.workspace, "asset.open-native", target.graphFingerprint,
             "Open ${ref.uri} in its configured native tool?") ?: return
-        val returned = requests.query<URI>(Confirmed(ref, grant), SargaWorkflowServer::openNative)
-        if (kind == "Media") withContext(Dispatchers.EDT) { BrowserUtil.browse(returned) }
+        requests.query<URI>(Confirmed(ref, grant), SargaWorkflowServer::openNative)
+    }
+
+    private suspend fun openReviewedMedia(target: TargetRef, ref: ArtefactRef) {
+        var selection = SavedMediaSelection(ref)
+        var details = ref.uri.toString()
+        if (ref.format in setOf("sarga.blender.rendered-frame-files", "sarga.rendering.frame-sequence-files")) {
+            val row = requests.query<ArtefactView>(ref, SargaWorkflowServer::artefact)
+            val pass = row.metadata["mediaPassId"] ?: requests.text("Native media", "Saved pass ID") ?: return
+            val profile = row.metadata["profileId"] ?: requests.text("Native media", "Saved profile ID") ?: return
+            val ordinal = requests.text("Native media", "Saved frame ordinal, starting at zero")
+                ?.toLongOrNull()?.takeIf { it >= 0 } ?: return
+            val product = if (ref.format == "sarga.rendering.frame-sequence-files") {
+                requests.text("Native media", "Product ID (blank if the saved pass has one product)") ?: return
+            } else ""
+            selection = SavedMediaSelection(ref, SavedFrameSelection(pass, profile, ordinal, product.ifBlank { null }))
+            val frame = requests.query<SavedFrameView>(selection, SargaWorkflowServer::savedFrame)
+            details = "${ref.uri} · frame ${frame.sourceFrame} · ${frame.productId} · ${frame.digest}"
+        }
+        val plan = requests.query<NativeMediaPlan>(MediaHandoffQuery(selection), SargaWorkflowServer::planMediaOpen)
+        if (plan.reviewPlan == null) {
+            views.show("Native media", plan.prerequisites.joinToString("\n") { it.message })
+            return
+        }
+        val tool = plan.tools.single()
+        val grant = requests.review(target.workspace, "media.open-native", target.graphFingerprint,
+            "Open the reviewed ${plan.format} in ${tool.profileId}?\n$details") ?: return
+        requests.query<URI>(ReviewedMediaOpen(plan, grant), SargaWorkflowServer::openReviewedMedia)
     }
 
     suspend fun delivery(file: VirtualFile?) = IntellijDelivery(projects, requests, views).open(file)

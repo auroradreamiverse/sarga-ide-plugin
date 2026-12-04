@@ -8,6 +8,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Duration
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRenderOptionsQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaOpen
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
@@ -60,6 +63,20 @@ class MediaService(private val sdk: SdkMediaAccess) : MediaPort {
         if (!approved(request.grant, request.target, "media.render")) return MediaRenderOperation.rejected(unapproved())
         if (!selected(request)) return MediaRenderOperation.rejected(wrongSelection())
         return MediaRenderOperation(sdk.render(request), request)
+    }
+
+    override fun savedFrame(selection: SavedMediaSelection) =
+        if (selection.source.receiptId != null && validMediaRef(selection.source)) sdk.savedFrame(selection) else wrongSelection()
+
+    override fun planMediaOpen(query: MediaHandoffQuery) =
+        if (query.selection.source.receiptId != null && validMediaRef(query.selection.source)) sdk.planMediaOpen(query) else wrongSelection()
+
+    override fun openReviewedMedia(request: ReviewedMediaOpen): Result<Uri> {
+        val source = request.plan.query.selection.source
+        val target = source.target
+        if (target == null || !validMediaRef(source)) return wrongSelection()
+        if (!approved(request.grant, target, "media.open-native")) return unapproved()
+        return sdk.openReviewedMedia(request)
     }
 
     override fun openNative(asset: ArtefactRef, grant: ActionGrant): Result<Uri> {

@@ -261,3 +261,22 @@ export interface DeliveryReceipt {
     readonly diagnostics: readonly Diagnostic[];
     readonly native?: { readonly id: string; readonly providerReceiptId?: string; readonly destination?: string };
 }
+
+export interface SavedMediaSelection {
+    readonly source: ArtefactRef;
+    readonly frame?: { readonly passId: string; readonly profileId: string; readonly ordinal: number; readonly productId?: string };
+}
+
+export interface SavedMediaFrame {
+    readonly sourceFrame: number;
+    readonly productId: string;
+    readonly digest: string;
+}
+
+export interface NativeMediaPlan {
+    readonly query: { readonly selection: SavedMediaSelection; readonly toolProfileId?: string };
+    readonly format: string;
+    readonly tools: readonly { readonly toolId: string; readonly profileId: string; readonly profileRevision: string }[];
+    readonly prerequisites: readonly Diagnostic[];
+    readonly reviewPlan?: { readonly planId: string; readonly planRevision: string };
+}

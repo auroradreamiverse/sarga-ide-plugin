@@ -1,5 +1,8 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaOpen
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
@@ -251,6 +254,21 @@ internal class SargaWorkflowRequests(
     @JsonRequest("media/renderOptions")
     fun renderOptions(request: MediaRenderOptionsQuery) =
         operations.read { creative(request.target) { it.renderOptions(request) } }
+
+    @JsonRequest("media/savedFrame")
+    fun savedFrame(request: SavedMediaSelection) = operations.read {
+        creative(request.source.target) { it.savedFrame(request) }
+    }
+
+    @JsonRequest("media/planOpen")
+    fun planMediaOpen(request: MediaHandoffQuery) = operations.read {
+        creative(request.selection.source.target) { it.planMediaOpen(request) }
+    }
+
+    @JsonRequest("media/openReviewed")
+    fun openReviewedMedia(request: ReviewedMediaOpen) = operations.read {
+        creative(request.plan.query.selection.source.target) { it.openReviewedMedia(request) }
+    }
 
     @JsonRequest("media/render")
     fun render(request: WorkflowRequest<MediaRequest>) = operations.run(request.progressToken) {

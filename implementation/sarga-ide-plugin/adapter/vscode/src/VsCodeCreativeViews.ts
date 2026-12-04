@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { readSavedArtefacts } from "./SavedArtefacts";
 import {
-    ArtefactView, AssetView, DeliveryChannel, DeliveryPlan, DeliveryReceipt, MediaRenderOption, MediaRequest, MediaView,
+    ArtefactView, AssetView, DeliveryChannel, DeliveryPlan, DeliveryReceipt, MediaRenderOption, MediaRequest, MediaView, NativeMediaPlan, SavedMediaFrame, SavedMediaSelection,
     PipelineEntry, PipelineGraph, PipelineRun, PipelineSlot, RenderResult, StoryboardAction, StoryboardView,
 } from "./CreativeProtocol";
 import { escapeHtml, ReadOnlyViews } from "./ReadOnlyViews";
@@ -363,11 +363,45 @@ export class VsCodeCreativeViews {
         if (!target || !ref) return;
         const kind = await vscode.window.showQuickPick(["Asset", "Media"], { title: "Native Sarga tool" });
         if (!kind) return;
-        const grant = await reviewGrant(target.workspace, `${kind.toLowerCase()}.open-native`, target.graphFingerprint,
+        if (kind === "Media") {
+            await this.openReviewedMedia(target, ref);
+            return;
+        }
+        const grant = await reviewGrant(target.workspace, "asset.open-native", target.graphFingerprint,
             "Open this output in its configured native tool?", ref.uri);
         if (!grant) return;
         const destination = await this.requests.read<string>("sarga/creative/openNative", { selection: ref, grant });
         await vscode.env.openExternal(vscode.Uri.parse(destination));
+    }
+
+    private async openReviewedMedia(target: TargetRef, ref: ArtefactRef): Promise<void> {
+        let selection: SavedMediaSelection = { source: ref };
+        let details = ref.uri;
+        if (ref.format === "sarga.blender.rendered-frame-files" || ref.format === "sarga.rendering.frame-sequence-files") {
+            const row = await this.requests.read<ArtefactView>("sarga/artefacts/open", ref);
+            const passId = row.metadata.mediaPassId || await vscode.window.showInputBox({ prompt: "Saved pass ID" });
+            const profileId = row.metadata.profileId || await vscode.window.showInputBox({ prompt: "Saved profile ID" });
+            const ordinal = await vscode.window.showInputBox({
+                prompt: "Saved frame ordinal, starting at zero",
+                validateInput: value => /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? undefined : "Enter a nonnegative integer.",
+            });
+            if (!passId || !profileId || ordinal === undefined) return;
+            const productId = ref.format === "sarga.rendering.frame-sequence-files"
+                ? await vscode.window.showInputBox({ prompt: "Product ID (blank if the saved pass has one product)" }) : "";
+            if (productId === undefined) return;
+            selection = { source: ref, frame: { passId, profileId, ordinal: Number(ordinal), ...(productId ? { productId } : {}) } };
+            const frame = await this.requests.read<SavedMediaFrame>("sarga/media/savedFrame", selection);
+            details = `${ref.uri} · frame ${frame.sourceFrame} · ${frame.productId} · ${frame.digest}`;
+        }
+        const plan = await this.requests.read<NativeMediaPlan>("sarga/media/planOpen", { selection });
+        if (!plan.reviewPlan) {
+            await this.views.open("Native media", plan.prerequisites.map(item => item.message).join("\n"));
+            return;
+        }
+        const tool = plan.tools[0];
+        const grant = await reviewGrant(target.workspace, "media.open-native", target.graphFingerprint,
+            `Open the reviewed ${plan.format} in ${tool.profileId}?`, details);
+        if (grant) await this.requests.read<string>("sarga/media/openReviewed", { plan, grant });
     }
 
     private async delivery(location: unknown): Promise<void> {

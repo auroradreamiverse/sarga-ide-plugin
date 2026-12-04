@@ -13,6 +13,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Duration
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRenderOptionsQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaOpen
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelinePort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
@@ -60,6 +63,10 @@ class CreativeClient(
     override fun shotPreview(board: ArtefactRef, id: String, time: Duration, media: ArtefactRef?) =
         shots.open(board, id, time, media)
     override fun render(request: MediaRequest) = media.render(request)
+
+    override fun savedFrame(selection: SavedMediaSelection) = media.savedFrame(selection)
+    override fun planMediaOpen(query: MediaHandoffQuery) = media.planMediaOpen(query)
+    override fun openReviewedMedia(request: ReviewedMediaOpen) = media.openReviewedMedia(request)
 
     override fun openNative(ref: ArtefactRef, grant: ActionGrant): Result<Uri> = when (grant.action) {
         "asset.open-native" -> assets.openNative(ref, grant)

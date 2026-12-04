@@ -163,6 +163,15 @@ interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/media/renderOptions")
     fun renderOptions(request: JsonElement): CompletableFuture<JsonObject>
 
+    @JsonRequest("sarga/media/savedFrame")
+    fun savedFrame(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/media/planOpen")
+    fun planMediaOpen(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/media/openReviewed")
+    fun openReviewedMedia(request: JsonElement): CompletableFuture<JsonObject>
+
     @JsonRequest("sarga/media/render")
     fun render(request: JsonElement): CompletableFuture<JsonObject>
 

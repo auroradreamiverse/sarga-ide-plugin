@@ -2,7 +2,7 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
 /** Exposes creative browsing and explicit production requests to both editors. */
 @Suppress("TooManyFunctions") // The editor-facing interface groups the creative calls used by both hosts.
-interface CreativeClientApi {
+interface CreativeClientApi : MediaHandoffAccess {
     fun artefacts(query: ArtefactQuery): Result<Page<ArtefactView>>
     fun open(ref: ArtefactRef): Result<ArtefactView>
     fun discoverPipelines(query: PipelineQuery): Result<Page<PipelineEntry>>
