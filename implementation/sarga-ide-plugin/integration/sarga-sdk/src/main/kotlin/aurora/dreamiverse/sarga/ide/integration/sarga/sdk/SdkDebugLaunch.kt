@@ -95,7 +95,6 @@ internal class SdkDebugLaunch(
             "Sarga returned a configuration stop from a different SDK owner."
         }
         val binding = session.required("binding")
-        val nativeRunId = sdkIdeText(binding, "runId")
         var retained = false
         try {
             val run = runRef(selected, reference.id, operation.id, binding)
@@ -112,17 +111,25 @@ internal class SdkDebugLaunch(
             }
             return accepted
         } finally {
-            if (!retained) stopUnadoptedRun(selected, nativeRunId, operation)
+            if (!retained) stopUnadoptedRun(selected, reference.id, binding, operation)
         }
     }
 
     private fun stopUnadoptedRun(
         selected: SdkReviewedRun,
-        runId: String,
+        launchOperationId: String,
+        binding: JsonNode,
         operation: SdkOperation<DebugSnapshot>,
     ) {
         val cleanup =
-            runCatching { selected.requests.stopRun(runId, selected.role) }.getOrElse { failure ->
+            runCatching {
+                selected.requests.stopRun(
+                    sdkIdeText(binding, "runId"),
+                    selected.role,
+                    launchOperationId,
+                    binding.path("processRef").textValue(),
+                )
+            }.getOrElse { failure ->
                 sdkFailure(
                     "sdk.debug-launch-stop",
                     failure.message ?: "Sarga could not stop the rejected debugger launch.",

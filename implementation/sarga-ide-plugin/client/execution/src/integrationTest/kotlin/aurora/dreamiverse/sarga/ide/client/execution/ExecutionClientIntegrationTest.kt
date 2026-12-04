@@ -243,18 +243,24 @@ class ExecutionClientIntegrationTest {
     private fun <T> terminal(operation: Operation<T>) = checkNotNull(events(operation).last().terminal)
 
     private fun failed(result: Result<*>) = (result as Result.Failure).diagnostics.first()
-
-    private fun <T> success(result: Result<T>): T =
-        when (result) {
-            is Result.Success -> result.value
-            is Result.Failure -> error(result.diagnostics.joinToString { it.message })
-        }
 }
+
+private fun <T> success(result: Result<T>): T =
+    when (result) {
+        is Result.Success -> result.value
+        is Result.Failure -> error(result.diagnostics.joinToString { it.message })
+    }
 
 private fun liveRole(operation: Operation<RunSession>) =
     operation.events().use { stream ->
-        val started = stream.filter { it.stage == "started" && it.snapshot != null }.findFirst().orElseThrow()
-        checkNotNull(started.snapshot).roles.single()
+        val checkpoint =
+            stream
+                .filter { (it.stage == "started" && it.snapshot != null) || it.terminal != null }
+                .findFirst()
+                .orElseThrow { IllegalStateException("The SDK run ended without a process or terminal result.") }
+        checkpoint.terminal?.let(::success)
+        val snapshot = checkNotNull(checkpoint.snapshot) { "The SDK run completed without starting a live process." }
+        snapshot.roles.single()
     }
 
 private fun copyLotus(project: Path) {

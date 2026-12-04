@@ -12,6 +12,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -85,15 +86,10 @@ class SdkUnrealBlueprintIntegrationTest {
     ) {
         try {
             courseValue(owner.stop(run))
-            if (editor == null) return
-            try {
-                editor.onExit().get(EDITOR_EXIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            } catch (_: TimeoutException) {
-                println(
-                    "Sarga acknowledged Stop for Course run ${run.nativeRunId}. " +
-                        "Editor PID ${editor.pid()} remained alive.",
-                )
-            }
+            assertFalse(
+                editor?.isAlive == true,
+                "Stop completed before the owned editor exited for run ${run.nativeRunId}.",
+            )
         } finally {
             if (editor?.isAlive == true) {
                 editor.destroy()

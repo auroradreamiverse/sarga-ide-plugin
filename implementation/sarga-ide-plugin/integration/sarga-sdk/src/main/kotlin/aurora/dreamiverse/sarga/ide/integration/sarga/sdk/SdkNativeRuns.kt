@@ -11,6 +11,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
+import com.fasterxml.jackson.databind.JsonNode
 import java.util.UUID
 
 /** Owns the retained SDK plans and the exact native bindings used by run controls. */
@@ -90,7 +91,9 @@ internal class SdkNativeRuns(
         }
 
     fun stop(run: RunRef): Result<Unit> =
-        sdkRunResult { find(run).requests.stopRun(checkNotNull(run.nativeRunId), run.role) }
+        sdkRunResult {
+            find(run).requests.stopRun(checkNotNull(run.nativeRunId), run.role, run.nativeOperationId, run.processId)
+        }
 
     fun inputs(run: RunRef): Result<LaunchRequest> =
         sdkRunResult {
@@ -189,6 +192,8 @@ internal class SdkNativeRuns(
 internal fun SdkIdeRequests.stopRun(
     runId: String,
     role: String,
+    launchOperationId: String?,
+    expectedProcess: String?,
 ): Result<Unit> =
     when (val reply = query("run.control", mapOf("runId" to runId, "roleId" to role, "action" to "stop"))) {
         is Result.Failure -> {
@@ -196,12 +201,78 @@ internal fun SdkIdeRequests.stopRun(
         }
 
         is Result.Success -> {
-            require(sdkIdeText(reply.value, "runId") == runId && sdkIdeText(reply.value, "roleId") == role) {
+            val result = reply.value
+            require(sdkIdeText(result, "runId") == runId && sdkIdeText(result, "roleId") == role) {
                 "Sarga acknowledged a different run control request."
             }
-            Result.success(Unit)
+            val reference = result.get("operation")?.takeUnless(JsonNode::isNull)
+            if (reference == null || sdkIdeText(reference, "operationId") == launchOperationId) {
+                Result.success(Unit)
+            } else {
+                val process = sdkIdeText(result, "processRef")
+                require(expectedProcess == null || process == expectedProcess) {
+                    "Sarga acknowledged Stop for a different editor process."
+                }
+                confirmEditorStop(result, bindOperation(reference))
+            }
         }
     }
+
+private fun confirmEditorStop(
+    accepted: JsonNode,
+    shutdown: SdkIdeOperation,
+): Result<Unit> =
+    when (sdkIdeText(accepted, "state")) {
+        "stopped" -> {
+            Result.success(Unit)
+        }
+
+        "failed" -> {
+            editorStopFailure(accepted)
+        }
+
+        "stopping" -> {
+            val terminal = shutdown.observe { }
+            val result = terminal.get("result")?.takeUnless(JsonNode::isNull)
+            if (result != null) {
+                require(
+                    listOf("runId", "roleId", "processRef", "operation").all { field ->
+                        result.get(field) == accepted.get(field)
+                    },
+                ) { "Sarga returned a shutdown result for a different editor." }
+            }
+            when (sdkIdeText(terminal, "status")) {
+                "ok" -> {
+                    require(result?.path("state")?.textValue() == "stopped") {
+                        "Sarga ended editor shutdown without confirming exit."
+                    }
+                    Result.success(Unit)
+                }
+
+                "cancelled" -> {
+                    val diagnostics = sdkIdeDiagnostics(terminal)
+                    if (diagnostics.isEmpty()) sdkCancelled() else Result.failure(diagnostics)
+                }
+
+                else -> {
+                    editorStopFailure(terminal)
+                }
+            }
+        }
+
+        else -> {
+            throw IllegalArgumentException("Sarga returned an unexpected editor shutdown state.")
+        }
+    }
+
+private fun editorStopFailure(record: JsonNode): Result<Unit> {
+    val diagnostics = sdkIdeDiagnostics(record)
+    return if (diagnostics.isEmpty()) {
+        sdkFailure("sdk.run-stop", "Sarga ended editor shutdown without confirming exit.")
+    } else {
+        Result.failure(diagnostics)
+    }
+}
 
 private fun nativeRunControl(
     run: RunRef,
