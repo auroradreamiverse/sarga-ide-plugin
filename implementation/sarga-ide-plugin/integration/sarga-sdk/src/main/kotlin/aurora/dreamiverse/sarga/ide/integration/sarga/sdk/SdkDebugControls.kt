@@ -164,7 +164,7 @@ internal class SdkDebugControls(
         }
 
     private companion object {
-        val actions =
+        private val actions =
             mapOf(
                 "threads" to "threads",
                 "stack" to "stack",
@@ -181,7 +181,7 @@ internal class SdkDebugControls(
                 "step-out" to "stepOut",
                 "detach" to "detach",
             )
-        val motion = setOf("pause", "resume", "stepIn", "stepOver", "stepOut")
-        val stopActions = (motion - "pause") + setOf("threads", "stack", "scopes", "variables", "evaluate")
+        private val motion = setOf("pause", "resume", "stepIn", "stepOver", "stepOut")
+        private val stopActions = (motion - "pause") + setOf("threads", "stack", "scopes", "variables", "evaluate")
     }
 }

@@ -163,6 +163,6 @@ internal class SdkDebugLaunch(
     }
 
     private companion object {
-        val nativeDesktopDestinations = setOf("desktop-editor-play", "desktop-standalone", "desktop-packaged")
+        private val nativeDesktopDestinations = setOf("desktop-editor-play", "desktop-standalone", "desktop-packaged")
     }
 }

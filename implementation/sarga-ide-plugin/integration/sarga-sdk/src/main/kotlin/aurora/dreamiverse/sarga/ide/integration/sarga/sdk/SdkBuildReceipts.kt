@@ -158,7 +158,7 @@ internal class SdkBuildReceipts(
     )
 
     private companion object {
-        val sha256 = Regex("[0-9a-f]{64}")
+        private val sha256 = Regex("[0-9a-f]{64}")
     }
 }
 

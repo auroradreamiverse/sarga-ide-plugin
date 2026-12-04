@@ -90,6 +90,6 @@ internal class SdkNativeBuildReport(
 
     private companion object {
         const val MAX_BYTES = 4 * 1024 * 1024
-        val SHA256 = Regex("[0-9a-f]{64}")
+        private val SHA256 = Regex("[0-9a-f]{64}")
     }
 }
