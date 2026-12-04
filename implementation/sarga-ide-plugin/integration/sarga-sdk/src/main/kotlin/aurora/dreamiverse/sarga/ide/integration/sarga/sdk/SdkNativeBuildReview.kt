@@ -21,13 +21,14 @@ internal class SdkNativeBuildReview(
     ): Result<Map<String, Any>> {
         val native = action.native
         val inputs = request.inputReceipts.orEmpty()
+        val reviewed = native == null || request.declaredAction == action
         return when {
-            native == null -> {
-                Result.success(emptyMap())
+            !reviewed || inputs.keys != native?.inputIds.orEmpty().toSet() -> {
+                sdkFailure("sdk.build-inputs", "Review the exact SDK action and choose a receipt for each input.")
             }
 
-            request.declaredAction != action || inputs.keys != native.inputIds.toSet() -> {
-                sdkFailure("sdk.build-inputs", "Review the exact SDK action and choose a receipt for each input.")
+            native == null -> {
+                Result.success(emptyMap())
             }
 
             else -> {
