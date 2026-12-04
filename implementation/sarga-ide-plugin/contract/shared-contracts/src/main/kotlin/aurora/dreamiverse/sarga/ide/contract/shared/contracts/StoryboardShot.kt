@@ -18,4 +18,5 @@ data class StoryboardShot(
     val source: SourceSpan?,
     val directionDigests: List<String> = emptyList(),
     val cueTiming: List<String> = emptyList(),
+    val savedPreviews: List<SavedStoryboardPreview> = emptyList(),
 )

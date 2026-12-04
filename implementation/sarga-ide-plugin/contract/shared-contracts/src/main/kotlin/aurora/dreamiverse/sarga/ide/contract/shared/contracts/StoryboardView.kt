@@ -15,4 +15,5 @@ data class StoryboardView(
     val diagnostics: List<Diagnostic> = emptyList(),
     val sdkIdentity: StoryboardIdentity? = null,
     val timingSelection: BoardTimingSelection? = null,
+    val savedPreviews: List<SavedStoryboardPreview> = emptyList(),
 )

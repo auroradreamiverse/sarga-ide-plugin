@@ -22,6 +22,7 @@ StoryboardView: "«record»\nStoryboardView" {
   "+ title: String": ""
   "+ revision: String": ""
   "+ shots: List<StoryboardShot>": ""
+  "+ savedPreviews: List<SavedStoryboardPreview>": ""
   "+ outputs: List<ArtefactRef>": ""
   "+ groups: List<StoryboardGroup>": ""
   "+ sdkIdentity: StoryboardIdentity?": ""
@@ -32,6 +33,7 @@ StoryboardShot: "«record»\nStoryboardShot" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ id: String": ""
+  "+ savedPreviews: List<SavedStoryboardPreview>": ""
   "+ title: String": ""
   "+ position: Int": ""
   "+ start: Duration?": ""
@@ -94,3 +96,15 @@ StoryboardView -> StoryboardIdentity: "native identity"
 StoryboardProductionRequest -> StoryboardAction: "binds the review"
 StoryboardPort -> StoryboardActionQuery: "selects"
 StoryboardPort -> StoryboardProductionRequest: "produces"
+
+
+SavedStoryboardPreview: "SavedStoryboardPreview" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ pinned content and availability": ""
+  "+ exact board, entry and operation": ""
+  "+ source references and settings": ""
+  "+ profile, action revision and media range": ""
+}
+StoryboardView -> SavedStoryboardPreview: "saved board outputs"
+StoryboardShot -> SavedStoryboardPreview: "saved entry outputs"

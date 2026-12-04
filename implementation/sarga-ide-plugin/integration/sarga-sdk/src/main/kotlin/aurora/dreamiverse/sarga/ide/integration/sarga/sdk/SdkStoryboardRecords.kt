@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedStoryboardPreview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardGroup
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardIdentity
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
@@ -66,6 +67,7 @@ internal class SdkStoryboardRecords(
             diagnostics,
             identity(header),
             timing,
+            savedPreviews(header, board, outputs),
         )
     }
 
@@ -183,7 +185,56 @@ internal class SdkStoryboardRecords(
             null,
             declared.path("directionDigests").map(JsonNode::asText),
             declared.path("cueTiming").map(JsonNode::toString),
+            savedPreviews(row, board, media),
         )
+    }
+
+    private fun savedPreviews(
+        row: JsonNode, board: ArtefactRef, attached: List<ArtefactRef>,
+    ): List<SavedStoryboardPreview> {
+        if (!row.has("savedPreviews")) return emptyList()
+        val byReceipt = attached.associateBy(ArtefactRef::receiptId)
+        val entry = sdkIdeText(row, "entryId")
+        return row.items("savedPreviews").map { item ->
+            val owner = sdkIdeText(item, "entryId")
+            val shot = item.get("shotId")?.let { sdkIdeText(item, "shotId") }
+            require(sdkIdeText(item, "boardId") == board.sdkBoardId() && sdkIdeText(item, "boardRevision") == board.identity &&
+                (entry == board.sdkBoardId() || owner == entry) && (shot == null || shot == owner)
+            ) { "Sarga linked a preview to a different storyboard entry or revision." }
+            val content = item.required("content")
+            val operation = sdkIdeText(item, "operationId")
+            val ref = when (sdkIdeText(content, "kind")) {
+                "receipt" -> {
+                    val pin = content.required("receipt")
+                    checkNotNull(byReceipt[sdkIdeText(pin, "receiptId")]).also {
+                        require(it.identity == sdkIdeText(pin, "digest") && it.uri == URI(sdkIdeText(pin, "uri")) &&
+                            it.format == sdkIdeText(pin, "format") && it.nativeOperationId == operation
+                        ) { "Sarga returned a different retained preview receipt." }
+                    }
+                }
+                "content" -> {
+                    val uri = URI(sdkIdeText(content, "uri"))
+                    val file = Path.of(uri)
+                    require(file.startsWith(scope.root) && file != scope.root && file.toRealPath() == file)
+                    val digest = sdkIdeText(content, "digest")
+                    require(artefactDigest(file) == digest) { "The saved preview content changed." }
+                    ArtefactRef(uri, file.fileName.toString().substringAfterLast('.'), digest, target, null, null,
+                        nativeOperationId = operation)
+                }
+                else -> error("Sarga returned an unknown saved preview content kind.")
+            }
+            val settings = item.required("effectiveSettings").properties().associate { it.key to
+                checkNotNull(it.value.textValue()) }
+            val timeline = item.get("timeline")
+            val timebase = timeline?.required("timebase")?.let(::mediaTimebase)
+            val ranges = timeline?.items("ranges")?.map(::mediaRange).orEmpty()
+            require(ranges.all { it.unit == timebase?.unit })
+            val availability = sdkIdeText(item, "availability")
+            require(availability in setOf("current", "replaced", "moved", "removed", "unavailable"))
+            SavedStoryboardPreview(ref, board.identity, owner, shot, item.strings("sourceRefs").map(::URI), settings,
+                sdkIdeText(item, "profileId"), sdkIdeText(item, "profileRevision"), timebase, ranges,
+                sdkIdeText(item, "actionRevision"), operation, availability)
+        }
     }
 
     private fun preview(row: JsonNode): ArtefactRef? {
