@@ -21,7 +21,7 @@ internal class SdkNativeBuild(
         if ("ide" in channel.commands) {
             val scope = SdkBuildScope.resolve(target)
             val requests = channel.ideAt(scope.root).discoveryRequests(scope.target)
-            catalogue.list(requests, target, scope.root)
+            catalogue.list(requests::query, target, scope.root)
         } else {
             Result.success(emptyList())
         }
@@ -110,7 +110,7 @@ internal class SdkNativeBuild(
         scope: SdkBuildScope,
         request: BuildRequest,
     ): Result<BuildAction> =
-        when (val listed = catalogue.list(requests, request.target, scope.root, request.variant)) {
+        when (val listed = catalogue.list(requests::query, request.target, scope.root, request.variant)) {
             is Result.Failure -> {
                 listed
             }

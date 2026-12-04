@@ -12,28 +12,44 @@ import java.util.HexFormat
 /** Reads native build actions and binds each offered action to its exact review identity. */
 internal class SdkBuildCatalogue {
     fun list(
-        requests: SdkIdeRequests,
+        query: (String, Map<String, Any>) -> Result<JsonNode>,
         target: TargetRef,
         projectRoot: Path,
         variant: String? = null,
     ): Result<List<BuildAction>> {
         var cursor: String? = null
+        var revision: String? = null
         val cursors = mutableSetOf<String>()
         val actions = mutableListOf<BuildAction>()
         do {
             val payload = listOfNotNull(variant?.let { "variantId" to it }, cursor?.let { "cursor" to it }).toMap()
-            when (val reply = requests.query("build.actions.list", payload)) {
+            when (val reply = query("build.actions.list", payload)) {
                 is Result.Failure -> {
                     return reply
                 }
 
                 is Result.Success -> {
-                    actions += reply.value.items("items").map { decode(target, projectRoot, it) }
-                    cursor = reply.value.path("nextCursor").textValue()
+                    val page = reply.value
+                    val pin = sdkIdeText(page, "revision")
+                    require(
+                        revision == null || revision == pin,
+                    ) { "Sarga changed the build action catalogue while paging." }
+                    revision = pin
+                    actions += page.items("items").map { decode(target, projectRoot, it) }
+                    cursor = if (page.has("nextCursor")) sdkIdeText(page, "nextCursor") else null
                     require(cursor == null || cursors.add(cursor)) { "Sarga repeated a build action cursor." }
                 }
             }
         } while (cursor != null)
+        require(
+            variant == null ||
+                actions.all {
+                    it.variant == variant
+                },
+        ) { "Sarga returned a build action for another variant." }
+        require(
+            actions.distinctBy(BuildAction::selectionFingerprint).size == actions.size,
+        ) { "Sarga repeated a build action." }
         return Result.success(actions)
     }
 
