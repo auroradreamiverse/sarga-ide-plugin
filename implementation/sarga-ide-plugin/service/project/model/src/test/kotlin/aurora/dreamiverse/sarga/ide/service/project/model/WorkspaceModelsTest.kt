@@ -56,6 +56,27 @@ class WorkspaceModelsTest {
         assertEquals(reopened, models.find(root.toUri()))
     }
 
+    @Test
+    fun usesTheRemainingGradleTargetWhenThePreviousSelectionWasRemoved() {
+        val models = WorkspaceModels()
+        val open = models.open(root.toUri(), SourceDialect.KOTLIN)
+        val original = model(open.workspace.copy(revision = 1), SourceDialect.KOTLIN)
+        val imported = (models.publish(open.workspace, original) as Result.Success).value
+        models.select(imported.targets.last())
+
+        val updated = model(imported.workspace.copy(revision = 2), SourceDialect.KOTLIN)
+        val remaining = updated.project.targets.first()
+        val selected = updated.project.copy(targets = listOf(remaining), active = remaining.ref)
+        val refreshed = (models.publish(imported.workspace, updated.copy(project = selected)) as Result.Success).value
+        assertEquals(remaining.ref, refreshed.active)
+        assertInstanceOf(Result.Failure::class.java, models.publish(imported.workspace, updated))
+
+        models.report(refreshed.workspace, projectFailure("gradle.failed", "Bad settings"))
+        models.report(refreshed.workspace, projectFailure("gradle.failed", "Missing wrapper"))
+        val reported = (models.read(refreshed.workspace) as Result.Success).value
+        assertEquals("Showing project revision 2. Missing wrapper", reported.problems.single().message)
+    }
+
     private fun model(workspace: WorkspaceRef, dialect: SourceDialect): GradleBuildModel {
         val targets = listOf("art", "game").map { name ->
             val ref = TargetRef(workspace, ":$name", "main", "sarga", "graph-${workspace.revision}", dialect)

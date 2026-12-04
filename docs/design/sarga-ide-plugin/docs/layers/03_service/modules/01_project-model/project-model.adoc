@@ -86,7 +86,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAADyAAAAu2CAIAAACm2LjBAAAALWV
 === Open and select
 
 . Resolve the local workspace root and return any active snapshot. For a newly opened workspace, read the root dialect through the Gradle integration and return the initial view before executing Gradle.
-. Resolve modules, target source roots, declared dependency coordinates and requested profiles during the authorized import. All `TargetRef` values inherit the root dialect. Find all owning targets of a file by matching its path under their declared source roots.
+. Resolve modules, target source roots, declared dependency coordinates and requested profiles during the authorized import. All `TargetRef` values inherit the root dialect. Match a source URI against the declared roots after resolving existing filesystem path components. Keep the remaining path components so an unsaved file can still be assigned to its owning targets.
 . Preserve each declared target independently. Read its declared kind and resource-only flag along with its roots and profiles.
 . Resolve the SDK capabilities for the exact target when selected. If the SDK offers build action discovery, retain its platform, ABI, variant, role list, toolchain, input revision and prerequisites with that target. The choices describe the selected SDK's current build interface. Resolve the action again during build review.
 . If build action discovery fails, retain the target and its Gradle actions. Store the diagnostic with the affected selection. If Gradle refreshes the project, clear the former revision's resolved action data and use the fresh target references.

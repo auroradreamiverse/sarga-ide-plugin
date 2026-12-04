@@ -9,6 +9,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkProjectAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
+import java.io.IOException
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 internal class TargetResolver(
@@ -69,10 +71,19 @@ internal class TargetResolver(
 
     private fun localPath(uri: Uri): Path? =
         try {
-            Path.of(uri).normalize()
+            realPrefix(Path.of(uri).normalize())
         } catch (_: IllegalArgumentException) {
             null
         } catch (_: java.nio.file.FileSystemNotFoundException) {
             null
+        } catch (_: IOException) {
+            null
+        }
+
+    private fun realPrefix(path: Path): Path =
+        try {
+            path.toRealPath()
+        } catch (_: NoSuchFileException) {
+            path.parent?.let { parent -> realPrefix(parent).resolve(path.fileName) } ?: path
         }
 }
