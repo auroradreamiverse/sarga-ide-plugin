@@ -1,0 +1,26 @@
+{
+  "availability": "current",
+  "contentUri": "file:///recorded/distance/.sarga-local/test-evidence/98963f1e-3c24-426c-afab-43c3fe8972be/matrix/",
+  "receipt": {
+    "dependencyReceiptIds": [
+      "b49e116f-de8c-468f-a59c-9dd225d0875e.compile",
+      "98963f1e-3c24-426c-afab-43c3fe8972be.22c8fa96fad6a3e5483c8c064d63506c883c6dfdfb566221419b8d0b6aa91b4c",
+      "98963f1e-3c24-426c-afab-43c3fe8972be.3bc2c94c7e988378bbedfeb8c9d094ef62f6e696bb3927abe84ba03e2270ac4f"
+    ],
+    "digest": "4124a88de32611dded393b1cdc61634b5f240e1600c337692f8ea3773d7dd70b",
+    "directory": true,
+    "format": "sarga-test-matrix",
+    "formatVersion": 1,
+    "operationId": "98963f1e-3c24-426c-afab-43c3fe8972be",
+    "producedOrReused": "produced",
+    "producerId": "sarga.tests.installed",
+    "profileId": "local-jvm",
+    "receiptId": "98963f1e-3c24-426c-afab-43c3fe8972be.matrix",
+    "sourceRefs": [],
+    "stageId": "test-matrix",
+    "targetId": ":smoke",
+    "toolchainId": "jvm",
+    "uri": "file:///recorded/distance/.sarga-local/test-evidence/98963f1e-3c24-426c-afab-43c3fe8972be/matrix/",
+    "variantId": "jvm"
+  }
+}

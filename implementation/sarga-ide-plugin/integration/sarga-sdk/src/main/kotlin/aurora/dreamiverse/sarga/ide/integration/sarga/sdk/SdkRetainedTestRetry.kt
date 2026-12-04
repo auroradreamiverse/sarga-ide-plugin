@@ -66,17 +66,34 @@ internal class SdkRetainedTestRetry(
         ) { "Sarga reviewed a different saved test matrix or build." }
         verifyToolchain(original, selection)
         val cell = matrix.items("cells").single()
-        val attempt = cell.items("attempts").last().required("outcome")
+        val attempt = cell.items("attempts").last()
+        val outcome = attempt.required("outcome")
         require(
             sdkIdeText(cell, "cellId") == prior.cellId &&
                 cell.path("retryEligible").booleanValue() &&
-                sdkIdeText(attempt, "suiteId") == previous.test.suite &&
-                sdkIdeText(attempt, "caseId") == previous.test.id &&
-                sdkIdeText(attempt, "roleId") == prior.roleId &&
-                sdkIdeText(attempt, "destinationId") == previous.destination.id &&
-                sdkIdeText(attempt, "status") == previous.status,
+                sdkIdeText(outcome, "suiteId") == previous.test.suite &&
+                sdkIdeText(outcome, "caseId") == previous.test.id &&
+                sdkIdeText(outcome, "roleId") == prior.roleId &&
+                sdkIdeText(outcome, "destinationId") == previous.destination.id &&
+                sdkIdeText(outcome, "status") == previous.status,
         ) { "Sarga reviewed a different cell or a newer attempt." }
+        verifyAttempt(previous, attempt, outcome)
         return matrix.required("retryPlan")
+    }
+
+    private fun verifyAttempt(
+        previous: TestCaseResult,
+        attempt: JsonNode,
+        outcome: JsonNode,
+    ) {
+        if (previous.evidence.isEmpty()) return
+        val operation = sdkIdeText(attempt, "operationId")
+        val receipts = outcome.items("receipts")
+        val pins = receipts.associate { sdkIdeText(it, "receiptId") to sdkIdeText(it, "digest") }
+        require(
+            pins.size == receipts.size() && pins.size == previous.evidence.size &&
+                previous.evidence.all { pins[it.receiptId] == it.identity && it.nativeOperationId == operation },
+        ) { "Sarga reviewed different evidence for the retained attempt." }
     }
 
     private fun verifyToolchain(

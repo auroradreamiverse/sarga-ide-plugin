@@ -1,0 +1,123 @@
+{
+  "items": [
+    {
+      "caseId": "correct-distance",
+      "cellChoices": [
+        {
+          "abi": "aarch64",
+          "availability": "supported",
+          "build": {
+            "digest": "f88710e51c1a78766d3a047bfa4ce1a8eecc2662cbe698069d24607ed2580ded",
+            "format": "jvm-class-archive",
+            "receiptId": "b49e116f-de8c-468f-a59c-9dd225d0875e.compile"
+          },
+          "caseId": "correct-distance",
+          "choiceId": "bb27984c3d0c23516510a4f72eadd2b6cfbe5a8fd4b6bf252f103a83c31133bc",
+          "destinationId": "local-desktop",
+          "destinationKind": "desktop",
+          "evidenceMode": "local-jvm",
+          "platform": "mac os x",
+          "prerequisites": [],
+          "roleIds": [
+            "main"
+          ],
+          "suiteId": "units",
+          "toolchainId": "jvm",
+          "toolchainRevision": "abaadd072fd847b9cc7d91acb1d51fd1e8fd3affa2ba4c1b191e4f4bfcadd459"
+        }
+      ],
+      "destinationIds": [
+        "local-desktop"
+      ],
+      "destinationOptions": [
+        {
+          "abi": "aarch64",
+          "acceptsArguments": false,
+          "destinationId": "local-desktop",
+          "kind": "desktop",
+          "launchFormats": [],
+          "platform": "mac os x",
+          "prerequisites": [],
+          "readiness": [],
+          "sdkVersion": "eaa2383971fcb42b5c8ff8ee0462292b6e6bd694"
+        }
+      ],
+      "eligibleBuildIds": [
+        "b49e116f-de8c-468f-a59c-9dd225d0875e.compile"
+      ],
+      "modes": [
+        "local-jvm"
+      ],
+      "roleIds": [
+        "main"
+      ],
+      "source": {
+        "column": null,
+        "file": "src/test/sarga/example/Smoke.sarga",
+        "line": null
+      },
+      "suiteId": "units",
+      "targetId": ":smoke"
+    },
+    {
+      "caseId": "incorrect-distance",
+      "cellChoices": [
+        {
+          "abi": "aarch64",
+          "availability": "supported",
+          "build": {
+            "digest": "f88710e51c1a78766d3a047bfa4ce1a8eecc2662cbe698069d24607ed2580ded",
+            "format": "jvm-class-archive",
+            "receiptId": "b49e116f-de8c-468f-a59c-9dd225d0875e.compile"
+          },
+          "caseId": "incorrect-distance",
+          "choiceId": "af16b21eb695afa31ff44c2a5be5d7cbaa9cf10f9dd31fa73182ccbf871797a8",
+          "destinationId": "local-desktop",
+          "destinationKind": "desktop",
+          "evidenceMode": "local-jvm",
+          "platform": "mac os x",
+          "prerequisites": [],
+          "roleIds": [
+            "main"
+          ],
+          "suiteId": "units",
+          "toolchainId": "jvm",
+          "toolchainRevision": "abaadd072fd847b9cc7d91acb1d51fd1e8fd3affa2ba4c1b191e4f4bfcadd459"
+        }
+      ],
+      "destinationIds": [
+        "local-desktop"
+      ],
+      "destinationOptions": [
+        {
+          "abi": "aarch64",
+          "acceptsArguments": false,
+          "destinationId": "local-desktop",
+          "kind": "desktop",
+          "launchFormats": [],
+          "platform": "mac os x",
+          "prerequisites": [],
+          "readiness": [],
+          "sdkVersion": "eaa2383971fcb42b5c8ff8ee0462292b6e6bd694"
+        }
+      ],
+      "eligibleBuildIds": [
+        "b49e116f-de8c-468f-a59c-9dd225d0875e.compile"
+      ],
+      "modes": [
+        "local-jvm"
+      ],
+      "roleIds": [
+        "main"
+      ],
+      "source": {
+        "column": null,
+        "file": "src/test/sarga/example/Smoke.sarga",
+        "line": null
+      },
+      "suiteId": "units",
+      "targetId": ":smoke"
+    }
+  ],
+  "revision": "4e6312f32b15d3f675a7279494e192458ec99e1402175c47f50798b85e91e625"
+}

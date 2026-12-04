@@ -1,0 +1,21 @@
+{
+  "availability": "current",
+  "contentUri": "file:///recorded/distance/.sarga/ide-builds/b49e116f-de8c-468f-a59c-9dd225d0875e/classes.jar",
+  "receipt": {
+    "dependencyReceiptIds": [],
+    "digest": "f88710e51c1a78766d3a047bfa4ce1a8eecc2662cbe698069d24607ed2580ded",
+    "format": "jvm-class-archive",
+    "formatVersion": 1,
+    "operationId": "b49e116f-de8c-468f-a59c-9dd225d0875e",
+    "producedOrReused": "produced",
+    "producerId": "sarga.compilation.installed",
+    "profileId": "local-jvm",
+    "receiptId": "b49e116f-de8c-468f-a59c-9dd225d0875e.compile",
+    "sourceRefs": [],
+    "stageId": "compile",
+    "targetId": ":smoke",
+    "toolchainId": "jvm",
+    "uri": "file:///recorded/distance/.sarga/ide-builds/b49e116f-de8c-468f-a59c-9dd225d0875e/classes.jar",
+    "variantId": "jvm"
+  }
+}

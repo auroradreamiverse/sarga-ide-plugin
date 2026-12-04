@@ -1,0 +1,353 @@
+package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.node.ObjectNode
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.nio.file.Path
+
+@EnabledOnOs(OS.LINUX, OS.MAC)
+class SdkRetainedTestMatrixTest {
+    @TempDir
+    lateinit var root: Path
+
+    private lateinit var fixture: SdkDistanceTestEvidence
+    private val wire get() = fixture.replay
+
+    @BeforeEach
+    fun loadTheVerifiedDistanceMatrix() {
+        fixture = SdkDistanceTestEvidence(root)
+    }
+
+    @AfterEach
+    fun closeWorkspaceBinding() = fixture.close()
+
+    @Test
+    fun reopensTheRealFailedCellWithoutReturningThePassingCellFromAnotherPage() {
+        val cell = fixture.reopenFailedCell()
+        assertEquals("incorrect-distance", cell.test.id)
+        assertEquals("failed", cell.status)
+        assertEquals(fixture.build, cell.build)
+        val original = checkNotNull(cell.native)
+        assertEquals(fixture.matrix, original.matrixReceipt)
+        assertEquals(sdkIdeText(fixture.first, "matrixId"), original.matrixId)
+        assertEquals(listOf(false), original.assertions.map { it.passed })
+        assertEquals(sdkIdeText(fixture.first.items("cells").single(), "cellId"), original.cellId)
+        assertEquals(fixture.build.nativeOperationId, cell.build?.nativeOperationId)
+        assertEquals(sdkIdeText(fixture.first, "nextCursor"), sdkIdeText(wire.payload(2), "cursor"))
+        assertFalse(wire.payload(1).has("cursor"))
+        assertEquals(fixture.build.receiptId, sdkIdeText(wire.payload(5), "buildReceiptId"))
+    }
+
+    @Test
+    fun restoresTheNativeMatrixIdentityFromTheVerifiedReceiptWhenTheEditorOnlyHasTheReceiptId() {
+        fixture.archived()
+        wire.respond("receipts.open", fixture.buildReply)
+        fixture.currentBuild()
+        val saved = fixture.matrix.copy(nativeOperationId = null)
+        val reopened = value(fixture.testing.retained(saved)).single()
+        assertEquals(fixture.matrix.nativeOperationId, reopened.native?.matrixId)
+        assertEquals(fixture.matrix.receiptId, reopened.native?.matrixReceipt?.receiptId)
+    }
+
+    @Test
+    fun reportsNoRetryableOutcomeForThePassingPage() {
+        wire.respond("receipts.open", fixture.matrixReply)
+        wire.respond("tests.matrices.open", fixture.next)
+        assertTrue(value(fixture.testing.retained(fixture.matrix)).isEmpty())
+        assertEquals(2L, wire.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "digest",
+            "receiptId",
+            "matrix",
+            "revision",
+            "selection",
+            "duplicate",
+            "numeric cursor",
+            "repeated cursor",
+            "eligibility",
+            "attempt binding",
+        ],
+    )
+    fun refusesChangedOrIncompleteRetainedMatrixPages(field: String) {
+        val first = fixture.first
+        val next = fixture.next
+        when (field) {
+            "digest", "receiptId" -> (next.required("matrixReceipt") as ObjectNode).put(field, "different")
+            "matrix" -> next.put("matrixId", "foreign")
+            "revision" -> next.put("selectionRevision", "foreign")
+            "selection" -> (next.required("originalSelection") as ObjectNode).put("mode", "foreign")
+            "duplicate" -> next.putArray("cells").add(first.items("cells").single())
+            "numeric cursor" -> first.put("nextCursor", 4)
+            "repeated cursor" -> next.put("nextCursor", sdkIdeText(first, "nextCursor"))
+            "eligibility" -> (next.items("cells").single() as ObjectNode).put("retryEligible", "true")
+            "attempt binding" -> outcome(next).put("cellId", "foreign")
+        }
+        fixture.archived()
+        val failed = fixture.testing.retained(fixture.matrix)
+        assertEquals("testing.matrix", failure(failed))
+        assertTrue(wire.requestCount() <= 3)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["matrix", "page", "build", "catalogue"])
+    fun propagatesTheOriginalSdkFailureAtTheRequestedRecoveryStage(stage: String) {
+        val expected =
+            when (stage) {
+                "matrix" -> {
+                    wire.fail("receipts.open", "TEST_MATRIX_UNAVAILABLE")
+                    "TEST_MATRIX_UNAVAILABLE"
+                }
+
+                "page" -> {
+                    wire.respond("receipts.open", fixture.matrixReply)
+                    wire.fail("tests.matrices.open", "TEST_MATRIX_STALE")
+                    "TEST_MATRIX_STALE"
+                }
+
+                "build" -> {
+                    fixture.archived()
+                    wire.fail("receipts.open", "TEST_BUILD_CHANGED")
+                    "TEST_BUILD_CHANGED"
+                }
+
+                else -> {
+                    fixture.archived()
+                    repeat(2) { wire.respond("receipts.open", fixture.buildReply) }
+                    wire.fail("tests.discover", "TEST_CATALOGUE_UNAVAILABLE")
+                    "TEST_CATALOGUE_UNAVAILABLE"
+                }
+            }
+        assertEquals(expected, failure(fixture.testing.retained(fixture.matrix)))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["different build", "different operation", "different format", "changed catalogue"])
+    fun refusesEvidenceThatDoesNotBelongToTheOriginalBuildAndCatalogue(field: String) {
+        val receipt = outcome(fixture.first).items("receipts").single() as ObjectNode
+        when (field) {
+            "different build" -> receipt.putArray("dependencyReceiptIds").add("other-build")
+            "different operation" -> receipt.put("operationId", "other-run")
+            "different format" -> receipt.put("format", "jvm-class-archive")
+            "changed catalogue" -> fixture.catalogue.put("revision", "other-revision")
+        }
+        fixture.archived()
+        wire.respond("receipts.open", fixture.buildReply)
+        fixture.currentBuild()
+        assertEquals("testing.matrix", failure(fixture.testing.retained(fixture.matrix)))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["changed", "still unavailable", "foreign cell"])
+    fun checksWhyAnInterruptedCellIsNoLongerEligibleForRetry(dimension: String) {
+        val cell = fixture.first.items("cells").single() as ObjectNode
+        cell.put("retryEligible", false)
+        val reviewed = sdkTestFixture("distance-retry-review.json")
+        val response = reviewed.items("cells").single() as ObjectNode
+        response.put("retryEligible", false)
+        reviewed.remove("retryPlan")
+        when (dimension) {
+            "changed" -> {
+                reviewed
+                    .putArray("retryPrerequisites")
+                    .addObject()
+                    .put("code", "TEST_RETRY_BUILD_CHANGED")
+                    .put("message", "The retained build changed.")
+            }
+
+            "foreign cell" -> {
+                response.put("cellId", "other-cell")
+            }
+        }
+        fixture.archived()
+        wire.respond("tests.matrices.open", reviewed)
+        val reopened = fixture.testing.retained(fixture.matrix)
+        when (dimension) {
+            "changed" -> assertEquals("TEST_RETRY_BUILD_CHANGED", failure(reopened))
+            "foreign cell" -> assertEquals("testing.matrix", failure(reopened))
+            else -> assertTrue(value(reopened).isEmpty())
+        }
+        assertEquals(4L, wire.requestCount())
+        assertEquals(sdkIdeText(cell, "cellId"), sdkIdeText(wire.payload(3), "cellId"))
+    }
+
+    @Test
+    fun retriesTheOriginalFailedDistanceCellWithAnSdkIssuedReviewInAFreshHost() {
+        val before = fixture.reopenFailedCell()
+        fixture.currentBuild()
+        val review = sdkTestFixture("distance-retry-review.json")
+        wire.respond("tests.matrices.open", review)
+        fixture.operation(
+            "tests.retry",
+            sdkTestFixture("distance-retry-admission.json"),
+            sdkTestEvents("retry"),
+        )
+        val running = fixture.testing.retry(fixture.retryRequest(before), before)
+        val events = running.events().use { it.toList() }
+        val terminal = events.last()
+        val retry = checkNotNull(events.firstNotNullOfOrNull { it.snapshot }).cases.single()
+        assertEquals(OperationPhase.FAILED, terminal.phase)
+        assertEquals("failed", retry.status)
+        assertEquals(before.test, retry.test)
+        assertEquals(before.build, retry.build)
+        val original = checkNotNull(before.native)
+        val retried = checkNotNull(retry.native)
+        assertEquals(original.cellId, retried.cellId)
+        assertEquals(original.matrixId, retried.retryOf)
+        assertNotEquals(original.matrixId, retried.matrixId)
+        assertNotEquals(before.evidence.single().receiptId, retry.evidence.single().receiptId)
+        assertEquals(original.assertions.map { it.passed }, retried.assertions.map { it.passed })
+        assertEquals(listOf(retry.evidence.single(), retried.matrixReceipt), terminal.outputs)
+        val payload = wire.payload(9)
+        assertEquals(original.matrixId, sdkIdeText(payload, "matrixId"))
+        assertEquals(original.cellId, sdkIdeText(payload, "cellId"))
+        assertEquals(fixture.matrix.identity, sdkIdeText(payload.required("matrixReceipt"), "digest"))
+        assertEquals(
+            sdkIdeText(review.required("retryPlan"), "planRevision"),
+            sdkIdeText(payload.required("review"), "planRevision"),
+        )
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "matrixId",
+            "revision",
+            "receipt digest",
+            "build id",
+            "toolchain",
+            "choice",
+            "cell",
+            "status",
+            "attempt operation",
+            "attempt digest",
+        ],
+    )
+    fun refusesARefreshedRetryPlanForAnotherSavedSelection(dimension: String) {
+        val before = fixture.reopenFailedCell()
+        fixture.currentBuild()
+        val review = sdkTestFixture("distance-retry-review.json")
+        val selection = review.required("originalSelection") as ObjectNode
+        val cell = review.items("cells").single() as ObjectNode
+        when (dimension) {
+            "matrixId" -> {
+                review.put("matrixId", "foreign")
+            }
+
+            "revision" -> {
+                review.put("selectionRevision", "foreign")
+            }
+
+            "receipt digest" -> {
+                (review.required("matrixReceipt") as ObjectNode).put("digest", "foreign")
+            }
+
+            "build id" -> {
+                (selection.required("build") as ObjectNode).put("receiptId", "foreign")
+            }
+
+            "toolchain" -> {
+                selection.put("toolchainRevision", "foreign")
+            }
+
+            "choice" -> {
+                selection.putArray("choiceIds").add("foreign")
+            }
+
+            "cell" -> {
+                cell.put("cellId", "foreign")
+            }
+
+            "status" -> {
+                outcome(review).put("status", "passed")
+            }
+
+            "attempt operation" -> {
+                (
+                    cell
+                        .items(
+                            "attempts",
+                        ).single() as ObjectNode
+                ).put("operationId", "different-attempt")
+            }
+
+            "attempt digest" -> {
+                (outcome(review).items("receipts").single() as ObjectNode).put("digest", "a".repeat(64))
+            }
+        }
+        wire.respond("tests.matrices.open", review)
+        val result = finishRetry(before)
+        assertEquals("sdk.operation", failure(result))
+        assertEquals(9L, wire.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["missing review", "prerequisite", "native denial"])
+    fun preservesTheOriginalNativeReasonWhenARetainedRetryCannotStart(stage: String) {
+        val before = fixture.reopenFailedCell()
+        fixture.currentBuild()
+        val expected =
+            when (stage) {
+                "missing review" -> {
+                    wire.fail("tests.matrices.open", "TEST_MATRIX_UNAVAILABLE")
+                    "TEST_MATRIX_UNAVAILABLE"
+                }
+
+                "prerequisite" -> {
+                    val review = sdkTestFixture("distance-retry-review.json")
+                    review
+                        .putArray("retryPrerequisites")
+                        .addObject()
+                        .put("code", "TEST_RETRY_BUILD_CHANGED")
+                        .put("message", "The original compiled build is no longer available.")
+                    wire.respond("tests.matrices.open", review)
+                    "TEST_RETRY_BUILD_CHANGED"
+                }
+
+                else -> {
+                    wire.respond("tests.matrices.open", sdkTestFixture("distance-retry-review.json"))
+                    wire.fail("tests.retry", "TEST_RETRY_INELIGIBLE")
+                    "TEST_RETRY_INELIGIBLE"
+                }
+            }
+        assertEquals(expected, failure(finishRetry(before)))
+    }
+
+    private fun finishRetry(before: TestCaseResult): Result<TestRunResult> =
+        fixture.testing
+            .retry(
+                fixture.retryRequest(before),
+                before,
+            ).events()
+            .use { checkNotNull(it.toList().last().terminal) }
+
+    private fun outcome(page: JsonNode): ObjectNode =
+        page
+            .items("cells")
+            .single()
+            .items("attempts")
+            .last()
+            .required("outcome") as ObjectNode
+
+    private fun <T> value(result: Result<T>): T = (result as Result.Success).value
+
+    private fun failure(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code
+}

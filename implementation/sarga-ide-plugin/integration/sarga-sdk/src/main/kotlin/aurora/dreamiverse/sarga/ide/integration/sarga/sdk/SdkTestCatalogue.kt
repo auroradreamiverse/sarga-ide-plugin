@@ -73,7 +73,7 @@ internal class SdkTestCatalogue(
                     require(revision == null || revision == pin) { "Sarga changed the test catalogue while paging." }
                     revision = pin
                     items += page.items("items").map { decodeCase(scope, target, pin, it) }
-                    cursor = page.path("nextCursor").textValue()
+                    cursor = if (page.hasNonNull("nextCursor")) sdkIdeText(page, "nextCursor") else null
                     require(cursor == null || seen.add(cursor)) { "Sarga repeated a test catalogue cursor." }
                 }
             }

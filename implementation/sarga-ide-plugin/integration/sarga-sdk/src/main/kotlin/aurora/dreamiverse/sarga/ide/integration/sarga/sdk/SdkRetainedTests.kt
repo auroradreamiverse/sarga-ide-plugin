@@ -34,6 +34,7 @@ internal class SdkRetainedTests(
         val pin = mapOf("receiptId" to receipt, "digest" to matrix.identity)
         val cells = mutableListOf<JsonNode>()
         val cursors = mutableSetOf<String>()
+        val seen = mutableSetOf<String>()
         var original: JsonNode? = null
         var cursor: String? = null
         var changed: String? = null
@@ -48,31 +49,43 @@ internal class SdkRetainedTests(
                     is Result.Failure -> return reply
                     is Result.Success -> reply.value
                 }
-            val archived = page.required("matrixReceipt")
-            require(sdkIdeText(archived, "receiptId") == receipt && sdkIdeText(archived, "digest") == matrix.identity) {
-                "Sarga returned a different retained matrix."
-            }
-            val selection = page.required("originalSelection")
+            val selection = retainedSelection(matrix, page)
             require(
                 original == null || original == selection,
             ) { "Sarga changed the retained test selection during paging." }
             original = selection
-            val entries = page.items("cells")
-            cells += entries.filter { it.path("retryEligible").booleanValue() }
-            if (changed == null) {
-                changed =
-                    entries
-                        .firstOrNull {
-                            sdkIdeText(it.items("attempts").last().required("outcome"), "status") in interrupted
-                        }?.let { sdkIdeText(it, "cellId") }
+            for (entry in page.items("cells")) {
+                val id = sdkIdeText(entry, "cellId")
+                require(seen.add(id)) { "Sarga repeated a retained test cell." }
+                val eligible = entry.required("retryEligible")
+                require(eligible.isBoolean) { "Sarga returned an invalid retained test eligibility." }
+                if (eligible.booleanValue()) cells.add(entry)
+                val outcome = entry.items("attempts").last().required("outcome")
+                require(sdkIdeText(outcome, "cellId") == id) { "Sarga returned an attempt for another retained cell." }
+                if (changed == null && sdkIdeText(outcome, "status") in interrupted) changed = id
             }
-            cursor = page.path("nextCursor").textValue()
+            cursor = if (page.hasNonNull("nextCursor")) sdkIdeText(page, "nextCursor") else null
             require(cursor == null || cursors.add(cursor)) { "Sarga repeated a retained matrix page." }
         } while (cursor != null)
-        require(
-            cells.distinctBy { sdkIdeText(it, "cellId") }.size == cells.size,
-        ) { "Sarga repeated a retained test cell." }
         return Result.success(RetainedPage(checkNotNull(original), cells, changed))
+    }
+
+    private fun retainedSelection(
+        matrix: ArtefactRef,
+        page: JsonNode,
+    ): JsonNode {
+        val archived = page.required("matrixReceipt")
+        require(
+            sdkIdeText(archived, "receiptId") == matrix.receiptId &&
+                sdkIdeText(archived, "digest") == matrix.identity &&
+                sdkIdeText(archived, "operationId") == matrix.nativeOperationId &&
+                sdkIdeText(page, "matrixId") == matrix.nativeOperationId,
+        ) { "Sarga returned a different retained matrix." }
+        val selection = page.required("originalSelection")
+        require(sdkIdeText(page, "selectionRevision") == sdkIdeText(selection, "selectionRevision")) {
+            "Sarga returned an inconsistent retained test selection revision."
+        }
+        return selection
     }
 
     private fun changedCell(
@@ -87,6 +100,9 @@ internal class SdkRetainedTests(
             }
 
             is Result.Success -> {
+                retainedSelection(matrix, reply.value)
+                val entry = reply.value.items("cells").single()
+                require(sdkIdeText(entry, "cellId") == cellId) { "Sarga returned another retained test cell." }
                 val reasons = sdkIdeDiagnostics(reply.value, "retryPrerequisites")
                 if (reasons.isEmpty()) Result.success(emptyList()) else Result.failure(reasons)
             }

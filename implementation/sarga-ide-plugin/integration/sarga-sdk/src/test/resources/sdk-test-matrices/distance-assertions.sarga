@@ -1,0 +1,12 @@
+package example
+
+import aurora.dreamiverse.sarga.libraries.foundation.quantities.model.Length
+
+fun main(args: Array<String>) {
+    val case = args[0]
+    val expected = args[1].toDouble()
+    val metres = Length.centimeters(250.0).inMeters()
+    val passed = metres == expected
+    println("SARGA_TEST_V1 {\"schemaVersion\":1,\"suiteId\":\"units\",\"caseId\":\"$case\"," +
+        "\"assertions\":[{\"id\":\"length\",\"passed\":$passed,\"message\":\"actual $metres m, expected $expected m\"}]}")
+}

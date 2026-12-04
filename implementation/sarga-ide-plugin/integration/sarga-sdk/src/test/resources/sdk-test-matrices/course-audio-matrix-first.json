@@ -1,0 +1,113 @@
+{
+  "cells": [
+    {
+      "attempts": [
+        {
+          "attemptId": "8ac95ae0-cb64-4ee3-861c-d4fb645653bf.421e00daa2d380be72b07056b32f578668ea92c183b9a7b177f0d55f5c11ba0f",
+          "operationId": "8ac95ae0-cb64-4ee3-861c-d4fb645653bf",
+          "outcome": {
+            "assertions": [],
+            "caseId": "Audio.Metasound.AutoFormat.ComputeNodeOutputFormat.AutoEmptyContainerReturnsDefault",
+            "cellId": "421e00daa2d380be72b07056b32f578668ea92c183b9a7b177f0d55f5c11ba0f",
+            "destinationId": "desktop-editor-play",
+            "diagnostics": [],
+            "elapsedMillis": 8,
+            "logs": [
+              "file:///recorded/course-audio/.sarga-local/test-evidence/8ac95ae0-cb64-4ee3-861c-d4fb645653bf/421e00daa2d380be72b07056b32f578668ea92c183b9a7b177f0d55f5c11ba0f/stdout.utf8",
+              "file:///recorded/course-audio/.sarga-local/test-evidence/8ac95ae0-cb64-4ee3-861c-d4fb645653bf/421e00daa2d380be72b07056b32f578668ea92c183b9a7b177f0d55f5c11ba0f/stderr.utf8"
+            ],
+            "receipts": [
+              {
+                "dependencyReceiptIds": [
+                  "21d8e3c9-9e0d-4f08-8182-2609a2cf43ae.stage.2",
+                  "21d8e3c9-9e0d-4f08-8182-2609a2cf43ae.stage.1"
+                ],
+                "digest": "b45d77d4c03f66b5c66a9cbfc75973188814b58e812231b58fb850e23349e17c",
+                "directory": true,
+                "format": "sarga-test-cell",
+                "formatVersion": 1,
+                "measurements": {
+                  "device": "desktop-editor-play",
+                  "inputDigest": "8932c7d70439d76fb7240cb2663ad3b95e5224103fb6014a2234ea829358ab2c",
+                  "metrics": [
+                    {
+                      "definition": "unreal-automation-duration-v1",
+                      "metricId": "test-cell-elapsed",
+                      "unit": "ms",
+                      "value": "8"
+                    }
+                  ],
+                  "platform": "Mac OS X/aarch64",
+                  "roleId": "editor",
+                  "settings": {
+                    "case": "Audio.Metasound.AutoFormat.ComputeNodeOutputFormat.AutoEmptyContainerReturnsDefault",
+                    "mode": "unreal-automation",
+                    "selectionRevision": "41906e68b65d4cd9443245be043936ea62cab2b21d1f051c32dc82ae055b7a43",
+                    "toolchain": ""
+                  }
+                },
+                "operationId": "8ac95ae0-cb64-4ee3-861c-d4fb645653bf",
+                "producedOrReused": "produced",
+                "producerId": "sarga.tests.installed",
+                "receiptId": "8ac95ae0-cb64-4ee3-861c-d4fb645653bf.421e00daa2d380be72b07056b32f578668ea92c183b9a7b177f0d55f5c11ba0f",
+                "sourceRefs": [],
+                "stageId": "test",
+                "targetId": ":course",
+                "uri": "file:///recorded/course-audio/.sarga-local/test-evidence/8ac95ae0-cb64-4ee3-861c-d4fb645653bf/421e00daa2d380be72b07056b32f578668ea92c183b9a7b177f0d55f5c11ba0f/"
+              }
+            ],
+            "roleId": "editor",
+            "status": "passed",
+            "suiteId": "unreal.automation"
+          }
+        }
+      ],
+      "cellId": "421e00daa2d380be72b07056b32f578668ea92c183b9a7b177f0d55f5c11ba0f",
+      "retryEligible": false
+    }
+  ],
+  "matrixId": "8ac95ae0-cb64-4ee3-861c-d4fb645653bf",
+  "matrixReceipt": {
+    "dependencyReceiptIds": [
+      "21d8e3c9-9e0d-4f08-8182-2609a2cf43ae.stage.2",
+      "8ac95ae0-cb64-4ee3-861c-d4fb645653bf.421e00daa2d380be72b07056b32f578668ea92c183b9a7b177f0d55f5c11ba0f"
+    ],
+    "digest": "08cc9d3e37107c9ae9ca73acb0f75a8140c055fa6050ec25f25e3e3fd8edeb23",
+    "directory": true,
+    "format": "sarga-test-matrix",
+    "formatVersion": 1,
+    "operationId": "8ac95ae0-cb64-4ee3-861c-d4fb645653bf",
+    "producedOrReused": "produced",
+    "producerId": "sarga.tests.installed",
+    "receiptId": "8ac95ae0-cb64-4ee3-861c-d4fb645653bf.matrix",
+    "sourceRefs": [],
+    "stageId": "test-matrix",
+    "targetId": ":course",
+    "uri": "file:///recorded/course-audio/.sarga-local/test-evidence/8ac95ae0-cb64-4ee3-861c-d4fb645653bf/matrix/"
+  },
+  "originalSelection": {
+    "build": {
+      "digest": "8932c7d70439d76fb7240cb2663ad3b95e5224103fb6014a2234ea829358ab2c",
+      "receiptId": "21d8e3c9-9e0d-4f08-8182-2609a2cf43ae.stage.2"
+    },
+    "caseIds": [
+      "Audio.Metasound.AutoFormat.ComputeNodeOutputFormat.AutoEmptyContainerReturnsDefault"
+    ],
+    "choiceIds": [
+      "9bb4b248332cf49fc7d453fb2792c570197c675892c7fde817346bc2b43c97f7"
+    ],
+    "destinationIds": [
+      "desktop-editor-play"
+    ],
+    "mode": "unreal-automation",
+    "roleIds": [
+      "editor"
+    ],
+    "selectionRevision": "41906e68b65d4cd9443245be043936ea62cab2b21d1f051c32dc82ae055b7a43",
+    "settings": {},
+    "toolchainId": "unreal-editor",
+    "toolchainRevision": "4fb8bd6c30be65fd008ef4feba2cd04d187c9f67501c354258083d53c8bf4e9b"
+  },
+  "retryPrerequisites": [],
+  "selectionRevision": "41906e68b65d4cd9443245be043936ea62cab2b21d1f051c32dc82ae055b7a43"
+}

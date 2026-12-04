@@ -37,7 +37,14 @@ internal class SdkTesting(
 
                     is Result.Success -> {
                         val requests = channel.ideAt(scope.root).projectRequests(scope.target)
-                        SdkRetainedTests(saved, catalogue, requests, scope).open(checked.value.ref)
+                        val retained = checked.value
+                        val operation = retained.ref.nativeOperationId ?: retained.metadata.getValue("operationId")
+                        SdkRetainedTests(
+                            saved,
+                            catalogue,
+                            requests,
+                            scope,
+                        ).open(retained.ref.copy(nativeOperationId = operation))
                     }
                 }
             }

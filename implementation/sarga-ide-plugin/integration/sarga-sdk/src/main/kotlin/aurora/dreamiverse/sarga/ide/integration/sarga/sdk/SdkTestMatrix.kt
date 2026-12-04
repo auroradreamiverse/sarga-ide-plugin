@@ -37,7 +37,7 @@ internal class SdkTestMatrix(
         val state = sdkIdeText(terminal, "status")
         val diagnostics = sdkIdeDiagnostics(terminal)
         val evidence =
-            terminal.get("result")?.let {
+            terminal.get("result")?.takeUnless(JsonNode::isNull)?.let {
                 val matrix = decode(it, native.id, operation.id, prior)
                 matrix.copy(diagnostics = (matrix.diagnostics + diagnostics).distinct())
             }
@@ -87,7 +87,7 @@ internal class SdkTestMatrix(
         val retryOf = matrix.path("retryOf").textValue()
         require(retryOf == prior?.matrixId) { "Sarga reported a retry of another matrix." }
         val target = request.cases.first().target
-        val archived = matrix.get("matrixReceipt")
+        val archived = matrix.get("matrixReceipt")?.takeUnless(JsonNode::isNull)
         val archive = archived?.let { receipt(it, target, nativeId, operationId, "sarga-test-matrix") }
         val cells = matrix.items("cells").map { cell(it, nativeId, operationId, retryOf, archive) }
         val expected = request.cases.size.toLong() * selection.roles.size * request.destinations.size
