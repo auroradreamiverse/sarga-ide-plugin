@@ -21,6 +21,7 @@ data class StoryboardActionQuery(
  * @property profile Tool profile used by this action.
  * @property producingTarget SDK pipeline or target identity.
  * @property prerequisites Diagnostics the SDK reported for this choice.
+ * @property review Exact SDK authorization plan and authored entry selection when provided.
  */
 data class StoryboardAction(
     val id: String,
@@ -30,6 +31,24 @@ data class StoryboardAction(
     val profile: String,
     val producingTarget: String,
     val prerequisites: List<Diagnostic>,
+    val review: StoryboardActionReview? = null,
+)
+
+/**
+ * Pins the selections returned by the SDK before storyboard production.
+ *
+ * @property planId SDK-issued production plan identifier.
+ * @property planRevision Revision of the exact reviewed production inputs.
+ * @property shotIds Selected native storyboard shots.
+ * @property entryIds Selected authored storyboard entries.
+ * @property sequenceId Native sequence selected for the authored entry, when present.
+ */
+data class StoryboardActionReview(
+    val planId: String,
+    val planRevision: String,
+    val shotIds: List<String>,
+    val entryIds: List<String>,
+    val sequenceId: String? = null,
 )
 
 /**

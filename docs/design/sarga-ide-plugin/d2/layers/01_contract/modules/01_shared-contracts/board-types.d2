@@ -80,6 +80,15 @@ StoryboardAction: "StoryboardAction" {
   "+ id, revision, boardRevision, shotId": ""
   "+ profile, producingTarget": ""
   "+ prerequisites: List<Diagnostic>": ""
+  "+ review: StoryboardActionReview?": ""
+}
+
+StoryboardActionReview: "StoryboardActionReview" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ planId, planRevision": ""
+  "+ shotIds, entryIds": ""
+  "+ sequenceId: String?": ""
 }
 
 StoryboardProductionRequest: "StoryboardProductionRequest" {
@@ -92,5 +101,6 @@ StoryboardProductionRequest: "StoryboardProductionRequest" {
 
 StoryboardView -> StoryboardIdentity: "native identity"
 StoryboardProductionRequest -> StoryboardAction: "binds the review"
+StoryboardAction -> StoryboardActionReview: "pins the SDK selection"
 StoryboardPort -> StoryboardActionQuery: "selects"
 StoryboardPort -> StoryboardProductionRequest: "produces"

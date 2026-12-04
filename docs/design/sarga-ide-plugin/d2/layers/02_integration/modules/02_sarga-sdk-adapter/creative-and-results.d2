@@ -76,6 +76,7 @@ SdkStoryboards: "SdkStoryboards" {
   "+ openBoard(board)": ""
   "+ actions(selection)": ""
   "+ produce(request)": ""
+  "- review(row) → StoryboardActionReview?": ""
 }
 
 SdkStoryboardRecords: "SdkStoryboardRecords" {
@@ -88,6 +89,7 @@ SdkStoryboardProduction: "SdkStoryboardProduction" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ execute(operation, id) → Result<List<ArtefactRef>>": ""
+  "- productionSelection(id) → Map": ""
 }
 
 SdkCreativeProvider -> SdkStoryboards: "delegates board workflows"

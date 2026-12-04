@@ -1,9 +1,12 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -60,16 +63,8 @@ class SdkStoryboardIntegrationTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_STORYBOARD_PROJECT", matches = ".+")
     fun reopensDistinctUnrealCutsceneAndAnimaticFramesFromTheAuthoredShot() {
-        val root = Path.of(checkNotNull(System.getenv("SARGA_UNREAL_STORYBOARD_PROJECT"))).toRealPath()
-        val target =
-            TargetRef(
-                WorkspaceRef("arrival-storyboard", root.toUri(), 1L),
-                ":",
-                "boards",
-                checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE")),
-                sdkFixtureDigest(root.resolve("sarga.project.json")),
-                SourceDialect.KOTLIN,
-            )
+        val target = arrivalTarget("SARGA_UNREAL_STORYBOARD_PROJECT")
+        val root = Path.of(target.workspace.root)
         val selection =
             SargaSdkAdapter().use { adapter ->
                 val boards = value(adapter.bind(target)).storyboards
@@ -103,6 +98,52 @@ class SdkStoryboardIntegrationTest {
                 }
             assertEquals(setOf("cutscene", "animatic"), kinds.toSet())
         }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_STORYBOARD_PRODUCTION_PROJECT", matches = ".+")
+    fun producesTheReviewedUnrealCutsceneAndAnimaticForTheAuthoredEntry() {
+        val target = arrivalTarget("SARGA_UNREAL_STORYBOARD_PRODUCTION_PROJECT")
+        val grant = ActionGrant(target.workspace, "storyboard.run", true, target.graphFingerprint, "approved")
+        SargaSdkAdapter().use { adapter ->
+            val providers = value(adapter.bind(target))
+            val boards = providers.storyboards
+            val board = value(boards.boards(target, null)).items.single { it.title == "Arrival" }.board
+            val choices = value(boards.actions(StoryboardActionQuery(board, "arrival")))
+            assertEquals(setOf("unreal.game.cutscene", "unreal.game.animatic"), choices.map { it.id }.toSet())
+            val recorded =
+                choices.map { action ->
+                    val review = checkNotNull(action.review)
+                    assertEquals(emptyList<String>(), review.shotIds)
+                    assertEquals(listOf("arrival"), review.entryIds)
+                    assertEquals("arrival", review.sequenceId)
+                    assertEquals(action.revision, review.planRevision)
+                    val request = StoryboardProductionRequest(board, action, grant)
+                    val forged = action.copy(review = review.copy(planRevision = "0".repeat(64)))
+                    val rejected = courseTerminal(boards.produce(request.copy(action = forged))) as Result.Failure
+                    assertEquals("STORYBOARD_PRODUCTION_STALE", rejected.diagnostics.single().code)
+                    val output = value(courseTerminal(boards.produce(request))).single()
+                    val saved = value(providers.artefacts.open(output))
+                    assertTrue(saved.sources.any { it.path.endsWith("/src/main/storyboards/route.json") })
+                    assertEquals("unreal.storyboard.media", output.format)
+                    checkNotNull(output.receiptId)
+                }
+            assertEquals(2, recorded.toSet().size)
+            val shot = value(boards.openBoard(board)).shots.single { it.id == "arrival" }
+            assertTrue(shot.media.mapNotNull { it.receiptId }.containsAll(recorded))
+        }
+    }
+
+    private fun arrivalTarget(environment: String): TargetRef {
+        val root = Path.of(checkNotNull(System.getenv(environment))).toRealPath()
+        return TargetRef(
+            WorkspaceRef("arrival-storyboard", root.toUri(), 1L),
+            ":",
+            "boards",
+            checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE")),
+            sdkFixtureDigest(root.resolve("sarga.project.json")),
+            SourceDialect.KOTLIN,
+        )
     }
 
     private fun <T> value(result: Result<T>): T =

@@ -253,9 +253,10 @@ export class VsCodeCreativeViews {
         })), { title: "SDK storyboard action" });
         if (!picked) return;
         const action = picked.action;
+        const details = [board.title, board.revision, scope.label, action.id, action.revision, action.profile, action.producingTarget];
+        if (action.review?.sequenceId) details.push(`Sequence ${action.review.sequenceId}`);
         const grant = await reviewGrant(target.workspace, "storyboard.run", target.graphFingerprint,
-            "Produce the selected storyboard output?",
-            [board.title, board.revision, scope.label, action.id, action.revision, action.profile, action.producingTarget].join("\n"));
+            "Produce the selected storyboard output?", details.join("\n"));
         if (!grant) return;
         const evidence = new Map<string, ArtefactRef>();
         try {

@@ -481,7 +481,16 @@ private suspend fun produceStoryboard(
             "${it.id} · ${it.profile} · ${it.producingTarget}"
         } ?: return
     val details =
-        listOf(board.title, board.revision, label, action.id, action.revision, action.profile, action.producingTarget)
+        listOfNotNull(
+            board.title,
+            board.revision,
+            label,
+            action.id,
+            action.revision,
+            action.profile,
+            action.producingTarget,
+            action.review?.sequenceId?.let { "Sequence $it" },
+        )
     requests.review(target.workspace, "storyboard.run", target.graphFingerprint, details.joinToString("\n"))?.let {
         storyboardEvidence(StoryboardProductionRequest(board.board, action, it), requests, views)
     }

@@ -8,6 +8,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkStoryboardAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -181,6 +182,28 @@ internal class SdkStoryboards(
             sdkIdeText(row, "profileId"),
             sdkIdeText(row, "producingTarget"),
             sdkIdeDiagnostics(row, "prerequisites"),
+            review(row),
+        )
+    }
+
+    private fun review(row: JsonNode): StoryboardActionReview? {
+        val plan = row.get("reviewPlan") ?: return null
+        val selection = row.required("selection")
+        val planRevision = sdkIdeText(plan, "planRevision")
+        require(
+            planRevision == sdkIdeText(row, "actionRevision") &&
+                sdkIdeText(selection, "boardId") == sdkIdeText(row, "boardId") &&
+                sdkIdeText(selection, "boardRevision") == sdkIdeText(row, "boardRevision") &&
+                sdkIdeText(selection, "profileId") == sdkIdeText(row, "profileId") &&
+                sdkIdeText(selection, "workflowRef") == sdkIdeText(row, "producingTarget"),
+        ) { "Sarga reviewed a different storyboard action or profile." }
+        val parameters = selection.path("nativeSequence").path("parameters")
+        return StoryboardActionReview(
+            sdkIdeText(plan, "planId"),
+            planRevision,
+            selection.strings("shotIds"),
+            selection.strings("entryIds"),
+            parameters.path("sequenceId").textValue(),
         )
     }
 

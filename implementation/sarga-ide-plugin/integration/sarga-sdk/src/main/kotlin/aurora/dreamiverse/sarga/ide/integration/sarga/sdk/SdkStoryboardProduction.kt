@@ -19,24 +19,35 @@ internal class SdkStoryboardProduction(
         operation: SdkOperation<List<ArtefactRef>>,
         id: String,
     ): Result<List<ArtefactRef>> {
-        val action = request.action
-        val payload =
-            request.board.payload(id) +
-                mapOf(
-                    "actionId" to action.id,
-                    "profileId" to action.profile,
-                    "shotIds" to listOfNotNull(action.shotId),
-                    "review" to
-                        mapOf(
-                            "planId" to action.id,
-                            "planRevision" to action.revision,
-                            "authorizationRef" to UUID.randomUUID().toString(),
-                        ),
-                )
+        val payload = productionSelection(id)
         if (operation.isCancelled) return sdkCancelled()
         return when (val result = requests.start("storyboards.produce", payload)) {
             is Result.Failure -> result
             is Result.Success -> observe(operation, result.value, id)
+        }
+    }
+
+    private fun productionSelection(id: String): Map<String, Any> {
+        val action = request.action
+        val review = action.review
+        return buildMap {
+            putAll(request.board.payload(id))
+            put("actionId", action.id)
+            put("profileId", action.profile)
+            put("shotIds", review?.shotIds ?: listOfNotNull(action.shotId))
+            put(
+                "review",
+                mapOf(
+                    "planId" to (review?.planId ?: action.id),
+                    "planRevision" to (review?.planRevision ?: action.revision),
+                    "authorizationRef" to UUID.randomUUID().toString(),
+                ),
+            )
+            if (review != null) {
+                put("actionRevision", action.revision)
+                put("entryIds", review.entryIds)
+                review.sequenceId?.let { put("sequenceId", it) }
+            }
         }
     }
 
@@ -97,8 +108,11 @@ internal class SdkStoryboardProduction(
         require(expected.all { (key, value) -> sdkIdeText(reply, key) == value }) {
             "Sarga completed a different storyboard action."
         }
+        val entries = action.review?.let { it.shotIds + it.entryIds }.orEmpty()
         val shots = reply.items("shots").map { it.path("shotId").textValue() }
-        require(shots == listOf(action.shotId)) { "Sarga completed a different set of storyboard shots." }
+        require(shots == entries.distinct().ifEmpty { listOf(action.shotId) }) {
+            "Sarga completed a different set of storyboard entries."
+        }
         return if (outputs.isEmpty()) {
             sdkFailure(
                 "storyboard.output-missing",
