@@ -108,7 +108,7 @@ internal class SdkResolvedPipeline(
         }
     }
 
-    private fun graph(
+    fun graph(
         requests: SdkIdeRequests,
         request: PipelineRequest,
     ): Result<PipelineGraph> {
@@ -148,7 +148,7 @@ internal class SdkResolvedPipeline(
                 }
             }
             decoder.add(page)
-            cursor = page.path("nextCursor").textValue()
+            cursor = if (page.hasNonNull("nextCursor")) sdkIdeText(page, "nextCursor") else null
             require(cursor == null || cursors.add(cursor)) { "Sarga repeated a graph cursor." }
         } while (cursor != null)
         return Result.success(decoder.build(checkNotNull(revision), checkNotNull(inputRevision), profile))

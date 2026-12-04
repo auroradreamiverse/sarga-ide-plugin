@@ -107,7 +107,8 @@ internal class SdkRuntimeCapture(
         val frame = reviewed.captureOptions.singleOrNull { it.id == expectedKind }?.frame
         val capture = record.path("runtimeCapture")
         require(
-            kind == expectedKind && sequence.isIntegralNumber && sequence.longValue() == reviewed.sequence &&
+            kind == expectedKind && sequence.isIntegralNumber && sequence.canConvertToLong() &&
+                sequence.longValue() == reviewed.sequence &&
                 settings == reviewed.settings && profile == reviewed.profile,
         ) { "Sarga returned a capture of a different runtime checkpoint." }
         require(capture.nonnegativeLong("frame") == frame && capture.get("entityId")?.textValue() == reviewed.entity) {

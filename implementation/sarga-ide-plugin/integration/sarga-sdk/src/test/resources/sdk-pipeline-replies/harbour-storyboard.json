@@ -1,0 +1,292 @@
+{
+  "items": [
+    {
+      "boardId": "storyboard:harbour-review@1.0.0:4bb0162c708e14482e89f3b1dde7c90c99074758c13ba236d3a631d181540db5",
+      "boardRevision": "48c24a2605243906e88aa50d996add3e022376928c25d94095b971e6f89b44f0",
+      "boardType": "sarga.storyboard.narrative-sequence",
+      "childCount": 3,
+      "declared": {
+        "profileDigest": "0c9899015a332fb23c6cb232ca9c6ff81e7f73669f0d7f0a8967f83d5b64ad12",
+        "range": {
+          "end": {
+            "domain": "review",
+            "offset": {
+              "denominator": "1",
+              "numerator": "13"
+            }
+          },
+          "start": {
+            "domain": "review",
+            "offset": {
+              "denominator": "1",
+              "numerator": "10"
+            }
+          }
+        },
+        "sourceKind": "generated"
+      },
+      "entryId": "storyboard:harbour-review@1.0.0:4bb0162c708e14482e89f3b1dde7c90c99074758c13ba236d3a631d181540db5",
+      "entryRevision": "f38d3111462ae8c7bf57051ae77616beb38126ad5ecb23c56de160ced2664521",
+      "kind": "board",
+      "libraryId": "example.storyboardproduction",
+      "mediaReceipts": [],
+      "orderedChildren": [],
+      "savedPreview": {
+        "path": "art/wide.png",
+        "root": "",
+        "sha256": "1bf1d9d6ee6e14b44558eaa97460ea383ee127556dc1cfde9dd6ebe7ad032c6f",
+        "type": "image/png"
+      },
+      "source": {
+        "digest": "43fdbb424ee92c653f614f998065f9d8bc90a0493b3a2fbb6125ab606722bb91",
+        "kind": "generated",
+        "path": "src/main/sarga/example/ReviewProduction.sarga",
+        "targetId": ":main"
+      },
+      "subject": "example.storyboardproduction:harbour-review@1.0.0",
+      "timingSelection": {
+        "boardId": "storyboard:harbour-review@1.0.0:4bb0162c708e14482e89f3b1dde7c90c99074758c13ba236d3a631d181540db5",
+        "boardRevision": "48c24a2605243906e88aa50d996add3e022376928c25d94095b971e6f89b44f0",
+        "profileDigest": "0c9899015a332fb23c6cb232ca9c6ff81e7f73669f0d7f0a8967f83d5b64ad12",
+        "profileId": "review-playback",
+        "profileRevision": "5b153b746fa4db6318127bb95350cad9a2245357c7e0893d65532194e7b07af1",
+        "sourceDigest": "43fdbb424ee92c653f614f998065f9d8bc90a0493b3a2fbb6125ab606722bb91",
+        "timelineDigest": "01fc51a5fb5cb0be4a16c834bacb7cb84422dbad9b4c41a618be41241007fcc9"
+      },
+      "title": "Harbour review"
+    },
+    {
+      "boardId": "storyboard:harbour-review@1.0.0:4bb0162c708e14482e89f3b1dde7c90c99074758c13ba236d3a631d181540db5",
+      "boardRevision": "48c24a2605243906e88aa50d996add3e022376928c25d94095b971e6f89b44f0",
+      "boardType": "sarga.storyboard.narrative-sequence",
+      "childCount": 0,
+      "declared": {
+        "cueTiming": [],
+        "cues": [],
+        "hold": {
+          "tag": "duration",
+          "value": {
+            "denominator": "1",
+            "numerator": "1"
+          }
+        },
+        "range": {
+          "end": {
+            "domain": "review",
+            "offset": {
+              "denominator": "1",
+              "numerator": "11"
+            }
+          },
+          "start": {
+            "domain": "review",
+            "offset": {
+              "denominator": "1",
+              "numerator": "10"
+            }
+          }
+        }
+      },
+      "entryId": "arrival",
+      "entryRevision": "f3888489566055f816fc282409cce87a6e1d9d57d8bbd594f08937e71f222820",
+      "kind": "panel",
+      "libraryId": "example.storyboardproduction",
+      "mediaReceipts": [],
+      "orderedChildren": [],
+      "savedPreview": {
+        "path": "art/wide.png",
+        "root": "",
+        "sha256": "1bf1d9d6ee6e14b44558eaa97460ea383ee127556dc1cfde9dd6ebe7ad032c6f",
+        "type": "image/png"
+      },
+      "source": {
+        "digest": "43fdbb424ee92c653f614f998065f9d8bc90a0493b3a2fbb6125ab606722bb91",
+        "kind": "generated",
+        "path": "src/main/sarga/example/ReviewProduction.sarga",
+        "targetId": ":main"
+      },
+      "subject": "example.storyboardproduction:harbour-review@1.0.0",
+      "title": "Camera: wide"
+    },
+    {
+      "boardId": "storyboard:harbour-review@1.0.0:4bb0162c708e14482e89f3b1dde7c90c99074758c13ba236d3a631d181540db5",
+      "boardRevision": "48c24a2605243906e88aa50d996add3e022376928c25d94095b971e6f89b44f0",
+      "boardType": "sarga.storyboard.narrative-sequence",
+      "childCount": 0,
+      "declared": {
+        "cueTiming": [
+          {
+            "cueId": "voice",
+            "entryId": "reaction",
+            "placement": {
+              "allowedEnd": {
+                "domain": "review",
+                "offset": {
+                  "denominator": "1",
+                  "numerator": "13"
+                }
+              },
+              "containment": {
+                "tag": "guaranteed"
+              },
+              "earliestEnd": {
+                "domain": "review",
+                "offset": {
+                  "denominator": "4",
+                  "numerator": "49"
+                }
+              },
+              "latestEnd": {
+                "domain": "review",
+                "offset": {
+                  "denominator": "4",
+                  "numerator": "49"
+                }
+              },
+              "start": {
+                "domain": "review",
+                "offset": {
+                  "denominator": "4",
+                  "numerator": "45"
+                }
+              },
+              "tag": "at"
+            }
+          }
+        ],
+        "cues": [
+          {
+            "id": "voice",
+            "placement": {
+              "offset": {
+                "denominator": "4",
+                "numerator": "1"
+              },
+              "tag": "at"
+            },
+            "selectedExtent": {
+              "frames": "48000",
+              "tag": "exactFrames"
+            },
+            "selection": {
+              "frames": {
+                "end": "48000",
+                "start": "0"
+              },
+              "tag": "range"
+            },
+            "source": {
+              "clipId": "narrator",
+              "modelId": "review-production",
+              "outputPortId": "clips",
+              "producer": {
+                "expectedTypeId": "sarga.audio.source",
+                "expectedValueSchemaVersion": 1,
+                "modelId": "review-production",
+                "targetId": "narrator",
+                "targetKind": "instance"
+              }
+            }
+          }
+        ],
+        "hold": {
+          "tag": "duration",
+          "value": {
+            "denominator": "1",
+            "numerator": "1"
+          }
+        },
+        "range": {
+          "end": {
+            "domain": "review",
+            "offset": {
+              "denominator": "1",
+              "numerator": "12"
+            }
+          },
+          "start": {
+            "domain": "review",
+            "offset": {
+              "denominator": "1",
+              "numerator": "11"
+            }
+          }
+        }
+      },
+      "entryId": "reaction",
+      "entryRevision": "6bf006f76ea9793530a5399e9120f822ec3aa8176358008957f24392a146e72e",
+      "kind": "panel",
+      "libraryId": "example.storyboardproduction",
+      "mediaReceipts": [],
+      "orderedChildren": [],
+      "savedPreview": {
+        "path": "art/close.png",
+        "root": "",
+        "sha256": "ddc4d30401a68897b65280021636fbaab18d780ac5a011f928e9fe34bf4c05ec",
+        "type": "image/png"
+      },
+      "source": {
+        "digest": "43fdbb424ee92c653f614f998065f9d8bc90a0493b3a2fbb6125ab606722bb91",
+        "kind": "generated",
+        "path": "src/main/sarga/example/ReviewProduction.sarga",
+        "targetId": ":main"
+      },
+      "subject": "example.storyboardproduction:harbour-review@1.0.0",
+      "title": "Camera: close"
+    },
+    {
+      "boardId": "storyboard:harbour-review@1.0.0:4bb0162c708e14482e89f3b1dde7c90c99074758c13ba236d3a631d181540db5",
+      "boardRevision": "48c24a2605243906e88aa50d996add3e022376928c25d94095b971e6f89b44f0",
+      "boardType": "sarga.storyboard.narrative-sequence",
+      "childCount": 0,
+      "declared": {
+        "cueTiming": [],
+        "cues": [],
+        "hold": {
+          "tag": "duration",
+          "value": {
+            "denominator": "1",
+            "numerator": "1"
+          }
+        },
+        "range": {
+          "end": {
+            "domain": "review",
+            "offset": {
+              "denominator": "1",
+              "numerator": "13"
+            }
+          },
+          "start": {
+            "domain": "review",
+            "offset": {
+              "denominator": "1",
+              "numerator": "12"
+            }
+          }
+        }
+      },
+      "entryId": "return",
+      "entryRevision": "333bcaccae1f571c0d6677ccda0813ad878f8ce1911012173f9ab2d7581965b4",
+      "kind": "panel",
+      "libraryId": "example.storyboardproduction",
+      "mediaReceipts": [],
+      "orderedChildren": [],
+      "savedPreview": {
+        "path": "art/wide.png",
+        "root": "",
+        "sha256": "1bf1d9d6ee6e14b44558eaa97460ea383ee127556dc1cfde9dd6ebe7ad032c6f",
+        "type": "image/png"
+      },
+      "source": {
+        "digest": "43fdbb424ee92c653f614f998065f9d8bc90a0493b3a2fbb6125ab606722bb91",
+        "kind": "generated",
+        "path": "src/main/sarga/example/ReviewProduction.sarga",
+        "targetId": ":main"
+      },
+      "subject": "example.storyboardproduction:harbour-review@1.0.0",
+      "title": "Camera: wide"
+    }
+  ],
+  "revision": "eb16d97394c7c9ca7cf1a4ff9e1d43c02087a13e4266967cbeac84ff527419d9"
+}

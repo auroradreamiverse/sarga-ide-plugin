@@ -1,0 +1,148 @@
+package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.node.ObjectNode
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.nio.file.Path
+
+@EnabledOnOs(OS.LINUX, OS.MAC)
+class SdkResolvedPipelineTest {
+    @TempDir
+    lateinit var root: Path
+
+    private lateinit var replay: SdkRequestReplay
+    private lateinit var resolved: SdkResolvedPipeline
+    private lateinit var request: PipelineRequest
+    private lateinit var page: ObjectNode
+
+    @BeforeEach
+    fun loadTheReviewedBlenderGraph() {
+        replay = SdkRequestReplay(root, "main")
+        resolved = SdkResolvedPipeline(replay.channel)
+        page = sdkPipelineFixture("blender-graph.json") as ObjectNode
+        page.set<JsonNode>("scope", sdkIdeJson.valueToTree(replay.requests.exportScope.second))
+        val pipeline = sdkIdeText(page, "pipelineRef")
+        val authored =
+            replay.scope.root
+                .resolve("workflows/review-frame.yaml")
+                .toUri()
+        val target = replay.target
+        val ref = ArtefactRef(authored, "sarga-pipeline", "review-frame", target, null, null)
+        val registration = PipelineEntry(pipeline, "Review frame", "1", "sarga.run.json", true, ref, "graph")
+        request = PipelineRequest(target, ref, null, emptyList(), "sarga.blender.render-tool", null, registration)
+    }
+
+    @AfterEach
+    fun closeWorkspaceBinding() = replay.close()
+
+    @Test
+    fun stitchesTheReviewedBlenderStagesAndHandoffsAcrossPages() {
+        val first = page.deepCopy().put("nextCursor", "stages-two")
+        val second = page.deepCopy()
+        val stages = page.items("stages").toList()
+        first.putArray("stages").addAll(stages.take(2))
+        first.putArray("edges")
+        first.putArray("exports")
+        second.putArray("stages").addAll(stages.drop(2))
+        replay.respond(GRAPH, first)
+        replay.respond(GRAPH, second)
+        val graph = (resolved.graph(replay.requests, request) as Result.Success).value
+        assertTrue(graph.resolved)
+        assertEquals(stages.map { sdkIdeText(it, "stageId") }, graph.nodes.map { it.id })
+        assertEquals(
+            setOf("build-camera/materialize", "capture-scene-settings/materialize"),
+            graph.dependencies.getValue("build-scene/materialize").toSet(),
+        )
+        assertEquals(3, graph.handoffs.size)
+        assertEquals("review-frames", graph.exports.single().id)
+        assertEquals(
+            "render-review/render",
+            graph.exports
+                .single()
+                .producer.identity,
+        )
+        assertEquals(sdkIdeText(page, "inputRevision"), graph.inputRevision)
+        assertEquals(":review-frame", sdkIdeText(replay.payload(0), "pipelineRef"))
+        assertEquals("sarga.blender.render-tool", sdkIdeText(replay.payload(0), "profileId"))
+        assertFalse(replay.payload(0).has("cursor"))
+        assertEquals("stages-two", sdkIdeText(replay.payload(1), "cursor"))
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "pipeline",
+            "scope",
+            "graphRevision",
+            "inputRevision",
+            "profileId",
+            "loop",
+            "malformed cursor",
+            "missing page",
+        ],
+    )
+    fun refusesToMergeUnrelatedOrIncompleteGraphPages(dimension: String) {
+        val first = page.deepCopy().put("nextCursor", "next-page")
+        first.putArray("stages").add(page.items("stages").first())
+        val second = page.deepCopy()
+        second.putArray("stages").addAll(page.items("stages").toList().drop(1))
+        when (dimension) {
+            "pipeline" -> first.put("pipelineRef", ":different")
+            "scope" -> (first.required("scope") as ObjectNode).put("targetId", ":other")
+            "graphRevision", "inputRevision", "profileId" -> second.put(dimension, "changed")
+            "loop" -> second.put("nextCursor", "next-page")
+            "malformed cursor" -> first.put("nextCursor", false)
+        }
+        replay.respond(GRAPH, first)
+        if (dimension == "missing page") {
+            replay.fail(GRAPH, "GRAPH_UNAVAILABLE")
+            assertEquals(
+                "GRAPH_UNAVAILABLE",
+                (resolved.graph(replay.requests, request) as Result.Failure).diagnostics.single().code,
+            )
+        } else {
+            replay.respond(GRAPH, second)
+            assertThrows(IllegalArgumentException::class.java) { resolved.graph(replay.requests, request) }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["stage duplicate", "slot duplicate", "operation version", "tool version", "slot version"])
+    fun refusesAnAmbiguousOrIllTypedStageDeclaration(dimension: String) {
+        val stages = page.withArray("stages")
+        val stage = stages.last() as ObjectNode
+        val outputs = stage.withArray("outputs")
+        when (dimension) {
+            "stage duplicate" -> stages.add(stage.deepCopy())
+            "slot duplicate" -> outputs.add(outputs.single().deepCopy<ObjectNode>())
+            "operation version" -> stage.put("operationVersion", "1")
+            "tool version" -> stage.put("toolContractVersion", 1.5)
+            else -> (outputs.single() as ObjectNode).put("version", true)
+        }
+        replay.respond(GRAPH, page)
+        assertThrows(IllegalArgumentException::class.java) { resolved.graph(replay.requests, request) }
+    }
+
+    private companion object {
+        const val GRAPH = "pipeline.graph"
+    }
+}
+
+internal fun sdkPipelineFixture(name: String): JsonNode =
+    checkNotNull(SdkResolvedPipelineTest::class.java.getResourceAsStream("/sdk-pipeline-replies/$name"))
+        .use { sdkIdeJson.readTree(it) }

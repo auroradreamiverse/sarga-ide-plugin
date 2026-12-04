@@ -40,7 +40,11 @@ internal class SdkPipelineRunEvents(
         val status = sdkIdeText(completion, "status")
         val diagnostics = sdkIdeDiagnostics(completion)
         this.diagnostics.addAll(diagnostics)
-        completion.path("result").takeUnless { it.isMissingNode || it.isNull }?.let { result ->
+        val completed = completion.get("result")?.takeUnless(JsonNode::isNull)
+        require(
+            status != "ok" || completed != null,
+        ) { "Sarga ended a successful pipeline without an execution result." }
+        completed?.let { result ->
             require(
                 sdkIdeText(result, "pipelineRef") == pipelineId &&
                     sdkIdeText(result, "graphRevision") == graph.revision &&
