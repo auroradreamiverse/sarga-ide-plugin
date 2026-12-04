@@ -14,6 +14,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTimelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 
 /** Validates exact board selection and user approval before invoking the storyboard SDK. */
@@ -21,6 +22,10 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 class StoryboardService(private val sdk: SdkStoryboardAccess) : StoryboardPort {
     private val selector = ShotSelection()
     private val saved = SavedStoryboardCatalogue()
+
+    override fun resolveTimeline(request: StoryboardTimelineQuery) =
+        if (validRef(request.board) && request.board.target != null) sdk.resolveTimeline(request)
+        else wrongScope()
 
     override fun boards(target: TargetRef, cursor: String?): Result<Page<StoryboardView>> {
         val response = sdk.boards(target, cursor)

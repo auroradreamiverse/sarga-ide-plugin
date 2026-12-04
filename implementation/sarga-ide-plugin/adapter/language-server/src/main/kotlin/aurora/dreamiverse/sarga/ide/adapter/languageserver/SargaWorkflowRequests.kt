@@ -34,6 +34,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTimelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
@@ -201,6 +202,10 @@ internal class SargaWorkflowRequests(
 
     @JsonRequest("storyboards/open")
     fun storyboard(request: ArtefactRef) = operations.read { creative(request.target) { it.board(request) } }
+
+    @JsonRequest("storyboards/timeline")
+    fun storyboardTimeline(request: StoryboardTimelineQuery) =
+        operations.read { creative(request.board.target) { it.resolveTimeline(request) } }
 
     @JsonRequest("storyboards/shot")
     fun shot(request: ShotSelection) = operations.read { creative(request.board.target) { it.shot(request.board, request.id) } }

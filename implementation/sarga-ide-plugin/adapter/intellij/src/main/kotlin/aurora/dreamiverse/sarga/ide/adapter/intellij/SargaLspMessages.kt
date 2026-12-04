@@ -142,6 +142,9 @@ interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/storyboards/open")
     fun storyboard(request: JsonElement): CompletableFuture<JsonObject>
 
+    @JsonRequest("sarga/storyboards/timeline")
+    fun storyboardTimeline(request: JsonElement): CompletableFuture<JsonObject>
+
     @JsonRequest("sarga/storyboards/shotPreview")
     fun shotPreview(request: JsonElement): CompletableFuture<JsonObject>
 

@@ -14,4 +14,5 @@ data class StoryboardView(
     val groups: List<StoryboardGroup> = emptyList(),
     val diagnostics: List<Diagnostic> = emptyList(),
     val sdkIdentity: StoryboardIdentity? = null,
+    val timingSelection: BoardTimingSelection? = null,
 )

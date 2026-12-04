@@ -10,6 +10,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTimelinePage
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTimelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.fasterxml.jackson.databind.JsonNode
 
@@ -68,6 +70,26 @@ internal class SdkStoryboards(
                     require(view.board == board) { "Sarga resolved a different storyboard selection." }
                     Result.success(view)
                 }
+            }
+        }
+
+    override fun resolveTimeline(request: StoryboardTimelineQuery): Result<StoryboardTimelinePage> =
+        sdkStoryboardResult {
+            val board = request.board
+            val target = checkNotNull(board.target)
+            val scope = saved.scope(target) ?: return@sdkStoryboardResult channel.unsupported("resolved storyboard timing")
+            require(board.sdkBoardId() == request.selection.boardId && board.identity == request.selection.boardRevision) {
+                "Resolve timing for the exact discovered board revision."
+            }
+            val payload = buildMap {
+                put("selection", request.selection.timingFields())
+                put("limit", request.limit)
+                request.cursor?.let { put("cursor", it) }
+                request.window?.let { put("window", mapOf("start" to it.start, "endExclusive" to it.endExclusive)) }
+            }
+            when (val response = requests(scope).query("storyboards.timeline.resolve", payload)) {
+                is Result.Failure -> response
+                is Result.Success -> Result.success(decodeStoryboardTimeline(request, response.value))
             }
         }
 

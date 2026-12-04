@@ -2,6 +2,9 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
 /** Reads board and shot contexts and runs named eligible storyboard workflows. */
 interface StoryboardPort {
+    fun resolveTimeline(request: StoryboardTimelineQuery): Result<StoryboardTimelinePage> =
+        Result.failure(listOf(Diagnostic("storyboard.timing-unavailable", "error", "Resolved timing is unavailable.", null, null, null)))
+
     fun boards(target: TargetRef, cursor: String?): Result<Page<StoryboardView>>
     fun open(board: ArtefactRef): Result<StoryboardView>
 

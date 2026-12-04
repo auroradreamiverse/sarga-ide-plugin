@@ -20,6 +20,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTimelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 
@@ -41,6 +42,7 @@ class CreativeClient(
     override fun asset(ref: ArtefactRef) = assets.inspect(ref)
     override fun convert(request: AssetConversion) = assets.convert(request)
     override fun compareAssets(before: AssetView, after: AssetView) = assets.compare(before, after)
+    override fun resolveTimeline(request: StoryboardTimelineQuery) = boards.resolveTimeline(request)
     override fun boards(target: TargetRef, cursor: String?) = boards.boards(target, cursor)
     override fun board(ref: ArtefactRef) = boards.open(ref)
     override fun shot(board: ArtefactRef, id: String) = boards.shot(board, id)

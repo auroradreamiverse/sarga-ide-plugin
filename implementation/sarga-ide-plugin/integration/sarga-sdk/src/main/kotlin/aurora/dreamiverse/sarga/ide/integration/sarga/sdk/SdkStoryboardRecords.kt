@@ -33,6 +33,12 @@ internal class SdkStoryboardRecords(
         checkEntries(header, rows)
         val outputs = attached(header, board, null)
         val diagnostics = mutableListOf<Diagnostic>()
+        if (header.has("timingPrerequisites")) diagnostics += sdkIdeDiagnostics(header, "timingPrerequisites")
+        val timing = header.get("timingSelection")?.timingSelection()
+        require(timing == null || timing.boardId == board.sdkBoardId() && timing.boardRevision == board.identity &&
+            header.required("source").path("digest").textValue()?.let { it == timing.sourceDigest } != false) {
+            "Sarga returned timing for a different board source."
+        }
         val shots =
             rows.filter { it.path("kind").textValue() == "panel" }.mapIndexed { index, entry ->
                 shot(entry, board, index, diagnostics)
@@ -59,6 +65,7 @@ internal class SdkStoryboardRecords(
             groups,
             diagnostics,
             identity(header),
+            timing,
         )
     }
 

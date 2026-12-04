@@ -12,6 +12,9 @@ interface CreativeClientApi {
     fun asset(ref: ArtefactRef): Result<AssetView>
     fun convert(request: AssetConversion): Operation<AssetView>
     fun compareAssets(before: AssetView, after: AssetView): Result<ComparisonView>
+    fun resolveTimeline(request: StoryboardTimelineQuery): Result<StoryboardTimelinePage> =
+        Result.failure(listOf(Diagnostic("storyboard.timing-unavailable", "error", "Resolved timing is unavailable.", null, null, null)))
+
     fun boards(target: TargetRef, cursor: String?): Result<Page<StoryboardView>>
     fun board(ref: ArtefactRef): Result<StoryboardView>
 

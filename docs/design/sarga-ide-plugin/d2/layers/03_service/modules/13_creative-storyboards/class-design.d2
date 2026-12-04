@@ -11,6 +11,7 @@ StoryboardService: "StoryboardService" {
   "- saved: SavedStoryboardCatalogue": ""
   "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
   "+ open(board) → Result<StoryboardView>": ""
+  "+ resolveTimeline(request) → Result<StoryboardTimelinePage>": ""
   "+ shot(board, id) → Result<StoryboardShot>": ""
   "+ shotAt(board, time) → Result<StoryboardShot>": ""
   "+ actions(selection) → Result<List<StoryboardAction>>": ""
@@ -30,6 +31,7 @@ StoryboardPort: "«interface»\nStoryboardPort" {
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
   "+ open(board) → Result<StoryboardView>": ""
+  "+ resolveTimeline(request) → Result<StoryboardTimelinePage>": ""
   "+ shot(board, id) → Result<StoryboardShot>": ""
   "+ shotAt(board, time) → Result<StoryboardShot>": ""
   "+ actions(selection) → Result<List<StoryboardAction>>": ""

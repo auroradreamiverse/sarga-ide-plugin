@@ -18,6 +18,7 @@ SdkCreativeProvider: "SdkCreativeProvider" {
   "- channel: SdkConnection": ""
   "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
   "+ openBoard(board) → Result<StoryboardView>": ""
+  "+ resolveTimeline(request) → Result<StoryboardTimelinePage>": ""
   "+ actions(selection) → Result<List<StoryboardAction>>": ""
   "+ produce(request) → Operation<List<ArtefactRef>>": ""
   "+ run(board, grant) → Operation<List<ArtefactRef>>": ""
@@ -74,6 +75,7 @@ SdkStoryboards: "SdkStoryboards" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ boards(target, cursor)": ""
   "+ openBoard(board)": ""
+  "+ resolveTimeline(request) → Result<StoryboardTimelinePage>": ""
   "+ actions(selection)": ""
   "+ produce(request)": ""
 }
