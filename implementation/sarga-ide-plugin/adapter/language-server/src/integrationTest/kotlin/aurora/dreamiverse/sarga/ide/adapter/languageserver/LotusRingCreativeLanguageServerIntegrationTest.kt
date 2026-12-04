@@ -2,6 +2,8 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
@@ -15,6 +17,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
@@ -24,6 +28,9 @@ import java.util.concurrent.TimeUnit
 @EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
 @Timeout(LOTUS_WORKFLOW_TIMEOUT_SECONDS)
 class LotusRingCreativeLanguageServerIntegrationTest {
+    @TempDir
+    lateinit var sandbox: Path
+
     @Test
     fun opensTheReviewedLotusRingBoardAndItsAssetOnTheWire() =
         withLotusRing { server, graph ->
@@ -63,6 +70,7 @@ class LotusRingCreativeLanguageServerIntegrationTest {
 
             val stale = media.copy(target = target.copy(graphFingerprint = "prior-graph"))
             assertEquals("workspace.target", failure(server.openArtefact(stale)))
+            verifyAvailableMediaActions(server, target, media)
         }
 
     @Test
@@ -79,6 +87,23 @@ class LotusRingCreativeLanguageServerIntegrationTest {
             assertTrue(workflow.nodes.isNotEmpty())
             assertEquals("pipeline.unapproved", failure(server.runPipeline(WorkflowRequest(inspect))))
         }
+
+    private fun verifyAvailableMediaActions(
+        server: TestServer,
+        target: TargetRef,
+        media: ArtefactRef,
+    ) {
+        val output = sandbox.resolve("product_hero_conversion.png")
+        val conversion = AssetConversion(media, target, "preview", output.toUri(), grant(target, "asset.convert"))
+        assertEquals("sdk.unsupported", failure(server.convertAsset(WorkflowRequest(conversion))))
+        assertTrue(Files.notExists(output))
+        val render = MediaRequest(target, media, null, 1, 2, null, grant(target, "media.render"))
+        assertEquals("sdk.unsupported", failure(server.renderMedia(WorkflowRequest(render))))
+        val mismatched = Confirmed(media, grant(target, "asset.convert"))
+        assertEquals("creative.unapproved", failure(server.openNative(mismatched)))
+        val native = Confirmed(media, grant(target, "media.open-native"))
+        assertEquals("sdk.unsupported", failure(server.openNative(native)))
+    }
 
     private fun withLotusRing(exercise: (TestServer, ProjectSnapshot) -> Unit) {
         val root = Path.of(checkNotNull(System.getenv("SARGA_LSP_LOTUS_PROJECT"))).toRealPath()

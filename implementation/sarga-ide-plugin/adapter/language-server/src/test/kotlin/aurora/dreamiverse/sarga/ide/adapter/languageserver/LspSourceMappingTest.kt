@@ -120,12 +120,22 @@ class LspSourceMappingTest {
         val uri = root.resolve("Scene.sarga").toUri()
         val documents = LspDocuments()
         val document = documents.open(uri, 3, "view()\nring")
-        val tokens = listOf(
-            SourceMatch("ring", "property", SourceSpan(uri, 3, SourceRange(7, 11)), null),
-            SourceMatch("view", "function", SourceSpan(uri, 3, SourceRange(0, 4)), null),
-            SourceMatch("previous", "function", SourceSpan(uri, 2, SourceRange(0, 4)), null),
-            SourceMatch("unsupported extension", "custom", SourceSpan(uri, 3, SourceRange(4, 6)), null),
-        )
+        val tokens =
+            listOf(
+                SourceMatch("ring", "property", SourceSpan(uri, 3, SourceRange(7, 11)), null),
+                SourceMatch("view", "function", SourceSpan(uri, 3, SourceRange(0, 4)), null),
+                SourceMatch("previous", "function", SourceSpan(uri, 2, SourceRange(0, 4)), null),
+                SourceMatch("unsupported extension", "custom", SourceSpan(uri, 3, SourceRange(4, 6)), null),
+                SourceMatch("overlap", "function", SourceSpan(uri, 3, SourceRange(2, 6)), null),
+                SourceMatch("multiple lines", "function", SourceSpan(uri, 3, SourceRange(6, 8)), null),
+                SourceMatch("empty", "property", SourceSpan(uri, 3, SourceRange(11, 11)), null),
+                SourceMatch(
+                    "another file",
+                    "function",
+                    SourceSpan(root.resolve("Other.sarga").toUri(), 3, SourceRange(0, 4)),
+                    null,
+                ),
+            )
         val mapped = LspSourceMapping(documents).semantic(tokens, document, listOf("function", "property"))
         assertEquals(listOf(0, 0, 4, 0, 0, 1, 0, 4, 1, 0), mapped.data)
         assertEquals("3", mapped.resultId)
@@ -143,6 +153,34 @@ class LspSourceMappingTest {
         assertEquals(Range(Position(0, 4), Position(0, 17)), mapper.location(span, workspace)?.range)
         Files.writeString(path, "val anotherValue = project")
         assertNull(mapper.location(span, workspace))
+    }
+
+    @Test
+    fun `checks saved locations and keeps diagnostics on the editor owned file`() {
+        val studio = Files.createDirectory(root.resolve("studio")).toRealPath()
+        val origin = Files.writeString(studio.resolve("Band.sarga"), "val ring = preview")
+        val unrelated = Files.writeString(root.resolve("Notes.sarga"), "val draft = preview")
+        val owned = SourceSpan(origin.toUri(), null, SourceRange(4, 8))
+        val documents = LspDocuments()
+        val mapper = LspSourceMapping(documents)
+        assertEquals(Range(Position(0, 4), Position(0, 8)), mapper.location(owned, studio.toUri())?.range)
+        assertNull(mapper.location(owned.copy(uri = unrelated.toUri()), studio.toUri()))
+        assertNull(mapper.location(owned.copy(revision = 1), studio.toUri()))
+        assertNull(mapper.location(owned.copy(uri = studio.toUri()), studio.toUri()))
+        Files.delete(origin)
+        assertNull(mapper.location(owned, studio.toUri()))
+
+        val source = documents.open(origin.toUri(), 1, "val ring = preview")
+        val authored = owned.copy(revision = 1)
+        for ((severity, mapped) in mapOf(
+            "warning" to DiagnosticSeverity.Warning,
+            "hint" to DiagnosticSeverity.Hint,
+            "notice" to DiagnosticSeverity.Information,
+        )) {
+            val diagnostic = Diagnostic("authoring.preview", severity, "Check the preview", authored, null, null)
+            assertEquals(mapped, mapper.diagnostic(diagnostic, source)?.severity)
+            assertNull(mapper.diagnostic(diagnostic.copy(authored = authored.copy(uri = unrelated.toUri())), source))
+        }
     }
 
     @Test

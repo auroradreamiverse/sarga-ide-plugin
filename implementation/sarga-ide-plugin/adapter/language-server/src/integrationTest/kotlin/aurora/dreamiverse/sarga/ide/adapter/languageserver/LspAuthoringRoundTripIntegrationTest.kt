@@ -6,6 +6,7 @@ import com.google.gson.Gson
 import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.CompletionParams
+import org.eclipse.lsp4j.DeclarationParams
 import org.eclipse.lsp4j.DefinitionParams
 import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
@@ -22,16 +23,20 @@ import org.eclipse.lsp4j.FileEvent
 import org.eclipse.lsp4j.FoldingRangeRequestParams
 import org.eclipse.lsp4j.FormattingOptions
 import org.eclipse.lsp4j.HoverParams
+import org.eclipse.lsp4j.ImplementationParams
 import org.eclipse.lsp4j.InitializedParams
+import org.eclipse.lsp4j.InlayHintParams
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.ReferenceContext
 import org.eclipse.lsp4j.ReferenceParams
 import org.eclipse.lsp4j.RenameParams
 import org.eclipse.lsp4j.SemanticTokensParams
+import org.eclipse.lsp4j.SignatureHelpParams
 import org.eclipse.lsp4j.TextDocumentContentChangeEvent
 import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.eclipse.lsp4j.TextDocumentItem
+import org.eclipse.lsp4j.TypeDefinitionParams
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
@@ -65,7 +70,7 @@ class LspAuthoringRoundTripIntegrationTest {
         val project = Files.createSymbolicLink(sandbox.resolve("linked-studio"), scaffold().toRealPath())
         val path = project.resolve("src/main/sarga/example/Main.sarga")
         val saved = Files.readString(path)
-        val source = saved + "\nfun shadeValue() = 1   \nfun frameShade(): Int {\n    return shadeValue()   \n}\n"
+        val source = saved + BAND_AUTHORING_SOURCE
         val document = TextDocumentIdentifier(path.toUri().toString())
         session { server, editor ->
             val target = selectProject(server, editor, project)
@@ -74,6 +79,7 @@ class LspAuthoringRoundTripIntegrationTest {
             val service = server.textDocumentService
             val completed = assertUnsavedAuthoring(service, editor, document, source, use)
             assertReferences(service, document, source, use)
+            assertTypedNavigation(service, document, source, use)
             assertFormatAndFold(service, editor, document, source)
             assertRevisionChange(service, editor, document, source, completed)
             assertEquals(saved, Files.readString(path))
@@ -281,6 +287,33 @@ private fun assertReferences(
     assertEquals(expectedUse, highlights.single().range.start)
 }
 
+private fun assertTypedNavigation(
+    service: TextDocumentService,
+    document: TextDocumentIdentifier,
+    source: String,
+    use: Position,
+) {
+    val declaration = await(service.declaration(DeclarationParams(document, use))).left.single()
+    assertEquals(document.uri, declaration.uri)
+    assertEquals(position(source, source.indexOf("shadeValue")), declaration.range.start)
+
+    val baseType = position(source, source.indexOf("LensCalibration") + 1)
+    val concrete = position(source, source.indexOf("StudioLens"))
+    val matches = await(service.implementation(ImplementationParams(document, baseType))).left
+    assertTrue(matches.any { it.uri == document.uri && it.range.start == concrete })
+    val returnedType = position(source, source.lastIndexOf("LensCalibration") + 1)
+    val definition = await(service.typeDefinition(TypeDefinitionParams(document, returnedType))).left.single()
+    assertEquals(position(source, source.indexOf("LensCalibration")), definition.range.start)
+
+    val call = position(source, source.lastIndexOf("focalPower(") + 1)
+    val signature = checkNotNull(await(service.signatureHelp(SignatureHelpParams(document, call))))
+    assertTrue(signature.signatures.any { it.label.contains("focalPower") && it.label.contains("Int") })
+
+    val hint =
+        await(service.inlayHint(InlayHintParams(document, Range(Position(0, 0), position(source, source.length)))))
+    assertTrue(hint.any { it.label.left.contains("Int") })
+}
+
 private fun assertFormatAndFold(
     service: TextDocumentService,
     editor: Editor,
@@ -294,7 +327,7 @@ private fun assertFormatAndFold(
     val format = await(service.formatting(DocumentFormattingParams(document, options)))
     val selected = Range(trailingStart, trailingEnd)
     val lineOfFunction = position(source, source.indexOf("fun frameShade")).line
-    val closingBrace = position(source, source.lastIndexOf('}')).line
+    val closingBrace = position(source, source.indexOf('}', trailingSpaces)).line
     val editorRange = Range(Position(trailingStart.line, 0), Position(closingBrace, 0))
     val rangeFormat = await(service.rangeFormatting(DocumentRangeFormattingParams(document, options, editorRange)))
     assertTrue(format.any { it.range == selected && it.newText.isEmpty() })
@@ -324,3 +357,11 @@ private const val RESPONSE_TIMEOUT_SECONDS = 45L
 
 private const val SOURCE_VERSION = 7
 private const val INDENT_SIZE = 4
+
+private const val BAND_AUTHORING_SOURCE =
+    "\nfun shadeValue() = 1   \nfun frameShade(): Int {\n    return shadeValue()   \n}\n" +
+        "interface LensCalibration { fun focalPower(value: Int): Int }\n" +
+        "class StudioLens : LensCalibration { override fun focalPower(value: Int) = value }\n" +
+        "fun recordingLens(): LensCalibration {\n    val calibrated = StudioLens()\n" +
+        "    val reading = calibrated.focalPower(4)\n" +
+        "    check(reading > 0)\n    return calibrated\n}\n"

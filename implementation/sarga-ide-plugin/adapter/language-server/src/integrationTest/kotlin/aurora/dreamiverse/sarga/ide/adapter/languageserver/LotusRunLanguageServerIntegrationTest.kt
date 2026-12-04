@@ -3,11 +3,19 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import com.google.gson.GsonBuilder
+import com.google.gson.JsonObject
 import org.eclipse.lsp4j.InitializedParams
+import org.eclipse.lsp4j.jsonrpc.json.adapters.EnumTypeAdapter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -37,6 +45,59 @@ class LotusRunLanguageServerIntegrationTest {
             val request = reviewedBand(server, target)
             assertBandOutput(server, request)
         }
+    }
+
+    @Test
+    fun attachesAndDetachesFromTheLiveLotusBandWithoutStoppingIt() {
+        val root = Path.of(checkNotNull(System.getenv("SARGA_LSP_LOTUS_RUNTIME_PROJECT"))).toRealPath()
+        session { server, editor ->
+            val target = importLotusBand(server, editor, root)
+            val request = reviewedBand(server, target)
+            val noApproval = WorkflowRequest(DebugLaunchSelection(request, "main"))
+            assertEquals("execution.unapproved", failure(await(server.launchDebug(noApproval))))
+            val grant =
+                ActionGrant(target.workspace, "debug.attach", true, target.graphFingerprint, "Observe the live band")
+            val token = "observe-lotus-band"
+            val playing = server.buildAndRun(WorkflowRequest(request.copy(debugGrant = grant), token))
+            val role = liveRole(editor, token)
+            assertDebugLifecycle(server, role, grant)
+            val completed = value(await(playing))
+            assertTrue(completed.outputs.any { it.format == "sarga-run-output" })
+        }
+    }
+
+    private fun liveRole(
+        editor: Editor,
+        token: String,
+    ): RunRef {
+        var event: JsonObject
+        do {
+            val progress = checkNotNull(editor.progress.poll(LOTUS_RPC_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            event = progress.value.right as JsonObject
+        } while (progress.token.left != token || event.get("stage").asString != "started")
+        val wire =
+            GsonBuilder()
+                .registerTypeAdapterFactory(
+                    EnumTypeAdapter.Factory(),
+                ).also(::configureSargaJson)
+                .create()
+        return wire.fromJson(event.getAsJsonObject("snapshot"), RunSession::class.java).roles.single()
+    }
+
+    private fun assertDebugLifecycle(
+        server: TestServer,
+        role: RunRef,
+        grant: ActionGrant,
+    ) {
+        val request = DebugRequest(role, null, role.build.identity, grant)
+        val attached = value(await(server.attachDebug(WorkflowRequest(request))))
+        assertEquals(role, attached.run)
+        assertEquals("observe", attached.mode)
+        val pause = DebugCommand(role, "pause", null, null, null, null, attached.sessionId)
+        assertEquals("sdk.debug-observation-only", failure(await(server.debugCommand(pause))))
+        assertTrue(await(server.detachDebug(role)).diagnostics.isEmpty())
+        val session = DebugSessionRef(role, attached.sessionId)
+        assertEquals("debug.not-attached", failure(await(server.observeDebug(WorkflowRequest(session)))))
     }
 
     private fun importLotusBand(

@@ -4,18 +4,25 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ComparisonView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryChannel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryReceipt
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
@@ -27,12 +34,22 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
@@ -92,6 +109,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
@@ -352,7 +370,10 @@ internal interface TestServer :
     StoryboardPreviewRequests,
     VerificationRequests,
     TestProjectRequests,
-    TestRunRequests {
+    TestRunRequests,
+    TestDebugRequests,
+    ReviewedCreativeRequests,
+    TestRuntimeEvidenceRequests {
     @JsonRequest("sarga/run/destinations")
     fun destinations(target: TargetRef): CompletableFuture<WorkflowReply<List<RunDestination>>>
 
@@ -392,6 +413,15 @@ internal interface TestProjectRequests {
 
     @JsonRequest("sarga/project/select")
     fun selectTarget(target: TargetRef): CompletableFuture<WorkflowReply<TargetModel>>
+
+    @JsonRequest("sarga/project/starters")
+    fun projectStarters(request: ScaffoldStarterQuery): CompletableFuture<WorkflowReply<List<ScaffoldStarter>>>
+
+    @JsonRequest("sarga/project/preview")
+    fun previewProject(request: ScaffoldRequest): CompletableFuture<WorkflowReply<ScaffoldPlan>>
+
+    @JsonRequest("sarga/project/create")
+    fun createProject(request: Confirmed<ScaffoldPlan>): CompletableFuture<WorkflowReply<URI>>
 }
 
 internal interface CreativeAssetRequests {
@@ -446,6 +476,30 @@ internal interface StoryboardPreviewRequests {
     fun seek(request: MediaTime): CompletableFuture<WorkflowReply<MediaView>>
 }
 
+internal interface ReviewedCreativeRequests {
+    @JsonRequest("sarga/assets/convert")
+    fun convertAsset(request: WorkflowRequest<AssetConversion>): CompletableFuture<WorkflowReply<AssetView>>
+
+    @JsonRequest("sarga/media/render")
+    fun renderMedia(request: WorkflowRequest<MediaRequest>): CompletableFuture<WorkflowReply<RenderResult>>
+
+    @JsonRequest("sarga/creative/openNative")
+    fun openNative(request: Confirmed<ArtefactRef>): CompletableFuture<WorkflowReply<URI>>
+
+    @JsonRequest("sarga/storyboards/actions")
+    fun storyboardActions(request: StoryboardActionQuery): CompletableFuture<WorkflowReply<List<StoryboardAction>>>
+
+    @JsonRequest("sarga/storyboards/produce")
+    fun produceStoryboard(
+        request: WorkflowRequest<StoryboardProductionRequest>,
+    ): CompletableFuture<WorkflowReply<List<ArtefactRef>>>
+
+    @JsonRequest("sarga/storyboards/run")
+    fun runStoryboard(
+        request: WorkflowRequest<Confirmed<ArtefactRef>>,
+    ): CompletableFuture<WorkflowReply<List<ArtefactRef>>>
+}
+
 internal interface TestRunRequests {
     @JsonRequest("sarga/build/validate")
     fun validateBuild(request: BuildRequest): CompletableFuture<WorkflowReply<List<Diagnostic>>>
@@ -461,6 +515,37 @@ internal interface TestRunRequests {
 
     @JsonRequest("sarga/run/stop")
     fun stopRun(request: RunRef): CompletableFuture<WorkflowReply<Unit>>
+}
+
+internal interface TestDebugRequests {
+    @JsonRequest("sarga/debug/launch")
+    fun launchDebug(request: WorkflowRequest<DebugLaunchSelection>): CompletableFuture<WorkflowReply<DebugSnapshot>>
+
+    @JsonRequest("sarga/debug/attach")
+    fun attachDebug(request: WorkflowRequest<DebugRequest>): CompletableFuture<WorkflowReply<DebugSnapshot>>
+
+    @JsonRequest("sarga/debug/command")
+    fun debugCommand(request: DebugCommand): CompletableFuture<WorkflowReply<DebugSnapshot>>
+
+    @JsonRequest("sarga/debug/detach")
+    fun detachDebug(request: RunRef): CompletableFuture<WorkflowReply<Unit>>
+
+    @JsonRequest("sarga/debug/observe")
+    fun observeDebug(request: WorkflowRequest<DebugSessionRef>): CompletableFuture<WorkflowReply<DebugSnapshot>>
+}
+
+internal interface TestRuntimeEvidenceRequests {
+    @JsonRequest("sarga/runtime/inspect")
+    fun inspectRuntime(request: InspectionQuery): CompletableFuture<WorkflowReply<RuntimeObservation>>
+
+    @JsonRequest("sarga/runtime/capture")
+    fun captureRuntime(request: WorkflowRequest<CaptureRequest>): CompletableFuture<WorkflowReply<RuntimeCapture>>
+
+    @JsonRequest("sarga/runtime/compare")
+    fun compareCaptures(request: Comparison<RuntimeCapture>): CompletableFuture<WorkflowReply<ComparisonView>>
+
+    @JsonRequest("sarga/runtime/openNative")
+    fun openRuntimeTool(request: RuntimeToolSelection): CompletableFuture<WorkflowReply<URI>>
 }
 
 internal interface VerificationRequests {
