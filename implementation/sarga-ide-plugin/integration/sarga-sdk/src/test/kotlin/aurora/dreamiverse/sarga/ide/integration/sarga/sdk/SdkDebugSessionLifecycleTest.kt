@@ -182,6 +182,7 @@ class SdkDebugSessionLifecycleTest {
         queueAttachPlan()
         queueAttachment(native)
         val attached = (result(debugger.attach(request())) as Result.Success).value
+        replay.records("debug.observe", listOf(page(0, false)), 0)
         replay.records("debug.observe", timeline.take(2) + listOf(page(2, false)), 0)
         val exit =
             timeline
@@ -204,7 +205,7 @@ class SdkDebugSessionLifecycleTest {
         assertEquals("terminated", final.mode)
         assertEquals(0, final.exitCode)
         assertEquals(4L, final.checkpoint?.sequence)
-        assertEquals(2L, replay.payload(4).debugLong("afterSequence"))
+        assertEquals(listOf(0L, 0L, 2L), (3..5).map { replay.payload(it).debugLong("afterSequence") })
         assertEquals("sdk.debug-stale", failure(debugger.observe(reference())).diagnostics.single().code)
     }
 

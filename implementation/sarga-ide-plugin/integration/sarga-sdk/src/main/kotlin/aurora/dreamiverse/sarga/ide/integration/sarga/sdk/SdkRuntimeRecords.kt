@@ -81,6 +81,8 @@ internal object SdkRuntimeRecords {
     }
 }
 
+internal fun JsonNode.isVersionOneCapture(): Boolean = path("formatVersion").takeIf(JsonNode::isInt)?.intValue() == 1
+
 internal fun JsonNode.nonnegativeLong(field: String): Long? =
     get(field)?.let { number ->
         require(number.isIntegralNumber && number.canConvertToLong() && number.longValue() >= 0) {

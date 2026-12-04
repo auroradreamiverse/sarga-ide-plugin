@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import com.fasterxml.jackson.databind.JsonNode
@@ -67,18 +68,41 @@ class SdkRuntimeInsightsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["availability", "receiptId", "digest", "format", "uri", "targetId", "kind"])
+    @ValueSource(
+        strings = ["availability", "receiptId", "digest", "format", "formatVersion", "uri", "targetId", "kind"],
+    )
     fun refusesAnotherCaptureBeforeRequestingNativeHandoff(dimension: String) {
         val record = retained.required("receipt") as ObjectNode
         when (dimension) {
             "availability" -> retained.put("availability", "missing")
             "kind" -> (record.required("runtimeCapture") as ObjectNode).put("kind", "trace")
+            "formatVersion" -> record.put("formatVersion", 2)
             "uri" -> record.put("uri", "file:///recorded/another.utrace")
             else -> record.put(dimension, "foreign")
         }
         replay.respond("receipts.open", retained)
         assertThrows(IllegalArgumentException::class.java) { handoff.open() }
         assertEquals(1L, replay.requestCount())
+    }
+
+    @Test
+    fun declinesTraceHandoffsWithoutApprovalForTheActiveWorkspace() {
+        val workspace = replay.target.workspace
+        val grant = ActionGrant(workspace, "inspection.open-native", true, ref.identity, "Open the saved Course trace")
+        val other = workspace.copy(revision = workspace.revision + 1)
+        val foreign = ref.copy(target = replay.target.copy(workspace = other))
+        val inspection = SdkNativeInspection(replay.channel)
+        val invalid =
+            listOf(
+                ref.copy(target = null) to grant,
+                ref to grant.copy(selectionFingerprint = "0".repeat(64)),
+                foreign to grant.copy(workspace = other),
+            )
+
+        for ((target, approval) in invalid) {
+            assertEquals("sdk.unapproved", failure(inspection.openSavedInsights(target, approval)))
+        }
+        assertEquals(0L, replay.requestCount())
     }
 
     @ParameterizedTest

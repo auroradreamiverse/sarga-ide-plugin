@@ -1,11 +1,15 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BreakpointSpec
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BreakpointUpdate
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunReview
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.AfterEach
@@ -288,6 +292,117 @@ class SdkDebugControlsTest {
         replay.fail("debug.control", "DEBUG_STALE_STOP")
         assertEquals("DEBUG_STALE_STOP", failure(controls.apply(stopped, command("stack"))))
     }
+
+    @Test
+    fun pinsBreakpointOptionsAndKeepsBindingsInEditorOrder() {
+        val update = breakpointUpdate()
+        val reply = breakpointReply()
+        val rows = reply.withArray("bindings")
+        rows
+            .addObject()
+            .put("breakpointId", "1")
+            .put("state", "unsupported")
+            .put("reason", "Unsupported exception filter.")
+        rows
+            .addObject()
+            .put("breakpointId", "0")
+            .put("state", "pending")
+            .putNull("nativeLocation")
+        replay.respond("debug.control", reply)
+        val replace = command("breakpoints.replace").copy(scopeRevision = null, breakpointUpdate = update)
+
+        val bindings = success(controls.apply(stopped, replace)).bindings
+
+        assertEquals(update.breakpoints, bindings.map { it.spec })
+        assertEquals(listOf("pending", "unsupported"), bindings.map { it.state })
+        assertEquals("Unsupported exception filter.", bindings.last().diagnostic?.message)
+        assertNull(bindings.first().native)
+        val payload = replay.payload(0)
+        assertFalse(payload.has("stopRevision"))
+        val args = payload.required("arguments")
+        assertEquals(update.source.toASCIIString(), sdkIdeText(args, "sourceUri"))
+        assertEquals(update.sourceFingerprint, sdkIdeText(args, "sourceDigest"))
+        val sent = args.items("breakpoints").toList()
+        assertEquals(listOf("0", "1"), sent.map { sdkIdeText(it, "breakpointId") })
+        assertEquals("metres > 0", sdkIdeText(sent.first(), "condition"))
+        assertEquals("2", sdkIdeText(sent.first(), "hitCount"))
+        assertEquals("Length {metres}", sdkIdeText(sent.first(), "logText"))
+        assertEquals("cpp_throw", sdkIdeText(sent.last(), "exceptionFilter"))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["missing", "duplicate", "foreign id", "unknown status"])
+    fun rejectsAmbiguousBreakpointRepliesForTheSavedSource(dimension: String) {
+        val reply = breakpointReply()
+        val rows = reply.withArray("bindings")
+        rows.addObject().put("breakpointId", "0").put("state", "bound")
+        when (dimension) {
+            "duplicate" -> rows.add(rows.first().deepCopy<JsonNode>())
+            "foreign id" -> rows.addObject().put("breakpointId", "2").put("state", "pending")
+            "unknown status" -> rows.addObject().put("breakpointId", "1").put("state", "other")
+        }
+        replay.respond("debug.control", reply)
+        val replace = command("breakpoints.replace").copy(scopeRevision = null, breakpointUpdate = breakpointUpdate())
+
+        val rejected = assertThrows(IllegalArgumentException::class.java) { controls.apply(stopped, replace) }
+
+        val message =
+            if (dimension == "unknown status") {
+                "Sarga returned an invalid breakpoint status."
+            } else {
+                "Sarga returned a different breakpoint selection."
+            }
+        assertEquals(message, rejected.message)
+        assertEquals(1L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["edited file", "different source", "wrong saved digest"])
+    fun refusesBreakpointEditsOutsideTheExactSavedRevision(dimension: String) {
+        val approved = breakpointUpdate()
+        val first = approved.breakpoints.first()
+        val path = Path.of(approved.source)
+        val changed =
+            when (dimension) {
+                "edited file" -> {
+                    Files.writeString(path, Files.readString(path) + "\n")
+                    approved
+                }
+
+                "different source" -> {
+                    val other = path.resolveSibling("another.sarga").toUri()
+                    approved.copy(breakpoints = listOf(first.copy(location = first.location.copy(uri = other))))
+                }
+
+                else -> {
+                    val wrong = first.copy(location = first.location.copy(contentDigest = "0".repeat(64)))
+                    approved.copy(breakpoints = listOf(wrong))
+                }
+            }
+        val replace = command("breakpoints.replace").copy(scopeRevision = null, breakpointUpdate = changed)
+        assertThrows(IllegalArgumentException::class.java) { controls.apply(stopped, replace) }
+        assertEquals(0L, replay.requestCount())
+    }
+
+    private fun breakpointUpdate(): BreakpointUpdate {
+        val path = replay.scope.root.resolve("distance-assertions.sarga")
+        checkNotNull(javaClass.getResourceAsStream("/sdk-test-matrices/distance-assertions.sarga"))
+            .use { Files.copy(it, path) }
+        val source = Files.readString(path)
+        val offset = source.indexOf("val passed")
+        require(offset >= 0)
+        val digest = artefactDigest(path)
+        val span = SourceSpan(path.toUri(), null, Range(offset, offset), digest)
+        val conditional = BreakpointSpec(span, "metres > 0", 2, "Length {metres}", null)
+        val exception = BreakpointSpec(span, null, null, null, "cpp_throw")
+        return BreakpointUpdate(path.toUri(), digest, listOf(conditional, exception))
+    }
+
+    private fun breakpointReply(): ObjectNode =
+        sdkIdeJson
+            .createObjectNode()
+            .put("sessionId", stopped.sessionId)
+            .put("action", "replaceBreakpoints")
 
     private fun apply(
         before: DebugSnapshot,

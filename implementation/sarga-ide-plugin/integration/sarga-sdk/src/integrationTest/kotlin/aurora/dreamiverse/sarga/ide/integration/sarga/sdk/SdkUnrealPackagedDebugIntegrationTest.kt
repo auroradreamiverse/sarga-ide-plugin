@@ -58,9 +58,14 @@ class SdkUnrealPackagedDebugIntegrationTest {
         line: Int,
     ) {
         val breakpoint = BreakpointSpec(span, null, null, null, null)
-        val update = BreakpointUpdate(span.uri, digest, listOf(breakpoint))
+        val unsupported = breakpoint.copy(exception = "cpp_throw")
+        val update = BreakpointUpdate(span.uri, digest, listOf(breakpoint, unsupported))
         val replaced = command(initial, "breakpoints.replace").copy(breakpointUpdate = update)
-        assertEquals("bound", courseValue(debugger.command(replaced)).bindings.single().state)
+        val bindings = courseValue(debugger.command(replaced)).bindings
+        assertEquals(listOf(breakpoint, unsupported), bindings.map { it.spec })
+        assertEquals(listOf("bound", "unsupported"), bindings.map { it.state })
+        val reason = checkNotNull(bindings.last().diagnostic)
+        assertTrue(reason.message.isNotBlank())
         val observed = debugger.observe(DebugSessionRef(initial.run, initial.sessionId))
         try {
             courseValue(debugger.command(command(initial, "resume")))

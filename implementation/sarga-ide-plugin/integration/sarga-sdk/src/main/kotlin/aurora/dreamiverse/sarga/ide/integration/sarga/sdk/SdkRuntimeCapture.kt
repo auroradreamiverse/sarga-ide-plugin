@@ -163,7 +163,8 @@ internal class SdkRuntimeCapture(
         val uri = URI(sdkIdeText(record, "uri"))
         val buildReceipt = checkNotNull(selected.run.build.receiptId)
         require(
-            format == expectedFormat && sdkIdeText(record, "operationId") == operationId &&
+            record.isVersionOneCapture() && format == expectedFormat &&
+                sdkIdeText(record, "operationId") == operationId &&
                 sdkIdeText(record, "targetId") == selected.scope.target.sdkTargetId() &&
                 id in terminal.strings("receiptIds") && buildReceipt in record.strings("dependencyReceiptIds"),
         ) { "Sarga returned a receipt for a different runtime capture." }

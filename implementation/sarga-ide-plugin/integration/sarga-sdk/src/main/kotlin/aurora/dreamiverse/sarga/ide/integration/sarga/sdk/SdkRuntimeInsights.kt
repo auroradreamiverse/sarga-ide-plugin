@@ -122,7 +122,8 @@ internal class SdkRuntimeInsights(
     }
 
     private fun matches(receipt: JsonNode): Boolean =
-        sdkIdeText(receipt, "receiptId") == receiptId && sdkIdeText(receipt, "digest") == ref.identity &&
+        receipt.isVersionOneCapture() &&
+            sdkIdeText(receipt, "receiptId") == receiptId && sdkIdeText(receipt, "digest") == ref.identity &&
             sdkIdeText(receipt, "format") == TRACE_FORMAT && URI(sdkIdeText(receipt, "uri")) == ref.uri &&
             sdkIdeText(receipt, "targetId") == scope.target.sdkTargetId()
 

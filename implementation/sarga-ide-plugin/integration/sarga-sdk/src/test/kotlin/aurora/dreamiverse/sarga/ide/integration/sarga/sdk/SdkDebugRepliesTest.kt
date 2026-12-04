@@ -119,6 +119,20 @@ class SdkDebugRepliesTest {
         assertEquals(current.sessionId, values.sessionId)
     }
 
+    @Test
+    fun keepsTheNativeFrameWhenTheSdkHasNoSourceLocation() {
+        val stack = response("stack")
+        val top = stack.items("frames").first() as ObjectNode
+        top.putNull("source")
+
+        val frame = replies.decode(current, command, "stack", stack).frames.first()
+
+        assertEquals(sdkIdeText(top, "frameId"), frame.frameId)
+        assertEquals(sdkIdeText(top, "label"), frame.title)
+        assertNull(frame.native)
+        assertNull(frame.authored)
+    }
+
     @ParameterizedTest
     @ValueSource(strings = ["sessionId", "stopRevision", "threadId"])
     fun rejectsStackEvidenceFromADifferentStopOrThread(field: String) {

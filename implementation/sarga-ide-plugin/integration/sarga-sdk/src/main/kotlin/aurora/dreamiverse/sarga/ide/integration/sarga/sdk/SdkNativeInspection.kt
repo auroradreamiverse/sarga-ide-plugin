@@ -101,8 +101,9 @@ internal class SdkNativeInspection(
         grant: ActionGrant,
     ): Result<Uri> {
         val target = ref.target
-        val approved = target?.let { grant.approvesSdkAction(it, "inspection.open-native", ref.identity) } == true
-        if (!approved || target?.workspace != channel.workspace) {
+        if (target == null || target.workspace != channel.workspace ||
+            !grant.approvesSdkAction(target, "inspection.open-native", ref.identity)
+        ) {
             return sdkFailure("sdk.unapproved", "Approve the exact saved Insights trace.")
         }
         return runCatching { SdkRuntimeInsights(channel, ref).open() }.getOrElse {

@@ -205,6 +205,27 @@ class SdkRuntimeCaptureTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = ["missing", "null", "2", "1.5", "\"1\""])
+    fun rejectsCaptureReceiptsOutsideTheSupportedFormatVersion(version: String) {
+        val response = completion()
+        val saved = response.required("result").required("receipt") as ObjectNode
+        if (version == "missing") {
+            saved.remove("formatVersion")
+        } else {
+            saved.set<JsonNode>("formatVersion", sdkIdeJson.readTree(version))
+        }
+
+        val terminal = observe(response, 0)
+
+        assertEquals(OperationPhase.FAILED, terminal.phase)
+        assertEquals(
+            "Sarga returned a receipt for a different runtime capture.",
+            (terminal.terminal as Result.Failure).diagnostics.single().message,
+        )
+        assertTrue(terminal.outputs.isEmpty())
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = ["kind", "owner generation", "binding", "sequence", "revision", "settings"])
     fun refusesAReceiptWhoseStoredObservationDiffersFromTheApprovedCapture(field: String) {
         val terminal = completion()

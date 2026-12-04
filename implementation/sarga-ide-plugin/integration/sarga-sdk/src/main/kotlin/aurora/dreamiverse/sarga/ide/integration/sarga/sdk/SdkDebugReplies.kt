@@ -77,7 +77,7 @@ internal class SdkDebugReplies(
     ): DebugFrame {
         requireDebugReference(record, current.sessionId, current.revision)
         require(sdkIdeText(record, "threadId") == thread) { "Sarga returned a frame from another thread." }
-        val source = record.get("source")?.let(sources::resolve)
+        val source = record.get("source")?.takeUnless(JsonNode::isNull)?.let(sources::resolve)
         return DebugFrame(
             thread,
             sdkIdeText(record, "frameId"),
@@ -169,7 +169,8 @@ internal class SdkDebugReplies(
     ): List<BreakpointBinding> {
         val records = reply.items("bindings")
         val byId = records.associateBy { sdkIdeText(it, "breakpointId") }
-        require(records.size() == update.breakpoints.size && byId.size == records.size()) {
+        val requested = update.breakpoints.indices.mapTo(mutableSetOf(), Int::toString)
+        require(byId.keys == requested && byId.size == records.size()) {
             "Sarga returned a different breakpoint selection."
         }
         return update.breakpoints.mapIndexed { index, spec ->
@@ -178,7 +179,7 @@ internal class SdkDebugReplies(
             require(
                 state in setOf("bound", "pending", "unsupported"),
             ) { "Sarga returned an invalid breakpoint status." }
-            val location = record.get("nativeLocation")?.let(sources::resolve)
+            val location = record.get("nativeLocation")?.takeUnless(JsonNode::isNull)?.let(sources::resolve)
             val note =
                 record.path("reason").textValue()?.let {
                     sdkDiagnostic("sdk.debug-breakpoint", it).copy(severity = "warning")

@@ -413,7 +413,7 @@ The debugger session keeps the cursor, latest native stop and requested data tog
 
 A `LIVE_DEBUG_UNAVAILABLE` reply from the SDK review disables interactive attachment for the selected run. The plug-in preserves this diagnostic and keeps the selected game running. Current desktop editor play reports this for the Course Blueprint fixture.
 
-`SdkDebugControls` forwards only the controls admitted by the SDK. It sends the stop revision for threads, frames, scopes, variables, evaluation, resume and steps. Breakpoint replacement pins the exact saved source digest. `SdkDebugReplies` checks the action, session and stop in every reply before assigning SDK values and variable handles to the snapshot. `SdkDebugSources` verifies saved ranges and preserves source evidence, including the native C++ location or Blueprint asset and node reported by the provider.
+`SdkDebugControls` forwards only the controls admitted by the SDK. It sends the stop revision for threads, frames, scopes, variables, evaluation, resume and steps. Breakpoint replacement pins the exact saved source digest. The SDK reply carries exactly one binding for each requested ID. The adapter restores editor order and retains provider reasons for pending and unsupported bindings. `SdkDebugReplies` checks the action, session and stop in every reply before assigning SDK values and variable handles to the snapshot. `SdkDebugSources` verifies saved ranges and preserves source evidence, including the native C++ location or Blueprint asset and node reported by the provider.
 
 === Runtime observation and capture
 
@@ -423,7 +423,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABuoAAAMtCAIAAAD2RrDLAAAAAXN
 
 `SdkRuntimeCapture` submits the exact owner, binding, sequence, profile and SDK-issued review revision to `runtime.capture`. The SDK verifies that checkpoint at admission and again during execution. The adapter returns the original option prerequisites and checks the published receipt’s observation and effective settings against the review. A retained trace can be captured after the runtime exits while the owning SDK session still has the reviewed checkpoint. The adapter observes the operation and publishes a trace, Unreal engine log, Insights trace, or frame receipt after validating its capture kind, operation, target, build dependency, workspace path and file digest. Capture cancellation goes through the native operation reference. The adapter sends the reviewed frame index and verifies it in the returned capture evidence.
 
-`SdkRuntimeInsights` checks the saved receipt ID and digest, reads the original observation and requests a fresh `unreal-insights.open` review in the selected project. The tool opens through the SDK only after an explicit grant pinned to the saved trace digest. The adapter validates the native operation result and verifies the digest of its separate snapshot in the runtime capture directory.
+`SdkRuntimeCapture` accepts version 1 capture receipts and verifies the reviewed target, producing operation, build dependency and saved bytes. `SdkRuntimeInsights` checks the saved receipt version, ID and digest, reads the original observation and requests a fresh `unreal-insights.open` review in the selected project. The tool opens through the SDK only after an explicit grant pinned to the saved trace digest. The adapter validates the native operation result and verifies the digest of its separate snapshot in the runtime capture directory.
 
 === Retained receipts and exact saved files
 

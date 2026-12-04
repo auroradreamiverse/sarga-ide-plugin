@@ -152,8 +152,15 @@ class SdkUnrealRuntimeCaptureIntegrationTest {
                 val capture = CaptureRequest(exact, "trace", null, fixture.grant("inspection.capture"), live)
                 val saved = courseValue(courseTerminal(runner.capture(capture)))
                 SargaSdkAdapter().use { reopened ->
-                    val retained =
-                        courseValue(reopened.inspect(exact.copy(recordedReceiptId = saved.artefact.receiptId)))
+                    val reviewed =
+                        exact.copy(
+                            recordedReceiptId = saved.artefact.receiptId,
+                            recordedReceiptDigest = saved.artefact.identity,
+                        )
+                    val changed = reviewed.copy(recordedReceiptDigest = "0".repeat(64))
+                    val rejected = assertInstanceOf(Result.Failure::class.java, reopened.inspect(changed))
+                    assertEquals("RECEIPT_DIGEST_MISMATCH", rejected.diagnostics.single().code)
+                    val retained = courseValue(reopened.inspect(reviewed))
                     assertEquals("saved", retained.availability)
                     assertEquals("recorded", retained.mode)
                     assertEquals(live.gameRecords, retained.gameRecords)
