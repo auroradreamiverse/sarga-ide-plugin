@@ -35,7 +35,7 @@ export async function verifyAuthoringHost(
             "window.dialogStyle": "custom",
             "editor.wordBasedSuggestions": "off",
         })),
-        ...["AuthoringHostEntry.js", "WorkbenchSelection.js", "verifyCreativeWorkflow.js"].map(file =>
+        ...["AuthoringHostEntry.js", "WorkbenchSelection.js", "verifyCreativeWorkflow.js", "verifyBlenderRun.js"].map(file =>
             copyFile(join(__dirname, file), join(companion, file)),
         ),
     ]);
@@ -55,12 +55,12 @@ export async function verifyAuthoringHost(
             SARGA_TEST_AUTHORING_RESULT: result,
         },
         maxBuffer: 2 * 1024 * 1024,
-        timeout: 180_000,
+        timeout: 240_000,
     });
     const outcome = JSON.parse(await readFile(result, "utf8")) as { passed: boolean; creative?: boolean; details?: string };
     if (!outcome.passed) throw new Error(outcome.details ?? "SDK authoring verification failed.");
     console.log("Verified real Sarga import approval, completion, navigation, hover, semantic tokens, and unsaved diagnostics in VS Code.");
-    if (outcome.creative) console.log("Verified the LotusRing pipeline, storyboard, and hero preview in VS Code.");
+    if (outcome.creative) console.log("Verified the LotusRing pipeline, storyboard, and hero preview, and saved Blender run in VS Code.");
     else if (process.env.SARGA_VSCODE_LOTUS_PROJECT) throw new Error("The LotusRing editor checks were not run.");
 }
 

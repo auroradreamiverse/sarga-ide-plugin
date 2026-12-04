@@ -9,7 +9,7 @@ interface DebugTarget {
 
 export async function chooseDialogButton(portFile: string, title: string, label: string): Promise<void> {
     const expression = `[...document.querySelectorAll('[role="dialog"]')].some(dialog => {
-        if (!dialog.textContent.includes(${JSON.stringify(title)})) return false;
+        if (!dialog.getBoundingClientRect().width || !dialog.textContent.includes(${JSON.stringify(title)})) return false;
         const button = [...dialog.querySelectorAll('button, [role="button"]')]
             .find(item => item.textContent.trim() === ${JSON.stringify(label)});
         if (!button) return false;
@@ -21,11 +21,19 @@ export async function chooseDialogButton(portFile: string, title: string, label:
 
 export async function chooseQuickPickItem(portFile: string, title: string, label: string): Promise<void> {
     const expression = `[...document.querySelectorAll('.quick-input-widget')].some(widget => {
-        if (!widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)})) return false;
+        if (!widget.getBoundingClientRect().width ||
+            !widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)})) return false;
         const row = [...widget.querySelectorAll('[role="option"], .monaco-list-row')].find(item =>
             [...item.querySelectorAll('.monaco-highlighted-label, .label-description')].some(text =>
                 text.textContent.trim() === ${JSON.stringify(label)}));
-        if (!row) return false;
+        if (!row) {
+            const field = widget.querySelector('input');
+            if (field && !field.value) {
+                field.value = ${JSON.stringify(label.split(" · ").at(-1) ?? label)};
+                field.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            return false;
+        }
         row.click();
         return true;
     })`;
@@ -40,7 +48,7 @@ async function select(portFile: string, expression: string, selection: string): 
             socket.addEventListener("open", () => complete(), { once: true });
             socket.addEventListener("error", () => fail(new Error("Cannot connect to the isolated editor.")), { once: true });
         });
-        const deadline = Date.now() + 15_000;
+        const deadline = Date.now() + 30_000;
         for (let id = 1; Date.now() < deadline; id++) {
             if (await evaluate(socket, id, expression)) return;
             await delay(50);
