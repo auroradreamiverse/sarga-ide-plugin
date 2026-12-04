@@ -15,9 +15,13 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
 class ProjectClientIntegrationTest {
@@ -96,6 +100,59 @@ class ProjectClientIntegrationTest {
             val stale = client.create(oldPlan, grant(oldPlan)) as Result.Failure
             assertEquals("project.stale", stale.diagnostics.single().code)
             assertFalse(Files.exists(Path.of(oldPlan.destination)))
+        }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
+    @EnabledOnOs(OS.MAC, architectures = ["aarch64"])
+    fun createsAndImportsExactUnrealGameRegistrations() =
+        useClient { client ->
+            val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
+            val parent = success(client.open(root.toUri()))
+            val query = ScaffoldStarterQuery(parent.workspace, root.toUri(), "project", sdk, SourceDialect.KOTLIN)
+            val starter = success(client.starters(query)).single { it.id == "unreal-game" }
+            val desktop = starter.gameCombinations.single { it.selection.combinationId == "desktop" }
+            val request =
+                ScaffoldRequest(
+                    parent.workspace,
+                    root.toUri(),
+                    "course-studio",
+                    "project",
+                    sdk,
+                    SourceDialect.KOTLIN,
+                    null,
+                    emptyList(),
+                    emptySet(),
+                    emptyList(),
+                    true,
+                    selectedStarter = starter,
+                    gameSelection = desktop.selection,
+                )
+            val preview = success(client.preview(request))
+            val review = checkNotNull(preview.review)
+            assertEquals(desktop.selection, review.selection?.gameSelection)
+            assertFalse(Files.exists(Path.of(preview.destination)))
+            val created = success(client.create(preview, grant(preview)))
+            for (file in review.files) {
+                val bytes = Files.readAllBytes(Path.of(file.path))
+                val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+                assertEquals(file.after.digest, digest)
+            }
+
+            val opened = success(client.open(created))
+            val approval = ActionGrant(opened.workspace, "gradle.import", true, "", "approved")
+            val events = client.refresh(opened.workspace, approval).events().use { it.toList() }
+            val imported = success(checkNotNull(events.last().terminal))
+            val refs = imported.targets.map { it.ref }.associateBy { "${it.module.trimEnd(':')}:${it.target}" }
+            assertEquals(review.registrations.flatMap { it.targetIds }.toSet(), refs.keys)
+            val gameTargets = review.registrations.flatMap { it.gameTargets }
+            assertEquals(
+                setOf("editor", "client", "dedicatedServer", "content"),
+                gameTargets.map { it.target.role }.toSet(),
+            )
+            for (target in gameTargets) {
+                assertEquals(target, success(client.select(refs.getValue(target.target.targetId))).gameTarget)
+            }
         }
 
     private fun nativeProjectPlan(
