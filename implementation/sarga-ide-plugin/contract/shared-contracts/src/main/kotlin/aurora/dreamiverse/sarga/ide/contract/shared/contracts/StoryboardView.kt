@@ -14,4 +14,8 @@ data class StoryboardView(
     val groups: List<StoryboardGroup> = emptyList(),
     val diagnostics: List<Diagnostic> = emptyList(),
     val sdkIdentity: StoryboardIdentity? = null,
+    /** Exact SDK selection for the production clock and any resolved timing. */
+    val timing: StoryboardTiming? = null,
+    /** Whole-board previews reported by the SDK. */
+    val savedPreviews: List<SavedStoryboardPreview> = emptyList(),
 )

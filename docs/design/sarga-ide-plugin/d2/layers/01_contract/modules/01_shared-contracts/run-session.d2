@@ -26,6 +26,7 @@ RunSession: "«record»\nRunSession" {
   "+ installReceiptId: String?": ""
   "+ nativeState: String?": ""
   "+ outputs: List<ArtefactRef>": ""
+  "+ installation: InstallReceipt?": ""
 }
 
 RunPort -> RunSession: "uses" {style.stroke-width: 2}
@@ -48,3 +49,17 @@ SdkRuntimeBinding: "SdkRuntimeBinding" {
 RunRef -> SdkRuntimeBinding: "retains provider identity"
 
 RunSession -> RunRef: "records roles"
+
+InstallReceipt: "InstallReceipt" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ receiptId: String": ""
+  "+ buildReceiptId: String": ""
+  "+ inputDigest: String": ""
+  "+ entryId: String": ""
+  "+ roleId: String": ""
+  "+ destinationId: String": ""
+  "+ applicationId: String?": ""
+  "+ nativeDeviceId: String?": ""
+}
+RunSession -> InstallReceipt: "retains install evidence"

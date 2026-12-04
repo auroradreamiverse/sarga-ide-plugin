@@ -13,6 +13,8 @@ data class NativeDeliveryPlan(
     val actionId: String,
     val variantId: String,
     val packages: List<DeliveryPackage>,
+    /** Reviewed application, patch or optional-content manifests. */
+    val packageManifests: List<DeliveryPackageManifest> = emptyList(),
 )
 
 /**

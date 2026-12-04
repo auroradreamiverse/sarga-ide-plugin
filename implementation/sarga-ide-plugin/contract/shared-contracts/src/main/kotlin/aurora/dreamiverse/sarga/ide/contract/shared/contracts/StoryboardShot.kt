@@ -5,6 +5,9 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
  *
  * @property directionDigests SDK identities of the authored entry and panel directions.
  * @property cueTiming The SDK's serialized placement and containment for each resolved cue.
+ * @property resolvedRange Half-open SDK timing range for the shot when reported.
+ * @property resolvedCues SDK-resolved cue positions for this shot.
+ * @property savedPreviews Reopenable SDK previews linked to the exact shot revision.
  */
 data class StoryboardShot(
     val id: String,
@@ -18,4 +21,7 @@ data class StoryboardShot(
     val source: SourceSpan?,
     val directionDigests: List<String> = emptyList(),
     val cueTiming: List<String> = emptyList(),
+    val resolvedRange: StoryboardTickRange? = null,
+    val resolvedCues: List<StoryboardCuePosition> = emptyList(),
+    val savedPreviews: List<SavedStoryboardPreview> = emptyList(),
 )

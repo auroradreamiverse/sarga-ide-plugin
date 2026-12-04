@@ -71,6 +71,7 @@ NativeDeliveryPlan: "«record»\nNativeDeliveryPlan" {
   "+ actionId: String": ""
   "+ variantId: String": ""
   "+ packages: List<DeliveryPackage>": ""
+  "+ packageManifests: List<DeliveryPackageManifest>": ""
 }
 
 DeliveryPackage: "«record»\nDeliveryPackage" {
@@ -94,3 +95,46 @@ NativeDeliveryReceipt: "«record»\nNativeDeliveryReceipt" {
 DeliveryPlan -> NativeDeliveryPlan: "SDK review"
 NativeDeliveryPlan -> DeliveryPackage: "exact inputs"
 DeliveryReceipt -> NativeDeliveryReceipt: "journal and provider IDs"
+
+DeliveryPackageManifest: "DeliveryPackageManifest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ schemaVersion: Int": ""
+  "+ receiptId: String": ""
+  "+ digest: String": ""
+  "+ kind: String": ""
+  "+ targetId: String": ""
+  "+ identity: DeliveryBuildIdentity": ""
+  "+ base: DeliveryBaseBuild?": ""
+  "+ content: List<DeliveryContentEntry>": ""
+  "+ baseDigest: String?": ""
+}
+
+DeliveryBuildIdentity: "DeliveryBuildIdentity" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ clientId: String": ""
+  "+ buildId: String": ""
+  "+ version: String": ""
+}
+
+DeliveryBaseBuild: "DeliveryBaseBuild" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ receiptId: String": ""
+  "+ identity: DeliveryBuildIdentity": ""
+}
+
+DeliveryContentEntry: "DeliveryContentEntry" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ chunkId: String": ""
+  "+ receiptId: String": ""
+  "+ digest: String": ""
+  "+ byteSize: Long": ""
+  "+ dependencies: List<String>": ""
+}
+NativeDeliveryPlan -> DeliveryPackageManifest: "reviewed evidence"
+DeliveryPackageManifest -> DeliveryBuildIdentity: "build identity"
+DeliveryPackageManifest -> DeliveryBaseBuild: "base compatibility"
+DeliveryPackageManifest -> DeliveryContentEntry: "content chunks"

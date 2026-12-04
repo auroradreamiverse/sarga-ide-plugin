@@ -19,4 +19,6 @@ data class TargetModel(
     val resourceOnly: Boolean? = null,
     val buildActions: List<BuildAction> = emptyList(),
     val buildActionDiagnostics: List<Diagnostic> = emptyList(),
+    /** Native engine and role facts declared by Sarga for this target. */
+    val gameTarget: PublishedGameTarget? = null,
 )

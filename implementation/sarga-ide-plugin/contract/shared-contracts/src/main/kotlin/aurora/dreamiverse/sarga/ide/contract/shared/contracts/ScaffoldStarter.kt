@@ -25,4 +25,6 @@ data class ScaffoldStarter(
     val catalogueRevision: String? = null,
     val toolchain: ScaffoldToolchain? = null,
     val targetFilter: List<String>? = null,
+    /** Native project combinations advertised by this starter. */
+    val gameCombinations: List<StarterGameCombination> = emptyList(),
 )

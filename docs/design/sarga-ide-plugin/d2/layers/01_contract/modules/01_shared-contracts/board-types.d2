@@ -26,6 +26,8 @@ StoryboardView: "«record»\nStoryboardView" {
   "+ groups: List<StoryboardGroup>": ""
   "+ sdkIdentity: StoryboardIdentity?": ""
   "+ diagnostics: List<Diagnostic>": ""
+  "+ timing: StoryboardTiming?": ""
+  "+ savedPreviews: List<SavedStoryboardPreview>": ""
 }
 
 StoryboardShot: "«record»\nStoryboardShot" {
@@ -42,6 +44,9 @@ StoryboardShot: "«record»\nStoryboardShot" {
   "+ source: SourceSpan?": ""
   "+ directionDigests: List<String>": ""
   "+ cueTiming: List<String>": ""
+  "+ resolvedRange: StoryboardTickRange?": ""
+  "+ resolvedCues: List<StoryboardCuePosition>": ""
+  "+ savedPreviews: List<SavedStoryboardPreview>": ""
 }
 
 StoryboardPort -> StoryboardView: "uses" {style.stroke-width: 2}
@@ -104,3 +109,82 @@ StoryboardProductionRequest -> StoryboardAction: "binds the review"
 StoryboardAction -> StoryboardActionReview: "pins the SDK selection"
 StoryboardPort -> StoryboardActionQuery: "selects"
 StoryboardPort -> StoryboardProductionRequest: "produces"
+
+StoryboardTiming: "StoryboardTiming" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ selection: StoryboardTimingSelection": ""
+  "+ clock: StoryboardClock?": ""
+  "+ resolvedRevision: String?": ""
+}
+
+StoryboardTimingSelection: "StoryboardTimingSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ boardId: String": ""
+  "+ boardRevision: String": ""
+  "+ timelineDigest: String": ""
+  "+ profileId: String": ""
+  "+ profileRevision: String": ""
+  "+ profileDigest: String": ""
+  "+ sourceDigest: String": ""
+}
+
+StoryboardClock: "StoryboardClock" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ ticksPerSecond: Long": ""
+  "+ originTick: Long": ""
+}
+
+StoryboardTickRange: "StoryboardTickRange" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ start: Long": ""
+  "+ endExclusive: Long": ""
+  "+ contains(tick: Long) → Boolean": ""
+}
+
+StoryboardCuePosition: "StoryboardCuePosition" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ cueId: String": ""
+  "+ trackId: String": ""
+  "+ tick: Long": ""
+  "+ durationTicks: Long?": ""
+}
+
+SavedStoryboardPreview: "SavedStoryboardPreview" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ boardId: String": ""
+  "+ boardRevision: String": ""
+  "+ entryId: String": ""
+  "+ shotId: String?": ""
+  "+ sourceRefs: List<Uri>": ""
+  "+ content: StoryboardPreviewContent": ""
+  "+ actionRevision: String": ""
+  "+ profileId: String": ""
+  "+ profileRevision: String": ""
+  "+ effectiveSettings: Map<String, String>": ""
+  "+ operationId: String": ""
+  "+ availability: String": ""
+  "+ timebase: MediaTimebase?": ""
+  "+ ranges: List<MediaRange>": ""
+}
+
+StoryboardPreviewContent: "StoryboardPreviewContent" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ uri: Uri": ""
+  "+ digest: String": ""
+  "+ receiptId: String?": ""
+  "+ format: String?": ""
+}
+StoryboardView -> StoryboardTiming: "production timing"
+StoryboardTiming -> StoryboardTimingSelection: "exact selection"
+StoryboardTiming -> StoryboardClock: "resolved clock"
+StoryboardShot -> StoryboardTickRange: "resolved interval"
+StoryboardShot -> StoryboardCuePosition: "resolved cues"
+StoryboardShot -> SavedStoryboardPreview: "saved previews"
+SavedStoryboardPreview -> StoryboardPreviewContent: "verified content"

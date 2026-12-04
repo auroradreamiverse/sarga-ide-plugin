@@ -12,4 +12,6 @@ data class NativeTestCase(
     val eligibleBuildIds: List<String>,
     /** Declared source file when the SDK publishes its location. */
     val source: Uri? = null,
+    /** Exact SDK matrix cells offered with this catalogue revision. */
+    val cellChoices: List<NativeTestChoice> = emptyList(),
 )

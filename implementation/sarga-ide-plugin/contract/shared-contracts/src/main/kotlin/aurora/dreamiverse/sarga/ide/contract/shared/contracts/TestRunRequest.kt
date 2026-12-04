@@ -10,4 +10,6 @@ data class TestRunRequest(
     val mode: String? = null,
     /** Roles selected from the SDK catalogue. */
     val roleIds: List<String> = emptyList(),
+    /** IDs reviewed from the native test catalogue for these cases. */
+    val choiceIds: List<String> = emptyList(),
 )

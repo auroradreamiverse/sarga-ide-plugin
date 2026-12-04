@@ -6,4 +6,6 @@ data class LaunchPlan(
     val destination: RunDestination,
     val resolvedBuild: ArtefactRef?,
     val prerequisites: List<Diagnostic>,
+    /** The SDK requires an installation receipt before starting this launch. */
+    val installRequired: Boolean = false,
 )

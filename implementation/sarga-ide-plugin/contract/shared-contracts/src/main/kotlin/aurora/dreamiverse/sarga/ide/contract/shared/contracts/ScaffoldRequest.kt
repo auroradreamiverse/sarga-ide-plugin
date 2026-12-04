@@ -19,4 +19,6 @@ data class ScaffoldRequest(
     val wrapper: Boolean,
     val parentModule: String? = null,
     val selectedStarter: ScaffoldStarter? = null,
+    /** Exact advertised native project selection presented for review. */
+    val gameSelection: GameStarterSelection? = null,
 )

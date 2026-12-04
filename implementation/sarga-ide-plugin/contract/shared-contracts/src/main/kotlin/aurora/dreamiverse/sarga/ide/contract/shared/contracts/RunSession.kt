@@ -19,4 +19,6 @@ data class RunSession(
     val outputs: List<ArtefactRef> = emptyList(),
     val installReceiptId: String? = null,
     val nativeState: String? = null,
+    /** Verified installation evidence, when separately reported by the runtime. */
+    val installation: InstallReceipt? = null,
 )
