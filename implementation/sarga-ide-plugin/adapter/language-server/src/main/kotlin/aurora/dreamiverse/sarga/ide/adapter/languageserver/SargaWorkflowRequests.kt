@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
@@ -160,6 +161,10 @@ internal class SargaWorkflowRequests(
 
     @JsonRequest("artefacts/open")
     fun openArtefact(request: ArtefactRef) = operations.read { creative(request.target) { it.open(request) } }
+
+    @JsonRequest("artefacts/project")
+    fun projectArtefact(request: ArtefactProjectionQuery) =
+        operations.read { creative(request.ref.target) { it.project(request) } }
 
     @JsonRequest("pipelines/discover")
     fun pipelines(request: PipelineQuery) = operations.read { creative(request.target) { it.discoverPipelines(request) } }

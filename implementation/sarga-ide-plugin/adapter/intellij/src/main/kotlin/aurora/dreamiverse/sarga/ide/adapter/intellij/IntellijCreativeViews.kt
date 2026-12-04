@@ -44,8 +44,9 @@ internal class IntellijCreativeViews(
 
     suspend fun artefact(file: VirtualFile?) {
         val target = projects.activeTarget(file) ?: return
+        val inventory = readSavedArtefacts(requests, target)
         val selected =
-            requests.choose("Saved Artefact", readSavedArtefacts(requests, target)) { view ->
+            requests.choose("Saved Artefact", inventory) { view ->
                 listOfNotNull(
                     view.ref.uri.path
                         ?.trimEnd('/')
@@ -65,6 +66,9 @@ internal class IntellijCreativeViews(
         val provenance =
             artefact.sources.map { "Source · $it" } + artefact.dependencyReceiptIds.map { "Input receipt · $it" }
         views.show(title, (listOf(summary) + provenance + artefact.representation.orEmpty()).joinToString("\n"))
+        if (artefact.ref.receiptId != null) {
+            IntellijArtefactProjection(requests, views).open(artefact.ref, inventory.map { it.ref })
+        }
     }
 
     suspend fun pipeline(

@@ -100,6 +100,6 @@ internal class SdkReceiptRecord(
                 "profileId",
                 "toolchainId",
             )
-        val extensions = listOf("workflow", "media", "board", "measurements")
+        val extensions = listOf("workflow", "media", "board", "measurements", "runtimeCapture", "nativeAsset", "launch")
     }
 }

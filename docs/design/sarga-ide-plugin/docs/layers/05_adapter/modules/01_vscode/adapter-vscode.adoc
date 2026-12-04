@@ -66,6 +66,8 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABsgAAAbqCAIAAADjO2KNAAAAAXN
 [[views]]
 === Run, debug, testing and creative views
 
+Inspect opens the selected saved artefact. Its projection picker offers the relevant SDK views, follows the SDK continuation and reopens any exact child receipt listed in the target inventory.
+
 Runtime Inspection displays the facts and capture choices the SDK publishes for the selected role. The editor can select an observed entity or request an exact frame. Saved Insights traces open after the user reviews the retained receipt.
 
 Debug Game offers Stop before game starts through an approved DAP launch, and Attach after startup through an approved DAP attach to the exact managed run. For an interactive launch, the host builds first, then reads the SDK destinations for the published receipt, entry and role. It requests Run and Debug Launch approval for the concrete destination before starting the DAP session.

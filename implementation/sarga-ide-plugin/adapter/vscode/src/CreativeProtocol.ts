@@ -9,6 +9,21 @@ export interface ArtefactView {
     readonly diagnostics: readonly Diagnostic[];
     readonly sources: readonly string[];
     readonly dependencyReceiptIds: readonly string[];
+    readonly projection?: ArtefactProjection;
+}
+
+export interface ArtefactProjection {
+    readonly kind: string;
+    readonly version: number;
+    readonly revision: string;
+    readonly items: readonly {
+        readonly id: string;
+        readonly kind: string;
+        readonly provenance: string;
+        readonly relatedReceiptId?: string;
+        readonly digest?: string;
+    }[];
+    readonly nextCursor?: string;
 }
 
 export interface PipelineEntry {

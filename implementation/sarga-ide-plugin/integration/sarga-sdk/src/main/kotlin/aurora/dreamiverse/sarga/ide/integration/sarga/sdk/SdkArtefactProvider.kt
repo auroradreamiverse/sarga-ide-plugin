@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
@@ -92,6 +93,19 @@ internal class SdkArtefactProvider(
             ref.receiptId != null -> openReceipt(ref)
             else -> openSavedFile(ref)
         }
+
+    override fun project(query: ArtefactProjectionQuery): Result<ArtefactView> {
+        val target = query.ref.target
+        if (target?.workspace != workspace) return wrongWorkspace()
+        return runCatching {
+            val scope = native.scope(target)
+            if (scope != null && query.ref.receiptId != null) {
+                native.project(scope, query)
+            } else {
+                sdkFailure("artefact.projection-unavailable", "Select an SDK receipt for the requested projection.")
+            }
+        }.getOrElse { failure -> sdkFailure("artefact.projection", failure.message ?: failure.javaClass.simpleName) }
+    }
 
     @Suppress("TooGenericExceptionCaught")
     private fun openReceipt(ref: ArtefactRef): Result<ArtefactView> =

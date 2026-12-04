@@ -60,3 +60,13 @@ DeliveryStatusSelection: "«record»\nDeliveryStatusSelection" {
 
 IntellijDelivery -> DeliveryStatusSelection: "retained status"
 IntellijDelivery -> IntellijEvidenceViews: "shows provider evidence"
+
+
+IntellijArtefactProjection: "IntellijArtefactProjection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ open(ref, inventory)": ""
+}
+
+IntellijCreativeViews -> IntellijArtefactProjection: "opens the selected receipt projection"
+IntellijArtefactProjection -> IntellijEvidenceViews: "shows paged SDK evidence"

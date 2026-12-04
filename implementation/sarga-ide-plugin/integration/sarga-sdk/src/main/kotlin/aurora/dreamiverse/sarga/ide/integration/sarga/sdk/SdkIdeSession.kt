@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit
 internal class SdkIdeSession(
     private val channel: SdkConnection,
     private val root: Path,
+    private val producer: SdkReceiptProducerSettings? = null,
 ) {
     private var host: Host? = null
     val editorExports = SdkEditorExports()
@@ -132,8 +133,9 @@ internal class SdkIdeSession(
     @Synchronized
     private fun open(): Host {
         host?.takeIf { it.process.isAlive }?.let { return it }
-        val name = "vinyasa-${UUID.randomUUID()}"
-        val child = channel.start(listOf("-C", root.toString(), "ide", "serve", "--session", name))
+        val name = producer?.session ?: "vinyasa-${UUID.randomUUID()}"
+        val registry = producer?.let { listOf("--producer-registry", it.registry.toString()) }.orEmpty()
+        val child = channel.start(listOf("-C", root.toString(), "ide", "serve", "--session", name) + registry)
         Thread.startVirtualThread { child.errorStream.transferTo(java.io.OutputStream.nullOutputStream()) }
         val ready =
             FutureTask {

@@ -34,6 +34,34 @@ internal class SdkExecutionProvider(
     private val inspection = SdkNativeInspection(channel)
     private val missingCompileCommand = if ("compile" in channel.commands) null else "the native compile command"
 
+    override fun prepareGradlePublication(target: TargetRef): Result<Unit> {
+        val scope = SdkBuildScope.resolve(target)
+        val producer =
+            SdkReceiptProducerSettings.configured(scope.root, scope.target.sdkTargetId()) ?: return Result.success(Unit)
+        val publication = channel.producerAt(scope.root, producer)
+        return when (
+            val reported =
+                publication.capabilities(
+                    scope.target,
+                    setOf("receipts.publish"),
+                    requireTarget = true,
+                )
+        ) {
+            is Result.Failure -> {
+                reported
+            }
+
+            is Result.Success -> {
+                if ("receipts.publish" in reported.value.available) {
+                    Result.success(Unit)
+                } else {
+                    reported.value.unavailable["receipts.publish"]?.let { Result.failure(listOf(it)) }
+                        ?: channel.unsupported("registered external output publication")
+                }
+            }
+        }
+    }
+
     @Suppress("TooGenericExceptionCaught")
     override fun actions(target: TargetRef): Result<List<BuildAction>> =
         try {

@@ -41,6 +41,18 @@ class SdkConnection internal constructor(
         return ideSessions.getOrPut(root) { SdkIdeSession(this, root) }
     }
 
+    @Synchronized
+    internal fun producerAt(
+        root: Path,
+        producer: SdkReceiptProducerSettings,
+    ): SdkIdeSession {
+        requireOpen()
+        val sessions = producerSessions.getOrPut(root) { mutableMapOf() }
+        return sessions.getOrPut(producer) { SdkIdeSession(this, root, producer) }
+    }
+
+    private val producerSessions = mutableMapOf<Path, MutableMap<SdkReceiptProducerSettings, SdkIdeSession>>()
+
     internal fun editorRequest(
         target: TargetRef,
         operation: String,

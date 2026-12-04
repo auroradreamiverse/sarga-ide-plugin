@@ -121,6 +121,9 @@ interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/artefacts/open")
     fun artefact(request: JsonElement): CompletableFuture<JsonObject>
 
+    @JsonRequest("sarga/artefacts/project")
+    fun projectArtefact(request: JsonElement): CompletableFuture<JsonObject>
+
     @JsonRequest("sarga/pipelines/discover")
     fun pipelines(request: JsonElement): CompletableFuture<JsonObject>
 

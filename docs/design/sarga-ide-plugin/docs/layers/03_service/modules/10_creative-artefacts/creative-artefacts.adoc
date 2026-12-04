@@ -52,6 +52,8 @@ Both editors follow the native continuation at the same inventory revision. The 
 
 === Browse and open
 
+`project(query)` uses the same exact receipt as Open. The service validates the requested SDK schema and page selection, then preserves the projection or returns its diagnostic. A related item opens through the saved receipt route when the SDK publishes its child receipt ID and matching digest.
+
 . Browse the exact target and optional format or producer. A browse page carries a revision and contains summaries. The current provider lists receipts observed from successful SDK CLI compilations in the IDE session.
 . Open a selected receipt by verifying its workspace, file path and fingerprint. For a JAR, use the standard read-only archive listing. Opening a saved file has no execution side effects.
 . Present structured data only for a supported inspection schema. Show verified Unreal project and build receipt metadata, and label map and asset packages using their native signature. For opaque files or unknown formats, show the current receipt metadata and the diagnostic. When the CLI supplies structured plan operations, JVM signatures, native provenance or source links, retain them in the view and distinguish reconstructed text from authored source.

@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -61,6 +62,12 @@ class SdkUnrealArtefactIntegrationTest {
                 if (stage == "descriptor") {
                     assertTrue(opened.representation.orEmpty().contains("PythonScriptPlugin"))
                 }
+                val projectionQuery = ArtefactProjectionQuery(receipt.ref, "nativeInventory", limit = 1)
+                val inventory = courseValue(provider.project(projectionQuery))
+                val entry = checkNotNull(inventory.projection).items.single()
+                assertEquals(receipt.ref, inventory.ref)
+                assertEquals(opened.ref.identity, entry.digest)
+                assertEquals(Path.of(opened.ref.uri).fileName.toString(), entry.relativeLocator)
                 val unknownDigest = "0".repeat(receipt.ref.identity.length)
                 assertTrue(provider.open(receipt.ref.copy(identity = unknownDigest)) is Result.Failure)
             }

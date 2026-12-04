@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.client.creative
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactPort
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
@@ -34,6 +35,9 @@ class CreativeClient(
 ) : CreativeClientApi {
     override fun artefacts(query: ArtefactQuery) = artefacts.browse(query)
     override fun open(ref: ArtefactRef) = artefacts.open(ref)
+
+    override fun project(query: ArtefactProjectionQuery) = artefacts.project(query)
+
     override fun discoverPipelines(query: PipelineQuery) = pipelines.discover(query)
     override fun pipeline(request: PipelineRequest) = pipelines.graph(request)
     override fun runPipeline(request: PipelineRequest) = pipelines.run(request)

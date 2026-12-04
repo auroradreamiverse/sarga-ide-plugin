@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.service.creative.artefacts
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactPort
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
@@ -24,5 +25,11 @@ class ArtefactService(
         when (val result = sdk.open(ref)) {
             is Result.Failure -> result
             is Result.Success -> compatibility.interpret(result.value, ref)
+        }
+
+    override fun project(query: ArtefactProjectionQuery): Result<ArtefactView> =
+        when (val result = sdk.project(query)) {
+            is Result.Failure -> result
+            is Result.Success -> compatibility.interpret(result.value, query.ref)
         }
 }

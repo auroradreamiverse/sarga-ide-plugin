@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
@@ -72,10 +73,75 @@ internal class SdkSavedReceipts(
         }
     }
 
+    fun project(
+        scope: SdkBuildScope,
+        query: ArtefactProjectionQuery,
+    ): Result<ArtefactView> {
+        val ref = query.ref
+        val request =
+            mapOf(
+                "receiptId" to checkNotNull(ref.receiptId),
+                "expectedDigest" to ref.identity,
+                "projection" to SdkReceiptProjection.payload(query),
+            )
+        val requests = channel.ideAt(scope.root).projectRequests(scope.target)
+        return when (val result = requests.query("receipts.open", request)) {
+            is Result.Failure -> unavailableProjection(scope, query, result)
+            is Result.Success -> projectVerified(scope, query, result.value)
+        }
+    }
+
+    private fun unavailableProjection(
+        scope: SdkBuildScope,
+        query: ArtefactProjectionQuery,
+        rejected: Result.Failure,
+    ): Result<ArtefactView> {
+        val invalidArchiveDeclarations =
+            query.kind == "planDeclarations" && query.ref.format == "sarga-plan-archive" &&
+                rejected.diagnostics.any { it.code == "RECEIPT_PROJECTION_INVALID" }
+        if (!invalidArchiveDeclarations) return rejected
+        return when (val opened = open(scope, query.ref)) {
+            is Result.Failure -> {
+                opened
+            }
+
+            is Result.Success -> {
+                Result.success(
+                    opened.value.copy(
+                        metadata = opened.value.metadata + ("projectionAvailability" to "unavailable"),
+                        diagnostics = opened.value.diagnostics + rejected.diagnostics,
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun projectVerified(
+        scope: SdkBuildScope,
+        query: ArtefactProjectionQuery,
+        reply: JsonNode,
+    ): Result<ArtefactView> =
+        when (val opened = verified(scope, query.ref, reply, query.kind == "previewCapabilities")) {
+            is Result.Failure -> {
+                opened
+            }
+
+            is Result.Success -> {
+                val projection = SdkReceiptProjection.read(query, reply.required("projection"))
+                Result.success(
+                    opened.value.copy(
+                        projection = projection,
+                        reconstructed = projection.items.any { it.provenance == "reconstructed" },
+                    ),
+                )
+            }
+        }
+
     private fun verified(
         scope: SdkBuildScope,
         ref: ArtefactRef,
         reply: JsonNode,
+        allowUnavailableMetadata: Boolean = false,
     ): Result<ArtefactView> {
         val state = sdkIdeText(reply, "availability")
         val receipt = SdkReceiptRecord(reply.required("receipt"), scope, state)
@@ -86,7 +152,9 @@ internal class SdkSavedReceipts(
                 returned.format == ref.format &&
                 (ref.nativeOperationId == null || returned.nativeOperationId == ref.nativeOperationId),
         ) { "Sarga returned a different saved output." }
-        if (state != "current") return unavailable(state)
+        if (state != "current") {
+            return if (allowUnavailableMetadata) Result.success(view.copy(ref = ref)) else unavailable(state)
+        }
         val content = URI(sdkIdeText(reply, "contentUri"))
         require(content == ref.uri && content.scheme == "file") { "Sarga returned an unrelated local output path." }
         val path = Path.of(content)

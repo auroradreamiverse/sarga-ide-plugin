@@ -5,6 +5,7 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
  *
  * @property sources Source URIs attested by the SDK receipt.
  * @property dependencyReceiptIds The exact input or predecessor receipts reported by the SDK.
+ * @property projection The SDK's verified structured view of the selected receipt.
  */
 data class ArtefactView(
     val ref: ArtefactRef,
@@ -16,4 +17,5 @@ data class ArtefactView(
     val diagnostics: List<Diagnostic>,
     val sources: List<Uri> = emptyList(),
     val dependencyReceiptIds: List<String> = emptyList(),
+    val projection: ArtefactProjection? = null,
 )

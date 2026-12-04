@@ -38,3 +38,52 @@ ArtefactView: "«record»\nArtefactView" {
 
 ArtefactPort -> ArtefactQuery: "uses" {style.stroke-width: 2}
 ArtefactPort -> ArtefactView: "uses" {style.stroke-width: 2}
+
+
+ArtefactProjectionAccess: "ArtefactProjectionAccess" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ project(query) → Result<ArtefactView>": ""
+}
+
+ArtefactProjectionQuery: "ArtefactProjectionQuery" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ ref, kind, version": ""
+  "+ cursor, limit": ""
+}
+
+ArtefactProjection: "ArtefactProjection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ kind, version, revision": ""
+  "+ items, nextCursor": ""
+}
+
+ArtefactProjectionItem: "ArtefactProjectionItem" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id, kind, provenance": ""
+  "+ relativeLocator, digest, relatedReceiptId": ""
+  "+ authored, attributes, members": ""
+}
+
+ArtefactAuthoredReference: "ArtefactAuthoredReference" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ uri, revision, line, column, range": ""
+}
+
+ArtefactSourceRange: "ArtefactSourceRange" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ startLine, startCharacter": ""
+  "+ endLine, endCharacter": ""
+}
+
+ArtefactPort -> ArtefactProjectionAccess: "extends"
+ArtefactProjectionAccess -> ArtefactProjectionQuery: "selects"
+ArtefactView -> ArtefactProjection: "optional view"
+ArtefactProjection -> ArtefactProjectionItem: "orders"
+ArtefactProjectionItem -> ArtefactAuthoredReference: "preserves sources"
+ArtefactAuthoredReference -> ArtefactSourceRange: "preserves coordinates"

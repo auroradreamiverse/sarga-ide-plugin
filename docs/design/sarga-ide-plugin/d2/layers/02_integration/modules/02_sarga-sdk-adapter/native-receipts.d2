@@ -58,3 +58,46 @@ SdkUnrealArtefactPreview: "SdkUnrealArtefactPreview" {
 
 SdkArtefactPreview -> SdkUnrealArtefactPreview: "reads verified native artefacts"
 SdkUnrealArtefactPreview -> ArtefactView: "adds native metadata"
+
+
+SdkReceiptProjection: "SdkReceiptProjection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ payload(query)": ""
+  "+ read(query, value) → ArtefactProjection": ""
+}
+
+SdkReceiptProducerSettings: "SdkReceiptProducerSettings" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ enabled()": ""
+  "+ configured(root, target)": ""
+  "+ session, registry": ""
+}
+
+SdkExecutionProvider: "SdkExecutionProvider" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ prepareGradlePublication(target)": ""
+}
+
+SdkConnection: "SdkConnection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ ideAt(root)": ""
+  "+ producerAt(root, settings)": ""
+}
+
+SdkIdeSession: "SdkIdeSession" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ capabilities(target, operations, requireTarget)": ""
+  "- open()": ""
+}
+
+SdkSavedReceipts -> SdkReceiptProjection: "validates the SDK page"
+SdkReceiptProjection -> ArtefactView: "adds exact read-only projection"
+SdkExecutionProvider -> SdkReceiptProducerSettings: "resolves enrolled output"
+SdkExecutionProvider -> SdkConnection: "opens enrolled producer host"
+SdkConnection -> SdkIdeSession: "owns each workspace host"
+SdkIdeSession -> SdkSavedReceipts: "answers receipt queries"

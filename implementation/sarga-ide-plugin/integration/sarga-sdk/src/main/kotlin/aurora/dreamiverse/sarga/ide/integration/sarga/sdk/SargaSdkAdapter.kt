@@ -98,6 +98,23 @@ class SargaSdkAdapter(
             is Result.Success -> SdkExecutionProvider(opened.value, reports).check(request)
         }
 
+    override fun prepareGradlePublication(target: TargetRef): Result<Unit> {
+        if (!SdkReceiptProducerSettings.enabled()) return Result.success(Unit)
+        return when (val opened = sessions.open(target)) {
+            is Result.Failure -> {
+                opened
+            }
+
+            is Result.Success -> {
+                runCatching {
+                    SdkExecutionProvider(opened.value, reports).prepareGradlePublication(target)
+                }.getOrElse { failure ->
+                    sdkFailure("artefact.producer", failure.message ?: failure.javaClass.simpleName)
+                }
+            }
+        }
+    }
+
     override fun build(request: BuildRequest): Operation<BuildOutput> =
         when (val opened = sessions.open(request.target)) {
             is Result.Failure -> SdkOperation(request.action) { opened }

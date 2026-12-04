@@ -10,28 +10,50 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkBuildAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 
-class BuildService(private val gradle: GradleAccess, private val sdk: SdkBuildAccess) : BuildPort {
+/** Routes approved Sarga builds to the selected SDK or declared Gradle task. */
+class BuildService(
+    private val gradle: GradleAccess,
+    private val sdk: SdkBuildAccess,
+) : BuildPort {
     private val route = BuildRoute()
 
     override fun actions(target: TargetRef) = sdk.actions(target)
 
-    override fun validate(request: BuildRequest): Result<List<Diagnostic>> = when (val choice = route.gradleRequest(request)) {
-        is Result.Failure -> choice
-        is Result.Success -> {
-            val task = choice.value
-            if (task == null) sdk.check(request)
-            else when (val result = gradle.validateTask(task)) {
-                is Result.Failure -> result
-                is Result.Success -> Result.success(emptyList())
+    override fun validate(request: BuildRequest): Result<List<Diagnostic>> =
+        when (val choice = route.gradleRequest(request)) {
+            is Result.Failure -> {
+                choice
+            }
+
+            is Result.Success -> {
+                val task = choice.value
+                if (task == null) {
+                    sdk.check(request)
+                } else {
+                    when (val result = gradle.validateTask(task)) {
+                        is Result.Failure -> result
+                        is Result.Success -> Result.success(emptyList())
+                    }
+                }
             }
         }
-    }
 
-    override fun build(request: BuildRequest): Operation<BuildOutput> = when (val choice = route.gradleRequest(request)) {
-        is Result.Failure -> BuildOperation.rejected(request.action, choice)
-        is Result.Success -> {
-            val native = choice.value?.let(gradle::invoke) ?: sdk.build(request)
-            BuildOperation(request, native, route)
+    override fun build(request: BuildRequest): Operation<BuildOutput> =
+        when (val choice = route.gradleRequest(request)) {
+            is Result.Failure -> {
+                BuildOperation.rejected(request.action, choice)
+            }
+
+            is Result.Success -> {
+                val task = choice.value
+                if (task == null) {
+                    BuildOperation(request, sdk.build(request), route)
+                } else {
+                    when (val publication = sdk.prepareGradlePublication(task.target)) {
+                        is Result.Failure -> BuildOperation.rejected(request.action, publication)
+                        is Result.Success -> BuildOperation(request, gradle.invoke(task), route)
+                    }
+                }
+            }
         }
-    }
 }

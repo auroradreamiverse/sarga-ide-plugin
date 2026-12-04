@@ -50,6 +50,48 @@ export class VsCodeCreativeViews {
         ];
         await this.views.open(heading, summary(view.ref, view.metadata, view.diagnostics,
             [...provenance, view.representation ?? ""].join("\n"), view.entries));
+        if (view.ref.receiptId) await this.projectArtefact(view.ref, choices.map(choice => choice.ref));
+    }
+
+    private async projectArtefact(ref: ArtefactRef, inventory: readonly ArtefactRef[]): Promise<void> {
+        const kinds = [
+            { label: "Native inventory", projectionKind: "nativeInventory" },
+            { label: "Preview capabilities", projectionKind: "previewCapabilities" },
+        ];
+        if (["sarga-plan", "compiled-plan", "sarga-plan-archive"].includes(ref.format)) {
+            kinds.unshift({ label: "Plan declarations", projectionKind: "planDeclarations" });
+        }
+        if (["jvm-class-archive", "sarga-plan-archive"].includes(ref.format)) {
+            kinds.unshift({ label: "Public JVM API", projectionKind: "jvmApi" });
+        }
+        const selected = await vscode.window.showQuickPick(kinds, { title: "Inspect saved SDK receipt" });
+        if (!selected) return;
+        let cursor: string | undefined;
+        do {
+            const result = await this.requests.read<ArtefactView>("sarga/artefacts/project", {
+                ref, kind: selected.projectionKind, version: 1, cursor,
+            });
+            const view = result.projection;
+            if (!view) {
+                await this.views.open(selected.label, summary(result.ref, result.metadata, result.diagnostics));
+                return;
+            }
+            await this.views.open(selected.label, JSON.stringify(view, null, 2));
+            const linked = view.items.flatMap(item => {
+                const child = inventory.find(row => row.receiptId === item.relatedReceiptId &&
+                    (!item.digest || row.identity === item.digest));
+                return child && child.receiptId !== ref.receiptId ? [{ label: `Open ${item.id}`, ref: child }] : [];
+            });
+            const options: Array<{ label: string; ref?: ArtefactRef; cursor?: string }> = linked;
+            if (view.nextCursor) options.unshift({ label: "Next page", cursor: view.nextCursor });
+            const next = options.length ? await vscode.window.showQuickPick(options, { title: "SDK projection" }) : undefined;
+            if (next?.ref) {
+                const child = await this.requests.read<ArtefactView>("sarga/artefacts/open", next.ref);
+                await this.views.open(next.label, summary(child.ref, child.metadata, child.diagnostics,
+                    child.representation, child.entries));
+            }
+            cursor = next?.cursor;
+        } while (cursor);
     }
 
     private async pipeline(location: unknown, run: boolean): Promise<void> {

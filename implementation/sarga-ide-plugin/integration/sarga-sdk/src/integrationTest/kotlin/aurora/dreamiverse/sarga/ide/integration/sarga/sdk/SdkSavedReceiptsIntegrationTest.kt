@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
@@ -10,6 +11,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchArtefact
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkArtefactAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkAssetAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -68,6 +70,9 @@ class SdkSavedReceiptsIntegrationTest {
             assertEquals(listOf(":band"), launch?.entries)
             assertEquals(launch, plan.ref.launch)
 
+            val jvm = receipts.single { it.format == "jvm-class-archive" }
+            verifyProjections(inventory, plan.ref, jvm)
+
             val destination = verifyLaunchDestinations(reopened, target, plan.ref)
             val asset = inspectAsset(value(reopened.bind(target)).assets, target, plan)
 
@@ -82,6 +87,64 @@ class SdkSavedReceiptsIntegrationTest {
             assertEquals("replaced", historicalAsset.metadata["availability"])
             assertTrue(historicalAsset.previews.isEmpty())
             assertTrue(historicalAsset.recipes.isEmpty())
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_PUBLISHED_ARTEFACT_PROJECT", matches = ".+")
+    fun freshSessionReopensOneReceiptForRepeatedRegisteredPublication() {
+        val project = Path.of(checkNotNull(System.getenv("SARGA_PUBLISHED_ARTEFACT_PROJECT"))).toRealPath()
+        val target =
+            TargetRef(
+                WorkspaceRef("lotus-registered-receipt", project.toUri(), 1),
+                ":",
+                "main",
+                checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE")),
+                sdkFixtureDigest(project.resolve("sarga.project.json")),
+                SourceDialect.KOTLIN,
+            )
+        SargaSdkAdapter().use { sdk ->
+            val inventory = value(sdk.bind(target)).artefacts
+            val published =
+                value(inventory.browse(ArtefactQuery(target, "jvm-class-archive", null, null, producerId = "gradle")))
+            val receipt = published.items.single().ref
+            val expected = project.resolve("build/sarga/targets/main/compiled/code.jar")
+            assertEquals(expected.toUri(), receipt.uri)
+            assertEquals(sdkFixtureDigest(expected), receipt.identity)
+            val opened = value(inventory.open(receipt))
+            assertEquals(receipt, opened.ref)
+            assertTrue(opened.representation.orEmpty().contains("LotusLibrary"))
+        }
+    }
+
+    private fun verifyProjections(
+        inventory: SdkArtefactAccess,
+        plan: ArtefactRef,
+        jvm: ArtefactRef,
+    ) {
+        val apiQuery = ArtefactProjectionQuery(jvm, "jvmApi", limit = 1)
+        val api = checkNotNull(value(inventory.project(apiQuery)).projection)
+        val next =
+            checkNotNull(value(inventory.project(apiQuery.copy(cursor = checkNotNull(api.nextCursor)))).projection)
+        assertEquals(api.revision, next.revision)
+        assertTrue(
+            api.items
+                .single()
+                .id
+                .startsWith("artwork.lotus."),
+        )
+        assertTrue(api.items.single().id != next.items.single().id)
+
+        val declarationQuery = ArtefactProjectionQuery(plan, "planDeclarations", limit = 50)
+        val inspected = value(inventory.project(declarationQuery))
+        assertEquals(plan, inspected.ref)
+        val projection = inspected.projection
+        if (projection == null) {
+            assertEquals("unavailable", inspected.metadata["projectionAvailability"])
+            assertTrue(inspected.diagnostics.any { it.code == "RECEIPT_PROJECTION_INVALID" })
+        } else {
+            assertTrue(projection.items.any { it.kind == "plan" && it.id == ":band" })
+            assertTrue(projection.items.flatMap { it.authored }.any { Files.isRegularFile(Path.of(it.uri)) })
         }
     }
 
