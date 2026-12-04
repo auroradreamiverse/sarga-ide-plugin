@@ -2,21 +2,26 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkLanguageAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SemanticContext
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
 class SdkUnrealEditorIntegrationTest {
@@ -84,6 +89,86 @@ class SdkUnrealEditorIntegrationTest {
         }
     }
 
+    @Test
+    fun filtersPublicExportsByFingerprintAndRefreshesWhenTheCourseProfileChanges() {
+        val saved = unrealSource()
+        val source = saved.copy(version = 15, text = worldSource)
+        val position = cursor(source, "world.createMap", "crea")
+        selectPythonProfile(source.target, "enabled")
+        val expected = bundledUnrealFingerprints()
+        SargaSdkAdapter().use { adapter ->
+            val language = value(adapter.bind(source.target)).language
+            val enabled = awaitExports(language, source, position, expected)
+            assertEquals(expected, enabled.moduleFingerprints)
+            val selected = enabled.accessibleExports.single { ".UnrealWorldApi.createMap:" in it }
+            assertEquals("UnrealAssetRef", enabled.catalogueResultTypes[selected])
+            assertTrue(enabled.symbols.any { it.label == "createMap" })
+
+            val mismatched =
+                awaitExports(
+                    language,
+                    source,
+                    position,
+                    expected + (UNREAL_CORE to "0".repeat(64)),
+                )
+            assertEquals(expected, mismatched.moduleFingerprints)
+            assertFalse(selected in mismatched.accessibleExports)
+            assertFalse(selected in mismatched.catalogueResultTypes)
+            assertTrue(mismatched.accessibleExports.isEmpty())
+            assertTrue(mismatched.symbols.any { it.label == "createMap" })
+
+            selectPythonProfile(source.target, "disabled")
+            val disabled = awaitExports(language, source, position, expected)
+            assertEquals(expected, disabled.moduleFingerprints)
+            assertFalse(selected in disabled.accessibleExports)
+            assertTrue(disabled.symbols.any { it.label == "createMap" })
+            assertEquals(saved.text, Files.readString(Path.of(saved.uri)))
+        }
+    }
+
+    private fun selectPythonProfile(
+        target: TargetRef,
+        candidate: String,
+    ) {
+        val path = Path.of(checkNotNull(target.moduleRoot)).resolve("sarga.project.json")
+        val mapper = ObjectMapper()
+        val project = mapper.readTree(path.toFile())
+        val declaration = project.required("targets").single() as ObjectNode
+        declaration
+            .putArray("profileRequests")
+            .addObject()
+            .put("choiceId", "unreal-plugin-pythonscriptplugin")
+            .put("candidateId", candidate)
+        mapper.writeValue(path.toFile(), project)
+    }
+
+    private fun bundledUnrealFingerprints(): Map<String, String> {
+        val catalogue = Path.of("../../service/authoring/completion/src/main/resources/catalogue/catalogue-kotlin.json")
+        val installed = ObjectMapper().readTree(catalogue.toFile()).required("completion").required("modules")
+        val modules =
+            installed.associate {
+                it.required("id").textValue() to
+                    it.required("exportFingerprint").textValue()
+            }
+        return mapOf(UNREAL_CORE to modules.getValue(UNREAL_CORE))
+    }
+
+    private fun awaitExports(
+        provider: SdkLanguageAccess,
+        source: SourceSnapshot,
+        offset: Int,
+        modules: Map<String, String>,
+    ): SemanticContext =
+        assertTimeoutPreemptively<SemanticContext>(Duration.ofSeconds(EXPORT_TIMEOUT_SECONDS)) {
+            var context = value(provider.symbols(source, offset, modules))
+            while (context.incomplete && context.moduleFingerprints.isEmpty()) {
+                Thread.sleep(EXPORT_POLL_MILLIS)
+                context = value(provider.symbols(source, offset, modules))
+            }
+            assertTrue(context.catalogueDiagnostics.isEmpty(), context.catalogueDiagnostics.toString())
+            context
+        }
+
     private fun assertNativeCompletion(
         provider: SdkLanguageAccess,
         source: SourceSnapshot,
@@ -143,6 +228,9 @@ class SdkUnrealEditorIntegrationTest {
 
     private companion object {
         const val SAVED_VERSION = 8L
+        const val EXPORT_POLL_MILLIS = 1000L
+        const val EXPORT_TIMEOUT_SECONDS = 120L
+        const val UNREAL_CORE = ":authoring.unreal.core"
         val workspaceDeclarations =
             """
             {
@@ -171,6 +259,14 @@ class SdkUnrealEditorIntegrationTest {
             import aurora.dreamiverse.sarga.authoring.unreal.core.UnrealProjectSpec
 
             val courseProject = UnrealProjectSpec("CourseReview", "5.8", setOf("PythonScriptPlugin"))
+            """.trimIndent() + "\n"
+        val worldSource =
+            """
+            package example
+
+            import aurora.dreamiverse.sarga.authoring.unreal.core.UnrealWorldApi
+
+            fun makeWorld(world: UnrealWorldApi) = world.createMap
             """.trimIndent() + "\n"
         val completionSource =
             """

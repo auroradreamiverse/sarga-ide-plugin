@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
@@ -9,6 +10,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -23,6 +25,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.time.Duration
 import java.util.HexFormat
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
@@ -52,32 +55,78 @@ class SdkRuntimeTraceIntegrationTest {
             assertEquals("retained", finished.availability)
             assertEquals(live.revision, finished.revision)
             assertEquals(live.captureReviewRevisions, finished.captureReviewRevisions)
+            refusesMismatchedCaptureInputs(adapter, reviewed, live)
             val staleReview = live.copy(captureReviewRevisions = mapOf("trace" to "0".repeat(64)))
             val staleRequest = reviewed.copy(reviewedObservation = staleReview)
             val declined = completed(adapter.capture(staleRequest)) as Result.Failure
             assertEquals("RUNTIME_OBSERVATION_STALE", declined.diagnostics.single().code)
 
             val evidence = value(completed(adapter.capture(reviewed)))
-            val receipt = checkNotNull(evidence.artefact.receiptId)
             val path = Path.of(evidence.artefact.uri)
             assertEquals("sarga-runtime-trace", evidence.artefact.format)
             assertEquals(live.revision, evidence.observationRevision)
             assertEquals(live.settings, evidence.settings)
             assertEquals(digest(path), evidence.artefact.identity)
 
-            SargaSdkAdapter().use { reopened ->
-                val saved = query.copy(recordedReceiptId = receipt)
-                val trace = value(reopened.inspect(saved))
-                assertEquals("recorded", trace.mode)
-                assertEquals(live.sources, trace.sources)
-                assertEquals(live.values, trace.values)
-                assertEquals(live.settings, trace.settings)
+            verifyRecordedTrace(query, live, evidence.artefact, path)
+        }
+    }
 
-                val differentRole = saved.copy(run = role.copy(processId = "different-process"))
-                assertTrue(reopened.inspect(differentRole) is Result.Failure)
-                Files.writeString(path, "{}")
-                assertTrue(reopened.inspect(saved) is Result.Failure)
-            }
+    private fun refusesMismatchedCaptureInputs(
+        adapter: SargaSdkAdapter,
+        request: CaptureRequest,
+        observation: RuntimeObservation,
+    ) {
+        val changedBuild = observation.copy(settings = observation.settings + ("buildDigest" to "0".repeat(64)))
+        val invalid =
+            listOf(
+                request.copy(grant = request.grant.copy(trusted = false)) to "sdk.unapproved",
+                request.copy(duration = Duration.ofSeconds(1)) to "sdk.runtime-capture-kind",
+                request.copy(reviewedObservation = null) to "sdk.runtime-capture-review",
+                request.copy(reviewedObservation = changedBuild) to "sdk.runtime-capture-review",
+                request.copy(query = request.query.copy(observedAt = observation.sequence + 1)) to
+                    "sdk.runtime-capture-review",
+                request.copy(kind = "unreal-frame") to "sdk.runtime-capture-kind",
+            )
+        for ((capture, code) in invalid) {
+            val terminal = adapter.capture(capture).events().use { it.toList().last() }
+            assertEquals(code, (terminal.terminal as Result.Failure).diagnostics.single().code)
+            assertTrue(terminal.outputs.isEmpty())
+        }
+    }
+
+    private fun verifyRecordedTrace(
+        query: InspectionQuery,
+        live: RuntimeObservation,
+        artefact: ArtefactRef,
+        path: Path,
+    ) {
+        SargaSdkAdapter().use { reopened ->
+            val saved =
+                query.copy(
+                    recordedReceiptId = checkNotNull(artefact.receiptId),
+                    recordedReceiptDigest = artefact.identity,
+                    topics = emptySet(),
+                )
+            val trace = value(reopened.inspect(saved))
+            assertEquals("recorded", trace.mode)
+            assertEquals(live.sequence, trace.sequence)
+            assertEquals(live.sources, trace.sources)
+            assertEquals(live.values, trace.values)
+            assertEquals(live.settings, trace.settings)
+            assertTrue(trace.captureKinds.isEmpty())
+
+            val wrongDigest =
+                reopened.inspect(
+                    saved.copy(recordedReceiptDigest = query.run.build.identity),
+                ) as Result.Failure
+            assertEquals("RECEIPT_DIGEST_MISMATCH", wrongDigest.diagnostics.single().code)
+            val wrongTopic = reopened.inspect(saved.copy(topics = setOf("unsupported-topic"))) as Result.Failure
+            assertEquals("sdk.runtime-topic", wrongTopic.diagnostics.single().code)
+            val differentRole = saved.copy(run = query.run.copy(processId = "different-process"))
+            assertTrue(reopened.inspect(differentRole) is Result.Failure)
+            Files.writeString(path, "{}")
+            assertTrue(reopened.inspect(saved) is Result.Failure)
         }
     }
 
