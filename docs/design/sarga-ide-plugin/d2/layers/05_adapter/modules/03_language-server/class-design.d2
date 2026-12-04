@@ -142,3 +142,13 @@ SargaMediaReviewRequests: "SargaMediaReviewRequests" {
 
 SargaLanguageServer -> SargaMediaReviewRequests: "routes media review"
 SargaMediaReviewRequests -> SargaClientComposition: "binds current target"
+
+SargaTestBuildRequests: "SargaTestBuildRequests" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ discoverBuild(request)": ""
+  "+ retainedTests(matrix)": ""
+}
+
+SargaLanguageServer -> SargaTestBuildRequests: "routes build-bound tests"
+SargaTestBuildRequests -> SargaClientComposition: "binds current target"

@@ -20,6 +20,8 @@ data class NativeTestCell(
     val logs: List<Uri>,
     /** Verified SDK matrix receipt used to review a retry after the IDE host restarts. */
     val matrixReceipt: ArtefactRef? = null,
+    /** Build-bound toolchain, role and destination of this cell when reported by the SDK. */
+    val choice: NativeTestChoice? = null,
 )
 
 /** Result of one reported assertion. */

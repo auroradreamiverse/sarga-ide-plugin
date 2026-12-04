@@ -64,6 +64,7 @@ internal class SdkRetainedTestRetry(
                 sdkIdeText(build, "digest") == selection.build.identity &&
                 sdkIdeText(original, "mode") == prior.mode,
         ) { "Sarga reviewed a different saved test matrix or build." }
+        verifyToolchain(original, selection)
         val cell = matrix.items("cells").single()
         val attempt = cell.items("attempts").last().required("outcome")
         require(
@@ -76,5 +77,17 @@ internal class SdkRetainedTestRetry(
                 sdkIdeText(attempt, "status") == previous.status,
         ) { "Sarga reviewed a different cell or a newer attempt." }
         return matrix.required("retryPlan")
+    }
+
+    private fun verifyToolchain(
+        original: JsonNode,
+        selection: ReviewedTestMatrix,
+    ) {
+        val choice = selection.choices.singleOrNull() ?: return
+        require(
+            sdkIdeText(original, "toolchainId") == choice.toolchainId &&
+                sdkIdeText(original, "toolchainRevision") == choice.toolchainRevision &&
+                choice.choiceId in original.strings("choiceIds"),
+        ) { "Sarga reviewed a different toolchain or test choice." }
     }
 }

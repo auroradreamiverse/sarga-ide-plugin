@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
-import { ArtefactView } from "./CreativeProtocol";
-import { OperationPhase, Page, RunDestination, TargetRef, TestCaseRef, TestCaseResult, TestRunResult } from "./SargaProtocol";
+import { ArtefactRef, OperationPhase, TargetRef, TestCaseRef, TestCaseResult, TestRunResult } from "./SargaProtocol";
+import { readSavedArtefacts } from "./SavedArtefacts";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
 
@@ -8,6 +8,7 @@ export class VsCodeTesting implements vscode.Disposable {
     private readonly controller = vscode.tests.createTestController("sarga", "Sarga");
     private readonly subscriptions: vscode.Disposable[];
     private readonly cases = new Map<string, TestCaseRef>();
+    private readonly builds = new Map<string, ArtefactRef>();
     private readonly outcomes = new Map<string, readonly TestCaseResult[]>();
 
     constructor(
@@ -23,7 +24,7 @@ export class VsCodeTesting implements vscode.Disposable {
             }
         };
         this.subscriptions = [
-            this.requests.command("sarga.discoverTests", location => this.discover(location)),
+            this.requests.command("sarga.discoverTests", location => this.discover(location, true)),
             this.controller.createRunProfile("Run Sarga tests", vscode.TestRunProfileKind.Run,
                 (request, cancellation) => this.run(request, cancellation), true),
             this.controller.createRunProfile("Retry failed Sarga test cells", vscode.TestRunProfileKind.Run,
@@ -36,11 +37,27 @@ export class VsCodeTesting implements vscode.Disposable {
         this.controller.dispose();
     }
 
-    private async discover(location: unknown): Promise<void> {
+    private async discover(location: unknown, selectSource = false): Promise<void> {
         const target = await this.projects.activeTarget(location);
         if (!target) return;
-        const cases = await this.requests.read<readonly TestCaseRef[]>("sarga/tests/discover", target);
         const prefix = targetKey(target);
+        const previous = this.builds.get(prefix);
+        let retained = previous?.target?.workspace.revision === target.workspace.revision &&
+            previous?.target?.graphFingerprint === target.graphFingerprint ? previous : undefined;
+        if (selectSource) {
+            const builds = await this.testBuilds(target);
+            const selection = await vscode.window.showQuickPick([
+                { label: "Project tests", detail: "Discover declared tests and Gradle tasks" },
+                ...builds.map(build => ({ label: build.format, detail: build.uri, build })),
+            ], { title: "Sarga test discovery source" });
+            if (!selection) return;
+            retained = "build" in selection ? selection.build : undefined;
+        }
+        const cases = retained
+            ? await this.requests.read<readonly TestCaseRef[]>("sarga/tests/discoverBuild", { target, build: retained })
+            : await this.requests.read<readonly TestCaseRef[]>("sarga/tests/discover", target);
+        if (retained) this.builds.set(prefix, retained);
+        else this.builds.delete(prefix);
         for (const [id, prior] of this.cases) {
             if (targetKey(prior.target) !== prefix) continue;
             this.cases.delete(id);
@@ -108,75 +125,86 @@ export class VsCodeTesting implements vscode.Disposable {
     }
 
     private async testSelection(test: TestCaseRef) {
-        const { target, native } = test;
+        const { target } = test;
         if (test.gradleTask) {
             const grant = await reviewGrant(target.workspace, "testing.run", target.graphFingerprint,
                 "Run the selected Sarga test?", `${test.suite} · ${test.id}`);
             return grant && { method: "sarga/tests/run", input: { cases: [test], destinations: [], grant } };
         }
-        if (!native) throw new Error("The selected case has no SDK test catalogue entry.");
-        const build = await this.build(target);
+        const build = this.builds.get(targetKey(target)) ?? await this.pickLocalBuild(target);
         if (!build) return;
-        const mode = await this.choose("Test evidence mode", native.modes);
-        if (!mode) return;
-        const roles = await this.chooseRoles(test.roles);
-        if (!roles.length) return;
-        const destinations = await this.destinations(target, native.destinationIds);
-        if (!destinations.length) return;
+        const cases = await this.requests.read<readonly TestCaseRef[]>("sarga/tests/discoverBuild", { target, build });
+        const bound = cases.find(candidate => candidate.suite === test.suite && candidate.id === test.id);
+        const native = bound?.native;
+        if (!bound || !native) throw new Error("The selected build does not declare this test case.");
+        const choices = native.cellChoices.filter(choice => choice.availability === "supported" && !choice.prerequisites.length);
+        if (choices.length === 0) throw new Error(native.cellChoices.flatMap(choice => choice.prerequisites)[0]?.message
+            ?? "Sarga reported no qualified cell for this test and build.");
+        const option = (await vscode.window.showQuickPick(choices.map(choice => ({
+            label: `${choice.toolchainId} · ${choice.evidenceMode}`,
+            description: `${choice.roleIds.join(", ")} · ${choice.destinationId}`,
+            detail: `${choice.platform} · ${choice.abi} · ${choice.toolchainRevision}`,
+            choice,
+        })), { title: "Review Sarga test cell" }))?.choice;
+        if (!option) return;
+        const destination = native.destinations.find(item => item.id === option.destinationId);
+        if (!destination) throw new Error("The SDK did not return the selected test destination.");
         const detail = [
-            `${test.suite} · ${test.id}`, build.identity, mode, roles.join(", "), destinations.map(choice => choice.id).join(", "),
+            `${bound.suite} · ${bound.id}`, build.identity, `${option.toolchainId} · ${option.toolchainRevision}`,
+            option.evidenceMode, option.roleIds.join(", "), `${destination.id} · ${destination.platform} · ${destination.architecture}`,
         ].join("\n");
         const grant = await reviewGrant(target.workspace, "testing.run", target.graphFingerprint,
-            "Run the selected Sarga test?", detail);
-        return grant && {
-            method: "sarga/tests/run", input: { cases: [test], build, destinations, mode, roleIds: roles, grant },
-        };
+            "Run the selected Sarga test cell?", detail);
+        return grant && { method: "sarga/tests/run", input: {
+            cases: [bound], build, destinations: [destination], mode: option.evidenceMode,
+            roleIds: option.roleIds, choiceIds: [option.choiceId], grant,
+        }};
     }
 
     private async retrySelection(item: vscode.TestItem, test: TestCaseRef) {
-        const options = (this.outcomes.get(item.id) ?? []).filter(cell => cell.test.target.graphFingerprint === test.target.graphFingerprint &&
+        let options = (this.outcomes.get(item.id) ?? []).filter(cell => cell.test.target.graphFingerprint === test.target.graphFingerprint &&
             (cell.status === "failed" || cell.status === "cancelled"));
+        if (options.length === 0) {
+            const retained = await this.pickRetainedMatrix(test.target);
+            if (!retained) return;
+            options = retained.filter(cell => cell.test.id === test.id && cell.test.suite === test.suite);
+            if (options.length === 0) throw new Error("The selected matrix has no retryable failure for this test.");
+        }
         const choice = options.length === 1 ? options[0] : (await vscode.window.showQuickPick(options.map(outcome => ({
             label: outcome.destination.id, description: outcome.native?.roleId, outcome,
         })), { title: "Retry a failed Sarga test cell" }))?.outcome;
         if (!choice) return;
         const target = test.target;
-        const detail = [test.id, choice.destination.id, choice.native?.roleId, choice.native?.cellId, choice.build?.identity]
+        const detail = [test.id, choice.destination.id, choice.native?.roleId, choice.native?.cellId, choice.native?.choice?.toolchainId, choice.build?.identity]
             .filter(Boolean).join(" · ");
         const grant = await reviewGrant(target.workspace, "testing.run", target.graphFingerprint,
             "Retry the selected Sarga test cell?", detail);
         return grant && { method: "sarga/tests/rerun", input: { selection: choice, grant } };
     }
 
-    private async build(target: TargetRef) {
-        const rows: ArtefactView[] = [];
-        const seen = new Set<string>();
-        let cursor: string | undefined;
-        let revision: string | undefined;
-        do {
-            const page: Page<ArtefactView> = await this.requests.read("sarga/artefacts/list",
-                { target, format: "jvm-class-archive", cursor });
-            revision ??= page.revision;
-            if (page.revision !== revision) throw new Error("The test build inventory changed. Select the test again.");
-            rows.push(...page.items);
-            cursor = page.next;
-            if (cursor && seen.has(cursor)) throw new Error("The SDK repeated a test build page.");
-            if (cursor) seen.add(cursor);
-        } while (cursor);
-        const current = rows.filter(row => row.metadata.availability === "current" && row.ref.receiptId);
-        if (!current.length) throw new Error("Compile the selected Sarga test target to publish a test build receipt.");
-        return (await vscode.window.showQuickPick(current.map(row => ({
-            label: row.ref.receiptId ?? row.ref.uri, detail: row.ref.identity, build: row.ref,
+    private async pickRetainedMatrix(target: TargetRef): Promise<readonly TestCaseResult[] | undefined> {
+        const rows = await readSavedArtefacts(this.requests, target, "sarga-test-matrix");
+        const retained = rows.filter(row => row.metadata.availability === "current" && row.ref.receiptId);
+        if (retained.length === 0) throw new Error("No retained test matrix is available for this target.");
+        const selected = (await vscode.window.showQuickPick(retained.map(row => ({
+            label: row.ref.receiptId ?? row.ref.uri, detail: row.ref.uri, ref: row.ref,
+        })), { title: "Saved Sarga test matrix" }))?.ref;
+        return selected && await this.requests.read<readonly TestCaseResult[]>("sarga/tests/retained", selected);
+    }
+
+    private async testBuilds(target: TargetRef, localOnly = false): Promise<ArtefactRef[]> {
+        const rows = await readSavedArtefacts(this.requests, target, localOnly ? "jvm-class-archive" : undefined);
+        return rows.filter(row => row.metadata.availability === "current" && row.ref.receiptId &&
+            (row.ref.format === "jvm-class-archive" || (!localOnly && vscode.Uri.parse(row.ref.uri).path.endsWith(".json"))))
+            .map(row => row.ref);
+    }
+
+    private async pickLocalBuild(target: TargetRef): Promise<ArtefactRef | undefined> {
+        const builds = await this.testBuilds(target, true);
+        if (!builds.length) throw new Error("Compile the selected Sarga test target to publish a test build receipt.");
+        return (await vscode.window.showQuickPick(builds.map(build => ({
+            label: build.receiptId ?? build.uri, detail: build.identity, build,
         })), { title: "Sarga test build" }))?.build;
-    }
-
-    private async choose(title: string, values: readonly string[]): Promise<string | undefined> {
-        return values.length === 1 ? values[0] : vscode.window.showQuickPick([...values], { title });
-    }
-
-    private async chooseRoles(roles: readonly string[]): Promise<readonly string[]> {
-        return roles.length === 1 ? roles : (await vscode.window.showQuickPick([...roles],
-            { title: "Sarga test roles", canPickMany: true })) ?? [];
     }
 
     private report(run: vscode.TestRun, item: vscode.TestItem, outcomes: readonly TestCaseResult[]): void {
@@ -203,15 +231,6 @@ export class VsCodeTesting implements vscode.Disposable {
         } else {
             run.skipped(item);
         }
-    }
-
-    private async destinations(target: TargetRef, admitted: readonly string[]): Promise<readonly RunDestination[]> {
-        const resolved = await this.requests.read<readonly RunDestination[]>("sarga/run/destinationOptions", { target });
-        const supported = resolved.filter(destination => admitted.includes(destination.id));
-        if (supported.length === 1) return supported;
-        return (await vscode.window.showQuickPick(supported.map(destination => ({
-            label: destination.id, description: destination.platform, destination,
-        })), { title: "Test destinations", canPickMany: true }))?.map(choice => choice.destination) ?? [];
     }
 }
 

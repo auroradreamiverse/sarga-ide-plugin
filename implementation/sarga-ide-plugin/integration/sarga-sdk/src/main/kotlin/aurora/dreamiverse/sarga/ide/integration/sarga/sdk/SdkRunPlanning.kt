@@ -79,7 +79,7 @@ internal class SdkRunPlanning(
                 }
 
                 is Result.Success -> {
-                    options += page.value.items("items").map(::destination)
+                    options += page.value.items("items").map { sdkDestination(it) }
                     cursor = page.value.path("nextCursor").textValue()
                     require(cursor == null || cursors.add(cursor)) { "Sarga repeated a run destination cursor." }
                 }
@@ -176,7 +176,7 @@ internal class SdkRunPlanning(
         selection: Map<String, Any>,
         response: JsonNode,
     ): Result<SdkReviewedRun> {
-        val destination = destination(response.required("destination"))
+        val destination = sdkDestination(response.required("destination"))
         require(
             destination.id == request.destinationId &&
                 response.required("selection") == sdkIdeJson.valueToTree<JsonNode>(selection),
@@ -205,25 +205,6 @@ internal class SdkRunPlanning(
             ),
         )
     }
-
-    private fun destination(record: JsonNode): RunDestination {
-        val version = sdkIdeText(record, "sdkVersion")
-        val prereqs = sdkIdeDiagnostics(record, "prerequisites")
-        val arguments = record.required("acceptsArguments")
-        require(arguments.isBoolean) { "Sarga returned an invalid destination argument policy." }
-        return RunDestination(
-            sdkIdeText(record, "destinationId"),
-            sdkIdeText(record, "platform"),
-            sdkIdeText(record, "kind"),
-            version,
-            sdkIdeText(record, "abi"),
-            CapabilitySet(setOf("run", "stop"), emptyMap(), version),
-            record.strings("launchFormats"),
-            record.strings("readiness"),
-            arguments.booleanValue(),
-            prereqs,
-        )
-    }
 }
 
 internal data class SdkReviewedRun(
@@ -234,3 +215,25 @@ internal data class SdkReviewedRun(
     val entry: String,
     val role: String,
 )
+
+internal fun sdkDestination(
+    record: JsonNode,
+    actions: Set<String> = setOf("run", "stop"),
+): RunDestination {
+    val version = sdkIdeText(record, "sdkVersion")
+    val prereqs = sdkIdeDiagnostics(record, "prerequisites")
+    val arguments = record.required("acceptsArguments")
+    require(arguments.isBoolean) { "Sarga returned an invalid destination argument policy." }
+    return RunDestination(
+        sdkIdeText(record, "destinationId"),
+        sdkIdeText(record, "platform"),
+        sdkIdeText(record, "kind"),
+        version,
+        sdkIdeText(record, "abi"),
+        CapabilitySet(actions, emptyMap(), version),
+        record.strings("launchFormats"),
+        record.strings("readiness"),
+        arguments.booleanValue(),
+        prereqs,
+    )
+}

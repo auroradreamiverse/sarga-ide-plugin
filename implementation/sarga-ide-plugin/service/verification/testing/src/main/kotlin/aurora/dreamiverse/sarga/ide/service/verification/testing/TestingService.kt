@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.service.verification.testing
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ComparisonView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
@@ -8,6 +9,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkTestAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
@@ -32,6 +34,23 @@ class TestingService(private val sdk: SdkTestAccess, gradle: GradleAccess) : Tes
         }
         return Result.success(choices)
     }
+
+    override fun discoverBuild(selection: TestBuildSelection): Result<List<TestCaseRef>> {
+        val build = selection.build
+        val target = selection.target
+        return if (!validReceipt(build) || build.target != target || build.receiptId == null) {
+            testFailure("testing.build", "Choose a retained test build for this target.")
+        } else {
+            sdk.discoverBuild(selection)
+        }
+    }
+
+    override fun retainedTests(matrix: ArtefactRef): Result<List<TestCaseResult>> =
+        if (validReceipt(matrix) && matrix.format == "sarga-test-matrix" && matrix.receiptId != null) {
+            sdk.retainedTests(matrix)
+        } else {
+            testFailure("testing.matrix", "Choose a retained SDK test matrix.")
+        }
 
     override fun run(request: TestRunRequest): Operation<TestRunResult> {
         val first =

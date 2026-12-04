@@ -73,6 +73,46 @@ internal class SdkSavedReceipts(
         }
     }
 
+    fun resolve(
+        scope: SdkBuildScope,
+        receiptId: String,
+        digest: String,
+    ): Result<ArtefactRef> {
+        val requests = channel.ideAt(scope.root).projectRequests(scope.target)
+        return when (
+            val result =
+                requests.query(
+                    "receipts.open",
+                    mapOf(
+                        "receiptId" to receiptId,
+                        "expectedDigest" to digest,
+                    ),
+                )
+        ) {
+            is Result.Failure -> {
+                result
+            }
+
+            is Result.Success -> {
+                val reply = result.value
+                val state = sdkIdeText(reply, "availability")
+                val ref =
+                    SdkReceiptRecord(
+                        reply.required("receipt"),
+                        scope,
+                        state,
+                    ).summary(scope.target, emptyList()).ref
+                require(
+                    ref.receiptId == receiptId && ref.identity == digest,
+                ) { "Sarga returned a different retained receipt." }
+                when (val opened = verified(scope, ref, reply)) {
+                    is Result.Failure -> opened
+                    is Result.Success -> Result.success(opened.value.ref)
+                }
+            }
+        }
+    }
+
     fun project(
         scope: SdkBuildScope,
         query: ArtefactProjectionQuery,

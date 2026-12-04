@@ -15,6 +15,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkTestAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
@@ -208,6 +209,11 @@ class TestingServiceGuardTest {
     ) : SdkTestAccess,
         GradleAccess {
         override fun discover(target: TargetRef) = cases
+
+        override fun discoverBuild(selection: TestBuildSelection) = cases
+
+        override fun retainedTests(matrix: ArtefactRef): Result<List<TestCaseResult>> =
+            error("No retained matrix was requested.")
 
         override fun compare(request: ResultComparison) = checkNotNull(comparison)
 

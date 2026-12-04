@@ -297,8 +297,24 @@ export interface TestCaseRef {
     readonly native?: {
         readonly modes: readonly string[];
         readonly destinationIds: readonly string[];
+        readonly cellChoices: readonly NativeTestChoice[];
+        readonly destinations: readonly RunDestination[];
         readonly source?: string;
     };
+}
+
+export interface NativeTestChoice {
+    readonly choiceId: string;
+    readonly toolchainId: string;
+    readonly toolchainRevision: string;
+    readonly roleIds: readonly string[];
+    readonly destinationId: string;
+    readonly destinationKind: string;
+    readonly evidenceMode: string;
+    readonly platform: string;
+    readonly abi: string;
+    readonly availability: string;
+    readonly prerequisites: readonly Diagnostic[];
 }
 
 export interface TestCaseResult {
@@ -317,6 +333,7 @@ export interface TestCaseResult {
         readonly roleId: string;
         readonly mode: string;
         readonly retryOf?: string;
+        readonly choice?: NativeTestChoice;
         readonly assertions: readonly { readonly id: string; readonly passed: boolean; readonly message?: string }[];
         readonly logs: readonly string[];
     };

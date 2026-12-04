@@ -14,4 +14,6 @@ data class NativeTestCase(
     val source: Uri? = null,
     /** Exact SDK matrix cells offered with this catalogue revision. */
     val cellChoices: List<NativeTestChoice> = emptyList(),
+    /** Destinations and platform facts reported by the test catalogue. */
+    val destinations: List<RunDestination> = emptyList(),
 )

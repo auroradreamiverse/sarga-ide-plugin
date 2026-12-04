@@ -43,6 +43,7 @@ internal class SargaLanguageServer(
     private val features = LspCapabilities(workspaces) { editor }
     val workflows = SargaWorkflowRequests(clients, workspaces, operations)
     val mediaReviews = SargaMediaReviewRequests(clients, workspaces, operations)
+    val testBuilds = SargaTestBuildRequests(clients, workspaces, operations)
     val delivery = SargaDeliveryRequests(clients, workspaces, operations)
     val authoring = SargaAuthoringRequests(documents)
 

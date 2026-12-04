@@ -7,6 +7,8 @@ SdkResultProvider: "SdkResultProvider" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ discover(target)": ""
+  "+ discoverBuild(selection)": ""
+  "+ retainedTests(matrix)": ""
   "+ run(request)": ""
   "+ retry(request, previous)": ""
   "+ compare(request)": ""
@@ -15,7 +17,8 @@ SdkResultProvider: "SdkResultProvider" {
 SdkTesting: "SdkTesting" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ discover(target)": ""
+  "+ discover(target, build?)": ""
+  "+ retained(matrix)": ""
   "+ run(request) → Operation<TestRunResult>": ""
   "+ retry(request, previous) → Operation<TestRunResult>": ""
 }
@@ -33,6 +36,7 @@ ReviewedTestMatrix: "ReviewedTestMatrix" {
   "+ revision: String": ""
   "+ roles: List<String>": ""
   "+ mode: String": ""
+  "+ choices: List<NativeTestChoice>": ""
   "+ start(request) → Map<String, Any>": ""
 }
 
@@ -61,3 +65,12 @@ SdkTesting -> ReviewedTestMatrix: "pins approved choices"
 SdkTesting -> SdkTestMatrix: "observes test receipts"
 SdkTesting -> SdkRetainedTestRetry: "reviews a saved failed cell"
 SdkTestMatrix -> ReviewedTestMatrix: "correlates identity"
+
+SdkRetainedTests: "SdkRetainedTests" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ open(matrix) → Result<List<TestCaseResult>>": ""
+}
+
+SdkTesting -> SdkRetainedTests: "reopens exact eligible cells"
+SdkRetainedTests -> SdkTestCatalogue: "validates saved build and current choices"

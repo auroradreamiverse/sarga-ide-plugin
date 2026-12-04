@@ -8,6 +8,8 @@ VerificationClient: "VerificationClient" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- tests: TestingPort": ""
   "+ discover(target) → Result<List<TestCaseRef>>": ""
+  "+ discoverBuild(selection) → Result<List<TestCaseRef>>": ""
+  "+ retainedTests(matrix) → Result<List<TestCaseResult>>": ""
   "+ run(request) → Operation<TestRunResult>": ""
   "+ rerun(result, grant) → Operation<TestRunResult>": ""
   "+ compare(request) → Result<ComparisonView>": ""
@@ -17,6 +19,8 @@ VerificationClientApi: "«interface»\nVerificationClientApi" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ discover(target) → Result<List<TestCaseRef>>": ""
+  "+ discoverBuild(selection) → Result<List<TestCaseRef>>": ""
+  "+ retainedTests(matrix) → Result<List<TestCaseResult>>": ""
   "+ run(request) → Operation<TestRunResult>": ""
   "+ rerun(result, grant) → Operation<TestRunResult>": ""
   "+ compare(request) → Result<ComparisonView>": ""

@@ -75,6 +75,7 @@ NativeTestCase: "NativeTestCase" {
   "+ eligibleBuildIds: List<String>": ""
   "+ source: Uri?": ""
   "+ cellChoices: List<NativeTestChoice>": ""
+  "+ destinations: List<RunDestination>": ""
 }
 
 NativeTestCell: "NativeTestCell" {
@@ -85,6 +86,7 @@ NativeTestCell: "NativeTestCell" {
   "+ assertions: List<NativeTestAssertion>": ""
   "+ logs: List<Uri>": ""
   "+ matrixReceipt: ArtefactRef?": ""
+  "+ choice: NativeTestChoice?": ""
 }
 
 NativeTestAssertion: "NativeTestAssertion" {
@@ -127,3 +129,13 @@ NativeTestChoiceBuild: "NativeTestChoiceBuild" {
 }
 NativeTestCase -> NativeTestChoice: "available cells"
 NativeTestChoice -> NativeTestChoiceBuild: "required build"
+
+TestBuildSelection: "TestBuildSelection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ target: TargetRef": ""
+  "+ build: ArtefactRef": ""
+}
+
+TestBuildSelection -> NativeTestCase: "discovers choices for retained build"
+NativeTestCell -> NativeTestChoice: "records selected cell"

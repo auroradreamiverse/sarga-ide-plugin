@@ -1,8 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
@@ -42,20 +40,30 @@ internal class IntellijTesting(private val project: Project) {
 
     suspend fun run(file: VirtualFile?) {
         val target = projects.activeTarget(file) ?: return
-        val tests = requests.query<List<TestCaseRef>>(target, SargaWorkflowServer::tests)
-        val selected = requests.choose("Sarga Test Case", tests) { "${it.suite} · ${it.id}" } ?: return
-        val chosen = if (selected.gradleTask != null) CaseSelection() else selectNative(selected)
-        chosen?.let { reviewRun(selected, it) }
+        val selection = IntellijTestSelection(requests).select(target) ?: return
+        reviewRun(selection.test, selection)
     }
 
     suspend fun retry(file: VirtualFile?) {
         val target = projects.activeTarget(file) ?: return
-        val choices = outcomes[target].orEmpty().filter { it.status == "failed" || it.status == "cancelled" }
-        check(choices.isNotEmpty()) { "Run a Sarga test and select a failed or interrupted cell to retry." }
+        val current = outcomes[target].orEmpty().filter { it.status == "failed" || it.status == "cancelled" }
+        val choices = if (current.isNotEmpty()) current else selectRetainedMatrix(target) ?: return
+        check(choices.isNotEmpty()) { "This matrix has no retryable failed or interrupted cells." }
         requests
             .choose("Retry Sarga Test Cell", choices) { choice ->
                 listOfNotNull(choice.test.id, choice.destination.id, choice.native?.roleId).joinToString(" · ")
             }?.let { reviewRetry(target, it) }
+    }
+
+    private suspend fun selectRetainedMatrix(target: TargetRef): List<TestCaseResult>? {
+        val matrices =
+            readSavedArtefacts(requests, target, "sarga-test-matrix")
+                .filter { it.isAvailable() && it.ref.receiptId != null }
+        check(matrices.isNotEmpty()) { "No retained test matrix is available for this target." }
+        val choice =
+            requests.choose("Saved Sarga Test Matrix", matrices) { "${it.ref.receiptId} · ${it.ref.uri}" }
+                ?: return null
+        return requests.query(choice.ref, SargaWorkflowServer::retainedTests)
     }
 
     private suspend fun reviewRetry(
@@ -68,6 +76,7 @@ internal class IntellijTesting(private val project: Project) {
                 choice.destination.id,
                 choice.native?.roleId,
                 choice.native?.cellId,
+                choice.native?.choice?.toolchainId,
                 choice.build?.identity,
             ).joinToString("\n")
         val grant =
@@ -84,16 +93,17 @@ internal class IntellijTesting(private val project: Project) {
 
     private suspend fun reviewRun(
         test: TestCaseRef,
-        selection: CaseSelection,
+        selection: IntellijReviewedTest,
     ) {
         val target = test.target
         val detail =
             listOfNotNull(
                 "${test.suite} · ${test.id}",
                 selection.build?.identity,
-                selection.mode,
-                selection.roles.joinToString(),
-                selection.destinations.joinToString { it.id },
+                selection.choice?.let { "${it.toolchainId} · ${it.toolchainRevision}" },
+                selection.choice?.evidenceMode,
+                selection.choice?.roleIds?.joinToString(),
+                selection.destinations.joinToString { "${it.id} · ${it.platform} · ${it.architecture}" },
             ).filter(String::isNotBlank).joinToString("\n")
         val grant =
             requests.review(
@@ -109,54 +119,12 @@ internal class IntellijTesting(private val project: Project) {
                     selection.build,
                     selection.destinations,
                     grant,
-                    selection.mode,
-                    selection.roles,
+                    selection.choice?.evidenceMode,
+                    selection.choice?.roleIds.orEmpty(),
+                    listOfNotNull(selection.choice?.choiceId),
                 )
             execute(test, selection.destinations, request, SargaWorkflowServer::runTests)
         }
-    }
-
-    private suspend fun selectNative(test: TestCaseRef): CaseSelection? {
-        val native = checkNotNull(test.native) { "The selected case has no SDK test catalogue entry." }
-        val mode =
-            native.modes.singleOrNull() ?: requests.choose("Test Evidence Mode", native.modes) { it } ?: return null
-        val available =
-            requests
-                .read { it.destinationOptions(RunDestinationQuery(test.target)) }
-                .filter { it.id in native.destinationIds }
-        val destinations = selectDestinations(available)
-        val roles =
-            if (test.roles.size ==
-                1
-            ) {
-                test.roles
-            } else {
-                requests.chooseMultiple("Sarga Test Roles", test.roles) { it }
-            }
-        return if (destinations.isEmpty() || roles.isEmpty()) {
-            null
-        } else {
-            selectBuild(test.target)?.let { CaseSelection(it, destinations, mode, roles) }
-        }
-    }
-
-    private suspend fun selectDestinations(available: List<RunDestination>): List<RunDestination> =
-        if (available.size == 1) {
-            available
-        } else {
-            requests.chooseMultiple(
-                "Sarga Test Destinations",
-                available,
-            ) { "${it.id} · ${it.platform} · ${it.architecture}" }
-        }
-
-    private suspend fun selectBuild(target: TargetRef): ArtefactRef? {
-        val current =
-            readSavedArtefacts(requests, target, "jvm-class-archive")
-                .filter { it.isAvailable() && it.ref.receiptId != null }
-                .map { it.ref }
-        check(current.isNotEmpty()) { "Compile the selected Sarga test target to publish a test build receipt." }
-        return requests.choose("Sarga Test Build", current) { "${it.receiptId} · ${it.identity}" }
     }
 
     private suspend fun execute(
@@ -180,13 +148,6 @@ internal class IntellijTesting(private val project: Project) {
             throw problem
         }
     }
-
-    private data class CaseSelection(
-        val build: ArtefactRef? = null,
-        val destinations: List<RunDestination> = emptyList(),
-        val mode: String? = null,
-        val roles: List<String> = emptyList(),
-    )
 
     private suspend fun show(
         test: TestCaseRef,

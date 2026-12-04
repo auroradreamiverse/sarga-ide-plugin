@@ -121,12 +121,6 @@ internal class SdkTestMatrix(
         phase(state)
         val evidence =
             row.items("receipts").map { receipt(it, test.target, nativeId, operationId, "sarga-test-cell") }
-        val assertions =
-            row.items("assertions").map { claim ->
-                val passed = claim.required("passed")
-                require(passed.isBoolean) { "Sarga returned an invalid assertion result." }
-                NativeTestAssertion(sdkIdeText(claim, "id"), passed.booleanValue(), claim.path("message").textValue())
-            }
         val cell =
             NativeTestCell(
                 nativeId,
@@ -135,23 +129,17 @@ internal class SdkTestMatrix(
                 role,
                 selection.mode,
                 retryOf,
-                assertions,
-                row.strings("logs").map(::URI).filter { log -> insideTestReceipt(log, evidence) },
+                sdkTestAssertions(row),
+                sdkTestLogs(row, evidence),
                 archive,
+                selection.choices.singleOrNull { it.caseId == test.id && it.destinationId == destination.id },
             )
-        val elapsed =
-            row.get("elapsedMillis")?.let {
-                require(it.isIntegralNumber && it.canConvertToLong() && it.longValue() >= 0) {
-                    "Sarga returned an invalid test duration."
-                }
-                Duration.ofMillis(it.longValue())
-            }
         return TestCaseResult(
             test,
             null,
             destination,
             state,
-            elapsed,
+            sdkTestDuration(row),
             sdkIdeDiagnostics(row),
             evidence,
             build = selection.build,
@@ -175,15 +163,6 @@ internal class SdkTestMatrix(
         return receipt.ref.copy(producer = operationId)
     }
 
-    private fun insideTestReceipt(
-        log: URI,
-        receipts: List<ArtefactRef>,
-    ): Boolean {
-        if (log.scheme != "file") return false
-        val path = Path.of(log)
-        return path == path.normalize() && receipts.any { it.uri.scheme == "file" && path.startsWith(Path.of(it.uri)) }
-    }
-
     private fun phase(state: String): OperationPhase =
         when (state) {
             "started" -> OperationPhase.RUNNING
@@ -194,3 +173,31 @@ internal class SdkTestMatrix(
             else -> error("Sarga returned an unknown test matrix state.")
         }
 }
+
+internal fun sdkTestAssertions(row: JsonNode): List<NativeTestAssertion> =
+    row.items("assertions").map { claim ->
+        val passed = claim.required("passed")
+        require(passed.isBoolean) { "Sarga returned an invalid assertion result." }
+        NativeTestAssertion(sdkIdeText(claim, "id"), passed.booleanValue(), claim.path("message").textValue())
+    }
+
+internal fun sdkTestDuration(row: JsonNode): Duration? =
+    row.get("elapsedMillis")?.let {
+        require(it.isIntegralNumber && it.canConvertToLong() && it.longValue() >= 0) {
+            "Sarga returned an invalid test duration."
+        }
+        Duration.ofMillis(it.longValue())
+    }
+
+internal fun sdkTestLogs(
+    row: JsonNode,
+    receipts: List<ArtefactRef>,
+): List<URI> =
+    row.strings("logs").map(::URI).filter { log ->
+        if (log.scheme != "file") {
+            false
+        } else {
+            val path = Path.of(log)
+            path == path.normalize() && receipts.any { it.uri.scheme == "file" && path.startsWith(Path.of(it.uri)) }
+        }
+    }

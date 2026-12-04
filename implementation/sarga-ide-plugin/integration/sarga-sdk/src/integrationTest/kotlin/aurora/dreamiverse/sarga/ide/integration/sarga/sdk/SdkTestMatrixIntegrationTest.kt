@@ -1,17 +1,22 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
@@ -25,6 +30,65 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 class SdkTestMatrixIntegrationTest {
     @TempDir
     lateinit var root: Path
+
+    @Test
+    @Timeout(UNREAL_AUTOMATION_TIMEOUT_SECONDS)
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_AUTOMATION_PROJECT", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_AUTOMATION_BUILD", matches = ".+")
+    fun runsTheReviewedUnrealEditorCellAndRetainsItsNativeLogs() {
+        val project = Path.of(System.getenv("SARGA_UNREAL_AUTOMATION_PROJECT")).toRealPath()
+        val target =
+            TargetRef(
+                WorkspaceRef("course-editor-tests", project.toUri(), 1),
+                ":",
+                "course",
+                System.getenv("SARGA_SDK_EXECUTABLE"),
+                "reviewed-editor-test",
+                SourceDialect.KOTLIN,
+            )
+        SargaSdkAdapter().use { adapter ->
+            val providers = courseValue(adapter.bind(target))
+            val builds =
+                courseValue(providers.artefacts.browse(ArtefactQuery(target, "sarga.artifact.uri", null, null)))
+            val build = builds.items.single { it.ref.receiptId == System.getenv("SARGA_UNREAL_AUTOMATION_BUILD") }.ref
+            val tests = providers.testing
+            val test =
+                courseValue(tests.discoverBuild(TestBuildSelection(target, build))).single {
+                    it.suite == "unreal.automation" &&
+                        it.id == "Audio.Metasound.AutoFormat.ComputeNodeOutputFormat.AutoEmptyContainerReturnsDefault"
+                }
+            val native = checkNotNull(test.native)
+            val choice = native.cellChoices.single()
+            val destination = native.destinations.single()
+            assertEquals("unreal-editor", choice.toolchainId)
+            assertEquals("desktop-editor-play", destination.id)
+            assertEquals(build.identity, choice.build.digest)
+            val grant =
+                ActionGrant(
+                    target.workspace,
+                    "testing.run",
+                    true,
+                    target.graphFingerprint,
+                    "reviewed MetaSound automation cell",
+                )
+            val request =
+                TestRunRequest(
+                    listOf(test),
+                    build,
+                    listOf(destination),
+                    grant,
+                    choice.evidenceMode,
+                    choice.roleIds,
+                    listOf(choice.choiceId),
+                )
+            val cell = courseValue(courseTerminal(tests.run(request))).cases.single()
+            assertEquals("passed", cell.status)
+            val evidence = checkNotNull(cell.native)
+            assertEquals(choice, evidence.choice)
+            assertTrue(evidence.logs.any { Files.isRegularFile(Path.of(it)) })
+            assertEquals("sarga-test-matrix", checkNotNull(evidence.matrixReceipt).format)
+        }
+    }
 
     @Test
     fun reportsRealUnitConversionAssertionsAndRetriesTheFailedCellInAFreshSdkSession() {
@@ -43,36 +107,66 @@ class SdkTestMatrixIntegrationTest {
             val approval = ActionGrant(target.workspace, "compile", true, target.graphFingerprint, "approved")
             val build = BuildRequest(target, "jvm", "main", "macos", "aarch64", "local-jvm", "compile", approval)
             val compiled = checkNotNull(courseValue(courseTerminal(adapter.build(build))).primary)
-            val cases = courseValue(tests.discover(target))
+            val cases = courseValue(tests.discoverBuild(TestBuildSelection(target, compiled)))
             assertEquals(setOf("correct-distance", "incorrect-distance"), cases.map { it.id }.toSet())
             val destination =
-                courseValue(adapter.destinationOptions(RunDestinationQuery(target))).single { it.id == "local-desktop" }
+                cases
+                    .first()
+                    .native
+                    ?.destinations
+                    ?.single { it.id == "local-desktop" }
+                    ?: error("The SDK did not return the saved build's test destination.")
+            val choices =
+                cases.map { test ->
+                    checkNotNull(test.native).cellChoices.single {
+                        it.evidenceMode ==
+                            "local-jvm"
+                    }
+                }
             val grant = approval.copy(action = "testing.run")
-            val request = TestRunRequest(cases, compiled, listOf(destination), grant, "local-jvm", listOf("main"))
+            val request =
+                TestRunRequest(
+                    cases,
+                    compiled,
+                    listOf(destination),
+                    grant,
+                    "local-jvm",
+                    listOf("main"),
+                    choices.map { it.choiceId },
+                )
 
             val declined =
                 courseTerminal(
                     tests.run(request.copy(grant = grant.copy(trusted = false))),
                 ) as Result.Failure
             assertEquals("testing.review", declined.diagnostics.single().code)
-            val results = matrix(tests.run(request))
-            assertEquals(request, results.request)
-            val correct = results.cases.single { it.test.id == "correct-distance" }
-            val incorrect = results.cases.single { it.test.id == "incorrect-distance" }
-            val passed = checkNotNull(correct.native).assertions.single()
-            val failed = checkNotNull(incorrect.native).assertions.single()
-            assertEquals("passed", correct.status)
-            assertEquals("failed", incorrect.status)
-            assertTrue(passed.passed)
-            assertFalse(failed.passed)
-            assertTrue(checkNotNull(failed.message).contains("actual 2.5 m"))
-            assertTrue(results.cases.all { it.evidence.isNotEmpty() })
-            assertEquals(destination, incorrect.destination)
-            assertEquals(compiled, incorrect.build)
+            val forged = courseTerminal(tests.run(request.copy(choiceIds = listOf("different-cell")))) as Result.Failure
+            assertEquals("testing.selection", forged.diagnostics.single().code)
+            val incorrect = assertDistanceEvidence(request, matrix(tests.run(request)))
 
             adapter.close(target.workspace)
             retryInFreshSession(request, incorrect)
         }
+    }
+
+    private fun assertDistanceEvidence(
+        request: TestRunRequest,
+        results: TestRunResult,
+    ): TestCaseResult {
+        assertEquals(request, results.request)
+        val correct = results.cases.single { it.test.id == "correct-distance" }
+        val incorrect = results.cases.single { it.test.id == "incorrect-distance" }
+        val passed = checkNotNull(correct.native).assertions.single()
+        val failed = checkNotNull(incorrect.native).assertions.single()
+        assertEquals("passed", correct.status)
+        assertEquals("failed", incorrect.status)
+        assertTrue(passed.passed)
+        assertFalse(failed.passed)
+        assertTrue(checkNotNull(failed.message).contains("actual 2.5 m"))
+        assertTrue(results.cases.all { it.evidence.isNotEmpty() })
+        assertEquals(request.destinations.single(), incorrect.destination)
+        assertEquals(request.build, incorrect.build)
+        return incorrect
     }
 
     private fun retryInFreshSession(
@@ -86,7 +180,15 @@ class SdkTestMatrixIntegrationTest {
 
         SargaSdkAdapter().use { fresh ->
             val reopened = courseValue(fresh.bind(incorrect.test.target))
-            val retryRequest = request.copy(cases = listOf(incorrect.test))
+            val saved = courseValue(reopened.testing.retainedTests(archived)).single()
+            assertEquals(incorrect.test, saved.test)
+            assertEquals(native.cellId, saved.native?.cellId)
+            assertEquals(native.assertions, saved.native?.assertions)
+            val retryRequest =
+                request.copy(
+                    cases = listOf(saved.test),
+                    choiceIds = listOf(checkNotNull(saved.native?.choice).choiceId),
+                )
             val missingRef = native.copy(matrixReceipt = archived.copy(receiptId = "missing-matrix"))
             val missing =
                 courseTerminal(
@@ -96,7 +198,7 @@ class SdkTestMatrixIntegrationTest {
 
             val changed = courseTerminal(reopened.testing.retry(request, incorrect)) as Result.Failure
             assertEquals("TEST_RETRY_SELECTION_CHANGED", changed.diagnostics.single().code)
-            val retry = matrix(reopened.testing.retry(retryRequest, incorrect)).cases.single()
+            val retry = matrix(reopened.testing.retry(retryRequest, saved)).cases.single()
             assertEquals("failed", retry.status)
             assertEquals(incorrect.test, retry.test)
             assertEquals(native.cellId, retry.native?.cellId)
@@ -138,3 +240,5 @@ class SdkTestMatrixIntegrationTest {
         }
     }
 }
+
+private const val UNREAL_AUTOMATION_TIMEOUT_SECONDS = 600L

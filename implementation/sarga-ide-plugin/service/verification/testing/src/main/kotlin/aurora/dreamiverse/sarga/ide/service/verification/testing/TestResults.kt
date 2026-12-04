@@ -95,6 +95,14 @@ internal class TestResults {
                         grant,
                         native?.mode,
                         listOfNotNull(native?.roleId),
+                        listOfNotNull(
+                            native?.choice?.choiceId?.takeIf { id ->
+                                result.test.native
+                                    ?.cellChoices
+                                    .orEmpty()
+                                    .any { it.choiceId == id }
+                            },
+                        ),
                     ),
                 )
             }

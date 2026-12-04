@@ -10,6 +10,8 @@ TestingService: "TestingService" {
   "- reports: TestResults": ""
   "- gradleTests: GradleTestRoute": ""
   "+ discover(target) → Result<List<TestCaseRef>>": ""
+  "+ discoverBuild(selection) → Result<List<TestCaseRef>>": ""
+  "+ retainedTests(matrix) → Result<List<TestCaseResult>>": ""
   "+ run(request) → Operation<TestRunResult>": ""
   "+ rerun(result, grant) → Operation<TestRunResult>": ""
   "- approved(grant, target) → Boolean": ""
@@ -28,6 +30,8 @@ TestingPort: "«interface»\nTestingPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ discover(target) → Result<List<TestCaseRef>>": ""
+  "+ discoverBuild(selection) → Result<List<TestCaseRef>>": ""
+  "+ retainedTests(matrix) → Result<List<TestCaseResult>>": ""
   "+ run(request) → Operation<TestRunResult>": ""
   "+ rerun(result, grant) → Operation<TestRunResult>": ""
   "+ compare(request) → Result<ComparisonView>": ""

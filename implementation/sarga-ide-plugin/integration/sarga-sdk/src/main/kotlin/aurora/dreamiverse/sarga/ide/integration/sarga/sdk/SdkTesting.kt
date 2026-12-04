@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeTestChoice
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -16,7 +17,33 @@ internal class SdkTesting(
     private val saved = SdkSavedReceipts(channel)
     private val catalogue = SdkTestCatalogue(channel)
 
-    fun discover(target: TargetRef) = catalogue.discover(target)
+    fun discover(
+        target: TargetRef,
+        build: ArtefactRef? = null,
+    ) = catalogue.discover(target, build)
+
+    @Suppress("TooGenericExceptionCaught")
+    fun retained(matrix: ArtefactRef): Result<List<TestCaseResult>> =
+        try {
+            val target = checkNotNull(matrix.target)
+            val scope = saved.scope(target)
+            if (scope == null || matrix.receiptId == null) {
+                channel.unsupported("retained test matrix")
+            } else {
+                when (val checked = saved.open(scope, matrix)) {
+                    is Result.Failure -> {
+                        checked
+                    }
+
+                    is Result.Success -> {
+                        val requests = channel.ideAt(scope.root).projectRequests(scope.target)
+                        SdkRetainedTests(saved, catalogue, requests, scope).open(checked.value.ref)
+                    }
+                }
+            }
+        } catch (failure: Exception) {
+            sdkFailure("testing.matrix", failure, "The selected Sarga SDK could not reopen the retained test matrix.")
+        }
 
     fun run(request: TestRunRequest): Operation<TestRunResult> = operation(request, null)
 
@@ -144,6 +171,7 @@ internal data class ReviewedTestMatrix(
     val revision: String,
     val roles: List<String>,
     val mode: String,
+    val choices: List<NativeTestChoice>,
 ) {
     fun start(request: TestRunRequest): Map<String, Any> =
         mapOf(
@@ -156,6 +184,7 @@ internal data class ReviewedTestMatrix(
             "settings" to emptyMap<String, String>(),
             "selectionRevision" to revision,
             "review" to testReview("test-matrix", revision),
+            "choiceIds" to choices.map { it.choiceId },
         )
 }
 
