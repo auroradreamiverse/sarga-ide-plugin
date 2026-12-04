@@ -413,6 +413,18 @@ private fun assertTypedNavigation(
     val signature = checkNotNull(await(service.signatureHelp(SignatureHelpParams(document, call))))
     assertTrue(signature.signatures.any { it.label.contains("focalPower") && it.label.contains("Int") })
 
+    val outside = position(source, source.length)
+    assertNull(await(service.hover(HoverParams(document, outside))))
+    assertNull(await(service.signatureHelp(SignatureHelpParams(document, outside))))
+    val extensionName = "calibratedPower"
+    val extension = position(source, source.lastIndexOf(extensionName) + 1)
+    val description = checkNotNull(await(service.hover(HoverParams(document, extension))))
+    assertTrue(
+        description.contents.right.value
+            .contains(extensionName),
+        description.contents.right.value,
+    )
+
     val hint =
         await(service.inlayHint(InlayHintParams(document, Range(Position(0, 0), position(source, source.length)))))
     assertTrue(hint.any { it.label.left.contains("Int") })
@@ -492,7 +504,9 @@ private const val BAND_AUTHORING_SOURCE =
         "class StudioLens : LensCalibration { override fun focalPower(value: Int) = value }\n" +
         "fun recordingLens(): LensCalibration {\n    val calibrated = StudioLens()\n" +
         "    val reading = calibrated.focalPower(4)\n" +
-        "    check(reading > 0)\n    return calibrated\n}\n"
+        "    check(reading > 0)\n    return calibrated\n}\n" +
+        "fun LensCalibration.calibratedPower(setting: Int) = focalPower(setting)\n" +
+        "fun verifyCalibration() = recordingLens().calibratedPower(1)\n"
 
 private val AUTHORING_FEATURES =
     setOf(

@@ -174,7 +174,7 @@ internal class SargaTextDocumentService(
         request(params.textDocument.uri, null) { document, evaluation ->
             val offset = document.positions.offset(params.position) ?: return@request null
             val item = matches(evaluation, "hover", offset).firstOrNull() ?: return@request null
-            Hover(MarkupContent("plaintext", item.detail ?: item.label), mapping.authored(item.source, document))
+            Hover(MarkupContent("plaintext", item.label), mapping.authored(item.source, document))
         }
 
     override fun signatureHelp(params: SignatureHelpParams): CompletableFuture<SignatureHelp?> =

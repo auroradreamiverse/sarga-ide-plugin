@@ -1,0 +1,162 @@
+package aurora.dreamiverse.sarga.ide.adapter.languageserver
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationEvent
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.stream.Stream
+
+class WorkflowOperationBoundaryTest {
+    @Test
+    fun refusesATerminalResultDeliveredForTheWrongOperation() {
+        val event =
+            OperationEvent(
+                "earlier-render",
+                1,
+                "render",
+                OperationPhase.COMPLETED,
+                null,
+                emptyList(),
+                emptyList(),
+                Result.success("earlier frame"),
+            )
+        val operation = LostEventStream("reviewed-render", event)
+        WorkflowOperations(Runnable::run, { null }, { true }).use { workflows ->
+            val result =
+                workflows
+                    .run(
+                        "render-preview",
+                    ) { Result.success(operation) }
+                    .get(OPERATION_TEST_SECONDS, TimeUnit.SECONDS)
+            assertNull(result.value)
+            assertEquals(operation.id, result.operationId)
+            assertEquals(OperationPhase.FAILED, result.phase)
+            assertEquals("operation.missing-result", result.diagnostics.single().code)
+            assertTrue(operation.cancelled)
+            val completed = assertInstanceOf(Result.Failure::class.java, workflows.cancel(operation.id))
+            assertEquals("operation.unavailable", completed.diagnostics.single().code)
+        }
+    }
+
+    @Test
+    fun cancelsTheOperationWhenItsEventStreamClosesBeforeATerminalResult() {
+        val operationId = "build-previews"
+        val event =
+            OperationEvent<String>(
+                operationId,
+                1,
+                "build",
+                OperationPhase.RUNNING,
+                null,
+                emptyList(),
+                emptyList(),
+                null,
+            )
+        val operation = LostEventStream(operationId, event)
+        WorkflowOperations(Runnable::run, { null }, { true }).use { workflows ->
+            val result =
+                workflows
+                    .run(
+                        "previews",
+                    ) { Result.success(operation) }
+                    .get(OPERATION_TEST_SECONDS, TimeUnit.SECONDS)
+            assertNull(result.value)
+            assertEquals(operationId, result.operationId)
+            assertEquals("operation.missing-result", result.diagnostics.single().code)
+            assertTrue(operation.cancelled)
+        }
+    }
+
+    @Test
+    fun doesNotStartARequestCancelledBeforeAdmission() {
+        val queued = LinkedBlockingQueue<Runnable>()
+        WorkflowOperations({ queued.add(it) }, { null }, { true }).use { workflows ->
+            var admitted = false
+            val request =
+                workflows.run<String>("queued-render") {
+                    admitted = true
+                    error("A cancelled queue entry must leave the SDK idle.")
+                }
+            assertTrue(request.cancel(false))
+            queued.remove().run()
+            assertFalse(admitted)
+            assertTrue(request.isCancelled)
+        }
+    }
+
+    @Test
+    fun cancelsTheJustAdmittedOperationWhenTheEditorClosesDuringAdmission() {
+        val id = "render-at-shutdown"
+        val event =
+            OperationEvent<String>(id, 1, "render", OperationPhase.RUNNING, null, emptyList(), emptyList(), null)
+        val operation = LostEventStream(id, event)
+        WorkflowOperations(Runnable::run, { null }, { true }).use { workflows ->
+            val response =
+                workflows.run("render") {
+                    workflows.close()
+                    Result.success(operation)
+                }
+            val failure =
+                assertThrows(ExecutionException::class.java) { response.get(OPERATION_TEST_SECONDS, TimeUnit.SECONDS) }
+            val protocol = assertInstanceOf(ResponseErrorException::class.java, failure.cause)
+            assertEquals(ResponseErrorCode.RequestCancelled.value, protocol.responseError.code)
+            assertTrue(operation.cancelled)
+            assertFalse(operation.streamRead)
+        }
+    }
+
+    @Test
+    fun cancelsAnOperationWhoseEventChannelFailsWhileBeingRead() {
+        val id = "disconnected-render"
+        val event =
+            OperationEvent<String>(id, 1, "render", OperationPhase.RUNNING, null, emptyList(), emptyList(), null)
+        val error = java.io.IOException("The renderer closed its event channel.")
+        val operation = LostEventStream(id, event, error)
+        WorkflowOperations(Runnable::run, { null }, { true }).use { workflows ->
+            val response = workflows.run("render") { Result.success(operation) }
+            val failure =
+                assertThrows(ExecutionException::class.java) { response.get(OPERATION_TEST_SECONDS, TimeUnit.SECONDS) }
+            assertEquals(error, failure.cause)
+            assertTrue(operation.cancelled)
+            assertTrue(operation.streamRead)
+        }
+    }
+}
+
+// These streams exercise recovery when a transport ends early or delivers the wrong operation ID.
+private class LostEventStream(
+    override val id: String,
+    private val event: OperationEvent<String>,
+    private val failure: java.io.IOException? = null,
+) : Operation<String> {
+    var cancelled = false
+        private set
+
+    var streamRead = false
+        private set
+
+    override fun events(): Stream<OperationEvent<String>> {
+        streamRead = true
+        failure?.let { throw it }
+        return Stream.of(event)
+    }
+
+    override fun cancel(): Result<Unit> {
+        cancelled = true
+        return Result.success(Unit)
+    }
+}
+
+private const val OPERATION_TEST_SECONDS = 5L

@@ -1,9 +1,11 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
+import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.InitializedParams
 import org.eclipse.lsp4j.jsonrpc.Launcher
 import org.eclipse.lsp4j.services.LanguageServer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -33,7 +35,9 @@ class LanguageServerStdioIntegrationTest {
     @Test
     fun exitsWithFailureWhenTheClientSkipsShutdown() =
         runServer(expectedExit = 1) { server ->
-            server.initialize(initialize(sandbox.toRealPath())).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val plain = server.initialize(InitializeParams()).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            assertNull(plain.capabilities.completionProvider)
+            assertNull(plain.capabilities.semanticTokensProvider)
             server.initialized(InitializedParams())
             server.exit()
         }
