@@ -5,8 +5,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
 import com.google.gson.GsonBuilder
@@ -63,14 +63,33 @@ class DistanceVerificationLanguageServerIntegrationTest {
         server: TestServer,
         target: TargetRef,
     ): TestRunRequest {
-        val cases = value(await(server.tests(target))).filter { it.suite == "units" && it.native != null }
-        assertEquals(setOf("correct-distance", "incorrect-distance"), cases.map { it.id }.toSet())
         val artifact = compileDistanceAssertions(server, target)
-        val destinations = value(await(server.destinationOptions(RunDestinationQuery(target))))
-        val destination = destinations.single { it.id == "local-desktop" }
+        val selection = TestBuildSelection(target, artifact)
+        val stale = await(server.testBuildChoices(selection.copy(target = target.copy(graphFingerprint = "old-graph"))))
+        assertNull(stale.value)
+        assertEquals("workspace.target", stale.diagnostics.single().code)
+        val cases = value(await(server.testBuildChoices(selection))).filter { it.suite == "units" }
+        assertEquals(setOf("correct-distance", "incorrect-distance"), cases.map { it.id }.toSet())
+        val destination = checkNotNull(cases.first().native).destinations.single { it.id == "local-desktop" }
+        val choices =
+            cases.map {
+                checkNotNull(it.native).cellChoices.single { choice ->
+                    choice.evidenceMode ==
+                        "local-jvm"
+                }
+            }
         val grant =
             ActionGrant(target.workspace, "testing.run", true, target.graphFingerprint, "Review both distance cases")
-        val request = TestRunRequest(cases, artifact, listOf(destination), grant, "local-jvm", listOf("main"))
+        val request =
+            TestRunRequest(
+                cases,
+                artifact,
+                listOf(destination),
+                grant,
+                "local-jvm",
+                listOf("main"),
+                choices.map { it.choiceId },
+            )
         val empty = await(server.runTests(WorkflowRequest(request.copy(cases = emptyList()))))
         assertNull(empty.value)
         assertEquals("workspace.target", empty.diagnostics.single().code)
@@ -115,8 +134,12 @@ class DistanceVerificationLanguageServerIntegrationTest {
         assertFalse(native.assertions.single().passed)
         assertTrue(native.logs.any { Files.readString(Path.of(it)).contains("actual 2.5 m, expected 25.0 m") })
 
+        val retained = value(await(server.retainedTests(checkNotNull(native.matrixReceipt)))).single()
+        assertEquals(native.cellId, retained.native?.cellId)
+        assertEquals(native.choice, retained.native?.choice)
+        assertEquals(native.assertions, retained.native?.assertions)
         val retryToken = "distance-retry"
-        val retry = await(server.rerunTest(WorkflowRequest(Confirmed(failed, request.grant), retryToken)))
+        val retry = await(server.rerunTest(WorkflowRequest(Confirmed(retained, request.grant), retryToken)))
         val repeated = failedSnapshot(retry, editor, retryToken).cases.single()
         assertEquals(failed.test, repeated.test)
         assertEquals(failed.destination, repeated.destination)

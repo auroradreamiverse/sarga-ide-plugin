@@ -54,6 +54,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
@@ -633,6 +634,12 @@ internal interface VerificationRequests {
 
     @JsonRequest("sarga/tests/discover")
     fun tests(target: TargetRef): CompletableFuture<WorkflowReply<List<TestCaseRef>>>
+
+    @JsonRequest("sarga/tests/discoverBuild")
+    fun testBuildChoices(selection: TestBuildSelection): CompletableFuture<WorkflowReply<List<TestCaseRef>>>
+
+    @JsonRequest("sarga/tests/retained")
+    fun retainedTests(matrix: ArtefactRef): CompletableFuture<WorkflowReply<List<TestCaseResult>>>
 
     @JsonRequest("sarga/tests/run")
     fun runTests(request: WorkflowRequest<TestRunRequest>): CompletableFuture<WorkflowReply<TestRunResult>>
