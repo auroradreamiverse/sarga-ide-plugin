@@ -18,6 +18,8 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -114,13 +116,102 @@ class SdkRuntimeObservationTest {
         assertThrows(IllegalArgumentException::class.java) { selected.decode(wrongCheckpoint, query.topics, sample) }
     }
 
-    private fun selection(sample: ObjectNode): Pair<InspectionQuery, SdkRuntimeObservation> {
+    @Test
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun opensTheExactCourseReceiptBeforeRequestingItsSavedCheckpoint() {
+        val sample = recorded("/sdk-batch/course-runtime-observation.json")
+        val opened = recorded("/sdk-runtime-replies/course-insights-receipt.json")
+        val receipt = opened.required("receipt")
+        SdkRequestReplay(root, "course").use { wire ->
+            val (query, selected) = selection(sample, wire.requests, "course")
+            val saved =
+                query.copy(
+                    recordedReceiptId = sdkIdeText(receipt, "receiptId"),
+                    recordedReceiptDigest = sdkIdeText(receipt, "digest"),
+                    observedAt = sample.debugLong("sequence"),
+                )
+            wire.respond("receipts.open", opened)
+            wire.respond("runtime.inspect", sample)
+
+            val observation = (selected.read(saved) as Result.Success).value
+
+            assertEquals("recorded", observation.mode)
+            assertEquals(saved.observedAt, observation.sequence)
+            assertEquals(saved.recordedReceiptId, wire.payload(0).sdkText("receiptId"))
+            assertEquals(saved.recordedReceiptDigest, wire.payload(0).sdkText("expectedDigest"))
+            assertEquals(saved.recordedReceiptId, wire.payload(1).sdkText("recordedReceiptId"))
+            assertEquals(saved.observedAt, wire.payload(1).debugLong("observationSequence"))
+        }
+    }
+
+    @ParameterizedTest
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    @ValueSource(strings = ["availability", "receipt", "digest", "target"])
+    fun refusesChangedSavedReceiptEvidenceBeforeInspectingTheCourse(dimension: String) {
+        val sample = recorded("/sdk-batch/course-runtime-observation.json")
+        val opened = recorded("/sdk-runtime-replies/course-insights-receipt.json")
+        val receipt = opened.required("receipt") as ObjectNode
+        SdkRequestReplay(root, "course").use { wire ->
+            val (query, selected) = selection(sample, wire.requests, "course")
+            val saved =
+                query.copy(
+                    recordedReceiptId = sdkIdeText(receipt, "receiptId"),
+                    recordedReceiptDigest = sdkIdeText(receipt, "digest"),
+                )
+            when (dimension) {
+                "availability" -> opened.put("availability", "stale")
+                "receipt" -> receipt.put("receiptId", "different-receipt")
+                "digest" -> receipt.put("digest", "a".repeat(64))
+                else -> receipt.put("targetId", ":other-course")
+            }
+            wire.respond("receipts.open", opened)
+
+            val error = assertThrows(IllegalArgumentException::class.java) { selected.read(saved) }
+
+            assertEquals("Sarga opened a different saved runtime receipt.", error.message)
+            assertEquals(1L, wire.requestCount())
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun preservesDenialsAtBothRuntimeBoundaries() {
+        val sample = recorded("/sdk-batch/course-runtime-observation.json")
+        val opened = recorded("/sdk-runtime-replies/course-insights-receipt.json")
+        val receipt = opened.required("receipt")
+        SdkRequestReplay(root, "course").use { wire ->
+            val (query, selected) = selection(sample, wire.requests, "course")
+            val saved =
+                query.copy(
+                    recordedReceiptId = sdkIdeText(receipt, "receiptId"),
+                    recordedReceiptDigest = sdkIdeText(receipt, "digest"),
+                )
+            val missing = selected.read(saved.copy(recordedReceiptId = "")) as Result.Failure
+            assertEquals("sdk.runtime-receipt", missing.diagnostics.single().code)
+            assertEquals(0L, wire.requestCount())
+            wire.fail("receipts.open", "RECEIPT_NOT_AVAILABLE")
+            val missingContents = selected.read(saved) as Result.Failure
+            assertEquals("RECEIPT_NOT_AVAILABLE", missingContents.diagnostics.single().code)
+            assertEquals(1L, wire.requestCount())
+            wire.respond("receipts.open", opened)
+            wire.fail("runtime.inspect", "RUNTIME_OBSERVATION_STALE")
+            val stale = selected.read(saved) as Result.Failure
+            assertEquals("RUNTIME_OBSERVATION_STALE", stale.diagnostics.single().code)
+            assertEquals(3L, wire.requestCount())
+        }
+    }
+
+    private fun selection(
+        sample: ObjectNode,
+        requests: SdkIdeRequests? = null,
+        targetId: String = "main",
+    ): Pair<InspectionQuery, SdkRuntimeObservation> {
         val binding = sample.required("binding")
         val world = binding.path("worldId").textValue()
         val destination = sdkIdeText(binding, "destinationId")
         val role = sdkIdeText(binding, "roleId")
         val fingerprint = sdkIdeText(binding, "buildFingerprint")
-        val target = TargetRef(workspace, ":", "main", sdk.toString(), graph, SourceDialect.KOTLIN)
+        val target = TargetRef(workspace, ":", targetId, sdk.toString(), graph, SourceDialect.KOTLIN)
         val build =
             ArtefactRef(
                 project.resolve("plan.jar").toUri(),
@@ -154,7 +245,8 @@ class SdkRuntimeObservationTest {
         val receipt = "retained-insights".takeIf { sample.path("mode").textValue() == "recorded" }
         val query =
             InspectionQuery(run, world, null, sample.strings("topics").toSet(), null, recordedReceiptId = receipt)
-        return query to SdkRuntimeObservation(SdkRunBinding(channel, run, world))
+        val selected = SdkRunBinding(channel, run, world)
+        return query to SdkRuntimeObservation(selected, requests ?: selected.requests)
     }
 
     private fun recorded(name: String): ObjectNode =

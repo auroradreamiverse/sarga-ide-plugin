@@ -178,7 +178,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABRIAAAbqCAIAAAAy6hsMAAAAAXN
 
 |`SdkEditorExports`
 |Class
-|Caches discovery for the exact host generation, declared graph, target, dialect and bundle fingerprints. Returns native completion while the independent export inventory loads.
+|Caches discovery for the exact host generation, declared graph, target, dialect and bundle fingerprints. Returns native completion while the independent export inventory loads. When a module fingerprint differs, records the mismatch and restarts discovery for the remaining modules. Only exports from the narrowed inventory are eligible. A malformed continuation or a changed page identity invalidates the response.
 |`visible(requests, expected)`
 
 |`ExportPages`

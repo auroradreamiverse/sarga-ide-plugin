@@ -1,0 +1,45 @@
+{
+  "items": [
+    {
+      "applicability": [
+        {
+          "dialect": "kotlin",
+          "engineBaseline": "unreal-5.8.3-58210709",
+          "requiredPluginIds": []
+        }
+      ],
+      "exportId": "kotlin::authoring.unreal.core:function:aurora.dreamiverse.sarga.authoring.unreal.core.UnrealAnimationApi.effect:aurora.dreamiverse.sarga.authoring.unreal.core.UnrealAnimationApi(String,String,SourceLocation)",
+      "moduleFingerprint": "06c4bfa2538ced30ad1143ab8125c5d306edb7c0fc5a8957a23f2306f29fbb62",
+      "moduleId": ":authoring.unreal.core",
+      "name": "effect",
+      "receiverType": "aurora.dreamiverse.sarga.authoring.unreal.core.UnrealAnimationApi",
+      "resultType": "UnrealAssetRef",
+      "signature": "effect(name: String, directory: String, source: SourceLocation): UnrealAssetRef",
+      "state": "available"
+    },
+    {
+      "applicability": [
+        {
+          "dialect": "kotlin",
+          "engineBaseline": "unreal-5.8.3-58210709",
+          "requiredPluginIds": [
+            "PythonScriptPlugin"
+          ]
+        }
+      ],
+      "exportId": "kotlin::authoring.unreal.core:function:aurora.dreamiverse.sarga.authoring.unreal.core.UnrealWorldApi.createMap:aurora.dreamiverse.sarga.authoring.unreal.core.UnrealWorldApi(UnrealMapSpec,SourceLocation,List<UnrealPlanned>)",
+      "moduleFingerprint": "06c4bfa2538ced30ad1143ab8125c5d306edb7c0fc5a8957a23f2306f29fbb62",
+      "moduleId": ":authoring.unreal.core",
+      "name": "createMap",
+      "nativeId": "EditorPython.LevelEditorSubsystem.new_level",
+      "nativeSource": "Unreal Python LevelEditorSubsystem.new_level",
+      "operationId": "unreal.core.EditorPython.LevelEditorSubsystem.new_level.method",
+      "receiverType": "aurora.dreamiverse.sarga.authoring.unreal.core.UnrealWorldApi",
+      "resultType": "UnrealAssetRef",
+      "signature": "createMap(spec: UnrealMapSpec, source: SourceLocation, after: List<UnrealPlanned>): UnrealAssetRef",
+      "state": "available"
+    }
+  ],
+  "nextCursor": "601de9fa32f85ef19931d059cf43fa216aa275293211cfbde1caade3ffe44ef0.100",
+  "revision": "601de9fa32f85ef19931d059cf43fa216aa275293211cfbde1caade3ffe44ef0"
+}

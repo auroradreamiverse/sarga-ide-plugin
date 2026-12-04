@@ -111,11 +111,17 @@ private class ExportPages(
             modules.removeAll(incompatible)
             revision = null
             cursors.clear()
-            // Restart with only candidate modules. A large incompatible module needs just one page.
+            // Preserve mismatch diagnostics and rebuild compatible exports from the narrowed inventory.
+            fingerprints.keys.removeAll(modules)
+            exports.clear()
             return START
         }
-        return page.get("nextCursor")?.textValue()?.also {
-            require(it.isNotBlank() && cursors.add(it)) { "The SDK export cursor did not advance." }
+        return if (page.hasNonNull("nextCursor")) {
+            val next = page.sdkText("nextCursor")
+            require(next.isNotBlank() && cursors.add(next)) { "The SDK export cursor did not advance." }
+            next
+        } else {
+            null
         }
     }
 
