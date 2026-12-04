@@ -131,6 +131,8 @@ class SdkPipelineRunEventsTest {
             "empty dependency",
             "different target",
             "changed receipt",
+            "wrong declared format",
+            "wrong declared revision",
         ],
     )
     fun refusesInconsistentProducerOrReceiptEvidence(dimension: String) {
@@ -145,6 +147,8 @@ class SdkPipelineRunEventsTest {
             "self dependency" -> item.putArray("dependencyReceiptIds").add(sdkIdeText(item, "receiptId"))
             "empty dependency" -> item.putArray("dependencyReceiptIds").add("")
             "different target" -> item.put("targetId", ":other")
+            "wrong declared format" -> item.put("format", "sarga.artifact.uri")
+            "wrong declared revision" -> item.put("formatVersion", 2)
             else -> item.put("digest", "0".repeat(64))
         }
         assertRejected(observe(records))
@@ -170,6 +174,88 @@ class SdkPipelineRunEventsTest {
             }
         assertEquals(expected, failure.message)
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["completed stage repeats as running", "completed stage changes in final snapshot"])
+    fun refusesToReplaceAReportedTerminalStageOutcome(reason: String) {
+        val index = records.indexOfFirst { it.path("state").textValue() == "completed" }
+        val stageId = sdkIdeText(records[index], "stageId")
+        val observed =
+            if (reason.endsWith("running")) {
+                val update = records[index].deepCopy().put("state", "running")
+                (update.required("result") as ObjectNode).put("state", "running").putArray("receipts")
+                records.take(index + 1) + listOf(update) + records.drop(index + 1)
+            } else {
+                val final = records.last().required("result")
+                val completed = final.items("stages").single { it.path("stageId").textValue() == stageId } as ObjectNode
+                completed.put("state", "unexecuted")
+                records
+            }
+
+        val terminal = observe(observed).last()
+
+        assertEquals(OperationPhase.FAILED, terminal.phase)
+        val failure = terminal.terminal as Result.Failure
+        assertEquals("Sarga changed an already reported pipeline stage outcome.", failure.diagnostics.single().message)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["running", "failed", "cancelled"])
+    fun rejectsASuccessfulExecutionWithAnUnsuccessfulStage(state: String) {
+        val terminal = records.last()
+        val stage = terminal.required("result").items("stages").last() as ObjectNode
+        stage.put("state", state).putArray("receipts")
+
+        val final = observe(listOf(terminal)).last()
+
+        assertEquals(OperationPhase.FAILED, final.phase)
+        val failure = final.terminal as Result.Failure
+        assertEquals(
+            "Sarga reported an unsuccessful stage in a successful pipeline.",
+            failure.diagnostics.single().message,
+        )
+    }
+
+    @Test
+    fun keepsTheNativeStageErrorWhenTheTerminalEnvelopeOmitsIt() {
+        val recovery = recorded("blender-recovery-observe.json")
+        val nativeId = sdkIdeText(recovery.last().required("result"), "runId")
+        recovery.last().putArray("diagnostics")
+
+        val observed = observe(recovery, nativeId)
+
+        val terminal = observed.last()
+        assertEquals(OperationPhase.FAILED, terminal.phase)
+        val diagnostics = (terminal.terminal as Result.Failure).diagnostics
+        assertEquals(listOf("CONTRACT_MISMATCH"), diagnostics.map { it.code })
+        assertEquals(diagnostics, terminal.diagnostics)
+        val snapshot = checkNotNull(observed.last { it.snapshot != null }.snapshot)
+        assertEquals(OperationPhase.REUSED, snapshot.states["build-camera/materialize"])
+        assertTrue(snapshot.receiptLineage.isNotEmpty())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["cancelled", "failed"])
+    fun reportsAPipelineInterruptionWithoutDroppingVerifiedOutputs(outcome: String) {
+        val completed = records.indexOfFirst { it.path("state").textValue() == "completed" }
+        val terminal = records.last().put("status", outcome)
+        terminal.putNull("result").putArray("diagnostics")
+
+        val observed = observe(records.take(completed + 1) + listOf(terminal))
+
+        val final = observed.last()
+        val cancelled = outcome == "cancelled"
+        assertEquals(if (cancelled) OperationPhase.CANCELLED else OperationPhase.FAILED, final.phase)
+        assertEquals(
+            listOf(if (cancelled) SDK_CANCELLED_CODE else "pipeline.execution"),
+            final.diagnostics.map { it.code },
+        )
+        assertEquals(1, final.outputs.size)
+        assertEquals(completedReceipt(records[completed]), final.outputs.single().receiptId)
+    }
+
+    private fun completedReceipt(event: ObjectNode): String =
+        sdkIdeText(event.required("result").items("receipts").single(), "receiptId")
 
     private fun observe(
         rows: List<ObjectNode>,

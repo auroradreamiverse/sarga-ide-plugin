@@ -1,0 +1,653 @@
+{
+  "graph": {
+    "edges": [
+      {
+        "consumer": "map",
+        "kind": "artifact",
+        "producer": "descriptor"
+      },
+      {
+        "consumer": "blender-import",
+        "kind": "artifact",
+        "producer": "descriptor"
+      },
+      {
+        "consumer": "package",
+        "kind": "artifact",
+        "producer": "descriptor"
+      },
+      {
+        "consumer": "package",
+        "kind": "artifact",
+        "producer": "blender-import"
+      }
+    ],
+    "exports": [
+      {
+        "destination": "Course.unreal-project",
+        "id": "descriptor",
+        "producer": {
+          "identity": "descriptor",
+          "kind": "stage",
+          "outputId": "project"
+        }
+      },
+      {
+        "destination": "ReceiptCourse.umap",
+        "id": "map",
+        "producer": {
+          "identity": "map",
+          "kind": "stage",
+          "outputId": "content"
+        }
+      },
+      {
+        "destination": "Beacon.unreal-content",
+        "id": "mesh",
+        "producer": {
+          "identity": "blender-import",
+          "kind": "stage",
+          "outputId": "content"
+        }
+      },
+      {
+        "destination": "Course-package.json",
+        "id": "package",
+        "producer": {
+          "identity": "package",
+          "kind": "stage",
+          "outputId": "package"
+        }
+      }
+    ],
+    "graphRevision": "167cc560cf726f2f0db03724a40ac8a949f88adf367b5e991f8ee9be4bd3ed8d",
+    "inputRevision": "a7d4aa49560a6cbfc8b3bd85d1f5029a14af0d3d48ffcb496abd3284b1f8807d",
+    "pipelineRef": ":course-artefacts",
+    "scope": {
+      "dialect": "kotlin",
+      "graphRevision": "14bb7f463c8a766578c64e654496e508574d16bb2d25df4e47fa0042de2e5e0a",
+      "moduleId": ":",
+      "sdkRevision": "eaa2383971fcb42b5c8ff8ee0462292b6e6bd694",
+      "targetId": ":course",
+      "workspaceUri": "file:///recorded/course-pipeline/"
+    },
+    "stages": [
+      {
+        "executorId": "execution.unreal.core",
+        "inputs": [
+          {
+            "id": "plan",
+            "producer": {
+              "identity": "descriptor/plan",
+              "kind": "literal"
+            },
+            "shape": "value",
+            "typeId": "sarga.artifact.uri",
+            "version": 1
+          }
+        ],
+        "operationId": "sarga.unreal.project",
+        "operationVersion": 1,
+        "outputs": [
+          {
+            "id": "project",
+            "shape": "file",
+            "typeId": "sarga.artifact.uri",
+            "version": 1
+          }
+        ],
+        "path": [
+          "descriptor"
+        ],
+        "source": {
+          "column": 7,
+          "file": "course-artefacts.yaml",
+          "line": 7
+        },
+        "stageId": "descriptor",
+        "taskId": "descriptor"
+      },
+      {
+        "executorId": "execution.unreal.core",
+        "inputs": [
+          {
+            "id": "plan",
+            "producer": {
+              "identity": "map/plan",
+              "kind": "literal"
+            },
+            "shape": "value",
+            "typeId": "sarga.artifact.uri",
+            "version": 1
+          },
+          {
+            "id": "project",
+            "producer": {
+              "identity": "descriptor",
+              "kind": "stage",
+              "outputId": "project"
+            },
+            "shape": "file",
+            "typeId": "sarga.artifact.uri",
+            "version": 1
+          }
+        ],
+        "operationId": "sarga.unreal.editor",
+        "operationVersion": 1,
+        "outputs": [
+          {
+            "id": "content",
+            "shape": "file",
+            "typeId": "sarga.artifact.uri",
+            "version": 1
+          }
+        ],
+        "path": [
+          "map"
+        ],
+        "source": {
+          "column": 7,
+          "file": "course-artefacts.yaml",
+          "line": 14
+        },
+        "stageId": "map",
+        "taskId": "map"
+      },
+      {
+        "executorId": "execution.unreal.core",
+        "inputs": [
+          {
+            "id": "plan",
+            "producer": {
+              "identity": "blender-import/plan",
+              "kind": "literal"
+            },
+            "shape": "value",
+            "typeId": "sarga.artifact.uri",
+            "version": 1
+          },
+          {
+            "id": "project",
+            "producer": {
+              "identity": "descriptor",
+              "kind": "stage",
+              "outputId": "project"
+            },
+            "shape": "file",
+            "typeId": "sarga.artifact.uri",
+            "version": 1
+          },
+          {
+            "id": "asset",
+            "producer": {
+              "identity": "blender-import/asset",
+              "kind": "literal"
+            },
+            "shape": "value",
+            "typeId": "sarga.artifact.uri",
+            "version": 1
+          }
+        ],
+        "operationId": "sarga.unreal.asset-import",
+        "operationVersion": 1,
+        "outputs": [
+          {
+            "id": "content",
+            "shape": "file",
+            "typeId": "sarga.artifact.uri",
+            "version": 1
+          }
+        ],
+        "path": [
+          "blender-import"
+        ],
+        "source": {
+          "column": 7,
+          "file": "course-artefacts.yaml",
+          "line": 22
+        },
+        "stageId": "blender-import",
+        "taskId": "blender-import"
+      },
+      {
+        "executorId": "execution.unreal.core",
+        "inputs": [
+          {
+            "id": "plan",
+            "producer": {
+              "identity": "package/plan",
+              "kind": "literal"
+            },
+            "shape": "value",
+            "typeId": "sarga.artifact.uri",
+            "version": 1
+          },
+          {
+            "id": "project",
+            "producer": {
+              "identity": "descriptor",
+              "kind": "stage",
+              "outputId": "project"
+            },
+            "shape": "file",
+            "typeId": "sarga.artifact.uri",
+            "version": 1
+          },
+          {
+            "id": "content",
+            "producer": {
+              "identity": "blender-import",
+              "kind": "stage",
+              "outputId": "content"
+            },
+            "shape": "file",
+            "typeId": "sarga.artifact.uri",
+            "version": 1
+          }
+        ],
+        "operationId": "sarga.unreal.package",
+        "operationVersion": 1,
+        "outputs": [
+          {
+            "id": "package",
+            "shape": "file",
+            "typeId": "sarga.artifact.uri",
+            "version": 1
+          }
+        ],
+        "path": [
+          "package"
+        ],
+        "source": {
+          "column": 7,
+          "file": "course-artefacts.yaml",
+          "line": 34
+        },
+        "stageId": "package",
+        "taskId": "package"
+      }
+    ]
+  },
+  "pages": [
+    {
+      "edges": [],
+      "exports": [
+        {
+          "destination": "Course.unreal-project",
+          "id": "descriptor",
+          "producer": {
+            "identity": "descriptor",
+            "kind": "stage",
+            "outputId": "project"
+          }
+        },
+        {
+          "destination": "ReceiptCourse.umap",
+          "id": "map",
+          "producer": {
+            "identity": "map",
+            "kind": "stage",
+            "outputId": "content"
+          }
+        },
+        {
+          "destination": "Beacon.unreal-content",
+          "id": "mesh",
+          "producer": {
+            "identity": "blender-import",
+            "kind": "stage",
+            "outputId": "content"
+          }
+        },
+        {
+          "destination": "Course-package.json",
+          "id": "package",
+          "producer": {
+            "identity": "package",
+            "kind": "stage",
+            "outputId": "package"
+          }
+        }
+      ],
+      "graphRevision": "167cc560cf726f2f0db03724a40ac8a949f88adf367b5e991f8ee9be4bd3ed8d",
+      "inputRevision": "a7d4aa49560a6cbfc8b3bd85d1f5029a14af0d3d48ffcb496abd3284b1f8807d",
+      "nextCursor": "0745627b64ef0486e5740b677b9d971139d7f8d9fda7ae1f0b7ed89a8c055065.1",
+      "pipelineRef": ":course-artefacts",
+      "scope": {
+        "dialect": "kotlin",
+        "graphRevision": "14bb7f463c8a766578c64e654496e508574d16bb2d25df4e47fa0042de2e5e0a",
+        "moduleId": ":",
+        "sdkRevision": "eaa2383971fcb42b5c8ff8ee0462292b6e6bd694",
+        "targetId": ":course",
+        "workspaceUri": "file:///recorded/course-pipeline/"
+      },
+      "stages": [
+        {
+          "executorId": "execution.unreal.core",
+          "inputs": [
+            {
+              "id": "plan",
+              "producer": {
+                "identity": "descriptor/plan",
+                "kind": "literal"
+              },
+              "shape": "value",
+              "typeId": "sarga.artifact.uri",
+              "version": 1
+            }
+          ],
+          "operationId": "sarga.unreal.project",
+          "operationVersion": 1,
+          "outputs": [
+            {
+              "id": "project",
+              "shape": "file",
+              "typeId": "sarga.artifact.uri",
+              "version": 1
+            }
+          ],
+          "path": [
+            "descriptor"
+          ],
+          "source": {
+            "column": 7,
+            "file": "course-artefacts.yaml",
+            "line": 7
+          },
+          "stageId": "descriptor",
+          "taskId": "descriptor"
+        }
+      ]
+    },
+    {
+      "edges": [
+        {
+          "consumer": "map",
+          "kind": "artifact",
+          "producer": "descriptor"
+        }
+      ],
+      "exports": [],
+      "graphRevision": "167cc560cf726f2f0db03724a40ac8a949f88adf367b5e991f8ee9be4bd3ed8d",
+      "inputRevision": "a7d4aa49560a6cbfc8b3bd85d1f5029a14af0d3d48ffcb496abd3284b1f8807d",
+      "nextCursor": "0745627b64ef0486e5740b677b9d971139d7f8d9fda7ae1f0b7ed89a8c055065.2",
+      "pipelineRef": ":course-artefacts",
+      "scope": {
+        "dialect": "kotlin",
+        "graphRevision": "14bb7f463c8a766578c64e654496e508574d16bb2d25df4e47fa0042de2e5e0a",
+        "moduleId": ":",
+        "sdkRevision": "eaa2383971fcb42b5c8ff8ee0462292b6e6bd694",
+        "targetId": ":course",
+        "workspaceUri": "file:///recorded/course-pipeline/"
+      },
+      "stages": [
+        {
+          "executorId": "execution.unreal.core",
+          "inputs": [
+            {
+              "id": "plan",
+              "producer": {
+                "identity": "map/plan",
+                "kind": "literal"
+              },
+              "shape": "value",
+              "typeId": "sarga.artifact.uri",
+              "version": 1
+            },
+            {
+              "id": "project",
+              "producer": {
+                "identity": "descriptor",
+                "kind": "stage",
+                "outputId": "project"
+              },
+              "shape": "file",
+              "typeId": "sarga.artifact.uri",
+              "version": 1
+            }
+          ],
+          "operationId": "sarga.unreal.editor",
+          "operationVersion": 1,
+          "outputs": [
+            {
+              "id": "content",
+              "shape": "file",
+              "typeId": "sarga.artifact.uri",
+              "version": 1
+            }
+          ],
+          "path": [
+            "map"
+          ],
+          "source": {
+            "column": 7,
+            "file": "course-artefacts.yaml",
+            "line": 14
+          },
+          "stageId": "map",
+          "taskId": "map"
+        }
+      ]
+    },
+    {
+      "edges": [
+        {
+          "consumer": "blender-import",
+          "kind": "artifact",
+          "producer": "descriptor"
+        }
+      ],
+      "exports": [],
+      "graphRevision": "167cc560cf726f2f0db03724a40ac8a949f88adf367b5e991f8ee9be4bd3ed8d",
+      "inputRevision": "a7d4aa49560a6cbfc8b3bd85d1f5029a14af0d3d48ffcb496abd3284b1f8807d",
+      "nextCursor": "0745627b64ef0486e5740b677b9d971139d7f8d9fda7ae1f0b7ed89a8c055065.3",
+      "pipelineRef": ":course-artefacts",
+      "scope": {
+        "dialect": "kotlin",
+        "graphRevision": "14bb7f463c8a766578c64e654496e508574d16bb2d25df4e47fa0042de2e5e0a",
+        "moduleId": ":",
+        "sdkRevision": "eaa2383971fcb42b5c8ff8ee0462292b6e6bd694",
+        "targetId": ":course",
+        "workspaceUri": "file:///recorded/course-pipeline/"
+      },
+      "stages": [
+        {
+          "executorId": "execution.unreal.core",
+          "inputs": [
+            {
+              "id": "plan",
+              "producer": {
+                "identity": "blender-import/plan",
+                "kind": "literal"
+              },
+              "shape": "value",
+              "typeId": "sarga.artifact.uri",
+              "version": 1
+            },
+            {
+              "id": "project",
+              "producer": {
+                "identity": "descriptor",
+                "kind": "stage",
+                "outputId": "project"
+              },
+              "shape": "file",
+              "typeId": "sarga.artifact.uri",
+              "version": 1
+            },
+            {
+              "id": "asset",
+              "producer": {
+                "identity": "blender-import/asset",
+                "kind": "literal"
+              },
+              "shape": "value",
+              "typeId": "sarga.artifact.uri",
+              "version": 1
+            }
+          ],
+          "operationId": "sarga.unreal.asset-import",
+          "operationVersion": 1,
+          "outputs": [
+            {
+              "id": "content",
+              "shape": "file",
+              "typeId": "sarga.artifact.uri",
+              "version": 1
+            }
+          ],
+          "path": [
+            "blender-import"
+          ],
+          "source": {
+            "column": 7,
+            "file": "course-artefacts.yaml",
+            "line": 22
+          },
+          "stageId": "blender-import",
+          "taskId": "blender-import"
+        }
+      ]
+    },
+    {
+      "edges": [
+        {
+          "consumer": "package",
+          "kind": "artifact",
+          "producer": "descriptor"
+        },
+        {
+          "consumer": "package",
+          "kind": "artifact",
+          "producer": "blender-import"
+        }
+      ],
+      "exports": [],
+      "graphRevision": "167cc560cf726f2f0db03724a40ac8a949f88adf367b5e991f8ee9be4bd3ed8d",
+      "inputRevision": "a7d4aa49560a6cbfc8b3bd85d1f5029a14af0d3d48ffcb496abd3284b1f8807d",
+      "pipelineRef": ":course-artefacts",
+      "scope": {
+        "dialect": "kotlin",
+        "graphRevision": "14bb7f463c8a766578c64e654496e508574d16bb2d25df4e47fa0042de2e5e0a",
+        "moduleId": ":",
+        "sdkRevision": "eaa2383971fcb42b5c8ff8ee0462292b6e6bd694",
+        "targetId": ":course",
+        "workspaceUri": "file:///recorded/course-pipeline/"
+      },
+      "stages": [
+        {
+          "executorId": "execution.unreal.core",
+          "inputs": [
+            {
+              "id": "plan",
+              "producer": {
+                "identity": "package/plan",
+                "kind": "literal"
+              },
+              "shape": "value",
+              "typeId": "sarga.artifact.uri",
+              "version": 1
+            },
+            {
+              "id": "project",
+              "producer": {
+                "identity": "descriptor",
+                "kind": "stage",
+                "outputId": "project"
+              },
+              "shape": "file",
+              "typeId": "sarga.artifact.uri",
+              "version": 1
+            },
+            {
+              "id": "content",
+              "producer": {
+                "identity": "blender-import",
+                "kind": "stage",
+                "outputId": "content"
+              },
+              "shape": "file",
+              "typeId": "sarga.artifact.uri",
+              "version": 1
+            }
+          ],
+          "operationId": "sarga.unreal.package",
+          "operationVersion": 1,
+          "outputs": [
+            {
+              "id": "package",
+              "shape": "file",
+              "typeId": "sarga.artifact.uri",
+              "version": 1
+            }
+          ],
+          "path": [
+            "package"
+          ],
+          "source": {
+            "column": 7,
+            "file": "course-artefacts.yaml",
+            "line": 34
+          },
+          "stageId": "package",
+          "taskId": "package"
+        }
+      ]
+    }
+  ],
+  "project": {
+    "availability": "current",
+    "contentUri": "file:///recorded/course-pipeline/build/sarga/run/execution-8701096735372182509/Course.unreal-project/",
+    "receipt": {
+      "dependencyReceiptIds": [],
+      "digest": "9d1ae63b4d3358e9a7297b531be004db8773eed7b98fd55fc28dcce9019aab65",
+      "format": "sarga.artifact.uri",
+      "formatVersion": 1,
+      "operationId": "07436ef8-6815-42e8-b975-23eba4e534f6",
+      "producedOrReused": "produced",
+      "producerId": "orchestration.installed",
+      "receiptId": "07436ef8-6815-42e8-b975-23eba4e534f6.stage.1",
+      "sourceRefs": [],
+      "stageId": "descriptor",
+      "targetId": ":course",
+      "uri": "file:///recorded/course-pipeline/build/sarga/run/execution-8701096735372182509/Course.unreal-project/",
+      "workflow": {
+        "directory": true,
+        "graphRevision": "167cc560cf726f2f0db03724a40ac8a949f88adf367b5e991f8ee9be4bd3ed8d",
+        "outputId": "project",
+        "pipelineRef": ":course-artefacts"
+      }
+    }
+  },
+  "content": {
+    "availability": "current",
+    "contentUri": "file:///recorded/course-pipeline/build/sarga/run/execution-1901989553253706610/Beacon.unreal-content/",
+    "receipt": {
+      "dependencyReceiptIds": [
+        "0a685faf-ce95-4ba6-9656-e805e560be33.stage.1"
+      ],
+      "digest": "36b2f0b5fb4e3b16a958f3547d249da46d722dff8383a78b07d38baa4cc40dd8",
+      "format": "sarga.artifact.uri",
+      "formatVersion": 1,
+      "nativeAsset": {
+        "diagnostics": [],
+        "engine": "unreal-5.8.4-58902052",
+        "packagePath": "/Game/Props/candidate/StaticMeshes/Beacon"
+      },
+      "operationId": "31280a4c-feb0-422c-9f63-08da210e3eac",
+      "producedOrReused": "produced",
+      "producerId": "orchestration.installed",
+      "receiptId": "31280a4c-feb0-422c-9f63-08da210e3eac.stage.1",
+      "sourceRefs": [],
+      "stageId": "blender-import",
+      "targetId": ":course",
+      "uri": "file:///recorded/course-pipeline/build/sarga/run/execution-1901989553253706610/Beacon.unreal-content/",
+      "workflow": {
+        "directory": true,
+        "graphRevision": "167cc560cf726f2f0db03724a40ac8a949f88adf367b5e991f8ee9be4bd3ed8d",
+        "outputId": "content",
+        "pipelineRef": ":course-artefacts"
+      }
+    }
+  }
+}

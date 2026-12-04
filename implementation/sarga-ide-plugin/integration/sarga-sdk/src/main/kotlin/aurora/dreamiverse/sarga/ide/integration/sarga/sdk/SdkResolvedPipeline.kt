@@ -138,6 +138,9 @@ internal class SdkResolvedPipeline(
                 revision = sdkIdeText(page, "graphRevision")
                 inputRevision = sdkIdeText(page, "inputRevision")
                 profile = page.path("profileId").textValue()
+                require(request.profile == null || profile == request.profile) {
+                    "Sarga resolved a different pipeline profile."
+                }
             } else {
                 require(
                     sdkIdeText(page, "graphRevision") == revision &&
@@ -162,7 +165,7 @@ internal class SdkResolvedPipeline(
     ): Result<Map<String, String>> {
         val stage = graph.nodes.singleOrNull { it.id == request.stageId }?.sdkStage
         val required = stage?.inputs.orEmpty().filter { it.producer?.kind == "stage" }
-        val selected = request.inputBindings.orEmpty()
+        val selected = request.inputBindings
         return when {
             request.stageId != null && stage == null -> {
                 sdkFailure("pipeline.stage", "Select an exact stage in the reviewed graph.")
@@ -173,6 +176,10 @@ internal class SdkResolvedPipeline(
                     "pipeline.inputs",
                     "Select one saved receipt for each stage output used by the reviewed stage.",
                 )
+            }
+
+            selected.values.any { it.target != request.target } -> {
+                sdkFailure("pipeline.input-target", "Select saved receipts from the reviewed pipeline target.")
             }
 
             else -> {

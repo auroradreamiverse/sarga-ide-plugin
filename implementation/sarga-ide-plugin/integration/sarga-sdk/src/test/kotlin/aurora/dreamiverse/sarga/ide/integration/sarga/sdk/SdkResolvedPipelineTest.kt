@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -44,7 +45,7 @@ class SdkResolvedPipelineTest {
         val target = replay.target
         val ref = ArtefactRef(authored, "sarga-pipeline", "review-frame", target, null, null)
         val registration = PipelineEntry(pipeline, "Review frame", "1", "sarga.run.json", true, ref, "graph")
-        request = PipelineRequest(target, ref, null, emptyList(), "sarga.blender.render-tool", null, registration)
+        request = PipelineRequest(target, ref, null, emptyList(), null, null, registration)
     }
 
     @AfterEach
@@ -78,9 +79,85 @@ class SdkResolvedPipelineTest {
         )
         assertEquals(sdkIdeText(page, "inputRevision"), graph.inputRevision)
         assertEquals(":review-frame", sdkIdeText(replay.payload(0), "pipelineRef"))
-        assertEquals("sarga.blender.render-tool", sdkIdeText(replay.payload(0), "profileId"))
+        assertNull(graph.profile)
+        assertFalse(replay.payload(0).has("profileId"))
         assertFalse(replay.payload(0).has("cursor"))
         assertEquals("stages-two", sdkIdeText(replay.payload(1), "cursor"))
+    }
+
+    @Test
+    fun keepsTheExplicitRenderProfileReturnedByTheSameSdkGraph() {
+        val recorded = sdkPipelineFixture("blender-profile.json") as ObjectNode
+        recorded.set<JsonNode>("scope", sdkIdeJson.valueToTree(replay.requests.exportScope.second))
+        val selected = request.copy(profile = "sarga.blender.render-tool")
+        replay.respond(GRAPH, recorded)
+
+        val result = (resolved.graph(replay.requests, selected) as Result.Success).value
+
+        assertEquals(selected.profile, result.profile)
+        assertEquals(selected.profile, sdkIdeText(replay.payload(0), "profileId"))
+    }
+
+    @Test
+    fun refusesTheDefaultBlenderGraphWhenAnExplicitProfileWasSelected() {
+        val selected = request.copy(profile = "sarga.blender.render-tool")
+        replay.respond(GRAPH, page)
+
+        val failure = assertThrows(IllegalArgumentException::class.java) { resolved.graph(replay.requests, selected) }
+
+        assertEquals("Sarga resolved a different pipeline profile.", failure.message)
+        assertEquals(selected.profile, sdkIdeText(replay.payload(0), "profileId"))
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "missing producer",
+            "missing consumer",
+            "missing output",
+            "wrong type",
+            "wrong version",
+            "repeated export",
+            "foreign export",
+        ],
+    )
+    fun refusesHandoffsAndExportsThatDoNotResolveInTheCompleteGraph(reason: String) {
+        val firstEdge = page.items("edges").first() as ObjectNode
+        val firstExport = page.items("exports").first() as ObjectNode
+        val stage = page.items("stages").last()
+        val input = stage.items("inputs").single() as ObjectNode
+        when (reason) {
+            "missing producer" -> firstEdge.put("producer", "undisclosed-camera")
+            "missing consumer" -> firstEdge.put("consumer", "undisclosed-scene")
+            "missing output" -> (input.required("producer") as ObjectNode).put("outputId", "undisclosed-render")
+            "wrong type" -> input.put("typeId", "sarga.artifact.uri")
+            "wrong version" -> input.put("version", 2)
+            "repeated export" -> page.withArray("exports").add(firstExport.deepCopy())
+            else -> (firstExport.required("producer") as ObjectNode).put("identity", "undisclosed-render")
+        }
+        replay.respond(GRAPH, page)
+
+        val failure = assertThrows(IllegalArgumentException::class.java) { resolved.graph(replay.requests, request) }
+
+        val expected =
+            when (reason) {
+                "missing producer", "missing consumer" -> {
+                    "Sarga returned a dependency for an undisclosed pipeline stage."
+                }
+
+                "wrong type", "wrong version" -> {
+                    "Sarga returned incompatible contracts for a pipeline handoff."
+                }
+
+                "repeated export" -> {
+                    "Sarga repeated a pipeline export."
+                }
+
+                else -> {
+                    "Sarga returned a reference to an undisclosed pipeline output."
+                }
+            }
+        assertEquals(expected, failure.message)
     }
 
     @ParameterizedTest
@@ -122,7 +199,16 @@ class SdkResolvedPipelineTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["stage duplicate", "slot duplicate", "operation version", "tool version", "slot version"])
+    @ValueSource(
+        strings = [
+            "stage duplicate",
+            "slot duplicate",
+            "operation version",
+            "tool version",
+            "slot version",
+            "nonpositive operation version",
+        ],
+    )
     fun refusesAnAmbiguousOrIllTypedStageDeclaration(dimension: String) {
         val stages = page.withArray("stages")
         val stage = stages.last() as ObjectNode
@@ -131,6 +217,7 @@ class SdkResolvedPipelineTest {
             "stage duplicate" -> stages.add(stage.deepCopy())
             "slot duplicate" -> outputs.add(outputs.single().deepCopy<ObjectNode>())
             "operation version" -> stage.put("operationVersion", "1")
+            "nonpositive operation version" -> stage.put("operationVersion", 0)
             "tool version" -> stage.put("toolContractVersion", 1.5)
             else -> (outputs.single() as ObjectNode).put("version", true)
         }

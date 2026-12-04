@@ -1,0 +1,191 @@
+{
+  "edges": [
+    {
+      "consumer": "build-scene/materialize",
+      "kind": "artifact",
+      "producer": "build-camera/materialize"
+    },
+    {
+      "consumer": "render-review/render",
+      "kind": "artifact",
+      "producer": "build-scene/materialize"
+    },
+    {
+      "consumer": "build-scene/materialize",
+      "kind": "artifact",
+      "producer": "capture-scene-settings/materialize"
+    }
+  ],
+  "exports": [
+    {
+      "id": "review-frames",
+      "producer": {
+        "identity": "render-review/render",
+        "kind": "stage",
+        "outputId": "bundle"
+      }
+    }
+  ],
+  "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+  "inputRevision": "9759c2aee6865418b291b476f48d67ff9a81d23d599b80a2deb4e404797c8485",
+  "pipelineRef": ":review-frame",
+  "profileId": "sarga.blender.render-tool",
+  "scope": {
+    "dialect": "kotlin",
+    "graphRevision": "d6adb860bbdc2aa84cc1540cbfd63ac168f9146324921d95137cd81e4ddf27ff",
+    "moduleId": ":",
+    "sdkRevision": "eaa2383971fcb42b5c8ff8ee0462292b6e6bd694",
+    "targetId": ":main",
+    "workspaceUri": "file:///recorded/blender-profile/"
+  },
+  "stages": [
+    {
+      "executorId": "sarga.blender.native",
+      "inputs": [],
+      "modelTarget": ":main",
+      "operationId": "rendering.materialize",
+      "operationVersion": 1,
+      "outputs": [
+        {
+          "id": "bundle",
+          "shape": "directory",
+          "typeId": "sarga.blender.native-asset-bundle",
+          "version": 1
+        }
+      ],
+      "path": [
+        "capture-scene-settings",
+        "materialize"
+      ],
+      "source": {
+        "column": 7,
+        "file": "workflows/review.yaml",
+        "line": 22
+      },
+      "stageId": "capture-scene-settings/materialize",
+      "taskId": ":pl-8c66bd5600abb7bc5a8d5dc5edde7314becfbb4f352f3ec2e8e20a9614d5"
+    },
+    {
+      "executorId": "sarga.blender.native",
+      "inputs": [],
+      "modelTarget": ":main",
+      "operationId": "camera.materialize",
+      "operationVersion": 1,
+      "outputs": [
+        {
+          "id": "bundle",
+          "shape": "directory",
+          "typeId": "sarga.blender.native-asset-bundle",
+          "version": 1
+        }
+      ],
+      "path": [
+        "build-camera",
+        "materialize"
+      ],
+      "profileId": "sarga.blender.tool",
+      "source": {
+        "column": 7,
+        "file": "workflows/review.yaml",
+        "line": 17
+      },
+      "stageId": "build-camera/materialize",
+      "taskId": ":pl-5fbbf22ef6c300754f1f2482f3cb85095d56dcaa53db73ed2f8d2d313b56",
+      "toolContractVersion": 2,
+      "toolId": "sarga.blender.tool"
+    },
+    {
+      "executorId": "sarga.blender.native",
+      "inputs": [
+        {
+          "id": "native-dependencies[0]",
+          "producer": {
+            "identity": "build-camera/materialize",
+            "kind": "stage",
+            "outputId": "bundle"
+          },
+          "shape": "directory",
+          "typeId": "sarga.blender.native-asset-bundle",
+          "version": 1
+        },
+        {
+          "id": "recipe-dependencies[0]",
+          "producer": {
+            "identity": "capture-scene-settings/materialize",
+            "kind": "stage",
+            "outputId": "bundle"
+          },
+          "shape": "directory",
+          "typeId": "sarga.blender.native-asset-bundle",
+          "version": 1
+        }
+      ],
+      "modelTarget": ":main",
+      "operationId": "native-scene.materialize",
+      "operationVersion": 1,
+      "outputs": [
+        {
+          "id": "bundle",
+          "shape": "directory",
+          "typeId": "sarga.blender.native-asset-bundle",
+          "version": 1
+        }
+      ],
+      "path": [
+        "build-scene",
+        "materialize"
+      ],
+      "profileId": "sarga.blender.tool",
+      "source": {
+        "column": 7,
+        "file": "workflows/review.yaml",
+        "line": 26
+      },
+      "stageId": "build-scene/materialize",
+      "taskId": ":pl-12a3e7c4b7c916725c8c2cbf9138987e4d6475735501f91dd74cd3255a22",
+      "toolContractVersion": 2,
+      "toolId": "sarga.blender.tool"
+    },
+    {
+      "executorId": "sarga.blender.render",
+      "inputs": [
+        {
+          "id": "native-dependencies[0]",
+          "producer": {
+            "identity": "build-scene/materialize",
+            "kind": "stage",
+            "outputId": "bundle"
+          },
+          "shape": "directory",
+          "typeId": "sarga.blender.native-asset-bundle",
+          "version": 1
+        }
+      ],
+      "modelTarget": ":main",
+      "operationId": "render.frames",
+      "operationVersion": 1,
+      "outputs": [
+        {
+          "id": "bundle",
+          "shape": "directory",
+          "typeId": "sarga.blender.rendered-frame-files",
+          "version": 1
+        }
+      ],
+      "path": [
+        "render-review",
+        "render"
+      ],
+      "profileId": "sarga.blender.render-tool",
+      "source": {
+        "column": 7,
+        "file": "workflows/review.yaml",
+        "line": 35
+      },
+      "stageId": "render-review/render",
+      "taskId": ":pl-0a10696f821c92d8add048e768c45688207ad3f8b4ea3610595efb9aad48",
+      "toolContractVersion": 1,
+      "toolId": "sarga.blender.render-tool"
+    }
+  ]
+}

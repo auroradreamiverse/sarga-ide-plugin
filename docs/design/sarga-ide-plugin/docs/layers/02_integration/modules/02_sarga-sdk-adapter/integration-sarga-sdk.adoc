@@ -772,7 +772,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABuoAAANaCAIAAADgYY2yAAAAAXN
 |`SdkResolvedPipelineGraph`
 |Class
 |`integration.sarga-sdk`
-|Collects stage pages, dependencies and outputs. Maps exact native producer and slot IDs to typed handoffs.
+|Collects stage pages, dependencies and outputs. Checks that dependencies and exports resolve in the complete graph, and maps compatible producer and consumer slot contracts to typed handoffs.
 |`add(page)` +
 `build(revision, inputRevision, profile) → PipelineGraph`
 |`PipelineGraph`, `PipelineStageDetails`, `JsonNode`
@@ -780,7 +780,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABuoAAANaCAIAAADgYY2yAAAAAXN
 |`SdkPipelineRunEvents`
 |Class
 |`integration.sarga-sdk`
-|Validates the admitted graph and stage on each event. Preserves native state, prior input receipts and produced receipts in the terminal snapshot.
+|Validates the admitted graph, stage and declared output contracts on each event. Keeps completed stage outcomes stable and preserves stage diagnostics, reused receipts and produced receipts in the terminal snapshot.
 |`event(envelope)` +
 `finish(completion) → Result<PipelineRun>`
 |`SdkReceiptRecord`, `SdkOperation`, `PipelineRun`
@@ -813,9 +813,9 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABuoAAANaCAIAAADgYY2yAAAAAXN
 `SdkPipelineRunEvents` validates the graph revision, stage, receipt identity and native operation. It preserves receipt dependencies for completed and reused stages. For an independently reviewed Course package stage, the plugin passes the retained C++ project bundle and the Blender-derived content bundle through the graph's typed slots. The SDK reports the same receipt identities in the package lineage.
 
 . Read `run pipeline list` or `run pipeline search` as JSON. A blank search lists registrations. Match the continuation to the selected target, search and observed project declaration revision. Reject pages beyond the catalogue. Recheck the declarations before interpreting the CLI result and after reading the saved receipts. Request a refresh when the registration changes during discovery.
-. For a published project registration, query `pipeline.graph` and check its pipeline ID, SDK scope, graph revision and input revision. Preserve stage ports, authored locations, tool profiles, prerequisites and exports reported by the SDK.
+. For a published project registration, query `pipeline.graph` and check its pipeline ID, SDK scope, graph revision, input revision and explicitly selected profile. Preserve stage ports, authored locations, tool profiles, prerequisites and exports reported by the SDK.
 . For authored inspection without published declarations, verify the source fingerprint around `convert --pipeline … --to yaml`. Discard the temporary conversion. Where the plain CLI supports a reviewed registration, `run -pipeline` supplies whole-pipeline exit status and logs.
-. Resolve the registration and reviewed graph again before calling `pipeline.start`. For an individual stage, reopen each selected input receipt and match its graph, producer stage, slot, format and version. Pass the approved revision and saved receipt IDs to the SDK.
+. Resolve the registration and reviewed graph again before calling `pipeline.start`. For an individual stage, reopen each selected input receipt and match its target, graph, producer stage, slot, format and version. Pass the approved revision and saved receipt IDs to the SDK.
 . Observe the admitted operation and forward cancellation to it. Preserve skipped downstream stages and the receipts already published by the SDK, including reused receipts under their original operations.
 
 === Dispatch and correlate

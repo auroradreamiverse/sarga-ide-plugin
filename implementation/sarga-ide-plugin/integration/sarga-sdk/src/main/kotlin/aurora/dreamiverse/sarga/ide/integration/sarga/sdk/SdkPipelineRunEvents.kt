@@ -19,7 +19,7 @@ internal class SdkPipelineRunEvents(
     private val states = linkedMapOf<String, OperationPhase>()
     private val receiptLineage = linkedMapOf<String, PipelineReceiptLineage>()
     private val diagnostics = linkedSetOf<Diagnostic>()
-    private val knownStages = graph.nodes.map { it.id }.toSet()
+    private val knownStages = graph.nodes.associateBy { it.id }
 
     fun event(envelope: JsonNode) {
         require(sdkIdeText(envelope, "graphRevision") == graph.revision) {
@@ -60,9 +60,23 @@ internal class SdkPipelineRunEvents(
                 else -> OperationPhase.FAILED
             }
         val result =
-            if (phase == OperationPhase.COMPLETED) Result.success(snapshot) else Result.failure(diagnostics)
+            if (phase == OperationPhase.COMPLETED) {
+                require(
+                    states.values.none {
+                        it in unsuccessfulPhases
+                    },
+                ) { "Sarga reported an unsuccessful stage in a successful pipeline." }
+                Result.success(snapshot)
+            } else {
+                Result.failure(diagnostics.ifEmpty { stageFailureDiagnostics(phase) })
+            }
         operation.publish("pipeline", OperationPhase.RUNNING, snapshot = snapshot)
-        operation.finishNative(phase, result, snapshot.evidence, diagnostics)
+        operation.finishNative(
+            phase,
+            result,
+            snapshot.evidence,
+            (result as? Result.Failure)?.diagnostics ?: diagnostics,
+        )
         return result
     }
 
@@ -79,12 +93,34 @@ internal class SdkPipelineRunEvents(
                 "unexecuted" -> OperationPhase.SKIPPED
                 else -> error("Sarga returned an unknown pipeline stage state: $state.")
             }
-        states[stage] = phase
+        recordPhase(stage, phase)
         diagnostics.addAll(sdkIdeDiagnostics(value))
         for (receipt in value.items("receipts")) {
             rememberReceipt(stage, phase, receipt)
         }
         return stage
+    }
+
+    private fun stageFailureDiagnostics(phase: OperationPhase): List<Diagnostic> =
+        diagnostics
+            .ifEmpty {
+                if (phase == OperationPhase.CANCELLED) {
+                    listOf(sdkDiagnostic(SDK_CANCELLED_CODE, "The Sarga SDK operation was cancelled."))
+                } else {
+                    listOf(sdkDiagnostic("pipeline.execution", "Sarga ended pipeline execution without a diagnostic."))
+                }
+            }.toList()
+
+    private fun recordPhase(
+        stage: String,
+        phase: OperationPhase,
+    ) {
+        val previous = states[stage]
+        require(
+            previous == null || previous == phase || previous == OperationPhase.SKIPPED ||
+                (previous == OperationPhase.RUNNING && phase != OperationPhase.SKIPPED),
+        ) { "Sarga changed an already reported pipeline stage outcome." }
+        states[stage] = phase
     }
 
     private fun rememberReceipt(
@@ -104,6 +140,19 @@ internal class SdkPipelineRunEvents(
             "Sarga returned a produced receipt from another pipeline execution."
         }
         val output = sdkIdeText(linked, "outputId")
+        val declared =
+            knownStages
+                .getValue(stage)
+                .sdkStage
+                ?.outputs
+                .orEmpty()
+                .singleOrNull { it.id == output }
+        require(
+            declared == null ||
+                (ref.format == declared.type && view.metadata["formatVersion"] == declared.version?.toString()),
+        ) {
+            "Sarga returned a receipt that differs from the declared stage output contract."
+        }
         val published = if (ref.nativeOperationId == nativeId) ref.copy(producer = operation.id) else ref
         val id = checkNotNull(ref.receiptId)
         require(view.dependencyReceiptIds.none { it.isBlank() || it == id }) {
@@ -125,5 +174,9 @@ internal class SdkPipelineRunEvents(
             byStage,
             receiptLineage.values.toList(),
         )
+    }
+
+    private companion object {
+        val unsuccessfulPhases = setOf(OperationPhase.RUNNING, OperationPhase.FAILED, OperationPhase.CANCELLED)
     }
 }
