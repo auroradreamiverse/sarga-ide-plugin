@@ -18,6 +18,11 @@
     ],
     "modules" : [
       {
+        "entries" : [ ],
+        "exportFingerprint" : "24036b925ec3552092fc4cc0006b5b3a5e9c0b721deed90c715d8538bfc2a0b5",
+        "id" : ":authoring.unreal.core"
+      },
+      {
         "entries" : [
           [0,"UnrealJavaAuthoring","constructor","new UnrealJavaAuthoring",0,6,7,0,0,null,null],
           [6,"animation","function",null,null,8,9,null,null,6,null],

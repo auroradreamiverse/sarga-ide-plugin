@@ -51,7 +51,7 @@ class NativeAuthoringClientIntegrationTest {
             val cursor = builder.text.indexOf("createMap") + "crea".length
             val completed = success(client.complete(builder, cursor))
             assertEquals(builder, completed.context.source)
-            val map = completed.items.single { it.label == "createMap" }
+            val map = completed.items.single { it.label == "createMap" && it.placeholders.isEmpty() }
             assertEquals(builder.version, map.edit?.span?.revision)
             assertEquals(map, success(client.resolve(builder, cursor, map.id)))
 
@@ -64,8 +64,16 @@ class NativeAuthoringClientIntegrationTest {
     }
 
     @Test
-    fun retainsRealNativeSuggestionsWhenTheBundledModuleIsIncompatible() {
-        val original = scene()
+    fun offersUnrealTemplateOnlyWhenTheSelectedProfileProvidesItsPrerequisite() {
+        verifyProfileCompletion("enabled", true)
+        verifyProfileCompletion("disabled", false)
+    }
+
+    private fun verifyProfileCompletion(
+        profile: String,
+        expectTemplate: Boolean,
+    ) {
+        val original = scene(profile)
         val source = original.copy(version = original.version + 1, text = WORLD_SOURCE)
         val cursor = source.text.indexOf("createMap") + "crea".length
         SargaSdkAdapter().use { sdk ->
@@ -77,13 +85,18 @@ class NativeAuthoringClientIntegrationTest {
             val actual = discovered.context.moduleFingerprints[UNREAL_MODULE]
             assertNotNull(actual, discovered.diagnostics.toString())
             val bundled = completions.catalogueModules(SourceDialect.KOTLIN).getValue(UNREAL_MODULE)
+            assertEquals(bundled, actual)
+            assertFalse(
+                discovered.diagnostics.any { it.code == "catalogue.incompatible" && UNREAL_MODULE in it.message },
+            )
             val native = discovered.items.single { it.label == "createMap" && it.placeholders.isEmpty() }
             assertEquals(source.version, native.edit?.span?.revision)
             assertEquals(native, success(client.resolve(source, cursor, native.id)))
-            if (actual != bundled) {
-                val diagnostic = discovered.diagnostics.single { it.code == "catalogue.incompatible" }
-                assertTrue(UNREAL_MODULE in diagnostic.message)
-                assertFalse(discovered.items.any { it.label == "createMap" && it.placeholders.isNotEmpty() })
+            val templates = discovered.items.filter { it.label == "createMap" && it.placeholders.isNotEmpty() }
+            assertEquals(if (expectTemplate) 1 else 0, templates.size, discovered.diagnostics.toString())
+            templates.forEach { template ->
+                assertEquals(source.version, template.edit?.span?.revision)
+                assertEquals(template, success(client.resolve(source, cursor, template.id)))
             }
         }
     }
@@ -120,8 +133,8 @@ class NativeAuthoringClientIntegrationTest {
         assertEquals("courseProject", declaration.substring(match.source.range.start, match.source.range.end))
     }
 
-    private fun scene(): SourceSnapshot {
-        val project = sandbox.toRealPath()
+    private fun scene(profile: String = "enabled"): SourceSnapshot {
+        val project = Files.createDirectories(sandbox.resolve(profile)).toRealPath()
         val module = project.resolve("gameplay")
         val sources = Files.createDirectories(module.resolve("src/main/sarga/example"))
         Files.writeString(
@@ -144,7 +157,8 @@ class NativeAuthoringClientIntegrationTest {
                 "id": ":game-editor",
                 "kind": "MODEL",
                 "providerClass": "example.CourseModel",
-                "sourceRoots": [{"id": "gameplay", "kotlinRoot": "src/main/kotlin", "sargaRoot": "src/main/sarga"}]
+                "sourceRoots": [{"id": "gameplay", "kotlinRoot": "src/main/kotlin", "sargaRoot": "src/main/sarga"}],
+                "profileRequests": [{"choiceId": "unreal-plugin-pythonscriptplugin", "candidateId": "$profile"}]
               }]
             }
             """.trimIndent(),

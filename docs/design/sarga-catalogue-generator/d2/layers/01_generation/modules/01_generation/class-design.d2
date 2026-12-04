@@ -7,16 +7,18 @@ classes: {
   generator: {shape: class; style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}}
 }
 
-CatalogueGenerator: {class: generator; "+ generate(checkoutPath, revision, inputs, outputDir)": ""}
+CatalogueGenerator: {class: generator; "+ generate(checkoutPath, revision, outputDir, templates, fingerprints)": ""}
 SargaCheckout: {class: generator; "+ open(root, expectedRevision)": ""; "+ trackedPaths()": ""}
 PublicSyntaxReader: {class: generator; "+ read(checkout)": ""}
+PublicAuthoringFingerprints: {class: generator; "+ read(checkout, manifest)": ""; "+ forDialect(dialect)": ""; "+ digest": "String?"}
 JavaAuthoringReader: {class: generator; "+ read(module, files)": ""}
 TemplateInputs: {class: generator; "+ entries(declarations, templates)": ""}
 HighlightingGrammarGenerator: {class: generator; "+ generate(dialect)": ""; "- resources": "ClassLoader"}
 CatalogueValidator: {class: generator; "+ validate(catalogue, declarations)": ""; "- highlightingTimeout": "Duration"}
-CatalogueBundleWriter: {class: generator; "+ write(catalogues, provenance, outputDirectory)": ""}
+CatalogueBundleWriter: {class: generator; "+ write(catalogues, provenance, outputDirectory, fingerprints)": ""}
 
 CatalogueGenerator -> SargaCheckout: "verify"
+CatalogueGenerator -> PublicAuthoringFingerprints: "validate published identities"
 SargaCheckout -> PublicSyntaxReader: "pinned source"
 PublicSyntaxReader -> TemplateInputs: "declarations"
 PublicSyntaxReader -> JavaAuthoringReader: "Java sources"
@@ -24,3 +26,4 @@ CatalogueGenerator -> HighlightingGrammarGenerator: "grammar inputs"
 TemplateInputs -> CatalogueValidator: "completion"
 HighlightingGrammarGenerator -> CatalogueValidator: "highlighting"
 CatalogueValidator -> CatalogueBundleWriter: "validated data"
+PublicAuthoringFingerprints -> CatalogueBundleWriter: "one fingerprint per dialect"

@@ -1,5 +1,5 @@
 {
-  "contentDigest" : "bf557a285b2ebe9afe43e2eb3024083d023d549f2f838a9d0a59086dccf046ac",
+  "contentDigest" : "3b2a465ea2c8274983f2298120c8c4e4b5ca48d558693520ef19eaeddd4dd29d",
   "dialects" : {
     "java" : {
       "authoringAvailable" : true,
@@ -8,7 +8,7 @@
         "origin" : "https://github.com/microsoft/vscode/blob/df53daabb18cd157bdb08c7f01c34df936cf12f4/extensions/java/syntaxes/java.tmLanguage.json",
         "sha256" : "7152b50446fc97b2abf78755958ed8d27729b53365465ed89b6edebc1a6e9ba3"
       },
-      "sha256" : "36779367036f343cf1c287e9fac11347440915674e32b8ea69905d53b0df5ada"
+      "sha256" : "77f06c6017d82efadb6e4b5d794f403b91511d9182aebc08b7aee96f6ed28952"
     },
     "kotlin" : {
       "authoringAvailable" : true,
@@ -17,14 +17,15 @@
         "origin" : "https://github.com/Kotlin/kotlin-lsp/blob/133997b4cd8991f11468d5eae721aabdc717e253/kotlin-vscode/syntaxes/kotlin.tmLanguage.json",
         "sha256" : "1e6ca14a452570d319b39700f60462b90f9710381520ddc37c0fc1998d18eb18"
       },
-      "sha256" : "a5f72cb370edc2eda2e9910bafc7ef88dd869fbb6a9c1b7ae7d1b0de5801704a"
+      "sha256" : "f2fb8a8c6894dd9217cd9bb303332728d464a43df73bcd594f7364d50a50ebc5"
     }
   },
   "generatorVersion" : "1.0.0",
   "inputDigests" : {
     "completionTemplates" : "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "productModules" : "9c4855b21f43828572863d80dce1d2d085b7f4a2be62a5ad2840aacea6a427a0"
+    "productModules" : "9c4855b21f43828572863d80dce1d2d085b7f4a2be62a5ad2840aacea6a427a0",
+    "publicAuthoring" : "ed24fc49e8eadaefc4b61b5d7e4f63675eb1288d8af9e6436882e76f017d93ca"
   },
   "schemaVersion" : 2,
-  "sourceRevision" : "58da627fa22f974b363851ad3e3b7dd5be98ef9e"
+  "sourceRevision" : "eaa2383971fcb42b5c8ff8ee0462292b6e6bd694"
 }

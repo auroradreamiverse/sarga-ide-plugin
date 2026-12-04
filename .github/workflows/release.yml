@@ -145,10 +145,19 @@ jobs:
           SARGA_SOURCE: ${{ steps.source.outputs.source }}
         run: |
           python -m sarga_ci verify-wrapper
+          checkout="$GITHUB_WORKSPACE/.sarga-release-input"
+          fingerprint_input=()
+          if git -C "$checkout" grep -q '"writePublicAuthoringFingerprints"' HEAD -- language/authoring/unreal/core/build.gradle.kts; then
+            fingerprint_build="$RUNNER_TEMP/sarga-authoring-build"
+            ./gradlew --no-daemon --console=plain -p "$checkout" \
+              --project-cache-dir "$RUNNER_TEMP/sarga-authoring-gradle-cache" \
+              -PsargaLocalBuildRoot="$fingerprint_build" :authoring.unreal.core:writePublicAuthoringFingerprints
+            fingerprint_input+=("-PsargaAuthoringFingerprints=$fingerprint_build/authoring.unreal.core/public-authoring/fingerprints.json")
+          fi
           ./gradlew --no-daemon --console=plain :sarga-catalogue-generator:generation:generateCatalogue \
-            -PsargaCheckout="$GITHUB_WORKSPACE/.sarga-release-input" \
+            -PsargaCheckout="$checkout" \
             -PsargaRevision="$SARGA_SOURCE" \
-            -PcatalogueOutput="$RUNNER_TEMP/sarga-generated-catalogue"
+            -PcatalogueOutput="$RUNNER_TEMP/sarga-generated-catalogue" "${fingerprint_input[@]}"
       - name: Validate and record the selected catalogue bundle
         id: record
         env:

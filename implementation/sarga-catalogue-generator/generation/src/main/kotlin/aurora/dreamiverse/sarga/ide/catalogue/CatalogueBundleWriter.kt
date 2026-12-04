@@ -16,6 +16,8 @@ data class CatalogueProvenance(
     val generatorVersion: String,
     val moduleManifestDigest: String,
     val templateInputDigest: String,
+    /** SHA-256 of the public authoring manifest produced by the selected Sarga build. */
+    val publicAuthoringDigest: String? = null,
 )
 
 data class CatalogueBundle(
@@ -33,41 +35,49 @@ class CatalogueBundleWriter {
         catalogues: List<DialectCatalogue>,
         provenance: CatalogueProvenance,
         outputDirectory: Path,
+        fingerprints: Map<CatalogueDialect, Map<String, String>> = emptyMap(),
     ): CatalogueBundle {
         val byDialect = catalogues.associateBy(DialectCatalogue::dialect)
-        require(catalogues.size == CatalogueDialect.entries.size && byDialect.keys == CatalogueDialect.entries.toSet()) {
+        require(
+            catalogues.size == CatalogueDialect.entries.size && byDialect.keys == CatalogueDialect.entries.toSet(),
+        ) {
             "The bundle must contain exactly one Kotlin catalogue and one Java catalogue."
         }
 
-        val documents = CatalogueDialect.entries.associateWith { document(byDialect.getValue(it)) }
+        val documents =
+            CatalogueDialect.entries.associateWith { dialect ->
+                document(byDialect.getValue(dialect), fingerprints[dialect].orEmpty())
+            }
         val payloads = documents.mapValues { (_, document) -> prettify(document) }
         val digests = payloads.mapValues { (_, bytes) -> sha256(bytes) }
         val semanticDigests = documents.mapValues { (_, document) -> sha256(encode(document)) }
         val contentDigest = sha256(encode(semanticDigests.mapKeys { (dialect, _) -> dialect.id }))
         val manifest = prettify(manifest(byDialect, provenance, digests, contentDigest))
         val directory = Files.createDirectories(outputDirectory)
-        val files = payloads.mapValues { (dialect, bytes) ->
-            publish(directory.resolve(filename(dialect)), bytes)
-        }
+        val files =
+            payloads.mapValues { (dialect, bytes) ->
+                publish(directory.resolve(filename(dialect)), bytes)
+            }
         // Readers verify the file digests against this manifest.
         val record = publish(directory.resolve("catalogue-manifest.json"), manifest)
         return CatalogueBundle(directory, record, files, contentDigest)
     }
 
-    private fun document(catalogue: DialectCatalogue): Map<String, Any> {
+    private fun document(
+        catalogue: DialectCatalogue,
+        fingerprints: Map<String, String>,
+    ): Map<String, Any> {
         val completions = CompletionTable()
-        val modules = catalogue.entries.groupBy { it.declaration.module }.toSortedMap().map { (id, entries) ->
-            val ordered = entries.sortedBy { it.declaration.id }
-            val exports = ordered.map { entry ->
-                val declaration = entry.declaration
-                listOf(declaration.id, declaration.returnType, declaration.importPath, declaration.invocation)
+        val entries = catalogue.entries.groupBy { it.declaration.module }
+        val modules =
+            (entries.keys + fingerprints.keys).sorted().map { id ->
+                val ordered = entries[id].orEmpty().sortedBy { it.declaration.id }
+                mapOf(
+                    "id" to id,
+                    "exportFingerprint" to (fingerprints[id] ?: legacyFingerprint(ordered)),
+                    "entries" to ordered.map(completions::entry),
+                )
             }
-            mapOf(
-                "id" to id,
-                "exportFingerprint" to sha256(encode(exports)),
-                "entries" to ordered.map(completions::entry),
-            )
-        }
         return mapOf(
             "schemaVersion" to schemaVersion,
             "dialect" to catalogue.dialect.id,
@@ -76,37 +86,56 @@ class CatalogueBundleWriter {
         )
     }
 
+    private fun legacyFingerprint(entries: List<CompletionEntry>): String =
+        sha256(
+            encode(
+                entries.map { entry ->
+                    val declaration = entry.declaration
+                    listOf(declaration.id, declaration.returnType, declaration.importPath, declaration.invocation)
+                },
+            ),
+        )
+
     private fun manifest(
         catalogues: Map<CatalogueDialect, DialectCatalogue>,
         provenance: CatalogueProvenance,
         digests: Map<CatalogueDialect, String>,
         contentDigest: String,
-    ): Map<String, Any> = mapOf(
-        "schemaVersion" to schemaVersion,
-        "generatorVersion" to provenance.generatorVersion,
-        "sourceRevision" to provenance.sourceRevision,
-        "inputDigests" to mapOf(
-            "productModules" to provenance.moduleManifestDigest,
-            "completionTemplates" to provenance.templateInputDigest,
-        ),
-        "contentDigest" to contentDigest,
-        "dialects" to CatalogueDialect.entries.associate { dialect ->
-            val catalogue = catalogues.getValue(dialect)
-            dialect.id to mapOf(
-                "file" to filename(dialect),
-                "sha256" to digests.getValue(dialect),
-                "authoringAvailable" to catalogue.entries.isNotEmpty(),
-                "grammarInput" to mapOf(
-                    "origin" to catalogue.highlighting.inputOrigin,
-                    "sha256" to catalogue.highlighting.inputDigest,
-                ),
-            )
-        },
-    )
+    ): Map<String, Any> =
+        mapOf(
+            "schemaVersion" to schemaVersion,
+            "generatorVersion" to provenance.generatorVersion,
+            "sourceRevision" to provenance.sourceRevision,
+            "inputDigests" to (
+                mapOf(
+                    "productModules" to provenance.moduleManifestDigest,
+                    "completionTemplates" to provenance.templateInputDigest,
+                ) + listOfNotNull(provenance.publicAuthoringDigest?.let { "publicAuthoring" to it })
+            ),
+            "contentDigest" to contentDigest,
+            "dialects" to
+                CatalogueDialect.entries.associate { dialect ->
+                    val catalogue = catalogues.getValue(dialect)
+                    dialect.id to
+                        mapOf(
+                            "file" to filename(dialect),
+                            "sha256" to digests.getValue(dialect),
+                            "authoringAvailable" to catalogue.entries.isNotEmpty(),
+                            "grammarInput" to
+                                mapOf(
+                                    "origin" to catalogue.highlighting.inputOrigin,
+                                    "sha256" to catalogue.highlighting.inputDigest,
+                                ),
+                        )
+                },
+        )
 
     private fun filename(dialect: CatalogueDialect): String = "catalogue-${dialect.id}.json"
 
-    private fun publish(file: Path, bytes: ByteArray): Path {
+    private fun publish(
+        file: Path,
+        bytes: ByteArray,
+    ): Path {
         val scratch = Files.createTempFile(file.parent, ".${file.fileName}.", ".tmp")
         try {
             Files.write(scratch, bytes)
@@ -128,7 +157,11 @@ class CatalogueBundleWriter {
         return output.toByteArray()
     }
 
-    private fun writeIndented(writer: JsonGenerator, node: JsonNode, row: Boolean = false) {
+    private fun writeIndented(
+        writer: JsonGenerator,
+        node: JsonNode,
+        row: Boolean = false,
+    ) {
         when {
             node.isObject -> {
                 writer.writeStartObject()
@@ -138,28 +171,44 @@ class CatalogueBundleWriter {
                 }
                 writer.writeEndObject()
             }
-            node.isArray && row -> writer.writeRawValue(node.toString())
+
+            node.isArray && row -> {
+                writer.writeRawValue(node.toString())
+            }
+
             node.isArray -> {
                 writer.writeStartArray()
                 node.forEach { writeIndented(writer, it, row = true) }
                 writer.writeEndArray()
             }
-            else -> json.writeTree(writer, node)
+
+            else -> {
+                json.writeTree(writer, node)
+            }
         }
     }
 
     private fun encode(value: Any): ByteArray =
         (canonical(json.valueToTree(value)).toString() + "\n").toByteArray(Charsets.UTF_8)
 
-    private fun canonical(node: JsonNode): JsonNode = when {
-        node.isObject -> json.createObjectNode().also { ordered ->
-            node.properties().sortedBy { it.key }.forEach { (name, value) ->
-                ordered.set<JsonNode>(name, canonical(value))
+    private fun canonical(node: JsonNode): JsonNode =
+        when {
+            node.isObject -> {
+                json.createObjectNode().also { ordered ->
+                    node.properties().sortedBy { it.key }.forEach { (name, value) ->
+                        ordered.set<JsonNode>(name, canonical(value))
+                    }
+                }
+            }
+
+            node.isArray -> {
+                json.createArrayNode().also { ordered ->
+                    node.forEach { ordered.add(canonical(it)) }
+                }
+            }
+
+            else -> {
+                node
             }
         }
-        node.isArray -> json.createArrayNode().also { ordered ->
-            node.forEach { ordered.add(canonical(it)) }
-        }
-        else -> node
-    }
 }

@@ -85,6 +85,8 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABl8AAAbqCAIAAADATPEdAAAAAXN
 . Verify the file named in the catalogue manifest for the active project dialect. Decode only the completion section and index it by the stable export ID. Compare the selected target's stable public module API fingerprints with the catalogue.
 . Filter the authorized templates by dialect, compatible module, receiver, expected type and the source prefix. Recalculate applicability when resolving a suggestion. The result carries the current document version, replacement span, imports and editable placeholder ranges.
 
+The same published Unreal Core fingerprint can apply to two target profiles with different export availability. For example, the `createMap` template requires the `PythonScriptPlugin` export to be available for the selected target. The SDK's native `createMap` suggestion keeps its versioned edit in either profile.
+
 == Ownership rules
 
 * A missing or incompatible catalogue reports a diagnostic and leaves valid source suggestions available. Each project uses the highlighting data for its selected dialect.
