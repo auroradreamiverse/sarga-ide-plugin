@@ -77,10 +77,7 @@ internal class PipelineProjection {
                 pipelineFailure("pipeline.event-stage", "The pipeline event identifies an unknown stage.")
             }
 
-            reported.stageReceipts.keys.any { it !in nodes } ||
-                reported.stageReceipts.values.flatten().any {
-                    !validReceipt(it, pipeline.target)
-                }
+            !validStageReceipts(reported, nodes, pipeline.target)
             -> {
                 pipelineFailure(
                     "pipeline.event-receipt",
@@ -115,6 +112,27 @@ internal class PipelineProjection {
             pipelineFailure("pipeline.event-graph", "The pipeline event refers to a different graph revision.")
         } else {
             graph?.let(::check) as? Result.Failure
+        }
+    }
+
+    private fun validStageReceipts(
+        run: PipelineRun,
+        nodes: Set<String>,
+        target: TargetRef?,
+    ): Boolean {
+        if (run.stageReceipts.keys.any { it !in nodes } ||
+            run.stageReceipts.values
+                .flatten()
+                .any { !validReceipt(it, target) }
+        ) {
+            return false
+        }
+        val identities = mutableSetOf<String?>()
+        return run.receiptLineage.all { lineage ->
+            val id = lineage.receipt.receiptId
+            lineage.outputId.isNotBlank() && identities.add(id) &&
+                lineage.receipt in run.stageReceipts[lineage.stageId].orEmpty() &&
+                lineage.dependencyReceiptIds.none { it.isBlank() || it == id }
         }
     }
 

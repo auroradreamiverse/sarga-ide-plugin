@@ -1,9 +1,9 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineReceiptLineage
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import com.fasterxml.jackson.databind.JsonNode
@@ -17,7 +17,7 @@ internal class SdkPipelineRunEvents(
     private val operation: SdkOperation<PipelineRun>,
 ) {
     private val states = linkedMapOf<String, OperationPhase>()
-    private val receipts = linkedMapOf<String, List<ArtefactRef>>()
+    private val receiptLineage = linkedMapOf<String, PipelineReceiptLineage>()
     private val diagnostics = linkedSetOf<Diagnostic>()
     private val knownStages = graph.nodes.map { it.id }.toSet()
 
@@ -77,38 +77,49 @@ internal class SdkPipelineRunEvents(
             }
         states[stage] = phase
         diagnostics.addAll(sdkIdeDiagnostics(value))
-        val current =
-            value.items("receipts").map { receipt ->
-                val linked = receipt.required("workflow")
-                require(
-                    sdkIdeText(receipt, "stageId") == stage &&
-                        sdkIdeText(linked, "pipelineRef") == pipelineId &&
-                        sdkIdeText(linked, "graphRevision") == graph.revision,
-                ) {
-                    "Sarga returned a receipt for a different pipeline stage or revision."
-                }
-                val ref =
-                    SdkReceiptRecord(
-                        receipt,
-                        scope,
-                        "current",
-                    ).summary(checkNotNull(graph.pipeline.target), emptyList()).ref
-                require(ref.nativeOperationId == nativeId || phase == OperationPhase.REUSED) {
-                    "Sarga returned a produced receipt from another pipeline execution."
-                }
-                if (ref.nativeOperationId == nativeId) ref.copy(producer = operation.id) else ref
-            }
-        if (current.isNotEmpty()) receipts[stage] = (receipts[stage].orEmpty() + current).distinct()
+        for (receipt in value.items("receipts")) {
+            rememberReceipt(stage, phase, receipt)
+        }
         return stage
     }
 
-    private fun snapshot(): PipelineRun =
-        PipelineRun(
+    private fun rememberReceipt(
+        stage: String,
+        phase: OperationPhase,
+        receipt: JsonNode,
+    ) {
+        val linked = receipt.required("workflow")
+        require(
+            sdkIdeText(receipt, "stageId") == stage &&
+                sdkIdeText(linked, "pipelineRef") == pipelineId &&
+                sdkIdeText(linked, "graphRevision") == graph.revision,
+        ) { "Sarga returned a receipt for a different pipeline stage or revision." }
+        val view = SdkReceiptRecord(receipt, scope, "current").summary(checkNotNull(graph.pipeline.target), emptyList())
+        val ref = view.ref
+        require(ref.nativeOperationId == nativeId || phase == OperationPhase.REUSED) {
+            "Sarga returned a produced receipt from another pipeline execution."
+        }
+        val output = sdkIdeText(linked, "outputId")
+        val published = if (ref.nativeOperationId == nativeId) ref.copy(producer = operation.id) else ref
+        val id = checkNotNull(ref.receiptId)
+        require(view.dependencyReceiptIds.none { it.isBlank() || it == id }) {
+            "Sarga returned an invalid stage receipt dependency."
+        }
+        val record = PipelineReceiptLineage(stage, output, published, view.dependencyReceiptIds)
+        val earlier = receiptLineage.putIfAbsent(id, record)
+        require(earlier == null || earlier == record) { "Sarga changed the evidence for an existing stage receipt." }
+    }
+
+    private fun snapshot(): PipelineRun {
+        val byStage = receiptLineage.values.groupBy({ it.stageId }, { it.receipt })
+        return PipelineRun(
             graph,
             graph.pipeline,
             states.toMap(),
-            receipts.values.flatten().filter { it.nativeOperationId == nativeId },
+            byStage.values.flatten().filter { it.nativeOperationId == nativeId },
             diagnostics.toList(),
-            receipts.toMap(),
+            byStage,
+            receiptLineage.values.toList(),
         )
+    }
 }

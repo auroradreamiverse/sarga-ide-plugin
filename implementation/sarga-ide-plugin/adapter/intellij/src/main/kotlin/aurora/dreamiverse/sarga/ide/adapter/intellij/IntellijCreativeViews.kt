@@ -273,9 +273,16 @@ private suspend fun showPipelineEvidence(
                     it.diagnostics,
                     receipts,
                 )
+            val lineage = it.receiptLineage.orEmpty()
+            val links =
+                lineage.flatMap { item ->
+                    listOf("${item.stageId} · ${item.outputId} · ${item.receipt.receiptId}") +
+                        item.dependencyReceiptIds.map { id -> "  Input receipt · $id" }
+                }
             withContext(NonCancellable) {
-                views.show("Pipeline Evidence", evidence)
+                views.show("Pipeline Evidence", (listOf(evidence) + links).joinToString("\n"))
             }
+            IntellijArtefactProjection(requests, views).openPipelineReceipt(lineage)
         }
     }
 }

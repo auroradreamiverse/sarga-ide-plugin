@@ -92,6 +92,7 @@ PipelineRun: "«record»\nPipelineRun" {
   "+ states: Map<String, OperationPhase>": ""
   "+ evidence: List<ArtefactRef>": ""
   "+ stageReceipts: Map<String, List<ArtefactRef>>": ""
+  "+ receiptLineage: List<PipelineReceiptLineage>": ""
   "+ diagnostics: List<Diagnostic>": ""
 }
 
@@ -158,3 +159,13 @@ PipelineGraph -> PipelineHandoff: "uses" {style.stroke-width: 2}
 PipelineRun -> PipelineGraph: "uses" {style.stroke-width: 2}
 PipelinePort -> PipelineQuery: "uses" {style.stroke-width: 2}
 PipelineRequest -> PipelineEntry: "uses" {style.stroke-width: 2}
+
+PipelineReceiptLineage: "«record»\nPipelineReceiptLineage" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ stageId, outputId: String": ""
+  "+ receipt: ArtefactRef": ""
+  "+ dependencyReceiptIds: List<String>": ""
+}
+
+PipelineRun -> PipelineReceiptLineage: "retains reported receipt dependencies"

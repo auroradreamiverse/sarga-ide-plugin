@@ -83,9 +83,17 @@ export interface PipelineGraph {
     readonly diagnostics: readonly Diagnostic[];
 }
 
+interface PipelineReceiptLineage {
+    readonly stageId: string;
+    readonly outputId: string;
+    readonly receipt: ArtefactRef;
+    readonly dependencyReceiptIds: readonly string[];
+}
+
 export interface PipelineRun {
     readonly states: Readonly<Record<string, string>>;
     readonly stageReceipts?: Readonly<Record<string, readonly ArtefactRef[]>>;
+    readonly receiptLineage?: readonly PipelineReceiptLineage[];
     readonly evidence: readonly ArtefactRef[];
     readonly diagnostics: readonly Diagnostic[];
 }

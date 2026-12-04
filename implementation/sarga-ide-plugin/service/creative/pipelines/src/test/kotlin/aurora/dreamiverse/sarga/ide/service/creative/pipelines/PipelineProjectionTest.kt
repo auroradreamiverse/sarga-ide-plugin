@@ -7,6 +7,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineNode
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineReceiptLineage
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -23,21 +24,26 @@ import java.util.stream.Stream
 
 class PipelineProjectionTest {
     private val projection = PipelineProjection()
-    private val source = ArtefactRef(URI("file:///project/pipelines/preview.yaml"), "yaml", "saved-source", null, null, null)
+    private val source =
+        ArtefactRef(URI("file:///project/pipelines/preview.yaml"), "yaml", "saved-source", null, null, null)
     private val animation = "sarga.blender.native-asset-bundle@1"
-    private val graph = PipelineGraph(
-        source,
-        "resolved-revision",
-        listOf(
-            PipelineNode("performance", "Performance", emptyMap(), mapOf("animation" to animation), null, null),
-            PipelineNode("preview", "Preview frames", mapOf("animation" to animation), emptyMap(), null, null),
-        ),
-        listOf(PipelineHandoff("performance", "animation", "preview", "animation", animation)),
-    )
+    private val graph =
+        PipelineGraph(
+            source,
+            "resolved-revision",
+            listOf(
+                PipelineNode("performance", "Performance", emptyMap(), mapOf("animation" to animation), null, null),
+                PipelineNode("preview", "Preview frames", mapOf("animation" to animation), emptyMap(), null, null),
+            ),
+            listOf(PipelineHandoff("performance", "animation", "preview", "animation", animation)),
+        )
 
     @Test
     fun `rejects a resolved edge with a different consumer slot contract`() {
-        val incompatible = graph.nodes.last().copy(inputTypes = mapOf("animation" to "sarga.audio.native-clip-bundle@1"))
+        val incompatible =
+            graph.nodes.last().copy(
+                inputTypes = mapOf("animation" to "sarga.audio.native-clip-bundle@1"),
+            )
         val result = projection.check(graph.copy(nodes = listOf(graph.nodes.first(), incompatible))) as Result.Failure
         assertEquals("pipeline.graph-invalid", result.diagnostics.single().code)
     }
@@ -45,9 +51,19 @@ class PipelineProjectionTest {
     @Test
     fun `retains reused stage evidence and rejects a different graph revision`() {
         val previous = PipelineRun(graph, source, emptyMap(), emptyList(), emptyList())
-        val clip = ArtefactRef(URI("file:///project/build/animation.blend"), "blend", "native-output", null, "run-1", null)
-        val event = OperationEvent<PipelineRun>("run-1", 1, "performance", OperationPhase.REUSED, null,
-            listOf(clip), emptyList(), null)
+        val clip =
+            ArtefactRef(URI("file:///project/build/animation.blend"), "blend", "native-output", null, "run-1", null)
+        val event =
+            OperationEvent<PipelineRun>(
+                "run-1",
+                1,
+                "performance",
+                OperationPhase.REUSED,
+                null,
+                listOf(clip),
+                emptyList(),
+                null,
+            )
         val updated = (projection.apply(previous, event) as Result.Success).value
         assertEquals(mapOf("performance" to OperationPhase.REUSED), updated.states)
         assertEquals(listOf(clip), updated.evidence)
@@ -143,6 +159,51 @@ class PipelineProjectionTest {
             )
         for ((reported, expected) in rejected) {
             assertEquals(expected, errorCode(projection.apply(previous, reported)))
+        }
+    }
+
+    @Test
+    fun keepsValidLineageAndRefusesAnUnrelatedStageOrSelfDependency() {
+        val previous = PipelineRun(graph, source, emptyMap(), emptyList(), emptyList())
+        val output =
+            ArtefactRef(
+                URI("file:///project/build/animation.blend"),
+                "blend",
+                "saved-take",
+                null,
+                "run-1",
+                null,
+                receiptId = "take-preview",
+                nativeOperationId = "native-pipeline",
+            )
+        val frame =
+            OperationEvent<PipelineRun>(
+                "run-1",
+                1,
+                "performance",
+                OperationPhase.COMPLETED,
+                null,
+                listOf(output),
+                emptyList(),
+                null,
+            )
+        val report = previous.copy(stageReceipts = mapOf("performance" to listOf(output)))
+        val lineage = PipelineReceiptLineage("performance", "animation", output, listOf("captured-motion"))
+        val withLineage = report.copy(receiptLineage = listOf(lineage))
+        val accepted = projection.apply(previous, frame.copy(snapshot = withLineage)) as Result.Success
+        assertEquals(listOf(lineage), accepted.value.receiptLineage)
+        val invalidLineage =
+            listOf(
+                lineage.copy(stageId = "preview"),
+                lineage.copy(outputId = ""),
+                lineage.copy(dependencyReceiptIds = listOf(checkNotNull(output.receiptId))),
+            )
+        for (invalid in invalidLineage) {
+            val changed = withLineage.copy(receiptLineage = listOf(invalid))
+            assertEquals(
+                "pipeline.event-receipt",
+                errorCode(projection.apply(previous, frame.copy(snapshot = changed))),
+            )
         }
     }
 

@@ -144,11 +144,30 @@ export class VsCodeCreativeViews {
             }, "Running Sarga pipeline", update => { result = update.snapshot ?? result; });
         } finally {
             if (result && (Object.keys(result.states).length || result.evidence.length || result.diagnostics.length)) {
-                const receipts = Object.values(result.stageReceipts ?? {}).flat();
-                await this.views.open("Sarga pipeline evidence", summary(entry.ref, result.states, result.diagnostics,
-                    undefined, [...new Map([...result.evidence, ...receipts].map(ref => [ref.receiptId ?? ref.uri, ref])).values()]));
+                await this.showPipelineEvidence(entry.ref, result);
             }
         }
+    }
+
+    private async showPipelineEvidence(pipeline: ArtefactRef, result: PipelineRun): Promise<void> {
+        const receipts = Object.values(result.stageReceipts ?? {}).flat();
+        const outputs = [...new Map([...result.evidence, ...receipts].map(ref => [ref.receiptId ?? ref.uri, ref])).values()];
+        const lineage = result.receiptLineage ?? [];
+        const links = lineage.map(item => [
+            `${item.stageId} · ${item.outputId} · ${item.receipt.receiptId}`,
+            ...item.dependencyReceiptIds.map(id => `  Input receipt · ${id}`),
+        ].join("\n"));
+        await this.views.open("Sarga pipeline evidence", summary(pipeline, result.states, result.diagnostics,
+            links.join("\n"), outputs));
+        if (!lineage.length) return;
+        const selected = await vscode.window.showQuickPick(lineage.map(item => ({
+            label: `${item.stageId} · ${item.outputId}`,
+            detail: `${item.receipt.receiptId} · ${item.receipt.identity}`,
+            ref: item.receipt,
+        })), { title: "Open pipeline stage receipt" });
+        if (!selected) return;
+        const view = await this.requests.read<ArtefactView>("sarga/artefacts/open", selected.ref);
+        await this.views.open(selected.label, summary(view.ref, view.metadata, view.diagnostics, view.representation, view.entries));
     }
 
     private async pipelineInputs(
