@@ -79,6 +79,26 @@ class HarbourStoryboardServiceIntegrationTest {
 
     @Test
     @Timeout(HARBOUR_PRODUCTION_TIMEOUT_SECONDS)
+    fun requiresANewReviewAfterAnAuthoredBoardEdit() {
+        withBoard { service, review ->
+            val document = root.resolve("boards/document.json")
+            val authored = Files.readString(document)
+            val revised = authored.replace("\"Harbour review\"", "\"Harbour review, revised arrival\"")
+            check(revised != authored) { "The authored Harbour title was not present." }
+            Files.writeString(document, revised)
+
+            val events = service.produce(review).events().use { it.toList() }
+            val failure = checkNotNull(events.last().terminal)
+            assertEquals("STORYBOARD_REVISION_CHANGED", errorCode(failure))
+            assertTrue(events.all { it.outputs.isEmpty() })
+            val current = value(service.boards(checkNotNull(review.board.target), null)).items.single().board
+            assertTrue(current.identity != review.board.identity)
+            assertEquals("Harbour review, revised arrival", value(service.open(current)).title)
+        }
+    }
+
+    @Test
+    @Timeout(HARBOUR_PRODUCTION_TIMEOUT_SECONDS)
     fun reopensTheUnchangedReviewedHarbourProductionFromAFreshSession() {
         val (review, frameSequence) =
             withBoard { service, review ->
