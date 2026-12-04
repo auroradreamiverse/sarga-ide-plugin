@@ -65,6 +65,7 @@ SdkIdeSession: "SdkIdeSession" {
   "+ request(target, operation, payload, projectScoped) → Result<JsonNode>": ""
   "+ capabilities(target, operations, requireTarget) → Result<CapabilitySet>": ""
   "+ projectRequests(target, includeTarget) → SdkIdeRequests": ""
+  "+ discoveryRequests(target, includeTarget) → SdkIdeRequests": ""
   "- open() → Host": ""
 }
 
@@ -93,7 +94,8 @@ SdkTargetCapabilities: "SdkTargetCapabilities" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ describe(target) → Result<CapabilitySet>": ""
   "- resolve(target) → Result<SdkBuildScope>": ""
-  "- merge(scope, features, requireTarget, available, gaps)": ""
+  "- readNative(scope) → Result<CapabilitySet>": ""
+  "- merge(result, features, available, gaps)": ""
 }
 
 SdkIdeRequests: "SdkIdeRequests" {
@@ -105,7 +107,9 @@ SdkIdeRequests: "SdkIdeRequests" {
 SdkCapabilityPage: "SdkCapabilityPage" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ decode(page) → CapabilitySet": ""
+  "+ decode(pages) → CapabilitySet": ""
+  "- readEditActions(record, available, unavailable)": ""
+  "- projectFacts(pages) → PublishedGameTarget?": ""
   "- checkScope(record, revision)": ""
 }
 

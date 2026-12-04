@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PublishedGameTarget
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 
@@ -25,13 +26,21 @@ internal class SdkTargetCapabilities(
                 "typed storyboard catalogue",
                 "board-scoped storyboard production",
                 "device testing",
-            ).plus(authoring.values).plus(execution.values).associateWith(::unavailable).toMutableMap()
+            ).plus(legacyAuthoring.values)
+                .plus(execution.values)
+                .plus(addedOperations.values)
+                .associateWith(::unavailable)
+                .toMutableMap()
+        var gameTarget: PublishedGameTarget? = null
         if ("ide" in channel.commands) {
             val scope = resolve(target)
-            merge(scope, authoring, requireTarget = false, available, gaps)
-            merge(scope, execution, requireTarget = true, available, gaps)
+            val editor = read(scope, legacyAuthoring.keys, requireTarget = false)
+            val native = readNative(scope)
+            merge(editor, legacyAuthoring, available, gaps)
+            merge(native, execution + addedOperations, available, gaps)
+            gameTarget = (native as? Result.Success)?.value?.gameTarget
         }
-        return Result.success(CapabilitySet(available, gaps, channel.revision))
+        return Result.success(CapabilitySet(available, gaps, channel.revision, gameTarget))
     }
 
     @Suppress("TooGenericExceptionCaught")
@@ -46,30 +55,52 @@ internal class SdkTargetCapabilities(
             )
         }
 
-    private fun merge(
+    private fun read(
         scope: Result<SdkBuildScope>,
-        features: Map<String, String>,
+        operations: Set<String>,
         requireTarget: Boolean,
+    ): Result<CapabilitySet> =
+        when (scope) {
+            is Result.Failure -> {
+                scope
+            }
+
+            is Result.Success -> {
+                val (root, target) = scope.value
+                channel.ideAt(root).capabilities(target, operations, requireTarget)
+            }
+        }
+
+    private fun readNative(scope: Result<SdkBuildScope>): Result<CapabilitySet> =
+        when (val all = read(scope, emptySet(), requireTarget = true)) {
+            is Result.Success -> {
+                all
+            }
+
+            is Result.Failure -> {
+                val code = all.diagnostics.singleOrNull()?.code
+                if (code in setOf("PROVIDER_EXCEPTION", "INVALID_REQUEST")) {
+                    read(scope, execution.keys, requireTarget = true)
+                } else {
+                    all
+                }
+            }
+        }
+
+    private fun merge(
+        result: Result<CapabilitySet>,
+        features: Map<String, String>,
         available: MutableSet<String>,
         gaps: MutableMap<String, Diagnostic>,
     ) {
-        val result =
-            when (scope) {
-                is Result.Failure -> {
-                    scope
-                }
-
-                is Result.Success -> {
-                    val (root, target) = scope.value
-                    channel.ideAt(root).capabilities(target, features.keys, requireTarget)
-                }
-            }
         when (result) {
             is Result.Failure -> {
                 features.values.forEach { gaps[it] = result.diagnostics.first() }
             }
 
             is Result.Success -> {
+                available.addAll(result.value.available)
+                gaps.putAll(result.value.unavailable)
                 for ((operation, feature) in features) {
                     if (operation in result.value.available) {
                         available.add(operation)
@@ -87,7 +118,7 @@ internal class SdkTargetCapabilities(
         sdkDiagnostic("sdk.unsupported", "The IDE cannot use $feature with the selected Sarga SDK.")
 
     private companion object {
-        val authoring =
+        val legacyAuthoring =
             mapOf(
                 "editor.analyze" to "source analysis",
                 "editor.complete" to "contextual completion",
@@ -126,6 +157,23 @@ internal class SdkTargetCapabilities(
                 "delivery.submit" to "reviewed delivery submission",
                 "delivery.status" to "delivery status",
                 "assets.editor.open" to "native asset handoff",
+            )
+
+        val addedOperations =
+            mapOf(
+                "editor.exports.list" to "target-visible exports",
+                "project.starters.list" to "SDK project starters",
+                "pipeline.graph" to "typed pipeline graph",
+                "pipeline.start" to "reviewed pipeline execution",
+                "run.install" to "device installation",
+                "debug.launch" to "configuration-stop debugger launch",
+                "receipts.publish" to "external artefact publication",
+                "storyboards.timeline.resolve" to "resolved storyboard timing",
+                "media.render.options" to "media render options",
+                "media.frames.open" to "saved media frames",
+                "media.handoff.plan" to "reviewed native media handoff",
+                "media.handoff.open" to "native media opening",
+                "tests.matrices.open" to "retained test matrices",
             )
     }
 }

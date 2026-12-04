@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DiagnosticResolution
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunReview
 import com.fasterxml.jackson.databind.DeserializationFeature
@@ -26,11 +27,27 @@ internal class SdkIdeRequests(
     fun matchesScope(reported: JsonNode): Boolean =
         scope.all { (field, value) -> reported.path(field).textValue() == value }
 
-    fun capabilities(operations: Set<String>): Result<CapabilitySet> =
-        when (val reply = query("capabilities.list", mapOf("operationIds" to operations))) {
-            is Result.Failure -> reply
-            is Result.Success -> Result.success(SdkCapabilityPage(scope, operations).decode(reply.value))
-        }
+    fun capabilities(operations: Set<String>): Result<CapabilitySet> {
+        val pages = mutableListOf<JsonNode>()
+        val seen = mutableSetOf<String>()
+        val selection = if (operations.isEmpty()) emptyMap() else mapOf("operationIds" to operations)
+        var cursor: String? = null
+        do {
+            val payload = selection + listOfNotNull(cursor?.let { "cursor" to it })
+            when (val reply = query("capabilities.list", payload)) {
+                is Result.Failure -> {
+                    return reply
+                }
+
+                is Result.Success -> {
+                    pages.add(reply.value)
+                    cursor = reply.value.path("nextCursor").textValue()
+                    require(cursor == null || seen.add(cursor)) { "Sarga repeated a capability catalogue cursor." }
+                }
+            }
+        } while (cursor != null)
+        return Result.success(SdkCapabilityPage(scope, operations).decode(pages))
+    }
 
     fun start(
         operation: String,
@@ -156,8 +173,25 @@ internal fun sdkIdeDiagnostics(
     require(records.isArray) { "Sarga returned an invalid diagnostic list." }
     return records.map { node ->
         val diagnostic = sdkDiagnostic(sdkIdeText(node, "code"), sdkIdeText(node, "message"))
-        diagnostic.copy(severity = node.path("severity").textValue() ?: diagnostic.severity)
+        diagnostic.copy(
+            severity = node.path("severity").textValue() ?: diagnostic.severity,
+            category = node.path("category").textValue(),
+            resolution = node.get("resolution")?.let(::sdkDiagnosticResolution),
+        )
     }
+}
+
+private fun sdkDiagnosticResolution(node: JsonNode): DiagnosticResolution {
+    val selection = node.required("requiredSelection")
+    require(selection.isObject) { "Sarga returned an invalid diagnostic recovery selection." }
+    return DiagnosticResolution(
+        sdkIdeText(node, "ownerId"),
+        sdkIdeText(node, "actionId"),
+        selection.properties().associate { it.key to sdkIdeText(selection, it.key) },
+        node.get("sdkArguments")?.let { node.strings("sdkArguments") },
+        node.path("gradleTask").textValue(),
+        node.path("sdkOperation").textValue(),
+    )
 }
 
 internal fun sdkIdeFailureExit(status: String): Int =

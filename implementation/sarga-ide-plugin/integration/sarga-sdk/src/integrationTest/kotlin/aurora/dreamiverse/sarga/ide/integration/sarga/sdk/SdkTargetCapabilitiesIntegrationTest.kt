@@ -9,8 +9,10 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertInstanceOf
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
@@ -49,6 +51,10 @@ class SdkTargetCapabilitiesIntegrationTest {
             assertTrue("native asset handoff" in selected.available)
             assertFalse("native asset handoff" in selected.unavailable)
             assertTrue("assets.editor.open" in selected.available)
+            assertTrue("editor.edits.preview.addImports" in selected.available)
+            assertTrue("storyboards.timeline.resolve" in selected.available)
+            assertTrue("tests.matrices.open" in selected.available)
+            assertTrue("media.handoff.plan" in selected.available)
 
             val actions = value(adapter.actions(target))
             assertTrue(actions.any { it.id == "compile" })
@@ -58,6 +64,34 @@ class SdkTargetCapabilitiesIntegrationTest {
             assertEquals("sdk.capability-target", outsideModule.unavailable.getValue("native build actions").code)
             assertFalse("build.actions.list" in outsideModule.available)
             assertTrue("editor.complete" in outsideModule.available)
+        }
+    }
+
+    @Test
+    fun returnsTheSdkPublicationActionForAnUnpublishedTestTarget() {
+        val project = copyLotusProject(root, "unpublished")
+        val workspace = WorkspaceRef("lotus-ring", project.toRealPath().toUri(), 1L)
+        val declarations = project.resolve("sarga.project.json")
+        val target =
+            TargetRef(
+                workspace,
+                ":",
+                "component-band",
+                checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE")),
+                sdkFixtureDigest(declarations),
+                SourceDialect.KOTLIN,
+            )
+        Files.move(declarations, project.resolve("authored-project.json"))
+        SargaSdkAdapter().use { adapter ->
+            val testing = value(adapter.bind(target)).testing
+            val result = assertInstanceOf<Result.Failure>(testing.discover(target))
+            val diagnostic = result.diagnostics.single()
+            assertEquals("PROJECT_DECLARATIONS_REQUIRED", diagnostic.code)
+            assertEquals("missingPrerequisite", diagnostic.category)
+            val action = checkNotNull(diagnostic.resolution)
+            assertEquals("project.plan", action.sdkOperation)
+            assertEquals("publishDeclarations", action.requiredSelection["kind"])
+            assertFalse(Files.exists(declarations))
         }
     }
 

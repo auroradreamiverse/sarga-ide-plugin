@@ -22,12 +22,9 @@ internal class SdkTestCatalogue(
         build: ArtefactRef? = null,
     ): Result<List<TestCaseRef>> =
         try {
-            val scope = saved.scope(target)
+            if ("ide" !in channel.commands) return channel.unsupported("typed test discovery")
+            val scope = SdkBuildScope.resolve(target)
             when {
-                scope == null -> {
-                    channel.unsupported("typed test discovery")
-                }
-
                 build == null -> {
                     read(scope, target, null)
                 }
@@ -52,7 +49,7 @@ internal class SdkTestCatalogue(
         target: TargetRef,
         build: ArtefactRef?,
     ): Result<List<TestCaseRef>> {
-        val requests = channel.ideAt(scope.root).projectRequests(scope.target)
+        val requests = channel.ideAt(scope.root).discoveryRequests(scope.target)
         val items = mutableListOf<TestCaseRef>()
         val seen = hashSetOf<String>()
         var cursor: String? = null

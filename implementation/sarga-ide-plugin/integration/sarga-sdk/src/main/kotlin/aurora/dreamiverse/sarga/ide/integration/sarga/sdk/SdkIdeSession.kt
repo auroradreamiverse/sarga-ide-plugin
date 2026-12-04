@@ -86,9 +86,17 @@ internal class SdkIdeSession(
         }
     }
 
-    fun buildCatalogueRequests(target: TargetRef): SdkIdeRequests {
+    fun discoveryRequests(
+        target: TargetRef,
+        includeTarget: Boolean = true,
+    ): SdkIdeRequests {
         require(target.workspace == channel.workspace) { "Select the active IDE workspace revision." }
-        return targetRequests(target, declarationsRevision())
+        val graph = declarationsRevision()
+        return if (!includeTarget && graph != null) {
+            requests(target.dialect, mapOf("graphRevision" to graph, "moduleId" to target.module))
+        } else {
+            targetRequests(target, graph)
+        }
     }
 
     fun workspaceRequests(dialect: SourceDialect): SdkIdeRequests =

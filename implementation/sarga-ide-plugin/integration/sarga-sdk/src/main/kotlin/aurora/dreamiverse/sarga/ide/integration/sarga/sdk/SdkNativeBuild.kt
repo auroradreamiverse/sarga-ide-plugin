@@ -19,7 +19,7 @@ internal class SdkNativeBuild(
     fun actions(target: TargetRef): Result<List<BuildAction>> =
         if ("ide" in channel.commands) {
             val scope = SdkBuildScope.resolve(target)
-            val requests = channel.ideAt(scope.root).buildCatalogueRequests(scope.target)
+            val requests = channel.ideAt(scope.root).discoveryRequests(scope.target)
             catalogue.list(requests, target, scope.root)
         } else {
             Result.success(emptyList())

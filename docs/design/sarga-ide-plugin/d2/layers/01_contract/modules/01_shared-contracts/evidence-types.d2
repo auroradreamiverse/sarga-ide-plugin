@@ -35,6 +35,8 @@ Diagnostic: "«record»\nDiagnostic" {
   "+ authored: SourceSpan?": ""
   "+ native: SourceSpan?": ""
   "+ log: ArtefactRef?": ""
+  "+ category: String?": ""
+  "+ resolution: DiagnosticResolution?": ""
 }
 
 CapabilitySet: "«record»\nCapabilitySet" {
@@ -43,8 +45,22 @@ CapabilitySet: "«record»\nCapabilitySet" {
   "+ available: Set<String>": ""
   "+ unavailable: Map<String, Diagnostic>": ""
   "+ revision: String": ""
+  "+ gameTarget: PublishedGameTarget?": ""
 }
 
 RunRef -> ArtefactRef: "uses" {style.stroke-width: 2}
 Diagnostic -> ArtefactRef: "uses" {style.stroke-width: 2}
 CapabilitySet -> Diagnostic: "uses" {style.stroke-width: 2}
+
+DiagnosticResolution: "DiagnosticResolution" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ ownerId: String": ""
+  "+ actionId: String": ""
+  "+ requiredSelection: Map<String, String>": ""
+  "+ sdkArguments: List<String>?": ""
+  "+ gradleTask: String?": ""
+  "+ sdkOperation: String?": ""
+}
+
+Diagnostic -> DiagnosticResolution: "explicit recovery"

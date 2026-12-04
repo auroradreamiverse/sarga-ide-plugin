@@ -76,7 +76,7 @@ internal class SdkPipelineProvider(
         }
 
     private fun inspect(request: PipelineRequest): Result<PipelineGraph> {
-        val scope = resolved.scope(request) ?: return authoredGraph(request)
+        val scope = resolved.scope(request, discovery = true) ?: return authoredGraph(request)
         return when (val current = registration(request) { channel.execute(it) }) {
             is Result.Failure -> {
                 current

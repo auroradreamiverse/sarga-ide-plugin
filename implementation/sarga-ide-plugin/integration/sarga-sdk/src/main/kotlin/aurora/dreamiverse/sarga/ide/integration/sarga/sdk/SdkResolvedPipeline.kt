@@ -17,10 +17,20 @@ internal class SdkResolvedPipeline(
     fun graph(
         scope: SdkBuildScope,
         request: PipelineRequest,
-    ): Result<PipelineGraph> = graph(pipelineRequests(scope, request), request)
+    ): Result<PipelineGraph> {
+        val pipeline = checkNotNull(request.registration).id
+        val separateTarget = scope.target.sdkTargetId() != pipeline
+        val requests = channel.ideAt(scope.root).discoveryRequests(scope.target, includeTarget = separateTarget)
+        return graph(requests, request)
+    }
 
-    fun scope(request: PipelineRequest): SdkBuildScope? =
-        request.registration?.takeIf { it.runnable }?.let { saved.scope(request.target) }
+    fun scope(
+        request: PipelineRequest,
+        discovery: Boolean = false,
+    ): SdkBuildScope? {
+        if (request.registration?.runnable != true || "ide" !in channel.commands) return null
+        return if (discovery) SdkBuildScope.resolve(request.target) else saved.scope(request.target)
+    }
 
     fun run(
         scope: SdkBuildScope,

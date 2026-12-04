@@ -158,7 +158,7 @@ internal class SdkNativeDebugger(
 
     private fun managedAttachCapability(target: TargetRef): Result<Unit> {
         val scope = SdkBuildScope.resolve(target)
-        val requests = channel.ideAt(scope.root).buildCatalogueRequests(scope.target)
+        val requests = channel.ideAt(scope.root).discoveryRequests(scope.target)
         return when (val result = requests.capabilities(setOf("debug.attach"))) {
             is Result.Failure -> {
                 result
@@ -179,7 +179,7 @@ internal class SdkNativeDebugger(
     fun checkInteractiveLaunch(target: TargetRef): Result<Nothing> =
         try {
             val scope = SdkBuildScope.resolve(target)
-            val requests = channel.ideAt(scope.root).buildCatalogueRequests(scope.target)
+            val requests = channel.ideAt(scope.root).discoveryRequests(scope.target)
             when (val result = requests.query("capabilities.list", mapOf("operationIds" to listOf("debug.launch")))) {
                 is Result.Failure -> {
                     result

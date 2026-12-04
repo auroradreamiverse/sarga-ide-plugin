@@ -16,7 +16,7 @@ internal class SdkRunPlanning(
 ) {
     fun destinations(query: RunDestinationQuery): Result<List<RunDestination>> {
         val scope = SdkBuildScope.resolve(query.target)
-        val requests = channel.ideAt(scope.root).buildCatalogueRequests(scope.target)
+        val requests = channel.ideAt(scope.root).discoveryRequests(scope.target)
         val build = query.build ?: return listDestinations(requests, query)
         return when (val opened = currentReceipt(requests, scope, build)) {
             is Result.Failure -> {
