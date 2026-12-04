@@ -9,6 +9,7 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 data class StoryboardActionQuery(
     val board: ArtefactRef,
     val shotId: String? = null,
+    val selection: StoryboardActionSelection? = null,
 )
 
 /**
@@ -30,6 +31,35 @@ data class StoryboardAction(
     val profile: String,
     val producingTarget: String,
     val prerequisites: List<Diagnostic>,
+    val reviewPlan: StoryboardActionReview? = null,
+    val selection: StoryboardActionContext? = null,
+)
+
+data class StoryboardActionReview(val planId: String, val planRevision: String)
+
+data class StoryboardActionSelection(
+    val actionId: String,
+    val actionRevision: String,
+    val profileId: String,
+    val profileRevision: String,
+    val shotIds: List<String> = emptyList(),
+    val entryIds: List<String> = emptyList(),
+    val sequenceId: String? = null,
+    val outputFormat: String? = null,
+)
+
+data class StoryboardActionContext(
+    val boardId: String,
+    val boardRevision: String,
+    val targetId: String,
+    val workflowRef: String,
+    val graphRevision: String,
+    val profileId: String,
+    val profileRevision: String,
+    val inputRevision: String,
+    val shotIds: List<String>,
+    val entryIds: List<String>,
+    val producerBindings: Map<String, String>,
 )
 
 /**

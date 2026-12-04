@@ -19,20 +19,7 @@ internal class SdkStoryboardProduction(
         operation: SdkOperation<List<ArtefactRef>>,
         id: String,
     ): Result<List<ArtefactRef>> {
-        val action = request.action
-        val payload =
-            request.board.payload(id) +
-                mapOf(
-                    "actionId" to action.id,
-                    "profileId" to action.profile,
-                    "shotIds" to listOfNotNull(action.shotId),
-                    "review" to
-                        mapOf(
-                            "planId" to action.id,
-                            "planRevision" to action.revision,
-                            "authorizationRef" to UUID.randomUUID().toString(),
-                        ),
-                )
+        val payload = storyboardProductionPayload(request, id, UUID.randomUUID().toString())
         if (operation.isCancelled) return sdkCancelled()
         return when (val result = requests.start("storyboards.produce", payload)) {
             is Result.Failure -> result
@@ -98,7 +85,10 @@ internal class SdkStoryboardProduction(
             "Sarga completed a different storyboard action."
         }
         val shots = reply.items("shots").map { it.path("shotId").textValue() }
-        require(shots == listOf(action.shotId)) { "Sarga completed a different set of storyboard shots." }
+        val selected = action.selection?.let { (it.shotIds + it.entryIds).distinct() } ?: listOfNotNull(action.shotId)
+        require(shots == selected.ifEmpty { listOf(null) } &&
+            (action.reviewPlan == null || sdkIdeText(reply, "actionRevision") == action.revision)
+        ) { "Sarga completed a different set of storyboard entries or review." }
         return if (outputs.isEmpty()) {
             sdkFailure(
                 "storyboard.output-missing",
@@ -126,8 +116,14 @@ internal class SdkStoryboardProduction(
             require(expected.all { (key, value) -> sdkIdeText(board, key) == value }) {
                 "Sarga returned a receipt for a different storyboard action."
             }
-            require(request.action.shotId == null || board.path("shotId").textValue() == request.action.shotId) {
+            val selected = request.action.selection?.let { it.shotIds + it.entryIds } ?: listOfNotNull(request.action.shotId)
+            require(selected.isEmpty() || board.path("shotId").textValue() in selected) {
                 "Sarga returned a receipt for a different storyboard shot."
+            }
+            board.get("preview")?.let { preview ->
+                if (request.action.reviewPlan != null) require(sdkIdeText(preview, "actionRevision") == request.action.revision) {
+                    "Sarga returned a saved preview from another storyboard review."
+                }
             }
             val ref =
                 SdkReceiptRecord(
@@ -149,4 +145,22 @@ internal class SdkStoryboardProduction(
             "cancelled" -> OperationPhase.CANCELLED
             else -> error("Sarga returned an unknown storyboard production stage state: $state.")
         }
+}
+
+internal fun storyboardProductionPayload(request: StoryboardProductionRequest, id: String, authorizationRef: String): Map<String, Any> {
+    val action = request.action
+    val review = action.reviewPlan
+    val selection = action.selection
+    return request.board.payload(id) +
+            mapOf(
+                "actionId" to action.id,
+                "profileId" to action.profile,
+                "shotIds" to (selection?.shotIds ?: listOfNotNull(action.shotId)),
+                "review" to
+                    mapOf(
+                        "planId" to (review?.planId ?: action.id),
+                        "planRevision" to (review?.planRevision ?: action.revision),
+                        "authorizationRef" to authorizationRef,
+                    ),
+            ) + if (selection == null) emptyMap() else mapOf("actionRevision" to action.revision, "entryIds" to selection.entryIds)
 }

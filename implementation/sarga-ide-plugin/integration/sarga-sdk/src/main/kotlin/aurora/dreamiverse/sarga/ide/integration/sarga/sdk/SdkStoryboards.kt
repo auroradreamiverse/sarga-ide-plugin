@@ -8,6 +8,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkStoryboardAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionContext
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTimelinePage
@@ -103,7 +105,23 @@ internal class SdkStoryboards(
             ) {
                 return@sdkStoryboardResult channel.unsupported("board-scoped storyboard production")
             }
-            val payload = board.payload(id) + selection.shotId?.let { mapOf("shotId" to it) }.orEmpty()
+            val payload = buildMap {
+                putAll(board.payload(id))
+                selection.shotId?.let { put("shotId", it) }
+                selection.selection?.let { pin ->
+                    put("selection", buildMap {
+                        put("actionId", pin.actionId)
+                        put("actionRevision", pin.actionRevision)
+                        put("profileId", pin.profileId)
+                        put("profileRevision", pin.profileRevision)
+                        put("shotIds", pin.shotIds)
+                        put("entryIds", pin.entryIds)
+                        pin.sequenceId?.let { put("sequenceId", it) }
+                        pin.outputFormat?.let { put("outputFormat", it) }
+                    })
+                }
+            }
+            val wanted = selection.selection?.let { (it.shotIds + it.entryIds).distinct().singleOrNull() } ?: selection.shotId
             when (val response = requests(scope).query("storyboards.actions.list", payload)) {
                 is Result.Failure -> {
                     response
@@ -112,7 +130,7 @@ internal class SdkStoryboards(
                 is Result.Success -> {
                     Result.success(
                         response.value.items("items").map {
-                            action(it, id, board.identity, selection.shotId)
+                            action(it, id, board.identity, wanted)
                         },
                     )
                 }
@@ -195,6 +213,19 @@ internal class SdkStoryboards(
         require(sdkIdeText(row, "boardId") == id && sdkIdeText(row, "boardRevision") == revision && entry == shot) {
             "Sarga offered an action for a different storyboard or shot revision."
         }
+        val selected = row.get("selection")?.let { pin ->
+            require(sdkIdeText(pin, "boardId") == id && sdkIdeText(pin, "boardRevision") == revision)
+            StoryboardActionContext(id, revision, sdkIdeText(pin, "targetId"), sdkIdeText(pin, "workflowRef"),
+                sdkIdeText(pin, "graphRevision"), sdkIdeText(pin, "profileId"), sdkIdeText(pin, "profileRevision"), sdkIdeText(pin, "inputRevision"),
+                pin.strings("shotIds"), pin.strings("entryIds"), pin.required("producerBindings").properties().associate {
+                    it.key to checkNotNull(it.value.textValue())
+                })
+        }
+        val review = row.get("reviewPlan")?.let { StoryboardActionReview(sdkIdeText(it, "planId"), sdkIdeText(it, "planRevision")) }
+        require((selected == null) == (review == null) && (selected == null ||
+            selected.profileId == sdkIdeText(row, "profileId") && selected.workflowRef == sdkIdeText(row, "producingTarget") &&
+                (selected.shotIds + selected.entryIds).distinct().singleOrNull() == shot &&
+                review?.planRevision == sdkIdeText(row, "actionRevision"))) { "Sarga returned an inconsistent storyboard review." }
         return StoryboardAction(
             sdkIdeText(row, "actionId"),
             sdkIdeText(row, "actionRevision"),
@@ -203,6 +234,8 @@ internal class SdkStoryboards(
             sdkIdeText(row, "profileId"),
             sdkIdeText(row, "producingTarget"),
             sdkIdeDiagnostics(row, "prerequisites"),
+            review,
+            selected,
         )
     }
 

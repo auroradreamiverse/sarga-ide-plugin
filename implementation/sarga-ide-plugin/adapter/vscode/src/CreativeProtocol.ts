@@ -151,6 +151,20 @@ export interface StoryboardAction {
     readonly profile: string;
     readonly producingTarget: string;
     readonly prerequisites: readonly Diagnostic[];
+    readonly reviewPlan?: { readonly planId: string; readonly planRevision: string };
+    readonly selection?: {
+        readonly boardId: string;
+        readonly boardRevision: string;
+        readonly targetId: string;
+        readonly workflowRef: string;
+        readonly graphRevision: string;
+        readonly profileId: string;
+        readonly profileRevision: string;
+        readonly inputRevision: string;
+        readonly shotIds: readonly string[];
+        readonly entryIds: readonly string[];
+        readonly producerBindings: Readonly<Record<string, string>>;
+    };
 }
 
 export interface MediaView {
