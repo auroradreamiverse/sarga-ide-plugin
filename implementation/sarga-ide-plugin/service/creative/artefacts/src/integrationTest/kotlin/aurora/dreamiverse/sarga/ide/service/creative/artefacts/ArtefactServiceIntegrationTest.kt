@@ -28,35 +28,78 @@ class ArtefactServiceIntegrationTest {
     lateinit var root: Path
 
     @Test
-    fun `browses and opens the exact JAR produced by the installed SDK`() {
-        val target = target()
+    @EnabledIfEnvironmentVariable(named = "SARGA_LOTUSRING_PROJECT", matches = ".+")
+    fun browsesAndOpensTheExactLotusRingJarProducedByTheInstalledSdk() {
+        val target = lotusBand()
         SargaSdkAdapter().use { sdk ->
-            writeModel(sdk, target)
             val providers = success(sdk.bind(target))
             val artefacts = ArtefactService(providers.artefacts)
             val query = ArtefactQuery(target, "jar", null, null)
             assertTrue(success(artefacts.browse(query)).items.isEmpty())
 
             val grant = ActionGrant(target.workspace, "compile", true, target.graphFingerprint, "approved")
-            val request = BuildRequest(target, "main", "model", "jvm", "any", null, "compile", grant)
+            val request = BuildRequest(target, target.target, "model", "jvm", "any", null, "compile", grant)
             val operation = providers.build.build(request)
-            val archive = operation.events().use { events ->
-                checkNotNull(success(checkNotNull(events.toList().last().terminal)).primary)
-            }
+            val archive =
+                operation.events().use { events ->
+                    checkNotNull(success(checkNotNull(events.toList().last().terminal)).primary)
+                }
             val listed = success(artefacts.browse(query.copy(producer = operation.id)))
             assertEquals(archive, listed.items.single().ref)
             assertNull(listed.items.single().representation)
             assertNull(listed.next)
             assertTrue(success(artefacts.browse(query.copy(format = "plan"))).items.isEmpty())
-            assertTrue(success(artefacts.browse(query.copy(target = target.copy(graphFingerprint = "new")))).items.isEmpty())
+            assertTrue(
+                success(artefacts.browse(query.copy(target = target.copy(graphFingerprint = "new")))).items.isEmpty(),
+            )
 
             val preview = success(artefacts.open(archive))
             assertEquals(archive, preview.ref)
             assertFalse(preview.reconstructed)
-            assertTrue(checkNotNull(preview.representation).lineSequence().any { it == "example/MainModel.class" })
+            assertTrue(checkNotNull(preview.representation).lineSequence().any { it.endsWith("/LotusBandModel.class") })
 
             Files.writeString(Path.of(archive.uri), "new revision")
             assertEquals("artefact.modified", (artefacts.open(archive) as Result.Failure).diagnostics.single().code)
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_ARTEFACT_PROJECT", matches = ".+")
+    fun preservesReceiptPagesAndOpensTheRetainedUnrealMap() {
+        val project = Path.of(checkNotNull(System.getenv("SARGA_UNREAL_ARTEFACT_PROJECT"))).toRealPath()
+        val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
+        val workspace = WorkspaceRef("course-artefacts", project.toUri(), 1)
+        val target =
+            TargetRef(
+                workspace,
+                ":",
+                "course",
+                sdk,
+                digest(project.resolve("sarga.project.json")),
+                SourceDialect.KOTLIN,
+            )
+        SargaSdkAdapter().use { adapter ->
+            val service = ArtefactService(success(adapter.bind(target)).artefacts)
+            val query = ArtefactQuery(target, "sarga.artifact.uri", null, null, limit = 1)
+            val first = success(service.browse(query))
+            val next = checkNotNull(first.next)
+            val second = success(service.browse(query.copy(cursor = next)))
+            assertEquals(first.revision, second.revision)
+            assertTrue(first.items.none { it.ref == second.items.single().ref })
+
+            val map = success(service.browse(query.copy(stageId = "map"))).items.single()
+            val operation = checkNotNull(map.metadata["operationId"])
+            val provider = checkNotNull(map.metadata["producerId"])
+            val scope = query.copy(operationId = operation, producerId = provider, stageId = "map")
+            val scoped = success(service.browse(scope)).items.single()
+            assertEquals(map.ref, scoped.ref)
+            assertEquals("map", scoped.metadata["stageId"])
+            assertNull(scoped.representation)
+            val preview = success(service.open(scoped.ref))
+            assertEquals(scoped.ref, preview.ref)
+            assertEquals("Unreal map", preview.metadata["nativeKind"])
+            assertEquals(preview.ref.identity, digest(Path.of(preview.ref.uri)))
+            assertTrue(success(service.browse(scope.copy(stageId = "missing-stage"))).items.isEmpty())
         }
     }
 
@@ -77,6 +120,8 @@ class ArtefactServiceIntegrationTest {
             assertEquals("artefact.metadata-only", preview.diagnostics.single().code)
             val other = ref.copy(target = target.copy(workspace = target.workspace.copy(revision = 2)))
             assertEquals("artefact.workspace", (artefacts.open(other) as Result.Failure).diagnostics.single().code)
+            val stale = ArtefactQuery(checkNotNull(other.target), null, null, null)
+            assertEquals("artefact.workspace", (artefacts.browse(stale) as Result.Failure).diagnostics.single().code)
         }
     }
 
@@ -84,6 +129,30 @@ class ArtefactServiceIntegrationTest {
         val sdk = System.getenv("SARGA_SDK_EXECUTABLE")
         return TargetRef(WorkspaceRef("artefacts", root.toUri(), 1), ":", "main", sdk, "graph", SourceDialect.KOTLIN)
     }
+
+    private fun lotusBand(): TargetRef {
+        val source = Path.of(checkNotNull(System.getenv("SARGA_LOTUSRING_PROJECT"))).resolve("lotus-ring")
+        val project = Files.createDirectory(root.resolve("lotus-band")).toRealPath()
+        val files =
+            listOf("sarga.build.json", "sarga.run.json", "sarga.project.json", "blender-package.local.properties")
+        files.forEach { file -> Files.copy(source.resolve(file), project.resolve(file)) }
+        Files.walk(source.resolve("src")).use { paths ->
+            paths.forEach { path -> Files.copy(path, project.resolve(source.relativize(path))) }
+        }
+        val workspace = WorkspaceRef("lotus-artefact", project.toUri(), 1)
+        val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
+        return TargetRef(
+            workspace,
+            ":",
+            "band",
+            sdk,
+            digest(project.resolve("sarga.project.json")),
+            SourceDialect.KOTLIN,
+        )
+    }
+
+    private fun digest(file: Path): String =
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)))
 
     private fun writeModel(sdk: SargaSdkAdapter, target: TargetRef) {
         val request = ScaffoldRequest(
