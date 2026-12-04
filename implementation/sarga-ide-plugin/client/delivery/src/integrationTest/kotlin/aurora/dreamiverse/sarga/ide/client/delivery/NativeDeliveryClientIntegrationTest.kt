@@ -20,40 +20,60 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
-@EnabledIfEnvironmentVariable(named = "SARGA_COURSE_DELIVERY_PROJECT", matches = ".+")
 class NativeDeliveryClientIntegrationTest {
     @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_COURSE_DELIVERY_PROJECT", matches = ".+")
     fun reopensOneCourseExportFromItsRetainedReceiptInAFreshHost() =
-        withCourse { target, export ->
-            val submitted = publish(target)
-            val native = checkNotNull(submitted.native)
-            val packageName = checkNotNull(submitted.plan.native).packages.single().artifactName
-            val output = Path.of(checkNotNull(native.destination)).resolve("packages").resolve(packageName)
-            val source =
-                submitted.plan.request.outputs
-                    .single()
-            assertEquals(-1L, Files.mismatch(Path.of(source.uri), output))
+        verifyExport("SARGA_COURSE_DELIVERY_PROJECT", "sarga-plan-archive", "plan.jar")
 
-            withSdk(target) { _, client ->
-                assertEquals(submitted, success(client.status(submitted)))
-                val differentKey = submitted.copy(native = native.copy(idempotencyKey = "another-review"))
-                val rejected = client.status(differentKey) as Result.Failure
-                assertEquals("delivery.receipt", rejected.diagnostics.single().code)
-                Files.list(export).use { assertEquals(1L, it.count()) }
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    fun exportsAndReopensTheExactCookedCoursePackage() =
+        verifyExport("SARGA_PACKAGE_ARTEFACT_PROJECT", "unreal-cooked-file", "Course-Mac.pak")
 
-                Files.writeString(output, "The exported copy was modified after publication.")
-                val changed = success(client.status(submitted))
-                assertEquals("unknown", changed.status)
-                assertEquals(native.id, changed.native?.id)
-                assertEquals(native.idempotencyKey, changed.native?.idempotencyKey)
-                assertEquals("The exported copy was modified after publication.", Files.readString(output))
-            }
+    private fun verifyExport(
+        fixture: String,
+        format: String,
+        packageName: String,
+    ) = withCourse(fixture, format) { target, export ->
+        val submitted = publish(target, format, packageName)
+        val native = checkNotNull(submitted.native)
+        assertEquals(packageName, checkNotNull(submitted.plan.native).packages.single().artifactName)
+        val output = Path.of(checkNotNull(native.destination)).resolve("packages").resolve(packageName)
+        val source =
+            submitted.plan.request.outputs
+                .single()
+        assertEquals(-1L, Files.mismatch(Path.of(source.uri), output))
+
+        withSdk(target) { _, client ->
+            assertEquals(submitted, success(client.status(submitted)))
+            val differentKey = submitted.copy(native = native.copy(idempotencyKey = "another-review"))
+            val rejected = client.status(differentKey) as Result.Failure
+            assertEquals("delivery.receipt", rejected.diagnostics.single().code)
+            Files.list(export).use { assertEquals(1L, it.count()) }
+
+            Files.writeString(output, "The exported copy was modified after publication.")
+            val changed = success(client.status(submitted))
+            assertEquals("unknown", changed.status)
+            assertEquals(native.id, changed.native?.id)
+            assertEquals(native.idempotencyKey, changed.native?.idempotencyKey)
+            assertEquals("The exported copy was modified after publication.", Files.readString(output))
         }
+    }
 
-    private fun publish(target: TargetRef): DeliveryReceipt =
+    private fun publish(
+        target: TargetRef,
+        format: String,
+        packageName: String,
+    ): DeliveryReceipt =
         withSdk(target) { providers, client ->
-            val packages = success(providers.artefacts.browse(ArtefactQuery(target, PLAN_ARCHIVE, null, null)))
-            val selected = packages.items.first { it.metadata["availability"] == "current" }.ref
+            val packages = success(providers.artefacts.browse(ArtefactQuery(target, format, null, null)))
+            val selected =
+                packages.items
+                    .first {
+                        it.metadata["availability"] == "current" &&
+                            Path.of(it.ref.uri).fileName.toString() == packageName
+                    }.ref
             val output = success(providers.artefacts.open(selected)).ref
             assertEquals(selected, output)
             val channels = success(client.channels(target))
@@ -73,8 +93,12 @@ class NativeDeliveryClientIntegrationTest {
             submitted
         }
 
-    private fun withCourse(run: (TargetRef, Path) -> Unit) {
-        val root = Path.of(checkNotNull(System.getenv("SARGA_COURSE_DELIVERY_PROJECT"))).toRealPath()
+    private fun withCourse(
+        fixture: String,
+        format: String,
+        run: (TargetRef, Path) -> Unit,
+    ) {
+        val root = Path.of(checkNotNull(System.getenv(fixture))).toRealPath()
         val declaration = root.resolve("sarga.run.json")
         val original = Files.readAllBytes(declaration)
         val export = Files.createTempDirectory(root, "course-client-export-")
@@ -85,8 +109,8 @@ class NativeDeliveryClientIntegrationTest {
             Files.writeString(
                 declaration,
                 """{"deliveryChannels":[
-                   {"id":"course-local","provider":"local","destination":"${export.fileName}","formats":["$PLAN_ARCHIVE"]},
-                   {"id":"course-steam","provider":"steam","formats":["$PLAN_ARCHIVE"]}
+                   {"id":"course-local","provider":"local","destination":"${export.fileName}","formats":["$format"]},
+                   {"id":"course-steam","provider":"steam","formats":["$format"]}
                    ]}""",
             )
             run(target, export)
@@ -112,8 +136,4 @@ class NativeDeliveryClientIntegrationTest {
             is Result.Success -> result.value
             is Result.Failure -> error(result.diagnostics.joinToString { "${it.code}: ${it.message}" })
         }
-
-    private companion object {
-        const val PLAN_ARCHIVE = "sarga-plan-archive"
-    }
 }
