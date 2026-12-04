@@ -9,6 +9,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaFrame
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkMediaAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -83,7 +84,9 @@ class SdkMediaIntegrationTest {
             val grant = ActionGrant(target.workspace, "media.render", true, target.graphFingerprint, "reviewed scene")
             val request = MediaRequest(target, scene.ref, "beauty", 0, 0, null, grant)
 
-            assertTrue(courseValue(providers.artefacts.open(scene.ref)).metadata.containsKey("workflowGraphRevision"))
+            val opened = courseValue(providers.artefacts.open(scene.ref))
+            val graphRevision = opened.metadata.getValue("workflowGraphRevision")
+            verifyRangeDiscovery(providers.media, request, graphRevision)
             val reversed = sdkTerminal(providers.media.render(request.copy(firstFrame = 1))) as Result.Failure
             assertEquals("media.range", reversed.diagnostics.single().code)
             val unreviewed =
@@ -141,6 +144,39 @@ class SdkMediaIntegrationTest {
             val stale = plan.copy(review = review.copy(planRevision = "stale-${review.planRevision}"))
             val handoff = providers.media.openMedia(ReviewedMediaHandoff(stale, grant)) as Result.Failure
             assertEquals("media.handoff-review", handoff.diagnostics.single().code)
+        }
+    }
+
+    private fun verifyRangeDiscovery(
+        media: SdkMediaAccess,
+        request: MediaRequest,
+        revision: String,
+    ) {
+        val premature = media.renderOptions(request) as Result.Failure
+        assertEquals("media.render-selection", premature.diagnostics.single().code)
+        val selection = request.copy(variant = null, firstFrame = null, lastFrame = null, grant = null)
+        when (val options = media.renderOptions(selection)) {
+            is Result.Success -> {
+                val product = options.value.single { it.product == "main" && it.profile == "sarga.blender.render-tool" }
+                assertEquals(revision, product.graphRevision)
+                assertTrue("beauty" in product.planes)
+                val frame = product.ranges.first().start
+                val range = selection.copy(firstFrame = frame, lastFrame = frame, renderChoice = product)
+                val reviewed = courseValue(media.renderOptions(range)).single()
+                assertEquals(product, reviewed.copy(review = product.review))
+                assertTrue(checkNotNull(reviewed.review).planRevision.isNotBlank())
+            }
+
+            is Result.Failure -> {
+                val diagnostic = options.diagnostics.single()
+                assertTrue("eaa2383971fc" in request.target.sdk, diagnostic.message)
+                assertEquals("RENDER_OPTIONS_UNAVAILABLE", diagnostic.code)
+                assertTrue(
+                    diagnostic.message == "Render discovery cannot publish progress." ||
+                        diagnostic.message.startsWith("pipeline :review-frame / stage render-review/render / :pl-"),
+                    diagnostic.message,
+                )
+            }
         }
     }
 
