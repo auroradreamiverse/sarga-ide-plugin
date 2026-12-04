@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
@@ -142,6 +143,52 @@ class SdkStoryboardIntegrationTest {
             assertEquals(2, recorded.toSet().size)
             val shot = value(boards.openBoard(board)).shots.single { it.id == "arrival" }
             assertTrue(shot.media.mapNotNull { it.receiptId }.containsAll(recorded))
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_STORYBOARD_PRODUCTION_PROJECT", matches = ".+")
+    fun rejectsChangedArrivalReviewsAndReopensTheOriginalSavedFrames() {
+        val target = arrivalTarget("SARGA_UNREAL_STORYBOARD_PRODUCTION_PROJECT")
+        val grant = ActionGrant(target.workspace, "storyboard.run", true, target.graphFingerprint, "reviewed Arrival")
+        val selected =
+            SargaSdkAdapter().use { adapter ->
+                val boards = value(adapter.bind(target)).storyboards
+                val board = value(boards.boards(target, null)).items.single { it.title == "Arrival" }.board
+                val before = value(boards.openBoard(board))
+                val action =
+                    value(boards.actions(StoryboardActionQuery(board, "arrival"))).single {
+                        it.id == "unreal.game.animatic"
+                    }
+                val review = checkNotNull(action.review)
+                val approved = StoryboardProductionRequest(board, action, grant)
+                val wrongSequence = action.copy(review = review.copy(sequenceId = "unlisted-sequence"))
+                val unspecified = courseTerminal(boards.run(board, grant)) as Result.Failure
+                assertEquals("storyboard.action-required", unspecified.diagnostics.single().code)
+
+                val invalid =
+                    listOf(
+                        approved.copy(grant = grant.copy(trusted = false)) to "storyboard.unapproved",
+                        approved.copy(action = action.copy(profile = "unlisted-profile")) to
+                            "STORYBOARD_PRODUCTION_STALE",
+                        approved.copy(action = action.copy(revision = "0".repeat(64))) to "STORYBOARD_PRODUCTION_STALE",
+                        approved.copy(action = wrongSequence) to "STORYBOARD_PRODUCTION_STALE",
+                    )
+                for ((request, code) in invalid) {
+                    val terminal = boards.produce(request).events().use { it.toList().last() }
+                    assertEquals(OperationPhase.FAILED, terminal.phase)
+                    assertEquals(code, (terminal.terminal as Result.Failure).diagnostics.single().code)
+                    assertTrue(terminal.outputs.isEmpty())
+                }
+                before
+            }
+        val original = selected.shots.single { it.id == "arrival" }.savedPreviews
+        assertTrue(original.isNotEmpty())
+        SargaSdkAdapter().use { reopened ->
+            val boards = value(reopened.bind(target)).storyboards
+            val current = value(boards.openBoard(selected.board))
+            assertEquals(selected.revision, current.revision)
+            assertEquals(original, current.shots.single { it.id == "arrival" }.savedPreviews)
         }
     }
 
