@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeBuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.fasterxml.jackson.databind.JsonNode
@@ -53,6 +54,17 @@ internal class SdkBuildCatalogue {
             stages = action.strings("stages"),
             prerequisites = sdkIdeDiagnostics(action, "prerequisites"),
             selectionFingerprint = fingerprint(target, projectRoot, action),
+            native = action.get("native")?.let(::nativeAction),
+        )
+
+    private fun nativeAction(record: JsonNode): NativeBuildAction =
+        NativeBuildAction(
+            sdkIdeText(record, "engine"),
+            sdkIdeText(record, "engineBaseline"),
+            sdkIdeText(record, "role"),
+            sdkIdeText(record, "toolchainRevision"),
+            record.strings("entryIds"),
+            record.strings("inputIds"),
         )
 
     private fun fingerprint(
@@ -74,6 +86,7 @@ internal class SdkBuildCatalogue {
                 identityFields.map { sdkIdeText(action, it) },
                 action.strings("roleIds"),
                 action.strings("stages"),
+                action.get("native"),
             )
         val bytes = sdkIdeJson.writeValueAsBytes(selection)
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))

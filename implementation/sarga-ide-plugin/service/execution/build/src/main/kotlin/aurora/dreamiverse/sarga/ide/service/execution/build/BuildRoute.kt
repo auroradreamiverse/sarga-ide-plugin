@@ -11,17 +11,37 @@ internal class BuildRoute {
     fun gradleRequest(request: BuildRequest): Result<GradleTaskRequest?> {
         val declared = request.declaredAction
         return when {
-            !approved(request) -> failure("build.unapproved", "Approve the exact target and build action.")
+            !approved(request) -> {
+                failure("build.unapproved", "Approve the exact target and build action.")
+            }
 
-            !complete(request) -> failure("build.selection", "Choose a complete build target, variant and platform.")
+            !complete(request) -> {
+                failure("build.selection", "Choose a complete build target, variant and platform.")
+            }
 
             declared?.matches(
                 request,
-            ) == false -> failure("build.selection", "Select the exact SDK action offered for this build.")
+            ) == false -> {
+                failure("build.selection", "Select the exact SDK action offered for this build.")
+            }
 
-            declared != null || request.action == "compile" -> Result.success(null)
+            request.inputReceipts.orEmpty().keys !=
+                declared
+                    ?.native
+                    ?.inputIds
+                    .orEmpty()
+                    .toSet()
+            -> {
+                failure("build.inputs", "Choose a saved SDK receipt for every input in the selected build action.")
+            }
 
-            else -> gradleTask(request)
+            declared != null || request.action == "compile" -> {
+                Result.success(null)
+            }
+
+            else -> {
+                gradleTask(request)
+            }
         }
     }
 

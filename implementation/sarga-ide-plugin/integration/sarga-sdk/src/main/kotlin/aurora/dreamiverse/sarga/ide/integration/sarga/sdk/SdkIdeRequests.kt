@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DiagnosticLocation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DiagnosticResolution
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunReview
@@ -183,8 +184,18 @@ internal fun sdkIdeDiagnostic(node: JsonNode): Diagnostic {
         resolution = node.get("resolution")?.let(::sdkDiagnosticResolution),
         diagnosticId = node.path("diagnosticId").textValue(),
         fixIds = if (node.has("fixIds")) node.strings("fixIds") else emptyList(),
+        sourceLocation =
+            node.path("source").path("file").textValue()?.let { file ->
+                val source = node.path("source")
+                DiagnosticLocation(file, source.path("line").integralInt(), source.path("column").integralInt())
+            },
+        logReferences =
+            node.get("logRefs")?.let { node.strings("logRefs") }
+                ?: listOfNotNull(node.path("logRef").textValue()),
     )
 }
+
+private fun JsonNode.integralInt(): Int? = intValue().takeIf { isIntegralNumber && canConvertToInt() }
 
 private fun sdkDiagnosticResolution(node: JsonNode): DiagnosticResolution {
     val selection = node.required("requiredSelection")

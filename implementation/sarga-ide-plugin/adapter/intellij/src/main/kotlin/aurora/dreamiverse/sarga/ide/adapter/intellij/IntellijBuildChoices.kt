@@ -1,5 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
@@ -49,26 +51,61 @@ internal class IntellijBuildChoices(
         action: BuildAction,
     ): BuildRequest? {
         check(action.prerequisites.isEmpty()) { action.prerequisites.joinToString("\n") { it.message } }
+        val inputs = buildInputs(target, action) ?: return null
+        val draft =
+            BuildRequest(
+                target,
+                action.variant,
+                action.roles.first(),
+                action.platform,
+                action.architecture,
+                action.profile,
+                action.id,
+                ActionGrant(target.workspace, action.id, false, "", ""),
+                action,
+                inputs,
+            )
         val detail =
-            listOf(
-                "${target.module} · ${target.target}",
-                label(action),
-                "${action.roles.joinToString()} · ${action.toolchain}",
-                action.stages.joinToString(" → "),
-                action.inputRevision,
-            ).joinToString("\n")
-        val grant = requests.review(target.workspace, action.id, action.selectionFingerprint, detail) ?: return null
-        return BuildRequest(
-            target,
-            action.variant,
-            action.roles.first(),
-            action.platform,
-            action.architecture,
-            action.profile,
-            action.id,
-            grant,
-            action,
-        )
+            buildList {
+                add("${target.module} · ${target.target}")
+                add(label(action))
+                add("${action.roles.joinToString()} · ${action.toolchain}")
+                add(action.stages.joinToString(" → "))
+                add(action.inputRevision)
+                action.native?.let { add("${it.engineBaseline} · ${it.toolchainRevision}") }
+                inputs.forEach { (slot, receipt) -> add("$slot · ${receipt.receiptId} · ${receipt.identity}") }
+            }.joinToString("\n")
+        return requests
+            .review(
+                target.workspace,
+                action.id,
+                draft.approvalFingerprint,
+                detail,
+            )?.let { draft.copy(grant = it) }
+    }
+
+    private suspend fun buildInputs(
+        target: TargetRef,
+        action: BuildAction,
+    ): Map<String, ArtefactRef>? {
+        val slots = action.native?.inputIds.orEmpty()
+        val receipts =
+            if (slots.isEmpty()) {
+                emptyList()
+            } else {
+                readSavedArtefacts(requests, target).filter { it.isAvailable() && it.ref.receiptId != null }.also {
+                    check(it.isNotEmpty()) { "Run the producing stage to publish the required SDK input receipts." }
+                }
+            }
+        val selections = linkedMapOf<String, ArtefactRef>()
+        for (slot in slots) {
+            val choice =
+                requests.choose("Sarga Build Input · $slot", receipts) {
+                    "${it.ref.receiptId} · ${it.ref.format} · ${it.ref.uri}"
+                } ?: return null
+            selections[slot] = choice.ref
+        }
+        return selections
     }
 
     private fun label(action: BuildAction): String =

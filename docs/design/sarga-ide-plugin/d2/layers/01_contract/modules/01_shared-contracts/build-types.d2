@@ -15,6 +15,7 @@ BuildAction: "«record»\nBuildAction" {
   "+ id, variant, roles, platform, architecture": ""
   "+ profile, toolchain, inputRevision": ""
   "+ stages, prerequisites, selectionFingerprint": ""
+  "+ native: NativeBuildAction?": ""
   "+ matches(request) → Boolean": ""
 }
 
@@ -37,6 +38,7 @@ BuildRequest: "«record»\nBuildRequest" {
   "+ action: String": ""
   "+ grant: ActionGrant": ""
   "+ declaredAction: BuildAction?": ""
+  "+ inputReceipts: Map<String, ArtefactRef>?": ""
   "+ approvalFingerprint: String": ""
 }
 
@@ -55,3 +57,11 @@ BuildOutput -> BuildRequest: "uses" {style.stroke-width: 2}
 BuildPort -> BuildActionAccess: "extends"
 BuildActionAccess -> BuildAction: "lists"
 BuildRequest -> BuildAction: "binds the reviewed action"
+
+NativeBuildAction: "NativeBuildAction" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ engine, engineBaseline, role, toolchainRevision": ""
+  "+ entryIds, inputIds: List<String>": ""
+}
+BuildAction -> NativeBuildAction: "binds the SDK toolchain and input slots"

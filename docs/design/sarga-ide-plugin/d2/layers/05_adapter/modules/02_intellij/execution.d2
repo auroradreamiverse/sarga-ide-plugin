@@ -72,6 +72,7 @@ IntellijBuildChoices: "IntellijBuildChoices" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ choose(target, fallback) → BuildRequest?": ""
   "- review(target, action) → BuildRequest?": ""
+  "- buildInputs(target, action) → Map<String, ArtefactRef>?": ""
 }
 
 BuildChoice: "«record»\nIntellijBuildChoices.Choice" {

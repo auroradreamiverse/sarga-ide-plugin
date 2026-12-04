@@ -14,6 +14,7 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
  * @property stages The stages advertised for the action.
  * @property prerequisites Diagnostics to resolve before starting the action.
  * @property selectionFingerprint The approval identity for this action and target.
+ * @property native Engine, toolchain revision, launch entries and required saved input slots.
  */
 data class BuildAction(
     val id: String,
@@ -27,6 +28,7 @@ data class BuildAction(
     val stages: List<String>,
     val prerequisites: List<Diagnostic>,
     val selectionFingerprint: String,
+    val native: NativeBuildAction? = null,
 ) {
     /** Checks the request fields shared with the one-shot and Gradle build routes. */
     fun matches(request: BuildRequest): Boolean =

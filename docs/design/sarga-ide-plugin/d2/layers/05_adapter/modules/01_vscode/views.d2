@@ -5,7 +5,8 @@ direction: down
 
 VsCodeRunDebugViews: "VsCodeRunDebugViews" {
   shape: class
-  "- chooseBuild(target) → BuildRequest?": ""
+  "- chooseBuild(target, destination) → BuildRequest?": ""
+  "- buildInputs(target, action) → Map<String, ArtefactRef>?": ""
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ bind()": ""
   "- buildAndRun(location, debug)": ""

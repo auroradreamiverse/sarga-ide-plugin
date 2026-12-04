@@ -17,4 +17,6 @@ data class ArtefactRef(
     val receiptId: String? = null,
     val nativeOperationId: String? = null,
     val launch: LaunchArtefact? = null,
+    /** Stage and inputs reported by the SDK for a native build receipt. */
+    val buildEvidence: BuildReceiptEvidence? = null,
 )

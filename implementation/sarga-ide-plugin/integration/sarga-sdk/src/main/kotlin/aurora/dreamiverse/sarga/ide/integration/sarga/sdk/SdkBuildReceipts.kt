@@ -2,9 +2,12 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildReceiptEvidence
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchArtefact
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeBuildReport
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import com.fasterxml.jackson.databind.JsonNode
 import java.net.URI
 import java.nio.file.Files
@@ -30,10 +33,7 @@ internal class SdkBuildReceipts(
             val previous = recorded[id]
             require(previous == null || previous == receipt) { "Sarga changed an already published build receipt." }
             if (previous == null) {
-                val path = Path.of(receipt.ref.uri).toRealPath()
-                require(artefactDigest(path) == receipt.ref.identity) {
-                    "The build output differs from its SDK receipt."
-                }
+                verify(receipt.ref)
                 recorded[id] = receipt
                 channel.artefacts.record(receipt.ref)
             }
@@ -68,6 +68,17 @@ internal class SdkBuildReceipts(
         return ref
     }
 
+    private fun verify(ref: ArtefactRef) {
+        if (ref.buildEvidence?.directory == true) {
+            val result = SdkSavedReceipts(channel).open(scope, ref)
+            require(result is Result.Success) { "The SDK could not verify the native build directory receipt." }
+        } else {
+            require(
+                artefactDigest(Path.of(ref.uri)) == ref.identity,
+            ) { "The build output differs from its SDK receipt." }
+        }
+    }
+
     private fun decode(node: JsonNode): Receipt {
         val target = request.target
         require(
@@ -76,15 +87,29 @@ internal class SdkBuildReceipts(
         ) { "Sarga returned a receipt for a different build selection." }
         val uri = URI(sdkIdeText(node, "uri"))
         val path = Path.of(uri).toRealPath()
-        require(path.startsWith(scope.root) && Files.isRegularFile(path)) {
-            "The build receipt must identify a file in its Sarga project."
-        }
+        val owned = path == Path.of(uri) && path.startsWith(scope.root) && path != scope.root
+        val directory = node.path("directory").asBoolean() || node.path("workflow").path("directory").asBoolean()
+        val materialized = if (directory) Files.isDirectory(path) else Files.isRegularFile(path)
+        require(owned && materialized) { "The build receipt must identify an output in its Sarga project." }
         val digest = sdkIdeText(node, "digest")
         require(digest.matches(sha256)) { "Sarga returned an invalid build receipt digest." }
         val production = sdkIdeText(node, "producedOrReused")
         require(production == "produced" || production == "reused") {
             "Sarga returned an invalid build receipt production state."
         }
+        val evidence =
+            request.declaredAction?.native?.let { native ->
+                val report =
+                    if (directory) {
+                        null
+                    } else {
+                        SdkNativeBuildReport(
+                            scope.root,
+                            native.engineBaseline,
+                        ).read(path, digest)
+                    }
+                node.buildReceiptEvidence(directory, report)
+            }
         val ref =
             ArtefactRef(
                 uri,
@@ -96,8 +121,29 @@ internal class SdkBuildReceipts(
                 sdkIdeText(node, "receiptId"),
                 nativeId,
                 node.launchArtefact(),
+                evidence,
             )
         return Receipt(ref, production == "reused")
+    }
+
+    private fun JsonNode.buildReceiptEvidence(
+        directory: Boolean,
+        report: NativeBuildReport?,
+    ): BuildReceiptEvidence {
+        val version = required("formatVersion")
+        require(version.isInt && version.intValue() > 0) { "Sarga returned an invalid build output version." }
+        val stage = sdkIdeText(this, "stageId")
+        val toolchain = sdkIdeText(this, "toolchainId")
+        require(toolchain == request.declaredAction?.toolchain) { "Sarga returned a different build toolchain." }
+        return BuildReceiptEvidence(
+            stage,
+            toolchain,
+            version.intValue(),
+            strings("sourceRefs").map(::URI),
+            strings("dependencyReceiptIds"),
+            directory,
+            report,
+        )
     }
 
     private data class Receipt(

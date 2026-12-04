@@ -16,6 +16,10 @@ data class Diagnostic(
     val diagnosticId: String? = null,
     /** Reviewed quick fixes offered for this diagnostic. */
     val fixIds: List<String> = emptyList(),
+    /** Original provider evidence when it does not supply a versioned editor source span. */
+    val sourceLocation: DiagnosticLocation? = null,
+    /** Native log references returned alongside the diagnostic. */
+    val logReferences: List<String> = emptyList(),
 )
 
 /**

@@ -101,3 +101,21 @@ SdkIdeOperation -> SdkIdeRequests: "observes and cancels in the pinned host"
 SdkBuildReceipts -> SdkBuildScope: "checks native target attribution"
 SdkOperation -> SdkIdeOperation: "requests cancellation"
 SdkBuildReceipts -> Receipt: "records and validates"
+
+SdkNativeBuildReview: "SdkNativeBuildReview" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ fields(request, action, scope) → Result<Map<String, Any>>": ""
+  "- pins(scope, slots)": ""
+  "- revision(action, inputs)": ""
+}
+
+SdkNativeBuildReport: "SdkNativeBuildReport" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(file, expectedDigest) → NativeBuildReport?": ""
+  "- verifiedJson(file, expectedDigest)": ""
+  "- report(record)": ""
+}
+SdkNativeBuild -> SdkNativeBuildReview: "verifies inputs and binds the SDK review"
+SdkBuildReceipts -> SdkNativeBuildReport: "checks and decodes the published report"

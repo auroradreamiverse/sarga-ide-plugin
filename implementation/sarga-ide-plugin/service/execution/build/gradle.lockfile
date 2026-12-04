@@ -2,10 +2,10 @@
 # Manual edits can break the build and are not advised.
 # This file is expected to be part of source control.
 # To regenerate this file, run: ./gradlew :sarga-ide-plugin:execution.build:dependencies --write-locks
-com.fasterxml.jackson.core:jackson-annotations:2.21=integrationTestRuntimeClasspath
-com.fasterxml.jackson.core:jackson-core:2.21.8=integrationTestRuntimeClasspath
-com.fasterxml.jackson.core:jackson-databind:2.21.8=integrationTestRuntimeClasspath
-com.fasterxml.jackson:jackson-bom:2.21.8=integrationTestRuntimeClasspath
+com.fasterxml.jackson.core:jackson-annotations:2.21=integrationTestCompileClasspath,integrationTestRuntimeClasspath
+com.fasterxml.jackson.core:jackson-core:2.21.8=integrationTestCompileClasspath,integrationTestRuntimeClasspath
+com.fasterxml.jackson.core:jackson-databind:2.21.8=integrationTestCompileClasspath,integrationTestRuntimeClasspath
+com.fasterxml.jackson:jackson-bom:2.21.8=integrationTestCompileClasspath,integrationTestRuntimeClasspath
 org.apiguardian:apiguardian-api:1.1.2=integrationTestCompileClasspath,testCompileClasspath
 org.gradle:gradle-tooling-api:9.7.0=integrationTestRuntimeClasspath
 org.jacoco:org.jacoco.agent:0.8.15=jacocoAgent,jacocoAnt

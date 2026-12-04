@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import { readSavedArtefacts } from "./SavedArtefacts";
 import { serverCommand } from "./PackagedServers";
@@ -109,12 +109,41 @@ export class VsCodeRunDebugViews {
         if (action.prerequisites.length) throw new Error(action.prerequisites.map(item => item.message).join("\n"));
         const role = action.roles[0];
         if (!role) throw new Error("The SDK did not return a role for this build.");
-        const grant = await reviewGrant(target.workspace, action.id, action.selectionFingerprint,
-            "Build the selected SDK action?", `${target.module} · ${target.target}\n${chosen.description}\n${chosen.detail}\n${action.inputRevision}`);
+        const inputReceipts = await this.buildInputs(target, action);
+        if (!inputReceipts) return undefined;
+        const game = action.native;
+        const lines = [
+            `${target.module} · ${target.target}`,
+            chosen.description, chosen.detail, action.inputRevision,
+            game && `${game.engineBaseline} · ${game.toolchainRevision}`,
+            ...Object.entries(inputReceipts).map(([slot, receipt]) => `${slot} · ${receipt.receiptId} · ${receipt.identity}`),
+        ];
+        const grant = await reviewGrant(target.workspace, action.id, buildFingerprint(action, inputReceipts),
+            "Build the selected SDK action?", lines.filter(Boolean).join("\n"));
         return grant && {
             target, action: action.id, variant: action.variant, role, platform: action.platform,
-            architecture: action.architecture, profile: action.profile, declaredAction: action, grant,
+            architecture: action.architecture, profile: action.profile, declaredAction: action, inputReceipts, grant,
         };
+    }
+
+    private async buildInputs(target: TargetRef, action: BuildAction): Promise<Record<string, ArtefactRef> | undefined> {
+        const slots = action.native?.inputIds ?? [];
+        if (slots.length === 0) return {};
+        const current = (await readSavedArtefacts(this.requests, target))
+            .filter(({ ref, metadata }) => ref.receiptId && metadata.availability === "current");
+        if (current.length === 0) throw new Error("Run the producing stage to publish the required SDK input receipts.");
+        const inputs: Array<[string, ArtefactRef]> = [];
+        for (const slot of slots) {
+            const chosen = await vscode.window.showQuickPick(current.map(({ ref }) => ({
+                label: ref.receiptId ?? ref.format,
+                description: ref.format,
+                detail: ref.uri,
+                ref,
+            })), { title: `Sarga build input · ${slot}` });
+            if (!chosen) return undefined;
+            inputs.push([slot, chosen.ref]);
+        }
+        return Object.fromEntries(inputs);
     }
 
     private async buildAndRun(location: unknown, debug: boolean): Promise<void> {
@@ -351,4 +380,19 @@ function runLabel(run: RunRef): string {
 function runLocation(run: RunRef): string {
     const native = run.nativeBinding;
     return [native?.destinationId ?? run.destinationId, native?.worldId].filter(Boolean).join(" · ");
+}
+
+
+// Matches the shared BuildRequest approval identity for already selected receipt pins.
+function buildFingerprint(action: BuildAction, inputs: Readonly<Record<string, ArtefactRef>>): string {
+    const slots = Object.keys(inputs).sort();
+    if (slots.length === 0) return action.selectionFingerprint;
+    const digest = createHash("sha256").update(action.selectionFingerprint);
+    for (const slot of slots) {
+        const receipt = inputs[slot];
+        for (const field of [slot, receipt.receiptId ?? "", receipt.identity]) {
+            digest.update(`${Buffer.byteLength(field, "utf8")}:`).update(field, "utf8");
+        }
+    }
+    return digest.digest("hex");
 }

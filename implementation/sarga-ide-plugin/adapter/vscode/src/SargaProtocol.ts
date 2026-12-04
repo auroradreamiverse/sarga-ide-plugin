@@ -137,6 +137,14 @@ export interface BuildAction {
     readonly stages: readonly string[];
     readonly prerequisites: readonly Diagnostic[];
     readonly selectionFingerprint: string;
+    readonly native?: {
+        readonly engine: string;
+        readonly engineBaseline: string;
+        readonly role: string;
+        readonly toolchainRevision: string;
+        readonly entryIds: readonly string[];
+        readonly inputIds: readonly string[];
+    };
 }
 
 export interface BuildRequest {
@@ -149,6 +157,7 @@ export interface BuildRequest {
     readonly action: string;
     readonly grant: ActionGrant;
     readonly declaredAction?: BuildAction;
+    readonly inputReceipts?: Readonly<Record<string, ArtefactRef>>;
 }
 
 export interface BuildOutput {

@@ -13,6 +13,7 @@ internal class SdkNativeBuild(
     private val channel: SdkConnection,
 ) {
     private val catalogue = SdkBuildCatalogue()
+    private val review = SdkNativeBuildReview(channel)
 
     fun supports(request: BuildRequest): Boolean = "ide" in channel.commands && request.profile != null
 
@@ -29,8 +30,17 @@ internal class SdkNativeBuild(
         val scope = SdkBuildScope.resolve(request.target)
         val requests = channel.ideAt(scope.root).projectRequests(scope.target)
         return when (val action = action(requests, scope, request)) {
-            is Result.Failure -> action
-            is Result.Success -> Result.success(action.value.prerequisites)
+            is Result.Failure -> {
+                action
+            }
+
+            is Result.Success -> {
+                if (action.value.prerequisites.isNotEmpty()) return Result.success(action.value.prerequisites)
+                when (val ready = review.fields(request, action.value, scope)) {
+                    is Result.Failure -> ready
+                    is Result.Success -> Result.success(emptyList())
+                }
+            }
         }
     }
 
@@ -73,11 +83,25 @@ internal class SdkNativeBuild(
             }
 
             else -> {
-                when (val admitted = requests.start("build.start", payload)) {
-                    is Result.Failure -> admitted
-                    is Result.Success -> observe(admitted.value, request, scope, operation)
+                when (val approved = review.fields(request, action, scope)) {
+                    is Result.Failure -> approved
+                    is Result.Success -> admit(requests, payload + approved.value, request, scope, operation)
                 }
             }
+        }
+    }
+
+    private fun admit(
+        requests: SdkIdeRequests,
+        payload: Map<String, Any>,
+        request: BuildRequest,
+        scope: SdkBuildScope,
+        operation: SdkOperation<BuildOutput>,
+    ): Result<BuildOutput> {
+        if (operation.isCancelled) return sdkCancelled()
+        return when (val admitted = requests.start("build.start", payload)) {
+            is Result.Failure -> admitted
+            is Result.Success -> observe(admitted.value, request, scope, operation)
         }
     }
 
