@@ -79,7 +79,7 @@ class SdkDeliveryPlanningTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["target", "relative", "non-file", "outside"])
+    @ValueSource(strings = ["target", "relative", "non-file", "outside", "root", "traversal"])
     fun refusesAChannelOutsideItsReviewedProject(dimension: String) {
         val row = channelRow(recorded)
         val expected =
@@ -96,6 +96,12 @@ class SdkDeliveryPlanningTest {
 
                 "non-file" -> {
                     row.put("destination", "https://example.invalid/course-export")
+                    "Sarga returned a local export destination outside the selected workspace."
+                }
+
+                "root", "traversal" -> {
+                    val unscoped = if (dimension == "root") workspace else workspace.resolve("../export")
+                    row.put("destination", unscoped.toUri().toString())
                     "Sarga returned a local export destination outside the selected workspace."
                 }
 

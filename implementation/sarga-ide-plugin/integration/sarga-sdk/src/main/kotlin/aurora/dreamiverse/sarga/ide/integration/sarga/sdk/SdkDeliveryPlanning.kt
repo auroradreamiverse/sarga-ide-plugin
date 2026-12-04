@@ -64,8 +64,15 @@ internal class SdkDeliveryPlanning(
                         revision == null || revision == current,
                     ) { "Sarga changed the delivery catalogue during discovery." }
                     revision = current
-                    listed += reply.value.items("items").map { decodeChannel(scope, target, it) }
-                    cursor = reply.value.path("nextCursor").textValue()
+                    listed +=
+                        reply.value.items("items").map {
+                            val entry = decodeChannel(scope, target, it)
+                            require(variant == null || entry.variantId == null || entry.variantId == variant) {
+                                "Sarga returned a channel for a different build variant."
+                            }
+                            entry
+                        }
+                    cursor = if (reply.value.hasNonNull("nextCursor")) sdkIdeText(reply.value, "nextCursor") else null
                     require(cursor == null || cursors.add(cursor)) { "Sarga repeated a delivery catalogue cursor." }
                 }
             }
@@ -202,7 +209,7 @@ internal class SdkDeliveryPlanning(
         target: TargetRef,
         record: JsonNode,
     ): DeliveryChannel {
-        val targetId = record.path("targetId").textValue()
+        val targetId = record.get("targetId")?.takeUnless(JsonNode::isNull)?.let { sdkIdeText(record, "targetId") }
         require(targetId == null || targetId == scope.target.sdkTargetId()) {
             "Sarga returned a channel for a different target."
         }
@@ -213,7 +220,8 @@ internal class SdkDeliveryPlanning(
         val destination = record.path("destination").textValue()?.let(::URI)
         require(destination == null || destination.isAbsolute) { "Sarga returned a relative provider destination." }
         if (provider == "local" && destination != null) {
-            require(destination.scheme == "file" && Path.of(destination).startsWith(scope.root)) {
+            val path = if (destination.scheme == "file") Path.of(destination) else null
+            require(path != null && path != scope.root && path == path.normalize() && path.startsWith(scope.root)) {
                 "Sarga returned a local export destination outside the selected workspace."
             }
         }

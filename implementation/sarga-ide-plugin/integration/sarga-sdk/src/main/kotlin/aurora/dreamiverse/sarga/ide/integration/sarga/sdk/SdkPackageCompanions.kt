@@ -42,6 +42,7 @@ internal class SdkPackageCompanions(
         val found = mutableListOf<ArtefactRef>()
         val seen = mutableSetOf<String>()
         var cursor: String? = null
+        var revision: String? = null
         do {
             when (val page = receipts.list(scope, query.copy(cursor = cursor), emptyList())) {
                 is Result.Failure -> {
@@ -49,6 +50,11 @@ internal class SdkPackageCompanions(
                 }
 
                 is Result.Success -> {
+                    val current = page.value.revision
+                    require(revision == null || revision == current) {
+                        "Sarga changed the package inventory during discovery."
+                    }
+                    revision = current
                     found +=
                         page.value.items
                             .filter { related(it, query, parent) }

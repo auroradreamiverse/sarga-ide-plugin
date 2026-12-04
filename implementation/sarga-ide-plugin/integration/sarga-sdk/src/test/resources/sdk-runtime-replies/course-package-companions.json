@@ -1,0 +1,586 @@
+{
+  "parent": {
+    "availability": "current",
+    "contentUri": "file:///recorded/course-package/build/sarga/run/execution-11427419031008694554/course-package.json",
+    "receipt": {
+      "dependencyReceiptIds": [],
+      "digest": "2b4e596b882b93937abb2f2a4e5e52f457cabb7675c73be16f65f04021c7ecb2",
+      "format": "sarga.artifact.uri",
+      "formatVersion": 1,
+      "launch": {
+        "abi": "aarch64",
+        "buildFingerprint": "ed362b5d0d091c59645d2e58dc739f7c7ea49f75afbef9928132577cd120a4e7",
+        "destinationClasses": [
+          "desktop"
+        ],
+        "digest": "2b4e596b882b93937abb2f2a4e5e52f457cabb7675c73be16f65f04021c7ecb2",
+        "entryIds": [
+          ":course-play"
+        ],
+        "format": "sarga.artifact.uri",
+        "platform": "macos",
+        "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.1",
+        "roleIds": [
+          "client"
+        ],
+        "variantId": "development"
+      },
+      "operationId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+      "producedOrReused": "produced",
+      "producerId": "orchestration.installed",
+      "profileId": "unreal-packaged",
+      "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.1",
+      "sourceRefs": [
+        "file:///recorded/course-package/src/main/sarga/example/Course.sarga",
+        "file:///recorded/course-package/course-package-preview.yaml"
+      ],
+      "stageId": "package",
+      "targetId": ":course",
+      "toolchainId": "unreal",
+      "uri": "file:///recorded/course-package/build/sarga/run/execution-11427419031008694554/course-package.json",
+      "variantId": "development",
+      "workflow": {
+        "directory": false,
+        "graphRevision": "388b2cc236bf227b7c8303be1c17c6dc1236638910a8d2e40018adcf460b3e49",
+        "outputId": "package",
+        "pipelineRef": ":course-package-preview"
+      }
+    }
+  },
+  "pages": [
+    {
+      "items": [
+        {
+          "availability": "current",
+          "dependencyReceiptIds": [
+            "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.1"
+          ],
+          "digest": "01af5cebb90fa381100de7c9fe1e223d95b74e874afa0db2d3ebf2c4ada8af89",
+          "format": "unreal-cooked-file",
+          "formatVersion": 1,
+          "operationId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "unreal-packaged",
+          "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.10",
+          "sourceRefs": [
+            "file:///recorded/course-package/src/main/sarga/example/Course.sarga",
+            "file:///recorded/course-package/course-package-preview.yaml"
+          ],
+          "stageId": "package",
+          "targetId": ":course",
+          "toolchainId": "unreal",
+          "uri": "file:///recorded/course-package/build/sarga/run/execution-11427419031008694554/native-14806094427640162324/Staged/Mac/Course/Content/Paks/global.ucas",
+          "variantId": "development",
+          "workflow": {
+            "directory": false,
+            "graphRevision": "388b2cc236bf227b7c8303be1c17c6dc1236638910a8d2e40018adcf460b3e49",
+            "outputId": "package-inventory-8",
+            "pipelineRef": ":course-package-preview"
+          }
+        },
+        {
+          "availability": "current",
+          "dependencyReceiptIds": [],
+          "digest": "5d3202379f9ad6579208d364682baec62f6134d88feca156f08b8c2c5c54662e",
+          "format": "unreal-build-log",
+          "formatVersion": 1,
+          "operationId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "unreal-packaged",
+          "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.15",
+          "sourceRefs": [
+            "file:///recorded/course-package/src/main/sarga/example/Course.sarga",
+            "file:///recorded/course-package/course-package-preview.yaml"
+          ],
+          "stageId": "package",
+          "targetId": ":course",
+          "toolchainId": "unreal",
+          "uri": "file:///recorded/course-package/build/sarga/run/execution-11427419031008694554/native-14806094427640162324/unreal-sdk-report.txt",
+          "variantId": "development",
+          "workflow": {
+            "directory": false,
+            "graphRevision": "388b2cc236bf227b7c8303be1c17c6dc1236638910a8d2e40018adcf460b3e49",
+            "outputId": "log-2",
+            "pipelineRef": ":course-package-preview"
+          }
+        },
+        {
+          "availability": "current",
+          "dependencyReceiptIds": [],
+          "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "format": "unreal-build-log",
+          "formatVersion": 1,
+          "operationId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "unreal-packaged",
+          "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.17",
+          "sourceRefs": [
+            "file:///recorded/course-package/src/main/sarga/example/Course.sarga",
+            "file:///recorded/course-package/course-package-preview.yaml"
+          ],
+          "stageId": "package",
+          "targetId": ":course",
+          "toolchainId": "unreal",
+          "uri": "file:///recorded/course-package/build/sarga/run/execution-11427419031008694554/native-14806094427640162324/unreal-sdk-stderr.log",
+          "variantId": "development",
+          "workflow": {
+            "directory": false,
+            "graphRevision": "388b2cc236bf227b7c8303be1c17c6dc1236638910a8d2e40018adcf460b3e49",
+            "outputId": "log-4",
+            "pipelineRef": ":course-package-preview"
+          }
+        }
+      ],
+      "nextCursor": "9e2fc03698ae43180389318e02251fe66bcfdd650b3bed7ea10207c0376e8628.d0612791b7d2548b09297168da17ec5442428a944af8d93871d616500e7daf78.1687ff80d28ae754be12e589e241c4e5301520f8e13c9e71caae89a66c6ad9dc.json",
+      "revision": "9e2fc03698ae43180389318e02251fe66bcfdd650b3bed7ea10207c0376e8628"
+    },
+    {
+      "items": [
+        {
+          "availability": "current",
+          "dependencyReceiptIds": [
+            "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.1"
+          ],
+          "digest": "09156aa3c9352ebf9966a85410f47c8a58534a0acdec15451eba341493c9c414",
+          "format": "unreal-cooked-file",
+          "formatVersion": 1,
+          "operationId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "unreal-packaged",
+          "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.7",
+          "sourceRefs": [
+            "file:///recorded/course-package/src/main/sarga/example/Course.sarga",
+            "file:///recorded/course-package/course-package-preview.yaml"
+          ],
+          "stageId": "package",
+          "targetId": ":course",
+          "toolchainId": "unreal",
+          "uri": "file:///recorded/course-package/build/sarga/run/execution-11427419031008694554/native-14806094427640162324/Staged/Mac/Course/Content/Paks/Course-Mac.pak",
+          "variantId": "development",
+          "workflow": {
+            "directory": false,
+            "graphRevision": "388b2cc236bf227b7c8303be1c17c6dc1236638910a8d2e40018adcf460b3e49",
+            "outputId": "package-inventory-5",
+            "pipelineRef": ":course-package-preview"
+          }
+        },
+        {
+          "availability": "current",
+          "dependencyReceiptIds": [
+            "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.1"
+          ],
+          "digest": "aa29b9a7857568f6238de81d0be6f0044af6bb004c0f442d6d5510741ee62003",
+          "format": "unreal-cooked-file",
+          "formatVersion": 1,
+          "operationId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "unreal-packaged",
+          "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.6",
+          "sourceRefs": [
+            "file:///recorded/course-package/src/main/sarga/example/Course.sarga",
+            "file:///recorded/course-package/course-package-preview.yaml"
+          ],
+          "stageId": "package",
+          "targetId": ":course",
+          "toolchainId": "unreal",
+          "uri": "file:///recorded/course-package/build/sarga/run/execution-11427419031008694554/native-14806094427640162324/Staged/Mac/Course.app/Contents/UE/Course/Content/Paks/global.utoc",
+          "variantId": "development",
+          "workflow": {
+            "directory": false,
+            "graphRevision": "388b2cc236bf227b7c8303be1c17c6dc1236638910a8d2e40018adcf460b3e49",
+            "outputId": "package-inventory-4",
+            "pipelineRef": ":course-package-preview"
+          }
+        },
+        {
+          "availability": "current",
+          "dependencyReceiptIds": [
+            "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.1"
+          ],
+          "digest": "01af5cebb90fa381100de7c9fe1e223d95b74e874afa0db2d3ebf2c4ada8af89",
+          "format": "unreal-cooked-file",
+          "formatVersion": 1,
+          "operationId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "unreal-packaged",
+          "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.5",
+          "sourceRefs": [
+            "file:///recorded/course-package/src/main/sarga/example/Course.sarga",
+            "file:///recorded/course-package/course-package-preview.yaml"
+          ],
+          "stageId": "package",
+          "targetId": ":course",
+          "toolchainId": "unreal",
+          "uri": "file:///recorded/course-package/build/sarga/run/execution-11427419031008694554/native-14806094427640162324/Staged/Mac/Course.app/Contents/UE/Course/Content/Paks/global.ucas",
+          "variantId": "development",
+          "workflow": {
+            "directory": false,
+            "graphRevision": "388b2cc236bf227b7c8303be1c17c6dc1236638910a8d2e40018adcf460b3e49",
+            "outputId": "package-inventory-3",
+            "pipelineRef": ":course-package-preview"
+          }
+        }
+      ],
+      "nextCursor": "9e2fc03698ae43180389318e02251fe66bcfdd650b3bed7ea10207c0376e8628.d0612791b7d2548b09297168da17ec5442428a944af8d93871d616500e7daf78.4b9ffb481a27bdea063cdb3c4d1776c48eddbf749012c759aa4e665d290ef355.json",
+      "revision": "9e2fc03698ae43180389318e02251fe66bcfdd650b3bed7ea10207c0376e8628"
+    },
+    {
+      "items": [
+        {
+          "availability": "current",
+          "dependencyReceiptIds": [
+            "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.1"
+          ],
+          "digest": "aa29b9a7857568f6238de81d0be6f0044af6bb004c0f442d6d5510741ee62003",
+          "format": "unreal-cooked-file",
+          "formatVersion": 1,
+          "operationId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "unreal-packaged",
+          "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.11",
+          "sourceRefs": [
+            "file:///recorded/course-package/src/main/sarga/example/Course.sarga",
+            "file:///recorded/course-package/course-package-preview.yaml"
+          ],
+          "stageId": "package",
+          "targetId": ":course",
+          "toolchainId": "unreal",
+          "uri": "file:///recorded/course-package/build/sarga/run/execution-11427419031008694554/native-14806094427640162324/Staged/Mac/Course/Content/Paks/global.utoc",
+          "variantId": "development",
+          "workflow": {
+            "directory": false,
+            "graphRevision": "388b2cc236bf227b7c8303be1c17c6dc1236638910a8d2e40018adcf460b3e49",
+            "outputId": "package-inventory-9",
+            "pipelineRef": ":course-package-preview"
+          }
+        },
+        {
+          "availability": "current",
+          "dependencyReceiptIds": [],
+          "digest": "0b5bb2aca24d7f39d82810bdaa24d79685106cbaa8fe8c7bb0159a3a9e5a58bf",
+          "format": "unreal-build-log",
+          "formatVersion": 1,
+          "operationId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "unreal-packaged",
+          "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.13",
+          "sourceRefs": [
+            "file:///recorded/course-package/src/main/sarga/example/Course.sarga",
+            "file:///recorded/course-package/course-package-preview.yaml"
+          ],
+          "stageId": "package",
+          "targetId": ":course",
+          "toolchainId": "unreal",
+          "uri": "file:///recorded/course-package/build/sarga/run/execution-11427419031008694554/native-14806094427640162324/unreal-tool-stdout.log",
+          "variantId": "development",
+          "workflow": {
+            "directory": false,
+            "graphRevision": "388b2cc236bf227b7c8303be1c17c6dc1236638910a8d2e40018adcf460b3e49",
+            "outputId": "log-0",
+            "pipelineRef": ":course-package-preview"
+          }
+        },
+        {
+          "availability": "current",
+          "dependencyReceiptIds": [
+            "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.1"
+          ],
+          "digest": "e6e656fbec3a8af96e2c69db46c7e09b0f4897f2029b7c5c49c32281d046135c",
+          "format": "unreal-cooked-file",
+          "formatVersion": 1,
+          "operationId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "unreal-packaged",
+          "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.3",
+          "sourceRefs": [
+            "file:///recorded/course-package/src/main/sarga/example/Course.sarga",
+            "file:///recorded/course-package/course-package-preview.yaml"
+          ],
+          "stageId": "package",
+          "targetId": ":course",
+          "toolchainId": "unreal",
+          "uri": "file:///recorded/course-package/build/sarga/run/execution-11427419031008694554/native-14806094427640162324/Staged/Mac/Course.app/Contents/UE/Course/Content/Paks/Course-Mac.ucas",
+          "variantId": "development",
+          "workflow": {
+            "directory": false,
+            "graphRevision": "388b2cc236bf227b7c8303be1c17c6dc1236638910a8d2e40018adcf460b3e49",
+            "outputId": "package-inventory-1",
+            "pipelineRef": ":course-package-preview"
+          }
+        }
+      ],
+      "nextCursor": "9e2fc03698ae43180389318e02251fe66bcfdd650b3bed7ea10207c0376e8628.d0612791b7d2548b09297168da17ec5442428a944af8d93871d616500e7daf78.6e839ad5eb36e7bba3a869f0e70fe9b9d84576b977fc18aacf5ce9bd93af09b4.json",
+      "revision": "9e2fc03698ae43180389318e02251fe66bcfdd650b3bed7ea10207c0376e8628"
+    },
+    {
+      "items": [
+        {
+          "availability": "current",
+          "dependencyReceiptIds": [],
+          "digest": "2b4e596b882b93937abb2f2a4e5e52f457cabb7675c73be16f65f04021c7ecb2",
+          "format": "sarga.artifact.uri",
+          "formatVersion": 1,
+          "launch": {
+            "abi": "aarch64",
+            "buildFingerprint": "ed362b5d0d091c59645d2e58dc739f7c7ea49f75afbef9928132577cd120a4e7",
+            "destinationClasses": [
+              "desktop"
+            ],
+            "digest": "2b4e596b882b93937abb2f2a4e5e52f457cabb7675c73be16f65f04021c7ecb2",
+            "entryIds": [
+              ":course-play"
+            ],
+            "format": "sarga.artifact.uri",
+            "platform": "macos",
+            "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.1",
+            "roleIds": [
+              "client"
+            ],
+            "variantId": "development"
+          },
+          "operationId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "unreal-packaged",
+          "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.1",
+          "sourceRefs": [
+            "file:///recorded/course-package/src/main/sarga/example/Course.sarga",
+            "file:///recorded/course-package/course-package-preview.yaml"
+          ],
+          "stageId": "package",
+          "targetId": ":course",
+          "toolchainId": "unreal",
+          "uri": "file:///recorded/course-package/build/sarga/run/execution-11427419031008694554/course-package.json",
+          "variantId": "development",
+          "workflow": {
+            "directory": false,
+            "graphRevision": "388b2cc236bf227b7c8303be1c17c6dc1236638910a8d2e40018adcf460b3e49",
+            "outputId": "package",
+            "pipelineRef": ":course-package-preview"
+          }
+        },
+        {
+          "availability": "current",
+          "dependencyReceiptIds": [],
+          "digest": "6c2c1c4ff69ead1ccd8bece234dfa6b802aad9d3459f59395832a2e1191a2f43",
+          "format": "unreal-build-log",
+          "formatVersion": 1,
+          "operationId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "unreal-packaged",
+          "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.16",
+          "sourceRefs": [
+            "file:///recorded/course-package/src/main/sarga/example/Course.sarga",
+            "file:///recorded/course-package/course-package-preview.yaml"
+          ],
+          "stageId": "package",
+          "targetId": ":course",
+          "toolchainId": "unreal",
+          "uri": "file:///recorded/course-package/build/sarga/run/execution-11427419031008694554/native-14806094427640162324/unreal-sdk-stdout.log",
+          "variantId": "development",
+          "workflow": {
+            "directory": false,
+            "graphRevision": "388b2cc236bf227b7c8303be1c17c6dc1236638910a8d2e40018adcf460b3e49",
+            "outputId": "log-3",
+            "pipelineRef": ":course-package-preview"
+          }
+        },
+        {
+          "availability": "current",
+          "dependencyReceiptIds": [
+            "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.1"
+          ],
+          "digest": "d4b63ad6f617e6981a22acb8fceeb70c9eee8e6fba6c3f0ec80990fda6dbe648",
+          "format": "unreal-cooked-file",
+          "formatVersion": 1,
+          "operationId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "unreal-packaged",
+          "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.9",
+          "sourceRefs": [
+            "file:///recorded/course-package/src/main/sarga/example/Course.sarga",
+            "file:///recorded/course-package/course-package-preview.yaml"
+          ],
+          "stageId": "package",
+          "targetId": ":course",
+          "toolchainId": "unreal",
+          "uri": "file:///recorded/course-package/build/sarga/run/execution-11427419031008694554/native-14806094427640162324/Staged/Mac/Course/Content/Paks/Course-Mac.utoc",
+          "variantId": "development",
+          "workflow": {
+            "directory": false,
+            "graphRevision": "388b2cc236bf227b7c8303be1c17c6dc1236638910a8d2e40018adcf460b3e49",
+            "outputId": "package-inventory-7",
+            "pipelineRef": ":course-package-preview"
+          }
+        }
+      ],
+      "nextCursor": "9e2fc03698ae43180389318e02251fe66bcfdd650b3bed7ea10207c0376e8628.d0612791b7d2548b09297168da17ec5442428a944af8d93871d616500e7daf78.cc79f1811c3192b12a3071d6af9dab95d42fb1bfd638bc1b190825ae3e8b3a57.json",
+      "revision": "9e2fc03698ae43180389318e02251fe66bcfdd650b3bed7ea10207c0376e8628"
+    },
+    {
+      "items": [
+        {
+          "availability": "current",
+          "dependencyReceiptIds": [
+            "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.1"
+          ],
+          "digest": "57b6e04c88d84f67c8d6f880885bc44880cb99907e91c294196e4aa29669f9ee",
+          "format": "unreal-symbols",
+          "formatVersion": 1,
+          "operationId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "unreal-packaged",
+          "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.12",
+          "sourceRefs": [
+            "file:///recorded/course-package/src/main/sarga/example/Course.sarga",
+            "file:///recorded/course-package/course-package-preview.yaml"
+          ],
+          "stageId": "package",
+          "targetId": ":course",
+          "toolchainId": "unreal",
+          "uri": "file:///recorded/course-package/native/Binaries/Mac/Course.dSYM/",
+          "variantId": "development",
+          "workflow": {
+            "directory": true,
+            "graphRevision": "388b2cc236bf227b7c8303be1c17c6dc1236638910a8d2e40018adcf460b3e49",
+            "outputId": "package-inventory-10",
+            "pipelineRef": ":course-package-preview"
+          }
+        },
+        {
+          "availability": "current",
+          "dependencyReceiptIds": [
+            "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.1"
+          ],
+          "digest": "d4b63ad6f617e6981a22acb8fceeb70c9eee8e6fba6c3f0ec80990fda6dbe648",
+          "format": "unreal-cooked-file",
+          "formatVersion": 1,
+          "operationId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "unreal-packaged",
+          "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.4",
+          "sourceRefs": [
+            "file:///recorded/course-package/src/main/sarga/example/Course.sarga",
+            "file:///recorded/course-package/course-package-preview.yaml"
+          ],
+          "stageId": "package",
+          "targetId": ":course",
+          "toolchainId": "unreal",
+          "uri": "file:///recorded/course-package/build/sarga/run/execution-11427419031008694554/native-14806094427640162324/Staged/Mac/Course.app/Contents/UE/Course/Content/Paks/Course-Mac.utoc",
+          "variantId": "development",
+          "workflow": {
+            "directory": false,
+            "graphRevision": "388b2cc236bf227b7c8303be1c17c6dc1236638910a8d2e40018adcf460b3e49",
+            "outputId": "package-inventory-2",
+            "pipelineRef": ":course-package-preview"
+          }
+        },
+        {
+          "availability": "current",
+          "dependencyReceiptIds": [
+            "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.1"
+          ],
+          "digest": "e6e656fbec3a8af96e2c69db46c7e09b0f4897f2029b7c5c49c32281d046135c",
+          "format": "unreal-cooked-file",
+          "formatVersion": 1,
+          "operationId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "unreal-packaged",
+          "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.8",
+          "sourceRefs": [
+            "file:///recorded/course-package/src/main/sarga/example/Course.sarga",
+            "file:///recorded/course-package/course-package-preview.yaml"
+          ],
+          "stageId": "package",
+          "targetId": ":course",
+          "toolchainId": "unreal",
+          "uri": "file:///recorded/course-package/build/sarga/run/execution-11427419031008694554/native-14806094427640162324/Staged/Mac/Course/Content/Paks/Course-Mac.ucas",
+          "variantId": "development",
+          "workflow": {
+            "directory": false,
+            "graphRevision": "388b2cc236bf227b7c8303be1c17c6dc1236638910a8d2e40018adcf460b3e49",
+            "outputId": "package-inventory-6",
+            "pipelineRef": ":course-package-preview"
+          }
+        }
+      ],
+      "nextCursor": "9e2fc03698ae43180389318e02251fe66bcfdd650b3bed7ea10207c0376e8628.d0612791b7d2548b09297168da17ec5442428a944af8d93871d616500e7daf78.ee4c87fecb86b916530b9eb01913deda94d2af28191291f2eccc31f723bea85d.json",
+      "revision": "9e2fc03698ae43180389318e02251fe66bcfdd650b3bed7ea10207c0376e8628"
+    },
+    {
+      "items": [
+        {
+          "availability": "current",
+          "dependencyReceiptIds": [],
+          "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "format": "unreal-build-log",
+          "formatVersion": 1,
+          "operationId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "unreal-packaged",
+          "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.14",
+          "sourceRefs": [
+            "file:///recorded/course-package/src/main/sarga/example/Course.sarga",
+            "file:///recorded/course-package/course-package-preview.yaml"
+          ],
+          "stageId": "package",
+          "targetId": ":course",
+          "toolchainId": "unreal",
+          "uri": "file:///recorded/course-package/build/sarga/run/execution-11427419031008694554/native-14806094427640162324/unreal-tool-stderr.log",
+          "variantId": "development",
+          "workflow": {
+            "directory": false,
+            "graphRevision": "388b2cc236bf227b7c8303be1c17c6dc1236638910a8d2e40018adcf460b3e49",
+            "outputId": "log-1",
+            "pipelineRef": ":course-package-preview"
+          }
+        },
+        {
+          "availability": "current",
+          "dependencyReceiptIds": [
+            "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.1"
+          ],
+          "digest": "09156aa3c9352ebf9966a85410f47c8a58534a0acdec15451eba341493c9c414",
+          "format": "unreal-cooked-file",
+          "formatVersion": 1,
+          "operationId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "unreal-packaged",
+          "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.2",
+          "sourceRefs": [
+            "file:///recorded/course-package/src/main/sarga/example/Course.sarga",
+            "file:///recorded/course-package/course-package-preview.yaml"
+          ],
+          "stageId": "package",
+          "targetId": ":course",
+          "toolchainId": "unreal",
+          "uri": "file:///recorded/course-package/build/sarga/run/execution-11427419031008694554/native-14806094427640162324/Staged/Mac/Course.app/Contents/UE/Course/Content/Paks/Course-Mac.pak",
+          "variantId": "development",
+          "workflow": {
+            "directory": false,
+            "graphRevision": "388b2cc236bf227b7c8303be1c17c6dc1236638910a8d2e40018adcf460b3e49",
+            "outputId": "package-inventory-0",
+            "pipelineRef": ":course-package-preview"
+          }
+        }
+      ],
+      "revision": "9e2fc03698ae43180389318e02251fe66bcfdd650b3bed7ea10207c0376e8628"
+    }
+  ]
+}

@@ -1,0 +1,91 @@
+{
+  "channels": {
+    "items": [
+      {
+        "actions": [
+          "export"
+        ],
+        "channelId": "course-local",
+        "channelRevision": "70d8736abfc7ad27b7742f0d21e98d1a22fa53ab9f085182e6c0aa5c7364f643",
+        "destination": "file:///recorded/course-delivery/export-registered/",
+        "formats": [
+          "sarga-plan-archive"
+        ],
+        "prerequisites": [],
+        "providerId": "local",
+        "requirementsRevision": "6cb763d3341a8ae7fac15cd8a6da5c5b15306a90fc23893bea0dee83f863402a"
+      }
+    ],
+    "revision": "34559ed8e331aac3e9f8aec453d6f15dac9cb7a38e28af627f6bd849f054c935"
+  },
+  "archive": {
+    "availability": "current",
+    "contentUri": "file:///recorded/course-delivery/.sarga/ide-builds/0e8f65db-bdd1-4d0c-8d62-9b502aa7ea0b/plan.jar",
+    "receipt": {
+      "dependencyReceiptIds": [
+        "0e8f65db-bdd1-4d0c-8d62-9b502aa7ea0b.compile"
+      ],
+      "digest": "45f10d418947a8c362d98e55fcdfecec617f338a561fc82df2363f6b4a4b12cd",
+      "format": "sarga-plan-archive",
+      "formatVersion": 1,
+      "launch": {
+        "abi": "aarch64",
+        "buildFingerprint": "f741f73e52ab4e3599ef4516918f27caf8f70a0d2caf4c8babf6add29209ec3f",
+        "destinationClasses": [
+          "desktop"
+        ],
+        "digest": "45f10d418947a8c362d98e55fcdfecec617f338a561fc82df2363f6b4a4b12cd",
+        "entryIds": [
+          ":course-play"
+        ],
+        "format": "sarga-plan-archive",
+        "platform": "macos",
+        "receiptId": "0e8f65db-bdd1-4d0c-8d62-9b502aa7ea0b.package",
+        "roleIds": [
+          "main"
+        ],
+        "variantId": "jvm"
+      },
+      "operationId": "0e8f65db-bdd1-4d0c-8d62-9b502aa7ea0b",
+      "producedOrReused": "produced",
+      "producerId": "sarga.compilation.installed",
+      "profileId": "local-jvm",
+      "receiptId": "0e8f65db-bdd1-4d0c-8d62-9b502aa7ea0b.package",
+      "sourceRefs": [],
+      "stageId": "package",
+      "targetId": ":course",
+      "toolchainId": "jvm",
+      "uri": "file:///recorded/course-delivery/.sarga/ide-builds/0e8f65db-bdd1-4d0c-8d62-9b502aa7ea0b/plan.jar",
+      "variantId": "jvm"
+    }
+  },
+  "review": {
+    "actionId": "export",
+    "channel": {
+      "actions": [
+        "export"
+      ],
+      "channelId": "course-local",
+      "channelRevision": "70d8736abfc7ad27b7742f0d21e98d1a22fa53ab9f085182e6c0aa5c7364f643",
+      "destination": "file:///recorded/course-delivery/export-registered/",
+      "formats": [
+        "sarga-plan-archive"
+      ],
+      "prerequisites": [],
+      "providerId": "local",
+      "requirementsRevision": "6cb763d3341a8ae7fac15cd8a6da5c5b15306a90fc23893bea0dee83f863402a"
+    },
+    "packages": [
+      {
+        "artifactName": "plan.jar",
+        "digest": "45f10d418947a8c362d98e55fcdfecec617f338a561fc82df2363f6b4a4b12cd",
+        "format": "sarga-plan-archive",
+        "receiptId": "0e8f65db-bdd1-4d0c-8d62-9b502aa7ea0b.package"
+      }
+    ],
+    "planId": "d36ae20d5fc76e2bff920bec8f6346201238dc30f1109080ab64f922bba9566a",
+    "planRevision": "92fd2a5f9b8175ede49d1195c900e6d853e0a2a5e994e334178fdcae4748709a",
+    "prerequisites": [],
+    "variantId": "jvm"
+  }
+}

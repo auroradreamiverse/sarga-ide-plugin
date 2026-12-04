@@ -37,7 +37,9 @@ class SdkDeliverySubmissionTest {
     fun loadTheReviewedCourseExportAndItsReceipt() {
         replay = SdkRequestReplay(root, "course")
         submission = SdkDeliverySubmission(replay.channel)
+        replay.announceSession("recorded-sdk-host")
         val project = replay.scope.root
+        Files.writeString(project.resolve("sarga.project.json"), """{"targets":[{"id":":course"}]}""")
         val savedPlan =
             checkNotNull(javaClass.getResourceAsStream("/sdk-runtime-replies/course-delivery-plan.json"))
                 .use { sdkIdeJson.readTree(it) as ObjectNode }
@@ -211,6 +213,96 @@ class SdkDeliverySubmissionTest {
         assertEquals(OperationPhase.FAILED, terminal.phase)
         assertEquals("delivery.unapproved", (terminal.terminal as Result.Failure).diagnostics.single().code)
         assertEquals(0L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["provider rejection", "unrelated receipt", "changed packages"])
+    fun retainsVerifiedPublicationWhenReconciliationCannotConfirmIt(scenario: String) {
+        queueSubmission("ok", receipt)
+        if (scenario == "provider rejection") {
+            replay.fail("delivery.status", "DELIVERY_STALE")
+        } else {
+            // The real SDK does not allow deliberately returning a different review from the same status lookup.
+            val invalid = receipt.deepCopy()
+            if (scenario == "unrelated receipt") {
+                val id = "delivery.unrelated"
+                invalid.put("receiptId", id)
+                invalid.put(
+                    "destination",
+                    Path
+                        .of(checkNotNull(plan.channel.destination))
+                        .resolve(id)
+                        .toUri()
+                        .toString(),
+                )
+            } else {
+                invalid.putArray("packages")
+            }
+            replay.respond("delivery.status", invalid)
+        }
+        val run = submission.submit(plan, approved())
+        val terminal = run.events().use { it.toList().last() }
+        val confirmed = (terminal.terminal as Result.Success).value
+        assertEquals(OperationPhase.COMPLETED, terminal.phase)
+        assertEquals(recorded().native, confirmed.native)
+        assertEquals(plan.request.outputs, confirmed.evidence)
+        val code = if (scenario == "provider rejection") "DELIVERY_STALE" else "sdk.delivery"
+        assertEquals(code, confirmed.diagnostics.single().code)
+        assertEquals(plan.fingerprint, sdkIdeText(replay.payload(0).required("review"), "planRevision"))
+        assertEquals(recorded().native?.id, sdkIdeText(replay.payload(2), "receiptId"))
+        assertEquals(recorded().native?.idempotencyKey, sdkIdeText(replay.payload(2), "idempotencyKey"))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["provider cancellation", "bare cancellation", "successful response without receipt"])
+    fun preservesTheTerminalMeaningOfANullReceipt(scenario: String) {
+        val cancelled = scenario != "successful response without receipt"
+        queueSubmission(if (cancelled) "cancelled" else "ok", null, scenario == "provider cancellation")
+        val terminal = submission.submit(plan, approved()).events().use { it.toList().last() }
+        assertEquals(if (cancelled) OperationPhase.CANCELLED else OperationPhase.FAILED, terminal.phase)
+        val code =
+            when (scenario) {
+                "provider cancellation" -> "DELIVERY_CANCELLED"
+                "bare cancellation" -> "sdk.cancelled"
+                else -> "delivery.receipt"
+            }
+        assertEquals(code, (terminal.terminal as Result.Failure).diagnostics.single().code)
+        assertEquals(2L, replay.requestCount())
+    }
+
+    private fun approved() =
+        ActionGrant(replay.target.workspace, "delivery.submit", true, plan.approvalFingerprint, "Review Course export")
+
+    private fun queueSubmission(
+        status: String,
+        result: ObjectNode?,
+        nativeDiagnostic: Boolean = false,
+    ) {
+        val operation = "course-delivery-operation"
+        val accepted = sdkIdeJson.createObjectNode().put("status", "accepted").put("operationId", operation)
+        accepted
+            .putObject("result")
+            .put("operationId", operation)
+            .put("hostGeneration", "recorded-sdk-host")
+            .put("admittedRevision", "recorded-delivery-revision")
+        replay.records("delivery.submit", listOf(accepted), 0)
+        val terminal =
+            sdkIdeJson
+                .createObjectNode()
+                .put(
+                    "status",
+                    status,
+                ).put("type", "terminal")
+                .put("operationId", operation)
+        terminal.set<ObjectNode>("result", result)
+        if (nativeDiagnostic) {
+            terminal
+                .putArray("diagnostics")
+                .addObject()
+                .put("code", "DELIVERY_CANCELLED")
+                .put("message", "The SDK stopped the local export before publishing it.")
+        }
+        replay.records("operation.observe", listOf(terminal), if (status == "ok") 0 else sdkIdeFailureExit(status))
     }
 
     private fun recorded(): DeliveryReceipt = submission.decode(plan, "ide-${plan.approvalFingerprint}", receipt)
