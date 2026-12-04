@@ -14,6 +14,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionAdoption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebuggerPort
@@ -332,6 +333,9 @@ class LaunchBoundaryTest {
 
         override fun observe(session: DebugSessionRef): Operation<DebugSnapshot> =
             error("No observation was requested.")
+
+        override fun adopt(request: DebugSessionAdoption): Operation<DebugSnapshot> =
+            error("This boundary fixture does not reattach a session from another host.")
 
         override fun command(command: DebugCommand): Result<DebugSnapshot> = error("No debug command was requested.")
 

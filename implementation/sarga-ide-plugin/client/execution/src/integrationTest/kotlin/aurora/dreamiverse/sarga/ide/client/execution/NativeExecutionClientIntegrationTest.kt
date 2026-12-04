@@ -102,18 +102,59 @@ class NativeExecutionClientIntegrationTest {
             }
         }
 
+    @Test
+    fun restartsTheExactNativeCourseRoleWithFreshApproval() =
+        withCourse { client, request ->
+            val built = client.build(request.build).events().use { success(checkNotNull(it.toList().last().terminal)) }
+            val standalone =
+                request.launch.copy(
+                    build = checkNotNull(built.primary),
+                    destinationId = "desktop-standalone",
+                )
+            val running = client.runExisting(standalone)
+            var original: RunRef? = null
+            var replacement: Operation<RunSession>? = null
+            var active: RunRef? = null
+            try {
+                val role = ready(running)
+                original = role
+                val unapproved = client.rerun(role, standalone.grant.copy(trusted = false))
+                val rejection = unapproved.events().use { it.toList().last().terminal }
+                check(rejection is Result.Failure)
+                assertEquals("execution.unapproved", rejection.diagnostics.single().code)
+
+                val restart = client.rerun(role, standalone.grant.copy(confirmation = "approved restart"))
+                replacement = restart
+                val restarted = ready(restart)
+                active = restarted
+                assertNotEquals(role.nativeRunId, restarted.nativeRunId)
+                assertEquals(role.build, restarted.build)
+                assertEquals(role.role, restarted.role)
+                assertEquals(role.entryId, restarted.entryId)
+                assertEquals(role.destinationId, restarted.destinationId)
+            } finally {
+                (active ?: original)?.let { success(client.stop(it)) }
+                replacement?.cancel()
+                running.cancel()
+            }
+        }
+
+    private fun ready(operation: Operation<RunSession>): RunRef {
+        val event =
+            operation.events().use { stream ->
+                stream.filter { it.terminal != null || it.snapshot?.readiness == "ready" }.findFirst().orElseThrow()
+            }
+        val session = event.terminal?.let(::success) ?: checkNotNull(event.snapshot)
+        return session.roles.single()
+    }
+
     private fun <T> withRun(
         client: ExecutionClient,
         operation: Operation<RunSession>,
         verify: (RunRef) -> T,
     ): T {
         try {
-            val event =
-                operation.events().use { stream ->
-                    stream.filter { it.terminal != null || it.snapshot?.readiness == "ready" }.findFirst().orElseThrow()
-                }
-            val session = event.terminal?.let(::success) ?: checkNotNull(event.snapshot)
-            val role = session.roles.single()
+            val role = ready(operation)
             return try {
                 verify(role)
             } finally {
