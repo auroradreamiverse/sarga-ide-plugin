@@ -1,0 +1,91 @@
+{
+  "availability": "saved",
+  "availableTopics": [
+    "boundary",
+    "gameplay",
+    "process",
+    "replication",
+    "source",
+    "world"
+  ],
+  "binding": {
+    "buildFingerprint": "60af02a983e632d7bc1519dba25b5e153bfbf12701225e6ea70934dd01fdac31",
+    "destinationId": "desktop-standalone",
+    "processRef": "88787",
+    "roleId": "game",
+    "runId": "6ecc7ef9-cd1b-402a-92f8-040e934838eb",
+    "worldId": "/Game/Course"
+  },
+  "captureOptions": [],
+  "effectiveSettings": {
+    "buildDigest": "de04dff9bd0c62ac23014be06b16cf312f266fba446e7645c0dd917c7382eb05",
+    "destinationId": "desktop-standalone",
+    "profileId": "local-jvm",
+    "runtimeEventTimebase": "native-log-byte-offset",
+    "unrealEngine": "unreal-5.8.4-58902052",
+    "unrealTraceChannels": "",
+    "variantId": "jvm"
+  },
+  "gameRecords": [
+    {
+      "ordinal": 0,
+      "topic": "world",
+      "values": {
+        "phase": "world-ready",
+        "world": "/Game/Course"
+      }
+    },
+    {
+      "ordinal": 167057,
+      "source": {
+        "column": null,
+        "file": "build/sarga/unreal/runs/ae122b73-f71d-439a-bc43-d036530471f6/player.log",
+        "line": null
+      },
+      "topic": "replication",
+      "values": {
+        "category": "LogNet",
+        "message": "Browse: /Game/Course?Name=Player"
+      }
+    },
+    {
+      "ordinal": 168733,
+      "source": {
+        "column": null,
+        "file": "build/sarga/unreal/runs/ae122b73-f71d-439a-bc43-d036530471f6/player.log",
+        "line": null
+      },
+      "topic": "gameplay",
+      "values": {
+        "category": "LogGameMode",
+        "message": "FindPlayerStart: PATHS NOT DEFINED or NO PLAYERSTART with positive rating"
+      }
+    }
+  ],
+  "mode": "recorded",
+  "observation": {
+    "binding": {
+      "buildFingerprint": "60af02a983e632d7bc1519dba25b5e153bfbf12701225e6ea70934dd01fdac31",
+      "destinationId": "desktop-standalone",
+      "processRef": "88787",
+      "roleId": "game",
+      "runId": "6ecc7ef9-cd1b-402a-92f8-040e934838eb",
+      "worldId": "/Game/Course"
+    },
+    "ownerGeneration": "22bf80dc-b7e9-4cad-be66-72d18bd71883",
+    "profileId": "local-jvm",
+    "revision": "bfc1c5b8ede87459fee32caa25db88347c476fcb15320b438f090be425f6c0ee",
+    "sequence": 5
+  },
+  "profileId": "local-jvm",
+  "revision": "bfc1c5b8ede87459fee32caa25db88347c476fcb15320b438f090be425f6c0ee",
+  "sequence": 5,
+  "sourceLinks": [],
+  "topics": [
+    "gameplay",
+    "replication",
+    "source",
+    "world"
+  ],
+  "values": {}
+}

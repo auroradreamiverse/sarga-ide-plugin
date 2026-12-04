@@ -1,0 +1,15 @@
+{
+  "items": [
+    {
+      "authored": [],
+      "digest": "9bc20f84eb0713955ad21135cc5a29f9381f18a0c473835780013bd2700b21fc",
+      "entryId": "Beacon.uasset",
+      "entryKind": "sarga.artifact.uri",
+      "provenance": "reconstructed",
+      "relativeLocator": "Beacon.uasset"
+    }
+  ],
+  "kind": "nativeInventory",
+  "revision": "a36f2c97f105cd08ebf1e8470223cb33e68f4cecd5422c3267bfa8d082cc5fd6",
+  "version": 1
+}

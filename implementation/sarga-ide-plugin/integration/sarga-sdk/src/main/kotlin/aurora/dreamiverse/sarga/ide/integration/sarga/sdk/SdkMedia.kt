@@ -28,7 +28,9 @@ internal class SdkMedia(
                 return@sdkMediaResult channel.unsupported("typed media preview")
             }
             val range = request.frameRange()
-            if (request.firstFrame != null && range == null) return@sdkMediaResult badRange()
+            if ((request.firstFrame != null || request.lastFrame != null) && range == null) {
+                return@sdkMediaResult badRange()
+            }
             when (val current = saved.open(scope, request.source)) {
                 is Result.Failure -> {
                     current

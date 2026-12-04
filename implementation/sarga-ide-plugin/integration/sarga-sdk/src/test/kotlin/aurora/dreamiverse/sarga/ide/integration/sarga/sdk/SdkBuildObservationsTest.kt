@@ -151,6 +151,122 @@ class SdkBuildObservationsTest {
         assertEquals(listOf(null, 33, 99, 100), events.filter { it.stage == "compile" }.map { it.progress })
     }
 
+    @Test
+    fun rejectsEachDimensionOfAReceiptForAnotherBuildWithoutPublishingIt() {
+        val receipts = receipts("course-build")
+        val dimensions =
+            listOf(
+                "operationId" to "foreign-build",
+                "targetId" to ":other-course",
+                "variantId" to "distribution",
+                "profileId" to "remote-jvm",
+            )
+        for ((key, replacement) in dimensions) {
+            val terminal = recorded.last().deepCopy<ObjectNode>()
+            (terminal.items("receipts").last() as ObjectNode).put(key, replacement)
+            val failure = assertThrows(IllegalArgumentException::class.java) { receipts.record(terminal) }
+            assertEquals("Sarga returned a receipt for a different build selection.", failure.message)
+            assertTrue(receipts.outputs.isEmpty())
+        }
+        assertEquals(2, receipts.record(recorded.last()).size)
+    }
+
+    @Test
+    fun rejectsAnArchiveAliasAndAReceiptThatClaimsAFileIsADirectory() {
+        val receipts = receipts("course-build")
+        val plan = root.toRealPath().resolve("plan.jar")
+        val alias = Files.createSymbolicLink(plan.resolveSibling("linked-plan.jar"), plan)
+        val invalid =
+            listOf<(ObjectNode) -> Unit>(
+                { it.put("uri", alias.toUri().toASCIIString()) },
+                { it.putObject("workflow").put("directory", true) },
+                { it.put("uri", root.parent.toUri().toASCIIString()).put("directory", true) },
+            )
+        for (mutate in invalid) {
+            val terminal = recorded.last().deepCopy<ObjectNode>()
+            mutate(terminal.items("receipts").last() as ObjectNode)
+            val failure = assertThrows(IllegalArgumentException::class.java) { receipts.record(terminal) }
+            assertEquals("The build receipt must identify an output in its Sarga project.", failure.message)
+            assertTrue(receipts.outputs.isEmpty())
+        }
+    }
+
+    @Test
+    fun refusesToReclassifyAnAlreadyPublishedOutputAsReused() {
+        val receipts = receipts("course-build")
+        val compiled = receipts.record(recorded[1]).single()
+        assertEquals(listOf(compiled), receipts.record(recorded[1]))
+        val reused = recorded[1].deepCopy<ObjectNode>()
+        (reused.items("receipts").single() as ObjectNode).put("producedOrReused", "reused")
+        val changed = assertThrows(IllegalArgumentException::class.java) { receipts.record(reused) }
+        assertEquals("Sarga changed an already published build receipt.", changed.message)
+        assertEquals(listOf(compiled), receipts.outputs)
+    }
+
+    @Test
+    fun refusesToLaunchAnUnpublishedOrDifferentPackagedOutput() {
+        val receipts = receipts("course-build")
+        val result = recorded.last().required("result")
+        val unpublished = assertThrows(IllegalArgumentException::class.java) { receipts.result(result, emptyList()) }
+        assertEquals("Sarga selected a launch output without a build receipt.", unpublished.message)
+        receipts.record(recorded.last())
+        val changed = result.deepCopy<ObjectNode>()
+        (changed.required("primaryLaunchReceipt") as ObjectNode).put("format", "jvm-class-archive")
+        val mismatch = assertThrows(IllegalArgumentException::class.java) { receipts.result(changed, emptyList()) }
+        assertEquals("The launch output does not match the published build receipt.", mismatch.message)
+        assertEquals(receipts.outputs.last(), receipts.result(result, emptyList()).primary)
+    }
+
+    @Test
+    fun keepsNativeStageOutcomeAndReusedMaterialsInThePublishedResult() {
+        val terminal = recorded.last().deepCopy<ObjectNode>()
+        terminal.items("receipts").forEach { (it as ObjectNode).put("producedOrReused", "reused") }
+        val selection = terminal.required("result")
+        val build =
+            SdkOperation(request.action) {
+                val receipts = receipts(id)
+                val progress = SdkBuildProgress(this, receipts, request.action)
+                val states = listOf("reused", "unexecuted", "skipped", "failed", "cancelled")
+                for (state in states) {
+                    val event = recorded.first().deepCopy<ObjectNode>()
+                    event.put("stageId", "course-$state").put("state", state)
+                    progress.publish(event)
+                }
+                receipts.record(terminal)
+                assertTrue(receipts.result(selection, emptyList()).reused)
+                Result.success(receipts.result(selection, emptyList()))
+            }
+        val events = build.events().use { it.toList() }
+        val stageOutcomes = events.filter { it.stage.startsWith("course-") }.associate { it.stage to it.phase }
+        assertEquals(
+            mapOf(
+                "course-reused" to OperationPhase.REUSED,
+                "course-unexecuted" to OperationPhase.SKIPPED,
+                "course-skipped" to OperationPhase.SKIPPED,
+                "course-failed" to OperationPhase.FAILED,
+                "course-cancelled" to OperationPhase.CANCELLED,
+            ),
+            stageOutcomes,
+        )
+        val output = (events.last().terminal as Result.Success).value
+        assertTrue(output.reused)
+        assertEquals(2, output.produced.size)
+    }
+
+    @Test
+    fun rejectsForeignAndDuplicateBuildSummariesBeforeReconciliation() {
+        val receipts = receipts("course-build")
+        val result = recorded.last().required("result")
+        val foreign = result.deepCopy<ObjectNode>().put("operationId", "another-course-build")
+        val duplicate = result.deepCopy<ObjectNode>()
+        duplicate.withArray("stages").add(result.items("stages").first())
+        val mismatch = assertThrows(IllegalArgumentException::class.java) { receipts.stages(foreign) }
+        assertEquals("Sarga returned a result for another build.", mismatch.message)
+        val repeated = assertThrows(IllegalArgumentException::class.java) { receipts.stages(duplicate) }
+        assertEquals("Sarga returned duplicate build stages.", repeated.message)
+        assertTrue(receipts.outputs.isEmpty())
+    }
+
     private fun receipts(producer: String): SdkBuildReceipts =
         SdkBuildReceipts(connection, request, SdkBuildScope.resolve(request.target), producer, nativeId())
 

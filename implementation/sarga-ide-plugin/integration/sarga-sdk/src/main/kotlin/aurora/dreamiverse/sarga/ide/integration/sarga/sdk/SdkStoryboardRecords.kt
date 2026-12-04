@@ -104,7 +104,8 @@ internal class SdkStoryboardRecords(
         entries: List<JsonNode>,
         shotIds: Set<String>,
     ) {
-        require(header.required("childCount").longValue() == shotIds.size.toLong()) {
+        val count = header.required("childCount")
+        require(count.isInt && count.intValue() == shotIds.size) {
             "Sarga returned an incomplete storyboard panel order."
         }
         val roots = groups.filter { it.parent == null }.map { it.id }

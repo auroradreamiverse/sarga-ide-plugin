@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -71,4 +72,50 @@ class SdkReceiptProjectionTest {
             assertThrows(IllegalArgumentException::class.java) { SdkReceiptProjection.read(continuation, page) }
         assertEquals("The receipt projection cursor did not advance.", failure.message)
     }
+
+    @Test
+    fun keepsTheNativeMeshLocatorAndDigestFromTheVerifiedCourseReceipt() {
+        val inventory = courseInventory()
+        val nativeQuery = query.copy(kind = "nativeInventory")
+        val projected = SdkReceiptProjection.read(nativeQuery, inventory).items.single()
+        val original = inventory.items("items").single()
+        assertEquals(sdkIdeText(original, "relativeLocator"), projected.relativeLocator)
+        assertEquals(sdkIdeText(original, "digest"), projected.digest)
+        assertEquals(sdkIdeText(original, "entryId"), projected.id)
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "/outside/Beacon.uasset", "C:/outside/Beacon.uasset", "Content\\Beacon.uasset", "../Beacon.uasset",
+            "Content/../../Beacon.uasset", "Content//Beacon.uasset", "./Beacon.uasset",
+        ],
+    )
+    fun refusesANativeChildLocatorOutsideTheRecordedOutput(locator: String) {
+        val inventory = courseInventory()
+        (inventory.items("items").single() as ObjectNode).put("relativeLocator", locator)
+        val rejected =
+            assertThrows(IllegalArgumentException::class.java) {
+                SdkReceiptProjection.read(query.copy(kind = "nativeInventory"), inventory)
+            }
+        assertTrue(rejected.message.orEmpty().contains("native inventory"))
+    }
+
+    @Test
+    fun refusesASubstitutedProjectionVersionKindProvenanceOrPageSize() {
+        val observed = page.deepCopy()
+        val version = page.deepCopy().put("version", 1.0)
+        val kind = page.deepCopy().put("kind", "nativeInventory")
+        val provenance = page.deepCopy()
+        (provenance.items("items").single() as ObjectNode).put("provenance", "unverified")
+        observed.withArray("items").add(observed.items("items").single().deepCopy<ObjectNode>())
+        for (invalid in listOf(version, kind, provenance, observed)) {
+            assertThrows(IllegalArgumentException::class.java) { SdkReceiptProjection.read(query, invalid) }
+        }
+    }
+
+    private fun courseInventory() =
+        checkNotNull(javaClass.getResourceAsStream("/sdk-batch/course-native-inventory.json")).use {
+            sdkIdeJson.readTree(it)
+        }
 }

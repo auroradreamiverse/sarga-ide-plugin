@@ -1,0 +1,17 @@
+{
+  "passId": "main",
+  "profileId": "production",
+  "timebase": {
+    "denominator": 24,
+    "numerator": 1,
+    "timelineId": "f2c60ae59788a31a2107b23ee6db23754da45f341395fb829cf29efdb777cc1f",
+    "unit": "frames"
+  },
+  "availableRanges": [
+    {
+      "endExclusive": 9,
+      "start": 8,
+      "unit": "frames"
+    }
+  ]
+}

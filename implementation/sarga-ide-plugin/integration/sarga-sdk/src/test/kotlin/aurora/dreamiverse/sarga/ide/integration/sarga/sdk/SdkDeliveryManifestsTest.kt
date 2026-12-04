@@ -82,6 +82,7 @@ class SdkDeliveryManifestsTest {
         val rejected =
             listOf(
                 release.deepCopy().put("schemaVersion", 2),
+                release.deepCopy().apply { set<ObjectNode>("schemaVersion", mapper.readTree("18446744073709551617")) },
                 release.deepCopy().put("kind", "unrecognized"),
                 release.deepCopy().apply { putArray("content") },
                 patch.deepCopy().apply { remove("baseDigest") },

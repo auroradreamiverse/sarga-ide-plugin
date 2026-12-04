@@ -34,7 +34,8 @@ internal fun JsonNode.deliveryManifests(
 }
 
 private fun JsonNode.deliveryManifest(): DeliveryPackageManifest {
-    require(required("schemaVersion").isIntegralNumber && path("schemaVersion").longValue() == 1L) {
+    val version = required("schemaVersion")
+    require(version.isInt && version.intValue() == 1) {
         "The selected SDK returned an unsupported delivery evidence schema."
     }
     val kind = sdkIdeText(this, "kind")

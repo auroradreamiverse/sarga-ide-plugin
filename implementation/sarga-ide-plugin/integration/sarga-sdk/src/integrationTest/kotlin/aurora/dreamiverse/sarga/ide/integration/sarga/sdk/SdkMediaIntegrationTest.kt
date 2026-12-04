@@ -70,14 +70,32 @@ class SdkMediaIntegrationTest {
             verifyUnavailableLogPreview(providers.media, request.copy(source = log))
             verifyDirectHandoffReview(providers.media, request)
 
-            val reversed = providers.media.preview(request.copy(firstFrame = 8, lastFrame = 3)) as Result.Failure
-            assertEquals("media.range", reversed.diagnostics.single().code)
+            verifyInvalidRangesAndMissingRenderGraph(providers.media, request)
             val unapproved = providers.media.render(request.copy(firstFrame = 0, lastFrame = 0))
             val terminal = unapproved.events().use { it.toList().last() }
             assertEquals(OperationPhase.FAILED, terminal.phase)
             assertEquals("media.unapproved", (terminal.terminal as Result.Failure).diagnostics.single().code)
             assertTrue(terminal.outputs.isEmpty())
         }
+    }
+
+    private fun verifyInvalidRangesAndMissingRenderGraph(
+        media: SdkMediaAccess,
+        request: MediaRequest,
+    ) {
+        val incompleteOrInvalid =
+            listOf(
+                request.copy(firstFrame = 8, lastFrame = 3),
+                request.copy(firstFrame = 8),
+                request.copy(lastFrame = 8),
+                request.copy(firstFrame = 8, lastFrame = Long.MAX_VALUE),
+            )
+        for (selection in incompleteOrInvalid) {
+            val refused = media.preview(selection) as Result.Failure
+            assertEquals("media.range", refused.diagnostics.single().code)
+        }
+        val noGraph = media.renderOptions(request) as Result.Failure
+        assertEquals("media.render-source", noGraph.diagnostics.single().code)
     }
 
     private fun verifyUnavailableLogPreview(

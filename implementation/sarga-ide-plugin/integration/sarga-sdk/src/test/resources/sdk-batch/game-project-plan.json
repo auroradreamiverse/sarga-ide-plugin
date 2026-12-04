@@ -1,0 +1,219 @@
+{
+  "conflicts": [],
+  "files": [
+    {
+      "action": "create",
+      "after": "5932b79f5e11ae36d81007f04571d7ecbee100ffe06125946353e5d65a44c1c8",
+      "path": "course-studio/.gitignore"
+    },
+    {
+      "action": "create",
+      "after": "2561423da2613ffe6d06a1c1b6fe41631eeb6a7de826acdf9d382c034e963bd1",
+      "path": "course-studio/build.gradle.kts"
+    },
+    {
+      "action": "create",
+      "after": "8219b194e911b33fc30d6342e165e94feadc21916e06ea766a2aaedbae9b0dc5",
+      "path": "course-studio/gameplay/build.gradle.kts"
+    },
+    {
+      "action": "create",
+      "after": "60f3ca9fc19eed95b55885684c447646f4abf783974d7d750a6e53fb1babc4ca",
+      "path": "course-studio/gameplay/gradle.lockfile"
+    },
+    {
+      "action": "create",
+      "after": "290d68e24c80a0fc7095fd960640ddcc9a2782b7e95b662abf4c3fe905647126",
+      "path": "course-studio/gameplay/src/main/sarga/gameplay/Game.sarga"
+    },
+    {
+      "action": "create",
+      "after": "36e6dd76b97f65f5f739d5aa357e19ebffc5db353d69896cd7935f727008a287",
+      "path": "course-studio/gameplay/src/main/sarga/gameplay/Main.sarga"
+    },
+    {
+      "action": "create",
+      "after": "9065c86b84190fe5e5b82e50c3146139bbe20fbbd5714a2abf3ee5294ab38b16",
+      "path": "course-studio/gradle.lockfile"
+    },
+    {
+      "action": "create",
+      "after": "e5132665733a6ea30df0b859da9466ff685985c02bab564340d1a26eec1b10c6",
+      "path": "course-studio/gradle.properties"
+    },
+    {
+      "action": "create",
+      "after": "59a37276604b91910e0c4b4e65ee534d6ad9e3cb5024bc241e1db21e22ac302a",
+      "path": "course-studio/gradle/libs.versions.toml"
+    },
+    {
+      "action": "create",
+      "after": "b554ab6f661f9d45b17904576a5381e83298b09fc7003d90f9d9348fc7cfed75",
+      "path": "course-studio/gradle/verification-metadata.xml"
+    },
+    {
+      "action": "create",
+      "after": "7a9ce74cff467ca1bf60a4fcd9f05185acceda4d0f382434d393e17864262c5d",
+      "path": "course-studio/gradle/wrapper/gradle-wrapper.jar"
+    },
+    {
+      "action": "create",
+      "after": "f0f134c54cf9e2eaafc4d7caf4c7b9888b3ffb97e7e8fc0613c3a1cb23b9c1e0",
+      "path": "course-studio/gradle/wrapper/gradle-wrapper.properties"
+    },
+    {
+      "action": "create",
+      "after": "a5a5c199ba02189ae8c46a334223371a20599d9c298ef65e7540ede4a3f72d59",
+      "path": "course-studio/gradlew"
+    },
+    {
+      "action": "create",
+      "after": "d539676c48b596afda64c963ec8f7ee56c7b3fe7e3b81d1dbe2d1a1e3dd9e9f8",
+      "path": "course-studio/gradlew.bat"
+    },
+    {
+      "action": "create",
+      "after": "71648a11d5ac99f92e0fc13b69933463c720579a894d25a00758e27f65105b78",
+      "path": "course-studio/sarga.build.json"
+    },
+    {
+      "action": "create",
+      "after": "5ee495bd27f8a5eed2da2b48912cf88c7ed020dddc8f28d8c88ac3fa4fd21f10",
+      "path": "course-studio/sarga.project.json"
+    },
+    {
+      "action": "create",
+      "after": "bc779ce4716748425ee32f8874bfa15775dffa5e4401b01a58df714f079cadc3",
+      "path": "course-studio/settings-gradle.lockfile"
+    },
+    {
+      "action": "create",
+      "after": "f5fc69e52ffcf4260719f6b9aa937de33e4fd60eb6611ca15609731e05c6d1e1",
+      "path": "course-studio/settings.gradle.kts"
+    },
+    {
+      "action": "create",
+      "after": "488436803b099091ea0909686f336d2feeb70cc0c62f48b7f69b8d9ee6bc2905",
+      "path": "course-studio/src/main/sarga/example/Main.sarga"
+    },
+    {
+      "action": "create",
+      "after": "3f3371955567014d575164bd962588f314156d278e6ffa790dfa52edc3bd3298",
+      "path": "course-studio/src/test/sarga/example/Smoke.sarga"
+    }
+  ],
+  "planId": "1b57f177-2941-4a64-ab94-09ad30a9c113",
+  "planRevision": "d1232681d5866776743aa53ec53f0e7ee5a57ac0f9703a846420973be49d5331",
+  "registrations": [
+    {
+      "gameTargets": [
+        {
+          "abi": "arm64",
+          "engine": "unreal",
+          "engineBaseline": "unreal-5.8.3-58210709",
+          "platform": "Mac",
+          "role": "editor",
+          "targetId": ":editor",
+          "toolProfileId": "unreal-editor",
+          "toolProfileRevision": "unreal-5.8.3-58210709/1"
+        },
+        {
+          "abi": "arm64",
+          "engine": "unreal",
+          "engineBaseline": "unreal-5.8.3-58210709",
+          "platform": "Mac",
+          "role": "client",
+          "targetId": ":client",
+          "toolProfileId": "unreal-desktop",
+          "toolProfileRevision": "unreal-5.8.3-58210709/1"
+        },
+        {
+          "abi": "arm64",
+          "engine": "unreal",
+          "engineBaseline": "unreal-5.8.3-58210709",
+          "platform": "Mac",
+          "role": "dedicatedServer",
+          "targetId": ":server",
+          "toolProfileId": "unreal-desktop",
+          "toolProfileRevision": "unreal-5.8.3-58210709/1"
+        },
+        {
+          "abi": "arm64",
+          "engine": "unreal",
+          "engineBaseline": "unreal-5.8.3-58210709",
+          "platform": "Mac",
+          "role": "content",
+          "targetId": ":content",
+          "toolProfileId": "unreal-editor",
+          "toolProfileRevision": "unreal-5.8.3-58210709/1"
+        }
+      ],
+      "moduleId": ":",
+      "targetIds": [
+        ":main",
+        ":smoke",
+        ":editor",
+        ":client",
+        ":server",
+        ":content"
+      ]
+    },
+    {
+      "moduleId": ":gameplay",
+      "targetIds": [
+        ":gameplay:main"
+      ]
+    }
+  ],
+  "selection": {
+    "dialect": "kotlin",
+    "gameSelection": {
+      "combinationId": "desktop",
+      "engine": "unreal",
+      "engineBaseline": "unreal-5.8.3-58210709",
+      "moduleIds": [
+        ":gameplay"
+      ],
+      "targets": [
+        {
+          "abi": "arm64",
+          "platform": "Mac",
+          "role": "editor",
+          "targetId": ":editor",
+          "toolProfileId": "unreal-editor",
+          "toolProfileRevision": "unreal-5.8.3-58210709/1"
+        },
+        {
+          "abi": "arm64",
+          "platform": "Mac",
+          "role": "client",
+          "targetId": ":client",
+          "toolProfileId": "unreal-desktop",
+          "toolProfileRevision": "unreal-5.8.3-58210709/1"
+        },
+        {
+          "abi": "arm64",
+          "platform": "Mac",
+          "role": "dedicatedServer",
+          "targetId": ":server",
+          "toolProfileId": "unreal-desktop",
+          "toolProfileRevision": "unreal-5.8.3-58210709/1"
+        },
+        {
+          "abi": "arm64",
+          "platform": "Mac",
+          "role": "content",
+          "targetId": ":content",
+          "toolProfileId": "unreal-editor",
+          "toolProfileRevision": "unreal-5.8.3-58210709/1"
+        }
+      ]
+    },
+    "kind": "project",
+    "name": "course-studio",
+    "starterId": "unreal-game",
+    "starterRevision": 1,
+    "toolchainId": "macos-arm64",
+    "wrapperMode": "verified"
+  }
+}

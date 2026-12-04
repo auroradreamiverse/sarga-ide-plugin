@@ -73,7 +73,7 @@ internal class SdkProjectManifest(
         require(!relative.isAbsolute && relative == relative.normalize()) { "Sarga returned an invalid project path." }
         val path = root.resolve(relative).normalize()
         require(path != root && path.startsWith(root)) { "Sarga returned a project path outside the selected root." }
-        val before = node.path("before").textValue()?.let(::hash)
+        val before = node.get("before")?.let { hash(sdkIdeText(node, "before")) }
         val action = sdkIdeText(node, "action")
         require((action == "create" && before == null) || (action == "update" && before != null)) {
             "Sarga returned an inconsistent project file action."

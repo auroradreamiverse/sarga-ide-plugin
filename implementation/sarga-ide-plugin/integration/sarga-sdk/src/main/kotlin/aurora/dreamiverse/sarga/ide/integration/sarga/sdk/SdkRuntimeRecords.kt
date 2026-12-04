@@ -55,8 +55,9 @@ internal object SdkRuntimeRecords {
                 val revision = option.get("reviewRevision")?.textValue()
                 val selected = option.nonnegativeLong("frame")
                 val id = sdkIdeText(option, "id")
+                val version = option.path("version")
                 require(
-                    option.path("version").asInt() == 1 && mode in setOf("live", "retained") &&
+                    version.isInt && version.intValue() == 1 && mode in setOf("live", "retained") &&
                         state in setOf("supported", "missingPrerequisites", "unsupported"),
                 ) { "Sarga returned an unsupported capture option." }
                 require(

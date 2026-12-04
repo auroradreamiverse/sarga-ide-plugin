@@ -1,0 +1,100 @@
+{
+  "conflicts": [],
+  "files": [
+    {
+      "action": "create",
+      "after": "5932b79f5e11ae36d81007f04571d7ecbee100ffe06125946353e5d65a44c1c8",
+      "path": "render-gallery/.gitignore"
+    },
+    {
+      "action": "create",
+      "after": "7c00ede5a04275e88e4b56d292bc3953c0317f9d97d7650ac7edfe5408d31e98",
+      "path": "render-gallery/build.gradle.kts"
+    },
+    {
+      "action": "create",
+      "after": "5ad247f0e5379606793f80d465ca2f8416638e5a9ced9f39e4b357d20aadd254",
+      "path": "render-gallery/gradle.lockfile"
+    },
+    {
+      "action": "create",
+      "after": "e5132665733a6ea30df0b859da9466ff685985c02bab564340d1a26eec1b10c6",
+      "path": "render-gallery/gradle.properties"
+    },
+    {
+      "action": "create",
+      "after": "59a37276604b91910e0c4b4e65ee534d6ad9e3cb5024bc241e1db21e22ac302a",
+      "path": "render-gallery/gradle/libs.versions.toml"
+    },
+    {
+      "action": "create",
+      "after": "b554ab6f661f9d45b17904576a5381e83298b09fc7003d90f9d9348fc7cfed75",
+      "path": "render-gallery/gradle/verification-metadata.xml"
+    },
+    {
+      "action": "create",
+      "after": "7a9ce74cff467ca1bf60a4fcd9f05185acceda4d0f382434d393e17864262c5d",
+      "path": "render-gallery/gradle/wrapper/gradle-wrapper.jar"
+    },
+    {
+      "action": "create",
+      "after": "f0f134c54cf9e2eaafc4d7caf4c7b9888b3ffb97e7e8fc0613c3a1cb23b9c1e0",
+      "path": "render-gallery/gradle/wrapper/gradle-wrapper.properties"
+    },
+    {
+      "action": "create",
+      "after": "a5a5c199ba02189ae8c46a334223371a20599d9c298ef65e7540ede4a3f72d59",
+      "path": "render-gallery/gradlew"
+    },
+    {
+      "action": "create",
+      "after": "d539676c48b596afda64c963ec8f7ee56c7b3fe7e3b81d1dbe2d1a1e3dd9e9f8",
+      "path": "render-gallery/gradlew.bat"
+    },
+    {
+      "action": "create",
+      "after": "71648a11d5ac99f92e0fc13b69933463c720579a894d25a00758e27f65105b78",
+      "path": "render-gallery/sarga.build.json"
+    },
+    {
+      "action": "create",
+      "after": "bc779ce4716748425ee32f8874bfa15775dffa5e4401b01a58df714f079cadc3",
+      "path": "render-gallery/settings-gradle.lockfile"
+    },
+    {
+      "action": "create",
+      "after": "53f19965ff467d9675f3250847a1bdecb98f2652be9e6952572ec2c751bbbd2d",
+      "path": "render-gallery/settings.gradle.kts"
+    },
+    {
+      "action": "create",
+      "after": "488436803b099091ea0909686f336d2feeb70cc0c62f48b7f69b8d9ee6bc2905",
+      "path": "render-gallery/src/main/sarga/example/Main.sarga"
+    },
+    {
+      "action": "create",
+      "after": "3f3371955567014d575164bd962588f314156d278e6ffa790dfa52edc3bd3298",
+      "path": "render-gallery/src/test/sarga/example/Smoke.sarga"
+    }
+  ],
+  "planId": "5c3e649b-b4d3-423e-938c-9e9afefc986a",
+  "planRevision": "0646cabcea6bbce0388c2017554ce5adb201649ae4ec0291a84df08a6394cd3a",
+  "registrations": [
+    {
+      "moduleId": ":",
+      "targetIds": [
+        ":main",
+        ":smoke"
+      ]
+    }
+  ],
+  "selection": {
+    "dialect": "kotlin",
+    "kind": "project",
+    "name": "render-gallery",
+    "starterId": "model-test",
+    "starterRevision": 1,
+    "toolchainId": "macos-arm64",
+    "wrapperMode": "verified"
+  }
+}

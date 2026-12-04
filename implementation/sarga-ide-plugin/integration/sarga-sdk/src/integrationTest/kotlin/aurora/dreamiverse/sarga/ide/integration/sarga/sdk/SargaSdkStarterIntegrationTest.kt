@@ -219,18 +219,20 @@ class SargaSdkStarterIntegrationTest {
         assertFalse(Files.exists(root.resolve("gallery")))
     }
 
-    private fun request(): ScaffoldRequest =
-        ScaffoldRequest(
-            workspace = WorkspaceRef("gallery", root.toRealPath().toUri(), 1L),
-            parent = root.toUri(),
-            name = "gallery",
-            kind = "project",
-            sdk = System.getenv("SARGA_SDK_EXECUTABLE"),
-            dialect = SourceDialect.KOTLIN,
-            starter = null,
-            modules = emptyList(),
-            capabilities = emptySet(),
-            targets = emptyList(),
-            wrapper = true,
-        )
+    private fun request(): ScaffoldRequest = sdkModelStarterRequest(root)
 }
+
+internal fun sdkModelStarterRequest(root: Path): ScaffoldRequest =
+    ScaffoldRequest(
+        workspace = WorkspaceRef("gallery", root.toRealPath().toUri(), 1L),
+        parent = root.toUri(),
+        name = "gallery",
+        kind = "project",
+        sdk = System.getenv("SARGA_SDK_EXECUTABLE"),
+        dialect = SourceDialect.KOTLIN,
+        starter = null,
+        modules = emptyList(),
+        capabilities = emptySet(),
+        targets = emptyList(),
+        wrapper = true,
+    )
