@@ -51,27 +51,30 @@ internal class SdkRuntimeObservation(
 
     private fun verifySavedReceipt(query: InspectionQuery): Result<Unit> {
         val digest = query.recordedReceiptDigest ?: return Result.success(Unit)
-        val receiptId = checkNotNull(query.recordedReceiptId)
-        return when (
-            val opened =
-                requests.query(
-                    "receipts.open",
-                    mapOf(
-                        "receiptId" to receiptId,
-                        "expectedDigest" to digest,
-                    ),
-                )
-        ) {
-            is Result.Failure -> {
-                opened
-            }
+        val receiptId = query.recordedReceiptId?.takeIf(String::isNotBlank)
+        return if (receiptId == null) {
+            sdkFailure("sdk.runtime-receipt", "Choose a saved runtime receipt for the selected digest.")
+        } else {
+            when (
+                val opened =
+                    requests.query(
+                        "receipts.open",
+                        mapOf("receiptId" to receiptId, "expectedDigest" to digest),
+                    )
+            ) {
+                is Result.Failure -> {
+                    opened
+                }
 
-            is Result.Success -> {
-                val receipt = opened.value.required("receipt")
-                val current = sdkIdeText(opened.value, "availability") == "current"
-                val matches = sdkIdeText(receipt, "receiptId") == receiptId && sdkIdeText(receipt, "digest") == digest
-                require(current && matches) { "Sarga opened a different saved runtime receipt." }
-                Result.success(Unit)
+                is Result.Success -> {
+                    val receipt = opened.value.required("receipt")
+                    val current = sdkIdeText(opened.value, "availability") == "current"
+                    val matches =
+                        sdkIdeText(receipt, "receiptId") == receiptId && sdkIdeText(receipt, "digest") == digest &&
+                            sdkIdeText(receipt, "targetId") == selected.scope.target.sdkTargetId()
+                    require(current && matches) { "Sarga opened a different saved runtime receipt." }
+                    Result.success(Unit)
+                }
             }
         }
     }

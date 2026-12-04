@@ -37,6 +37,7 @@ class SdkUnrealRuntimeCaptureIntegrationTest {
                 val grant = fixture.grant("inspection.open-native").copy(selectionFingerprint = exact.identity)
                 val locator = Path.of(courseValue(reopened.openSavedInsights(exact, grant)))
                 assertTrue(locator.startsWith(captureRoot))
+                assertTrue(locator != Path.of(exact.uri))
                 assertTrue(Files.isRegularFile(locator))
                 assertEquals(exact.identity, sdkFixtureDigest(locator))
             }

@@ -1,12 +1,15 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationEvent
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCaptureOption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRuntimeBinding
@@ -22,9 +25,11 @@ import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 
 @EnabledOnOs(OS.LINUX, OS.MAC)
 class SdkRuntimeCaptureTest {
@@ -198,6 +203,296 @@ class SdkRuntimeCaptureTest {
         assertEquals(expected, (terminal.terminal as Result.Failure).diagnostics.single().message)
         assertTrue(terminal.outputs.isEmpty())
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["kind", "owner generation", "binding", "sequence", "revision", "settings"])
+    fun refusesAReceiptWhoseStoredObservationDiffersFromTheApprovedCapture(field: String) {
+        val terminal = completion()
+        val body = terminal.required("result")
+        val evidence = body.required("receipt").required("runtimeCapture") as ObjectNode
+        val observation = evidence.required("observation") as ObjectNode
+        when (field) {
+            "kind" -> evidence.put("kind", "unreal-log")
+            "owner generation" -> observation.put("ownerGeneration", "other-owner")
+            "binding" -> (observation.required("binding") as ObjectNode).put("processRef", "other-process")
+            "sequence" -> observation.put("sequence", reviewed.sequence + 1)
+            "revision" -> observation.put("revision", "other-observation")
+            else -> (evidence.required("effectiveSettings") as ObjectNode).put("profileId", "other-profile")
+        }
+        val end = observe(terminal, 0)
+        val rejected = end.terminal as Result.Failure
+        val message =
+            if (field == "binding") {
+                "Sarga returned runtime evidence for a different build, process or role."
+            } else {
+                "Sarga returned a capture receipt for a different runtime observation."
+            }
+        assertEquals(message, rejected.diagnostics.single().message)
+        assertTrue(end.outputs.isEmpty())
+    }
+
+    @Test
+    fun requiresPersistedObservationMetadataForAnSdkOptionThatIssuedAReview() {
+        val terminal = completion()
+        (terminal.required("result").required("receipt") as ObjectNode).remove("runtimeCapture")
+        val selected = reviewed.copy(captureReviewRevisions = mapOf("trace" to "trace-selection"))
+        val end = observe(terminal, 0, selected)
+        assertEquals(OperationPhase.FAILED, end.phase)
+        assertTrue(end.outputs.isEmpty())
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "approval,sdk.unapproved",
+        "duration,sdk.runtime-capture-kind",
+        "saved receipt,sdk.runtime-capture-kind",
+        "no review,sdk.runtime-capture-review",
+        "changed sequence,sdk.runtime-capture-review",
+        "changed settings,sdk.runtime-capture-review",
+        "changed kind,sdk.runtime-capture-kind",
+        "option missing,sdk.runtime-capture-kind",
+    )
+    fun refusesInvalidCaptureSelectionsBeforeAdmission(
+        scenario: String,
+        code: String,
+    ) {
+        val inspection = SdkNativeInspection(replay.channel)
+        val approved = reviewedRequest()
+        val query = approved.query
+        val pinned = checkNotNull(approved.reviewedObservation)
+        val invalid =
+            when (scenario) {
+                "approval" -> {
+                    approved.copy(grant = approved.grant.copy(trusted = false))
+                }
+
+                "duration" -> {
+                    approved.copy(duration = Duration.ofSeconds(1))
+                }
+
+                "saved receipt" -> {
+                    approved.copy(query = query.copy(recordedReceiptId = record.required("receiptId").textValue()))
+                }
+
+                "no review" -> {
+                    approved.copy(reviewedObservation = null)
+                }
+
+                "changed sequence" -> {
+                    approved.copy(query = query.copy(observedAt = reviewed.sequence + 1))
+                }
+
+                "changed settings" -> {
+                    approved.copy(
+                        reviewedObservation =
+                            pinned.copy(
+                                settings =
+                                    pinned.settings - "buildDigest",
+                            ),
+                    )
+                }
+
+                "changed kind" -> {
+                    approved.copy(kind = "unreal-log")
+                }
+
+                else -> {
+                    approved.copy(reviewedObservation = pinned.copy(captureOptions = emptyList()))
+                }
+            }
+        val end = inspection.capture(invalid).events().use { it.toList().last() }
+        assertEquals(OperationPhase.FAILED, end.phase)
+        assertEquals(code, (end.terminal as Result.Failure).diagnostics.single().code)
+        assertTrue(end.outputs.isEmpty())
+        assertEquals(0L, replay.requestCount())
+    }
+
+    @Test
+    fun forwardsAnExpiredOptionReviewAndPreservesTheSdkStaleDiagnostic() {
+        val approved = reviewedRequest()
+        val expired =
+            checkNotNull(approved.reviewedObservation).copy(captureReviewRevisions = mapOf("trace" to "earlier-review"))
+        replay.fail("runtime.capture", "RUNTIME_OBSERVATION_STALE")
+        val end =
+            SdkNativeInspection(replay.channel)
+                .capture(approved.copy(reviewedObservation = expired))
+                .events()
+                .use { it.toList().last() }
+        assertEquals(OperationPhase.FAILED, end.phase)
+        assertEquals("RUNTIME_OBSERVATION_STALE", (end.terminal as Result.Failure).diagnostics.single().code)
+        assertEquals("earlier-review", sdkIdeText(replay.payload(0).required("review"), "planRevision"))
+        assertTrue(end.outputs.isEmpty())
+    }
+
+    @Test
+    fun preservesTheSelectedNativeCapturePrerequisiteBeforeAdmission() {
+        val approved = reviewedRequest()
+        val pinned = checkNotNull(approved.reviewedObservation)
+        val unavailable =
+            sdkDiagnostic("UNREAL_CAPTURE_UNAVAILABLE", "The selected Course role cannot capture a trace.")
+        val disabled =
+            pinned.captureOptions.single().copy(
+                state = "unsupported",
+                reviewRevision = null,
+                prerequisites = listOf(unavailable),
+            )
+        val unqualified = pinned.copy(captureKinds = emptyList(), captureOptions = listOf(disabled))
+        val end =
+            SdkNativeInspection(replay.channel)
+                .capture(approved.copy(reviewedObservation = unqualified))
+                .events()
+                .use { it.toList().last() }
+        assertEquals(OperationPhase.FAILED, end.phase)
+        assertEquals(listOf(unavailable), (end.terminal as Result.Failure).diagnostics)
+        assertTrue(end.outputs.isEmpty())
+        assertEquals(0L, replay.requestCount())
+    }
+
+    @Test
+    fun reopensTheSavedTraceInAFreshHostUsingItsDigestAndObservation() {
+        replay.announceSession(generation)
+        val inspection = SdkNativeInspection(replay.channel)
+        val query = savedQuery()
+        replay.respond("receipts.open", savedReceipt())
+        replay.respond("runtime.inspect", sdkPipelineFixture("course-trace.json"))
+        val observation = (inspection.inspect(query) as Result.Success).value
+        assertEquals("recorded", observation.mode)
+        assertEquals(reviewed.run, observation.run)
+        assertEquals(reviewed.sequence, observation.sequence)
+        assertEquals(file.toUri().toASCIIString(), sdkIdeText(savedReceipt(), "contentUri"))
+        assertEquals(query.recordedReceiptDigest, sdkIdeText(replay.payload(0), "expectedDigest"))
+        assertEquals(query.recordedReceiptId, sdkIdeText(replay.payload(1), "recordedReceiptId"))
+        assertEquals(query.topics.sorted(), replay.payload(1).strings("topics"))
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "no receipt,sdk.runtime-receipt",
+        "provider failure,RECEIPT_DIGEST_MISMATCH",
+        "different target,sdk.runtime-inspection",
+        "different digest,sdk.runtime-inspection",
+        "different receipt,sdk.runtime-inspection",
+        "replaced file,sdk.runtime-inspection",
+    )
+    fun refusesAnUnverifiedTraceBeforeInspectingItsRecords(
+        scenario: String,
+        code: String,
+    ) {
+        replay.announceSession(generation)
+        val inspection = SdkNativeInspection(replay.channel)
+        val query = savedQuery()
+        val opened = savedReceipt()
+        val returned = opened.required("receipt") as ObjectNode
+        when (scenario) {
+            "different target" -> returned.put("targetId", ":other")
+            "different digest" -> returned.put("digest", "0".repeat(64))
+            "different receipt" -> returned.put("receiptId", "other")
+            "replaced file" -> opened.put("availability", "replaced")
+        }
+        when (scenario) {
+            "no receipt" -> Unit
+            "provider failure" -> replay.fail("receipts.open", code)
+            else -> replay.respond("receipts.open", opened)
+        }
+        val selection = if (scenario == "no receipt") query.copy(recordedReceiptId = null) else query
+        val rejected = inspection.inspect(selection) as Result.Failure
+        assertEquals(code, rejected.diagnostics.single().code)
+        assertEquals(if (scenario == "no receipt") 0L else 1L, replay.requestCount())
+    }
+
+    @Test
+    fun requiresAnSdkRunOwnerBeforeUsingLiveInspectionOrAViewer() {
+        val inspection = SdkNativeInspection(replay.channel)
+        val approved = reviewedRequest()
+        val legacy = approved.query.run.copy(sdkReview = null)
+        val query = approved.query.copy(run = legacy)
+        val read = inspection.inspect(query) as Result.Failure
+        val native = inspection.openNative(legacy, "unreal-insights.open", approved.grant) as Result.Failure
+        val terminal = inspection.capture(approved.copy(query = query)).events().use { it.toList().last() }
+        assertEquals("sdk.unsupported", read.diagnostics.single().code)
+        assertEquals("sdk.unsupported", native.diagnostics.single().code)
+        assertEquals("sdk.unsupported", (terminal.terminal as Result.Failure).diagnostics.single().code)
+        assertEquals(0L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["valid review", "wrong owner", "wrong profile", "wrong revision", "wrong sequence"])
+    fun pinsLiveCaptureChoicesToTheirSdkObservation(scenario: String) {
+        val approved = reviewedRequest()
+        val record = sdkPipelineFixture("course-trace.json").deepCopy<ObjectNode>()
+        record.put("mode", "live")
+        record
+            .putArray("captureOptions")
+            .addObject()
+            .put("id", "trace")
+            .put("format", RUNTIME_TRACE_FORMAT)
+            .put("version", 1)
+            .put("selectionMode", "retained")
+            .put("state", "supported")
+            .put("reviewRevision", "trace-review")
+            .putArray("prerequisites")
+        val owner = record.required("observation") as ObjectNode
+        when (scenario) {
+            "wrong owner" -> owner.put("ownerGeneration", "other-owner")
+            "wrong profile" -> owner.put("profileId", "other-profile")
+            "wrong revision" -> owner.put("revision", "other-revision")
+            "wrong sequence" -> owner.put("sequence", reviewed.sequence + 1)
+        }
+        replay.respond("runtime.inspect", record)
+        val selected = approved.query.copy(topics = record.strings("topics").toSet())
+        val result = SdkNativeInspection(replay.channel).inspect(selected)
+        if (scenario == "valid review") {
+            val observation = (result as Result.Success).value
+            assertEquals(mapOf("trace" to "trace-review"), observation.captureReviewRevisions)
+            assertEquals(listOf("trace"), observation.captureKinds)
+        } else {
+            val rejected = result as Result.Failure
+            assertEquals(
+                "Sarga reviewed a different runtime checkpoint or owner.",
+                rejected.diagnostics.single().message,
+            )
+        }
+        assertEquals(1L, replay.requestCount())
+    }
+
+    private fun reviewedRequest(): CaptureRequest {
+        val query = InspectionQuery(reviewed.run, reviewed.world, null, setOf("process"), reviewed.sequence)
+        val grant =
+            ActionGrant(
+                replay.target.workspace,
+                "inspection.capture",
+                true,
+                replay.target.graphFingerprint,
+                "Save Course trace",
+            )
+        val trace =
+            RuntimeCaptureOption("trace", RUNTIME_TRACE_FORMAT, "retained", "supported", "trace-review", emptyList())
+        val pinned =
+            reviewed.copy(
+                captureKinds = listOf("trace"),
+                captureOptions = listOf(trace),
+                captureReviewRevisions = mapOf("trace" to "trace-review"),
+            )
+        return CaptureRequest(query, "trace", null, grant, pinned)
+    }
+
+    private fun savedQuery(): InspectionQuery =
+        InspectionQuery(
+            reviewed.run,
+            reviewed.world,
+            reviewed.entity,
+            sdkPipelineFixture("course-trace.json").strings("topics").toSet(),
+            reviewed.sequence,
+            recordedReceiptId = sdkIdeText(record, "receiptId"),
+            recordedReceiptDigest = sdkIdeText(record, "digest"),
+        )
+
+    private fun savedReceipt(): ObjectNode =
+        sdkIdeJson
+            .createObjectNode()
+            .put("availability", "current")
+            .put("contentUri", file.toUri().toASCIIString())
+            .set("receipt", record.deepCopy())
 
     private fun observe(
         terminal: ObjectNode,

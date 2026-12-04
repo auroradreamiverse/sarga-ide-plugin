@@ -107,8 +107,10 @@ internal class SdkRuntimeInsights(
         val locator = URI(sdkIdeText(result, "nativeUri"))
         require(locator.scheme == "file") { "Sarga did not return a local Insights snapshot." }
         val snapshot = Path.of(locator)
+        val captures = scope.root.resolve(".sarga-local/runtime-captures")
         require(
-            snapshot.startsWith(scope.root) && Files.isRegularFile(snapshot, NOFOLLOW_LINKS) &&
+            snapshot.startsWith(captures) && snapshot.parent != captures && snapshot != Path.of(ref.uri) &&
+                Files.isRegularFile(snapshot, NOFOLLOW_LINKS) &&
                 snapshot.toRealPath() == snapshot,
         ) {
             "Sarga returned an invalid Insights snapshot path."

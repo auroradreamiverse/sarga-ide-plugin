@@ -114,6 +114,7 @@ internal class SdkRuntimeCapture(
         require(capture.nonnegativeLong("frame") == frame && capture.get("entityId")?.textValue() == reviewed.entity) {
             "Sarga returned a capture for another frame or entity."
         }
+        verifyProvenance(capture, reviewed, kind, profile, settings)
         val format = if (kind == "trace") RUNTIME_TRACE_FORMAT else "sarga-$kind"
         return RuntimeCapture(
             selected.run,
@@ -128,6 +129,25 @@ internal class SdkRuntimeCapture(
             reviewed.sequence,
             reviewed.revision,
         )
+    }
+
+    private fun verifyProvenance(
+        evidence: JsonNode,
+        reviewed: RuntimeObservation,
+        kind: String,
+        profile: String,
+        settings: Map<String, String>,
+    ) {
+        if (evidence.isMissingNode && reviewed.captureReviewRevisions == null) return
+        val observation = evidence.required("observation")
+        selected.requireBinding(observation)
+        require(
+            sdkIdeText(evidence, "kind") == kind && evidence.settings("effectiveSettings") == settings &&
+                sdkIdeText(observation, "ownerGeneration") == selected.review.hostGeneration &&
+                sdkIdeText(observation, "profileId") == profile &&
+                sdkIdeText(observation, "revision") == reviewed.revision &&
+                observation.nonnegativeLong("sequence") == reviewed.sequence,
+        ) { "Sarga returned a capture receipt for a different runtime observation." }
     }
 
     private fun artefact(

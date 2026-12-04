@@ -157,11 +157,20 @@ class SdkRuntimeInsightsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["wrong tool", "wrong operation", "wrong receipt", "remote", "foreign", "gone", "changed"])
+    @ValueSource(
+        strings = [
+            "wrong tool", "wrong operation", "wrong receipt", "remote", "foreign", "gone",
+            "changed",
+        ],
+    )
     fun refusesAnInvalidNativeSnapshotOfTheReviewedTrace(dimension: String) {
         val reply = completed()
         val native = reply.required("result") as ObjectNode
-        val snapshot = replay.scope.root.resolve("course.utrace")
+        val directory =
+            Files.createDirectories(
+                replay.scope.root.resolve(".sarga-local/runtime-captures/insights-review"),
+            )
+        val snapshot = directory.resolve("observation.utrace")
         when (dimension) {
             "wrong tool" -> {
                 native.put("toolProfileId", "foreign")
@@ -198,12 +207,40 @@ class SdkRuntimeInsightsTest {
         val error = assertThrows(IllegalArgumentException::class.java) { handoff.open() }
         val expected =
             when (dimension) {
-                "remote" -> "Sarga did not return a local Insights snapshot."
-                "foreign", "gone" -> "Sarga returned an invalid Insights snapshot path."
-                "changed" -> "The native Insights snapshot differs from the reviewed trace."
-                else -> "Sarga opened a different trace or tool."
+                "remote" -> {
+                    "Sarga did not return a local Insights snapshot."
+                }
+
+                "foreign", "gone" -> {
+                    "Sarga returned an invalid Insights snapshot path."
+                }
+
+                "changed" -> {
+                    "The native Insights snapshot differs from the reviewed trace."
+                }
+
+                else -> {
+                    "Sarga opened a different trace or tool."
+                }
             }
         assertEquals(expected, error.message)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["original locator", "workspace file"])
+    fun requiresANewSnapshotInsideTheSdkCaptureDirectory(location: String) {
+        val reply = completed()
+        val native = reply.required("result") as ObjectNode
+        val path =
+            if (location == "original locator") {
+                ref.uri
+            } else {
+                Files.writeString(replay.scope.root.resolve("unrelated.utrace"), "unrelated SDK trace").toUri()
+            }
+        native.put("nativeUri", path.toASCIIString())
+        observe(reply, 0)
+        val error = assertThrows(IllegalArgumentException::class.java) { handoff.open() }
+        assertEquals("Sarga returned an invalid Insights snapshot path.", error.message)
     }
 
     @Test
