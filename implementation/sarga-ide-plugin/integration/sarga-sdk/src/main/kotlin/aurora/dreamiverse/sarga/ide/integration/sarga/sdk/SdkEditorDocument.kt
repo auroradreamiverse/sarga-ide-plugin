@@ -62,7 +62,11 @@ internal class SdkEditorDocument(
         val width = lines.getOrNull(line)?.length ?: -1
         if (column !in 0..width) return null
         val offset = lineStarts[line] + column
-        return SourceSpan(uri, version, Range(offset, offset), contentDigest = revision.takeIf { version == null })
+        return if (isCharacterBoundary(offset)) {
+            SourceSpan(uri, version, Range(offset, offset), contentDigest = revision.takeIf { version == null })
+        } else {
+            null
+        }
     }
 
     fun wireRange(range: Range): Map<String, Any> =
@@ -83,17 +87,23 @@ internal class SdkEditorDocument(
         require(
             column.intValue() in 0..lines[index].length,
         ) { "Sarga returned a source position beyond the end of its line." }
-        return lineStarts[index] + column.intValue()
+        val offset = lineStarts[index] + column.intValue()
+        require(isCharacterBoundary(offset)) { "Sarga returned a source position inside a UTF-16 surrogate pair." }
+        return offset
     }
 
     private fun position(offset: Int): Map<String, Int> {
         require(offset in 0..text.length) { "Choose a source position within the current document." }
+        require(isCharacterBoundary(offset)) { "Choose a source position outside a UTF-16 surrogate pair." }
         val boundary = lineStarts.binarySearch(offset)
         val line = if (boundary >= 0) boundary else -boundary - 2
         val column = offset - lineStarts[line]
         require(column <= lines[line].length) { "Choose a source position outside a line ending." }
         return mapOf("line" to line, "character" to column)
     }
+
+    private fun isCharacterBoundary(offset: Int): Boolean =
+        offset == 0 || offset == text.length || !(text[offset - 1].isHighSurrogate() && text[offset].isLowSurrogate())
 
     companion object {
         fun readSaved(
@@ -121,6 +131,17 @@ internal class SdkEditorDocument(
             return SdkEditorDocument(uri, actual, content.toString(Charsets.UTF_8), null)
         }
     }
+}
+
+internal fun sdkEditorDocuments(
+    source: SourceSnapshot,
+    peers: List<SourceSnapshot>,
+): Map<URI, SdkEditorDocument> {
+    val snapshots = (listOf(source) + peers).distinct()
+    require(snapshots.all { it.target == source.target }) { "Open peer documents in the selected Sarga target." }
+    val byUri = snapshots.associateBy { it.uri }
+    require(byUri.size == snapshots.size) { "Supply one exact snapshot for each source document." }
+    return byUri.mapValues { (_, snapshot) -> SdkEditorDocument(snapshot) }
 }
 
 internal fun JsonNode.sdkText(field: String): String =

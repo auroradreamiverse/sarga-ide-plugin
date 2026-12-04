@@ -1,0 +1,48 @@
+{
+  "diagnostics": [],
+  "files": [
+    {
+      "edits": [
+        {
+          "range": {
+            "end": {
+              "character": 0,
+              "line": 1
+            },
+            "revision": "23",
+            "start": {
+              "character": 0,
+              "line": 1
+            },
+            "uri": "file:///recorded/material-project/src/main/sarga/example/MaterialDefaults.sarga"
+          },
+          "replacement": "\nprivate fun roughnessFallback() = 0.35\n"
+        }
+      ],
+      "originalRevision": "23",
+      "uri": "file:///recorded/material-project/src/main/sarga/example/MaterialDefaults.sarga"
+    },
+    {
+      "edits": [
+        {
+          "range": {
+            "end": {
+              "character": 38,
+              "line": 4
+            },
+            "revision": "17",
+            "start": {
+              "character": 0,
+              "line": 4
+            },
+            "uri": "file:///recorded/material-project/src/main/sarga/example/Materials.sarga"
+          },
+          "replacement": ""
+        }
+      ],
+      "originalRevision": "17",
+      "uri": "file:///recorded/material-project/src/main/sarga/example/Materials.sarga"
+    }
+  ],
+  "previewRevision": "7d2f744d3d8fa69e806f7d9142496a579aba134f793619eeeeef5ceb89483260"
+}

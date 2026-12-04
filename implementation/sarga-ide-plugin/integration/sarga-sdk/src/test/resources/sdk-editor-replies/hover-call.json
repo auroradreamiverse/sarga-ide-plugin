@@ -1,0 +1,33 @@
+{
+  "kind": "hover",
+  "overloads": [
+    {
+      "declarationId": "example.materialPreview",
+      "exportId": "example.materialPreview()",
+      "moduleFingerprint": "f220b614025dbb89c4a21c698d56dfe767d995cf633992a70e6721e087bd20cc",
+      "name": "materialPreview",
+      "signature": "materialPreview(): String",
+      "symbolId": "edcf92d779a2461a351c89229cc6d860e27fe46afee3f1f29135d21c9bc7e562"
+    }
+  ],
+  "range": {
+    "end": {
+      "character": 33,
+      "line": 1
+    },
+    "revision": "23",
+    "start": {
+      "character": 33,
+      "line": 1
+    },
+    "uri": "file:///recorded/material-project/src/main/sarga/example/MaterialDefaults.sarga"
+  },
+  "selected": {
+    "declarationId": "example.materialPreview",
+    "exportId": "example.materialPreview()",
+    "moduleFingerprint": "f220b614025dbb89c4a21c698d56dfe767d995cf633992a70e6721e087bd20cc",
+    "name": "materialPreview",
+    "signature": "materialPreview(): String",
+    "symbolId": "edcf92d779a2461a351c89229cc6d860e27fe46afee3f1f29135d21c9bc7e562"
+  }
+}

@@ -201,13 +201,13 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABRIAAAbqCAIAAAAy6hsMAAAAAXN
 
 |`SdkEditorEdits`
 |Class
-|Requests SDK previews for quick fixes, formatting, rename, single and grouped imports, extract, inline, move and generated members. Sends exact compiler identities and checks every requested destination, returned file and changed range against its supplied revision. Carries the reviewed preview revision for grouped imports.
+|Requests SDK previews for quick fixes, formatting, rename, single and grouped imports, extract, inline, move and generated members. Sends exact compiler identities and checks every requested destination, returned file and changed range against its supplied revision. Checks that a grouped import response carries the same revision as the approved preview.
 |`preview(query)` +
 `selectedFields(query, documents)` +
 `changes(reply, documents)`
 |===
 
-Query `capabilities.list` with the exact implemented operation IDs and honour the reported support for the selected dialect. When published declarations exist, pin their content digest and the selected module and target. Before publication, workspace-scoped analysis can use the unsaved document without resolving a declared target. Reject a result if the declarations change during the request. Closing the workspace connection stops its IDE host. Navigation and edit requests carry the current unsaved document and open peer snapshots for the same workspace and project graph. The analysis service checks the returned edits against the latest versions before review.
+Query `capabilities.list` with the exact implemented operation IDs and honour the reported support for the selected dialect. When published declarations exist, pin their content digest and the selected module and target. Before publication, workspace-scoped analysis can use the unsaved document without resolving a declared target. Reject a result if the declarations change during the request. Closing the workspace connection stops its IDE host. Analysis, navigation and edit requests carry the current unsaved document and one snapshot per open peer in the selected target. The SDK adapter rejects conflicting snapshots and positions that split a UTF-16 surrogate pair. The analysis service checks the returned edits against the latest versions before review.
 
 Analysis, navigation, refactoring and completion use `SdkConnection.editorRequest` to resolve the project that owns the selected target. A module with its own local target is evaluated in that module's SDK session. The response retains the original IDE target and source identity.
 

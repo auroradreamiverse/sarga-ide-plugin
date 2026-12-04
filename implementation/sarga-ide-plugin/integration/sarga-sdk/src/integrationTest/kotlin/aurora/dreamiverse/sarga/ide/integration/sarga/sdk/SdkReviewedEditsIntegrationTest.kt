@@ -113,12 +113,59 @@ class SdkReviewedEditsIntegrationTest {
         }
     }
 
-    private fun review(run: (Review) -> Unit) {
+    @Test
+    fun keepsTheOriginalBufferWhenASdkImportConflictsWithAnExistingAlias() {
+        val authored =
+            """
+            package example
+            import java.nio.file.Path as UnrealTargetSpec
+            fun open(): UnrealTargetSpec? = null
+            """.trimIndent()
+        review(authored) { edits ->
+            val exports =
+                listOf("UnrealTargetSpec", "UnrealProjectApi").map {
+                    "kotlin::authoring.unreal.core:type:$UNREAL_PACKAGE.$it"
+                }
+
+            val plan =
+                edits.preview(
+                    "addImports",
+                    edits.span("UnrealTargetSpec?"),
+                    EditorActionSelection(exportIds = exports),
+                )
+
+            assertTrue(plan.changes.isEmpty())
+            val conflict = plan.diagnostics.single()
+            assertEquals("EDITOR_IMPORT_CONFLICT", conflict.code)
+            assertEquals(edits.source.uri, conflict.authored?.uri)
+            assertEquals(PRIMARY_REVISION, conflict.authored?.revision)
+        }
+    }
+
+    @Test
+    fun previewsFormattingWithoutChangingTheAuthoredOrSavedFile() {
+        val authored = "$AUTHORED\nfun materialScale() = 0.35  \n"
+        review(authored) { edits ->
+            val query = SourceQuery(edits.source, "format", null, null, null, null, listOf(edits.peer))
+
+            val change = value(edits.language.edit(query)).changes.single()
+
+            assertEquals(PRIMARY_REVISION, change.span.revision)
+            assertEquals(edits.source.uri, change.span.uri)
+            assertEquals("  ", authored.substring(change.span.range.start, change.span.range.end))
+            assertEquals("", change.replacement)
+        }
+    }
+
+    private fun review(
+        authored: String = AUTHORED,
+        run: (Review) -> Unit,
+    ) {
         val project = InstalledSdkProject(root)
         val target = project.initialize()
         val path = project.root.resolve("src/main/sarga/example/Main.sarga").toRealPath()
         val saved = Files.readString(path)
-        val primary = SourceSnapshot(target, path.toUri(), PRIMARY_REVISION, AUTHORED)
+        val primary = SourceSnapshot(target, path.toUri(), PRIMARY_REVISION, authored)
         val peer =
             SourceSnapshot(
                 target,

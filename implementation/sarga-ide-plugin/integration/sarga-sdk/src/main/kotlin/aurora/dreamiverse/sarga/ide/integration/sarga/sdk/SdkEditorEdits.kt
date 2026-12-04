@@ -31,8 +31,8 @@ internal class SdkEditorEdits(
         query: SourceQuery,
         kind: String,
     ): Result<EditPlan> {
-        val primary = SdkEditorDocument(query.source)
-        val documents = (listOf(query.source) + query.relatedDocuments).associate { it.uri to SdkEditorDocument(it) }
+        val documents = sdkEditorDocuments(query.source, query.relatedDocuments)
+        val primary = documents.getValue(query.source.uri)
         val selection = query.selection ?: query.offset?.let { Range(it, it) } ?: Range(0, query.source.text.length)
         val action = mapOf("kind" to kind) + actionFields(query, kind, documents)
         val payload =
@@ -47,16 +47,25 @@ internal class SdkEditorEdits(
             }
 
             is Result.Success -> {
-                Result.success(
-                    EditPlan(
-                        query.source.target,
-                        changes(reply.value, documents),
-                        previewDiagnostics(reply.value, documents),
-                        reply.value.path("previewRevision").textValue(),
-                    ),
-                )
+                Result.success(plan(query, kind, reply.value, documents))
             }
         }
+    }
+
+    private fun plan(
+        query: SourceQuery,
+        kind: String,
+        reply: JsonNode,
+        documents: Map<URI, SdkEditorDocument>,
+    ): EditPlan {
+        val revision = reply.path("previewRevision").textValue()
+        if (kind == "addImports") {
+            val reviewed = query.actionSelection?.reviewedPreviewRevision
+            require(
+                reviewed == null || revision == reviewed,
+            ) { "The SDK returned a different reviewed import preview." }
+        }
+        return EditPlan(query.source.target, changes(reply, documents), previewDiagnostics(reply, documents), revision)
     }
 
     private fun actionFields(
@@ -152,8 +161,9 @@ internal class SdkEditorEdits(
         documents: Map<URI, SdkEditorDocument>,
     ): List<Diagnostic> {
         if (!reply.has("diagnostics")) return emptyList()
-        return sdkIdeDiagnostics(reply).zip(reply.sdkRecords("diagnostics")) { diagnostic, record ->
-            val range = record.get("range") ?: return@zip diagnostic
+        return reply.sdkRecords("diagnostics").map { record ->
+            val diagnostic = sdkIdeDiagnostic(record)
+            val range = record.get("range")?.takeUnless(JsonNode::isNull) ?: return@map diagnostic
             val document =
                 requireNotNull(documents[URI.create(range.sdkText("uri"))]) {
                     "Sarga returned an edit diagnostic for an unrelated document."

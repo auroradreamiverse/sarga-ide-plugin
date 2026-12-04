@@ -1,0 +1,24 @@
+{
+  "diagnostics": [
+    {
+      "category": "malformedRequest",
+      "code": "EDITOR_IMPORT_CONFLICT",
+      "message": "The import aurora.dreamiverse.sarga.authoring.unreal.core.UnrealTargetSpec conflicts with another declaration named UnrealTargetSpec.",
+      "range": {
+        "end": {
+          "character": 0,
+          "line": 0
+        },
+        "revision": "31",
+        "start": {
+          "character": 0,
+          "line": 0
+        },
+        "uri": "file:///recorded/material-project/src/main/sarga/example/Materials.sarga"
+      },
+      "severity": "error"
+    }
+  ],
+  "files": [],
+  "previewRevision": "e7b61f9fe81c2c688caf7d649a1f3a414941774ec54bb3f1fddf213b7d857717"
+}

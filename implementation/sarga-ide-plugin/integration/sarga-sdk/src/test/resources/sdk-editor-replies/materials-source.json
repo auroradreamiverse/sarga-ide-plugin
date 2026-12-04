@@ -1,0 +1,3 @@
+{
+  "text": "package example\n\ninterface MaterialLabel { fun label(): String }\nabstract class ImportedMaterial : MaterialLabel {}\nprivate fun roughnessFallback() = 0.35\nfun materialPreview(): String {\n    val description = \"Gold ring 🧪\"\n    return description  \n}\n"
+}

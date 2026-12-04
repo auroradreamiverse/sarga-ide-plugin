@@ -1,0 +1,40 @@
+{
+  "files": [
+    {
+      "edits": [
+        {
+          "range": {
+            "end": {
+              "character": 19,
+              "line": 6
+            },
+            "revision": "17",
+            "start": {
+              "character": 8,
+              "line": 6
+            },
+            "uri": "file:///recorded/material-project/src/main/sarga/example/Materials.sarga"
+          },
+          "replacement": "materialName"
+        },
+        {
+          "range": {
+            "end": {
+              "character": 22,
+              "line": 7
+            },
+            "revision": "17",
+            "start": {
+              "character": 11,
+              "line": 7
+            },
+            "uri": "file:///recorded/material-project/src/main/sarga/example/Materials.sarga"
+          },
+          "replacement": "materialName"
+        }
+      ],
+      "originalRevision": "17",
+      "uri": "file:///recorded/material-project/src/main/sarga/example/Materials.sarga"
+    }
+  ]
+}

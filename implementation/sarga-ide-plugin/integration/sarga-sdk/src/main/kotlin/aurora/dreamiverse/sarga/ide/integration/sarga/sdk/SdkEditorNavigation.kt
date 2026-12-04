@@ -16,13 +16,8 @@ internal class SdkEditorNavigation(
 ) {
     fun navigate(query: SourceQuery): Result<Page<SourceMatch>> =
         try {
-            val primary = SdkEditorDocument(query.source)
-            val documents =
-                (
-                    listOf(
-                        query.source,
-                    ) + query.relatedDocuments
-                ).associate { it.uri to SdkEditorDocument(it) }
+            val documents = sdkEditorDocuments(query.source, query.relatedDocuments)
+            val primary = documents.getValue(query.source.uri)
             val description = descriptions[query.action]
             if (description != null) {
                 describe(query, description, primary, documents)
@@ -99,12 +94,13 @@ internal class SdkEditorNavigation(
             }
 
             is Result.Success -> {
+                require(reply.value.sdkText("kind") == kind) { "The SDK returned a different symbol description." }
                 val span = source.span(reply.value.required("range"))
                 val symbols =
                     if (kind ==
                         "hover"
                     ) {
-                        listOfNotNull(reply.value.get("selected"))
+                        listOfNotNull(reply.value.get("selected")?.takeUnless(JsonNode::isNull))
                     } else {
                         reply.value.sdkRecords("overloads").toList()
                     }

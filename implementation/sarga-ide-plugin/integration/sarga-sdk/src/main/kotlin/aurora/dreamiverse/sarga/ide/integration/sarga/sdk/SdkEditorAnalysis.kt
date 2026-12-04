@@ -21,7 +21,11 @@ internal class SdkEditorAnalysis(
             } else {
                 listOf("diagnostics", "editActions")
             }
-        return analyse(source, editDocuments.orEmpty(), topics)
+        return try {
+            analyse(source, editDocuments.orEmpty(), topics)
+        } catch (failure: IllegalArgumentException) {
+            sdkFailure("sdk.editor-analysis", failure)
+        }
     }
 
     private fun analyse(
@@ -29,12 +33,11 @@ internal class SdkEditorAnalysis(
         peers: List<SourceSnapshot>,
         topics: List<String>,
     ): Result<AnalysisResult> {
-        val document = SdkEditorDocument(source).payload()
-        val related = peers.map { SdkEditorDocument(it).payload() }
+        val documents = sdkEditorDocuments(source, peers)
         val payload =
             mapOf(
-                "documents" to (listOf(document) + related),
-                "documentUri" to document.getValue("uri"),
+                "documents" to documents.values.map(SdkEditorDocument::payload),
+                "documentUri" to source.uri.toASCIIString(),
                 "topics" to topics,
             )
         return when (val reply = channel.editorRequest(source.target, "editor.analyze", payload)) {
