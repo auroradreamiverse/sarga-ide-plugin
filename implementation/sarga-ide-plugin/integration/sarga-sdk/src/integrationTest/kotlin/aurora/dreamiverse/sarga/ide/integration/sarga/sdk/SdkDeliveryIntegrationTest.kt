@@ -2,8 +2,10 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryReceipt
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkDeliveryAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -17,6 +19,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -57,6 +60,7 @@ class SdkDeliveryIntegrationTest {
                 val build = courseValue(courseTerminal(adapter.build(request)))
                 val output = checkNotNull(build.primary)
                 val inputs = DeliveryRequest(target, local.id, listOf(output), "export")
+                refusesUnreviewedPackageSelections(delivery, inputs, steam.id)
                 val plan = courseValue(delivery.prepare(inputs)).let { it.copy(approvalFingerprint = it.fingerprint) }
                 assertEquals(output.identity, checkNotNull(plan.native).packages.single().digest)
 
@@ -75,7 +79,7 @@ class SdkDeliveryIntegrationTest {
         SargaSdkAdapter().use { reopened ->
             val delivery = courseValue(reopened.bind(target)).delivery
             assertEquals(receipt, courseValue(delivery.status(receipt)))
-            Files.list(export).use { assertEquals(1L, it.count()) }
+            assertReplayedDelivery(delivery, receipt, export)
             val native = checkNotNull(receipt.native)
             val wrongReview = receipt.copy(native = native.copy(idempotencyKey = "another-review"))
             assertEquals("delivery.receipt", (delivery.status(wrongReview) as Result.Failure).diagnostics.single().code)
@@ -85,6 +89,52 @@ class SdkDeliveryIntegrationTest {
             assertEquals("unknown", changed.status)
             assertEquals(native.id, checkNotNull(changed.native).id)
             assertEquals("changed local copy", Files.readString(published))
+        }
+    }
+
+    private fun assertReplayedDelivery(
+        delivery: SdkDeliveryAccess,
+        receipt: DeliveryReceipt,
+        export: Path,
+    ) {
+        val plan = receipt.plan
+        val grant =
+            ActionGrant(
+                plan.request.target.workspace,
+                "delivery.submit",
+                true,
+                plan.approvalFingerprint,
+                "replay of the approved local export",
+            )
+        val replayed = courseValue(courseTerminal(delivery.submit(plan, grant)))
+        assertEquals(receipt, replayed)
+        Files.list(export).use { assertEquals(1L, it.count()) }
+    }
+
+    private fun refusesUnreviewedPackageSelections(
+        delivery: SdkDeliveryAccess,
+        reviewed: DeliveryRequest,
+        unavailableChannel: String,
+    ) {
+        val retained = reviewed.outputs.single()
+        val rejected =
+            listOf(
+                reviewed.copy(outputs = emptyList()) to "delivery.package-receipt",
+                reviewed.copy(outputs = listOf(retained, retained)) to "delivery.package-receipt",
+                reviewed.copy(outputs = listOf(retained.copy(receiptId = null))) to "delivery.package-receipt",
+                reviewed.copy(
+                    outputs = listOf(retained.copy(target = reviewed.target.copy(target = "component-cup"))),
+                ) to
+                    "delivery.package-receipt",
+                reviewed.copy(outputs = listOf(retained.copy(uri = URI.create("https://example.invalid/plan.jar")))) to
+                    "delivery.package-receipt",
+                reviewed.copy(channelId = "missing-channel") to "delivery.channel",
+                reviewed.copy(actionId = "unavailable-action") to "delivery.action",
+                reviewed.copy(channelId = unavailableChannel) to "DELIVERY_PROVIDER_UNAVAILABLE",
+            )
+        for ((request, code) in rejected) {
+            val refusal = delivery.prepare(request) as Result.Failure
+            assertEquals(code, refusal.diagnostics.single().code, request.channelId)
         }
     }
 

@@ -5,6 +5,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkTestAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
@@ -14,6 +17,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -140,12 +144,39 @@ class SdkTestMatrixIntegrationTest {
                     tests.run(request.copy(grant = grant.copy(trusted = false))),
                 ) as Result.Failure
             assertEquals("testing.review", declined.diagnostics.single().code)
-            val forged = courseTerminal(tests.run(request.copy(choiceIds = listOf("different-cell")))) as Result.Failure
-            assertEquals("testing.selection", forged.diagnostics.single().code)
+            rejectsUnreviewedMatrixSelections(tests, request, destination)
             val incorrect = assertDistanceEvidence(request, matrix(tests.run(request)))
 
             adapter.close(target.workspace)
             retryInFreshSession(request, incorrect)
+        }
+    }
+
+    private fun rejectsUnreviewedMatrixSelections(
+        tests: SdkTestAccess,
+        request: TestRunRequest,
+        destination: RunDestination,
+    ) {
+        val first = request.cases.first()
+        val native = checkNotNull(first.native)
+        val stale = first.copy(native = native.copy(catalogueRevision = "prior-${native.catalogueRevision}"))
+        val invalid =
+            mapOf(
+                "duplicate case" to request.copy(cases = listOf(first, first)),
+                "duplicate destination" to request.copy(destinations = listOf(destination, destination)),
+                "duplicate role" to request.copy(roleIds = listOf("main", "main")),
+                "duplicate choice" to request.copy(choiceIds = List(2) { request.choiceIds.first() }),
+                "unlisted mode" to request.copy(mode = "unavailable-device"),
+                "unlisted role" to request.copy(roleIds = listOf("server")),
+                "unlisted destination" to request.copy(destinations = listOf(destination.copy(id = "other-desktop"))),
+                "different ABI" to request.copy(destinations = listOf(destination.copy(architecture = "x64"))),
+                "retired catalogue" to request.copy(cases = listOf(stale, request.cases.last())),
+                "forged choice" to request.copy(choiceIds = listOf("different-cell")),
+                "incomplete choice" to request.copy(choiceIds = request.choiceIds.take(1)),
+            )
+        for ((reason, selection) in invalid) {
+            val failure = courseTerminal(tests.run(selection)) as Result.Failure
+            assertEquals("testing.selection", failure.diagnostics.single().code, reason)
         }
     }
 
@@ -213,6 +244,14 @@ class SdkTestMatrixIntegrationTest {
             val retainedRetry = checkNotNull(retry.native?.matrixReceipt)
             val evidence = courseValue(reopened.artefacts.open(retainedRetry))
             assertTrue(archived.receiptId in evidence.dependencyReceiptIds)
+
+            val before = incorrect.evidence.single()
+            val after = retry.evidence.single()
+            assertNotEquals(before.receiptId, after.receiptId)
+            val compared = courseValue(reopened.testing.compare(ResultComparison(before, after, "test")))
+            assertEquals(before, compared.before)
+            assertEquals(after, compared.after)
+            assertTrue("test-cell-elapsed" in compared.differences)
         }
     }
 

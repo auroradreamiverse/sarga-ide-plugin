@@ -2,9 +2,12 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaHandoff
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaFrame
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -64,16 +67,7 @@ class SdkMediaIntegrationTest {
     @EnabledIfEnvironmentVariable(named = "SARGA_BLENDER_RENDER_PROJECT", matches = ".+")
     @EnabledIfEnvironmentVariable(named = "SARGA_BLENDER_RENDER_SOURCE_RECEIPT", matches = ".+")
     fun rejectsRangeRenderingWithoutReviewOfTheSavedBlenderScene() {
-        val root = Path.of(checkNotNull(System.getenv("SARGA_BLENDER_RENDER_PROJECT"))).toRealPath()
-        val target =
-            TargetRef(
-                WorkspaceRef("blender-scene-review", root.toUri(), 1L),
-                ":",
-                "main",
-                checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE")),
-                sdkFixtureDigest(root.resolve("sarga.project.json")),
-                SourceDialect.KOTLIN,
-            )
+        val target = blenderTarget("blender-scene-review")
         val receiptId = checkNotNull(System.getenv("SARGA_BLENDER_RENDER_SOURCE_RECEIPT"))
         SargaSdkAdapter().use { adapter ->
             val providers = courseValue(adapter.bind(target))
@@ -94,5 +88,64 @@ class SdkMediaIntegrationTest {
             assertEquals("media.render-settings", (unreviewed.terminal as Result.Failure).diagnostics.single().code)
             assertTrue(unreviewed.outputs.isEmpty())
         }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_BLENDER_RENDER_PROJECT", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_BLENDER_RENDER_OUTPUT_RECEIPT", matches = ".+")
+    fun previewsAndReviewsOnlyTheExactSavedBlenderProduct() {
+        val target = blenderTarget("blender-frame-review")
+        val receiptId = checkNotNull(System.getenv("SARGA_BLENDER_RENDER_OUTPUT_RECEIPT"))
+        SargaSdkAdapter().use { adapter ->
+            val providers = courseValue(adapter.bind(target))
+            val query = ArtefactQuery(target, "sarga.blender.rendered-frame-files", null, null)
+            val source =
+                courseValue(
+                    providers.artefacts.browse(query),
+                ).items.single { it.ref.receiptId == receiptId }.ref
+            val frame = SavedMediaFrame("main", "sarga.blender.render-tool", 0, "main")
+            val request = MediaRequest(target, source, null, null, null, null, null, savedFrame = frame)
+            val view = courseValue(providers.media.preview(request))
+            val image = checkNotNull(view.preview)
+            val path = Path.of(image.uri)
+            assertEquals(source, view.source)
+            assertTrue(path.startsWith(Path.of(source.uri)))
+            assertEquals(image.identity, sdkFixtureDigest(path))
+            val png = checkNotNull(ImageIO.read(path.toFile()))
+            assertTrue(png.width > 0 && png.height > 0)
+
+            val plane = frame.copy(pass = "beauty", product = "beauty")
+            val differentProduct = providers.media.preview(request.copy(savedFrame = plane)) as Result.Failure
+            assertEquals("RENDER_PRODUCT_REQUIRED", differentProduct.diagnostics.single().code)
+            val absentFrame =
+                providers.media.preview(
+                    request.copy(savedFrame = frame.copy(ordinal = 99L)),
+                ) as Result.Failure
+            assertEquals("RENDER_FRAME_ORDINAL", absentFrame.diagnostics.single().code)
+
+            val selected = MediaHandoffSelection(source, frame)
+            val plan = courseValue(providers.media.mediaHandoff(selected))
+            assertEquals(selected, plan.selection)
+            assertEquals("png", plan.format)
+            val review = checkNotNull(plan.review)
+            val grant = ActionGrant(target.workspace, "media.open-native", true, target.graphFingerprint, "saved frame")
+            val direct = providers.media.openNative(source, grant) as Result.Failure
+            assertEquals("media.handoff-review", direct.diagnostics.single().code)
+            val stale = plan.copy(review = review.copy(planRevision = "stale-${review.planRevision}"))
+            val handoff = providers.media.openMedia(ReviewedMediaHandoff(stale, grant)) as Result.Failure
+            assertEquals("media.handoff-review", handoff.diagnostics.single().code)
+        }
+    }
+
+    private fun blenderTarget(id: String): TargetRef {
+        val root = Path.of(checkNotNull(System.getenv("SARGA_BLENDER_RENDER_PROJECT"))).toRealPath()
+        return TargetRef(
+            WorkspaceRef(id, root.toUri(), 1L),
+            ":",
+            "main",
+            checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE")),
+            sdkFixtureDigest(root.resolve("sarga.project.json")),
+            SourceDialect.KOTLIN,
+        )
     }
 }
