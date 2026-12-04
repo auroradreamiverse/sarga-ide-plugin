@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.client.execution
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
@@ -16,8 +17,20 @@ class DebugAttachFlow(
     private val launch: GameLaunchFlow,
     private val debugger: DebuggerPort,
 ) {
-    /** Builds and starts the reviewed managed run, then attaches to its reported role. */
+    /** Uses the authorized launch or managed attach path for the exact build and role. */
     fun start(
+        request: BuildRunRequest,
+        role: String,
+    ): Operation<DebugSnapshot> =
+        if (request.debugGrant?.action == "debug.launch" && role in request.launch.roles) {
+            launch.buildAndDebug(request) { reviewed ->
+                debugger.launch(DebugLaunchRequest(reviewed, checkNotNull(request.debugGrant)))
+            }
+        } else {
+            startForAttach(request, role)
+        }
+
+    private fun startForAttach(
         request: BuildRunRequest,
         role: String,
     ): Operation<DebugSnapshot> =
@@ -80,7 +93,10 @@ class DebugAttachFlow(
     }
 
     fun attach(request: DebugRequest) = debugger.attach(request)
+
     fun observe(session: DebugSessionRef) = debugger.observe(session)
+
     fun command(command: DebugCommand) = debugger.command(command)
+
     fun detach(run: RunRef) = debugger.detach(run)
 }

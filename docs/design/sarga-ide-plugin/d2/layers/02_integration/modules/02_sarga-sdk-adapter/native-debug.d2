@@ -6,6 +6,7 @@ direction: down
 SdkNativeDebugger: "SdkNativeDebugger" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ launch(request) → Operation<DebugSnapshot>": ""
   "+ attach(request) → Operation<DebugSnapshot>": ""
   "+ observe(session) → Operation<DebugSnapshot>": ""
   "+ command(command) → Result<DebugSnapshot>": ""
@@ -111,3 +112,30 @@ SdkDebugControls -> SdkEditorDocument: "pins breakpoint source"
 SdkDebugReplies -> SdkDebugSources: "resolves native source evidence"
 SdkDebugSources -> SdkEditorDocument: "verifies saved bytes"
 SdkDebugSources -> SdkDebugLocation: "returns"
+
+SdkDebugRoute: "SdkDebugRoute" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ launch(request)": ""
+  "+ attach(request)": ""
+  "- owner(run)": ""
+}
+
+SdkDebugLaunch: "SdkDebugLaunch" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ start(request, operation, accept)": ""
+  "- runRef(selection, operation, binding)": ""
+}
+
+SdkNativeRunTracker: "SdkNativeRunTracker" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ record(run, review)": ""
+  "+ find(run)": ""
+  "+ clear()": ""
+}
+SdkDebugRoute -> SdkNativeDebugger: "binds the selected SDK"
+SdkNativeDebugger -> SdkDebugLaunch: "admits an interactive launch"
+SdkDebugLaunch -> SdkRunBinding: "verifies native run identity"
+SdkDebugLaunch -> SdkNativeRunTracker: "retains run control"

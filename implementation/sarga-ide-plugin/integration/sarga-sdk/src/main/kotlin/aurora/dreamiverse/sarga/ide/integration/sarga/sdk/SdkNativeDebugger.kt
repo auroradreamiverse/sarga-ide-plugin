@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
@@ -175,32 +176,11 @@ internal class SdkNativeDebugger(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught")
-    fun checkInteractiveLaunch(target: TargetRef): Result<Nothing> =
-        try {
-            val scope = SdkBuildScope.resolve(target)
-            val requests = channel.ideAt(scope.root).discoveryRequests(scope.target)
-            when (val result = requests.query("capabilities.list", mapOf("operationIds" to listOf("debug.launch")))) {
-                is Result.Failure -> {
-                    result
-                }
-
-                is Result.Success -> {
-                    val entry = result.value.items("items").single { sdkIdeText(it, "operationId") == "debug.launch" }
-                    val diagnostics = sdkIdeDiagnostics(entry, "prerequisites")
-                    if (diagnostics.isEmpty()) {
-                        sdkFailure(
-                            "sdk.unsupported",
-                            "Direct debugger launch requires an SDK-managed run with independent stop and detach. " +
-                                "Attach to an existing reviewed run to debug this role.",
-                        )
-                    } else {
-                        Result.failure(diagnostics)
-                    }
-                }
+    override fun launch(request: DebugLaunchRequest): Operation<DebugSnapshot> =
+        SdkOperation("debug.launch") {
+            SdkDebugLaunch(channel).start(request, this) { run, binding, admission ->
+                acceptAttachment(run, binding, admission, isCancelled)
             }
-        } catch (failure: Exception) {
-            sdkFailure("sdk.debug-capabilities", failure)
         }
 
     fun clear() = sessions.clear()

@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.service.execution.debugger
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationEvent
@@ -12,9 +13,10 @@ import kotlin.concurrent.withLock
 
 internal class DebugOperation(
     private val native: Operation<DebugSnapshot>,
-    private val attachment: DebugAttachment,
+    private var attachment: DebugAttachment?,
     private val state: DebugSessions,
     private val source: DebugSourceMapper,
+    private val launch: DebugLaunchRequest? = null,
 ) : Operation<DebugSnapshot> {
     override val id: String = native.id
     private val lock = ReentrantLock()
@@ -58,12 +60,30 @@ internal class DebugOperation(
         if (terminal is Result.Failure) return event.copy(snapshot = null)
         val value = (terminal as? Result.Success)?.value ?: event.snapshot ?: return event
         val mapped = source.project(value)
-        return when (val accepted = state.accept(attachment, mapped)) {
+        return when (val accepted = accept(mapped)) {
             is Result.Failure -> failureEvent(id, event.sequence, accepted)
             is Result.Success -> event.copy(
                 snapshot = mapped.takeIf { terminal == null },
                 terminal = if (terminal != null) Result.success(mapped) else null,
             )
+        }
+    }
+
+    private fun accept(snapshot: DebugSnapshot): Result<Unit> {
+        val existing = attachment
+        return if (existing == null) {
+            when (val started = state.beginLaunch(requireNotNull(launch), snapshot)) {
+                is Result.Failure -> {
+                    started
+                }
+
+                is Result.Success -> {
+                    attachment = started.value
+                    Result.success(Unit)
+                }
+            }
+        } else {
+            state.accept(existing, snapshot)
         }
     }
 
@@ -77,7 +97,7 @@ internal class DebugOperation(
     }
 
     private fun publish(event: OperationEvent<DebugSnapshot>) {
-        if (event.terminal is Result.Failure) state.remove(attachment)
+        if (event.terminal is Result.Failure) attachment?.let(state::remove)
         lock.withLock {
             history.add(event)
             changed.signalAll()

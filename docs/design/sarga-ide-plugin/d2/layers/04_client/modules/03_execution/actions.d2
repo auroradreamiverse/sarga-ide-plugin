@@ -37,6 +37,7 @@ GameLaunchFlow: "GameLaunchFlow" {
   "- build: BuildPort": ""
   "- run: RunPort": ""
   "+ buildAndRun(request) → Operation<RunSession>": ""
+  "+ buildAndDebug(request, start) → Operation<DebugSnapshot>": ""
   "+ exact(request) → Operation<RunSession>": ""
   "+ rerun(run, grant) → Operation<RunSession>": ""
   "- runExact(request, expectedDestination?)": ""

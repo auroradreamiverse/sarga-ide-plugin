@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.execution.ui.ConsoleViewContentType
@@ -52,7 +53,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class SargaDebugProcess(
     session: XDebugSession,
     private val target: TargetRef,
-    private val selection: DebugRequest,
+    private val ownsRun: Boolean,
+    private val startDebugging: (IDebugProtocolServer) -> CompletableFuture<Void>,
 ) : XDebugProcess(session),
     IDebugProtocolClient {
     private val project = session.project
@@ -115,7 +117,7 @@ internal class SargaDebugProcess(
                 connection.startListening()
                 server
                     .initialize(initializationOptions())
-                    .thenCompose { server.attach(mapOf("sarga" to selection)) }
+                    .thenCompose { startDebugging(server) }
                     .whenComplete { _, failure -> if (failure != null) fail(failure) }
                 process.onExit().thenAccept {
                     if (!closed.get()) {
@@ -204,7 +206,7 @@ internal class SargaDebugProcess(
         val stop =
             if (server != null && process?.isAlive == true) {
                 server
-                    .disconnect(DisconnectArguments().apply { terminateDebuggee = false })
+                    .disconnect(DisconnectArguments().apply { terminateDebuggee = ownsRun })
                     .orTimeout(DETACH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             } else {
                 CompletableFuture.completedFuture(null)
@@ -301,15 +303,35 @@ internal class SargaDebugProcess(
             project: Project,
             target: TargetRef,
             selection: DebugRequest,
+        ) {
+            val run = selection.run
+            val role = run.nativeBinding?.roleId ?: run.role
+            val name = "Sarga ${target.target} · $role · process ${run.processId}"
+            open(project, target, name, ownsRun = false) { it.attach(mapOf("sarga" to selection)) }
+        }
+
+        suspend fun launch(
+            project: Project,
+            target: TargetRef,
+            request: BuildRunRequest,
+            role: String,
+        ) {
+            val selection = mapOf("sarga" to mapOf("request" to request, "role" to role))
+            open(project, target, "Sarga ${target.target} · $role", ownsRun = true) { it.launch(selection) }
+        }
+
+        private suspend fun open(
+            project: Project,
+            target: TargetRef,
+            name: String,
+            ownsRun: Boolean,
+            start: (IDebugProtocolServer) -> CompletableFuture<Void>,
         ) = withContext(Dispatchers.EDT) {
             val starter =
                 object : XDebugProcessStarter() {
                     override fun start(session: XDebugSession): XDebugProcess =
-                        SargaDebugProcess(session, target, selection)
+                        SargaDebugProcess(session, target, ownsRun, start)
                 }
-            val run = selection.run
-            val role = run.nativeBinding?.roleId ?: run.role
-            val name = "Sarga ${target.target} · $role · process ${run.processId}"
             XDebuggerManager
                 .getInstance(project)
                 .newSessionBuilder(starter)

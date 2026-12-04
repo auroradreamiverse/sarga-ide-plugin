@@ -6,6 +6,7 @@ direction: down
 DebuggerPort: "«interface»\nDebuggerPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ launch(request) → Operation<DebugSnapshot>": ""
   "+ attach(request) → Operation<DebugSnapshot>": ""
   "+ observe(session) → Operation<DebugSnapshot>": ""
   "+ command(command) → Result<DebugSnapshot>": ""
@@ -148,3 +149,11 @@ InspectionValue: "InspectionValue" {
 }
 DebugSnapshot -> DebugScope: "reports native scopes"
 DebugSnapshot -> InspectionValue: "reports expandable values"
+
+DebugLaunchRequest: "DebugLaunchRequest" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ launch: LaunchRequest": ""
+  "+ grant: ActionGrant": ""
+}
+DebuggerPort -> DebugLaunchRequest: "starts the approved configuration stop"

@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.service.execution.debugger
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
@@ -17,6 +18,35 @@ internal class DebugSessions {
         val attachment = DebugAttachment(request)
         sessions[request.run] = attachment
         return Result.success(attachment)
+    }
+
+    @Synchronized
+    fun beginLaunch(
+        request: DebugLaunchRequest,
+        snapshot: DebugSnapshot,
+    ): Result<DebugAttachment> {
+        val launch = request.launch
+        val run = snapshot.run
+        val entry = launch.entry == null || run.entryId == launch.entry
+        val selected = run.build == launch.build && run.destinationId == launch.destinationId && entry
+        val role = launch.roles.isEmpty() || run.role in launch.roles
+        val stopped = snapshot.mode == "paused" && snapshot.stoppedThreadId != null
+        if (!selected || !role || !stopped) {
+            return debugFailure("debug.launch-mismatch", "The SDK stopped a different launch or did not return a stop.")
+        }
+        val attachment = DebugRequest(run, snapshot.world, run.build.identity, request.grant)
+        return when (val begun = begin(attachment)) {
+            is Result.Failure -> {
+                begun
+            }
+
+            is Result.Success -> {
+                when (val accepted = accept(begun.value, snapshot)) {
+                    is Result.Failure -> accepted.also { remove(begun.value) }
+                    is Result.Success -> begun
+                }
+            }
+        }
     }
 
     @Synchronized

@@ -8,8 +8,14 @@ interface DebuggerPort {
         destinationId: String,
     ): Result<Unit>
 
+    /** Starts a configuration-stop debugger for an exact, approved launch. */
+    fun launch(request: DebugLaunchRequest): Operation<DebugSnapshot>
+
     fun attach(request: DebugRequest): Operation<DebugSnapshot>
+
     fun observe(session: DebugSessionRef): Operation<DebugSnapshot>
+
     fun command(command: DebugCommand): Result<DebugSnapshot>
+
     fun detach(run: RunRef): Result<Unit>
 }

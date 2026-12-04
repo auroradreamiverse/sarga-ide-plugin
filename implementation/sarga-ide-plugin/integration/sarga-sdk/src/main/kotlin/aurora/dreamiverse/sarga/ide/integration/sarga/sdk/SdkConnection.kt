@@ -30,6 +30,7 @@ class SdkConnection internal constructor(
     private var closed = false
 
     internal val artefacts = SdkArtefactProvider(this)
+    internal val nativeRuns = SdkNativeRuns(this)
     internal val runs = SdkRunProvider(this)
     internal val debugger = SdkNativeDebugger(this)
     internal val ide: SdkIdeSession get() = ideAt(Path.of(workspace.root).toRealPath())

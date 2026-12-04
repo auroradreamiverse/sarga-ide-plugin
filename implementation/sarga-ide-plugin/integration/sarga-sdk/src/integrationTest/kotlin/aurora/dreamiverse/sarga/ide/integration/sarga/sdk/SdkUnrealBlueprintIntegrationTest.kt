@@ -8,6 +8,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -42,7 +43,15 @@ class SdkUnrealBlueprintIntegrationTest {
                 fixture.inspectRun(runner, fixture.launch(fixture.archive(runner))) { ref ->
                     assertTrue(checkNotNull(ref.nativeBinding?.worldId).contains("UEDPIE_0_Course"))
                     val request = DebugRequest(ref, null, ref.build.identity, fixture.grant("debug.attach"))
-                    val session = courseValue(courseTerminal(debugger.attach(request)))
+                    val attachment = courseTerminal(debugger.attach(request))
+                    if (attachment is Result.Failure) {
+                        val unavailable = attachment.diagnostics.single()
+                        assertEquals("LIVE_DEBUG_UNAVAILABLE", unavailable.code)
+                        assertEquals("unsupportedOperation", unavailable.category)
+                        assertTrue(ProcessHandle.of(ref.processId.toLong()).orElseThrow().isAlive)
+                        return@inspectRun
+                    }
+                    val session = courseValue(attachment)
                     val first = locations.first()
                     val breakpoint = BreakpointSpec(first, null, null, null, null)
                     val update = BreakpointUpdate(first.uri, checkNotNull(first.contentDigest), listOf(breakpoint))

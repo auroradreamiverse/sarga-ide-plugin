@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
@@ -24,6 +25,33 @@ import java.nio.file.Path
 class SdkUnrealDebuggerIntegrationTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_COURSE_PROJECT", matches = ".+")
+    fun stopsBeforeExecutionAndKeepsTheOwnedRunAfterDetach() {
+        val fixture = SdkCourseDebugFixture("SARGA_UNREAL_COURSE_PROJECT")
+        SargaSdkAdapter().use { sdk ->
+            val archive = fixture.archive(sdk)
+            val launch = fixture.launch(archive).copy(destinationId = "desktop-standalone", debug = true)
+            val request = DebugLaunchRequest(launch, fixture.grant("debug.launch"))
+            val initial = courseValue(courseTerminal(sdk.launch(request)))
+            val run = initial.run
+            try {
+                assertEquals(archive, run.build)
+                assertEquals("main", run.role)
+                assertEquals("desktop-standalone", run.destinationId)
+                assertEquals("desktop-standalone", run.nativeBinding?.destinationId)
+                assertEquals("paused", initial.mode)
+                val stopped = checkNotNull(initial.stoppedThreadId)
+                val threads = courseValue(sdk.command(command(initial, "threads"))).threads
+                assertTrue(threads.any { it.id == stopped })
+                courseValue(sdk.detach(run))
+                assertTrue(ProcessHandle.of(run.processId.toLong()).orElseThrow().isAlive)
+            } finally {
+                courseValue(sdk.stop(run))
+            }
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_COURSE_PROJECT", matches = ".+")
     fun attachesFromAnotherConnectionToTheExactCourseProcessAndDetachesWithoutStoppingIt() {
         val fixture = SdkCourseDebugFixture("SARGA_UNREAL_COURSE_PROJECT")
         SargaSdkAdapter().use { runner ->
@@ -31,7 +59,7 @@ class SdkUnrealDebuggerIntegrationTest {
                 courseValue(debugger.bind(fixture.target))
                 val request = fixture.launch(fixture.archive(runner))
                 val unavailable = runner.resolve(request.copy(debug = true)) as Result.Failure
-                assertTrue(unavailable.diagnostics.any { "independent stop and detach" in it.message })
+                assertTrue(unavailable.diagnostics.any { "reviewed debugger launch" in it.message })
                 fixture.inspectRun(runner, request) { ref ->
                     val native = checkNotNull(ref.nativeBinding)
                     assertEquals("main", ref.role)

@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
@@ -26,7 +27,10 @@ internal class IntellijRunSelection(
                     it.destinationOptions(
                         RunDestinationQuery(target, build, entry = entry, role = role),
                     )
-                }.filter { !managedOnly || it.launchFormats.isNotEmpty() }
+                }.filter {
+                    val native = it.launchFormats.isNotEmpty() && (build == null || it.id != "local-desktop")
+                    !managedOnly || native
+                }
         val selected =
             if (id.isNotBlank()) {
                 checkNotNull(
@@ -38,6 +42,22 @@ internal class IntellijRunSelection(
         val errors = selected?.prerequisites.orEmpty().filter { it.severity == "error" }
         check(errors.isEmpty()) { errors.joinToString("\n") { it.message } }
         return selected
+    }
+
+    suspend fun buildForDebug(
+        target: TargetRef,
+        execute: suspend (BuildRequest) -> BuildOutput,
+    ): BuildRunRequest? {
+        val build = IntellijBuildChoices(requests).choose(target) { null } ?: return null
+        val receipt =
+            checkNotNull(execute(build).primary?.takeIf { it.launch != null }) {
+                "The selected build did not publish a launchable Sarga receipt."
+            }
+        return launchInputs(receipt)?.let { inputs ->
+            destination(target, build = receipt, managedOnly = true, entry = inputs.entry, role = inputs.role)?.let {
+                launch(target, it, receipt, inputs = inputs)?.let { request -> BuildRunRequest(build, request) }
+            }
+        }
     }
 
     suspend fun buildAndLaunch(
@@ -140,7 +160,7 @@ internal class IntellijRunSelection(
     ): LaunchInputs? =
         chooseLaunchInputs(
             ref?.launch?.roles ?: action?.roles,
-            ref?.launch?.entries,
+            ref?.launch?.entries ?: action?.native?.entryIds,
             selectedRole,
             selectedEntry,
             action != null,

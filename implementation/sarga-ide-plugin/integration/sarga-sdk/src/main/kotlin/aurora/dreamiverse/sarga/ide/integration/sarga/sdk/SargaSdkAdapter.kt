@@ -7,10 +7,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
@@ -45,7 +41,13 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 class SargaSdkAdapter(
     private val sessions: SdkBindings = SdkBindings(),
     private val reports: SdkResultMapper = SdkResultMapper(),
-) : SdkProjectAccess, SdkLanguageAccess, SdkBuildAccess, SdkRunAccess, SdkDebugAccess, SdkInspectionAccess, AutoCloseable {
+) : SdkProjectAccess,
+    SdkLanguageAccess,
+    SdkBuildAccess,
+    SdkRunAccess,
+    SdkDebugAccess by SdkDebugRoute(sessions),
+    SdkInspectionAccess,
+    AutoCloseable {
     private val scaffolds = SdkNativeScaffolds(sessions)
     override val nativeScaffolding: SdkScaffoldAccess get() = scaffolds
 
@@ -132,39 +134,6 @@ class SargaSdkAdapter(
     override fun resumeInputs(run: RunRef): Result<LaunchRequest> =
         run.build.target?.let(sessions::find)?.runs?.resumeInputs(run)
             ?: sdkFailure("sdk.run-unknown", "The exact Sarga run is unknown.")
-
-    override fun checkManagedAttach(
-        target: TargetRef,
-        destinationId: String,
-    ): Result<Unit> =
-        when (val opened = bind(target)) {
-            is Result.Failure -> opened
-            is Result.Success -> opened.value.debug.checkManagedAttach(target, destinationId)
-        }
-
-    override fun attach(request: DebugRequest): Operation<DebugSnapshot> =
-        when (val opened = execution(request.run)) {
-            is Result.Failure -> SdkOperation("debug.attach") { opened }
-            is Result.Success -> opened.value.attach(request)
-        }
-
-    override fun command(command: DebugCommand): Result<DebugSnapshot> =
-        when (val opened = execution(command.run)) {
-            is Result.Failure -> opened
-            is Result.Success -> opened.value.command(command)
-        }
-
-    override fun observe(session: DebugSessionRef): Operation<DebugSnapshot> =
-        when (val opened = execution(session.run)) {
-            is Result.Failure -> SdkOperation("debug.observe") { opened }
-            is Result.Success -> opened.value.observe(session)
-        }
-
-    override fun detach(run: RunRef): Result<Unit> =
-        when (val opened = execution(run)) {
-            is Result.Failure -> opened
-            is Result.Success -> opened.value.detach(run)
-        }
 
     override fun inspect(query: InspectionQuery): Result<RuntimeObservation> =
         when (val opened = execution(query.run)) {

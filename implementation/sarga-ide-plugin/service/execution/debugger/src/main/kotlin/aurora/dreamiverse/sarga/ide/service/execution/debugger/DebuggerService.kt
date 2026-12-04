@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.service.execution.debugger
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
@@ -19,6 +20,29 @@ class DebuggerService(private val sdk: SdkDebugAccess) : DebuggerPort {
         target: TargetRef,
         destinationId: String,
     ): Result<Unit> = sdk.checkManagedAttach(target, destinationId)
+
+    override fun launch(request: DebugLaunchRequest): Operation<DebugSnapshot> {
+        val launch = request.launch
+        val target = launch.target
+        val grants = listOf(launch.grant to "run", request.grant to "debug.launch")
+        val approved =
+            grants.all { (grant, action) ->
+                grant.trusted && grant.workspace == target.workspace && grant.action == action &&
+                    grant.confirmation.isNotBlank() && grant.selectionFingerprint == target.graphFingerprint
+            }
+        val selected = launch.build?.target == target && launch.destinationId.isNotBlank()
+        val interactive = launch.debug && launch.roles.size <= 1 && launch.restartOf == null
+        if (!approved || !selected || !interactive) {
+            return DebugOperation.rejected(
+                debugFailure("debug.unapproved", "Approve the exact native debugger launch."),
+            )
+        }
+        return runCatching {
+            DebugOperation(sdk.launch(request), null, state, source, request)
+        }.getOrElse { failure ->
+            DebugOperation.rejected(debugFailure("debug.provider", failure.message ?: failure.javaClass.simpleName))
+        }
+    }
 
     override fun attach(request: DebugRequest): Operation<DebugSnapshot> {
         val run = request.run

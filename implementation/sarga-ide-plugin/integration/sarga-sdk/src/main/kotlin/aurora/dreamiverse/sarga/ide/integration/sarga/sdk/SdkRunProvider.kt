@@ -31,7 +31,7 @@ internal class SdkRunProvider(
     private val active = ConcurrentHashMap<RunRef, SdkOperation<RunSession>>()
     private val inputs = ConcurrentHashMap<RunRef, LaunchRequest>()
     private val mapper = SdkResultMapper()
-    private val native = SdkNativeRuns(channel)
+    private val native = channel.nativeRuns
 
     override fun destinationOptions(query: RunDestinationQuery): Result<List<RunDestination>> {
         val build = query.build
@@ -75,7 +75,7 @@ internal class SdkRunProvider(
         val target = request.target
         return when {
             target.workspace == channel.workspace && "ide" in channel.commands && request.debug -> {
-                channel.debugger.checkInteractiveLaunch(target)
+                sdkFailure("sdk.unsupported", "Choose the reviewed debugger launch for this destination.")
             }
 
             target.workspace == channel.workspace && request.destinationId != "local" && "ide" in channel.commands -> {

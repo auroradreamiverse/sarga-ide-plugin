@@ -19,7 +19,7 @@ internal class SdkNativeRuns(
 ) {
     private val planning = SdkRunPlanning(channel)
     private val reviewed = linkedMapOf<LaunchRequest, SdkReviewedRun>()
-    private val runs = linkedMapOf<RunRef, SdkReviewedRun>()
+    val launched = SdkNativeRunTracker()
 
     fun destinations(query: RunDestinationQuery): Result<List<RunDestination>> =
         sdkRunResult { planning.destinations(query) }
@@ -110,14 +110,13 @@ internal class SdkNativeRuns(
     fun inputs(run: RunRef): Result<LaunchRequest> =
         sdkRunResult {
             val request = find(run).plan.request
-            Result.success(
-                request.copy(grant = request.grant.copy(trusted = false, confirmation = ""), restartOf = null),
-            )
+            val grant = request.grant.copy(trusted = false, confirmation = "")
+            Result.success(request.copy(debug = false, grant = grant, restartOf = null))
         }
 
     fun clear() {
         synchronized(reviewed) { reviewed.clear() }
-        synchronized(runs) { runs.clear() }
+        launched.clear()
     }
 
     private fun start(
@@ -155,11 +154,7 @@ internal class SdkNativeRuns(
             val result =
                 sdkRunResult {
                     SdkRunEvents(channel, retained, reference, operation, installation).observe { role ->
-                        synchronized(runs) {
-                            runs.keys.removeIf { it.nativeRunId == role.nativeRunId && it.role == role.role }
-                            runs[role] = retained
-                            if (runs.size > RETAINED) runs.remove(runs.keys.first())
-                        }
+                        launched.record(role, retained)
                     }
                 }
         ) {
@@ -191,7 +186,7 @@ internal class SdkNativeRuns(
         }
 
     private fun find(run: RunRef): SdkReviewedRun =
-        synchronized(runs) { requireNotNull(runs[run]) { "Select the exact recorded SDK run and role." } }
+        requireNotNull(launched.find(run)) { "Select the exact recorded SDK run and role." }
 
     private companion object {
         const val RETAINED = 64

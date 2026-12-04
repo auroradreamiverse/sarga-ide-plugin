@@ -76,7 +76,7 @@ class RunService(private val sdk: SdkRunAccess) : RunPort {
     override fun stop(run: RunRef): Result<Unit> =
         when (val found = sessions.read(run)) {
             is Result.Failure -> {
-                found
+                if (run.sdkReview != null && run.nativeRunId != null) sdk.stop(run) else found
             }
 
             is Result.Success -> {
@@ -91,7 +91,7 @@ class RunService(private val sdk: SdkRunAccess) : RunPort {
     override fun resumeInputs(run: RunRef): Result<LaunchRequest> =
         when (val found = sessions.read(run)) {
             is Result.Failure -> {
-                found
+                if (run.sdkReview != null && run.nativeRunId != null) sdk.resumeInputs(run) else found
             }
 
             is Result.Success -> {

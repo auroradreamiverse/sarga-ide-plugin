@@ -12,6 +12,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
@@ -308,6 +309,9 @@ class LaunchBoundaryTest {
             target: TargetRef,
             destinationId: String,
         ) = Result.Success(Unit)
+
+        override fun launch(request: DebugLaunchRequest): Operation<DebugSnapshot> =
+            error("This boundary fixture covers the separate run and attach path.")
 
         override fun attach(request: DebugRequest): Operation<DebugSnapshot> {
             attached.set(request)

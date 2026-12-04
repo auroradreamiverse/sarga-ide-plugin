@@ -52,21 +52,49 @@ internal class IntellijRunDebugViews(private val project: Project) {
         debug: Boolean,
     ) {
         val target = projects.activeTarget(file) ?: return
-        val selection = runInputs.buildAndLaunch(target, managedOnly = debug) ?: return
-        if (debug) {
-            val launch = selection.launch
-            val role = launch.roles.single()
-            val detail = "${target.target} · ${launch.destinationId} · $role"
+        val modes = listOf("debug.launch" to "Stop before game starts", "debug.attach" to "Attach after startup")
+        val mode = if (debug) requests.choose("Sarga Debugger Startup", modes) { it.second } else null
+        val selection =
+            when (mode?.first) {
+                "debug.launch" -> {
+                    runInputs.buildForDebug(target) { build ->
+                        val output = views.console("Build ${target.target}")
+                        requests.run<BuildOutput>(
+                            "Building Sarga target",
+                            build,
+                            { render(output, it) },
+                            SargaWorkflowServer::build,
+                        )
+                    }
+                }
+
+                "debug.attach" -> {
+                    runInputs.buildAndLaunch(target, managedOnly = true)
+                }
+
+                else -> {
+                    if (debug) null else runInputs.buildAndLaunch(target)
+                }
+            } ?: return
+        if (mode != null) {
+            val role = selection.launch.roles.single()
+            val detail =
+                listOfNotNull(
+                    target.target,
+                    selection.launch.destinationId,
+                    role,
+                    selection.launch.build?.identity,
+                ).joinToString(" · ")
             val grant =
-                requests.review(
-                    target.workspace,
-                    "debug.attach",
-                    target.graphFingerprint,
-                    "Attach a debugger after this reviewed launch?\n$detail",
-                )
+                requests.review(target.workspace, mode.first, target.graphFingerprint, "${mode.second}?\n$detail")
             if (grant != null) {
-                val run = startRunForDebugger(selection.copy(debugGrant = grant), role)
-                attachDebugger(target, run, grant)
+                val reviewed = selection.copy(debugGrant = grant)
+                if (mode.first == "debug.launch") {
+                    SargaDebugProcess.launch(project, target, reviewed, role)
+                } else {
+                    val run = startRunForDebugger(reviewed, role)
+                    attachDebugger(target, run, grant)
+                }
             }
         } else {
             run("Build and run ${target.target}", selection, SargaWorkflowServer::buildAndRun)

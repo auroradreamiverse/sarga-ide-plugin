@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
@@ -21,24 +22,57 @@ class GameLaunchFlow(
     /** Builds the reviewed target and launches its verified primary receipt. */
     fun buildAndRun(request: BuildRunRequest): Operation<RunSession> =
         ExecutionOperation("build-and-run") {
-            val launch = request.launch
-            val selection = request.build
-            if (selection.target != launch.target || selection.variant != launch.variant || launch.build != null) {
-                reject("execution.build-selection", "Choose a build and launch for the same target and variant.")
-            }
-            approve(launch.grant, launch.target, "run")
-            val preview = review(launch)
-            val output = await(startChild { build.build(selection) })
-            evidence(
-                "build-output",
-                if (output.reused) OperationPhase.REUSED else OperationPhase.COMPLETED,
-                output.produced,
-                output.diagnostics,
-            )
-            val exact =
-                output.primary ?: reject("execution.build-output", "The build reported no primary launch artefact.")
-            runExact(launch.copy(build = exact), preview.destination)
+            val (built, destination) = buildSelection(request)
+            runExact(built, destination)
         }
+
+    /** Builds and reopens the exact archive before its configuration-stop debugger is started. */
+    fun buildAndDebug(
+        request: BuildRunRequest,
+        start: (LaunchRequest) -> Operation<DebugSnapshot>,
+    ): Operation<DebugSnapshot> =
+        ExecutionOperation("debug-game") {
+            approve(request.debugGrant, request.launch.target, "debug.launch")
+            val launch = request.launch.copy(debug = false)
+            approve(launch.grant, launch.target, "run")
+            val (built, destination) =
+                if (launch.build == null) {
+                    buildSelection(request.copy(launch = launch))
+                } else {
+                    if (request.build.target != launch.target || request.build.variant != launch.variant) {
+                        reject("execution.build-selection", "Choose the same target and variant.")
+                    }
+                    launch to null
+                }
+            val exact = requireNotNull(built.build)
+            val reopened = accept(artefacts.open(exact))
+            val plan = review(built)
+            if (reopened.ref != exact || (destination != null && plan.destination != destination)) {
+                reject("execution.destination-changed", "Review the updated build or destination before debugging.")
+            }
+            finishWith(startChild { start(built.copy(debug = true)) })
+        }
+
+    private fun <T> ExecutionOperation<T>.buildSelection(
+        request: BuildRunRequest,
+    ): Pair<LaunchRequest, RunDestination> {
+        val launch = request.launch
+        val selection = request.build
+        if (selection.target != launch.target || selection.variant != launch.variant || launch.build != null) {
+            reject("execution.build-selection", "Choose a build and launch for the same target and variant.")
+        }
+        approve(launch.grant, launch.target, "run")
+        val preview = review(launch)
+        val output = await(startChild { build.build(selection) })
+        evidence(
+            "build-output",
+            if (output.reused) OperationPhase.REUSED else OperationPhase.COMPLETED,
+            output.produced,
+            output.diagnostics,
+        )
+        val exact = output.primary ?: reject("execution.build-output", "The build reported no primary launch artefact.")
+        return launch.copy(build = exact) to preview.destination
+    }
 
     /** Launches an existing artefact after verifying the approved selection. */
     fun exact(request: LaunchRequest): Operation<RunSession> =
@@ -78,7 +112,7 @@ class GameLaunchFlow(
         finishWith(startChild { run.launch(plan, request.grant) })
     }
 
-    private fun ExecutionOperation<RunSession>.review(request: LaunchRequest): LaunchPlan {
+    private fun <T> ExecutionOperation<T>.review(request: LaunchRequest): LaunchPlan {
         val plan = accept(run.resolve(request))
         val errors = plan.prerequisites.filter { it.severity.equals("error", ignoreCase = true) }
         if (errors.isNotEmpty()) reject(errors)

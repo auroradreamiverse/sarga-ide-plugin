@@ -9,6 +9,7 @@ DebuggerService: "DebuggerService" {
   "- sdk: SdkDebugAccess": ""
   "- state: DebugSessions": ""
   "- source: DebugSourceMapper": ""
+  "+ launch(request) → Operation<DebugSnapshot>": ""
   "+ attach(request) → Operation<DebugSnapshot>": ""
   "+ observe(session) → Operation<DebugSnapshot>": ""
   "+ command(command) → Result<DebugSnapshot>": ""
@@ -21,6 +22,7 @@ DebugSessions: "DebugSessions" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- sessions: Map<RunRef, DebugAttachment>": ""
   "+ begin(request) → Result<DebugAttachment>": ""
+  "+ beginLaunch(request, snapshot) → Result<DebugAttachment>": ""
   "+ accept(attachment, snapshot) → Result<Unit>": ""
   "+ validate(command) → Result<DebugAttachment>": ""
   "+ observe(attachment, snapshot) → Result<DebugSnapshot?>": ""

@@ -88,16 +88,20 @@ internal class SdkRunPlanning(
         return Result.success(options)
     }
 
-    fun preview(request: LaunchRequest): Result<SdkReviewedRun> {
+    fun preview(
+        request: LaunchRequest,
+        debugMode: String? = null,
+    ): Result<SdkReviewedRun> {
         val build = requireNotNull(request.build) { "Select the exact SDK build before reviewing the launch." }
-        require(build.target == request.target && !request.debug && request.map == null && request.roles.size <= 1) {
+        val reviewedSelection = build.target == request.target && request.debug == (debugMode != null)
+        require(reviewedSelection && request.map == null && request.roles.size <= 1) {
             "Select a supported launch entry and one role for the SDK build."
         }
         val scope = SdkBuildScope.resolve(request.target)
         val requests = channel.ideAt(scope.root).projectRequests(scope.target)
         return when (val opened = currentReceipt(requests, scope, build)) {
             is Result.Failure -> opened
-            is Result.Success -> review(requests, scope, request, build, opened.value)
+            is Result.Success -> review(requests, scope, request, build, opened.value, debugMode)
         }
     }
 
@@ -134,6 +138,7 @@ internal class SdkRunPlanning(
         request: LaunchRequest,
         build: ArtefactRef,
         record: JsonNode,
+        debugMode: String?,
     ): Result<SdkReviewedRun> {
         val launch = requireNotNull(record.get("launch")) { "The selected SDK receipt is not a launchable archive." }
         val entries = launch.strings("entryIds")
@@ -157,7 +162,7 @@ internal class SdkRunPlanning(
                 "destinationId" to request.destinationId,
                 "profileId" to sdkIdeText(record, "profileId"),
                 "arguments" to request.arguments,
-            )
+            ) + listOfNotNull(debugMode?.let { "debugMode" to it })
         return when (val response = requests.query("run.plan", selection)) {
             is Result.Failure -> response
             is Result.Success -> plan(requests, scope, request, selection, response.value)
