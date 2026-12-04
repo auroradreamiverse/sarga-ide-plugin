@@ -23,12 +23,18 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.util.concurrent.TimeUnit
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "SARGA_DISTANCE_TEST_PROJECT", matches = ".+")
 class NativeVerificationClientIntegrationTest {
+    @TempDir
+    lateinit var sandbox: Path
+
     @Test
     fun keepsTheOriginalFailedCellAndComparesItsNewReceipt() {
         val target = target()
@@ -39,7 +45,10 @@ class NativeVerificationClientIntegrationTest {
                 val request = request(client, providers, target)
                 val initial = failedMatrix(client.run(request))
                 assertEquals(request, initial.request)
-                assertEquals("passed", initial.cases.single { it.test.id == "correct-distance" }.status)
+                val correct = initial.cases.single { it.test.id == "correct-distance" }
+                assertEquals("passed", correct.status) {
+                    correct.diagnostics.joinToString { "${it.code}: ${it.message}" }
+                }
                 val failed = initial.cases.single { it.test.id == "incorrect-distance" }
                 assertEquals("failed", failed.status)
                 assertEquals(request.build, failed.build)
@@ -118,10 +127,41 @@ class NativeVerificationClientIntegrationTest {
     }
 
     private fun target(): TargetRef {
-        val root = Path.of(checkNotNull(System.getenv("SARGA_DISTANCE_TEST_PROJECT"))).toRealPath()
-        val workspace = WorkspaceRef("distance-assertions", root.toUri(), 1)
+        val source = Path.of(checkNotNull(System.getenv("SARGA_DISTANCE_TEST_PROJECT"))).toRealPath()
         val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
+        val root = sandbox.resolve("distance-assertions")
+        scaffold(sdk, root)
+        for (file in listOf("sarga.project.json", "sarga.run.json")) {
+            Files.copy(source.resolve(file), root.resolve(file), REPLACE_EXISTING)
+        }
+        Files.walk(source.resolve("src")).use { paths ->
+            paths.filter(Files::isRegularFile).forEach { path ->
+                val destination = root.resolve(source.relativize(path))
+                Files.createDirectories(destination.parent)
+                Files.copy(path, destination, REPLACE_EXISTING)
+            }
+        }
+        val workspace = WorkspaceRef("distance-assertions", root.toRealPath().toUri(), 1)
         return TargetRef(workspace, ":", "smoke", sdk, "reviewed", SourceDialect.KOTLIN)
+    }
+
+    private fun scaffold(
+        sdk: String,
+        root: Path,
+    ) {
+        val log = sandbox.resolve("init.log")
+        val process =
+            ProcessBuilder(sdk, "init", root.toString())
+                .directory(sandbox.toFile())
+                .redirectErrorStream(true)
+                .redirectOutput(log.toFile())
+                .start()
+        try {
+            assertTrue(process.waitFor(SCAFFOLD_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertEquals(0, process.exitValue(), Files.readString(log))
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
+        }
     }
 
     private fun <T> success(result: Result<T>): T =
@@ -130,3 +170,5 @@ class NativeVerificationClientIntegrationTest {
             is Result.Failure -> error(result.diagnostics.joinToString { "${it.code}: ${it.message}" })
         }
 }
+
+private const val SCAFFOLD_TIMEOUT_SECONDS = 90L

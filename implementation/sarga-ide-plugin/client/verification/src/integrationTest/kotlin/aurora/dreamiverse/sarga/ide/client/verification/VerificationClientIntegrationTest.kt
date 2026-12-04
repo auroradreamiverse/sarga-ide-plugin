@@ -81,6 +81,16 @@ class VerificationClientIntegrationTest {
         } finally {
             if (init.isAlive) init.destroyForcibly()
         }
+        val sources = listOf("src/main/sarga/example/Main.sarga", "src/test/sarga/example/Smoke.sarga")
+        for (relative in sources) {
+            val source = project.resolve(relative)
+            val authored =
+                Files.readString(source).replace(
+                    "aurora.dreamiverse.sarga.creative.foundation.",
+                    "aurora.dreamiverse.sarga.libraries.foundation.",
+                )
+            Files.writeString(source, authored)
+        }
     }
 
     private fun <T> terminal(operation: Operation<T>) = operation.events().use { checkNotNull(it.toList().last().terminal) }
