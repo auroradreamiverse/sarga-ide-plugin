@@ -87,6 +87,12 @@ class LspAuthoringRoundTripIntegrationTest {
             assertRevisionChange(service, editor, document, source, completed)
             assertEquals(saved, Files.readString(path))
             assertGraphInvalidation(server, editor, project, target, features)
+            service.didOpen(
+                DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, source)),
+            )
+            assertEquals(SOURCE_VERSION, editor.diagnostics.next().version)
+            assertContentModified(service, completed)
+            service.didClose(DidCloseTextDocumentParams(document))
         }
     }
 
@@ -158,6 +164,7 @@ class LspAuthoringRoundTripIntegrationTest {
         source: String,
         use: Position,
     ): CompletionItem {
+        sendUnsupportedDocumentNotifications(service, document)
         service.didOpen(
             DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, source)),
         )
@@ -168,6 +175,8 @@ class LspAuthoringRoundTripIntegrationTest {
 
         val completions = await(service.completion(CompletionParams(document, use)))
         val completed = completions.right.items.single { it.label == "shadeValue" }
+        val local = CompletionItem("editor suggestion")
+        assertEquals(local, await(service.resolveCompletionItem(local)))
         val resolved = await(service.resolveCompletionItem(completed))
         assertEquals(completed.label, resolved.label)
         assertEquals("shadeValue", resolved.textEdit.left.newText)
@@ -207,9 +216,7 @@ class LspAuthoringRoundTripIntegrationTest {
         assertTrue(
             diagnostic.diagnostics.any { it.severity == DiagnosticSeverity.Error && it.range.start.line == line },
         )
-        val failure = assertThrows(ExecutionException::class.java) { await(service.resolveCompletionItem(completed)) }
-        val changed = assertInstanceOf(ResponseErrorException::class.java, failure.cause)
-        assertEquals(ResponseErrorCode.ContentModified.value, changed.responseError.code)
+        assertContentModified(service, completed)
         val restored = nextVersion + 1
         service.didChange(
             DidChangeTextDocumentParams(
@@ -252,6 +259,21 @@ class LspAuthoringRoundTripIntegrationTest {
         val invalidated = await(server.buildActions(target))
         assertEquals("workspace.graph-changed", invalidated.diagnostics.single().code)
         assertNull(invalidated.value)
+
+        val grant = ActionGrant(target.workspace, "gradle.import", true, "", "Reimport the changed build")
+        val response = await(server.refresh(WorkflowRequest(grant)))
+        val imported = checkNotNull(response.value) { response.diagnostics.joinToString { it.message } }
+        val refreshed = imported.targets.single { it.ref.target == target.target }.ref
+        assertEquals(target.workspace.revision + 1, refreshed.workspace.revision)
+        assertEquals("workspace.revision", await(server.buildActions(target)).diagnostics.single().code)
+        assertEquals(refreshed, await(server.selectTarget(refreshed)).value?.ref)
+        val restored =
+            editor.registrations
+                .next()
+                .registrations
+                .map { it.method }
+                .toSet()
+        assertEquals(features, restored)
     }
 
     private fun assertRename(
@@ -313,6 +335,35 @@ class LspAuthoringRoundTripIntegrationTest {
         val json = Gson()
         return json.fromJson(json.toJsonTree(capabilities), ClientCapabilities::class.java)
     }
+}
+
+private fun assertContentModified(
+    service: TextDocumentService,
+    completion: CompletionItem,
+) {
+    val failure = assertThrows(ExecutionException::class.java) { await(service.resolveCompletionItem(completion)) }
+    val error = assertInstanceOf(ResponseErrorException::class.java, failure.cause)
+    assertEquals(ResponseErrorCode.ContentModified.value, error.responseError.code)
+}
+
+private fun sendUnsupportedDocumentNotifications(
+    service: TextDocumentService,
+    valid: TextDocumentIdentifier,
+) {
+    val resources = listOf("untitled:NewSargaScene.sarga", "file:%", valid.uri.removeSuffix(".sarga") + ".md")
+    for (resource in resources) {
+        val ignored = TextDocumentIdentifier(resource)
+        service.didOpen(DidOpenTextDocumentParams(TextDocumentItem(resource, "sarga-kotlin", SOURCE_VERSION, "draft")))
+        service.didChange(
+            DidChangeTextDocumentParams(
+                VersionedTextDocumentIdentifier(resource, SOURCE_VERSION + 1),
+                listOf(TextDocumentContentChangeEvent("unused")),
+            ),
+        )
+        service.didSave(DidSaveTextDocumentParams(ignored))
+        service.didClose(DidCloseTextDocumentParams(ignored))
+    }
+    service.didOpen(DidOpenTextDocumentParams(TextDocumentItem(valid.uri, "sarga-kotlin", -1, "unversioned draft")))
 }
 
 private fun assertReferences(

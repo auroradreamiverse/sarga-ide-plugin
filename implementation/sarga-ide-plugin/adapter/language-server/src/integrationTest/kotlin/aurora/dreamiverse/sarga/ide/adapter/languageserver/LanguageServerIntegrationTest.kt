@@ -94,6 +94,7 @@ import org.eclipse.lsp4j.WorkspaceFoldersChangeEvent
 import org.eclipse.lsp4j.jsonrpc.Launcher
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.json.adapters.EnumTypeAdapter
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseError
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import org.eclipse.lsp4j.jsonrpc.services.JsonRequest
 import org.eclipse.lsp4j.services.LanguageServer
@@ -119,6 +120,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class LanguageServerIntegrationTest {
     @TempDir
@@ -227,6 +229,62 @@ class LanguageServerIntegrationTest {
         }
     }
 
+    @Test
+    fun withdrawsTheOldWorkspaceWhenTheProjectDialectBecomesInvalid() {
+        val studio = Files.createDirectory(root.resolve("mixed-syntax")).toRealPath()
+        val properties = Files.writeString(studio.resolve("gradle.properties"), "sarga.dialect=kotlin\n")
+        val watched =
+            DidChangeWatchedFilesParams(listOf(FileEvent(properties.toUri().toString(), FileChangeType.Changed)))
+        session { server, editor ->
+            protocolReply(server.initialize(initialize(studio)))
+            server.initialized(InitializedParams())
+            val original = checkNotNull(editor.changes.next().project)
+            Files.writeString(properties, "sarga.dialect=kotlin,java\n")
+            server.workspaceService.didChangeWatchedFiles(watched)
+            val invalid = editor.changes.next()
+            assertNull(invalid.project)
+            assertEquals("gradle.dialect", invalid.diagnostics.single().code)
+            val old = protocolReply(server.currentProject(original.workspace))
+            assertEquals("workspace.revision", old.diagnostics.single().code)
+
+            Files.writeString(properties, "sarga.dialect=java\n")
+            server.workspaceService.didChangeWatchedFiles(watched)
+            val corrected = checkNotNull(editor.changes.next().project)
+            assertEquals(SourceDialect.JAVA, corrected.dialect)
+            assertNotEquals(original.workspace.id, corrected.workspace.id)
+        }
+    }
+
+    @Test
+    fun retriesRegistrationAfterAnEditorRejectsTheFirstRequest() {
+        val studio = Files.createDirectory(root.resolve("watcher-studio")).toRealPath()
+        val settings = Files.writeString(studio.resolve("gradle.properties"), "sarga.dialect=kotlin\n")
+        session(Editor(rejectInitialRegistration = true)) { server, editor ->
+            protocolReply(server.initialize(initialize(studio)))
+            server.initialized(InitializedParams())
+            val original = checkNotNull(editor.changes.next().project)
+            val rejected =
+                editor.registrations
+                    .next()
+                    .registrations
+                    .single()
+            assertEquals("workspace/didChangeWatchedFiles", rejected.method)
+            assertEquals(original, protocolReply(server.currentProject(original.workspace)).value)
+
+            Files.writeString(settings, "sarga.dialect=java\n")
+            val event = FileEvent(settings.toUri().toString(), FileChangeType.Changed)
+            server.workspaceService.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(event)))
+            val updated = checkNotNull(editor.changes.next().project)
+            assertEquals(SourceDialect.JAVA, updated.dialect)
+            val retried =
+                editor.registrations
+                    .next()
+                    .registrations
+                    .single()
+            assertEquals(rejected, retried)
+        }
+    }
+
     private fun protocolFailure(
         code: ResponseErrorCode,
         response: CompletableFuture<*>,
@@ -287,7 +345,21 @@ class LanguageServerIntegrationTest {
             val cancelled = build.get(30, TimeUnit.SECONDS)
             assertEquals(operationId, cancelled.operationId)
             assertEquals(OperationPhase.CANCELLED, cancelled.phase)
+            assertShutdownClosesPlayback(server, editor, request)
         }
+    }
+
+    private fun assertShutdownClosesPlayback(
+        server: TestServer,
+        editor: Editor,
+        request: BuildRequest,
+    ) {
+        val token = "playback-before-shutdown"
+        val waiting = server.build(WorkflowRequest(request, token))
+        val started = editor.untilToken(token).value.right as JsonObject
+        assertTrue(started.get("operationId").asString.isNotBlank())
+        protocolReply(server.shutdown())
+        protocolFailure(ResponseErrorCode.RequestCancelled, waiting)
     }
 
     private fun assertBoundDeliveryTarget(
@@ -316,10 +388,12 @@ internal fun initialize(vararg folders: Path) =
             }
     }
 
-internal fun session(exercise: (TestServer, Editor) -> Unit) {
+internal fun session(
+    editor: Editor = Editor(),
+    exercise: (TestServer, Editor) -> Unit,
+) {
     Executors.newVirtualThreadPerTaskExecutor().use { executor ->
         SargaClientComposition().use { composition ->
-            val editor = Editor()
             SargaLanguageServer(composition, executor) {}.use { server ->
                 connect(server, executor, editor, exercise)
             }
@@ -570,7 +644,10 @@ internal interface VerificationRequests {
     fun compareTests(request: ResultComparison): CompletableFuture<WorkflowReply<ComparisonView>>
 }
 
-internal class Editor : SargaProtocolClient {
+internal class Editor(
+    rejectInitialRegistration: Boolean = false,
+) : SargaProtocolClient {
+    private val rejectRegistration = AtomicBoolean(rejectInitialRegistration)
     val changes = LinkedBlockingQueue<ProjectChange>()
     val diagnostics = LinkedBlockingQueue<PublishDiagnosticsParams>()
     val progress = LinkedBlockingQueue<ProgressParams>()
@@ -591,6 +668,11 @@ internal class Editor : SargaProtocolClient {
 
     override fun registerCapability(params: RegistrationParams): CompletableFuture<Void> {
         registrations.add(params)
+        if (rejectRegistration.getAndSet(false)) {
+            val response =
+                ResponseError(ResponseErrorCode.InvalidRequest, "The editor failed to register the watcher.", null)
+            return CompletableFuture.failedFuture(ResponseErrorException(response))
+        }
         return CompletableFuture.completedFuture(null)
     }
 
