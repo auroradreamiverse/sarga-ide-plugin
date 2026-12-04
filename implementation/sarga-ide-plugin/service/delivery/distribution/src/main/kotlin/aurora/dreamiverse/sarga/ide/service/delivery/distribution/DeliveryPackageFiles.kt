@@ -25,7 +25,11 @@ internal class DeliveryPackageFiles {
     }
 
     private fun verifyFile(ref: ArtefactRef): Result<Unit> {
-        val root = Path.of(requireNotNull(ref.target).workspace.root).toRealPath()
+        val workspace = requireNotNull(ref.target).workspace.root
+        require(workspace.scheme == "file" && ref.uri.scheme == "file") {
+            "Select a saved package in a local workspace."
+        }
+        val root = Path.of(workspace).toRealPath()
         val path = Path.of(ref.uri)
         val actual = path.toRealPath()
         if (!actual.startsWith(root) || Files.isSymbolicLink(path)) {

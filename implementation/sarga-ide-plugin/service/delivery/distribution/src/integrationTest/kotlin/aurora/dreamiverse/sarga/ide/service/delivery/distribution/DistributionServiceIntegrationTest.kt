@@ -111,6 +111,7 @@ class DistributionServiceIntegrationTest {
         assertExport(exported, exportRoot)
         SargaSdkAdapter().use { sdk ->
             val service = DistributionService(success(sdk.bind(target)).delivery)
+            assertStatus(service, exported, "published")
             val samePlan = success(service.prepare(exported.plan.request))
             assertEquals(exported.plan, samePlan)
             val repeated = success(terminal(service.submit(samePlan, approval(samePlan))))
@@ -123,8 +124,19 @@ class DistributionServiceIntegrationTest {
             val unresolved = success(terminal(service.submit(samePlan, approval(samePlan))))
             assertEquals("unknown", unresolved.status)
             assertEquals(pin.id, unresolved.native?.id)
+            assertStatus(service, repeated, "unknown")
             assertEquals("Changed after publication.", Files.readString(copied))
         }
+    }
+
+    private fun assertStatus(
+        service: DistributionService,
+        receipt: DeliveryReceipt,
+        status: String,
+    ) {
+        val current = success(service.status(receipt))
+        assertEquals(receipt.native?.id, current.native?.id)
+        assertEquals(status, current.status)
     }
 
     private fun assertExport(
