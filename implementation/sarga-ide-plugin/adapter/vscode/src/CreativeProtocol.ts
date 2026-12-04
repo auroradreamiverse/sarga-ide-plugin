@@ -104,6 +104,19 @@ interface AssetReceiptLink {
     readonly availability: string;
 }
 
+interface AssetInputReceipt {
+    readonly receiptId: string;
+    readonly digest: string;
+}
+
+interface NativeAssetRecipe {
+    readonly source: AssetInputReceipt;
+    readonly project: AssetInputReceipt;
+    readonly prior?: AssetInputReceipt;
+    readonly packagePath: string;
+    readonly settingsSchema: string;
+}
+
 export interface AssetRecipe {
     readonly id: string;
     readonly revision: string;
@@ -114,6 +127,7 @@ export interface AssetRecipe {
     readonly outputs: readonly PipelineSlot[];
     readonly settings: Readonly<Record<string, string>>;
     readonly prerequisites: readonly Diagnostic[];
+    readonly native?: NativeAssetRecipe;
 }
 
 export interface AssetView {

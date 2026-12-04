@@ -48,7 +48,7 @@ internal class SdkAssetApplication(
             native.observe { record ->
                 val stage = sdkIdeText(record, "stageId")
                 val state = sdkIdeText(record, "state")
-                val reported = remember(record.items("receipts"), native.id, operation.id)
+                val reported = remember(record.items("receipts"), native.id, operation.id, reused = state == "reused")
                 operation.publish(stage, phase(state), outputs = reported, diagnostics = sdkIdeDiagnostics(record))
             }
         val state = sdkIdeText(terminal, "status")
@@ -93,15 +93,15 @@ internal class SdkAssetApplication(
                 emptyList(),
                 outputs.values.drop(1).map { it.ref },
                 emptyList(),
-                reply.items("stages").flatMap(::sdkIdeDiagnostics),
+                (primary.diagnostics + reply.items("stages").flatMap(::sdkIdeDiagnostics)).distinct(),
                 primary.metadata,
                 settings,
                 AssetProvenance(
                     primary.sources,
                     listOfNotNull(primary.metadata["pipelineRef"]),
                     primary.dependencyReceiptIds.map {
-                        val source = request.source.takeIf { ref -> ref.receiptId == it }
-                        AssetReceiptLink(it, source?.identity, if (source != null) "current" else "unavailable")
+                        val digest = reviewedInputs[it]
+                        AssetReceiptLink(it, digest, if (digest != null) "current" else "unavailable")
                     },
                     emptyList(),
                     dependencyCatalogueAvailable = false,
@@ -111,19 +111,35 @@ internal class SdkAssetApplication(
         )
     }
 
+    private val reviewedInputs =
+        buildMap {
+            put(checkNotNull(request.source.receiptId), request.source.identity)
+            recipe.native?.let { native ->
+                listOfNotNull(native.source, native.project, native.prior).forEach { input ->
+                    put(input.receiptId, input.digest)
+                }
+            }
+        }
+
     private fun remember(
         receipts: JsonNode,
         nativeId: String,
         operationId: String,
+        reused: Boolean = false,
     ): List<ArtefactRef> =
-        receipts.map { receipt ->
+        receipts.mapNotNull { receipt ->
             val item = records.receipt(receipt, "current", emptyList())
-            require(
-                item.ref.nativeOperationId == nativeId,
-            ) { "Sarga returned an output receipt from another asset conversion." }
-            val ref = item.ref.copy(producer = operationId)
-            outputs[checkNotNull(ref.receiptId)] = item.copy(ref = ref)
-            ref
+            val id = checkNotNull(item.ref.receiptId)
+            if (item.ref.nativeOperationId != nativeId) {
+                require(reused && reviewedInputs[id] == item.ref.identity) {
+                    "Sarga returned an unrelated retained input during the asset conversion."
+                }
+                null
+            } else {
+                val ref = item.ref.copy(producer = operationId)
+                outputs[id] = item.copy(ref = ref)
+                ref
+            }
         }
 
     private fun phase(state: String): OperationPhase =

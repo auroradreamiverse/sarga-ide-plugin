@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.fasterxml.jackson.databind.JsonNode
 import java.net.URI
@@ -51,11 +52,19 @@ internal class SdkReceiptRecord(
             emptyList(),
             null,
             false,
-            emptyList(),
+            assetDiagnostics(),
             record.strings("sourceRefs").map(::URI),
             record.strings("dependencyReceiptIds"),
         )
     }
+
+    private fun assetDiagnostics(): List<Diagnostic> =
+        record
+            .get("nativeAsset")
+            ?.items("diagnostics")
+            ?.map { item ->
+                sdkIdeDiagnostic(item).copy(severity = "warning", logReferences = item.strings("logs"))
+            }.orEmpty()
 
     private fun metadata(): Map<String, String> =
         buildMap {

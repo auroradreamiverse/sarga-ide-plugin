@@ -488,7 +488,7 @@ Loads the recipe catalogue for a current receipt, checks the reviewed choice aga
 |`SdkAssetRecords`
 |Class
 |`integration.sarga-sdk`
-|Projects saved assets, authored references, dependency receipt identities and derived variants. Offers the verified saved file for supported raster previews.
+|Projects saved assets, authored references, dependency receipt identities and derived variants. Preserves native Unreal import warnings from the saved receipt with the SDK source coordinates and log references. Offers the verified saved file for supported raster previews.
 |`asset(row, selected) → AssetView` +
 `receipt(record, availability, known) → ArtefactView`
 |`SdkReceiptRecord`, `AssetProvenance`
@@ -496,7 +496,7 @@ Loads the recipe catalogue for a current receipt, checks the reviewed choice aga
 |`SdkAssetApplication`
 |Class
 |`integration.sarga-sdk`
-|Starts the reviewed SDK recipe, streams native progress and associates newly produced receipts with the admitted operation. Retains the native result and forwards cancellation.
+|Starts the reviewed SDK recipe, streams native progress and associates newly produced receipts with the admitted operation. Accepts a reused input only when its receipt and digest match the review. Returns new outputs and their recorded dependencies. Retains the native result and forwards cancellation.
 |`execute(operation) → Result<AssetView>`
 |`SdkIdeRequests`, `SdkIdeOperation`, `SdkAssetRecords`, `SdkOperation`
 

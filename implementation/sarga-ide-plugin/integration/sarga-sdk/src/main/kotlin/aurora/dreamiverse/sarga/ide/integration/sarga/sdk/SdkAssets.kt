@@ -82,8 +82,21 @@ internal class SdkAssets(
                     val view = SdkAssetRecords(scope, target).asset(result.value, asset)
                     if (view.metadata["availability"] == "current") {
                         when (val choices = recipes(requests, asset)) {
-                            is Result.Failure -> Result.success(view.copy(diagnostics = choices.diagnostics))
-                            is Result.Success -> Result.success(view.copy(recipes = choices.value))
+                            is Result.Failure -> {
+                                Result.success(
+                                    view.copy(
+                                        diagnostics =
+                                            (
+                                                view.diagnostics +
+                                                    choices.diagnostics
+                                            ).distinct(),
+                                    ),
+                                )
+                            }
+
+                            is Result.Success -> {
+                                Result.success(view.copy(recipes = choices.value))
+                            }
                         }
                     } else {
                         Result.success(view)

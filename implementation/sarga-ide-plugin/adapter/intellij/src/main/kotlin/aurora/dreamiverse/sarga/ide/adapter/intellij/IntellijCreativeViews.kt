@@ -404,9 +404,19 @@ private suspend fun applyAssetRecipe(
     }
     val recipe =
         requests.choose("SDK Asset Recipe", eligible) { "${it.id} · ${it.profile} · ${it.destination}" } ?: return
+    val native =
+        recipe.native
+            ?.let { selected ->
+                listOfNotNull(
+                    "Source asset · ${selected.source.receiptId} · ${selected.source.digest}",
+                    "Unreal project · ${selected.project.receiptId} · ${selected.project.digest}",
+                    selected.prior?.let { "Prior asset · ${it.receiptId} · ${it.digest}" },
+                    "Destination · ${selected.packagePath}",
+                )
+            }.orEmpty()
     val details =
         listOf(view.asset.identity, "${recipe.id} · ${recipe.revision}", recipe.profile, recipe.destination) +
-            recipe.settings.map { (name, value) -> "$name = $value" }
+            native + recipe.settings.map { (name, value) -> "$name = $value" }
     val grant =
         requests.review(target.workspace, "asset.convert", target.graphFingerprint, details.joinToString("\n"))
             ?: return
@@ -422,7 +432,13 @@ private suspend fun applyAssetRecipe(
 private fun assetSummary(view: AssetView): String =
     buildString {
         val related = view.dependencies + view.usedBy + view.variants + view.previews
-        append(IntellijEvidenceViews.describe(view.asset, view.metadata + view.settings, view.diagnostics, related))
+        appendLine(IntellijEvidenceViews.describe(view.asset, view.metadata + view.settings, view.diagnostics, related))
+        view.diagnostics.forEach { diagnostic ->
+            diagnostic.sourceLocation?.let { source ->
+                appendLine("At " + listOfNotNull(source.file, source.line, source.column).joinToString(":"))
+            }
+            diagnostic.logReferences.forEach { appendLine("Native log · $it") }
+        }
         view.provenance?.let { provenance ->
             provenance.sources.forEach { appendLine("Source · $it") }
             provenance.graphUsages.forEach { appendLine("Workflow · $it") }

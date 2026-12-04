@@ -20,6 +20,8 @@ export interface Diagnostic {
     readonly code: string;
     readonly severity: string;
     readonly message: string;
+    readonly sourceLocation?: { readonly file: string; readonly line?: number; readonly column?: number };
+    readonly logReferences?: readonly string[];
 }
 
 export interface CapabilitySet {

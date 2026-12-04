@@ -223,8 +223,14 @@ export class VsCodeCreativeViews {
         if (!selected) return;
         const recipe = selected.recipe;
         const settings = Object.entries(recipe.settings).map(([name, value]) => `${name} = ${value}`);
+        const native = recipe.native ? [
+            `Source asset · ${recipe.native.source.receiptId} · ${recipe.native.source.digest}`,
+            `Unreal project · ${recipe.native.project.receiptId} · ${recipe.native.project.digest}`,
+            ...(recipe.native.prior ? [`Prior asset · ${recipe.native.prior.receiptId} · ${recipe.native.prior.digest}`] : []),
+            `Package · ${recipe.native.packagePath}`,
+        ] : [];
         const grant = await reviewGrant(target.workspace, "asset.convert", target.graphFingerprint, "Apply this SDK asset recipe?",
-            [view.asset.identity, `${recipe.id} · ${recipe.revision}`, recipe.profile, recipe.destination, ...settings].join("\n"));
+            [view.asset.identity, `${recipe.id} · ${recipe.revision}`, recipe.profile, recipe.destination, ...native, ...settings].join("\n"));
         if (!grant) return;
         const result = await this.requests.run<AssetView>("sarga/assets/convert",
             { source: view.asset, target, recipe: recipe.id, reviewedRecipe: recipe, grant }, "Applying Sarga asset recipe");
@@ -258,8 +264,12 @@ export class VsCodeCreativeViews {
             ...(!provenance.dependencyCatalogueAvailable ? ["Some dependency revisions are unavailable."] : []),
             ...(!provenance.derivedVariantsComplete ? ["The SDK returned a partial derived output inventory."] : []),
         ].join("\n") : undefined;
+        const attribution = view.diagnostics.flatMap(({ sourceLocation, logReferences }) => [
+            ...(sourceLocation ? [`At ${[sourceLocation.file, sourceLocation.line, sourceLocation.column].filter(item => item !== undefined).join(":")}`] : []),
+            ...(logReferences ?? []).map(log => `Native log · ${log}`),
+        ]);
         const description = summary(view.asset, { ...view.metadata, ...view.settings }, view.diagnostics,
-            evidence, [...view.dependencies, ...view.usedBy, ...view.variants, ...view.previews]);
+            [...attribution, evidence ?? ""].join("\n"), [...view.dependencies, ...view.usedBy, ...view.variants, ...view.previews]);
         const preview = view.previews.find(ref => vscode.Uri.parse(ref.uri).scheme === "file");
         if (preview) {
             const resource = vscode.Uri.parse(preview.uri);

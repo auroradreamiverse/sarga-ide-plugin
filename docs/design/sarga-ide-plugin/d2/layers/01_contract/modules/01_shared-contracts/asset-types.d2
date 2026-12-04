@@ -86,6 +86,7 @@ AssetRecipe: "AssetRecipe" {
   "+ outputs: List<PipelineSlot>": ""
   "+ settings: Map<String, String>": ""
   "+ prerequisites: List<Diagnostic>": ""
+  "+ native: NativeAssetRecipe?": ""
 }
 
 AssetView -> AssetProvenance
@@ -95,3 +96,20 @@ AssetProvenance -> AssetReceiptLink
 AssetPort -> AssetQuery: "uses" {style.stroke-width: 2}
 AssetPort -> AssetView: "uses" {style.stroke-width: 2}
 AssetPort -> AssetConversion: "uses" {style.stroke-width: 2}
+
+NativeAssetRecipe: "«record»\nNativeAssetRecipe" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ source, project: AssetInputReceipt": ""
+  "+ prior: AssetInputReceipt?": ""
+  "+ packagePath, settingsSchema: String": ""
+}
+
+AssetInputReceipt: "«record»\nAssetInputReceipt" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ receiptId, digest: String": ""
+}
+
+AssetRecipe -> NativeAssetRecipe: "reviews retained Unreal inputs"
+NativeAssetRecipe -> AssetInputReceipt: "pins selected inputs"

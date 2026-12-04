@@ -14,9 +14,10 @@ import java.nio.file.Path
 
 /** Opens a writable Course fixture and uses its published SDK receipt and launch entries. */
 internal class SdkCourseDebugFixture(
-    environment: String,
+    val root: Path,
 ) {
-    val root: Path = Path.of(checkNotNull(System.getenv(environment))).toRealPath()
+    constructor(environment: String) : this(Path.of(checkNotNull(System.getenv(environment))).toRealPath())
+
     val target =
         TargetRef(
             WorkspaceRef("course-debug", root.toUri(), 1),
