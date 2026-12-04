@@ -61,7 +61,11 @@ internal class ScaffoldWriter(private val validation: ScaffoldValidator) {
         }
     }
 
-    private fun restore(destination: Path, stage: Path, written: List<FileChange>) {
+    fun restore(
+        destination: Path,
+        stage: Path,
+        written: List<FileChange>,
+    ) {
         val expected = written.associateBy { Path.of(it.path) }
         val observed = Files.walk(destination).use { paths -> paths.toList() }
         val allowed = expected.keys.flatMap { path -> generateSequence(path, Path::getParent).takeWhile { it.startsWith(destination) } }.toSet()

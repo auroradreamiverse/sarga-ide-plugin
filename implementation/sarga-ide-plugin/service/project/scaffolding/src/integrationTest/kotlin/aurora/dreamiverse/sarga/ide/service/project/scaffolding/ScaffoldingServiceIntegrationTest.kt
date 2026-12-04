@@ -42,7 +42,19 @@ class ScaffoldingServiceIntegrationTest {
         val changed = preview.changes.toMutableList()
         changed[0] = changed[0].copy(after = Bytes("tampered".encodeToByteArray()))
         assertInstanceOf(Result.Failure::class.java, service.create(preview.copy(changes = changed), grant(preview)))
-        assertInstanceOf(Result.Failure::class.java, service.create(preview, grant(preview).copy(trusted = false)))
+        val approval = grant(preview)
+        val declined =
+            listOf(
+                approval.copy(trusted = false),
+                approval.copy(action = "project.preview"),
+                approval.copy(workspace = approval.workspace.copy(revision = approval.workspace.revision + 1)),
+                approval.copy(selectionFingerprint = "another-preview"),
+                approval.copy(confirmation = ""),
+            )
+        for (invalid in declined) {
+            val rejection = failure(service.create(preview, invalid))
+            assertEquals("scaffold.create", rejection.diagnostics.single().code)
+        }
         assertFalse(Files.exists(root))
 
         assertEquals(preview.destination, success(service.create(preview, grant(preview))))
@@ -89,6 +101,91 @@ class ScaffoldingServiceIntegrationTest {
         assertTrue(javaStarter.diagnostics.single().message.contains("empty Java project"))
         assertInstanceOf(Result.Failure::class.java, service.preview(request("../escape")))
     }
+
+    @Test
+    fun createsAKotlinSampleBelowACustomGradleModuleDirectory() =
+        useService { service ->
+            val initial = success(service.preview(request("gallery")))
+            val project = Path.of(success(service.create(initial, grant(initial))))
+            val art = Files.createDirectory(project.resolve("art sources"))
+            val settings = project.resolve("settings.gradle.kts")
+            val current = Files.readString(settings).trimEnd().replace("\n", "\r\n")
+            val registered = current + "\r\ninclude(\":art\")\r\nproject(\":art\").projectDir = file(\"art sources\")"
+            Files.writeString(settings, registered)
+
+            val fixture =
+                request("lighting").copy(
+                    workspace = WorkspaceRef("gallery", project.toUri(), 1L),
+                    parent = art.toUri(),
+                    kind = "submodule",
+                    parentModule = ":art",
+                    starter = "default",
+                )
+            val plan = success(service.preview(fixture))
+            val module = Path.of(success(service.create(plan, grant(plan))))
+            assertEquals(art.resolve("lighting"), module)
+            val model = Files.readString(module.resolve("build.gradle.kts"))
+            assertTrue(model.contains("GradleBuildTargetRef(\":art:lighting\","))
+            assertTrue(Files.isRegularFile(module.resolve("src/main/sarga/example/Main.sarga")))
+            val updated = Files.readString(settings)
+            assertTrue(updated.startsWith(registered))
+            assertTrue(updated.endsWith("project(\":art:lighting\").projectDir = file(\"art sources/lighting\")\r\n"))
+        }
+
+    @Test
+    fun reportsTheMissingInstallationWhenItCannotReadALegacyStarter() =
+        useService { service ->
+            val invalid = request("gallery").copy(sdk = root.resolve("missing-sdk").toString())
+            val rejected = failure(service.preview(invalid))
+            assertEquals("sdk.init", rejected.diagnostics.single().code)
+            assertFalse(Files.exists(root.resolve("gallery")))
+        }
+
+    @Test
+    fun refusesToRegisterAnotherModuleUnderAnExistingGradlePath() =
+        useService { service ->
+            val initial = success(service.preview(request("gallery")))
+            val project = Path.of(success(service.create(initial, grant(initial))))
+            val settings = project.resolve("settings.gradle.kts")
+            val originalSettings = Files.readString(settings)
+            val catalogue = project.resolve("gradle/libs.versions.toml")
+            val originalCatalogue = Files.readString(catalogue)
+            val projectUri = project.toUri()
+            val workspace = WorkspaceRef("gallery", projectUri, 1)
+            val module = request("lighting").copy(workspace = workspace, parent = projectUri, kind = "module")
+
+            Files.delete(catalogue)
+            assertTrue(
+                failure(service.preview(module))
+                    .diagnostics
+                    .single()
+                    .message
+                    .contains("catalogue alias"),
+            )
+            Files.writeString(catalogue, "[plugins]\nscene = { id = \"org.example.scene\" }\n")
+            assertTrue(
+                failure(service.preview(module))
+                    .diagnostics
+                    .single()
+                    .message
+                    .contains("catalogue alias"),
+            )
+            Files.writeString(catalogue, originalCatalogue)
+
+            for (registration in listOf("include(\":lighting\")", "include ':lighting'")) {
+                val edited = "$originalSettings\n$registration\n"
+                Files.writeString(settings, edited)
+                assertTrue(
+                    failure(service.preview(module))
+                        .diagnostics
+                        .single()
+                        .message
+                        .contains("already references module :lighting"),
+                )
+                assertEquals(edited, Files.readString(settings))
+                assertFalse(Files.exists(project.resolve("lighting")))
+            }
+        }
 
     private fun useService(run: (ScaffoldingService) -> Unit) {
         GradleAdapter().use { gradle -> SargaSdkAdapter().use { sdk -> run(ScaffoldingService(sdk, gradle)) } }

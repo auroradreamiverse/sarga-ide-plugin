@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.condition.EnabledOnOs
@@ -30,6 +31,65 @@ import java.util.HexFormat
 class NativeScaffoldingIntegrationTest {
     @TempDir
     lateinit var root: Path
+
+    @Nested
+    inner class StarterSelection {
+        @Test
+        fun rejectsEditsToTheOptionsOfferedByTheInstalledStarter() {
+            withService { service ->
+                val query = query(root, "project")
+                val starter = value(service.starters(query)).single { it.id == "model-test" }
+                val requested = request(query, "render-gallery", null, starter)
+                val selections =
+                    listOf(
+                        requested.copy(name = "../outside") to "directory name",
+                        requested.copy(modules = listOf("animation")) to "options offered by the SDK starter",
+                        requested.copy(capabilities = setOf("unreal")) to "options offered by the SDK starter",
+                        requested.copy(targets = listOf("invented")) to "options offered by the SDK starter",
+                        requested.copy(parentModule = ":animation") to "verified wrapper",
+                        requested.copy(selectedStarter = starter.copy(wrapperMode = "preserve")) to "verified wrapper",
+                        requested.copy(kind = "pipeline") to "Unknown scaffold kind",
+                    )
+                for ((selection, reason) in selections) {
+                    rejectPreview(service.preview(selection), reason)
+                }
+                val plan = value(service.preview(requested.copy(targets = starter.targetIds)))
+                assertEquals(starter, checkNotNull(plan.review).selection?.starter)
+                assertFalse(Files.exists(Path.of(plan.destination)))
+            }
+        }
+
+        @Test
+        fun rejectsAnUnavailableNativeParentAndRespectsTheProjectDialect() {
+            withService { service ->
+                val plan = preview(service, query(root, "project"), "render-gallery")
+                val project = Path.of(value(service.create(plan, approve(plan))))
+                val query = query(project, "module")
+                val starter = value(service.starters(query)).single { it.id == "model-test" }
+                val module = request(query, "lighting", null, starter)
+                val child = module.copy(kind = "submodule", parentModule = ":missing")
+                rejectPreview(service.preview(child), "offered parent module")
+                val wrongWrapper = module.copy(selectedStarter = starter.copy(wrapperMode = "verified"))
+                rejectPreview(service.preview(wrongWrapper), "preserve the project's wrapper")
+
+                val properties = project.resolve("gradle.properties")
+                val previous = Files.readString(properties)
+                Files.writeString(properties, "$previous\nsarga.dialect=java\n")
+                rejectPreview(service.preview(module), "inherit the project's Sarga dialect")
+                assertFalse(Files.exists(project.resolve("lighting")))
+            }
+        }
+
+        private fun rejectPreview(
+            result: Result<ScaffoldPlan>,
+            reason: String,
+        ) {
+            val failure = assertInstanceOf(Result.Failure::class.java, result)
+            assertEquals("scaffold.preview", failure.diagnostics.single().code)
+            val diagnostic = failure.diagnostics.single()
+            assertTrue(diagnostic.message.contains(reason), diagnostic.message)
+        }
+    }
 
     @Test
     fun createsTheReviewedSdkProjectWithExactlyTheAdvertisedFiles() {

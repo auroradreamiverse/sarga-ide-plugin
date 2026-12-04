@@ -8,6 +8,7 @@ import aurora.dreamiverse.sarga.ide.integration.gradle.GradleAdapter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -53,6 +54,47 @@ class ScaffoldWriterTest {
         }
         assertFalse(Files.exists(destination))
         assertEquals("reviewed artist work", Files.readString(neighbour))
+    }
+
+    @Test
+    fun rollsBackTheExactGeneratedFilesAfterRegistrationFails() {
+        val destination = Files.createDirectory(directory.resolve("lighting"))
+        val sources = Files.createDirectories(destination.resolve("src/main/sarga"))
+        val model = Files.writeString(sources.resolve("Scene.sarga"), "val name = \"lighting\"\n")
+        val written = FileChange(model.toUri(), null, Bytes(Files.readAllBytes(model)))
+        val staged = directory.resolve("staged")
+
+        GradleAdapter().use { gradle ->
+            ScaffoldWriter(ScaffoldValidator(gradle)).restore(destination, staged, listOf(written))
+        }
+        assertFalse(Files.exists(destination))
+        assertEquals("val name = \"lighting\"\n", Files.readString(staged.resolve("src/main/sarga/Scene.sarga")))
+    }
+
+    @Test
+    fun preservesEditedOrAddedFilesIfModuleRegistrationCannotBeRolledBack() {
+        val destination = Files.createDirectory(directory.resolve("lighting"))
+        val build = Files.writeString(destination.resolve("build.gradle.kts"), "plugins { base }\n")
+        val written = FileChange(build.toUri(), null, Bytes(Files.readAllBytes(build)))
+        val staged = directory.resolve("staged")
+        val notes = Files.writeString(destination.resolve("artist-notes.txt"), "lighting changes")
+
+        GradleAdapter().use { gradle ->
+            val writer = ScaffoldWriter(ScaffoldValidator(gradle))
+            assertThrows(IllegalStateException::class.java) { writer.restore(destination, staged, listOf(written)) }
+            assertEquals("lighting changes", Files.readString(notes))
+            Files.delete(notes)
+
+            Files.writeString(build, "plugins { java }\n")
+            assertThrows(IllegalStateException::class.java) { writer.restore(destination, staged, listOf(written)) }
+            assertEquals("plugins { java }\n", Files.readString(build))
+            Files.delete(build)
+
+            Files.createDirectory(build)
+            assertThrows(IllegalStateException::class.java) { writer.restore(destination, staged, listOf(written)) }
+            assertTrue(Files.isDirectory(build))
+        }
+        assertFalse(Files.exists(staged))
     }
 
     private fun plan(root: Path, destination: Path, files: List<FileChange>): ScaffoldPlan {
