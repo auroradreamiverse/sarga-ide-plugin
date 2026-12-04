@@ -26,6 +26,7 @@ internal object SdkUnrealArtefactPreview {
 
     private fun supports(view: ArtefactView): Boolean =
         view.ref.format.startsWith("sarga.unreal.") ||
+            view.ref.format in setOf("unreal-cooked-file", "unreal-symbols") ||
             (view.ref.format == "sarga.artifact.uri" && "workflow" in view.metadata)
 
     private fun binary(
@@ -33,7 +34,12 @@ internal object SdkUnrealArtefactPreview {
         view: ArtefactView,
     ): Result<ArtefactView>? {
         val extension = path.suffix()
-        val kind = packageFiles[extension] ?: return null
+        val kind =
+            packageFiles[extension] ?: when (view.ref.format) {
+                "unreal-cooked-file" -> "Unreal cooked file"
+                "unreal-symbols" -> "Native debug symbols"
+                else -> return null
+            }
         return kind
             .takeIf { extension !in objectPackages || hasPackageTag(path) }
             ?.let { Result.success(view.withKind(it)) }
@@ -93,7 +99,7 @@ internal object SdkUnrealArtefactPreview {
         path: Path,
         view: ArtefactView,
     ): Result<ArtefactView>? {
-        val nativeFormat = view.ref.format.startsWith("sarga.unreal.")
+        val nativeFormat = view.ref.format.startsWith("sarga.unreal.") || view.ref.format == "unreal-symbols"
         val kind = packageFiles[path.suffix()] ?: "Unreal output directory".takeIf { nativeFormat } ?: return null
         val members =
             Files.walk(path).use { paths ->

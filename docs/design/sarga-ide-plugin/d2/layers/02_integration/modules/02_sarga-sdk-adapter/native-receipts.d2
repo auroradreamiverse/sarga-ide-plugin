@@ -35,7 +35,7 @@ ArtefactView: "ArtefactView" {
 }
 
 SdkArtefactProvider -> SdkSavedReceipts: "lists and opens"
-SdkSavedReceipts -> SdkReceiptRecord: "validates SDK records"
+SdkSavedReceipts -> SdkReceiptRecord: "validates"
 SdkReceiptRecord -> ArtefactView: "projects retained metadata"
 SdkArtefactProvider -> SdkArtefactPreview: "previews current output"
 SdkArtefactPreview -> ArtefactView: "adds verified content"
@@ -95,9 +95,26 @@ SdkIdeSession: "SdkIdeSession" {
   "- open()": ""
 }
 
-SdkSavedReceipts -> SdkReceiptProjection: "validates the SDK page"
+SdkSavedReceipts -> SdkReceiptProjection: "decodes"
 SdkReceiptProjection -> ArtefactView: "adds exact read-only projection"
 SdkExecutionProvider -> SdkReceiptProducerSettings: "resolves enrolled output"
 SdkExecutionProvider -> SdkConnection: "opens enrolled producer host"
 SdkConnection -> SdkIdeSession: "owns each workspace host"
 SdkIdeSession -> SdkSavedReceipts: "answers receipt queries"
+
+SdkPlanArchiveIndex: "SdkPlanArchiveIndex" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ continues(query) → Boolean": ""
+  "+ project(query, opened) → Result<ArtefactView>": ""
+}
+
+SdkPackageCompanions: "SdkPackageCompanions" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ include(scope, packageView) → Result<ArtefactView>": ""
+}
+
+SdkSavedReceipts -> SdkPlanArchiveIndex: "projects retained provider archive index"
+SdkArtefactProvider -> SdkPackageCompanions: "opens related package outputs"
+SdkPackageCompanions -> SdkSavedReceipts: "lists receipts for the same operation and stage"

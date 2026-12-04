@@ -35,7 +35,7 @@ internal object SdkArtefactPreview {
                 if (artefactDigest(file) == view.ref.identity) Result.success(preview) else modifiedArtefact()
             }
 
-            view.ref.format in setOf(RUNTIME_TRACE_FORMAT, "sarga-unreal-log") -> {
+            view.ref.format in setOf(RUNTIME_TRACE_FORMAT, "sarga-unreal-log", "unreal-build-log") -> {
                 plainEvidence(file, verified)
             }
 

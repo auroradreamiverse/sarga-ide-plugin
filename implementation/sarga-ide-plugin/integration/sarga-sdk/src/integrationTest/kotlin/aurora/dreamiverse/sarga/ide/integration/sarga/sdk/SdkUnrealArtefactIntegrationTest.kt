@@ -75,6 +75,49 @@ class SdkUnrealArtefactIntegrationTest {
     }
 
     @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_RECEIPT", matches = ".+")
+    fun opensTheCookedContainersBuildLogsAndSymbolsFromTheRetainedPackage() {
+        val fixture = SdkCourseDebugFixture("SARGA_PACKAGE_ARTEFACT_PROJECT")
+        val receipt = checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_RECEIPT"))
+        SargaSdkAdapter().use { sdk ->
+            val provider = courseValue(sdk.bind(fixture.target)).artefacts
+            val query = ArtefactQuery(fixture.target, "sarga.artifact.uri", null, null, stageId = "package")
+            val parent = courseValue(provider.browse(query)).items.single { it.ref.receiptId == receipt }.ref
+            val artefact = courseValue(provider.open(parent))
+            val output = artefact.entries.groupBy { it.format }
+            val cooked = output.getValue("unreal-cooked-file")
+            val containers =
+                cooked
+                    .map {
+                        Path
+                            .of(it.uri)
+                            .fileName
+                            .toString()
+                            .substringAfterLast('.')
+                    }.toSet()
+            assertTrue(containers.containsAll(listOf("pak", "ucas", "utoc")))
+            val pak =
+                cooked.first {
+                    Path
+                        .of(it.uri)
+                        .fileName
+                        .toString()
+                        .endsWith(".pak")
+                }
+            val reopened = courseValue(provider.open(pak))
+            assertEquals(sdkFixtureDigest(Path.of(pak.uri)), reopened.ref.identity)
+            assertTrue(reopened.dependencyReceiptIds.contains(receipt))
+            val report = output.getValue("unreal-build-log").single { it.uri.path.endsWith("unreal-sdk-report.txt") }
+            assertTrue(courseValue(provider.open(report)).representation.orEmpty().isNotBlank())
+            val symbols = output.getValue("unreal-symbols").single()
+            val notes = courseValue(provider.open(symbols))
+            assertTrue(notes.representation.orEmpty().contains("Contents/Resources/DWARF"))
+            assertTrue(notes.dependencyReceiptIds.contains(receipt))
+        }
+    }
+
+    @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_STORYBOARD_PROJECT", matches = ".+")
     fun opensTheReviewedUnrealProjectInTheNativeEditor() {
         val root = Path.of(checkNotNull(System.getenv("SARGA_UNREAL_STORYBOARD_PROJECT"))).toRealPath()

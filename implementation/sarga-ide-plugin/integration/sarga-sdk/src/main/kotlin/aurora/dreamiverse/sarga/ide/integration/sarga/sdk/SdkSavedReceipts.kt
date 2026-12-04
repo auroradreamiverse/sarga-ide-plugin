@@ -77,6 +77,7 @@ internal class SdkSavedReceipts(
         scope: SdkBuildScope,
         query: ArtefactProjectionQuery,
     ): Result<ArtefactView> {
+        if (SdkPlanArchiveIndex.continues(query)) return projectArchive(scope, query)
         val ref = query.ref
         val request =
             mapOf(
@@ -86,35 +87,29 @@ internal class SdkSavedReceipts(
             )
         val requests = channel.ideAt(scope.root).projectRequests(scope.target)
         return when (val result = requests.query("receipts.open", request)) {
-            is Result.Failure -> unavailableProjection(scope, query, result)
+            is Result.Failure -> archivedDeclarations(scope, query, result)
             is Result.Success -> projectVerified(scope, query, result.value)
         }
     }
 
-    private fun unavailableProjection(
+    private fun archivedDeclarations(
         scope: SdkBuildScope,
         query: ArtefactProjectionQuery,
         rejected: Result.Failure,
     ): Result<ArtefactView> {
-        val invalidArchiveDeclarations =
-            query.kind == "planDeclarations" && query.ref.format == "sarga-plan-archive" &&
-                rejected.diagnostics.any { it.code == "RECEIPT_PROJECTION_INVALID" }
-        if (!invalidArchiveDeclarations) return rejected
-        return when (val opened = open(scope, query.ref)) {
-            is Result.Failure -> {
-                opened
-            }
-
-            is Result.Success -> {
-                Result.success(
-                    opened.value.copy(
-                        metadata = opened.value.metadata + ("projectionAvailability" to "unavailable"),
-                        diagnostics = opened.value.diagnostics + rejected.diagnostics,
-                    ),
-                )
-            }
-        }
+        val archive = query.kind == "planDeclarations" && query.ref.format == "sarga-plan-archive"
+        if (!archive || rejected.diagnostics.none { it.code == "RECEIPT_PROJECTION_INVALID" }) return rejected
+        return projectArchive(scope, query)
     }
+
+    private fun projectArchive(
+        scope: SdkBuildScope,
+        query: ArtefactProjectionQuery,
+    ): Result<ArtefactView> =
+        when (val opened = open(scope, query.ref)) {
+            is Result.Failure -> opened
+            is Result.Success -> SdkPlanArchiveIndex.project(query, opened.value)
+        }
 
     private fun projectVerified(
         scope: SdkBuildScope,

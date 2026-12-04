@@ -22,6 +22,7 @@ internal class SdkArtefactProvider(
 ) : SdkArtefactAccess {
     private val workspace = channel.workspace
     private val native = SdkSavedReceipts(channel)
+    private val packageCompanions = SdkPackageCompanions(native)
     private val receipts = linkedSetOf<ArtefactRef>()
 
     @Synchronized
@@ -115,8 +116,16 @@ internal class SdkArtefactProvider(
                 sdkFailure("artefact.inventory", "Select the SDK project that published this receipt.")
             } else {
                 when (val latest = native.open(scope, ref)) {
-                    is Result.Failure -> latest
-                    is Result.Success -> SdkArtefactPreview.receipt(latest.value)
+                    is Result.Failure -> {
+                        latest
+                    }
+
+                    is Result.Success -> {
+                        when (val opened = SdkArtefactPreview.receipt(latest.value)) {
+                            is Result.Failure -> opened
+                            is Result.Success -> packageCompanions.include(scope, opened.value)
+                        }
+                    }
                 }
             }
         } catch (_: NoSuchFileException) {

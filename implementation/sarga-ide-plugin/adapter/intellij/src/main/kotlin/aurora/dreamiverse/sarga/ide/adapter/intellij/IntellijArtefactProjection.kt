@@ -10,19 +10,38 @@ internal class IntellijArtefactProjection(
     private val views: IntellijEvidenceViews,
 ) {
     suspend fun open(
-        ref: ArtefactRef,
+        artefact: ArtefactView,
         inventory: List<ArtefactRef>,
     ) {
+        val ref = artefact.ref
         val kinds =
             buildList {
                 if (ref.format in setOf("sarga-plan", "compiled-plan", "sarga-plan-archive")) {
                     add("planDeclarations" to "Plan declarations")
                 }
                 if (ref.format in setOf("jvm-class-archive", "sarga-plan-archive")) add("jvmApi" to "Public JVM API")
+                if (artefact.entries.isNotEmpty()) add("related" to "Open related package output")
                 add("nativeInventory" to "Native inventory")
                 add("previewCapabilities" to "Preview capabilities")
             }
         val (kind, title) = requests.choose("Inspect Saved SDK Receipt", kinds) { it.second } ?: return
+        if (kind == "related") {
+            val output =
+                requests.choose("Related Package Output", artefact.entries) {
+                    "${it.format} · ${it.uri.path.trimEnd('/').substringAfterLast('/')} · ${it.receiptId}"
+                }
+            if (output != null) displayReceipt(output.format, output)
+        } else {
+            showPages(ref, kind, title, inventory)
+        }
+    }
+
+    private suspend fun showPages(
+        ref: ArtefactRef,
+        kind: String,
+        title: String,
+        inventory: List<ArtefactRef>,
+    ) {
         var cursor: String? = null
         do {
             val result =
@@ -53,11 +72,17 @@ internal class IntellijArtefactProjection(
                 }
             val commands = choices.keys.toList() + listOfNotNull(nextPage.takeIf { view.nextCursor != null })
             val next = if (commands.isEmpty()) null else requests.choose("SDK Projection", commands) { it }
-            choices[next]?.let { child ->
-                val detail = requests.query<ArtefactView>(child, SargaWorkflowServer::artefact)
-                views.show(next.orEmpty(), detail.representation ?: wireJson.toJson(detail))
-            }
+            choices[next]?.let { displayReceipt(next.orEmpty(), it) }
             cursor = view.nextCursor.takeIf { next == nextPage }
         } while (cursor != null)
+    }
+
+    private suspend fun displayReceipt(
+        title: String,
+        ref: ArtefactRef,
+    ) {
+        val detail = requests.query<ArtefactView>(ref, SargaWorkflowServer::artefact)
+        val summary = IntellijEvidenceViews.describe(detail.ref, detail.metadata, detail.diagnostics, detail.entries)
+        views.show(title, summary + "\n" + detail.representation.orEmpty())
     }
 }

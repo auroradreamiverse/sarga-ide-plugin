@@ -50,10 +50,11 @@ export class VsCodeCreativeViews {
         ];
         await this.views.open(heading, summary(view.ref, view.metadata, view.diagnostics,
             [...provenance, view.representation ?? ""].join("\n"), view.entries));
-        if (view.ref.receiptId) await this.projectArtefact(view.ref, choices.map(choice => choice.ref));
+        if (view.ref.receiptId) await this.projectArtefact(view, choices.map(choice => choice.ref));
     }
 
-    private async projectArtefact(ref: ArtefactRef, inventory: readonly ArtefactRef[]): Promise<void> {
+    private async projectArtefact(artefact: ArtefactView, inventory: readonly ArtefactRef[]): Promise<void> {
+        const ref = artefact.ref;
         const kinds = [
             { label: "Native inventory", projectionKind: "nativeInventory" },
             { label: "Preview capabilities", projectionKind: "previewCapabilities" },
@@ -64,8 +65,17 @@ export class VsCodeCreativeViews {
         if (["jvm-class-archive", "sarga-plan-archive"].includes(ref.format)) {
             kinds.unshift({ label: "Public JVM API", projectionKind: "jvmApi" });
         }
+        if (artefact.entries.length) kinds.unshift({ label: "Open related package output", projectionKind: "related" });
         const selected = await vscode.window.showQuickPick(kinds, { title: "Inspect saved SDK receipt" });
         if (!selected) return;
+        if (selected.projectionKind === "related") {
+            const output = await vscode.window.showQuickPick(artefact.entries.map(item => ({
+                label: vscode.Uri.parse(item.uri).path.replace(/\/$/, "").split("/").pop() || item.format,
+                description: item.format, detail: item.receiptId, ref: item,
+            })), { title: "Related package output" });
+            if (output) await this.openProjectedReceipt(output.label, output.ref);
+            return;
+        }
         let cursor: string | undefined;
         do {
             const result = await this.requests.read<ArtefactView>("sarga/artefacts/project", {
@@ -85,13 +95,14 @@ export class VsCodeCreativeViews {
             const options: Array<{ label: string; ref?: ArtefactRef; cursor?: string }> = linked;
             if (view.nextCursor) options.unshift({ label: "Next page", cursor: view.nextCursor });
             const next = options.length ? await vscode.window.showQuickPick(options, { title: "SDK projection" }) : undefined;
-            if (next?.ref) {
-                const child = await this.requests.read<ArtefactView>("sarga/artefacts/open", next.ref);
-                await this.views.open(next.label, summary(child.ref, child.metadata, child.diagnostics,
-                    child.representation, child.entries));
-            }
+            if (next?.ref) await this.openProjectedReceipt(next.label, next.ref);
             cursor = next?.cursor;
         } while (cursor);
+    }
+
+    private async openProjectedReceipt(title: string, ref: ArtefactRef): Promise<void> {
+        const child = await this.requests.read<ArtefactView>("sarga/artefacts/open", ref);
+        await this.views.open(title, summary(child.ref, child.metadata, child.diagnostics, child.representation, child.entries));
     }
 
     private async pipeline(location: unknown, run: boolean): Promise<void> {

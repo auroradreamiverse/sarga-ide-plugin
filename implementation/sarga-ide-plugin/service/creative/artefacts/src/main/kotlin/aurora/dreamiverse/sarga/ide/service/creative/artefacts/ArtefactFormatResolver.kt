@@ -32,9 +32,7 @@ internal class ArtefactFormatResolver {
                 artefactDiagnostic("artefact.identity", "The returned view refers to a different output revision.")
             return Result.failure(listOf(diagnostic))
         }
-        return if (view.metadata["inspectionSchema"] == "1" || view.projection != null ||
-            "projectionAvailability" in view.metadata
-        ) {
+        return if (view.metadata["inspectionSchema"] == "1" || view.projection != null) {
             Result.success(view)
         } else {
             val reason =

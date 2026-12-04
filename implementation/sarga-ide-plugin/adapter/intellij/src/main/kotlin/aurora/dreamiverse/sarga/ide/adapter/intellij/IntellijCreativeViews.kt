@@ -67,7 +67,7 @@ internal class IntellijCreativeViews(
             artefact.sources.map { "Source · $it" } + artefact.dependencyReceiptIds.map { "Input receipt · $it" }
         views.show(title, (listOf(summary) + provenance + artefact.representation.orEmpty()).joinToString("\n"))
         if (artefact.ref.receiptId != null) {
-            IntellijArtefactProjection(requests, views).open(artefact.ref, inventory.map { it.ref })
+            IntellijArtefactProjection(requests, views).open(artefact, inventory.map { it.ref })
         }
     }
 

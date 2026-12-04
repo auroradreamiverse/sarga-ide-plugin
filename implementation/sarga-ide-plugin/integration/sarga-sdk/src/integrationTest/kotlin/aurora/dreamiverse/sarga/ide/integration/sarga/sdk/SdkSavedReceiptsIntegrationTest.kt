@@ -138,12 +138,13 @@ class SdkSavedReceiptsIntegrationTest {
         val declarationQuery = ArtefactProjectionQuery(plan, "planDeclarations", limit = 50)
         val inspected = value(inventory.project(declarationQuery))
         assertEquals(plan, inspected.ref)
-        val projection = inspected.projection
-        if (projection == null) {
-            assertEquals("unavailable", inspected.metadata["projectionAvailability"])
-            assertTrue(inspected.diagnostics.any { it.code == "RECEIPT_PROJECTION_INVALID" })
+        val projection = checkNotNull(inspected.projection)
+        val band = projection.items.single { it.kind == "plan" && it.id == ":band" }
+        if (projection.revision.startsWith("archive-index-v1.")) {
+            assertEquals("reconstructed", band.provenance)
+            assertEquals("artwork.lotus.assembly.LotusBandPlan", band.attributes["providerClass"])
+            assertTrue(band.relativeLocator.orEmpty().endsWith(".splan"))
         } else {
-            assertTrue(projection.items.any { it.kind == "plan" && it.id == ":band" })
             assertTrue(projection.items.flatMap { it.authored }.any { Files.isRegularFile(Path.of(it.uri)) })
         }
     }
