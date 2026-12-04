@@ -27,18 +27,20 @@ internal class SdkBuildReceipts(
     fun record(event: JsonNode): List<ArtefactRef> {
         val items = event.required("receipts")
         require(items.isArray) { "Sarga returned an invalid build receipt list." }
-        return items.map { node ->
-            val receipt = decode(node)
+        val batch = items.map(::decode)
+        val pending = linkedMapOf<String, Receipt>()
+        for (receipt in batch) {
             val id = requireNotNull(receipt.ref.receiptId)
-            val previous = recorded[id]
+            val previous = recorded[id] ?: pending[id]
             require(previous == null || previous == receipt) { "Sarga changed an already published build receipt." }
             if (previous == null) {
                 verify(receipt.ref)
-                recorded[id] = receipt
-                channel.artefacts.record(receipt.ref)
+                pending[id] = receipt
             }
-            receipt.ref
         }
+        recorded.putAll(pending)
+        pending.values.forEach { channel.artefacts.record(it.ref) }
+        return batch.map { it.ref }
     }
 
     fun stages(build: JsonNode): List<JsonNode> {

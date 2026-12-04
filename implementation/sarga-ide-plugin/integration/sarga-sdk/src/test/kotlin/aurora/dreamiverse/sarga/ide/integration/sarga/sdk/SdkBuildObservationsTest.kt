@@ -1,0 +1,164 @@
+package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.node.ObjectNode
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
+
+/** Replays an installed SDK Course plan build against its original, byte-exact archives. */
+class SdkBuildObservationsTest {
+    @TempDir
+    lateinit var root: Path
+
+    private lateinit var connection: SdkConnection
+    private lateinit var request: BuildRequest
+    private lateinit var recorded: List<JsonNode>
+
+    @BeforeEach
+    fun loadObservedBuild() {
+        val project = root.toRealPath()
+        val workspace = WorkspaceRef("course-observation", project.toUri(), 1)
+        val target = TargetRef(workspace, ":", "course", "recorded-sarga", "course-plan", SourceDialect.KOTLIN)
+        connection = SdkConnection(project.resolve("sarga"), workspace, "recorded-sarga", emptySet(), emptySet())
+        val grant = ActionGrant(workspace, "plan-archive", true, target.graphFingerprint, "approved")
+        request = BuildRequest(target, "jvm", "main", "macos", "aarch64", "local-jvm", "plan-archive", grant)
+        for (file in listOf("classes.jar", "plan.jar")) {
+            resource(file).use { Files.copy(it, project.resolve(file)) }
+        }
+        val events = resource("events.json").use { sdkIdeJson.readTree(it) }
+        events.findParents("uri").forEach { parent ->
+            val name = Path.of(URI(sdkIdeText(parent, "uri"))).fileName
+            (parent as ObjectNode).put("uri", project.resolve(name).toUri().toASCIIString())
+        }
+        recorded = events.toList()
+    }
+
+    @AfterEach
+    fun closeConnection() {
+        connection.close()
+    }
+
+    @Test
+    fun keepsTheOriginalStageOutputsAndPrimaryLaunchArchive() {
+        val build =
+            SdkOperation(request.action) {
+                val receipts = receipts(id)
+                val progress = SdkBuildProgress(this, receipts, request.action)
+                recorded.dropLast(1).forEach(progress::publish)
+                val terminal = recorded.last()
+                receipts.record(terminal)
+                val summary = terminal.required("result")
+                progress.reconcile(summary)
+                val result = Result.success(receipts.result(summary, emptyList()))
+                finishNative(OperationPhase.COMPLETED, result, receipts.outputs, emptyList())
+                result
+            }
+        val events = build.events().use { it.toList() }
+        val output = (events.last().terminal as Result.Success).value
+        val completedStages = events.dropLast(1).filter { it.phase == OperationPhase.COMPLETED }
+        assertEquals(listOf("compile", "package"), completedStages.map { it.stage })
+        assertEquals(output.produced, completedStages.flatMap { it.outputs })
+        assertEquals(listOf("jvm-class-archive", "sarga-plan-archive"), output.produced.map { it.format })
+        assertEquals(output.produced.last(), output.primary)
+        assertEquals(listOf(":course-play"), output.primary?.launch?.entries)
+        assertEquals(events.last().outputs, output.produced)
+        assertTrue(output.produced.all { it.producer == build.id && it.nativeOperationId == nativeId() })
+    }
+
+    @Test
+    fun rejectsTheEntireReceiptBatchWhenThePackagedArchiveDiffers() {
+        val receipts = receipts("course-build")
+        val terminal = recorded.last().deepCopy<ObjectNode>()
+        val packageRow = terminal.items("receipts").last() as ObjectNode
+        val wrongDigest = "0".repeat(64)
+        packageRow.put("digest", wrongDigest)
+        (packageRow.required("launch") as ObjectNode).put("digest", wrongDigest)
+
+        val failure = assertThrows(IllegalArgumentException::class.java) { receipts.record(terminal) }
+        assertEquals("The build output differs from its SDK receipt.", failure.message)
+        assertTrue(receipts.outputs.isEmpty())
+        assertEquals("ide-session:0", (connection.artefacts.browse(query()) as Result.Success).value.revision)
+        assertEquals(2, receipts.record(recorded.last()).size)
+    }
+
+    @Test
+    fun invalidProgressKeepsOnlyOutputsFromEarlierEvents() {
+        val receipts = receipts("course-build")
+        val invalid = recorded[3].deepCopy<ObjectNode>()
+        invalid.set<JsonNode>(
+            "progress",
+            sdkIdeJson.readTree("""{"unit":"stages","completed":1,"total":18446744073709551617}"""),
+        )
+        val build =
+            SdkOperation(request.action) {
+                val progress = SdkBuildProgress(this, receipts, request.action)
+                progress.publish(recorded[1])
+                progress.publish(invalid)
+                Result.success(emptyOutput())
+            }
+        val events = build.events().use { it.toList() }
+        assertEquals(OperationPhase.FAILED, events.last().phase)
+        assertEquals(
+            "Sarga returned an invalid total.",
+            (events.last().terminal as Result.Failure).diagnostics.single().message,
+        )
+        assertEquals(listOf("jvm-class-archive"), receipts.outputs.map { it.format })
+        assertEquals(receipts.outputs, events.flatMap { it.outputs })
+    }
+
+    @Test
+    fun handlesZeroWorkAndKeepsNearCompleteProgressBelowOneHundred() {
+        val updates =
+            listOf(
+                0L to 0L,
+                1L to 3L,
+                (Long.MAX_VALUE - 1) to Long.MAX_VALUE,
+                Long.MAX_VALUE to Long.MAX_VALUE,
+            )
+        val build =
+            SdkOperation(request.action) {
+                val progress = SdkBuildProgress(this, receipts(id), request.action)
+                for ((done, total) in updates) {
+                    val stage = recorded.first().deepCopy<ObjectNode>()
+                    stage
+                        .putObject("progress")
+                        .put("unit", "stages")
+                        .put("completed", done)
+                        .put("total", total)
+                    progress.publish(stage)
+                }
+                Result.success(emptyOutput())
+            }
+        val events = build.events().use { it.toList() }
+        assertEquals(OperationPhase.COMPLETED, events.last().phase)
+        assertEquals(listOf(null, 33, 99, 100), events.filter { it.stage == "compile" }.map { it.progress })
+    }
+
+    private fun receipts(producer: String): SdkBuildReceipts =
+        SdkBuildReceipts(connection, request, SdkBuildScope.resolve(request.target), producer, nativeId())
+
+    private fun nativeId() = sdkIdeText(recorded.last(), "operationId")
+
+    private fun query() = ArtefactQuery(request.target, null, null, null)
+
+    private fun emptyOutput() = BuildOutput(request, null, emptyList(), false, emptyList())
+
+    private fun resource(name: String) = checkNotNull(javaClass.getResourceAsStream("/sdk-build-observations/$name"))
+}

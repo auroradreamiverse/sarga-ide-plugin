@@ -33,27 +33,29 @@ internal class SdkBuildProgress(
                 "cancelled" -> OperationPhase.CANCELLED
                 else -> error("Sarga returned unknown build stage state $state.")
             }
+        val diagnostics = sdkIdeDiagnostics(event)
+        val progress = percentage(event.path("progress"))
         val outputs = receipts.record(event)
         if (summary && reported[stage] == phase) return
         operation.publish(
             stage,
             phase,
             outputs = outputs,
-            diagnostics = sdkIdeDiagnostics(event),
-            progress = percentage(event.path("progress")),
+            diagnostics = diagnostics,
+            progress = progress,
         )
         reported[stage] = phase
     }
 
     private fun percentage(record: JsonNode): Int? {
-        val total = record.path("total")
-        if (total.isMissingNode) return null
-        val completed = record.path("completed")
-        require(
-            total.isIntegralNumber && total.longValue() > 0 && completed.isIntegralNumber &&
-                completed.longValue() in 0..total.longValue(),
-        ) { "Sarga returned invalid build progress." }
-        return (completed.doubleValue() / total.doubleValue() * PERCENT_SCALE).toInt()
+        val total = record.nonnegativeLong("total") ?: return null
+        val completed = record.nonnegativeLong("completed")
+        require(completed != null && completed <= total) { "Sarga returned invalid build progress." }
+        return if (total == 0L) {
+            null
+        } else {
+            (completed.toBigInteger() * PERCENT_SCALE.toBigInteger() / total.toBigInteger()).intValueExact()
+        }
     }
 
     private companion object {
