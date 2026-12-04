@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath, runTests } from "@vscode/test-electron";
 
@@ -9,11 +9,8 @@ const execute = promisify(execFile);
 const supportedEditor = "1.145.3";
 
 async function main(): Promise<void> {
-    const vscodeExecutablePath = process.env.SARGA_VSCODE_EXECUTABLE ?? await downloadAndUnzipVSCode({
-        version: supportedEditor,
-        cachePath: resolve("build/vscode-host"),
-    });
-    const profile = await mkdtemp(join(tmpdir(), "sarga-vscode-host-"));
+    const vscodeExecutablePath = process.env.SARGA_VSCODE_EXECUTABLE ?? await downloadedEditor();
+    const profile = await realpath(await mkdtemp(join(tmpdir(), "sarga-vscode-host-")));
     try {
         const kotlin = join(profile, "Ring Animation");
         const java = join(profile, "Arena Tools");
@@ -29,7 +26,14 @@ async function main(): Promise<void> {
         const workspace = join(profile, "test.code-workspace");
         await writeFile(workspace, JSON.stringify({ folders: [{ path: kotlin }, { path: java }] }));
         const extensions = join(profile, "extensions");
-        const isolated = ["--user-data-dir", join(profile, "user"), "--extensions-dir", extensions];
+        const user = join(profile, "user");
+        const settings = join(user, "User");
+        await mkdir(settings, { recursive: true });
+        await writeFile(join(settings, "settings.json"), JSON.stringify({
+            "chat.disableAIFeatures": true,
+            "workbench.startupEditor": "none",
+        }));
+        const isolated = ["--user-data-dir", user, "--extensions-dir", extensions];
         const vsix = process.env.SARGA_VSCODE_VSIX;
         let extension = resolve("build/extension");
         if (vsix) {
@@ -53,6 +57,22 @@ async function main(): Promise<void> {
         });
     } finally {
         await rm(profile, { recursive: true, force: true });
+    }
+}
+
+async function downloadedEditor(): Promise<string> {
+    const executable = await downloadAndUnzipVSCode({
+        version: supportedEditor,
+        cachePath: resolve("build/vscode-host"),
+    });
+    try {
+        await access(executable);
+        return executable;
+    } catch (failure) {
+        if (process.platform !== "darwin" || basename(executable) !== "Electron") throw failure;
+        const code = join(dirname(executable), "Code");
+        await access(code);
+        return code;
     }
 }
 

@@ -53,8 +53,16 @@ async function verifyEditorBreakpoint(uri: vscode.Uri): Promise<void> {
     );
     assert.equal(breakpointAtLine(), undefined);
     try {
+        await vscode.commands.executeCommand("workbench.action.focusActiveEditorGroup");
+        await waitFor(() => vscode.window.activeTextEditor?.document.uri.toString() === uri.toString());
         await vscode.commands.executeCommand("editor.debug.action.toggleBreakpoint");
-        await waitFor(() => breakpointAtLine() !== undefined, "Toggle Breakpoint failed for " + editor.document.languageId);
+        const reported = vscode.debug.breakpoints.map(breakpoint =>
+            breakpoint instanceof vscode.SourceBreakpoint
+                ? [breakpoint.location.uri.toString(), breakpoint.location.range.start.line]
+                : breakpoint.id,
+        );
+        await waitFor(() => breakpointAtLine() !== undefined,
+            `Toggle Breakpoint failed for ${editor.document.languageId}: ${JSON.stringify(reported)}`);
     } finally {
         const breakpoint = breakpointAtLine();
         if (breakpoint) vscode.debug.removeBreakpoints([breakpoint]);
