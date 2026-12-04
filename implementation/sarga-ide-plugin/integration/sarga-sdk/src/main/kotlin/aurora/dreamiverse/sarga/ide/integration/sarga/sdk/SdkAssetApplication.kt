@@ -52,7 +52,8 @@ internal class SdkAssetApplication(
                 operation.publish(stage, phase(state), outputs = reported, diagnostics = sdkIdeDiagnostics(record))
             }
         val state = sdkIdeText(terminal, "status")
-        val evidence = remember(terminal.items("receipts"), native.id, operation.id)
+        remember(terminal.items("receipts"), native.id, operation.id)
+        val evidence = outputs.values.map { it.ref }
         val diagnostics = sdkIdeDiagnostics(terminal)
         val result =
             if (state == "ok") {
@@ -131,13 +132,19 @@ internal class SdkAssetApplication(
             val item = records.receipt(receipt, "current", emptyList())
             val id = checkNotNull(item.ref.receiptId)
             if (item.ref.nativeOperationId != nativeId) {
-                require(reused && reviewedInputs[id] == item.ref.identity) {
+                val retained = reused || item.metadata["producedOrReused"] == "reused"
+                require(retained && reviewedInputs[id] == item.ref.identity) {
                     "Sarga returned an unrelated retained input during the asset conversion."
                 }
                 null
             } else {
                 val ref = item.ref.copy(producer = operationId)
-                outputs[id] = item.copy(ref = ref)
+                val previous = outputs.putIfAbsent(id, item.copy(ref = ref))
+                if (previous != null) {
+                    require(previous.ref == ref && previous.dependencyReceiptIds == item.dependencyReceiptIds) {
+                        "Sarga changed an asset output receipt during conversion."
+                    }
+                }
                 ref
             }
         }

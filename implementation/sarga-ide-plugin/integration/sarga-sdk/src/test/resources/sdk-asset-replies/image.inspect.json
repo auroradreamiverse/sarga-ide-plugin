@@ -1,0 +1,44 @@
+{
+  "assetId": "e3b890e7-7854-4f86-bf3f-8438f8e3aea7.stage.1",
+  "assetRevision": "b06fac27fb3c35664cb20592ff7783190ecd2a2b8d2079ea47d4539eae004d43",
+  "availability": "current",
+  "dependencies": [],
+  "dependencyCatalogueAvailable": true,
+  "derivedVariants": [],
+  "derivedVariantsComplete": true,
+  "digest": "b06fac27fb3c35664cb20592ff7783190ecd2a2b8d2079ea47d4539eae004d43",
+  "graphUsages": [
+    ":picture"
+  ],
+  "name": "content",
+  "nativeType": "sarga.rendering.image-files",
+  "previewChoices": [
+    {
+      "kind": "saved-content",
+      "uri": "file:///recorded/picture/build/sarga/executions/pl-41abfde6310fddd471d7e0d50aedbe314e4953c20dbd98b8230f660b3205/accepted/artifacts/bundle/content/"
+    }
+  ],
+  "receipt": {
+    "dependencyReceiptIds": [],
+    "digest": "b06fac27fb3c35664cb20592ff7783190ecd2a2b8d2079ea47d4539eae004d43",
+    "format": "sarga.rendering.image-files",
+    "formatVersion": 1,
+    "operationId": "e3b890e7-7854-4f86-bf3f-8438f8e3aea7",
+    "producedOrReused": "produced",
+    "producerId": "orchestration.installed",
+    "receiptId": "e3b890e7-7854-4f86-bf3f-8438f8e3aea7.stage.1",
+    "sourceRefs": [],
+    "stageId": "verify/verify",
+    "targetId": ":main",
+    "uri": "file:///recorded/picture/build/sarga/executions/pl-41abfde6310fddd471d7e0d50aedbe314e4953c20dbd98b8230f660b3205/accepted/artifacts/bundle/content/",
+    "workflow": {
+      "directory": true,
+      "graphRevision": "0d87a6b6eaae1e2dcacf6ebd0f2b392f9cb479ddb5d774cf8bae503b1357fcd7",
+      "outputId": "bundle",
+      "pipelineRef": ":picture",
+      "producerReceiptSha256": "f30366d55444f732d0746bc0a9c86785ce519c0402f3f60005c291b3b2dbc735"
+    }
+  },
+  "source": [],
+  "version": 1
+}

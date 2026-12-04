@@ -1,0 +1,241 @@
+[
+  {
+    "diagnostics": [],
+    "graphRevision": "0d87a6b6eaae1e2dcacf6ebd0f2b392f9cb479ddb5d774cf8bae503b1357fcd7",
+    "logRefs": [],
+    "operationId": "1cf87736-5c7e-4263-98ad-46856b785a30",
+    "receiptIds": [],
+    "receipts": [],
+    "requestId": "cef0bf3ee75448adab21357e163047ba",
+    "result": {
+      "diagnostics": [],
+      "receipts": [
+        {
+          "dependencyReceiptIds": [],
+          "digest": "b06fac27fb3c35664cb20592ff7783190ecd2a2b8d2079ea47d4539eae004d43",
+          "format": "sarga.rendering.image-files",
+          "formatVersion": 1,
+          "operationId": "e3b890e7-7854-4f86-bf3f-8438f8e3aea7",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "receiptId": "e3b890e7-7854-4f86-bf3f-8438f8e3aea7.stage.1",
+          "sourceRefs": [],
+          "stageId": "verify/verify",
+          "targetId": ":main",
+          "uri": "file:///recorded/picture/build/sarga/executions/pl-41abfde6310fddd471d7e0d50aedbe314e4953c20dbd98b8230f660b3205/accepted/artifacts/bundle/content/",
+          "workflow": {
+            "directory": true,
+            "graphRevision": "0d87a6b6eaae1e2dcacf6ebd0f2b392f9cb479ddb5d774cf8bae503b1357fcd7",
+            "outputId": "bundle",
+            "pipelineRef": ":picture",
+            "producerReceiptSha256": "f30366d55444f732d0746bc0a9c86785ce519c0402f3f60005c291b3b2dbc735"
+          }
+        }
+      ],
+      "stageId": "verify/verify",
+      "state": "reused"
+    },
+    "schemaVersion": 1,
+    "sequence": 1,
+    "stageId": "verify/verify",
+    "state": "reused",
+    "type": "event"
+  },
+  {
+    "diagnostics": [],
+    "graphRevision": "0d87a6b6eaae1e2dcacf6ebd0f2b392f9cb479ddb5d774cf8bae503b1357fcd7",
+    "logRefs": [],
+    "operationId": "1cf87736-5c7e-4263-98ad-46856b785a30",
+    "receiptIds": [],
+    "receipts": [],
+    "requestId": "cef0bf3ee75448adab21357e163047ba",
+    "result": {
+      "diagnostics": [],
+      "receipts": [],
+      "stageId": "import/import",
+      "state": "running"
+    },
+    "schemaVersion": 1,
+    "sequence": 2,
+    "stageId": "import/import",
+    "state": "running",
+    "type": "event"
+  },
+  {
+    "diagnostics": [],
+    "graphRevision": "0d87a6b6eaae1e2dcacf6ebd0f2b392f9cb479ddb5d774cf8bae503b1357fcd7",
+    "logRefs": [],
+    "operationId": "1cf87736-5c7e-4263-98ad-46856b785a30",
+    "receiptIds": [
+      "1cf87736-5c7e-4263-98ad-46856b785a30.stage.1"
+    ],
+    "receipts": [
+      {
+        "dependencyReceiptIds": [
+          "e3b890e7-7854-4f86-bf3f-8438f8e3aea7.stage.1"
+        ],
+        "digest": "76b02f4b1de941eec38e0b1b26d571b689f6702e7d0ab5b5fa4602643590c754",
+        "format": "sarga.rendering.image-files",
+        "formatVersion": 1,
+        "operationId": "1cf87736-5c7e-4263-98ad-46856b785a30",
+        "producedOrReused": "produced",
+        "producerId": "orchestration.installed",
+        "receiptId": "1cf87736-5c7e-4263-98ad-46856b785a30.stage.1",
+        "sourceRefs": [],
+        "stageId": "import/import",
+        "targetId": ":main",
+        "uri": "file:///recorded/picture/build/sarga/executions/pl-bb1c1f6f2c8ce2948f807288ecdb97805f2ae26f13293e9035751fd998d0/accepted/artifacts/bundle/content/",
+        "workflow": {
+          "directory": true,
+          "graphRevision": "0d87a6b6eaae1e2dcacf6ebd0f2b392f9cb479ddb5d774cf8bae503b1357fcd7",
+          "outputId": "bundle",
+          "pipelineRef": ":picture",
+          "producerReceiptSha256": "75b83fc5df6ed66bcbba851c95a5ae39e93e80f5547053dc738e8eb48d8b3ddf"
+        }
+      }
+    ],
+    "requestId": "cef0bf3ee75448adab21357e163047ba",
+    "result": {
+      "diagnostics": [],
+      "receipts": [
+        {
+          "dependencyReceiptIds": [
+            "e3b890e7-7854-4f86-bf3f-8438f8e3aea7.stage.1"
+          ],
+          "digest": "76b02f4b1de941eec38e0b1b26d571b689f6702e7d0ab5b5fa4602643590c754",
+          "format": "sarga.rendering.image-files",
+          "formatVersion": 1,
+          "operationId": "1cf87736-5c7e-4263-98ad-46856b785a30",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "receiptId": "1cf87736-5c7e-4263-98ad-46856b785a30.stage.1",
+          "sourceRefs": [],
+          "stageId": "import/import",
+          "targetId": ":main",
+          "uri": "file:///recorded/picture/build/sarga/executions/pl-bb1c1f6f2c8ce2948f807288ecdb97805f2ae26f13293e9035751fd998d0/accepted/artifacts/bundle/content/",
+          "workflow": {
+            "directory": true,
+            "graphRevision": "0d87a6b6eaae1e2dcacf6ebd0f2b392f9cb479ddb5d774cf8bae503b1357fcd7",
+            "outputId": "bundle",
+            "pipelineRef": ":picture",
+            "producerReceiptSha256": "75b83fc5df6ed66bcbba851c95a5ae39e93e80f5547053dc738e8eb48d8b3ddf"
+          }
+        }
+      ],
+      "stageId": "import/import",
+      "state": "completed"
+    },
+    "schemaVersion": 1,
+    "sequence": 3,
+    "stageId": "import/import",
+    "state": "completed",
+    "type": "event"
+  },
+  {
+    "diagnostics": [],
+    "operationId": "1cf87736-5c7e-4263-98ad-46856b785a30",
+    "receiptIds": [
+      "1cf87736-5c7e-4263-98ad-46856b785a30.stage.1"
+    ],
+    "receipts": [
+      {
+        "dependencyReceiptIds": [
+          "e3b890e7-7854-4f86-bf3f-8438f8e3aea7.stage.1"
+        ],
+        "digest": "76b02f4b1de941eec38e0b1b26d571b689f6702e7d0ab5b5fa4602643590c754",
+        "format": "sarga.rendering.image-files",
+        "formatVersion": 1,
+        "operationId": "1cf87736-5c7e-4263-98ad-46856b785a30",
+        "producedOrReused": "produced",
+        "producerId": "orchestration.installed",
+        "receiptId": "1cf87736-5c7e-4263-98ad-46856b785a30.stage.1",
+        "sourceRefs": [],
+        "stageId": "import/import",
+        "targetId": ":main",
+        "uri": "file:///recorded/picture/build/sarga/executions/pl-bb1c1f6f2c8ce2948f807288ecdb97805f2ae26f13293e9035751fd998d0/accepted/artifacts/bundle/content/",
+        "workflow": {
+          "directory": true,
+          "graphRevision": "0d87a6b6eaae1e2dcacf6ebd0f2b392f9cb479ddb5d774cf8bae503b1357fcd7",
+          "outputId": "bundle",
+          "pipelineRef": ":picture",
+          "producerReceiptSha256": "75b83fc5df6ed66bcbba851c95a5ae39e93e80f5547053dc738e8eb48d8b3ddf"
+        }
+      }
+    ],
+    "requestId": "cef0bf3ee75448adab21357e163047ba",
+    "result": {
+      "assetId": "e3b890e7-7854-4f86-bf3f-8438f8e3aea7.stage.1",
+      "assetRevision": "b06fac27fb3c35664cb20592ff7783190ecd2a2b8d2079ea47d4539eae004d43",
+      "effectiveSettings": {
+        "executorId": "sarga.rendering.media",
+        "operationId": "image.import",
+        "operationVersion": "1"
+      },
+      "recipeId": ":picture/import/import",
+      "recipeRevision": "9823a732e9f0bb6394e35719465c644fc34e558d29f657cb48fe873c25b79005",
+      "stages": [
+        {
+          "diagnostics": [],
+          "receipts": [
+            {
+              "dependencyReceiptIds": [
+                "e3b890e7-7854-4f86-bf3f-8438f8e3aea7.stage.1"
+              ],
+              "digest": "76b02f4b1de941eec38e0b1b26d571b689f6702e7d0ab5b5fa4602643590c754",
+              "format": "sarga.rendering.image-files",
+              "formatVersion": 1,
+              "operationId": "1cf87736-5c7e-4263-98ad-46856b785a30",
+              "producedOrReused": "produced",
+              "producerId": "orchestration.installed",
+              "receiptId": "1cf87736-5c7e-4263-98ad-46856b785a30.stage.1",
+              "sourceRefs": [],
+              "stageId": "import/import",
+              "targetId": ":main",
+              "uri": "file:///recorded/picture/build/sarga/executions/pl-bb1c1f6f2c8ce2948f807288ecdb97805f2ae26f13293e9035751fd998d0/accepted/artifacts/bundle/content/",
+              "workflow": {
+                "directory": true,
+                "graphRevision": "0d87a6b6eaae1e2dcacf6ebd0f2b392f9cb479ddb5d774cf8bae503b1357fcd7",
+                "outputId": "bundle",
+                "pipelineRef": ":picture",
+                "producerReceiptSha256": "75b83fc5df6ed66bcbba851c95a5ae39e93e80f5547053dc738e8eb48d8b3ddf"
+              }
+            }
+          ],
+          "stageId": "import/import",
+          "state": "completed"
+        },
+        {
+          "diagnostics": [],
+          "receipts": [
+            {
+              "dependencyReceiptIds": [],
+              "digest": "b06fac27fb3c35664cb20592ff7783190ecd2a2b8d2079ea47d4539eae004d43",
+              "format": "sarga.rendering.image-files",
+              "formatVersion": 1,
+              "operationId": "e3b890e7-7854-4f86-bf3f-8438f8e3aea7",
+              "producedOrReused": "produced",
+              "producerId": "orchestration.installed",
+              "receiptId": "e3b890e7-7854-4f86-bf3f-8438f8e3aea7.stage.1",
+              "sourceRefs": [],
+              "stageId": "verify/verify",
+              "targetId": ":main",
+              "uri": "file:///recorded/picture/build/sarga/executions/pl-41abfde6310fddd471d7e0d50aedbe314e4953c20dbd98b8230f660b3205/accepted/artifacts/bundle/content/",
+              "workflow": {
+                "directory": true,
+                "graphRevision": "0d87a6b6eaae1e2dcacf6ebd0f2b392f9cb479ddb5d774cf8bae503b1357fcd7",
+                "outputId": "bundle",
+                "pipelineRef": ":picture",
+                "producerReceiptSha256": "f30366d55444f732d0746bc0a9c86785ce519c0402f3f60005c291b3b2dbc735"
+              }
+            }
+          ],
+          "stageId": "verify/verify",
+          "state": "reused"
+        }
+      ]
+    },
+    "schemaVersion": 1,
+    "status": "ok",
+    "type": "terminal"
+  }
+]

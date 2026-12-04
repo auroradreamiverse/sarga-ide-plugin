@@ -1,0 +1,56 @@
+{
+  "items": [
+    {
+      "availability": "current",
+      "dependencyReceiptIds": [
+        "5801c867-9ec4-45b7-80c8-1cb9d1354aa9.stage.1",
+        "e9738658-6ea2-4023-ab62-83e466c2d40f.stage.1"
+      ],
+      "digest": "e82dc76889269fba63530e62c45cf00b34232859fe8bd2d9289e5948954c0e92",
+      "format": "sarga.artifact.uri",
+      "formatVersion": 1,
+      "nativeAsset": {
+        "diagnostics": [],
+        "engine": "unreal-5.8.4-58902052",
+        "packagePath": "/Game/Props/Beacon/StaticMeshes/Beacon"
+      },
+      "operationId": "f4d34c03-f341-4c8f-96fe-c211313660af",
+      "producedOrReused": "produced",
+      "producerId": "orchestration.installed",
+      "receiptId": "f4d34c03-f341-4c8f-96fe-c211313660af.stage.1",
+      "sourceRefs": [],
+      "stageId": "blender-import",
+      "targetId": ":course",
+      "uri": "file:///recorded/beacon/build/sarga/run/execution-1888522391311312492/Beacon.unreal-content/",
+      "workflow": {
+        "directory": true,
+        "graphRevision": "48048c968d2ac96f9e4f515e92c0c26bcb7d6f804c2f44a8a75855a0ae982730",
+        "outputId": "content",
+        "pipelineRef": ":course-artefacts"
+      }
+    },
+    {
+      "availability": "current",
+      "dependencyReceiptIds": [],
+      "digest": "41d7df7f8dbb9783cf5b18025bb1796901f8e0bef68d0b532d9face530a774cd",
+      "format": "sarga.artifact.uri",
+      "formatVersion": 1,
+      "operationId": "5801c867-9ec4-45b7-80c8-1cb9d1354aa9",
+      "producedOrReused": "produced",
+      "producerId": "orchestration.installed",
+      "receiptId": "5801c867-9ec4-45b7-80c8-1cb9d1354aa9.stage.1",
+      "sourceRefs": [],
+      "stageId": "descriptor",
+      "targetId": ":course",
+      "uri": "file:///recorded/beacon/build/sarga/run/execution-18249366887381441857/Course.unreal-project/",
+      "workflow": {
+        "directory": true,
+        "graphRevision": "48048c968d2ac96f9e4f515e92c0c26bcb7d6f804c2f44a8a75855a0ae982730",
+        "outputId": "project",
+        "pipelineRef": ":course-artefacts"
+      }
+    }
+  ],
+  "nextCursor": "e24f9a54e7359ccd8af7607d8d98958ed23b3286ab63356ee4dbb1151f8f4ab7.3a62f5dcb46a0d817f70c411d1fd230e8e6837ea1e405864cb92a83a6008a1ed.ab2044ed43285c91929c11b57b542cf64d392f5fa5a29053f6bc39cf2c5cb165.json",
+  "revision": "e24f9a54e7359ccd8af7607d8d98958ed23b3286ab63356ee4dbb1151f8f4ab7"
+}

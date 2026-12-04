@@ -53,7 +53,7 @@ internal class SdkSavedReceipts(
                         page.items("items").map { item ->
                             SdkReceiptRecord(item, scope, sdkIdeText(item, "availability")).summary(query.target, known)
                         },
-                        page.path("nextCursor").textValue(),
+                        if (page.hasNonNull("nextCursor")) sdkIdeText(page, "nextCursor") else null,
                         sdkIdeText(page, "revision"),
                     ),
                 )

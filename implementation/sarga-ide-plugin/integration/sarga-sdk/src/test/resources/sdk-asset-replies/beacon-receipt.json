@@ -1,0 +1,24 @@
+{
+  "availability": "current",
+  "contentUri": "file:///recorded/beacon/build/sarga/run/execution-14132100136129992283/Beacon.glb",
+  "receipt": {
+    "dependencyReceiptIds": [],
+    "digest": "e34782d429881ce510579f1281da81dd3ca3d18bc7bc33219bbecdef07f05df2",
+    "format": "sarga.artifact.uri",
+    "formatVersion": 1,
+    "operationId": "e9738658-6ea2-4023-ab62-83e466c2d40f",
+    "producedOrReused": "produced",
+    "producerId": "orchestration.installed",
+    "receiptId": "e9738658-6ea2-4023-ab62-83e466c2d40f.stage.1",
+    "sourceRefs": [],
+    "stageId": "source",
+    "targetId": ":course",
+    "uri": "file:///recorded/beacon/build/sarga/run/execution-14132100136129992283/Beacon.glb",
+    "workflow": {
+      "directory": false,
+      "graphRevision": "48048c968d2ac96f9e4f515e92c0c26bcb7d6f804c2f44a8a75855a0ae982730",
+      "outputId": "asset",
+      "pipelineRef": ":course-artefacts"
+    }
+  }
+}

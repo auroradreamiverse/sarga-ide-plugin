@@ -74,7 +74,9 @@ internal class SdkAssetRecords(
                 ?.toString()
                 ?.substringAfterLast('.')
                 ?.lowercase() in rasterExtensions
-        val localRaster = raster && path?.startsWith(scope.root) == true && Files.isRegularFile(path, NOFOLLOW_LINKS)
+        val localRaster =
+            raster && path?.startsWith(scope.root) == true && Files.isRegularFile(path, NOFOLLOW_LINKS) &&
+                runCatching { path.toRealPath() == path }.getOrDefault(false)
         return if (saved && availability == "current" && localRaster) {
             listOf(ref)
         } else {
@@ -111,7 +113,7 @@ internal fun sdkAssetRecipe(row: JsonNode): AssetRecipe =
         sdkPipelineSlots(row, "outputs"),
         sdkAssetSettings(row.required("settings")),
         sdkIdeDiagnostics(row, "prerequisites"),
-        row.get("native")?.let(::nativeRecipe),
+        row.get("native")?.takeUnless(JsonNode::isNull)?.let(::nativeRecipe),
     )
 
 private fun nativeRecipe(record: JsonNode): NativeAssetRecipe {
@@ -119,7 +121,7 @@ private fun nativeRecipe(record: JsonNode): NativeAssetRecipe {
     return NativeAssetRecipe(
         pin(record.required("source")),
         pin(record.required("project")),
-        record.get("prior")?.let(::pin),
+        record.get("prior")?.takeUnless(JsonNode::isNull)?.let(::pin),
         sdkIdeText(record, "packagePath"),
         sdkIdeText(record, "settingsSchema"),
     )

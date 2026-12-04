@@ -55,7 +55,7 @@ internal class SdkAssets(
                     Result.success(
                         Page(
                             page.items("items").map { records.asset(it) },
-                            page.path("nextCursor").textValue(),
+                            page.assetCursor(),
                             sdkIdeText(page, "revision"),
                         ),
                     )
@@ -115,7 +115,9 @@ internal class SdkAssets(
             val scope =
                 saved.scope(request.target)
                     ?: return@SdkOperation channel.unsupported("native asset import or conversion")
-            if (request.source.target != request.target || exact.prerequisites.isNotEmpty()) {
+            val reviewedSource = request.source.target == request.target && request.source.receiptId != null
+            val reviewedDestination = request.recipe == exact.id && request.destination == null
+            if (!reviewedSource || !reviewedDestination || exact.prerequisites.isNotEmpty()) {
                 return@SdkOperation sdkFailure(
                     "asset.recipe-selection",
                     "Review the current SDK recipe and its prerequisites.",
@@ -213,7 +215,7 @@ internal class SdkAssets(
         requests: SdkIdeRequests,
         asset: ArtefactRef,
     ): Result<List<AssetRecipe>> {
-        val items = mutableListOf<AssetRecipe>()
+        val items = linkedMapOf<String, AssetRecipe>()
         val seen = mutableSetOf<String>()
         var cursor: String? = null
         var revision: String? = null
@@ -233,15 +235,20 @@ internal class SdkAssets(
                     val pin = sdkIdeText(page, "revision")
                     require(revision == null || revision == pin) { "Sarga changed the current asset recipe page." }
                     revision = pin
-                    items += page.items("items").map(::sdkAssetRecipe)
-                    cursor = page.path("nextCursor").textValue()
+                    for (record in page.items("items")) {
+                        val recipe = sdkAssetRecipe(record)
+                        require(items.putIfAbsent(recipe.id, recipe) == null) { "Sarga repeated an asset recipe." }
+                    }
+                    cursor = page.assetCursor()
                     require(cursor == null || seen.add(cursor)) { "Sarga repeated an asset recipe cursor." }
                 }
             }
         } while (cursor != null)
-        return Result.success(items)
+        return Result.success(items.values.toList())
     }
 }
+
+private fun JsonNode.assetCursor(): String? = if (hasNonNull("nextCursor")) sdkIdeText(this, "nextCursor") else null
 
 internal fun ArtefactRef.selection(): Map<String, String> =
     mapOf("assetId" to checkNotNull(receiptId), "assetRevision" to identity)

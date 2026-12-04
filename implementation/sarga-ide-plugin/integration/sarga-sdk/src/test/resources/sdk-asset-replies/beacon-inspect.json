@@ -1,0 +1,74 @@
+{
+  "assetId": "e9738658-6ea2-4023-ab62-83e466c2d40f.stage.1",
+  "assetRevision": "e34782d429881ce510579f1281da81dd3ca3d18bc7bc33219bbecdef07f05df2",
+  "availability": "current",
+  "dependencies": [],
+  "dependencyCatalogueAvailable": true,
+  "derivedVariants": [
+    {
+      "availability": "current",
+      "digest": "e429c23fa7453694395f9e36a57eb6bdd6fca8346edf91d9ed30fcb5ead007f9",
+      "receiptId": "f3a3704e-8f52-441e-a666-97ab1f00836d.stage.1"
+    },
+    {
+      "availability": "current",
+      "digest": "e82dc76889269fba63530e62c45cf00b34232859fe8bd2d9289e5948954c0e92",
+      "receiptId": "f4d34c03-f341-4c8f-96fe-c211313660af.stage.1"
+    },
+    {
+      "availability": "current",
+      "digest": "22178ee3988d03e89e7ba08d24bbef96c73568f7e9dd12c2ed6bb9007448f946",
+      "receiptId": "c10b5c62-cdd4-4054-9d67-62fac5ae207a.stage.1"
+    },
+    {
+      "availability": "current",
+      "digest": "8c3a5696ea94610dd4a653160c705965bd94c62b71a1d2974192f6879408d0fb",
+      "receiptId": "00921abb-6b5d-48e6-b494-aa43f7d275b7.stage.1"
+    },
+    {
+      "availability": "current",
+      "digest": "5af5f872894d45ed0f049d64cfae2639d21eff2238eaec48c0ce79037281fb57",
+      "receiptId": "f02b4011-c068-474b-b060-aff29d364ca8.stage.1"
+    },
+    {
+      "availability": "current",
+      "digest": "90e241a0bcf816d2f40151015e06df5f670aabbe09bec23fbe57bd89ae56e33b",
+      "receiptId": "4e64fd44-0281-4552-bc4b-366a7ac184b1.stage.1"
+    }
+  ],
+  "derivedVariantsComplete": true,
+  "digest": "e34782d429881ce510579f1281da81dd3ca3d18bc7bc33219bbecdef07f05df2",
+  "graphUsages": [
+    ":course-artefacts"
+  ],
+  "name": "Beacon.glb",
+  "nativeType": "sarga.artifact.uri",
+  "previewChoices": [
+    {
+      "kind": "saved-content",
+      "uri": "file:///recorded/beacon/build/sarga/run/execution-14132100136129992283/Beacon.glb"
+    }
+  ],
+  "receipt": {
+    "dependencyReceiptIds": [],
+    "digest": "e34782d429881ce510579f1281da81dd3ca3d18bc7bc33219bbecdef07f05df2",
+    "format": "sarga.artifact.uri",
+    "formatVersion": 1,
+    "operationId": "e9738658-6ea2-4023-ab62-83e466c2d40f",
+    "producedOrReused": "produced",
+    "producerId": "orchestration.installed",
+    "receiptId": "e9738658-6ea2-4023-ab62-83e466c2d40f.stage.1",
+    "sourceRefs": [],
+    "stageId": "source",
+    "targetId": ":course",
+    "uri": "file:///recorded/beacon/build/sarga/run/execution-14132100136129992283/Beacon.glb",
+    "workflow": {
+      "directory": false,
+      "graphRevision": "48048c968d2ac96f9e4f515e92c0c26bcb7d6f804c2f44a8a75855a0ae982730",
+      "outputId": "asset",
+      "pipelineRef": ":course-artefacts"
+    }
+  },
+  "source": [],
+  "version": 1
+}
