@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { DeliveryChannel, DeliveryPlan, DeliveryReceipt } from "./CreativeProtocol";
+import { DeliveryChannel, DeliveryPackageManifest, DeliveryPlan, DeliveryReceipt } from "./CreativeProtocol";
 import { ReadOnlyViews } from "./ReadOnlyViews";
 import { TargetRef } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
@@ -66,6 +66,7 @@ export class VsCodeDeliveryViews {
                 const artifact = plan.native?.packages[index];
                 return [artifact?.artifactName, ref.format, ref.uri, ref.identity, ref.receiptId].filter(Boolean).join(" · ");
             }),
+            ...(plan.native?.packageManifests ?? []).map(manifestDetails),
         ].filter(Boolean).join("\n");
         await this.views.open("Sarga delivery review", [detail, ...plan.diagnostics.map(item => item.message)].join("\n"));
         if (!plan.channel.capabilities.available.includes("submit") || plan.diagnostics.some(item => item.severity === "error")) return;
@@ -107,6 +108,25 @@ export class VsCodeDeliveryViews {
             ...evidence, ...receipt.diagnostics.map(item => `${item.code}: ${item.message}`),
         ].filter(Boolean).join("\n"));
     }
+}
+
+function manifestDetails(manifest: DeliveryPackageManifest): string {
+    const identity = manifest.identity;
+    const lines = [
+        "",
+        `${manifest.kind} · ${identity.clientId} · Build ${identity.buildId} · Version ${identity.version}`,
+        `Manifest · ${manifest.receiptId} · ${manifest.digest}`,
+    ];
+    if (manifest.base) {
+        const base = manifest.base.identity;
+        lines.push(`Base · ${base.clientId} · Build ${base.buildId} · Version ${base.version}`,
+            `Base receipt · ${manifest.base.receiptId} · ${manifest.baseDigest}`);
+    }
+    for (const entry of manifest.content) {
+        lines.push(`Chunk ${entry.chunkId} · ${entry.byteSize} bytes · ${entry.receiptId} · ${entry.digest}`);
+        if (entry.dependencies.length) lines.push(`Dependencies · ${entry.dependencies.join(", ")}`);
+    }
+    return lines.join("\n");
 }
 
 function sameTarget(left: TargetRef, right: TargetRef): boolean {

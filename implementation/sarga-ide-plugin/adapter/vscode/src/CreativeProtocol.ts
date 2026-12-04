@@ -307,7 +307,32 @@ export interface DeliveryPlan {
             readonly format: string;
             readonly artifactName: string;
         }[];
+        readonly packageManifests?: readonly DeliveryPackageManifest[];
     };
+}
+
+interface DeliveryBuildIdentity {
+    readonly clientId: string;
+    readonly buildId: string;
+    readonly version: string;
+}
+
+export interface DeliveryPackageManifest {
+    readonly schemaVersion: number;
+    readonly receiptId: string;
+    readonly digest: string;
+    readonly kind: string;
+    readonly targetId: string;
+    readonly identity: DeliveryBuildIdentity;
+    readonly base?: { readonly receiptId: string; readonly identity: DeliveryBuildIdentity };
+    readonly baseDigest?: string;
+    readonly content: readonly {
+        readonly chunkId: string;
+        readonly receiptId: string;
+        readonly digest: string;
+        readonly byteSize: number;
+        readonly dependencies: readonly string[];
+    }[];
 }
 
 export interface DeliveryReceipt {

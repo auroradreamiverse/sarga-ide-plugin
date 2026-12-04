@@ -64,7 +64,21 @@ internal class DeliveryPreflight {
                             ),
                     ),
                 diagnostics = plan.diagnostics.toList(),
-                native = plan.native?.let { it.copy(packages = it.packages.toList()) },
+                native =
+                    plan.native?.let {
+                        it.copy(
+                            packages = it.packages.toList(),
+                            packageManifests =
+                                it.packageManifests.map { manifest ->
+                                    manifest.copy(
+                                        content =
+                                            manifest.content.map { entry ->
+                                                entry.copy(dependencies = entry.dependencies.toList())
+                                            },
+                                    )
+                                },
+                        )
+                    },
             )
         return Result.success(reviewed.copy(approvalFingerprint = reviewFingerprint(reviewed)))
     }

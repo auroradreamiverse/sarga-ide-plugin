@@ -175,12 +175,25 @@ internal class SdkDeliveryPlanning(
                     it.receiptId == ref.receiptId && it.digest == ref.identity && it.format == ref.format
                 },
         ) { "Sarga planned a different package selection." }
+        val diagnostics = sdkIdeDiagnostics(row, "prerequisites")
+        val manifests = row.deliveryManifests(scope.target.sdkTargetId(), packages)
+        require(
+            diagnostics.any { it.severity.equals("error", ignoreCase = true) } ||
+                packages.count { it.format == DELIVERY_MANIFEST_FORMAT } == manifests.size,
+        ) { "The selected SDK could not verify the selected delivery manifest." }
         return DeliveryPlan(
             request,
             reported,
             sdkIdeText(row, "planRevision"),
-            sdkIdeDiagnostics(row, "prerequisites"),
-            native = NativeDeliveryPlan(sdkIdeText(row, "planId"), action, variant, packages),
+            diagnostics,
+            native =
+                NativeDeliveryPlan(
+                    sdkIdeText(row, "planId"),
+                    action,
+                    variant,
+                    packages,
+                    manifests,
+                ),
         )
     }
 

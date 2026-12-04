@@ -20,6 +20,7 @@ SdkDeliveryPlanning: "SdkDeliveryPlanning" {
   "- readChannels(scope, target, requests, variant?)": ""
   "- readPackageVariant(scope, request)": ""
   "- requestPlan(scope, request, requests, variant, channel)": ""
+  "- decodePlan(scope, request, channel, action, variant, record)": ""
 }
 
 SdkDeliverySubmission: "SdkDeliverySubmission" {
@@ -49,3 +50,12 @@ SdkResultProvider -> SdkDeliverySubmission: "submission and status"
 SdkDeliveryPlanning -> SdkSavedReceipts: "exact package digests and variant"
 SdkDeliveryPlanning -> SdkIdeRequests: "channels and plan"
 SdkDeliverySubmission -> SdkIdeRequests: "submit and status"
+
+DeliveryPackageManifest: "DeliveryPackageManifest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ receiptId, digest, kind, targetId: String": ""
+  "+ identity, base, content": ""
+}
+
+SdkDeliveryPlanning -> DeliveryPackageManifest: "deliveryManifests(targetId, packages)"

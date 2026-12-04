@@ -95,6 +95,21 @@ internal class IntellijDelivery(
                         ?.artifactName
                 add(listOfNotNull(packageName, ref.format, ref.uri, ref.identity, ref.receiptId).joinToString(" · "))
             }
+            plan.native?.packageManifests.orEmpty().forEach { manifest ->
+                val identity = manifest.identity
+                add("")
+                add("${manifest.kind} · ${identity.clientId} · Build ${identity.buildId} · Version ${identity.version}")
+                add("Manifest · ${manifest.receiptId} · ${manifest.digest}")
+                manifest.base?.let { base ->
+                    val build = base.identity
+                    add("Base · ${build.clientId} · Build ${build.buildId} · Version ${build.version}")
+                    add("Base receipt · ${base.receiptId} · ${checkNotNull(manifest.baseDigest)}")
+                }
+                manifest.content.forEach { entry ->
+                    add("Chunk ${entry.chunkId} · ${entry.byteSize} bytes · ${entry.receiptId} · ${entry.digest}")
+                    if (entry.dependencies.isNotEmpty()) add("Dependencies · ${entry.dependencies.joinToString(", ")}")
+                }
+            }
         }.joinToString("\n")
 
     private suspend fun submitDelivery(
