@@ -6,15 +6,18 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaPort
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaHandoff
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedStoryboardPreview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardPort
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardPreviewContent
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -35,8 +38,7 @@ class ShotPreviewFlowTest {
         val start = checkNotNull(shot.start)
         val renderTarget = checkNotNull(masked.target)
 
-        // The installed CLI has no resolved timeline or typed media endpoint for a multi-output shot.
-        // Exercise that provider handoff here. The real saved-board and media services are covered in integration.
+        // Inspect the exact time request and the provider fault without starting a render.
         val requests = mutableListOf<MediaRequest>()
         val nativeFailure =
             Result.Failure(
@@ -134,6 +136,61 @@ class ShotPreviewFlowTest {
         assertEquals(listOf(MediaRequest(target, media, null, null, null, Duration.ofSeconds(10), null)), requests)
         assertEquals(source.uri.toASCIIString(), preview.metadata["shotSource"])
         assertEquals(false, "shotSourceDigest" in preview.metadata)
+    }
+
+    @Test
+    fun usesTheFirstFrameOnlyForEvidenceOfTheSelectedSavedUnrealOutput() {
+        val (board, authored, media) = reviewedShot()
+        val sequence = media.copy(format = "unreal.storyboard.media", receiptId = "arrival-preview")
+        val start = checkNotNull(authored.start)
+        val target = checkNotNull(sequence.target)
+        val content = StoryboardPreviewContent(sequence.uri, sequence.identity, sequence.receiptId, sequence.format)
+        val saved =
+            SavedStoryboardPreview(
+                "board",
+                board.identity,
+                authored.id,
+                authored.id,
+                emptyList(),
+                content,
+                "arrival-action",
+                "preview",
+                "arrival-preview-profile",
+                emptyMap(),
+                "arrival-render",
+                "current",
+                ranges = listOf(MediaRange("frames", 10, 11), MediaRange("frames", 8, 9), MediaRange("frames", 12, 13)),
+            )
+        val requests = mutableListOf<MediaRequest>()
+        val port =
+            mediaPort { request ->
+                requests += request
+                creativeFailure("fixture.preview", "No live renderer is needed for this selection check.")
+            }
+        val ordinary = MediaRequest(target, sequence, null, null, null, null, null)
+        val current = authored.copy(media = listOf(sequence), savedPreviews = listOf(saved))
+        val flow = ShotPreviewFlow(boardPort(current), port)
+        flow.open(board, authored.id, start)
+        flow.open(board, authored.id, start.plusMillis(100))
+        val invalidEvidence =
+            listOf(
+                saved.copy(availability = "stale"),
+                saved.copy(boardRevision = "old-board"),
+                saved.copy(entryId = "other-shot"),
+                saved.copy(content = content.copy(receiptId = "other-render")),
+                saved.copy(content = content.copy(digest = "older-output")),
+                saved.copy(ranges = listOf(MediaRange("ticks", 1, 2))),
+            )
+        for (invalid in invalidEvidence) {
+            val mismatched = current.copy(savedPreviews = listOf(invalid))
+            ShotPreviewFlow(boardPort(mismatched), port).open(board, authored.id, start)
+        }
+        val unowned = sequence.copy(receiptId = null)
+        ShotPreviewFlow(boardPort(current.copy(media = listOf(unowned))), port).open(board, authored.id, start)
+        assertEquals(ordinary.copy(firstFrame = 8, lastFrame = 8, profile = "preview"), requests[0])
+        assertEquals(ordinary.copy(time = Duration.ofMillis(100)), requests[1])
+        assertEquals(List(invalidEvidence.size) { ordinary }, requests.drop(2).dropLast(1))
+        assertEquals(ordinary.copy(source = unowned), requests.last())
     }
 
     private fun reviewedShot(): ReviewedShot {

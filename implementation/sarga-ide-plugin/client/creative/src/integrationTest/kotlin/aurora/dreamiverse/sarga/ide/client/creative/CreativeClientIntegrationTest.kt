@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
@@ -125,6 +126,8 @@ class CreativeClientIntegrationTest {
             assertEquals(boardRun, failure(terminal(client.runBoard(view.board, grant(target, "storyboard.run")))))
             val render = MediaRequest(target, media, null, 1, 2, null, grant(target, "media.render"))
             assertEquals("sdk.unsupported", failure(terminal(client.render(render))))
+            assertEquals("sdk.unsupported", failure(client.renderOptions(render)))
+            assertEquals("sdk.unsupported", failure(client.mediaHandoff(MediaHandoffSelection(media))))
             assertEquals("sdk.unsupported", failure(client.openNative(media, grant(target, "asset.open-native"))))
             assertEquals("sdk.unsupported", failure(client.openNative(media, grant(target, "media.open-native"))))
             assertEquals("creative.unapproved", failure(client.openNative(media, grant(target, "asset.convert"))))
@@ -134,13 +137,13 @@ class CreativeClientIntegrationTest {
     @Test
     fun `preserves the reviewed pipeline registration and rejects an unapproved run`() {
         val root = sandbox.toRealPath()
-        val real = Path.of(System.getenv("SARGA_LOTUSRING_PROJECT")).toRealPath()
-        Files.copy(real.resolve("sarga.build.json"), root.resolve("sarga.build.json"))
-        val entry = "lotus-ring/src/main/pipelines/lotus-m1-studio-assets.yaml"
-        Files.createDirectories(root.resolve(entry).parent)
-        Files.copy(real.resolve(entry), root.resolve(entry))
-        Files.writeString(root.resolve("sarga.run.json"),
-            """{"pipelines":[{"id":":lotus-m1-studio-assets","source":"$entry"}]}""")
+        val real = Path.of(System.getenv("SARGA_LOTUSRING_PROJECT")).toRealPath().resolve("lotus-ring")
+        val declarations =
+            listOf("sarga.project.json", "sarga.build.json", "sarga.run.json", "blender-package.local.properties")
+        declarations.forEach { name -> Files.copy(real.resolve(name), root.resolve(name)) }
+        Files.walk(real.resolve("src")).use { files ->
+            files.forEach { path -> Files.copy(path, root.resolve(real.relativize(path))) }
+        }
         val target = target(root, ":", "main")
         withClient(target) { client, selected ->
             val discovery = PipelineQuery(selected, "lotus-m1-studio-assets", null, grant(selected, "pipeline.discover"))

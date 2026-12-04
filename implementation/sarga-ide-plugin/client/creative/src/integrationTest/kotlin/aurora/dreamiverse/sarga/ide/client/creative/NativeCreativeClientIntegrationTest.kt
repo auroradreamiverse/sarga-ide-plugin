@@ -9,6 +9,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
@@ -23,6 +25,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import java.nio.file.Path
+import java.time.Duration
+import javax.imageio.ImageIO
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
 class NativeCreativeClientIntegrationTest {
@@ -30,19 +34,8 @@ class NativeCreativeClientIntegrationTest {
     @Timeout(COURSE_PIPELINE_TIMEOUT_SECONDS)
     @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_HANDOFF_PROJECT", matches = ".+")
     fun reopensTheExactCourseAssetAndItsSeparateDescriptorStage() =
-        withCourse("SARGA_UNREAL_HANDOFF_PROJECT") { client, target ->
-            val lookup = PipelineQuery(target, "course", null, grant(target, "pipeline.discover"))
-            val entry = success(client.discoverPipelines(lookup)).items.single { it.id == ":course-artefacts" }
-            val selection =
-                PipelineRequest(
-                    target,
-                    checkNotNull(entry.ref),
-                    null,
-                    emptyList(),
-                    null,
-                    grant(target, "pipeline.inspect"),
-                    entry,
-                )
+        withProject("SARGA_UNREAL_HANDOFF_PROJECT") { client, target ->
+            val selection = pipelineSelection(client, target)
             val graph = success(client.pipeline(selection))
             assertTrue(graph.handoffs.any { it.fromNode == "descriptor" && it.toNode == "blender-import" })
 
@@ -67,7 +60,7 @@ class NativeCreativeClientIntegrationTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_HANDOFF_PROJECT", matches = ".+")
     fun reopensTheRetainedCourseMeshAndDescriptorReceipts() =
-        withCourse("SARGA_UNREAL_HANDOFF_PROJECT") { client, target ->
+        withProject("SARGA_UNREAL_HANDOFF_PROJECT") { client, target ->
             val query = ArtefactQuery(target, "sarga.artifact.uri", null, null)
             val retained = success(client.artefacts(query)).items
             val meshes =
@@ -84,12 +77,17 @@ class NativeCreativeClientIntegrationTest {
             val upstream = checkNotNull(asset.provenance).dependencies.single { it.receiptId == opened.ref.receiptId }
             assertEquals(opened.ref.identity, upstream.digest)
             assertEquals(mesh.ref, asset.asset)
+
+            val selection = pipelineSelection(client, target)
+            assertEquals(selection.pipeline, success(client.pipeline(selection)).pipeline)
+            val denied = client.runPipeline(selection.copy(stageId = "descriptor"))
+            assertEquals("pipeline.unapproved", failure(denied))
         }
 
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_MEDIA_PROJECT", matches = ".+")
     fun opensTheSameCourseFrameAsAnArtefactAndMediaPreview() =
-        withCourse("SARGA_UNREAL_MEDIA_PROJECT") { client, target ->
+        withProject("SARGA_UNREAL_MEDIA_PROJECT") { client, target ->
             val query = ArtefactQuery(target, "sarga-unreal-frame", null, null)
             val frame = success(client.artefacts(query)).items.first { it.metadata["availability"] == "current" }.ref
             val opened = success(client.open(frame))
@@ -103,17 +101,86 @@ class NativeCreativeClientIntegrationTest {
             assertEquals("current", media.metadata["availability"])
         }
 
-    private fun withCourse(
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_STORYBOARD_PROJECT", matches = ".+")
+    fun opensTheFirstRetainedFrameFromEachSelectedArrivalOutput() {
+        val environment = "SARGA_UNREAL_STORYBOARD_PROJECT"
+        val board =
+            withProject(environment, "boards") { client, target ->
+                success(client.boards(target, null)).items.single { it.title == "Arrival" }.board
+            }
+        withProject(environment, "boards") { client, _ ->
+            val shot = success(client.shot(board, "arrival"))
+            val position = shot.start ?: Duration.ZERO
+            val outputs = shot.media.filter { it.format == "unreal.storyboard.media" }
+            assertEquals(2, outputs.map { it.receiptId }.toSet().size)
+            val kinds =
+                outputs.map { receipt ->
+                    val evidence = shot.savedPreviews.single { it.content.receiptId == receipt.receiptId }
+                    val first = evidence.ranges.single().start
+                    assertEquals(8L, first)
+                    val view = success(client.shotPreview(board, shot.id, position, receipt))
+                    val direct = MediaRequest(checkNotNull(receipt.target), receipt, "main", first, first, null, null)
+                    val expected = success(client.preview(direct))
+                    val frame = checkNotNull(view.preview)
+                    assertEquals(expected.preview, frame)
+                    assertEquals(frame.uri, view.resource)
+                    assertEquals("image", view.kind)
+                    assertEquals(receipt.receiptId, view.metadata["mediaReceiptId"])
+                    assertEquals(board.identity, view.metadata["boardRevision"])
+                    assertEquals(shot.id, view.metadata["shot"])
+                    assertTrue(checkNotNull(ImageIO.read(Path.of(frame.uri).toFile())).width > 0)
+                    assertEquals(evidence.profileId, view.profile)
+                    view.settings.getValue("kind")
+                }
+            assertEquals(setOf("cutscene", "animatic"), kinds.toSet())
+        }
+    }
+
+    @Test
+    @Timeout(COURSE_PIPELINE_TIMEOUT_SECONDS)
+    @EnabledIfEnvironmentVariable(named = "SARGA_STORYBOARD_REVIEW_PROJECT", matches = ".+")
+    fun keepsTheAuthoredHarbourReviewAndDeniesAnUnapprovedProduction() =
+        withProject("SARGA_STORYBOARD_REVIEW_PROJECT", "main") { client, target ->
+            val board = success(client.boards(target, null)).items.single { it.title == "Harbour review" }.board
+            val action =
+                success(client.storyboardActions(StoryboardActionQuery(board))).single { it.id == "harbour-arrival" }
+            assertEquals(board.identity, action.boardRevision)
+            assertEquals("installed", action.profile)
+            val approval = grant(target, "storyboard.run").copy(trusted = false)
+            val denied = client.produceBoard(StoryboardProductionRequest(board, action, approval))
+            assertEquals("storyboard.unapproved", failure(denied))
+        }
+
+    private fun pipelineSelection(
+        client: CreativeClient,
+        target: TargetRef,
+    ): PipelineRequest {
+        val lookup = PipelineQuery(target, "course", null, grant(target, "pipeline.discover"))
+        val entry = success(client.discoverPipelines(lookup)).items.single { it.id == ":course-artefacts" }
+        return PipelineRequest(
+            target,
+            checkNotNull(entry.ref),
+            null,
+            emptyList(),
+            null,
+            grant(target, "pipeline.inspect"),
+            entry,
+        )
+    }
+
+    private fun <T> withProject(
         environment: String,
-        run: (CreativeClient, TargetRef) -> Unit,
-    ) {
+        name: String = "course",
+        run: (CreativeClient, TargetRef) -> T,
+    ): T {
         val root = Path.of(checkNotNull(System.getenv(environment))).toRealPath()
         val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
         val target =
             TargetRef(
-                WorkspaceRef("creative-course", root.toUri(), 1),
+                WorkspaceRef("creative-review", root.toUri(), 1),
                 ":",
-                "course",
+                name,
                 sdk,
                 "reviewed-course",
                 SourceDialect.KOTLIN,
@@ -131,7 +198,7 @@ class NativeCreativeClientIntegrationTest {
                     media,
                     ShotPreviewFlow(boards, media),
                 )
-            run(client, target)
+            return run(client, target)
         }
     }
 
@@ -142,6 +209,12 @@ class NativeCreativeClientIntegrationTest {
 
     private fun <T> terminal(operation: Operation<T>): T =
         operation.events().use { success(checkNotNull(it.toList().last().terminal)) }
+
+    private fun failure(operation: Operation<*>): String =
+        operation.events().use { events ->
+            val terminal = events.toList().last().terminal as Result.Failure
+            terminal.diagnostics.single().code
+        }
 
     private fun <T> success(result: Result<T>): T =
         when (result) {

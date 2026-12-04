@@ -7,6 +7,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedStoryboardPreview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -57,16 +58,19 @@ class ShotPreviewFlow(
         ref: ArtefactRef,
         offset: Duration,
     ): Result<MediaView> {
+        val saved = if (offset.isZero) savedSequence(board, shot, ref) else null
+        val firstFrame = saved?.ranges?.filter { it.unit == "frames" }?.minOfOrNull { it.start }
         val preview =
             media.preview(
                 MediaRequest(
                     target,
                     ref,
                     variant = null,
-                    firstFrame = null,
-                    lastFrame = null,
+                    firstFrame = firstFrame,
+                    lastFrame = firstFrame,
                     time = offset.takeUnless(Duration::isZero),
                     grant = null,
+                    profile = saved?.profileId?.takeIf { firstFrame != null },
                 ),
             )
         return when (preview) {
@@ -79,6 +83,19 @@ class ShotPreviewFlow(
                     preview.value.copy(metadata = preview.value.metadata + editorialEvidence(board, shot, ref)),
                 )
             }
+        }
+    }
+
+    private fun savedSequence(
+        board: ArtefactRef,
+        shot: StoryboardShot,
+        ref: ArtefactRef,
+    ): SavedStoryboardPreview? {
+        val receipt = ref.receiptId
+        if (receipt == null || ref.format != "unreal.storyboard.media") return null
+        return shot.savedPreviews.singleOrNull { saved ->
+            saved.availability == "current" && saved.boardRevision == board.identity && saved.entryId == shot.id &&
+                saved.content.receiptId == receipt && saved.content.digest == ref.identity
         }
     }
 
