@@ -260,6 +260,23 @@ export interface RuntimeObservation {
     readonly captureKinds?: readonly string[];
     readonly availability?: string;
     readonly captureReviewRevisions?: Readonly<Record<string, string>>;
+    readonly availableTopics?: readonly string[];
+    readonly gameRecords?: readonly RuntimeGameRecord[];
+    readonly captureOptions?: readonly RuntimeCaptureOption[];
+}
+
+export interface RuntimeGameRecord {
+    readonly topic: string;
+    readonly ordinal: number;
+    readonly entity?: string;
+    readonly values: Readonly<Record<string, string>>;
+}
+
+export interface RuntimeCaptureOption {
+    readonly id: string;
+    readonly state: string;
+    readonly frame?: number;
+    readonly prerequisites: readonly Diagnostic[];
 }
 
 export interface RuntimeCapture {

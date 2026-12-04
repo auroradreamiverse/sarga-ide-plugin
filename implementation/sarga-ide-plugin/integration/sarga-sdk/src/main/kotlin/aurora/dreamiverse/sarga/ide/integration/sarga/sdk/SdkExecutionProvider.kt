@@ -102,6 +102,11 @@ internal class SdkExecutionProvider(
     override fun openNative(run: RunRef, tool: String, grant: ActionGrant): Result<Uri> =
         inspection.openNative(run, tool, grant)
 
+    override fun openSavedInsights(
+        ref: ArtefactRef,
+        grant: ActionGrant,
+    ): Result<Uri> = inspection.openSavedInsights(ref, grant)
+
     private fun supportsCompile(request: BuildRequest): Boolean =
         request.action == "compile" && missingCompileCommand == null &&
             request.target.dialect == SourceDialect.KOTLIN && request.variant == request.target.target &&

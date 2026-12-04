@@ -149,6 +149,12 @@ internal class SargaWorkflowRequests(
         target(request.run.build.target) { clients.execution.openNative(request.run, request.tool, request.grant) }
     }
 
+    @JsonRequest("runtime/openSavedInsights")
+    fun openSavedInsights(request: Confirmed<ArtefactRef>) =
+        operations.read {
+            target(request.selection.target) { clients.execution.openSavedInsights(request.selection, request.grant) }
+        }
+
     @JsonRequest("artefacts/list")
     fun artefacts(request: ArtefactQuery) = operations.read { creative(request.target) { it.artefacts(request) } }
 

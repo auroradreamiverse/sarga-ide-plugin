@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
@@ -65,13 +66,14 @@ internal class SdkNativeInspection(
         operation: SdkOperation<RuntimeCapture>,
     ): Result<RuntimeCapture> {
         val reviewed = checkNotNull(request.reviewedObservation)
-        if (request.kind !in reviewed.captureKinds) {
+        val query = request.query
+        val chosen = reviewed.captureOptions.singleOrNull { it.id == request.kind }
+        if (request.kind !in reviewed.captureKinds || chosen?.frame != query.captureFrame) {
             return sdkFailure(
                 "sdk.runtime-capture-kind",
                 "The selected runtime does not support ${request.kind} capture.",
             )
         }
-        val query = request.query
         val selected = SdkRunBinding(channel, query.run, query.world)
         return SdkRuntimeCapture(channel, selected).capture(reviewed, request.kind, operation)
     }
@@ -81,6 +83,20 @@ internal class SdkNativeInspection(
         tool: String,
         grant: ActionGrant,
     ): Result<Uri> = channel.unsupported("opening a native runtime inspector")
+
+    override fun openSavedInsights(
+        ref: ArtefactRef,
+        grant: ActionGrant,
+    ): Result<Uri> {
+        val target = ref.target
+        val approved = target?.let { grant.approvesSdkAction(it, "inspection.open-native", ref.identity) } == true
+        if (!approved || target?.workspace != channel.workspace) {
+            return sdkFailure("sdk.unapproved", "Approve the exact saved Insights trace.")
+        }
+        return runCatching { SdkRuntimeInsights(channel, ref).open() }.getOrElse {
+            sdkFailure("sdk.runtime-insights", it.message ?: it.javaClass.simpleName)
+        }
+    }
 
     private fun inspectNative(query: InspectionQuery): Result<RuntimeObservation> {
         val selected = SdkRunBinding(channel, query.run, query.world)
@@ -103,7 +119,8 @@ private fun CaptureRequest.hasReview(): Boolean =
 
 private fun RuntimeObservation.matches(query: InspectionQuery): Boolean =
     run == query.run && sequence == query.observedAt &&
-        (query.world == null || world == query.world) && entity == query.entity
+        (query.world == null || world == query.world) && entity == query.entity &&
+        (query.captureFrame == null || captureOptions.any { it.frame == query.captureFrame })
 
 private fun RuntimeObservation.hasSettings(): Boolean {
     val evidence =

@@ -9,6 +9,9 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
  * @property captureKinds Capture operations available for this checkpoint.
  * @property availability SDK-reported live, retained or saved checkpoint availability.
  * @property captureReviewRevisions SDK-issued revisions for the available capture selections.
+ * @property availableTopics Topics reported by the SDK for the selected observation.
+ * @property gameRecords Ordered game facts for the requested topic and entity scope.
+ * @property captureOptions Reviewed capture choices and per-choice prerequisites from the SDK.
  */
 data class RuntimeObservation(
     val run: RunRef,
@@ -24,4 +27,7 @@ data class RuntimeObservation(
     val captureKinds: List<String> = emptyList(),
     val availability: String? = null,
     val captureReviewRevisions: Map<String, String>? = null,
+    val availableTopics: Set<String> = emptySet(),
+    val gameRecords: List<RuntimeGameRecord> = emptyList(),
+    val captureOptions: List<RuntimeCaptureOption> = emptyList(),
 )

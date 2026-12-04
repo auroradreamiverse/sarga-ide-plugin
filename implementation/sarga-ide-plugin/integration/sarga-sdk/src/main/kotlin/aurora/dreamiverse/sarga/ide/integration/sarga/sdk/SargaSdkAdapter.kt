@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AnalysisResult
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
@@ -152,6 +153,18 @@ class SargaSdkAdapter(
             is Result.Failure -> opened
             is Result.Success -> opened.value.openNative(run, tool, grant)
         }
+
+    override fun openSavedInsights(
+        ref: ArtefactRef,
+        grant: ActionGrant,
+    ): Result<Uri> {
+        val target =
+            ref.target ?: return sdkFailure("sdk.runtime-receipt", "Choose a capture receipt with a Sarga target.")
+        return when (val selected = sessions.open(target)) {
+            is Result.Failure -> selected
+            is Result.Success -> SdkNativeInspection(selected.value).openSavedInsights(ref, grant)
+        }
+    }
 
     private fun execution(run: RunRef): Result<SdkExecutionProvider> {
         val target = run.build.target ?: return sdkFailure("sdk.run-unknown", "Choose a run with a bound Sarga target.")

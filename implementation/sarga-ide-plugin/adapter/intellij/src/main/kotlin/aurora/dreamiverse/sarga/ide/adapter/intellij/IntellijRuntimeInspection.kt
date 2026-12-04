@@ -85,6 +85,7 @@ internal class IntellijRuntimeInspection(
     private suspend fun openCapture(ref: ArtefactRef) {
         checkNotNull(ref.receiptId) { "The SDK did not return a capture receipt." }
         val capture = requests.query<ArtefactView>(ref, SargaWorkflowServer::artefact)
+        if (capture.ref.format == "sarga-unreal-insights" && offerInsights(capture.ref)) return
         if (capture.ref.format == "sarga-unreal-frame") {
             views.open(capture.ref.uri)
         } else {
@@ -92,12 +93,45 @@ internal class IntellijRuntimeInspection(
         }
     }
 
+    private suspend fun offerInsights(ref: ArtefactRef): Boolean {
+        val mode = requests.choose("Saved Insights Trace", listOf("Open in Unreal Insights", "View receipt")) { it }
+        if (mode != "Open in Unreal Insights") return mode == null
+        val target = checkNotNull(ref.target) { "The trace receipt does not identify a Sarga target." }
+        val grant =
+            requests.review(
+                target.workspace,
+                "inspection.open-native",
+                ref.identity,
+                "Open ${ref.receiptId} in Unreal Insights?\n${ref.identity}",
+            )
+        if (grant != null) {
+            val locator =
+                requests.query<String>(mapOf("selection" to ref, "grant" to grant)) { request ->
+                    (this as SargaRuntimeServer).openSavedInsights(request)
+                }
+            views.show("Unreal Insights capture", locator)
+        }
+        return true
+    }
+
     private suspend fun inspect(
         run: RunRef,
         receipt: String? = null,
     ) {
-        val observation = requests.query<RuntimeObservation>(query(run, receipt), SargaWorkflowServer::inspect)
+        val query =
+            query(run, receipt).let {
+                if (run.nativeBinding?.worldId != null) it.copy(topics = gameTopics) else it
+            }
+        val observation = requests.query<RuntimeObservation>(query, SargaWorkflowServer::inspect)
         views.show("Sarga runtime observation", wireJson.toJson(observation))
+        val entities = observation.gameRecords.mapNotNull { it.entity }.distinct()
+        if (entities.isNotEmpty()) {
+            requests.choose("Inspect an Observed SDK Entity", entities) { it }?.let { entity ->
+                val selection = query.copy(entity = entity, observedAt = observation.sequence)
+                val inspected = requests.query<RuntimeObservation>(selection, SargaWorkflowServer::inspect)
+                views.show("Sarga runtime entity", wireJson.toJson(inspected))
+            }
+        }
     }
 
     private suspend fun capture(
@@ -106,29 +140,56 @@ internal class IntellijRuntimeInspection(
     ) {
         val query = query(run)
         val reported = requests.query<RuntimeObservation>(query, SargaWorkflowServer::inspect)
-        checkNotNull(reported.revision) { "The SDK did not return a checkpoint revision to review." }
         val kinds = reported.captureKinds
         check(kinds.isNotEmpty()) { "The SDK reported no captures for this checkpoint." }
         val kind = kinds.singleOrNull() ?: requests.choose("Sarga Runtime Capture", kinds) { it } ?: return
+        val (selected, reviewed) = reviewFrame(query, reported, kind) ?: return
+        checkNotNull(reviewed.revision) { "The SDK did not return a checkpoint revision to review." }
         val role = run.nativeBinding?.roleId ?: run.role
-        val identity = listOfNotNull(role, reported.world, reported.profile).joinToString(" · ")
+        val identity = listOfNotNull(role, reviewed.world, reviewed.profile).joinToString(" · ")
         val grant =
             requests.review(
                 target.workspace,
                 "inspection.capture",
                 target.graphFingerprint,
-                "Save $kind for $identity, checkpoint ${reported.sequence}?",
-            ) ?: return
-        val request = CaptureRequest(query.copy(observedAt = reported.sequence), kind, null, grant, reported)
-        val output =
-            requests.run<RuntimeCapture>(
-                "Saving Sarga runtime evidence",
-                request,
-                send = SargaWorkflowServer::capture,
+                "Save $kind for $identity, checkpoint ${reviewed.sequence}?",
             )
-        val receipt = checkNotNull(output.artefact.receiptId) { "The SDK did not return a capture receipt." }
-        recent[receipt] = output
-        if (kind == "trace") inspect(run, receipt) else openCapture(output.artefact)
+        if (grant != null) {
+            val request = CaptureRequest(selected, kind, null, grant, reviewed)
+            val output =
+                requests.run<RuntimeCapture>(
+                    "Saving Sarga runtime evidence",
+                    request,
+                    send = SargaWorkflowServer::capture,
+                )
+            val receipt = checkNotNull(output.artefact.receiptId) { "The SDK did not return a capture receipt." }
+            recent[receipt] = output
+            if (kind == "trace") inspect(run, receipt) else openCapture(output.artefact)
+        }
+    }
+
+    private suspend fun reviewFrame(
+        query: InspectionQuery,
+        observation: RuntimeObservation,
+        kind: String,
+    ): Pair<InspectionQuery, RuntimeObservation>? {
+        val current = query.copy(observedAt = observation.sequence)
+        if (kind != "unreal-frame") return current to observation
+        return requests.text("Sarga Frame Index", "Leave empty to capture the current frame.", "")?.let { input ->
+            if (input.isBlank()) return@let current to observation
+            val frame = requireNotNull(input.toLongOrNull()?.takeIf { it >= 0 }) { "Enter a nonnegative frame index." }
+            val selected = current.copy(captureFrame = frame)
+            val reviewed = requests.query<RuntimeObservation>(selected, SargaWorkflowServer::inspect)
+            check(kind in reviewed.captureKinds) {
+                reviewed.captureOptions
+                    .firstOrNull { it.id == kind }
+                    ?.prerequisites
+                    .orEmpty()
+                    .joinToString("\n") { it.message }
+                    .ifBlank { "The SDK cannot capture this frame." }
+            }
+            selected to reviewed
+        }
     }
 
     private fun query(
@@ -139,5 +200,6 @@ internal class IntellijRuntimeInspection(
     private companion object {
         const val TRACE_FORMAT = "sarga-runtime-trace"
         val formats = setOf(TRACE_FORMAT, "sarga-unreal-log", "sarga-unreal-insights", "sarga-unreal-frame")
+        val gameTopics = setOf("boundary", "process", "source", "world", "entity", "visual", "gameplay", "replication")
     }
 }

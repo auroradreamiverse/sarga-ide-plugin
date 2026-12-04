@@ -1,7 +1,7 @@
 package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
 /** Projects visual state and hands off exact runtime evidence and native tool actions. */
-interface RuntimeInspectionPort {
+interface RuntimeInspectionPort : RuntimeInsightsAccess {
     fun inspect(query: InspectionQuery): Result<RuntimeObservation>
     fun capture(request: CaptureRequest): Operation<RuntimeCapture>
     fun compare(before: RuntimeCapture, after: RuntimeCapture): Result<ComparisonView>

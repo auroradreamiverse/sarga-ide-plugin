@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionValue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCaptureOption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
 import com.fasterxml.jackson.databind.JsonNode
 
@@ -17,12 +18,22 @@ internal class SdkRuntimeObservation(
 ) {
     fun read(query: InspectionQuery): Result<RuntimeObservation> {
         val topics = query.topics.ifEmpty { runtimeTraceTopics }
-        if (!runtimeTraceTopics.containsAll(topics)) {
+        if (!(runtimeTraceTopics + runtimeGameTopics).containsAll(topics)) {
             return sdkFailure(
                 "sdk.runtime-topic",
-                "The installed runtime reports boundary, process and generated source checkpoints.",
+                "Choose a supported runtime observation topic.",
             )
         }
+        return when (val verified = verifySavedReceipt(query)) {
+            is Result.Failure -> verified
+            is Result.Success -> inspect(query, topics)
+        }
+    }
+
+    private fun inspect(
+        query: InspectionQuery,
+        topics: Set<String>,
+    ): Result<RuntimeObservation> {
         val payload =
             buildMap {
                 put("binding", selected.binding())
@@ -30,10 +41,38 @@ internal class SdkRuntimeObservation(
                 query.observedAt?.let { put("observationSequence", it) }
                 query.entity?.let { put("entityId", it) }
                 query.recordedReceiptId?.let { put("recordedReceiptId", it) }
+                query.captureFrame?.let { put("captureFrame", it) }
             }
         return when (val response = requests.query("runtime.inspect", payload)) {
             is Result.Failure -> response
             is Result.Success -> Result.success(decode(query, topics, response.value))
+        }
+    }
+
+    private fun verifySavedReceipt(query: InspectionQuery): Result<Unit> {
+        val digest = query.recordedReceiptDigest ?: return Result.success(Unit)
+        val receiptId = checkNotNull(query.recordedReceiptId)
+        return when (
+            val opened =
+                requests.query(
+                    "receipts.open",
+                    mapOf(
+                        "receiptId" to receiptId,
+                        "expectedDigest" to digest,
+                    ),
+                )
+        ) {
+            is Result.Failure -> {
+                opened
+            }
+
+            is Result.Success -> {
+                val receipt = opened.value.required("receipt")
+                val current = sdkIdeText(opened.value, "availability") == "current"
+                val matches = sdkIdeText(receipt, "receiptId") == receiptId && sdkIdeText(receipt, "digest") == digest
+                require(current && matches) { "Sarga opened a different saved runtime receipt." }
+                Result.success(Unit)
+            }
         }
     }
 
@@ -56,7 +95,9 @@ internal class SdkRuntimeObservation(
         ) { "Sarga returned a different runtime observation." }
         val revision = sdkIdeText(native, "revision")
         val sequenceNumber = sequence.longValue()
-        val captureReviews = captureReviews(native, mode, sequenceNumber, profile, revision)
+        val options = SdkRuntimeRecords.options(native, query.captureFrame)
+        val captureReviews = captureReviews(native, mode, sequenceNumber, profile, revision, options)
+        val available = if (native.has("availableTopics")) native.strings("availableTopics").toSet() else topics
         return RuntimeObservation(
             query.run,
             selected.world,
@@ -71,6 +112,9 @@ internal class SdkRuntimeObservation(
             captureReviews?.keys?.toList() ?: captureKinds(query, mode, settings),
             native.path("availability").textValue(),
             captureReviews,
+            available,
+            SdkRuntimeRecords.game(query.copy(topics = topics), native),
+            options,
         )
     }
 
@@ -80,6 +124,7 @@ internal class SdkRuntimeObservation(
         sequence: Long,
         profile: String,
         revision: String,
+        options: List<RuntimeCaptureOption>,
     ): Map<String, String>? {
         if (mode != "live" || !native.has("captureOptions")) return null
         val reference = native.required("observation")
@@ -91,13 +136,7 @@ internal class SdkRuntimeObservation(
                 sdkIdeText(reference, "revision") == revision &&
                 ordinal.isIntegralNumber && ordinal.canConvertToLong() && ordinal.longValue() == sequence,
         ) { "Sarga reviewed a different runtime checkpoint or owner." }
-        return native
-            .items("captureOptions")
-            .filter { it.path("state").textValue() == "supported" }
-            .associate { option ->
-                require(option.path("version").asInt() == 1) { "Sarga returned an unsupported capture option version." }
-                sdkIdeText(option, "id") to sdkIdeText(option, "reviewRevision")
-            }
+        return options.mapNotNull { option -> option.reviewRevision?.let { option.id to it } }.toMap()
     }
 
     private fun captureKinds(

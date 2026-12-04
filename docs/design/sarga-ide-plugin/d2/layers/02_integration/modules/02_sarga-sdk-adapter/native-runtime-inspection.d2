@@ -56,3 +56,20 @@ SdkNativeInspection -> SdkRuntimeCapture: "saves the reviewed capture kind"
 SdkRuntimeObservation -> RuntimeObservation: "projects SDK evidence"
 SdkRuntimeCapture -> RuntimeCapture: "returns verified receipt"
 SdkRuntimeCapture -> RuntimeObservation: "pins approved checkpoint"
+
+SdkRuntimeRecords: "SdkRuntimeRecords" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ game(query, observation)": ""
+  "+ options(observation, frame)": ""
+}
+
+SdkRuntimeInsights: "SdkRuntimeInsights" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ open() → Result<Uri>": ""
+  "- review(receiptView)": ""
+  "- admit(saved, observation)": ""
+}
+SdkRuntimeObservation -> SdkRuntimeRecords: "projects SDK records and choices"
+SdkNativeInspection -> SdkRuntimeInsights: "reopens a pinned Insights receipt"

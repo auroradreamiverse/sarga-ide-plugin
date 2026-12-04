@@ -42,6 +42,11 @@ internal class SdkRuntimeCapture(
             put("observationSequence", reviewed.sequence)
             put("profileId", profile)
             put("settings", emptyMap<String, String>())
+            reviewed.entity?.let { put("entityId", it) }
+            reviewed.captureOptions
+                .singleOrNull { it.id == kind }
+                ?.frame
+                ?.let { put("frame", it) }
             put(
                 "review",
                 selected.approval(checkNotNull(selected.run.nativeRunId), captureReview ?: revision),
@@ -99,16 +104,21 @@ internal class SdkRuntimeCapture(
         val kind = sdkIdeText(result, "kind")
         val settings = result.settings("effectiveSettings")
         val sequence = result.required("sequence")
+        val frame = reviewed.captureOptions.singleOrNull { it.id == expectedKind }?.frame
+        val capture = record.path("runtimeCapture")
         require(
             kind == expectedKind && sequence.isIntegralNumber && sequence.longValue() == reviewed.sequence &&
                 settings == reviewed.settings && profile == reviewed.profile,
         ) { "Sarga returned a capture of a different runtime checkpoint." }
+        require(capture.nonnegativeLong("frame") == frame && capture.get("entityId")?.textValue() == reviewed.entity) {
+            "Sarga returned a capture for another frame or entity."
+        }
         val format = if (kind == "trace") RUNTIME_TRACE_FORMAT else "sarga-$kind"
         return RuntimeCapture(
             selected.run,
             artefact(record, terminal, producer, operationId, format),
             null,
-            null,
+            frame,
             profile,
             settings,
             kind,

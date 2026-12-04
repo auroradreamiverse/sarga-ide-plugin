@@ -59,6 +59,9 @@ internal class SargaLspClient(
 internal interface SargaRuntimeServer : SargaWorkflowServer {
     @JsonRequest("sarga/runtime/compare")
     fun compareCaptures(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/runtime/openSavedInsights")
+    fun openSavedInsights(request: JsonElement): CompletableFuture<JsonObject>
 }
 
 @Suppress("TooManyFunctions")
