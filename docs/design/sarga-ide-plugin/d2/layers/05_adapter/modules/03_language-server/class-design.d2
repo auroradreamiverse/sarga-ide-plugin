@@ -113,3 +113,21 @@ SargaWorkflowRequests -> SargaClientComposition: "bind selected target" {style.s
 SargaLanguageServer -> SargaDeliveryRequests: "delivery requests" {style.stroke-width: 2}
 SargaDeliveryRequests -> DeliveryStatusSelection: "status selection" {style.stroke-width: 2}
 SargaDeliveryRequests -> WorkflowOperations: "dispatch" {style.stroke-width: 2}
+
+SargaAuthoringRequests: "SargaAuthoringRequests" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ context(request)": ""
+  "+ preview(request)": ""
+}
+
+LspAuthoringEdits: "LspAuthoringEdits" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ context(source, range)": ""
+  "+ preview(source, document, request)": ""
+  "+ actions(source, document, range, only)": ""
+}
+SargaLanguageServer -> SargaAuthoringRequests: "versioned edit requests"
+SargaAuthoringRequests -> SargaTextDocumentService: "resolves the open document"
+SargaTextDocumentService -> LspAuthoringEdits: "projects SDK proposals"

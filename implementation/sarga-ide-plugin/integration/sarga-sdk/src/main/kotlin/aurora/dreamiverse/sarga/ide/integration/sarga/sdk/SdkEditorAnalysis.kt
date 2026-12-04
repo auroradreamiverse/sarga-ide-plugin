@@ -1,7 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AnalysisResult
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditorEditCandidate
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
@@ -11,13 +11,31 @@ import com.fasterxml.jackson.databind.JsonNode
 internal class SdkEditorAnalysis(
     private val channel: SdkConnection,
 ) {
-    fun analyse(source: SourceSnapshot): Result<AnalysisResult> {
+    fun analyse(
+        source: SourceSnapshot,
+        editDocuments: List<SourceSnapshot>?,
+    ): Result<AnalysisResult> {
+        val topics =
+            if (editDocuments == null) {
+                listOf("diagnostics", "classifications", "outline", "folds", "hints")
+            } else {
+                listOf("diagnostics", "editActions")
+            }
+        return analyse(source, editDocuments.orEmpty(), topics)
+    }
+
+    private fun analyse(
+        source: SourceSnapshot,
+        peers: List<SourceSnapshot>,
+        topics: List<String>,
+    ): Result<AnalysisResult> {
         val document = SdkEditorDocument(source).payload()
+        val related = peers.map { SdkEditorDocument(it).payload() }
         val payload =
             mapOf(
-                "documents" to listOf(document),
+                "documents" to (listOf(document) + related),
                 "documentUri" to document.getValue("uri"),
-                "topics" to listOf("diagnostics", "classifications", "outline", "folds", "hints"),
+                "topics" to topics,
             )
         return when (val reply = channel.editorRequest(source.target, "editor.analyze", payload)) {
             is Result.Failure -> reply
@@ -40,15 +58,7 @@ internal class SdkEditorAnalysis(
                 reply.sdkRecords("diagnostics").mapNotNull { item ->
                     val range = item.get("range")?.takeUnless(JsonNode::isNull)
                     if (range != null && !snapshot.owns(range)) return@mapNotNull null
-                    val authored = range?.let(snapshot::span)
-                    Diagnostic(
-                        item.sdkText("code"),
-                        item.sdkText("severity"),
-                        item.sdkText("message"),
-                        authored,
-                        null,
-                        null,
-                    )
+                    sdkIdeDiagnostic(item).copy(authored = range?.let(snapshot::span))
                 }
             Result.success(
                 AnalysisResult(
@@ -75,9 +85,28 @@ internal class SdkEditorAnalysis(
                     reply.sdkRecords("hints").map { item ->
                         SourceMatch(item.sdkText("label"), "hint", snapshot.span(item.required("range")), null)
                     },
+                    candidates(reply, snapshot),
                 ),
             )
         } catch (failure: IllegalArgumentException) {
             sdkFailure("sdk.editor-analysis", failure, "The SDK returned invalid analysis for this document version.")
+        }
+
+    private fun candidates(
+        reply: JsonNode,
+        snapshot: SdkEditorDocument,
+    ): List<EditorEditCandidate> =
+        if (reply.has("editCandidates")) {
+            reply.sdkRecords("editCandidates").map { row ->
+                EditorEditCandidate(
+                    row.sdkText("kind"),
+                    row.sdkText("id"),
+                    row.sdkText("label"),
+                    snapshot.span(row.required("range")),
+                    row.sdkText("symbolId"),
+                )
+            }
+        } else {
+            emptyList()
         }
 }

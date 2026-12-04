@@ -92,6 +92,8 @@ internal class LspCapabilities(
                     "formatting" to (doc.formatting?.dynamicRegistration to "editor.edits.preview"),
                     "rangeFormatting" to (doc.rangeFormatting?.dynamicRegistration to "editor.edits.preview"),
                     "rename" to ((versioned && doc.rename?.dynamicRegistration == true) to "editor.edits.preview"),
+                    "codeAction" to
+                        ((versioned && doc.codeAction?.dynamicRegistration == true) to "editor.edits.preview"),
                 )
             for ((name, feature) in features) {
                 val (supported, sdkOperation) = feature

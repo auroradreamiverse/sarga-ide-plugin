@@ -70,6 +70,7 @@ internal class SargaTextDocumentService(
 ) : TextDocumentService, AutoCloseable {
     private val documents = LspDocuments()
     private val mapping = LspSourceMapping(documents)
+    val authoringEdits = LspAuthoringEdits(authoring, mapping)
     private val evaluations = ConcurrentHashMap<URI, Evaluation>()
     private val gson = Gson()
 
@@ -290,11 +291,7 @@ internal class SargaTextDocumentService(
         request(params.textDocument.uri, emptyList()) { document, evaluation ->
             val range = document.positions.offsets(params.range) ?: return@request emptyList()
             if (!versionedEdits) return@request emptyList()
-            val plan =
-                edit(evaluation, "codeAction", null, range, gson.toJson(params.context)) ?: return@request emptyList()
-            val edits = mapping.workspaceEdit(plan.changes, document) ?: return@request emptyList()
-            if (plan.changes.isEmpty()) return@request emptyList()
-            listOf(Either.forRight(CodeAction("Apply Sarga changes").apply { edit = edits }))
+            authoringEdits.actions(evaluation.source, document, range, params.context.only.orEmpty())
         }
 
     private fun matches(
@@ -325,7 +322,11 @@ internal class SargaTextDocumentService(
         text: String?,
     ): EditPlan? = authoring.edit(SourceQuery(evaluation.source, action, offset, range, text, null)).value()
 
-    private fun <T> request(rawUri: String, empty: T, reader: (LspDocument, Evaluation) -> T): CompletableFuture<T> =
+    fun <T> request(
+        rawUri: String,
+        empty: T,
+        reader: (LspDocument, Evaluation) -> T,
+    ): CompletableFuture<T> =
         CompletableFutures.computeAsync(executor) { cancelled ->
             val document = uri(rawUri)?.let(documents::get) ?: return@computeAsync empty
             val evaluation = evaluate(document) ?: return@computeAsync empty
@@ -377,7 +378,10 @@ internal class SargaTextDocumentService(
         }
     }
 
-    private data class Evaluation(val source: SourceSnapshot, val result: Result<AnalysisResult>)
+    data class Evaluation(
+        val source: SourceSnapshot,
+        val result: Result<AnalysisResult>,
+    )
 
     companion object {
         val tokenTypes = listOf("namespace", "type", "class", "enum", "interface", "struct", "typeParameter", "parameter",

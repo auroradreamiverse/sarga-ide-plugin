@@ -171,14 +171,18 @@ internal fun sdkIdeDiagnostics(
 ): List<Diagnostic> {
     val records = envelope.required(field)
     require(records.isArray) { "Sarga returned an invalid diagnostic list." }
-    return records.map { node ->
-        val diagnostic = sdkDiagnostic(sdkIdeText(node, "code"), sdkIdeText(node, "message"))
-        diagnostic.copy(
-            severity = node.path("severity").textValue() ?: diagnostic.severity,
-            category = node.path("category").textValue(),
-            resolution = node.get("resolution")?.let(::sdkDiagnosticResolution),
-        )
-    }
+    return records.map(::sdkIdeDiagnostic)
+}
+
+internal fun sdkIdeDiagnostic(node: JsonNode): Diagnostic {
+    val diagnostic = sdkDiagnostic(sdkIdeText(node, "code"), sdkIdeText(node, "message"))
+    return diagnostic.copy(
+        severity = node.path("severity").textValue() ?: diagnostic.severity,
+        category = node.path("category").textValue(),
+        resolution = node.get("resolution")?.let(::sdkDiagnosticResolution),
+        diagnosticId = node.path("diagnosticId").textValue(),
+        fixIds = if (node.has("fixIds")) node.strings("fixIds") else emptyList(),
+    )
 }
 
 private fun sdkDiagnosticResolution(node: JsonNode): DiagnosticResolution {

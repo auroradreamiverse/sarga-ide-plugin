@@ -11,7 +11,10 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 
-class AnalysisService(private val language: SdkLanguageAccess) : AnalysisPort {
+/** Validates the selected SDK’s authoring results against the current editor snapshots. */
+class AnalysisService(
+    private val language: SdkLanguageAccess,
+) : AnalysisPort {
     private val snapshots = DocumentSnapshots()
     private val edits = EditValidator()
 
@@ -21,7 +24,10 @@ class AnalysisService(private val language: SdkLanguageAccess) : AnalysisPort {
         return evaluate(source, { language.analyse(source) }) { result -> validateAnalysis(source, result, snapshots) }
     }
 
-    override fun symbols(source: SourceSnapshot, offset: Int): Result<SemanticContext> {
+    override fun symbols(
+        source: SourceSnapshot,
+        offset: Int,
+    ): Result<SemanticContext> {
         if (!source.text.containsOffset(offset)) return invalidPosition()
         return evaluate(source, { language.symbols(source, offset) }) { context ->
             edits.validateSymbols(source, offset, context, snapshots)
@@ -33,7 +39,18 @@ class AnalysisService(private val language: SdkLanguageAccess) : AnalysisPort {
         val source = query.source
         val scoped = query.copy(relatedDocuments = snapshots.relatedTo(source))
         return evaluate(source, { language.navigate(scoped) }) { page ->
-            Result.success(page.copy(items = page.items.filter { snapshots.matches(source.target.workspace, it.source) }))
+            Result.success(
+                page.copy(items = page.items.filter { snapshots.matches(source.target.workspace, it.source) }),
+            )
+        }
+    }
+
+    override fun editContext(query: SourceQuery): Result<AnalysisResult> {
+        if (!validQuery(query)) return invalidPosition()
+        val source = query.source
+        val peers = snapshots.relatedTo(source)
+        return evaluate(source, { language.analyse(source, peers) }) { result ->
+            validateAnalysis(source, result, snapshots)
         }
     }
 
@@ -78,7 +95,9 @@ internal fun validateAnalysis(
     snapshots: DocumentSnapshots,
 ): Result<AnalysisResult> {
     val annotations = result.semanticTokens + result.outline + result.hints
-    val spans = result.diagnostics.mapNotNull { it.authored } + annotations.map { it.source }
+    val spans =
+        result.diagnostics.mapNotNull { it.authored } + annotations.map { it.source } +
+            result.editCandidates.map { it.source }
     if (result.source != source ||
         result.folds.any { !source.text.containsRange(it) } ||
         spans.any { !snapshots.matches(source.target.workspace, it) }
@@ -89,4 +108,7 @@ internal fun validateAnalysis(
 }
 
 internal fun invalidAnalysisResult(): Result.Failure =
-    analysisFailure("analysis.invalid-result", "The SDK returned annotations for a different source revision or invalid ranges.")
+    analysisFailure(
+        "analysis.invalid-result",
+        "The SDK returned annotations for a different source revision or invalid ranges.",
+    )

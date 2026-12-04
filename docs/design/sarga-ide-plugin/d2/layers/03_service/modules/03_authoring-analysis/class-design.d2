@@ -12,6 +12,7 @@ AnalysisService: "AnalysisService" {
   "+ update(source) → Result<AnalysisResult>": ""
   "+ symbols(source, offset) → Result<SemanticContext>": ""
   "+ navigate(query) → Result<Page<SourceMatch>>": ""
+  "+ editContext(query) → Result<AnalysisResult>": ""
   "+ edit(query) → Result<EditPlan>": ""
   "+ close(source) → Unit": ""
 }
@@ -40,6 +41,7 @@ AnalysisPort: "«interface»\nAnalysisPort" {
   "+ update(source) → Result<AnalysisResult>": ""
   "+ symbols(source, offset) → Result<SemanticContext>": ""
   "+ navigate(query) → Result<Page<SourceMatch>>": ""
+  "+ editContext(query) → Result<AnalysisResult>": ""
   "+ edit(query) → Result<EditPlan>": ""
   "+ close(source) → Unit": ""
 }

@@ -12,6 +12,10 @@ data class Diagnostic(
     val category: String? = null,
     /** Explicit SDK or Gradle recovery offered by the provider. */
     val resolution: DiagnosticResolution? = null,
+    /** Compiler-issued identity for this diagnostic in the exact editor snapshot. */
+    val diagnosticId: String? = null,
+    /** Reviewed quick fixes offered for this diagnostic. */
+    val fixIds: List<String> = emptyList(),
 )
 
 /**

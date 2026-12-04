@@ -8,6 +8,7 @@ AuthoringClientApi: "«interface»\nAuthoringClientApi" {
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ update(source) → Result<AnalysisResult>": ""
   "+ navigate(query) → Result<Page<SourceMatch>>": ""
+  "+ editContext(query) → Result<AnalysisResult>": ""
   "+ edit(query) → Result<EditPlan>": ""
   "+ complete(source, offset) → Result<CompletionResult>": ""
   "+ resolve(source, offset, id) → Result<CompletionItem>": ""

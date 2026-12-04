@@ -72,6 +72,7 @@ internal class SdkEditorNavigation(
                     item.sdkText("kind"),
                     document.span(range),
                     item.sdkText("relationship"),
+                    item.sdkText("symbolId"),
                 )
             }
         val highlightsOnly = query.action == "documentHighlight"

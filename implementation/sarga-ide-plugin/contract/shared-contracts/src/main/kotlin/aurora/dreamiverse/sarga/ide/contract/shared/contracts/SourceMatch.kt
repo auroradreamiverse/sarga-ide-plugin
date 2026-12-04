@@ -6,4 +6,6 @@ data class SourceMatch(
     val kind: String,
     val source: SourceSpan,
     val detail: String?,
+    /** SDK symbol identity tied to the source and graph revision. */
+    val symbolId: String? = null,
 )

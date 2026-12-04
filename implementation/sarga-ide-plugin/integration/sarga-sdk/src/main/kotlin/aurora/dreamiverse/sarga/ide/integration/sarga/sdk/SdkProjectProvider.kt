@@ -33,11 +33,12 @@ internal class SdkProjectProvider(
         }
     }
 
-    override fun analyse(source: SourceSnapshot): Result<AnalysisResult> =
-        if ("ide" in
-            channel.commands
-        ) {
-            SdkEditorAnalysis(channel).analyse(source)
+    override fun analyse(
+        source: SourceSnapshot,
+        editDocuments: List<SourceSnapshot>?,
+    ): Result<AnalysisResult> =
+        if ("ide" in channel.commands) {
+            SdkEditorAnalysis(channel).analyse(source, editDocuments)
         } else {
             channel.unsupported("live source analysis")
         }

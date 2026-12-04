@@ -67,3 +67,39 @@ LspDocuments -> LspDocument: "tracks"
 LspDocument -> Utf16Positions: "indexes"
 WorkflowRequest -> WorkflowProgress: "progress notification"
 WorkflowRequest -> WorkflowReply: "terminal response"
+
+AuthoringEditContextRequest: "AuthoringEditContextRequest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ uri: String": ""
+  "+ version: Int": ""
+  "+ range: Range": ""
+}
+
+AuthoringEditContext: "AuthoringEditContext" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ diagnostics: List<Diagnostic>": ""
+  "+ candidates: List<EditorEditCandidate>": ""
+  "+ symbol: SourceMatch?": ""
+}
+
+AuthoringEditRequest: "AuthoringEditRequest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ uri: String": ""
+  "+ version: Int": ""
+  "+ action: String": ""
+  "+ range: Range": ""
+  "+ selection: EditorActionSelection": ""
+}
+
+AuthoringEditPreview: "AuthoringEditPreview" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ edit: WorkspaceEdit": ""
+  "+ revision: String?": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+AuthoringEditContextRequest -> AuthoringEditContext: "returns SDK edit candidates"
+AuthoringEditRequest -> AuthoringEditPreview: "returns a versioned workspace edit"

@@ -23,6 +23,8 @@ class AuthoringClient(
 
     override fun navigate(query: SourceQuery): Result<Page<SourceMatch>> = analysis.navigate(query)
 
+    override fun editContext(query: SourceQuery): Result<AnalysisResult> = analysis.editContext(query)
+
     override fun edit(query: SourceQuery): Result<EditPlan> = analysis.edit(query)
 
     override fun complete(source: SourceSnapshot, offset: Int): Result<CompletionResult> =

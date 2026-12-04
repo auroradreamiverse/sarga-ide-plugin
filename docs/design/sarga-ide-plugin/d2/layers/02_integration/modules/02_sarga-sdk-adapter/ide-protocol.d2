@@ -7,7 +7,7 @@ SdkProjectProvider: "SdkProjectProvider" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ capabilities(target) → Result<CapabilitySet>": ""
-  "+ analyse(source) → Result<AnalysisResult>": ""
+  "+ analyse(source, editDocuments) → Result<AnalysisResult>": ""
   "+ symbols(source, offset) → Result<SemanticContext>": ""
   "+ navigate(query) → Result<Page<SourceMatch>>": ""
   "+ edit(query) → Result<EditPlan>": ""
@@ -19,7 +19,7 @@ Editor: "Source tools" {
   SdkEditorAnalysis: "SdkEditorAnalysis" {
     shape: class
     style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-    "+ analyse(source) → Result<AnalysisResult>": ""
+    "+ analyse(source, editDocuments) → Result<AnalysisResult>": ""
     "- project(source, reply) → Result<AnalysisResult>": ""
   }
 
@@ -43,6 +43,7 @@ Editor: "Source tools" {
     shape: class
     style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
     "+ preview(query) → Result<EditPlan>": ""
+    "- selectedFields(query, documents)": ""
     "- changes(reply, documents) → List<SourceEdit>": ""
   }
 }

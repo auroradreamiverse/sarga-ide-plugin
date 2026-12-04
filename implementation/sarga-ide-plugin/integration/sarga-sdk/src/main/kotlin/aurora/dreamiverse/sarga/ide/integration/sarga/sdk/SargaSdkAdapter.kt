@@ -60,8 +60,10 @@ class SargaSdkAdapter(
             SdkConnection.query(sessions.executable(request.sdk), scratch, arguments)
         }
 
-    override fun analyse(source: SourceSnapshot): Result<AnalysisResult> =
-        language(source.target) { it.analyse(source) }
+    override fun analyse(
+        source: SourceSnapshot,
+        editDocuments: List<SourceSnapshot>?,
+    ): Result<AnalysisResult> = language(source.target) { it.analyse(source, editDocuments) }
 
     override fun symbols(source: SourceSnapshot, offset: Int): Result<SemanticContext> =
         language(source.target) { it.symbols(source, offset) }

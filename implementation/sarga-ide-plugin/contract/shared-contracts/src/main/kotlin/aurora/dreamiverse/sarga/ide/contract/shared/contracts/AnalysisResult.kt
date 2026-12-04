@@ -8,4 +8,6 @@ data class AnalysisResult(
     val folds: List<Range>,
     val outline: List<SourceMatch>,
     val hints: List<SourceMatch>,
+    /** Compiler-proposed refactoring inputs for the selected document. */
+    val editCandidates: List<EditorEditCandidate> = emptyList(),
 )

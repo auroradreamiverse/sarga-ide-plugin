@@ -49,6 +49,7 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -110,7 +111,7 @@ class LspAuthoringRoundTripIntegrationTest {
         val document = TextDocumentIdentifier(path.toUri().toString())
         session { server, editor ->
             selectProject(server, editor, project, authoringCapabilities(supportsVersionedEdits = false))
-            registeredAuthoringFeatures(editor, AUTHORING_FEATURES - "rename")
+            registeredAuthoringFeatures(editor, AUTHORING_FEATURES - setOf("rename", "codeAction"))
             val service = server.textDocumentService
             service.didOpen(
                 DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, source)),
@@ -122,6 +123,40 @@ class LspAuthoringRoundTripIntegrationTest {
             val action = CodeActionParams(document, selection, CodeActionContext(emptyList()))
             assertTrue(await(service.codeAction(action)).isEmpty())
             assertEquals(saved, Files.readString(path))
+        }
+    }
+
+    @Nested
+    inner class NativeCodeActions {
+        @Test
+        fun returnsVersionedGeneratedMemberThroughStandardCodeAction() {
+            val project = scaffoldAuthoringProject(sandbox).toRealPath()
+            val path = project.resolve("src/main/sarga/example/Main.sarga")
+            val saved = Files.readString(path)
+            val source = saved + "\ninterface BandTitle { fun title(): String }\nclass BandShot : BandTitle { }\n"
+            val document = TextDocumentIdentifier(path.toUri().toString())
+            session { server, editor ->
+                selectProject(server, editor, project)
+                registeredAuthoringFeatures(editor)
+                val service = server.textDocumentService
+                service.didOpen(
+                    DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, source)),
+                )
+                assertEquals(SOURCE_VERSION, editor.diagnostics.next().version)
+                val start = source.lastIndexOf("BandShot")
+                val selection = Range(position(source, start), position(source, start + "BandShot".length))
+                val requested =
+                    CodeActionParams(document, selection, CodeActionContext(emptyList(), listOf("refactor")))
+                val action = await(service.codeAction(requested)).single().right
+                assertEquals("Generate title", action.title)
+                val edit =
+                    action.edit.documentChanges
+                        .single()
+                        .left
+                assertEquals(SOURCE_VERSION, edit.textDocument.version)
+                assertTrue(edit.edits.any { "override fun title(): String" in it.left.newText })
+                assertEquals(saved, Files.readString(path))
+            }
         }
     }
 
@@ -385,7 +420,7 @@ class LspAuthoringRoundTripIntegrationTest {
 
 private fun authoringCapabilities(supportsVersionedEdits: Boolean): ClientCapabilities {
     val textDocument =
-        (AUTHORING_FEATURES + "codeAction").associateWith { feature ->
+        AUTHORING_FEATURES.associateWith { feature ->
             if (feature == "completion") {
                 mapOf("dynamicRegistration" to true, "completionItem" to mapOf("snippetSupport" to true))
             } else {
@@ -585,6 +620,7 @@ private val AUTHORING_FEATURES =
         "definition",
         "hover",
         "rename",
+        "codeAction",
         "documentSymbol",
         "rangeFormatting",
         "signatureHelp",

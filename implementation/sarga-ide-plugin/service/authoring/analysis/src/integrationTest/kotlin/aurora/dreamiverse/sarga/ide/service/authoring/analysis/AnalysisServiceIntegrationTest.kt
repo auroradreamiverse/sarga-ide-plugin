@@ -100,14 +100,16 @@ class AnalysisServiceIntegrationTest {
             val deliver = CountDownLatch(1)
             val language =
                 object : SdkLanguageAccess by sdk {
-                    override fun analyse(source: SourceSnapshot) =
-                        sdk.analyse(source).also { result ->
-                            value(result)
-                            received.countDown()
-                            check(
-                                deliver.await(EDITOR_TIMEOUT_SECONDS, TimeUnit.SECONDS),
-                            ) { "The editor did not release its pending analysis." }
-                        }
+                    override fun analyse(
+                        source: SourceSnapshot,
+                        editDocuments: List<SourceSnapshot>?,
+                    ) = sdk.analyse(source, editDocuments).also { result ->
+                        value(result)
+                        received.countDown()
+                        check(
+                            deliver.await(EDITOR_TIMEOUT_SECONDS, TimeUnit.SECONDS),
+                        ) { "The editor did not release its pending analysis." }
+                    }
                 }
             val service = AnalysisService(language)
             val executor = Executors.newSingleThreadExecutor()
