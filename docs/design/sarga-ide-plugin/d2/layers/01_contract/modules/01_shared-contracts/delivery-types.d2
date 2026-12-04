@@ -70,6 +70,7 @@ NativeDeliveryPlan: "«record»\nNativeDeliveryPlan" {
   "+ actionId: String": ""
   "+ variantId: String": ""
   "+ packages: List<DeliveryPackage>": ""
+  "+ packageManifests: List<DeliveryPackageManifest>": ""
 }
 
 DeliveryPackage: "«record»\nDeliveryPackage" {
@@ -93,3 +94,13 @@ NativeDeliveryReceipt: "«record»\nNativeDeliveryReceipt" {
 DeliveryPlan -> NativeDeliveryPlan: "SDK review"
 NativeDeliveryPlan -> DeliveryPackage: "exact inputs"
 DeliveryReceipt -> NativeDeliveryReceipt: "journal and provider IDs"
+
+DeliveryPackageManifest: "DeliveryPackageManifest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ kind and package receipt": ""
+  "+ target and build identity": ""
+  "+ compatible base": ""
+  "+ content chunks and dependencies": ""
+}
+NativeDeliveryPlan -> DeliveryPackageManifest: "reviewed evidence"

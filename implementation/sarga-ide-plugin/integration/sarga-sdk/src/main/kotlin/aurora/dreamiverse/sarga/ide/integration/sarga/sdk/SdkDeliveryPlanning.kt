@@ -1,8 +1,13 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryBaseBuild
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryBuildIdentity
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryChannel
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryContentEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPackage
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPackageKind
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPackageManifest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeDeliveryPlan
@@ -180,9 +185,50 @@ internal class SdkDeliveryPlanning(
             reported,
             sdkIdeText(row, "planRevision"),
             sdkIdeDiagnostics(row, "prerequisites"),
-            native = NativeDeliveryPlan(sdkIdeText(row, "planId"), action, variant, packages),
+            native = NativeDeliveryPlan(
+                sdkIdeText(row, "planId"),
+                action,
+                variant,
+                packages,
+                decodeManifests(row, packages, scope.target.sdkTargetId()),
+            ),
         )
     }
+
+    private fun decodeManifests(
+        record: JsonNode,
+        packages: List<DeliveryPackage>,
+        targetId: String,
+    ): List<DeliveryPackageManifest> {
+        val byReceipt = packages.associateBy { it.receiptId }
+        if (!record.has("packageManifests")) return emptyList()
+        return record.items("packageManifests").map { row ->
+            val receiptId = sdkIdeText(row, "receiptId")
+            val digest = sdkIdeText(row, "digest")
+            val kind = DeliveryPackageKind.entries.single { it.wireId == sdkIdeText(row, "kind") }
+            require(row.required("schemaVersion").intValue() == 1 && sdkIdeText(row, "targetId") == targetId &&
+                byReceipt[receiptId]?.digest == digest && byReceipt[receiptId]?.format == "sarga-delivery-manifest"
+            ) { "Sarga returned manifest evidence for a different package or target." }
+            val base = row.get("base")?.let {
+                DeliveryBaseBuild(sdkIdeText(it, "receiptId"), sdkIdeText(row, "baseDigest"), it.deliveryBuild())
+            }
+            require((base == null) == (kind == DeliveryPackageKind.APPLICATION))
+            val content = row.items("content").map { entry ->
+                val selected = sdkIdeText(entry, "receiptId")
+                val entryDigest = sdkIdeText(entry, "digest")
+                val size = entry.required("byteSize")
+                require(byReceipt[selected]?.digest == entryDigest && size.isIntegralNumber && size.canConvertToLong() &&
+                    size.longValue() >= 0
+                ) { "Sarga returned manifest content outside the reviewed packages." }
+                DeliveryContentEntry(sdkIdeText(entry, "chunkId"), selected, entryDigest, size.longValue(),
+                    entry.strings("dependencies"))
+            }
+            DeliveryPackageManifest(receiptId, digest, kind, targetId, row.required("identity").deliveryBuild(), base, content)
+        }.also { require(it.map(DeliveryPackageManifest::receiptId).distinct().size == it.size) }
+    }
+
+    private fun JsonNode.deliveryBuild() =
+        DeliveryBuildIdentity(sdkIdeText(this, "clientId"), sdkIdeText(this, "buildId"), sdkIdeText(this, "version"))
 
     private fun decodeChannel(
         scope: SdkBuildScope,
