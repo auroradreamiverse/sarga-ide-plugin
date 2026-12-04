@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { copyFile, cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { promisify } from "node:util";
 
 const execute = promisify(execFile);
@@ -15,6 +15,7 @@ export async function verifyAuthoringHost(
     const source = (await readFile(main, "utf8"))
         .replaceAll("aurora.dreamiverse.sarga.creative.foundation.", "aurora.dreamiverse.sarga.libraries.foundation.");
     await writeFile(main, source + "\nfun shadeValue() = 1\nfun studioShade() = shadeValue()\n");
+    const workspace = await authoringWorkspace(profile, project);
     const companion = join(profile, "authoring-test");
     const user = join(profile, "ui");
     const settings = join(user, "User");
@@ -34,13 +35,13 @@ export async function verifyAuthoringHost(
             "window.dialogStyle": "custom",
             "editor.wordBasedSuggestions": "off",
         })),
-        ...["AuthoringHostEntry.js", "WorkbenchSelection.js"].map(file =>
+        ...["AuthoringHostEntry.js", "WorkbenchSelection.js", "verifyCreativeWorkflow.js"].map(file =>
             copyFile(join(__dirname, file), join(companion, file)),
         ),
     ]);
     const result = join(profile, "authoring-result.json");
     await execute(executable, [
-        project,
+        workspace,
         "--user-data-dir", user,
         "--extensions-dir", join(profile, "authoring-extensions"),
         "--skip-welcome", "--skip-release-notes", "--disable-updates", "--disable-workspace-trust",
@@ -56,7 +57,24 @@ export async function verifyAuthoringHost(
         maxBuffer: 2 * 1024 * 1024,
         timeout: 180_000,
     });
-    const outcome = JSON.parse(await readFile(result, "utf8")) as { passed: boolean; details?: string };
+    const outcome = JSON.parse(await readFile(result, "utf8")) as { passed: boolean; creative?: boolean; details?: string };
     if (!outcome.passed) throw new Error(outcome.details ?? "SDK authoring verification failed.");
     console.log("Verified real Sarga import approval, completion, navigation, hover, semantic tokens, and unsaved diagnostics in VS Code.");
+    if (outcome.creative) console.log("Verified the LotusRing pipeline, storyboard, and hero preview in VS Code.");
+    else if (process.env.SARGA_VSCODE_LOTUS_PROJECT) throw new Error("The LotusRing editor checks were not run.");
+}
+
+
+async function authoringWorkspace(profile: string, project: string): Promise<string> {
+    const source = process.env.SARGA_VSCODE_LOTUS_PROJECT;
+    if (!source) return project;
+    const lotus = join(profile, "LotusRing");
+    const ignored = new Set([".git", ".gradle", "build"]);
+    await cp(source, lotus, {
+        recursive: true,
+        filter: file => !ignored.has(basename(file)),
+    });
+    const workspace = join(profile, "authoring.code-workspace");
+    await writeFile(workspace, JSON.stringify({ folders: [{ path: project }, { path: lotus }] }));
+    return workspace;
 }

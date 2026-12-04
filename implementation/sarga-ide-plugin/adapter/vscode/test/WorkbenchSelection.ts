@@ -23,7 +23,8 @@ export async function chooseQuickPickItem(portFile: string, title: string, label
     const expression = `[...document.querySelectorAll('.quick-input-widget')].some(widget => {
         if (!widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)})) return false;
         const row = [...widget.querySelectorAll('[role="option"], .monaco-list-row')].find(item =>
-            item.querySelector('.monaco-highlighted-label')?.textContent.trim() === ${JSON.stringify(label)});
+            [...item.querySelectorAll('.monaco-highlighted-label, .label-description')].some(text =>
+                text.textContent.trim() === ${JSON.stringify(label)}));
         if (!row) return false;
         row.click();
         return true;

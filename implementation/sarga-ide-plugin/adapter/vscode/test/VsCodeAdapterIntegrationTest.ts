@@ -39,7 +39,11 @@ export async function run(): Promise<void> {
         await verifyDebugStartup(plugin.extensionPath, folders[0].uri);
     }
 
-    await writeFile(join(kotlin, "gradle.properties"), "sarga.dialect=java\n");
+    const properties = join(kotlin, "gradle.properties");
+    await writeFile(properties, "sarga.dialect=kotlin,java\n");
+    await waitFor(() => languageOf(source) === "sarga");
+    assert.equal(languageOf(other), "sarga-java");
+    await writeFile(properties, "sarga.dialect=java\n");
     await waitFor(() => languageOf(source) === "sarga-java");
     assert.equal(languageOf(other), "sarga-java");
 }

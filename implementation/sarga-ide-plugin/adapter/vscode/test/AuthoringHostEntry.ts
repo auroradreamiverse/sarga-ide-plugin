@@ -3,19 +3,21 @@ import { writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import * as vscode from "vscode";
 import { chooseDialogButton, chooseQuickPickItem } from "./WorkbenchSelection";
+import { verifyCreativeWorkflow } from "./verifyCreativeWorkflow";
 
 export async function activate(): Promise<void> {
     const result = process.env.SARGA_TEST_AUTHORING_RESULT;
     if (!result) throw new Error("Missing isolated authoring test result path.");
     try {
-        const [project] = vscode.workspace.workspaceFolders ?? [];
+        const [project, lotus] = vscode.workspace.workspaceFolders ?? [];
         const authored = process.env.SARGA_TEST_AUTHORED_SOURCE;
         const portFile = process.env.SARGA_TEST_EDITOR_PORT_FILE;
         const plugin = vscode.extensions.getExtension("auroradreamiverse.sarga-ide-plugin");
         assert.ok(project && authored && portFile && plugin);
         await plugin.activate();
         await verifySdkAuthoring(project.uri, vscode.Uri.file(authored), portFile);
-        await writeFile(result, JSON.stringify({ passed: true }));
+        if (lotus) await verifyCreativeWorkflow(lotus.uri, portFile);
+        await writeFile(result, JSON.stringify({ passed: true, creative: !!lotus }));
     } catch (failure) {
         const details = failure instanceof Error ? failure.stack ?? failure.message : String(failure);
         await writeFile(result, JSON.stringify({ passed: false, details }));
