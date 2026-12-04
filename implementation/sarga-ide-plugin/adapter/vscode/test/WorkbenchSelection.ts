@@ -1,0 +1,84 @@
+import { readFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
+
+interface DebugTarget {
+    readonly type: string;
+    readonly url: string;
+    readonly webSocketDebuggerUrl?: string;
+}
+
+export async function chooseDialogButton(portFile: string, title: string, label: string): Promise<void> {
+    const expression = `[...document.querySelectorAll('[role="dialog"]')].some(dialog => {
+        if (!dialog.textContent.includes(${JSON.stringify(title)})) return false;
+        const button = [...dialog.querySelectorAll('button, [role="button"]')]
+            .find(item => item.textContent.trim() === ${JSON.stringify(label)});
+        if (!button) return false;
+        button.click();
+        return true;
+    })`;
+    await select(portFile, expression, `button "${label}" for "${title}"`);
+}
+
+export async function chooseQuickPickItem(portFile: string, title: string, label: string): Promise<void> {
+    const expression = `[...document.querySelectorAll('.quick-input-widget')].some(widget => {
+        if (!widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)})) return false;
+        const row = [...widget.querySelectorAll('[role="option"], .monaco-list-row')].find(item =>
+            item.querySelector('.monaco-highlighted-label')?.textContent.trim() === ${JSON.stringify(label)});
+        if (!row) return false;
+        row.click();
+        return true;
+    })`;
+    await select(portFile, expression, `item "${label}" for "${title}"`);
+}
+
+async function select(portFile: string, expression: string, selection: string): Promise<void> {
+    const socketAddress = await workbenchDebugger(portFile);
+    const socket = new WebSocket(socketAddress);
+    try {
+        await new Promise<void>((complete, fail) => {
+            socket.addEventListener("open", () => complete(), { once: true });
+            socket.addEventListener("error", () => fail(new Error("Cannot connect to the isolated editor.")), { once: true });
+        });
+        const deadline = Date.now() + 15_000;
+        for (let id = 1; Date.now() < deadline; id++) {
+            if (await evaluate(socket, id, expression)) return;
+            await delay(50);
+        }
+        throw new Error(`The isolated editor did not show the ${selection}.`);
+    } finally {
+        socket.close();
+    }
+}
+
+async function workbenchDebugger(portFile: string): Promise<string> {
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+        const port = Number((await readFile(portFile, "utf8").catch(() => "")).split("\n")[0]);
+        if (Number.isInteger(port) && port > 0) {
+            const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+            const targets = await response.json() as DebugTarget[];
+            const page = targets.find(target => target.type === "page" && target.url.includes("workbench.html"));
+            if (page?.webSocketDebuggerUrl) return page.webSocketDebuggerUrl;
+        }
+        await delay(50);
+    }
+    throw new Error("Cannot find the isolated VS Code workbench.");
+}
+
+function evaluate(socket: WebSocket, id: number, expression: string): Promise<boolean> {
+    return new Promise((complete, fail) => {
+        const timeout = setTimeout(() => {
+            socket.removeEventListener("message", receive);
+            fail(new Error("The isolated workbench did not reply."));
+        }, 5_000);
+        function receive(event: MessageEvent): void {
+            const reply = JSON.parse(String(event.data)) as { id?: number; result?: { result?: { value?: boolean } } };
+            if (reply.id !== id) return;
+            clearTimeout(timeout);
+            socket.removeEventListener("message", receive);
+            complete(reply.result?.result?.value === true);
+        }
+        socket.addEventListener("message", receive);
+        socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true } }));
+    });
+}

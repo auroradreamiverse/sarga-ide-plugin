@@ -1,0 +1,85 @@
+import { strict as assert } from "node:assert";
+import { writeFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
+import * as vscode from "vscode";
+import { chooseDialogButton, chooseQuickPickItem } from "./WorkbenchSelection";
+
+export async function activate(): Promise<void> {
+    const result = process.env.SARGA_TEST_AUTHORING_RESULT;
+    if (!result) throw new Error("Missing isolated authoring test result path.");
+    try {
+        const [project] = vscode.workspace.workspaceFolders ?? [];
+        const authored = process.env.SARGA_TEST_AUTHORED_SOURCE;
+        const portFile = process.env.SARGA_TEST_EDITOR_PORT_FILE;
+        const plugin = vscode.extensions.getExtension("auroradreamiverse.sarga-ide-plugin");
+        assert.ok(project && authored && portFile && plugin);
+        await plugin.activate();
+        await verifySdkAuthoring(project.uri, vscode.Uri.file(authored), portFile);
+        await writeFile(result, JSON.stringify({ passed: true }));
+    } catch (failure) {
+        const details = failure instanceof Error ? failure.stack ?? failure.message : String(failure);
+        await writeFile(result, JSON.stringify({ passed: false, details }));
+    } finally {
+        await vscode.commands.executeCommand("workbench.action.quit");
+    }
+}
+
+async function verifySdkAuthoring(project: vscode.Uri, uri: vscode.Uri, portFile: string): Promise<void> {
+    const document = await vscode.workspace.openTextDocument(uri);
+    const editor = await vscode.window.showTextDocument(document);
+    const approve = chooseDialogButton(portFile, "Import the selected Sarga project?", "Approve");
+    await Promise.all([approve, vscode.commands.executeCommand("sarga.importProject", project)]);
+    const pick = chooseQuickPickItem(portFile, "Sarga target", ": · main");
+    await Promise.all([pick, vscode.commands.executeCommand("sarga.selectTarget", uri)]);
+    const source = editor.document.getText();
+    const position = editor.document.positionAt(source.lastIndexOf("shadeValue") + 1);
+    const deadline = Date.now() + 15_000;
+    let labels: string[] = [];
+    while (Date.now() < deadline) {
+        const completions = await vscode.commands.executeCommand<vscode.CompletionList>(
+            "vscode.executeCompletionItemProvider", uri, position,
+        );
+        labels = (completions?.items ?? []).map(item => typeof item.label === "string" ? item.label : item.label.label);
+        if (labels.includes("shadeValue")) break;
+        await delay(50);
+    }
+    assert.ok(labels.includes("shadeValue"),
+        `Sarga suggestions for ${editor.document.languageId} were ${labels.slice(0, 20).join(", ")}`);
+    const definitions = await vscode.commands.executeCommand<vscode.Location[]>(
+        "vscode.executeDefinitionProvider", uri, position,
+    );
+    assert.ok(definitions.some(entry =>
+        entry.uri.toString() === uri.toString() && entry.range.start.line < position.line,
+    ));
+    const hovers = await vscode.commands.executeCommand<vscode.Hover[]>("vscode.executeHoverProvider", uri, position);
+    assert.ok(hovers.some(hover => hover.contents.some(content =>
+        (typeof content === "string" ? content : content.value).includes("shadeValue"),
+    )));
+    const legend = await vscode.commands.executeCommand<vscode.SemanticTokensLegend>(
+        "vscode.provideDocumentSemanticTokensLegend", uri,
+    );
+    const tokens = await vscode.commands.executeCommand<vscode.SemanticTokens>(
+        "vscode.provideDocumentSemanticTokens", uri,
+    );
+    assert.ok(legend?.tokenTypes.includes("function"));
+    assert.ok(tokens && tokens.data.length >= 5 && tokens.data.length % 5 === 0);
+    await verifyUnsavedDiagnostics(editor, source);
+
+}
+
+
+async function verifyUnsavedDiagnostics(editor: vscode.TextEditor, saved: string): Promise<void> {
+    const uri = editor.document.uri;
+    const end = editor.document.positionAt(saved.length);
+    assert.ok(await editor.edit(edit => edit.insert(end, "val previewExposure: Int = \"bright\"\n")));
+    assert.ok(editor.document.isDirty);
+    const invalid = () => vscode.languages.getDiagnostics(uri).some(item =>
+        item.severity === vscode.DiagnosticSeverity.Error && item.range.start.line === end.line,
+    );
+    const deadline = Date.now() + 15_000;
+    while (!invalid() && Date.now() < deadline) await delay(50);
+    assert.ok(invalid(), "The SDK did not report the type error from the unsaved editor buffer.");
+    const appended = new vscode.Range(end, editor.document.positionAt(editor.document.getText().length));
+    assert.ok(await editor.edit(edit => edit.delete(appended)));
+    assert.equal(editor.document.getText(), saved);
+}

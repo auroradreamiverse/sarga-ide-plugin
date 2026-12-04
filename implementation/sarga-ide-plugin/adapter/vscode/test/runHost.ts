@@ -1,3 +1,4 @@
+import { verifyAuthoringHost } from "./runAuthoringHost";
 import { execFile } from "node:child_process";
 import { access, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -55,6 +56,8 @@ async function main(): Promise<void> {
             extensionTestsPath: resolve("out/test/VsCodeAdapterIntegrationTest.js"),
             launchArgs: [workspace, ...isolated],
         });
+        const sdk = process.env.SARGA_SDK_EXECUTABLE;
+        if (sdk && process.env.SARGA_HOME) await verifyAuthoringHost(profile, vscodeExecutablePath, extension, sdk);
     } finally {
         await rm(profile, { recursive: true, force: true });
     }
