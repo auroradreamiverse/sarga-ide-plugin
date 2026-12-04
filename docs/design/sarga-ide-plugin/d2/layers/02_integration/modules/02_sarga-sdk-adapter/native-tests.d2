@@ -46,6 +46,7 @@ SdkTestMatrix: "SdkTestMatrix" {
 SdkTestEvidence: "SdkTestEvidence" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ openMatrix(query) → Result<RetainedTestMatrix>": ""
   "+ compare(request) → Result<ComparisonView>": ""
 }
 
@@ -53,5 +54,5 @@ SdkResultProvider -> SdkTesting: "tests"
 SdkResultProvider -> SdkTestEvidence: "evidence"
 SdkTesting -> SdkTestCatalogue: "discovers qualified cells for the reviewed build"
 SdkTesting -> ReviewedTestMatrix: "pins approved choices"
-SdkTesting -> SdkTestMatrix: "observes and retries"
+SdkTesting -> SdkTestMatrix: "observes results and retries a reviewed cell"
 SdkTestMatrix -> ReviewedTestMatrix: "correlates identity"

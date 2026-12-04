@@ -131,7 +131,7 @@ internal class TestResults {
     }
 
     private companion object {
-        val incomplete = setOf("skipped", "cancelled", "not-run", "unreported", "observed")
+        val incomplete = setOf("skipped", "cancelled", "not-run", "unreported", "observed", "unexecuted")
         val statuses = incomplete + setOf("passed", "failed", "infrastructureFailed", "unexecuted")
         val retryable = incomplete + "failed"
         val comparisonKinds = setOf("test", "build", "package", "performance")

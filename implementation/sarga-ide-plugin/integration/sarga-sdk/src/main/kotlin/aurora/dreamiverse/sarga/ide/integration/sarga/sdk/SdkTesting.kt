@@ -99,19 +99,25 @@ internal class SdkTesting(
         if (prior == null || prior.selectionRevision != selection.revision || previous.status !in retryable) {
             return sdkFailure("testing.retry", "Review the retained failed or interrupted SDK cell.")
         }
-        return requests.start(
-            "tests.retry",
-            mapOf(
-                "matrixId" to prior.matrixId,
-                "cellId" to prior.cellId,
-                "selectionRevision" to prior.selectionRevision,
-                "review" to testReview(prior.matrixId, prior.selectionRevision),
-            ),
-        )
+        val retained = prior.retainedReview
+        val matrix = prior.matrixReceipt
+        if (retained != null && (matrix?.receiptId == null || matrix.target != selection.build.target)) {
+            return sdkFailure("testing.retry", "Review the exact saved matrix and original test cell.")
+        }
+        val review = if (retained == null) testReview(prior.matrixId, prior.selectionRevision)
+            else testReview(retained.planId, retained.planRevision)
+        val payload = mapOf(
+            "matrixId" to prior.matrixId,
+            "cellId" to prior.cellId,
+            "selectionRevision" to prior.selectionRevision,
+            "review" to review,
+        ) + if (retained == null) emptyMap() else mapOf("matrixReceipt" to
+            mapOf("receiptId" to checkNotNull(matrix?.receiptId), "digest" to checkNotNull(matrix).identity))
+        return requests.start("tests.retry", payload)
     }
 
     private companion object {
-        val retryable = setOf("failed", "cancelled")
+        val retryable = setOf("failed", "cancelled", "unexecuted")
     }
 }
 

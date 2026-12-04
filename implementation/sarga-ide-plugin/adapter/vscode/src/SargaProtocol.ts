@@ -282,6 +282,8 @@ export interface TestCaseResult {
         readonly roleId: string;
         readonly mode: string;
         readonly retryOf?: string;
+        readonly matrixReceipt?: ArtefactRef;
+        readonly retainedReview?: { readonly planId: string; readonly planRevision: string };
         readonly assertions: readonly { readonly id: string; readonly passed: boolean; readonly message?: string }[];
         readonly logs: readonly string[];
     };
@@ -362,4 +364,13 @@ export interface ScaffoldPlan {
             readonly targetIds: readonly string[];
         }[];
     };
+}
+
+export interface RetainedTestMatrix {
+    readonly matrixId: string;
+    readonly buildDigest: string;
+    readonly toolchainId: string;
+    readonly mode: string;
+    readonly retryPlan?: { readonly planId: string; readonly planRevision: string };
+    readonly retryPrerequisites: readonly Diagnostic[];
 }

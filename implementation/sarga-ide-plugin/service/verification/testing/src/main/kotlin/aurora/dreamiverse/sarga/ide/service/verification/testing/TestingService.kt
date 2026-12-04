@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.service.verification.testing
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestMatrixQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ComparisonView
@@ -89,6 +90,8 @@ class TestingService(private val sdk: SdkTestAccess, gradle: GradleAccess) : Tes
 
     private fun unapproved() =
         TestOperation.rejected(testFailure("testing.unapproved", "Approve the exact test action."))
+
+    override fun openMatrix(query: TestMatrixQuery) = sdk.openMatrix(query)
 
     override fun compare(request: ResultComparison): Result<ComparisonView> {
         if (!validReceipt(request.before) || !validReceipt(request.after) || request.kind.isBlank()) {

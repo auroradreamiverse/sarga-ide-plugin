@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestMatrixQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaOpen
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaSelection
@@ -286,6 +287,11 @@ internal class SargaWorkflowRequests(
     @JsonRequest("tests/discoverBuild")
     fun testsForBuild(build: ArtefactRef) = operations.read {
         testing(build.target) { it.discover(checkNotNull(build.target), build) }
+    }
+
+    @JsonRequest("tests/openMatrix")
+    fun openTestMatrix(request: TestMatrixQuery) = operations.read {
+        testing(request.matrixReceipt.target) { it.openMatrix(request) }
     }
 
     @JsonRequest("tests/run")

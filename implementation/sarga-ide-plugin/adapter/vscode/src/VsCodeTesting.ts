@@ -1,3 +1,4 @@
+import type { RetainedTestMatrix } from "./SargaProtocol";
 import * as vscode from "vscode";
 import { ArtefactView } from "./CreativeProtocol";
 import { readSavedArtefacts } from "./SavedArtefacts";
@@ -167,17 +168,26 @@ export class VsCodeTesting implements vscode.Disposable {
 
     private async retrySelection(item: vscode.TestItem, test: TestCaseRef) {
         const options = (this.outcomes.get(item.id) ?? []).filter(cell => cell.test.target.graphFingerprint === test.target.graphFingerprint &&
-            (cell.status === "failed" || cell.status === "cancelled"));
+            ["failed", "cancelled", "unexecuted"].includes(cell.status));
         const choice = options.length === 1 ? options[0] : (await vscode.window.showQuickPick(options.map(outcome => ({
             label: outcome.destination.id, description: outcome.native?.roleId, outcome,
         })), { title: "Retry a failed Sarga test cell" }))?.outcome;
         if (!choice) return;
         const target = test.target;
-        const detail = [test.id, choice.destination.id, choice.native?.roleId, choice.native?.cellId, choice.build?.identity]
-            .filter(Boolean).join(" · ");
+        const prior = choice.native;
+        const matrix = prior?.matrixReceipt ? await this.requests.read<RetainedTestMatrix>("sarga/tests/openMatrix",
+            { matrixReceipt: prior.matrixReceipt, cellId: prior.cellId, retryPlan: true }) : undefined;
+        if (matrix && !matrix.retryPlan) {
+            const message = matrix.retryPrerequisites.map(issue => issue.message).join("\n");
+            if (message) await vscode.window.showWarningMessage(message);
+            return;
+        }
+        const reviewed = matrix && prior ? { ...choice, native: { ...prior, retainedReview: matrix.retryPlan } } : choice;
+        const detail = [test.id, choice.destination.id, prior?.roleId, prior?.cellId,
+            matrix?.buildDigest ?? choice.build?.identity, matrix?.toolchainId, matrix?.mode].filter(Boolean).join(" · ");
         const grant = await reviewGrant(target.workspace, "testing.run", target.graphFingerprint,
-            "Retry the selected Sarga test cell?", detail);
-        return grant && { method: "sarga/tests/rerun", input: { selection: choice, grant } };
+            "Retry the reviewed Sarga test cell?", detail);
+        return grant && { method: "sarga/tests/rerun", input: { selection: reviewed, grant } };
     }
 
     private async build(target: TargetRef, eligible: readonly string[]) {

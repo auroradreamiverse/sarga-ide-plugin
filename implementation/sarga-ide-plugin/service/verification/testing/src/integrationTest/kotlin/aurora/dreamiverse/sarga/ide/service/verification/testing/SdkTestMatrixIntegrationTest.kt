@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.service.verification.testing
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestMatrixQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
@@ -61,12 +62,24 @@ class SdkTestMatrixIntegrationTest {
                 assertEquals("main", cell.roleId)
                 assertEquals(false, cell.assertions.single().passed)
                 assertTrue(cell.logs.any { Files.readString(Path.of(it)).contains("actual 2.5 m, expected 25.0 m") })
-                val again = testing.rerun(failed, grant).events().use { it.toList() }
+                val priorReceipt = checkNotNull(cell.matrixReceipt)
+                val again = SargaSdkAdapter().use { reconnected ->
+                    val reopened = success(reconnected.bind(target))
+                    val matrix = success(reopened.testing.openMatrix(TestMatrixQuery(priorReceipt, cell.cellId, retryPlan = true)))
+                    assertEquals(build.identity, matrix.buildDigest)
+                    assertEquals("failed", matrix.cells.single().attempts.single().status)
+                    val review = checkNotNull(matrix.retryPlan)
+                    TestingService(reopened.testing, gradle).rerun(failed.copy(native = cell.copy(retainedReview = review)), grant)
+                        .events().use { it.toList() }
+                }
                 assertEquals(OperationPhase.FAILED, again.last().phase)
                 val retried = checkNotNull(again.lastOrNull { it.snapshot != null }?.snapshot).cases.single()
                 assertEquals(failed.test, retried.test)
                 assertEquals(cell.cellId, retried.native?.cellId)
                 assertEquals(cell.matrixId, retried.native?.retryOf)
+                val newer = checkNotNull(retried.native?.matrixReceipt)
+                val history = success(providers.testing.openMatrix(TestMatrixQuery(newer, cell.cellId)))
+                assertEquals(listOf("failed", "failed"), history.cells.single().attempts.map { it.status })
                 val before = failed.evidence.single()
                 val after = retried.evidence.single()
                 assertEquals(before, success(providers.artefacts.open(before)).ref)

@@ -6,4 +6,5 @@ data class TestRunResult(
     val request: TestRunRequest,
     val cases: List<TestCaseResult>,
     val diagnostics: List<Diagnostic>,
+    val matrixReceipt: ArtefactRef? = null,
 )

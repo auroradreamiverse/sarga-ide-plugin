@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestMatrixQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ComparisonView
@@ -35,6 +36,8 @@ internal class SdkResultProvider(
         request: TestRunRequest,
         previous: TestCaseResult,
     ): Operation<TestRunResult> = tests.retry(request, previous)
+
+    override fun openMatrix(query: TestMatrixQuery) = evidence.openMatrix(query)
 
     override fun compare(request: ResultComparison): Result<ComparisonView> = evidence.compare(request)
 

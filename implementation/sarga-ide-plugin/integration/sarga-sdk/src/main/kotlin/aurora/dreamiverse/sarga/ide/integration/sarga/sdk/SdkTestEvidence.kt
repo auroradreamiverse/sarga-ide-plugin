@@ -1,5 +1,10 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RetainedTestMatrix
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedTestAttempt
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedTestCell
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestMatrixQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRetryReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ComparisonView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -11,6 +16,72 @@ internal class SdkTestEvidence(
     private val channel: SdkConnection,
 ) {
     private val saved = SdkSavedReceipts(channel)
+
+    fun openMatrix(query: TestMatrixQuery): Result<RetainedTestMatrix> = try {
+        val scope = query.matrixReceipt.target?.let(saved::scope)
+        if (scope == null || query.matrixReceipt.receiptId == null || query.matrixReceipt.format != "sarga-test-matrix") {
+            sdkFailure("testing.matrix-selection", "Select an exact retained test matrix receipt.")
+        } else {
+            val payload = buildMap {
+                put("matrixReceipt", mapOf("receiptId" to query.matrixReceipt.receiptId, "digest" to query.matrixReceipt.identity))
+                put("retryPlan", query.retryPlan)
+                put("limit", query.limit)
+                query.cellId?.let { put("cellId", it) }
+                query.cursor?.let { put("cursor", it) }
+            }
+            when (val reply = channel.ideAt(scope.root).projectRequests(scope.target).query("tests.matrices.open", payload)) {
+                is Result.Failure -> reply
+                is Result.Success -> Result.success(retainedMatrix(scope, query, reply.value))
+            }
+        }
+    } catch (failure: Exception) {
+        sdkFailure("sdk.test-matrix", failure, "The selected SDK could not reopen the retained test matrix.")
+    }
+
+    private fun retainedMatrix(scope: SdkBuildScope, query: TestMatrixQuery, row: JsonNode): RetainedTestMatrix {
+        val matrix = sdkIdeText(row, "matrixId")
+        val revision = sdkIdeText(row, "selectionRevision")
+        val receipt = row.required("matrixReceipt")
+        require(sdkIdeText(receipt, "receiptId") == query.matrixReceipt.receiptId &&
+            sdkIdeText(receipt, "digest") == query.matrixReceipt.identity && sdkIdeText(receipt, "operationId") == matrix)
+        val original = row.required("originalSelection")
+        require(sdkIdeText(original, "selectionRevision") == revision)
+        val target = checkNotNull(query.matrixReceipt.target)
+        val cells = row.items("cells").map { cell ->
+            val id = sdkIdeText(cell, "cellId")
+            val retry = cell.required("retryEligible")
+            require(retry.isBoolean && (query.cellId == null || query.cellId == id))
+            val attempts = cell.items("attempts")
+            val last = attempts.last().required("outcome")
+            val suite = sdkIdeText(last, "suiteId")
+            val caseId = sdkIdeText(last, "caseId")
+            val role = sdkIdeText(last, "roleId")
+            val destination = sdkIdeText(last, "destinationId")
+            SavedTestCell(id, suite, caseId, role, destination, attempts.map { attempt ->
+                val result = attempt.required("outcome")
+                val operation = sdkIdeText(attempt, "operationId")
+                require(sdkIdeText(result, "cellId") == id && sdkIdeText(result, "caseId") == caseId &&
+                    sdkIdeText(result, "suiteId") == suite && sdkIdeText(result, "roleId") == role &&
+                    sdkIdeText(result, "destinationId") == destination)
+                val evidence = result.items("receipts").map { record ->
+                    require(sdkIdeText(record, "operationId") == operation)
+                    SdkReceiptRecord(record, scope, "current").summary(target, emptyList()).ref
+                }
+                SavedTestAttempt(sdkIdeText(attempt, "attemptId"), operation, sdkIdeText(result, "status"), evidence,
+                    sdkIdeDiagnostics(result))
+            }, retry.booleanValue())
+        }
+        require(cells.size <= query.limit && (query.cellId == null || cells.size == 1))
+        val retry = row.get("retryPlan")?.let { plan ->
+            require(query.retryPlan && cells.single().retryEligible)
+            TestRetryReview(sdkIdeText(plan, "planId"), sdkIdeText(plan, "planRevision"))
+        }
+        val build = original.required("build")
+        return RetainedTestMatrix(matrix, revision, query.matrixReceipt, sdkIdeText(build, "receiptId"), sdkIdeText(build, "digest"),
+            sdkIdeText(original, "toolchainId"), sdkIdeText(original, "toolchainRevision"), original.strings("roleIds"),
+            original.strings("destinationIds"), sdkIdeText(original, "mode"), cells, row.path("nextCursor").textValue(), retry,
+            sdkIdeDiagnostics(row, "retryPrerequisites"))
+    }
 
     @Suppress("TooGenericExceptionCaught")
     fun compare(request: ResultComparison): Result<ComparisonView> =

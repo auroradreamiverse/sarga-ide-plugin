@@ -1,5 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RetainedTestMatrix
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestMatrixQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
@@ -62,7 +64,7 @@ internal class IntellijTesting(private val project: Project) {
 
     suspend fun retry(file: VirtualFile?) {
         val target = projects.activeTarget(file) ?: return
-        val choices = outcomes[target].orEmpty().filter { it.status == "failed" || it.status == "cancelled" }
+        val choices = outcomes[target].orEmpty().filter { it.status in setOf("failed", "cancelled", "unexecuted") }
         check(choices.isNotEmpty()) { "Run a Sarga test and select a failed or interrupted cell to retry." }
         requests
             .choose("Retry Sarga Test Cell", choices) { choice ->
@@ -74,14 +76,20 @@ internal class IntellijTesting(private val project: Project) {
         target: TargetRef,
         choice: TestCaseResult,
     ) {
-        val detail =
-            listOfNotNull(
-                choice.test.id,
-                choice.destination.id,
-                choice.native?.roleId,
-                choice.native?.cellId,
-                choice.build?.identity,
-            ).joinToString("\n")
+        val prior = choice.native
+        val matrix = prior?.matrixReceipt?.let { receipt ->
+            requests.query<RetainedTestMatrix>(TestMatrixQuery(receipt, prior.cellId, retryPlan = true),
+                SargaWorkflowServer::openTestMatrix)
+        }
+        if (matrix != null && matrix.retryPlan == null) {
+            project.service<IntellijEvidenceViews>().show("Sarga Test Retry", matrix.retryPrerequisites.joinToString("\n") { it.message })
+            return
+        }
+        val reviewed = if (matrix != null && prior != null) {
+            choice.copy(native = prior.copy(retainedReview = matrix.retryPlan))
+        } else choice
+        val detail = listOfNotNull(choice.test.id, choice.destination.id, prior?.roleId, prior?.cellId,
+            matrix?.buildDigest ?: choice.build?.identity, matrix?.toolchainId, matrix?.mode).joinToString("\n")
         val grant =
             requests.review(
                 target.workspace,
@@ -90,7 +98,7 @@ internal class IntellijTesting(private val project: Project) {
                 "Retry this Sarga test cell?\n$detail",
             )
         if (grant != null) {
-            execute(choice.test, listOf(choice.destination), Confirmed(choice, grant), SargaWorkflowServer::rerunTest)
+            execute(choice.test, listOf(choice.destination), Confirmed(reviewed, grant), SargaWorkflowServer::rerunTest)
         }
     }
 
