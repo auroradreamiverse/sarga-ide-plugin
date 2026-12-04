@@ -68,8 +68,10 @@ class SdkTestEvidenceComparisonTest {
     @ValueSource(
         strings = [
             "different pair",
+            "different receipt ID",
             "different digest",
             "different URI",
+            "different format",
             "repeated metric",
             "foreign baseline",
             "foreign candidate",
@@ -83,6 +85,8 @@ class SdkTestEvidenceComparisonTest {
         val metric = reply.items("metrics").single() as ObjectNode
         when (dimension) {
             "different pair" -> reply.putArray("receipts").add(wrapper)
+            "different receipt ID" -> record.put("receiptId", "unrelated-result")
+            "different format" -> record.put("format", "jvm-class-archive")
             "different digest" -> record.put("digest", "f".repeat(64))
             "different URI" -> record.put("uri", "file:///recorded/another-test")
             "repeated metric" -> reply.withArray("metrics").add(metric.deepCopy())
@@ -91,6 +95,47 @@ class SdkTestEvidenceComparisonTest {
         }
         wire.respond("evidence.compare", reply)
         assertEquals("sdk.evidence", (comparison.compare(request) as Result.Failure).diagnostics.single().code)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["measured delta", "unit omitted", "baseline omitted", "candidate omitted"])
+    fun rendersOnlyTheMetricValuesActuallyPresentInTheSdkReply(dimension: String) {
+        val reply = sdkTestFixture("distance-retry-comparison.json")
+        val request = request(reply)
+        val metric = reply.items("metrics").single() as ObjectNode
+        val before = sdkIdeText(metric, "baseline")
+        val after = sdkIdeText(metric, "candidate")
+        metric.putArray("incompatibilities")
+        val expected =
+            when (dimension) {
+                "measured delta" -> {
+                    metric.put("delta", "3.5")
+                    "$before ms → $after ms (Δ 3.5 ms)"
+                }
+
+                "unit omitted" -> {
+                    metric.remove("unit")
+                    "$before → $after"
+                }
+
+                "baseline omitted" -> {
+                    metric.remove("baseline")
+                    "unreported ms → $after ms"
+                }
+
+                else -> {
+                    metric.putNull("candidate")
+                    "$before ms → unreported ms"
+                }
+            }
+        wire.respond("evidence.compare", reply)
+
+        val view = (comparison.compare(request) as Result.Success).value
+
+        assertEquals(expected, view.differences.getValue("test-cell-elapsed"))
+        assertTrue(view.diagnostics.isEmpty())
+        assertEquals(request.before, view.before)
+        assertEquals(request.after, view.after)
     }
 
     @Test
@@ -106,15 +151,48 @@ class SdkTestEvidenceComparisonTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["same receipt", "missing receipt", "another target", "another SDK"])
+    @ValueSource(
+        strings = [
+            "same receipt", "missing receipt", "missing target", "another target", "another SDK",
+            "another project", "another module",
+        ],
+    )
     fun doesNotCompareEvidenceOutsideTheSelectedInventory(dimension: String) {
         val request = request(sdkTestFixture("distance-retry-comparison.json"))
         val after =
             when (dimension) {
-                "same receipt" -> request.before
-                "missing receipt" -> request.after.copy(receiptId = null)
-                "another target" -> request.after.copy(target = wire.target.copy(target = "another"))
-                else -> request.after.copy(target = wire.target.copy(sdk = "another-sdk"))
+                "same receipt" -> {
+                    request.before
+                }
+
+                "missing receipt" -> {
+                    request.after.copy(receiptId = null)
+                }
+
+                "missing target" -> {
+                    request.after.copy(target = null)
+                }
+
+                "another project" -> {
+                    request.after.copy(
+                        target =
+                            wire.target.copy(
+                                workspace = wire.target.workspace.copy(root = root.resolve("another-project").toUri()),
+                            ),
+                    )
+                }
+
+                "another module" -> {
+                    request.after.copy(target = wire.target.copy(module = ":other"))
+                }
+
+                "another target" -> {
+                    request.after.copy(target = wire.target.copy(target = "another"))
+                }
+
+                else -> {
+                    request.after.copy(target = wire.target.copy(sdk = "another-sdk"))
+                }
             }
         val result = comparison.compare(request.copy(after = after)) as Result.Failure
         assertEquals("sdk.unsupported", result.diagnostics.single().code)

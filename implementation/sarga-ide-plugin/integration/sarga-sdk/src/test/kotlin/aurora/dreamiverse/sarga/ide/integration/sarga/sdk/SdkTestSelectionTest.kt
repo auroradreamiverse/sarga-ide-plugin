@@ -249,6 +249,89 @@ class SdkTestSelectionTest {
         assertNotNull(reviewedTests(request, build, cases))
     }
 
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "unavailable choice", "choice prerequisite", "choice mode", "choice role", "choice destination",
+            "choice collision", "duplicate matrix cell", "stale selected revision",
+        ],
+    )
+    fun requiresOneCurrentUniqueAdmittedChoiceForEachCourseCell(dimension: String) {
+        val first = cases.first()
+        val native = checkNotNull(first.native)
+        val choice = native.cellChoices.single()
+        val later = checkNotNull(cases.last().native).cellChoices.single()
+        val selected =
+            if (dimension == "stale selected revision") {
+                request.copy(
+                    cases =
+                        listOf(first.copy(native = native.copy(catalogueRevision = "previous"))) + cases.drop(1),
+                )
+            } else {
+                request.copy(choiceIds = emptyList())
+            }
+        val choices =
+            when (dimension) {
+                "unavailable choice" -> {
+                    listOf(choice.copy(availability = "unsupported"))
+                }
+
+                "choice prerequisite" -> {
+                    listOf(
+                        choice.copy(
+                            prerequisites =
+                                listOf(
+                                    sdkDiagnostic("COURSE_NOT_READY", "The Course editor profile is unavailable."),
+                                ),
+                        ),
+                    )
+                }
+
+                "choice mode" -> {
+                    listOf(choice.copy(evidenceMode = "runtime"))
+                }
+
+                "choice role" -> {
+                    listOf(choice.copy(roleIds = listOf("server")))
+                }
+
+                "choice destination" -> {
+                    listOf(choice.copy(destinationId = "desktop-standalone"))
+                }
+
+                "choice collision" -> {
+                    listOf(choice.copy(choiceId = later.choiceId))
+                }
+
+                "duplicate matrix cell" -> {
+                    listOf(choice, choice.copy(choiceId = "another-choice-for-the-same-cell"))
+                }
+
+                else -> {
+                    listOf(choice)
+                }
+            }
+        val current = listOf(first.copy(native = native.copy(cellChoices = choices))) + cases.drop(1)
+
+        assertNull(reviewedTests(selected, build, current))
+        assertEquals(request.choiceIds, reviewedTests(request, build, cases)?.choices?.map(NativeTestChoice::choiceId))
+    }
+
+    @Test
+    fun keepsLegacyMatrixDiscoveryUsableWithoutInventingAnExplicitChoice() {
+        val legacy =
+            cases.map { case ->
+                case.copy(native = checkNotNull(case.native).copy(cellChoices = emptyList()))
+            }
+
+        val selection = checkNotNull(reviewedTests(request.copy(choiceIds = emptyList()), build, legacy))
+        assertEquals(build, selection.build)
+        assertEquals(listOf("editor"), selection.roles)
+        assertEquals("unreal-automation", selection.mode)
+        assertEquals(emptyList<NativeTestChoice>(), selection.choices)
+        assertNull(reviewedTests(request, build, legacy))
+    }
+
     @Test
     fun requiresAnExplicitModeWhenTheCatalogueOffersMultipleModes() {
         val reviewed =

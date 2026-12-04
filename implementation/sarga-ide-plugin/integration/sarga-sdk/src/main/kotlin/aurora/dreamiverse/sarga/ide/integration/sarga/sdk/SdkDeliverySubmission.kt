@@ -169,7 +169,7 @@ internal class SdkDeliverySubmission(
                 sdkIdeText(record, "planId") == review.id &&
                 sdkIdeText(record, "planRevision") == plan.fingerprint && record.deliveryPackages() == review.packages,
         ) { "Sarga returned a receipt for a different delivery review." }
-        val destination = record.path("destination").textValue()?.let(::URI)
+        val destination = if (record.hasNonNull("destination")) URI(sdkIdeText(record, "destination")) else null
         require(destination == null || destination.isAbsolute) { "Sarga returned a relative delivery receipt URI." }
         if (plan.channel.kind == "local") {
             val directory = Path.of(checkNotNull(plan.channel.destination))
@@ -180,7 +180,10 @@ internal class SdkDeliverySubmission(
         }
         val state = sdkIdeText(record, "status")
         val providerReceipt = record.path("providerReceiptId").textValue()
-        require(state in states && (plan.channel.kind != "local" || state != "published" || providerReceipt != null)) {
+        require(
+            state in states && (!record.hasNonNull("providerReceiptId") || !providerReceipt.isNullOrBlank()) &&
+                (plan.channel.kind != "local" || state != "published" || providerReceipt != null),
+        ) {
             "Sarga returned an invalid delivery status."
         }
         return DeliveryReceipt(

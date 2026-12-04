@@ -19,6 +19,7 @@ import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
@@ -125,7 +126,10 @@ class SdkDeliverySubmissionTest {
 
     @ParameterizedTest
     @ValueSource(
-        strings = ["relative", "outside", "other filename", "unknown status", "published without provider receipt"],
+        strings = [
+            "relative", "outside", "other filename", "unknown status", "published without provider receipt",
+            "number destination", "blank provider receipt", "number provider receipt",
+        ],
     )
     fun refusesUnattributableLocalOutputOrStatus(dimension: String) {
         when (dimension) {
@@ -152,6 +156,18 @@ class SdkDeliverySubmissionTest {
                 receipt.put("status", "sent")
             }
 
+            "number destination" -> {
+                receipt.put("destination", 42)
+            }
+
+            "blank provider receipt" -> {
+                receipt.put("providerReceiptId", " ")
+            }
+
+            "number provider receipt" -> {
+                receipt.put("providerReceiptId", 42)
+            }
+
             else -> {
                 receipt.remove("providerReceiptId")
             }
@@ -160,6 +176,7 @@ class SdkDeliverySubmissionTest {
         val expected =
             when (dimension) {
                 "relative" -> "Sarga returned a relative delivery receipt URI."
+                "number destination" -> "Sarga did not return destination."
                 "outside", "other filename" -> "Sarga returned a local receipt outside the approved export directory."
                 else -> "Sarga returned an invalid delivery status."
             }
@@ -251,6 +268,29 @@ class SdkDeliverySubmissionTest {
         assertEquals(plan.fingerprint, sdkIdeText(replay.payload(0).required("review"), "planRevision"))
         assertEquals(recorded().native?.id, sdkIdeText(replay.payload(2), "receiptId"))
         assertEquals(recorded().native?.idempotencyKey, sdkIdeText(replay.payload(2), "idempotencyKey"))
+    }
+
+    @ParameterizedTest
+    @CsvSource("published,COMPLETED", "rejected,FAILED", "cancelled,CANCELLED", "unknown,FAILED")
+    fun usesTheAuthoritativeProviderStatusForTheExactAcknowledgedLocalReceipt(
+        state: String,
+        expected: OperationPhase,
+    ) {
+        val acknowledgement = receipt.deepCopy().put("status", "submitted")
+        acknowledgement.remove("providerReceiptId")
+        queueSubmission("ok", acknowledgement)
+        val reconciled = receipt.deepCopy().put("status", state)
+        replay.respond("delivery.status", reconciled)
+
+        val terminal = submission.submit(plan, approved()).events().use { it.toList().last() }
+        val confirmed = (terminal.terminal as Result.Success).value
+
+        assertEquals(expected, terminal.phase)
+        assertEquals(state, confirmed.status)
+        assertEquals(recorded().native, confirmed.native)
+        assertEquals(plan.request.outputs, confirmed.evidence)
+        assertEquals(recorded().native?.id, sdkIdeText(replay.payload(2), "receiptId"))
+        assertEquals(3L, replay.requestCount())
     }
 
     @ParameterizedTest

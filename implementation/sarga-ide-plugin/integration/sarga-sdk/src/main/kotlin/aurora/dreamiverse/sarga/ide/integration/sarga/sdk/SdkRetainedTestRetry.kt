@@ -86,13 +86,14 @@ internal class SdkRetainedTestRetry(
         attempt: JsonNode,
         outcome: JsonNode,
     ) {
-        if (previous.evidence.isEmpty()) return
-        val operation = sdkIdeText(attempt, "operationId")
         val receipts = outcome.items("receipts")
+        if (previous.evidence.isEmpty() && receipts.isEmpty) return
+        val operation = sdkIdeText(attempt, "operationId")
         val pins = receipts.associate { sdkIdeText(it, "receiptId") to sdkIdeText(it, "digest") }
+        val expected = previous.evidence.associate { it.receiptId to it.identity }
         require(
-            pins.size == receipts.size() && pins.size == previous.evidence.size &&
-                previous.evidence.all { pins[it.receiptId] == it.identity && it.nativeOperationId == operation },
+            pins.size == receipts.size() && expected.size == previous.evidence.size &&
+                pins == expected && previous.evidence.all { it.nativeOperationId == operation },
         ) { "Sarga reviewed different evidence for the retained attempt." }
     }
 

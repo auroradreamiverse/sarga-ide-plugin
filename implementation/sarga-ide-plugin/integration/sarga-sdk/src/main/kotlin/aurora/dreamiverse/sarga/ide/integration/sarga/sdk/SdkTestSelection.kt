@@ -82,11 +82,12 @@ private fun matchChoices(
                 } == true
         }
     val expected = cases.flatMap { test -> selected.keys.map { Triple(test.suite, test.id, it) } }.toSet()
-    val actual = matching.map { Triple(it.suiteId, it.caseId, it.destinationId) }
+    val actual = matching.associate { Triple(it.suiteId, it.caseId, it.destinationId) to it.choiceId }
     val toolchain = matching.map { it.toolchainId to it.toolchainRevision }.distinct().singleOrNull()
+    val identities = actual.values.toSet()
     return matching.takeIf {
-        expected.size == actual.size && expected == actual.toSet() && toolchain != null &&
-            (explicit.isEmpty() || matching.map { it.choiceId }.toSet() == explicit)
+        expected == actual.keys && identities.size == matching.size && toolchain != null &&
+            (explicit.isEmpty() || identities == explicit)
     }
 }
 

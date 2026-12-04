@@ -638,7 +638,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAEtoAAAyaCAIAAABxHdaeAAAALWV
 |`SdkRetainedTestRetry`
 |Class
 |`integration.sarga-sdk`
-|Reopens the verified matrix receipt in the current SDK host. Checks the original build, role, destination, evidence mode and cell status, then submits the SDK's retry plan. Preserves native diagnostics for missing data or a changed selection.
+|Reopens the verified matrix receipt in the current SDK host. Checks the original build, role, destination, evidence mode, cell status, and exact evidence receipts before submitting the SDK's retry plan. Preserves native diagnostics for missing data or a changed selection.
 |`start(previous, selection, prior, receipt) → Result<SdkIdeOperation>`
 |SdkIdeRequests, ReviewedTestMatrix, NativeTestCell, ArtefactRef
 
@@ -652,7 +652,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAEtoAAAyaCAIAAABxHdaeAAAALWV
 |`ReviewedTestMatrix`
 |Class
 |`integration.sarga-sdk`
-|Keeps the SDK build, mode, role selection and catalogue revision for the approved start request.
+|Keeps the SDK build, mode, role selection and catalogue revision for the approved start request. Each admitted cell uses a unique choice identity from that catalogue.
 |`build: ArtefactRef` +
 `revision: String` +
 `roles: List<String>` +
