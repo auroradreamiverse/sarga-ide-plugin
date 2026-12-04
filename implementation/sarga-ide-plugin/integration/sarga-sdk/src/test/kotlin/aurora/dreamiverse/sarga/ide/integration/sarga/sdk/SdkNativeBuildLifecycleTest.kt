@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -167,6 +168,98 @@ class SdkNativeBuildLifecycleTest {
                 }.map { it.phase },
         )
         assertEquals(listOf("jvm-class-archive", "sarga-plan-archive"), end.outputs.map { it.format })
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "different operation,Sarga returned a receipt for a different build selection.",
+        "different target,Sarga returned a receipt for a different build selection.",
+        "different variant,Sarga returned a receipt for a different build selection.",
+        "different profile,Sarga returned a receipt for a different build selection.",
+        "untyped directory,Sarga returned an invalid build output directory flag.",
+        "untyped workflow directory,Sarga returned an invalid build output directory flag.",
+        "invalid digest,Sarga returned an invalid build receipt digest.",
+        "changed bytes,The build output differs from its SDK receipt.",
+        "invalid production,Sarga returned an invalid build receipt production state.",
+        "wrong output kind,The build receipt must identify an output in its Sarga project.",
+    )
+    fun refusesCompileReceiptsThatDoNotIdentifyTheReviewedCourseBuild(
+        reason: String,
+        message: String,
+    ) {
+        replay.respond("build.actions.list", actions)
+        admit()
+        val receipt = recorded[1].items("receipts").single() as ObjectNode
+        when (reason) {
+            "different operation" -> receipt.put("operationId", "other-build")
+            "different target" -> receipt.put("targetId", ":other")
+            "different variant" -> receipt.put("variantId", "other-variant")
+            "different profile" -> receipt.put("profileId", "other-profile")
+            "untyped directory" -> receipt.put("directory", "false")
+            "untyped workflow directory" -> receipt.putObject("workflow").put("directory", 0)
+            "invalid digest" -> receipt.put("digest", "not-a-digest")
+            "changed bytes" -> Files.writeString(replay.scope.root.resolve("classes.jar"), "replaced")
+            "invalid production" -> receipt.put("producedOrReused", "unknown")
+            else -> receipt.put("directory", true)
+        }
+        replay.records("operation.observe", recorded, 0)
+
+        val failed = build(request).last()
+
+        assertEquals(OperationPhase.FAILED, failed.phase)
+        assertEquals("sdk.ide-observe", failureCode(failed))
+        assertEquals(message, failed.diagnostics.single().message)
+        assertTrue(failed.outputs.isEmpty())
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "missing receipt,Sarga selected a launch output without a build receipt.",
+        "wrong digest,The launch output does not match the published build receipt.",
+        "wrong format,The launch output does not match the published build receipt.",
+    )
+    fun rejectsAForeignPrimaryLaunchButKeepsTheVerifiedCourseOutputs(
+        reason: String,
+        message: String,
+    ) {
+        replay.respond("build.actions.list", actions)
+        admit()
+        val selected = recorded.last().required("result").required("primaryLaunchReceipt") as ObjectNode
+        when (reason) {
+            "missing receipt" -> selected.put("receiptId", "different-package")
+            "wrong digest" -> selected.put("digest", "0".repeat(64))
+            else -> selected.put("format", "jvm-class-archive")
+        }
+        replay.records("operation.observe", recorded, 0)
+
+        val failed = build(request).last()
+
+        assertEquals(OperationPhase.FAILED, failed.phase)
+        assertEquals(message, failed.diagnostics.single().message)
+        assertEquals(listOf("jvm-class-archive", "sarga-plan-archive"), failed.outputs.map { it.format })
+    }
+
+    @Test
+    fun keepsReusedOutputsWhenTheSdkExplicitlyReportsNoPrimaryLaunch() {
+        replay.respond("build.actions.list", actions)
+        admit()
+        for (envelope in recorded) {
+            for (record in envelope.findParents("producedOrReused")) {
+                val receipt = record as ObjectNode
+                receipt.put("producedOrReused", "reused")
+                if (sdkIdeText(receipt, "format") == "jvm-class-archive") receipt.putNull("launch")
+            }
+        }
+        (recorded.last().required("result") as ObjectNode).putNull("primaryLaunchReceipt")
+        replay.records("operation.observe", recorded, 0)
+
+        val finished = build(request).last()
+        val output = (finished.terminal as Result.Success).value
+
+        assertEquals(OperationPhase.COMPLETED, finished.phase)
+        assertNull(output.primary)
+        assertTrue(output.reused)
+        assertEquals(listOf("jvm-class-archive", "sarga-plan-archive"), output.produced.map { it.format })
     }
 
     private fun admit() {

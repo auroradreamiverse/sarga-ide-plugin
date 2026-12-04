@@ -202,10 +202,10 @@ internal class SdkAssets(
                 sdkIdeText(receipt, "digest") == asset.identity,
         ) { "Sarga opened a different receipt or editor profile." }
         val uri = URI.create(sdkIdeText(result, "nativeUri"))
-        val locator = Path.of(uri).toRealPath()
+        val locator = Path.of(uri)
         val lease = scope.root.resolve(".sarga/editor-handoffs").resolve(operationId)
         require(
-            Files.isRegularFile(locator, NOFOLLOW_LINKS) &&
+            Files.isRegularFile(locator, NOFOLLOW_LINKS) && locator.toRealPath() == locator &&
                 (locator.startsWith(lease) || uri == asset.uri),
         ) { "Sarga returned an unrelated native editor locator." }
         return locator.toUri()

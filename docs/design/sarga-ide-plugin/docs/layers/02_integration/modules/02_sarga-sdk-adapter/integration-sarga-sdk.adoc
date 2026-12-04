@@ -275,7 +275,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABuoAAATJCAIAAAC+NNfRAAAAAXN
 
 |`SdkBuildReceipts` and `SdkBuildReceipts.Receipt`
 |Class and record
-|Associate each published receipt with the exact native operation and selected target. Verify the owned path and file digest or use the SDK inventory to verify a directory receipt. Preserve attributable stage, source and input receipt evidence. Keep completed artefacts available if a later stage fails or is cancelled.
+|Associate each published receipt with the exact native operation and selected target. Verify the owned path and file digest or use the SDK inventory to verify a directory receipt. Require boolean directory flags and keep build receipts available when Sarga reports no launch output. Preserve attributable stage, source and input receipt evidence. Keep completed artefacts available if a later stage fails or is cancelled.
 |`outputs` +
 `record(event)` +
 `stages(build)` +
@@ -476,7 +476,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAIpQAAA6KCAIAAABNTbkjAAAALWV
 |`SdkAssets`
 |Class
 |`integration.sarga-sdk`
-|Queries native asset pages and the exact inspected revision. Opens an approved current Unreal receipt through the SDK and verifies the returned locator and editor profile.
+|Queries native asset pages and the exact inspected revision. Opens an approved current Unreal receipt through the SDK and verifies the editor profile and canonical, regular file for that receipt or its operation lease.
 Loads the recipe catalogue for a current receipt, checks the reviewed choice again before execution, and returns the SDK's native editor capability diagnostic when unavailable.
 |`search(query) → Result<Page<AssetView>>` +
 `inspect(asset) → Result<AssetView>` +

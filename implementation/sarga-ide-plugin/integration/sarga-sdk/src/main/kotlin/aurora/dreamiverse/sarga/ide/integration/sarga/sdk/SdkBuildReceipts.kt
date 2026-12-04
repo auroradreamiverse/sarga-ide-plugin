@@ -56,7 +56,9 @@ internal class SdkBuildReceipts(
         build: JsonNode,
         diagnostics: List<Diagnostic>,
     ): BuildOutput {
-        val primary = build.get("primaryLaunchReceipt")?.let(::launchReceipt) ?: outputs.singleOrNull()
+        val primary =
+            build.get("primaryLaunchReceipt")?.takeUnless(JsonNode::isNull)?.let(::launchReceipt)
+                ?: outputs.singleOrNull()
         val reused = recorded.isNotEmpty() && recorded.values.all { it.reused }
         return BuildOutput(request, primary, outputs, reused, diagnostics)
     }
@@ -90,7 +92,9 @@ internal class SdkBuildReceipts(
         val uri = URI(sdkIdeText(node, "uri"))
         val path = Path.of(uri).toRealPath()
         val owned = path == Path.of(uri) && path.startsWith(scope.root) && path != scope.root
-        val directory = node.path("directory").asBoolean() || node.path("workflow").path("directory").asBoolean()
+        val directoryFlags = listOfNotNull(node.get("directory"), node.path("workflow").get("directory"))
+        require(directoryFlags.all(JsonNode::isBoolean)) { "Sarga returned an invalid build output directory flag." }
+        val directory = directoryFlags.any(JsonNode::booleanValue)
         val materialized = if (directory) Files.isDirectory(path) else Files.isRegularFile(path)
         require(owned && materialized) { "The build receipt must identify an output in its Sarga project." }
         val digest = sdkIdeText(node, "digest")
@@ -160,7 +164,7 @@ internal class SdkBuildReceipts(
 
 /** Projects a launch record only when it belongs to its containing SDK receipt. */
 internal fun JsonNode.launchArtefact(): LaunchArtefact? =
-    get("launch")?.let { launch ->
+    get("launch")?.takeUnless(JsonNode::isNull)?.let { launch ->
         require(
             listOf("receiptId", "digest", "format", "variantId").all {
                 sdkIdeText(launch, it) == sdkIdeText(this, it)

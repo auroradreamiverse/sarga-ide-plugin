@@ -233,7 +233,107 @@ class SdkDebugSessionLifecycleTest {
         assertEquals("sdk.unapproved", failure(debugger.adopt(stale)).diagnostics.single().code)
     }
 
-    private fun queueAttachPlan() {
+    @ParameterizedTest
+    @CsvSource(
+        "world,Select the world reported by Sarga for this run.",
+        "workspace,Select a reviewed SDK run in the active workspace.",
+        "foreign session,Select a reviewed SDK run in the active workspace.",
+        "changed declaration,The Sarga project declarations changed after launch.",
+        "missing declaration,The Sarga project declarations changed after launch.",
+    )
+    fun refusesToAttachWhenTheOriginalRunCanNoLongerBeProven(
+        reason: String,
+        message: String,
+    ) {
+        val declarations = replay.scope.root.resolve("sarga.project.json")
+        val edited =
+            when (reason) {
+                "world" -> {
+                    request().copy(world = "/Game/AnotherWorld")
+                }
+
+                "workspace" -> {
+                    val target = replay.target.copy(workspace = replay.target.workspace.copy(revision = 2))
+                    val changed = run.copy(build = run.build.copy(target = target))
+                    request().copy(run = changed, grant = request().grant.copy(workspace = target.workspace))
+                }
+
+                "foreign session" -> {
+                    val changed = run.copy(sdkReview = binding.review.copy(hostSession = "another-host"))
+                    request().copy(run = changed)
+                }
+
+                "changed declaration" -> {
+                    Files.writeString(declarations, """{"targets":[]}""")
+                    request()
+                }
+
+                else -> {
+                    Files.delete(declarations)
+                    request()
+                }
+            }
+
+        val declined = failure(debugger.attach(edited))
+
+        assertEquals(message, declined.diagnostics.single().message)
+        assertEquals(0L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @CsvSource("owner", "mode", "binding", "prerequisite")
+    fun requiresAValidNativeAttachPlanBeforeSendingDebugAttach(reason: String) {
+        val plan = attachmentPlan()
+        when (reason) {
+            "owner" -> {
+                plan.put("ownerGeneration", "other-host")
+            }
+
+            "mode" -> {
+                plan.put("mode", "observe")
+            }
+
+            "binding" -> {
+                (plan.required("binding") as ObjectNode).put("processRef", "other-process")
+            }
+
+            else -> {
+                plan
+                    .withArray("prerequisites")
+                    .addObject()
+                    .put("code", "DEBUG_PROCESS_NOT_READY")
+                    .put("message", "The reviewed Course process is not ready.")
+            }
+        }
+        replay.respond("run.plan", plan)
+
+        val declined = failure(debugger.attach(request())).diagnostics.single()
+
+        if (reason == "prerequisite") {
+            assertEquals("DEBUG_PROCESS_NOT_READY", declined.code)
+        } else {
+            assertEquals("Sarga reviewed a different run, process or debugger mode.", declined.message)
+        }
+        assertEquals(1L, replay.requestCount())
+    }
+
+    @Test
+    fun usesTheOriginalApprovalWhenTheSdkOnlySupportsLegacyAttachmentReview() {
+        replay.fail("run.plan", "INVALID_REQUEST")
+        queueAttachment(native)
+
+        val attached = (result(debugger.attach(request())) as Result.Success).value
+
+        assertEquals(sdkIdeText(native, "sessionId"), attached.sessionId)
+        val authorization = replay.payload(1).required("review")
+        assertEquals(binding.review.planId, sdkIdeText(authorization, "planId"))
+        assertEquals(binding.review.planRevision, sdkIdeText(authorization, "planRevision"))
+        assertEquals(native.required("binding"), replay.payload(1).required("binding"))
+    }
+
+    private fun queueAttachPlan() = replay.respond("run.plan", attachmentPlan())
+
+    private fun attachmentPlan(): ObjectNode {
         val plan =
             sdkIdeJson
                 .createObjectNode()
@@ -241,9 +341,9 @@ class SdkDebugSessionLifecycleTest {
                 .put("mode", binding.debuggerMode)
                 .put("planId", "course-debug-attach")
                 .put("planRevision", "course-debug-attach-review")
-        plan.set<JsonNode>("binding", native.required("binding"))
+        plan.set<JsonNode>("binding", native.required("binding").deepCopy<JsonNode>())
         plan.putArray("prerequisites")
-        replay.respond("run.plan", plan)
+        return plan
     }
 
     private fun queueAttachment(session: ObjectNode) {
