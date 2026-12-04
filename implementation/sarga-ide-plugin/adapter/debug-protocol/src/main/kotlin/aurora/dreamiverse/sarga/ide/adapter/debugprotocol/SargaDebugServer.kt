@@ -162,7 +162,8 @@ internal class SargaDebugServer(
                     cancellable = true
                 })
                 try {
-                    val live = collect(attempt, op, ownsRun)
+                    val ownsProcess = ownsRun && !usesEditorOwner
+                    val live = collect(attempt, op, ownsProcess)
                     if (live.run.build.target != selection.target) {
                         runCatching { op.cancel() }
                         throw badRequest("The SDK returned a debugger session for another target.")
@@ -170,7 +171,7 @@ internal class SargaDebugServer(
                     synchronized(lock) {
                         if (closed || attempt.cancelled) {
                             execution.detach(live.run)
-                            if (ownsRun) execution.stop(live.run)
+                            if (ownsProcess) execution.stop(live.run)
                             throw cancelled()
                         }
                         ownsLaunch = ownsRun
@@ -446,7 +447,7 @@ internal class SargaDebugServer(
     override fun disconnect(args: DisconnectArguments): CompletableFuture<Void?> =
         request {
             synchronized(lock) {
-                val terminate = args.terminateDebuggee ?: ownsLaunch
+                val terminate = args.terminateDebuggee ?: (ownsLaunch && !usesEditorOwner)
                 if (ownsLaunch && !usesEditorOwner && args.terminateDebuggee == false) {
                     throw badRequest("To detach and leave the game running, attach to a run managed by the editor.")
                 }
@@ -461,7 +462,7 @@ internal class SargaDebugServer(
 
     override fun close() {
         synchronized(lock) {
-            runCatching { finish(ownsLaunch, notify = false) }
+            runCatching { finish(ownsLaunch && !usesEditorOwner, notify = false) }
         }
     }
 

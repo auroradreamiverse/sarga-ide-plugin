@@ -189,6 +189,51 @@ class SargaDebugServerIntegrationTest {
     }
 
     @Test
+    @Timeout(COURSE_TIMEOUT_SECONDS)
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_PACKAGED_COURSE_PROJECT", matches = ".+")
+    fun bindsPackagedCppAndLeavesTheEditorOwnedGameRunningAfterTransportCloses() {
+        val target = courseTarget("SARGA_UNREAL_PACKAGED_COURSE_PROJECT")
+        val source = Path.of(target.workspace.root).resolve("native/Source/Course/Course.cpp").toRealPath()
+        val line = Files.readAllLines(source).indexOfFirst { "Course beacon charge:" in it } + 1
+        assertTrue(line > 0)
+        val request = courseDebugLaunch(target).request
+        SargaSdkAdapter().use { owner ->
+            val providers = nativeResult(owner.bind(target))
+            val build =
+                owner.build(request.build).events().use {
+                    nativeResult(checkNotNull(it.toList().last().terminal))
+                }
+            val launch = request.launch.copy(build = checkNotNull(build.primary), destinationId = "desktop-packaged")
+            val grant = grant(target, "debug.launch")
+            val configured =
+                providers.debug.launch(DebugLaunchRequest(launch, grant)).events().use {
+                    nativeResult(checkNotNull(it.toList().last().terminal))
+                }
+            val running = ProcessHandle.of(configured.run.processId.toLong()).orElseThrow()
+            try {
+                session(target) { server, editor ->
+                    server.initialize(initialize()).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    val adoption = DebugSessionAdoption(configured, grant)
+                    server.launch(mapOf("sarga" to adoption)).get(COURSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    val points =
+                        SetBreakpointsArguments().apply {
+                            this.source = Source().apply { path = source.toString() }
+                            breakpoints = arrayOf(SourceBreakpoint().apply { this.line = line })
+                        }
+                    val response = server.setBreakpoints(points).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    assertTrue(response.breakpoints.single().isVerified)
+                    server.configurationDone(ConfigurationDoneArguments()).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    verifyPackagedBreakpoint(server, editor, source, line)
+                }
+                assertTrue(running.isAlive)
+            } finally {
+                nativeResult(owner.stop(configured.run))
+                running.onExit().get(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            }
+        }
+    }
+
+    @Test
     fun `projects a collision breakpoint and changes frame handles after an observed native stop`() {
         val target = target()
         val source = Files.writeString(root.resolve("Ring.sarga"), "scene()\ncontact()\n").toRealPath()
@@ -386,30 +431,80 @@ class SargaDebugServerIntegrationTest {
         assertTrue(ProcessHandle.of(run.processId.toLong()).orElseThrow().isAlive)
     }
 
-    private fun session(
-        target: TargetRef,
-        native: SdkDebugAccess? = null,
-        action: (IDebugProtocolServer, DebugEditor) -> Unit,
-    ) {
-        Executors.newVirtualThreadPerTaskExecutor().use { executor ->
-            SargaSdkAdapter().use { sdk ->
-                GradleAdapter().use { gradle ->
-                    val configuration = DapConfiguration(target)
-                    DebugAdapterMain.create(configuration, sdk, gradle, executor, native ?: sdk).use { server ->
-                        val loopback = InetAddress.getLoopbackAddress()
-                        ServerSocket(0, 1, loopback).use { listener ->
-                            Socket(loopback, listener.localPort).use { clientSocket ->
-                                listener.accept().use { serverSocket ->
-                                    val editor = DebugEditor()
-                                    val backend = DebugAdapterMain.launch(
-                                        server, serverSocket.getInputStream(), serverSocket.getOutputStream(), executor,
-                                    )
-                                    val client = DSPLauncher.createClientLauncher(editor, clientSocket.getInputStream(),
-                                        clientSocket.getOutputStream(), executor, Function.identity())
-                                    backend.startListening()
-                                    client.startListening()
-                                    action(client.remoteProxy, editor)
-                                }
+    private fun target() = TargetRef(WorkspaceRef("ring-preview", root.toRealPath().toUri(), 1), ":", "main",
+        System.getenv("SARGA_SDK_EXECUTABLE"), "reviewed-graph", SourceDialect.KOTLIN)
+
+    private fun grant(target: TargetRef, action: String) =
+        ActionGrant(target.workspace, action, true, target.graphFingerprint, "approved ring preview")
+}
+
+private fun verifyPackagedBreakpoint(
+    server: IDebugProtocolServer,
+    editor: DebugEditor,
+    source: Path,
+    line: Int,
+) {
+    val firstStop = checkNotNull(editor.stops.poll(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+    val stack =
+        StackTraceArguments().apply {
+            threadId = firstStop.threadId
+            levels = 1
+        }
+    val first =
+        server
+            .stackTrace(stack)
+            .get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .stackFrames
+            .first()
+    if (first.line != line || first.source?.path != source.toString()) {
+        val resume = ContinueArguments().apply { threadId = firstStop.threadId }
+        server.continue_(resume).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        stack.threadId = checkNotNull(editor.stops.poll(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS)).threadId
+    }
+    val stopped =
+        server
+            .stackTrace(stack)
+            .get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .stackFrames
+            .first()
+    assertEquals(source.toString(), stopped.source.path)
+    assertEquals(line, stopped.line)
+    val watch =
+        EvaluateArguments().apply {
+            expression = "BeaconCharge"
+            frameId = stopped.id
+        }
+    assertEquals("41", server.evaluate(watch).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS).result)
+}
+
+private fun <T> nativeResult(result: Result<T>): T {
+    check(result is Result.Success) { result.toString() }
+    return result.value
+}
+
+private fun session(
+    target: TargetRef,
+    native: SdkDebugAccess? = null,
+    action: (IDebugProtocolServer, DebugEditor) -> Unit,
+) {
+    Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+        SargaSdkAdapter().use { sdk ->
+            GradleAdapter().use { gradle ->
+                val configuration = DapConfiguration(target)
+                DebugAdapterMain.create(configuration, sdk, gradle, executor, native ?: sdk).use { server ->
+                    val loopback = InetAddress.getLoopbackAddress()
+                    ServerSocket(0, 1, loopback).use { listener ->
+                        Socket(loopback, listener.localPort).use { clientSocket ->
+                            listener.accept().use { serverSocket ->
+                                val editor = DebugEditor()
+                                val backend = DebugAdapterMain.launch(
+                                    server, serverSocket.getInputStream(), serverSocket.getOutputStream(), executor,
+                                )
+                                val client = DSPLauncher.createClientLauncher(editor, clientSocket.getInputStream(),
+                                    clientSocket.getOutputStream(), executor, Function.identity())
+                                backend.startListening()
+                                client.startListening()
+                                action(client.remoteProxy, editor)
                             }
                         }
                     }
@@ -417,12 +512,6 @@ class SargaDebugServerIntegrationTest {
             }
         }
     }
-
-    private fun target() = TargetRef(WorkspaceRef("ring-preview", root.toRealPath().toUri(), 1), ":", "main",
-        System.getenv("SARGA_SDK_EXECUTABLE"), "reviewed-graph", SourceDialect.KOTLIN)
-
-    private fun grant(target: TargetRef, action: String) =
-        ActionGrant(target.workspace, action, true, target.graphFingerprint, "approved ring preview")
 }
 
 private fun initialize() =
