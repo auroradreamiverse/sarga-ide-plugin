@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
@@ -92,6 +93,90 @@ class SdkProjectManifestTest {
         (digest.items("files").first() as ObjectNode).put("after", "unverified")
         val invalid = assertThrows(IllegalArgumentException::class.java) { manifest.read(digest, "files") }
         assertEquals("Sarga returned an invalid project file digest.", invalid.message)
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "duplicate module,Sarga returned duplicate project module registrations.",
+        "duplicate target,Sarga returned invalid or duplicate project target identities.",
+        "empty target,Sarga returned invalid or duplicate project target identities.",
+        "duplicate game facts,Sarga returned duplicate game target facts.",
+    )
+    fun refusesManifestRegistrationsWithConflictingIdentities(
+        scenario: String,
+        message: String,
+    ) {
+        val response =
+            plan(
+                if (scenario ==
+                    "duplicate game facts"
+                ) {
+                    "game-project-plan.json"
+                } else {
+                    "model-project-plan.json"
+                },
+            )
+        val registrations = response.withArray("registrations")
+        val module = registrations.first() as ObjectNode
+        when (scenario) {
+            "duplicate module" -> {
+                registrations.add(module.deepCopy())
+            }
+
+            "duplicate target" -> {
+                module.withArray("targetIds").add(module.strings("targetIds").first())
+            }
+
+            "empty target" -> {
+                module.withArray("targetIds").add("")
+            }
+
+            else -> {
+                val game = registrations.first { it.has("gameTargets") } as ObjectNode
+                val targets = game.withArray("gameTargets")
+                targets.add(targets.first().deepCopy<ObjectNode>())
+            }
+        }
+        val manifest = SdkProjectManifest(root.toRealPath())
+        val invalid = assertThrows(IllegalArgumentException::class.java) { manifest.read(response, "files") }
+        assertEquals(message, invalid.message)
+        assertTrue(Files.notExists(root.resolve("render-gallery")))
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "changed destination,The native plan did not identify the new Gradle project.",
+        "unrelated creation,The native plan contains files outside its selected creation or registration paths.",
+        "internal update,The native plan contains files outside its selected creation or registration paths.",
+    )
+    fun refusesAPlanThatClaimsAPathOutsideTheReviewedCreation(
+        scenario: String,
+        message: String,
+    ) {
+        val response = plan("model-project-plan.json")
+        val file = response.items("files").first() as ObjectNode
+        val name = if (scenario == "changed destination") "different-gallery" else "render-gallery"
+        if (scenario == "unrelated creation") file.put("path", "settings.gradle.kts")
+        if (scenario == "internal update") file.put("action", "update").put("before", sdkIdeText(file, "after"))
+        val manifest = SdkProjectManifest(root.toRealPath())
+        val review = manifest.read(response, "files")
+        val invalid = assertThrows(IllegalArgumentException::class.java) { manifest.destination(review, name) }
+        assertEquals(message, invalid.message)
+        assertTrue(Files.notExists(root.resolve("settings.gradle.kts")))
+    }
+
+    @Test
+    fun rejectsWrittenBytesThatDifferFromTheSdkReview() {
+        val response = plan("model-project-plan.json")
+        val project = root.toRealPath()
+        val manifest = SdkProjectManifest(project)
+        val review = manifest.read(response, "files")
+        val file = Path.of(review.files.first().path)
+        Files.createDirectories(file.parent)
+        Files.writeString(file, "Locally edited before the result reached the IDE.")
+        val invalid = assertThrows(IllegalArgumentException::class.java) { manifest.verifyWritten(review) }
+        assertEquals("The applied SDK file does not match the reviewed bytes: $file", invalid.message)
+        assertEquals("Locally edited before the result reached the IDE.", Files.readString(file))
     }
 
     private fun plan(name: String): ObjectNode =

@@ -33,10 +33,14 @@ internal class SdkBuildProgress(
                 "cancelled" -> OperationPhase.CANCELLED
                 else -> error("Sarga returned unknown build stage state $state.")
             }
+        val previous = reported[stage]
+        check(previous == null || previous == OperationPhase.RUNNING || previous == phase) {
+            "Sarga changed the final outcome of build stage $stage."
+        }
         val diagnostics = sdkIdeDiagnostics(event)
         val progress = percentage(event.path("progress"))
         val outputs = receipts.record(event)
-        if (summary && reported[stage] == phase) return
+        if (summary && previous == phase) return
         operation.publish(
             stage,
             phase,

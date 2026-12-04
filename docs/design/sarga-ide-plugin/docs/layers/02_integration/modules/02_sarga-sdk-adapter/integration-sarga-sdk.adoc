@@ -269,7 +269,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABuoAAATJCAIAAAC+NNfRAAAAAXN
 
 |`SdkBuildProgress`
 |Class
-|Forwards stage events immediately and publishes final stage states reported only in the terminal result, including stages the SDK marks unexecuted.
+|Forwards stage events immediately and publishes final stage states reported only in the terminal result, including stages the SDK marks unexecuted. Conflicting final states are rejected and verified outputs from earlier events remain available.
 |`publish(event)` +
 `reconcile(build)`
 
@@ -303,7 +303,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABuoAAAV1CAIAAAB1Sw9rAAAAAXN
 
 |`SdkNativeScaffolds` and `SdkNativeScaffolds.Pending`
 |Class and record
-|Pin the original CLI host, SDK plan ID and revision to the verified starter selection and file manifest displayed by the editor. Consume the approved plan once and preserve the terminal diagnostics for stale or failed operations.
+|Pin the original CLI host, SDK plan ID and revision to the verified starter selection and file manifest displayed by the editor. Check unique module and target identities in the file manifest. Consume the approved plan once and preserve the terminal diagnostics for stale or failed operations.
 |`starters(query)`, `preview(request)`, `apply(plan, grant)` +
 `retain(plan)`, `consume(plan)`
 

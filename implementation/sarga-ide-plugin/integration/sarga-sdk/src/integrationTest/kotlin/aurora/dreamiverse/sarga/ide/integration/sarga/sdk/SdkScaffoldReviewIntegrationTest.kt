@@ -72,6 +72,76 @@ class SdkScaffoldReviewIntegrationTest {
         }
     }
 
+    @Test
+    fun closesOnlyTheOriginalWorkspacePlanAndSupportsAFreshReview() {
+        val firstRoot = Files.createDirectory(root.resolve("first-gallery"))
+        val secondRoot = Files.createDirectory(root.resolve("second-gallery"))
+        val first = sdkModelStarterRequest(firstRoot)
+        val second = sdkModelStarterRequest(secondRoot)
+        SargaSdkAdapter().use { adapter ->
+            val scaffolding = adapter.nativeScaffolding
+            val expired = reviewed(scaffolding, first)
+            val intact = reviewed(scaffolding, second)
+            adapter.close(first.workspace)
+            val refused = scaffolding.apply(expired, approve(expired)) as Result.Failure
+            assertEquals("sdk.project-review", refused.diagnostics.single().code)
+            assertFalse(Files.exists(Path.of(expired.destination)))
+
+            assertEquals(intact.destination, courseValue(scaffolding.apply(intact, approve(intact))))
+            val refreshed = reviewed(scaffolding, first)
+            assertEquals(refreshed.destination, courseValue(scaffolding.apply(refreshed, approve(refreshed))))
+            assertTrue(Files.isRegularFile(Path.of(refreshed.destination).resolve("build.gradle.kts")))
+        }
+    }
+
+    @Test
+    fun refusesChangedApprovalWithoutConsumingTheReviewedProject() {
+        val request = sdkModelStarterRequest(root)
+        SargaSdkAdapter().use { adapter ->
+            val scaffolding = adapter.nativeScaffolding
+            val plan = reviewed(scaffolding, request)
+            val approval = approve(plan)
+            for (invalid in listOf(
+                approval.copy(workspace = request.workspace.copy(revision = request.workspace.revision + 1)),
+                approval.copy(action = "project.preview"),
+                approval.copy(confirmation = ""),
+                approval.copy(selectionFingerprint = "another-preview"),
+            )) {
+                val failure = scaffolding.apply(plan, invalid) as Result.Failure
+                assertEquals(
+                    "Approve this exact native project plan before applying it.",
+                    failure.diagnostics.single().message,
+                )
+                assertFalse(Files.exists(Path.of(plan.destination)))
+            }
+            assertEquals(plan.destination, courseValue(scaffolding.apply(plan, approval)))
+            val repeated = scaffolding.apply(plan, approval) as Result.Failure
+            assertEquals("sdk.project-review", repeated.diagnostics.single().code)
+            assertTrue(Files.isRegularFile(Path.of(plan.destination).resolve("settings.gradle.kts")))
+        }
+    }
+
+    @Test
+    fun refusesAnOutOfWorkspaceParentAndAStarterFromAnOldCatalogue() {
+        val project = Files.createDirectory(root.resolve("workspace"))
+        val unrelated = Files.createDirectory(root.resolve("unrelated"))
+        val request = sdkModelStarterRequest(project)
+        SargaSdkAdapter().use { adapter ->
+            val scaffolding = adapter.nativeScaffolding
+            val query =
+                ScaffoldStarterQuery(request.workspace, request.parent, request.kind, request.sdk, request.dialect)
+            val other = scaffolding.starters(query.copy(parent = unrelated.toUri())) as Result.Failure
+            assertEquals("Select a parent inside the open workspace.", other.diagnostics.single().message)
+
+            val offered = courseValue(scaffolding.starters(query)).single { it.id == "model-test" }
+            val stale = offered.copy(revision = offered.revision + 1)
+            val invalid = scaffolding.preview(request.copy(selectedStarter = stale)) as Result.Failure
+            assertEquals("sdk.starter-stale", invalid.diagnostics.single().code)
+            assertFalse(Files.exists(project.resolve(request.name)))
+            assertFalse(Files.exists(unrelated.resolve(request.name)))
+        }
+    }
+
     private fun reviewed(
         scaffolding: SdkScaffoldAccess,
         request: ScaffoldRequest,

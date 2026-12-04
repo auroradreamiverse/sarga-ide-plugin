@@ -24,17 +24,23 @@ internal class SdkProjectManifest(
         val registrations =
             response.items("registrations").map { registration ->
                 val targets = registration.strings("targetIds")
+                require(targets.none(String::isBlank) && targets.distinct().size == targets.size) {
+                    "Sarga returned invalid or duplicate project target identities."
+                }
                 val gameTargets =
                     if (registration.has("gameTargets")) {
                         registration.items("gameTargets").map(::sdkPublishedGameTarget)
                     } else {
                         emptyList()
                     }
-                require(gameTargets.all { it.target.targetId in targets }) {
-                    "Sarga returned game facts for an unregistered target."
-                }
+                val gameIds = gameTargets.map { it.target.targetId }
+                require(gameIds.all { it in targets }) { "Sarga returned game facts for an unregistered target." }
+                require(gameIds.distinct().size == gameIds.size) { "Sarga returned duplicate game target facts." }
                 ScaffoldRegistration(sdkIdeText(registration, "moduleId"), targets, gameTargets)
             }
+        require(registrations.distinctBy { it.moduleId }.size == registrations.size) {
+            "Sarga returned duplicate project module registrations."
+        }
         return ScaffoldReview(files, registrations)
     }
 
