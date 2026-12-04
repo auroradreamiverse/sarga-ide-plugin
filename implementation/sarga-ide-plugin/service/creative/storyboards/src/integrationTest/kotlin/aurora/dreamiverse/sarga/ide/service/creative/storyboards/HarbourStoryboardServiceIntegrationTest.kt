@@ -79,25 +79,43 @@ class HarbourStoryboardServiceIntegrationTest {
 
     @Test
     @Timeout(HARBOUR_PRODUCTION_TIMEOUT_SECONDS)
-    fun publishesTheUnchangedReviewedHarbourProduction() {
-        withBoard { service, review ->
-            val operation = service.produce(review)
-            val result = last(operation)
-            val issue = (result as? Result.Failure)?.diagnostics?.singleOrNull()
-            assumeFalse(
-                issue?.code == "PIPELINE_START" && issue.category == "staleSelection" &&
-                    issue.message == "The reviewed operation's declared inputs changed. Review the current selection.",
-                "The installed SDK rejected unchanged Harbour inputs during worker review.",
-            )
-            val outputs = value(result)
-            assertTrue(outputs.isNotEmpty())
-            assertTrue(outputs.all { it.producer == operation.id && it.target == review.board.target })
+    fun reopensTheUnchangedReviewedHarbourProductionFromAFreshSession() {
+        val (review, frameSequence) =
+            withBoard { service, review ->
+                val operation = service.produce(review)
+                val result = last(operation)
+                val issue = (result as? Result.Failure)?.diagnostics?.singleOrNull()
+                assumeFalse(
+                    issue?.code == "PIPELINE_START" && issue.category == "staleSelection" &&
+                        issue.message ==
+                        "The reviewed operation's declared inputs changed. Review the current selection.",
+                    "The installed SDK rejected unchanged Harbour inputs during worker review.",
+                )
+                val sequence = value(result).single { it.format == "sarga.rendering.frame-sequence-files" }
+                assertEquals(operation.id, sequence.producer)
+                assertEquals(review.board.target, sequence.target)
+                review to sequence
+            }
+
+        SargaSdkAdapter().use { reopened ->
+            val providers = value(reopened.bind(checkNotNull(review.board.target)))
+            val board = value(StoryboardService(providers.storyboards).open(review.board))
+            val receiptId = checkNotNull(frameSequence.receiptId)
+            val preview = board.savedPreviews.single { it.content.receiptId == receiptId }
+            assertEquals("current", preview.availability)
+            assertEquals(review.board.identity, preview.boardRevision)
+            assertEquals(review.action.revision, preview.actionRevision)
+            assertEquals(review.action.profile, preview.profileId)
+            assertEquals(frameSequence.format, preview.effectiveSettings["outputFormat"])
+            assertEquals(frameSequence.nativeOperationId, preview.operationId)
+            assertEquals(frameSequence.identity, preview.content.digest)
+            assertEquals(frameSequence.identity, value(providers.artefacts.open(frameSequence)).ref.identity)
         }
     }
 
-    private fun withBoard(perform: (StoryboardService, StoryboardProductionRequest) -> Unit) {
+    private fun <T> withBoard(perform: (StoryboardService, StoryboardProductionRequest) -> T): T {
         val target = target()
-        SargaSdkAdapter().use { sdk ->
+        return SargaSdkAdapter().use { sdk ->
             val service = StoryboardService(value(sdk.bind(target)).storyboards)
             val board = value(service.boards(target, null)).items.single().board
             val action = value(service.actions(StoryboardActionQuery(board))).single { it.id == "harbour-arrival" }
