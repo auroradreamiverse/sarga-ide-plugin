@@ -348,13 +348,15 @@ class SargaDebugServerIntegrationTest {
         try {
             val ready =
                 operation.events().use { events ->
-                    events
-                        .map { it.snapshot }
-                        .filter { it?.readiness == "ready" }
-                        .findFirst()
-                        .orElseThrow()
+                    events.iterator().asSequence().firstNotNullOfOrNull { event ->
+                        val failure = event.terminal as? Result.Failure
+                        check(failure == null) {
+                            failure?.diagnostics.orEmpty().joinToString { "${it.code}: ${it.message}" }
+                        }
+                        event.snapshot?.takeIf { it.readiness == "ready" }
+                    }
                 }
-            action(checkNotNull(ready).roles.single())
+            action(checkNotNull(ready) { "Course $nativeRole ended before the SDK reported readiness." }.roles.single())
         } finally {
             operation.cancel()
             operation.events().use { it.toList() }
