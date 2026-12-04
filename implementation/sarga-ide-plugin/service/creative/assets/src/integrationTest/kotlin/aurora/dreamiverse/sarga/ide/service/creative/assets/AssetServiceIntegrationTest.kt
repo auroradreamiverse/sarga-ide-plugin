@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.service.creative.assets
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -10,10 +11,12 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -94,6 +97,66 @@ class AssetServiceIntegrationTest {
             assertEquals("sdk.unsupported", (service.search(query) as Result.Failure).diagnostics.single().code)
         }
     }
+
+    @Test
+    fun refusesForeignUsagesAndUnreviewedConversionOrNativeHandoff() {
+        val target = target()
+        val source = ArtefactRef(root.resolve("material.png").toUri(), "png", "saved-material", target, null, null)
+        val wrongTarget = target.copy(workspace = target.workspace.copy(revision = 2L))
+        val other = source.copy(target = wrongTarget)
+        val query = AssetQuery(target, " ", " ", source, null, graphUsage = " ")
+        val approval = grant(target, "asset.convert")
+        val conversion =
+            AssetConversion(source, target, "image.import", root.resolve("converted.png").toUri(), approval)
+        SargaSdkAdapter().use { sdk ->
+            val service = AssetService(success(sdk.bind(target)).assets)
+            assertEquals("asset.selection", errorCode(service.search(query.copy(usedBy = other))))
+            assertEquals("asset.selection", errorCode(service.search(query.copy(usedBy = source.copy(identity = "")))))
+            assertEquals("sdk.unsupported", errorCode(service.search(query)))
+            assertEquals("asset.selection", errorCode(service.inspect(source.copy(target = null))))
+            assertEquals("asset.selection", errorCode(service.inspect(source.copy(format = ""))))
+            assertEquals(
+                "sdk.unsupported",
+                errorCode(service.inspect(source.copy(uri = URI.create("https://example.invalid/material.png")))),
+            )
+
+            val invalidApprovals =
+                listOf(
+                    approval.copy(trusted = false),
+                    approval.copy(action = "asset.open-native"),
+                    approval.copy(workspace = wrongTarget.workspace),
+                    approval.copy(selectionFingerprint = ""),
+                    approval.copy(selectionFingerprint = "earlier-project"),
+                    approval.copy(confirmation = ""),
+                )
+            for (invalid in invalidApprovals) {
+                val operation = service.convert(conversion.copy(grant = invalid))
+                val rejected = operation.events().use { it.toList().single() }
+                assertEquals("asset.unapproved", errorCode(checkNotNull(rejected.terminal)))
+                assertEquals(Result.Success(Unit), operation.cancel())
+            }
+            val invalidSelections =
+                listOf(
+                    conversion.copy(source = other),
+                    conversion.copy(source = source.copy(identity = "")),
+                    conversion.copy(recipe = ""),
+                    conversion.copy(destination = null),
+                    conversion.copy(destination = URI.create("converted.png")),
+                )
+            for (invalid in invalidSelections) {
+                val result = service.convert(invalid).events().use { it.toList().single() }
+                assertEquals("asset.conversion-selection", errorCode(checkNotNull(result.terminal)))
+            }
+            val handoff = grant(target, "asset.open-native")
+            assertEquals("asset.unapproved", errorCode(service.openNative(source.copy(target = null), handoff)))
+            assertEquals("asset.unapproved", errorCode(service.openNative(source.copy(format = ""), handoff)))
+            assertEquals("asset.unapproved", errorCode(service.openNative(source, approval)))
+            assertEquals("sdk.unsupported", errorCode(service.openNative(source, handoff)))
+        }
+    }
+
+    private fun errorCode(result: Result<*>): String =
+        assertInstanceOf(Result.Failure::class.java, result).diagnostics.single().code
 
     private fun target(): TargetRef = TargetRef(
         WorkspaceRef("assets", root.toUri(), 1), ":", "visuals", System.getenv("SARGA_SDK_EXECUTABLE"), "graph", SourceDialect.KOTLIN,
