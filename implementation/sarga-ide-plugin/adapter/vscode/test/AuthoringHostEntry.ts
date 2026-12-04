@@ -1,8 +1,9 @@
 import { strict as assert } from "node:assert";
-import { writeFile } from "node:fs/promises";
+import { access, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import * as vscode from "vscode";
-import { chooseDialogButton, chooseQuickPickItem } from "./WorkbenchSelection";
+import { chooseDialogButton, chooseQuickPickItem, fillInputBox } from "./WorkbenchSelection";
 import { verifyCreativeWorkflow } from "./verifyCreativeWorkflow";
 
 export async function activate(): Promise<void> {
@@ -16,6 +17,7 @@ export async function activate(): Promise<void> {
         assert.ok(project && authored && portFile && plugin);
         await plugin.activate();
         await verifySdkAuthoring(project.uri, vscode.Uri.file(authored), portFile);
+        await verifyModuleScaffolding(project.uri, portFile);
         if (lotus) await verifyCreativeWorkflow(lotus.uri, portFile);
         await writeFile(result, JSON.stringify({ passed: true, creative: !!lotus }));
     } catch (failure) {
@@ -84,4 +86,30 @@ async function verifyUnsavedDiagnostics(editor: vscode.TextEditor, saved: string
     const appended = new vscode.Range(end, editor.document.positionAt(editor.document.getText().length));
     assert.ok(await editor.edit(edit => edit.delete(appended)));
     assert.equal(editor.document.getText(), saved);
+}
+
+async function verifyModuleScaffolding(project: vscode.Uri, portFile: string): Promise<void> {
+    const name = "lighting-previews";
+    const module = join(project.fsPath, name);
+    const settings = join(project.fsPath, "settings.gradle.kts");
+    const previous = await readFile(settings, "utf8");
+
+    await addModule(project, portFile, name, "Cancel");
+    await assert.rejects(access(module), { code: "ENOENT" });
+    assert.equal(await readFile(settings, "utf8"), previous);
+
+    await addModule(project, portFile, name, "Approve");
+    const registration = await readFile(settings, "utf8");
+    assert.ok(registration.includes(`include(":${name}")`));
+    const build = await readFile(join(module, "build.gradle.kts"), "utf8");
+    assert.ok(build.includes("alias(libs.plugins.sarga)"));
+}
+
+async function addModule(project: vscode.Uri, portFile: string, name: string, review: string): Promise<void> {
+    const create = vscode.commands.executeCommand("sarga.newModule", project);
+    await chooseQuickPickItem(portFile, "Sarga starter", "Empty module");
+    await fillInputBox(portFile, "New Sarga module", name);
+    await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+    await chooseDialogButton(portFile, "Apply the reviewed Sarga project files?", review);
+    await create;
 }

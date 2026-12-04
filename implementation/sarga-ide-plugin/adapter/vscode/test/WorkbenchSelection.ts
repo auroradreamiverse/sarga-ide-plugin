@@ -40,6 +40,19 @@ export async function chooseQuickPickItem(portFile: string, title: string, label
     await select(portFile, expression, `item "${label}" for "${title}"`);
 }
 
+export async function fillInputBox(portFile: string, title: string, value: string): Promise<void> {
+    const expression = `[...document.querySelectorAll('.quick-input-widget')].some(widget => {
+        if (!widget.getBoundingClientRect().width ||
+            !widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)})) return false;
+        const field = widget.querySelector('input');
+        if (!field) return false;
+        field.value = ${JSON.stringify(value)};
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+    })`;
+    await select(portFile, expression, `input box "${title}"`);
+}
+
 async function select(portFile: string, expression: string, selection: string): Promise<void> {
     const socketAddress = await workbenchDebugger(portFile);
     const socket = new WebSocket(socketAddress);
