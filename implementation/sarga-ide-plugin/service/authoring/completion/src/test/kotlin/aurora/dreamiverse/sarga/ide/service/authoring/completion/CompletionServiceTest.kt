@@ -36,6 +36,7 @@ class CompletionServiceTest {
             val stale = item("module.scene.stale", source.copy(version = 1))
             val context = SemanticContext(source, source.text.length, null, null, listOf(correct, stale), emptySet(), emptyMap())
 
+            assertTrue(service.catalogueModules(SourceDialect.KOTLIN).isEmpty())
             val result = (service.complete(context) as Result.Success).value
             assertEquals(listOf(correct), result.items)
             assertEquals("catalogue.invalid", result.diagnostics.single().code)

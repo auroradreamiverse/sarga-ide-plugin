@@ -144,6 +144,25 @@ class BundledCatalogueIntegrationTest {
         assertEquals(WORLD_EXPORT, success(service.complete(typed)).items.single().id)
     }
 
+    @Test
+    fun returnsTheModuleFingerprintsAndAvailabilityForTheProjectDialect() {
+        val bundles = service.bundledCatalogues()
+        val kotlin = success(bundles.getValue(SourceDialect.KOTLIN))
+        val java = success(bundles.getValue(SourceDialect.JAVA))
+        assertEquals(kotlin.moduleFingerprints, service.catalogueModules(SourceDialect.KOTLIN))
+        assertTrue(service.catalogueModules(SourceDialect.KOTLIN).containsKey(UNREAL_MODULE))
+        assertEquals(java.moduleFingerprints, service.catalogueModules(SourceDialect.JAVA))
+
+        val file = source("class Course { void declare() { world.createMap", SourceDialect.JAVA)
+        val context = SemanticContext(file, file.text.length, null, null, emptyList(), emptySet(), emptyMap())
+        val result = success(service.complete(context))
+        assertTrue(result.items.isEmpty())
+        assertEquals(
+            java.moduleFingerprints.isEmpty(),
+            result.diagnostics.any { it.code == "catalogue.authoring-unavailable" },
+        )
+    }
+
     private fun unrealContext(
         text: String,
         receiver: String,

@@ -133,7 +133,7 @@ class CatalogueIntegrityTest {
     fun rejectsDuplicateIdentityAndPreservesTypedVarargsAndEscapedPlaceholderText() {
         val pipelineRow = """[0, "pipeline", "function", null, 0, 4, 5, 0, 0, null, null]"""
         val repeatedEntry = pipelineCatalogue.replace("[$pipelineRow]", "[$pipelineRow, $pipelineRow]")
-        reject(repeatedEntry, "Duplicate completion entry")
+        reject(repeatedEntry, "Duplicate completion export kotlin::orchestration.pipeline:function:")
         val duplicateModule = json.readTree(pipelineCatalogue) as ObjectNode
         val modules = (duplicateModule.get("completion") as ObjectNode).withArray("modules")
         modules.add(modules[0])
