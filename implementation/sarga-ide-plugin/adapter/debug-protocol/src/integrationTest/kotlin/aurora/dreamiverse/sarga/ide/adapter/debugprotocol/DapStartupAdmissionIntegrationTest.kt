@@ -8,6 +8,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugThread
@@ -29,6 +30,7 @@ import aurora.dreamiverse.sarga.ide.service.execution.build.BuildService
 import aurora.dreamiverse.sarga.ide.service.execution.debugger.DebuggerService
 import aurora.dreamiverse.sarga.ide.service.execution.run.RunService
 import aurora.dreamiverse.sarga.ide.service.execution.runtime.inspection.RuntimeInspectionService
+import org.eclipse.lsp4j.debug.CancelArguments
 import org.eclipse.lsp4j.debug.ConfigurationDoneArguments
 import org.eclipse.lsp4j.debug.DisconnectArguments
 import org.eclipse.lsp4j.debug.TerminateArguments
@@ -45,6 +47,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.stream.Stream
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
@@ -98,11 +101,27 @@ class DapStartupAdmissionIntegrationTest {
     @Test
     fun confirmsTerminationWhenOnlyTheSubsequentDebuggerDetachFails() {
         val selected = target()
-        val owned = snapshot(selected)
+        val owned =
+            snapshot(selected).copy(
+                capabilities =
+                    CapabilitySet(
+                        setOf("breakpoints.replace", "breakpoints.hit-count", "breakpoints.log"),
+                        emptyMap(),
+                        "fixture-sdk",
+                    ),
+            )
         withStartupPort(selected, listOf(completed(owned)), detachFails = true) { fixture, server, editor ->
             server.launch(arguments(selected)).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             val process = checkNotNull(editor.processes.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
             assertNull(process.systemProcessId)
+            val features =
+                checkNotNull(
+                    editor.capabilityChanges.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS),
+                ).capabilities
+            assertTrue(features.supportsHitConditionalBreakpoints)
+            assertTrue(features.supportsLogPoints)
+            server.configurationDone(ConfigurationDoneArguments()).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            assertTrue(editor.stops.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)?.reason == "pause")
             val restart = TerminateArguments().apply { this.restart = true }
             assertDapFailure("own launch", server.terminate(restart))
             assertTrue(fixture.stopped.isEmpty())
@@ -157,6 +176,58 @@ class DapStartupAdmissionIntegrationTest {
         }
     }
 
+    @Test
+    fun repeatedCancellationAfterTheLaunchResultStopsTheOwnedRunOnce() {
+        val selected = target()
+        val owned = snapshot(selected)
+        val gate = StartupCompletion()
+        withStartupPort(selected, listOf(completed(owned)), completion = gate) { fixture, server, editor ->
+            val launching = server.launch(arguments(selected))
+            try {
+                assertTrue(gate.consumed.await(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                val progress = checkNotNull(editor.progressStart.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                val cancellation = CancelArguments().apply { progressId = progress.progressId }
+                repeat(2) { server.cancel(cancellation).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+                assertEquals(1, fixture.cancellations.get())
+            } finally {
+                gate.release.countDown()
+            }
+            assertDapFailure("cancelled", launching)
+            assertEquals(listOf(owned.run), fixture.detached.toList())
+            assertEquals(listOf(owned.run), fixture.stopped.toList())
+            assertTrue(editor.processes.isEmpty())
+        }
+    }
+
+    @Test
+    fun disconnectAfterTheAttachResultDetachesWithoutStoppingTheExternalRun() {
+        val selected = target()
+        val running = snapshot(selected)
+        val gate = StartupCompletion()
+        withStartupPort(selected, listOf(completed(running)), completion = gate) { fixture, server, editor ->
+            val grant =
+                ActionGrant(
+                    selected.workspace,
+                    "debug.attach",
+                    true,
+                    selected.graphFingerprint,
+                    "Review running server",
+                )
+            val request = DebugRequest(running.run, null, running.run.build.identity, grant)
+            val attaching = server.attach(mapOf("sarga" to request))
+            try {
+                assertTrue(gate.consumed.await(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                server.disconnect(DisconnectArguments()).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            } finally {
+                gate.release.countDown()
+            }
+            assertDapFailure("cancelled", attaching)
+            assertEquals(listOf(running.run), fixture.detached.toList())
+            assertTrue(fixture.stopped.isEmpty())
+            assertTrue(editor.processes.isEmpty())
+        }
+    }
+
     private fun target(): TargetRef {
         val workspace = WorkspaceRef("course-editor", root.toRealPath().toUri(), 1)
         val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
@@ -173,25 +244,30 @@ private class StartupPort(
     private val records: List<OperationEvent<DebugSnapshot>>,
     private val detachFails: Boolean,
     private val observation: StartupObservation?,
+    private val completion: StartupCompletion?,
 ) : ExecutionClientApi by execution {
     val detached = CopyOnWriteArrayList<RunRef>()
     val stopped = CopyOnWriteArrayList<RunRef>()
+    val cancellations = AtomicInteger()
 
-    @Volatile
-    var cancelled = false
-        private set
+    val cancelled: Boolean get() = cancellations.get() > 0
 
     override fun debugGame(
         request: BuildRunRequest,
         role: String,
-    ): Operation<DebugSnapshot> =
+    ): Operation<DebugSnapshot> = startup()
+
+    override fun attach(request: DebugRequest): Operation<DebugSnapshot> = startup()
+
+    private fun startup(): Operation<DebugSnapshot> =
         object : Operation<DebugSnapshot> {
             override val id = STARTUP_OPERATION
 
-            override fun events(): Stream<OperationEvent<DebugSnapshot>> = records.stream()
+            override fun events(): Stream<OperationEvent<DebugSnapshot>> =
+                records.stream().onClose { completion?.waitForRelease() }
 
             override fun cancel(): Result<Unit> {
-                cancelled = true
+                cancellations.incrementAndGet()
                 return Result.success(Unit)
             }
         }
@@ -221,6 +297,7 @@ private fun withStartupPort(
     records: List<OperationEvent<DebugSnapshot>>,
     detachFails: Boolean = false,
     observation: StartupObservation? = null,
+    completion: StartupCompletion? = null,
     exercise: (StartupPort, IDebugProtocolServer, DebugEditor) -> Unit,
 ) {
     SargaSdkAdapter().use { sdk ->
@@ -233,17 +310,28 @@ private fun withStartupPort(
                 val launch = GameLaunchFlow(ArtefactService(providers.value.artefacts), build, runs)
                 val debug = DebugAttachFlow(launch, DebuggerService(sdk))
                 val execution = ExecutionClient(build, runs, launch, debug, RuntimeInspectionService(sdk))
-                val fixture = StartupPort(execution, records, detachFails, observation)
+                val fixture = StartupPort(execution, records, detachFails, observation, completion)
                 val server =
                     SargaDebugServer(DapConfiguration(target), fixture, debug, sdk.capabilities(target), executor)
                 server.use {
                     DapTestTransport.connect(it, executor) { client, editor ->
-                        client.initialize(initialize()).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                        val options = initialize().apply { supportsProgressReporting = true }
+                        client.initialize(options).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                         exercise(fixture, client, editor)
                     }
                 }
             }
         }
+    }
+}
+
+private class StartupCompletion {
+    val consumed = CountDownLatch(1)
+    val release = CountDownLatch(1)
+
+    fun waitForRelease() {
+        consumed.countDown()
+        check(release.await(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS))
     }
 }
 

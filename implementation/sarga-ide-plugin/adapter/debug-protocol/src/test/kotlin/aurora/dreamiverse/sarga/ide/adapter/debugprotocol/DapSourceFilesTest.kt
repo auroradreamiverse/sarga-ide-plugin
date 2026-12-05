@@ -199,6 +199,42 @@ class DapSourceFilesTest {
         assertEquals("Waiting for a native binding.", response[4].message)
         assertEquals("Replay input is still loading.", response[5].message)
     }
+
+    @Test
+    fun keepsTheEmptyFirstLineAndRejectsMappingsToMissingFiles() {
+        val source = Files.writeString(root.resolve("Course.sarga"), "\nstartPractice()\n")
+        val files = DapSourceFiles(root.toUri(), InitializeRequestArguments())
+        val saved = checkNotNull(files.breakpointSource(Source().apply { path = source.toString() }))
+        assertEquals(DapPosition(1, 1), saved.position(0))
+        assertNull(saved.span(1, 2))
+        assertEquals(1, saved.span(2, 1)?.range?.start)
+        val missing = root.resolve("RemovedCourse.cpp").toUri()
+        assertNull(files.coordinates(SourceSpan(missing, null, Range(0, 0))))
+    }
+
+    @Test
+    fun requiresCoordinatesEvenWhenANativeBindingSaysItIsBound() {
+        val source = Files.writeString(root.resolve("Course.sarga"), "startPractice()\nreviewLanding()\n")
+        val request =
+            SetBreakpointsArguments().apply {
+                this.source = Source().apply { path = source.toString() }
+                lines = intArrayOf(1, 2)
+            }
+        val adapter = DapBreakpoints(DapSourceFiles(root.toUri(), InitializeRequestArguments()))
+        val verified =
+            adapter.apply(request, setOf("breakpoints.replace")) { update ->
+                val (first, second) = update.breakpoints
+                val note = Diagnostic("breakpoint.lowered", "info", "Bound at the generated call.", null, null, null)
+                listOf(
+                    BreakpointBinding(first, "bound", null, null),
+                    BreakpointBinding(second, "bound", second.location, note),
+                )
+            }
+        assertFalse(verified[0].isVerified)
+        assertTrue(verified[1].isVerified)
+        assertEquals("Bound at the generated call.", verified[1].message)
+        assertEquals(2, verified[1].line)
+    }
 }
 
 private fun courseBreakpoints(file: Path): SetBreakpointsArguments =

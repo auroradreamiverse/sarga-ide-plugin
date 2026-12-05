@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.adapter.debugprotocol
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugScope
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionValue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -80,6 +81,14 @@ class DapInspectionIntegrationTest {
             assertEquals(vector.variablesReference, evaluated.variablesReference)
             watch.expression = "missingMember"
             assertDapFailure("SDK did not return a value", server.evaluate(watch))
+            provider.report {
+                val unloaded =
+                    Diagnostic("fixture.frame-unavailable", "info", "The frame is unavailable.", null, null, null)
+                it.copy(frames = emptyList(), diagnostics = listOf(unloaded))
+            }
+            val unloaded = checkNotNull(editor.outputs.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertTrue(unloaded.output.contains("fixture.frame-unavailable"))
+            assertDapFailure("stale", server.evaluate(watch))
 
             val resume = ContinueArguments().apply { threadId = stop.threadId }
             assertTrue(server.continue_(resume).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS).allThreadsContinued)

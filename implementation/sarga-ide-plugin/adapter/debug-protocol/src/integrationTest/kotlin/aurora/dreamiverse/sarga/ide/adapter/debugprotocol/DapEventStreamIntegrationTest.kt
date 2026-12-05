@@ -30,6 +30,7 @@ import org.eclipse.lsp4j.debug.StackTraceArguments
 import org.eclipse.lsp4j.debug.StepInArguments
 import org.eclipse.lsp4j.debug.StepOutArguments
 import org.eclipse.lsp4j.debug.SteppingGranularity
+import org.eclipse.lsp4j.debug.VariablesArguments
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -57,6 +58,33 @@ class DapEventStreamIntegrationTest {
                     .single()
                     .id
             assertCourseThreadTransition(server, editor, provider, oldThread, authored)
+        }
+
+    @Test
+    fun rejectsSavedFrameHandlesWhenTheProviderRemovesTheFrameAtTheSameRevision() =
+        withCourseObservation(root) { server, editor, provider, _ ->
+            val threadResponse = server.threads().get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val thread = threadResponse.threads.single().id
+            val stackRequest = StackTraceArguments().apply { threadId = thread }
+            val stack = server.stackTrace(stackRequest).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val frame = ScopesArguments().apply { frameId = stack.stackFrames.single().id }
+            val scope =
+                server
+                    .scopes(frame)
+                    .get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    .scopes
+                    .single()
+            val reference = VariablesArguments().apply { variablesReference = scope.variablesReference }
+            val values = server.variables(reference).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            assertEquals("contactDepth", values.variables.single().name)
+            provider.report {
+                val unloaded = Diagnostic("fixture.frame-removed", "info", "The frame was removed.", null, null, null)
+                it.copy(frames = emptyList(), diagnostics = listOf(unloaded))
+            }
+            val unloaded = checkNotNull(editor.outputs.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertTrue(unloaded.output.contains("fixture.frame-removed"))
+            assertDapFailure("stale", server.variables(reference))
+            assertDapFailure("stale", server.scopes(frame))
         }
 
     @Test
