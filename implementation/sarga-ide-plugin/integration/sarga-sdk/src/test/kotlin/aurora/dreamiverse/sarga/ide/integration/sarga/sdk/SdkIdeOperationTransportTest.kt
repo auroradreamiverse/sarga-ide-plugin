@@ -136,6 +136,48 @@ class SdkIdeOperationTransportTest {
         for (index in 1..4) assertEquals(reference, replay.payload(index).required("operation"))
     }
 
+    @ParameterizedTest
+    @CsvSource("failed,1", "rejected,2", "cancelled,130")
+    fun preservesTheNativeBuildRejectionAndItsAuthoredSourceLocation(
+        status: String,
+        exit: Int,
+    ) {
+        val denial = buildRejection(status)
+        replay.records("build.start", listOf(denial), exit)
+
+        val rejected = replay.requests.start("build.start", selection()) as Result.Failure
+        val diagnostic = rejected.diagnostics.single()
+        assertEquals("BUILD_SELECTION_UNAVAILABLE", diagnostic.code)
+        assertEquals("src/main/sarga/example/Course.sarga", diagnostic.sourceLocation?.file)
+        assertEquals(9, diagnostic.sourceLocation?.line)
+        assertEquals(1L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "rejected,1,false,Sarga returned an inconsistent IDE request exit status.",
+        "failed,0,false,Sarga returned an inconsistent IDE request exit status.",
+        "cancelled,2,false,Sarga returned an inconsistent IDE request exit status.",
+        "rejected,2,true,Sarga returned an invalid diagnostic list.",
+    )
+    fun refusesARejectionThatCannotBeAttributedToTheCourseBuild(
+        status: String,
+        exit: Int,
+        invalidDiagnostics: Boolean,
+        message: String,
+    ) {
+        val denial = buildRejection(status)
+        if (invalidDiagnostics) denial.putObject("diagnostics")
+        replay.records("build.start", listOf(denial), exit)
+
+        val failure =
+            assertThrows(IllegalArgumentException::class.java) {
+                replay.requests.start("build.start", selection())
+            }
+        assertEquals(message, failure.message)
+        assertEquals(1L, replay.requestCount())
+    }
+
     private fun accepted(): ObjectNode =
         sdkIdeJson
             .createObjectNode()
@@ -156,3 +198,15 @@ class SdkIdeOperationTransportTest {
             "roleIds" to listOf("main"),
         )
 }
+
+private fun buildRejection(status: String): ObjectNode =
+    sdkIdeJson.createObjectNode().put("status", status).apply {
+        putArray("diagnostics")
+            .addObject()
+            .put("code", "BUILD_SELECTION_UNAVAILABLE")
+            .put("message", "The reviewed Course build selection is unavailable.")
+            .putObject("source")
+            .put("file", "src/main/sarga/example/Course.sarga")
+            .put("line", 9)
+            .put("column", 4)
+    }

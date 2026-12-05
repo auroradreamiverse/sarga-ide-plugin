@@ -23,6 +23,9 @@ import org.junit.jupiter.params.provider.ValueSource
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.TimeUnit
 
 @EnabledOnOs(OS.LINUX, OS.MAC)
 class SdkRunPlanningTest {
@@ -293,10 +296,7 @@ class SdkRunPlanningTest {
     @ValueSource(strings = ["run.destinations.list", "run.launch"])
     fun requiresFreshApprovalAfterTheSdkRejectsAReviewedLaunch(stage: String) {
         val runs = SdkNativeRuns(replay.channel)
-        val selected =
-            request.copy(
-                grant = request.grant.copy(action = "run", selectionFingerprint = request.target.graphFingerprint),
-            )
+        val selected = launchApprovedRequest()
         replay.respond("receipts.open", opened)
         replay.respond("run.plan", course)
         val approved = successes(runs.resolve(selected))
@@ -321,8 +321,52 @@ class SdkRunPlanningTest {
         assertEquals(approved.resolvedBuild, reviewedAgain.resolvedBuild)
     }
 
-    private fun terminal(operation: Operation<*>): Result<*> =
-        operation.events().use { checkNotNull(it.toList().last().terminal) }
+    @Test
+    fun refusesApprovalWhenTheReviewedCourseDestinationHasAnUnmetPrerequisite() {
+        val runs = SdkNativeRuns(replay.channel)
+        val selected = launchApprovedRequest()
+        val blocked = course.deepCopy()
+        blocked
+            .putArray("prerequisites")
+            .addObject()
+            .put("code", "RUN_DESTINATION_MISSING")
+            .put("severity", "error")
+            .put("message", "The reviewed Course destination is no longer available.")
+        replay.respond("receipts.open", opened)
+        replay.respond("run.plan", blocked)
+
+        val plan = successes(runs.resolve(selected))
+        assertEquals("RUN_DESTINATION_MISSING", plan.prerequisites.single().code)
+        assertEquals("sdk.run-review", failure(terminal(runs.launch(plan, selected.grant))))
+        assertEquals(2L, replay.requestCount())
+    }
+
+    @Test
+    fun admitsOnlyOneOfTwoConcurrentApplicationsOfTheSameCourseReview() {
+        val runs = SdkNativeRuns(replay.channel)
+        val selected = launchApprovedRequest()
+        replay.respond("receipts.open", opened)
+        replay.respond("run.plan", course)
+        val plan = successes(runs.resolve(selected))
+        replay.respond("receipts.open", opened)
+        replay.respond("run.destinations.list", page(course.required("destination")))
+        replay.fail("run.launch", "COURSE_DESTINATION_REJECTED")
+        val barrier = CyclicBarrier(2)
+        val attempts =
+            List(2) {
+                CompletableFuture.supplyAsync {
+                    barrier.await(10, TimeUnit.SECONDS)
+                    failure(terminal(runs.launch(plan, selected.grant)))
+                }
+            }
+
+        val decisions = attempts.map { it.get(30, TimeUnit.SECONDS) }
+        assertEquals(setOf("COURSE_DESTINATION_REJECTED", "sdk.run-review"), decisions.toSet())
+        assertEquals(5L, replay.requestCount())
+    }
+
+    private fun launchApprovedRequest(): LaunchRequest =
+        request.copy(grant = request.grant.copy(action = "run", selectionFingerprint = request.target.graphFingerprint))
 
     private fun reviewed(): SdkReviewedRun {
         replay.respond("receipts.open", opened)
@@ -334,8 +378,11 @@ class SdkRunPlanningTest {
         sdkIdeJson.createObjectNode().put("revision", sdkIdeText(destinations, "revision")).apply {
             putArray("items").add(row.deepCopy<JsonNode>())
         }
-
-    private fun <T> successes(result: Result<T>): T = (result as Result.Success).value
-
-    private fun failure(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code
 }
+
+private fun terminal(operation: Operation<*>): Result<*> =
+    operation.events().use { checkNotNull(it.toList().last().terminal) }
+
+private fun <T> successes(result: Result<T>): T = (result as Result.Success).value
+
+private fun failure(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code
