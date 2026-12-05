@@ -83,6 +83,44 @@ class SdkNativeBuildLifecycleTest {
     }
 
     @Test
+    fun sendsTheReviewedDestinationThroughCatalogueRecheckAndBuildAdmission() {
+        val destination = "local-desktop"
+        replay.respond("build.actions.list", actions)
+        val choices = (adapter.actions(replay.target, destination) as Result.Success).value
+        val approved = choices.single { it.id == "plan-archive" }
+        val bound =
+            request.copy(
+                declaredAction = approved,
+                destinationId = destination,
+                grant = request.grant.copy(selectionFingerprint = approved.selectionFingerprint),
+            )
+        replay.respond("build.actions.list", actions)
+        admit()
+        replay.records("operation.observe", recorded, 0)
+
+        assertEquals(bound, (build(bound).last().terminal as Result.Success).value.request)
+        assertEquals(List(3) { destination }, (0..2).map { sdkIdeText(replay.payload(it), "destinationId") })
+    }
+
+    @Test
+    fun rejectsADestinationChangeBeforeStartingAReviewedBuild() {
+        val destination = "local-desktop"
+        replay.respond("build.actions.list", actions)
+        val choices = (adapter.actions(replay.target, destination) as Result.Success).value
+        val approved = choices.single { it.id == "plan-archive" }
+        val changed =
+            request.copy(
+                declaredAction = approved,
+                destinationId = "desktop-packaged",
+                grant = request.grant.copy(selectionFingerprint = approved.selectionFingerprint),
+            )
+        replay.respond("build.actions.list", actions)
+
+        assertEquals("sdk.build-selection-stale", failureCode(build(changed).last()))
+        assertEquals(2L, replay.requestCount())
+    }
+
+    @Test
     fun rejectsAnSdkPrerequisiteBeforeBuildAdmission() {
         val packageAction = actions.items("items").last() as ObjectNode
         packageAction

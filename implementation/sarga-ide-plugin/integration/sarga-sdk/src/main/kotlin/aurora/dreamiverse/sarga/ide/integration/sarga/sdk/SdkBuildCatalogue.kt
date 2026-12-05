@@ -16,13 +16,19 @@ internal class SdkBuildCatalogue {
         target: TargetRef,
         projectRoot: Path,
         variant: String? = null,
+        destinationId: String? = null,
     ): Result<List<BuildAction>> {
         var cursor: String? = null
         var revision: String? = null
         val cursors = mutableSetOf<String>()
         val actions = mutableListOf<BuildAction>()
         do {
-            val payload = listOfNotNull(variant?.let { "variantId" to it }, cursor?.let { "cursor" to it }).toMap()
+            val payload =
+                listOfNotNull(
+                    variant?.let { "variantId" to it },
+                    cursor?.let { "cursor" to it },
+                    destinationId?.let { "destinationId" to it },
+                ).toMap()
             when (val reply = query("build.actions.list", payload)) {
                 is Result.Failure -> {
                     return reply
@@ -35,7 +41,7 @@ internal class SdkBuildCatalogue {
                         revision == null || revision == pin,
                     ) { "Sarga changed the build action catalogue while paging." }
                     revision = pin
-                    actions += page.items("items").map { decode(target, projectRoot, it) }
+                    actions += page.items("items").map { decode(target, projectRoot, it, destinationId) }
                     cursor = if (page.has("nextCursor")) sdkIdeText(page, "nextCursor") else null
                     require(cursor == null || cursors.add(cursor)) { "Sarga repeated a build action cursor." }
                 }
@@ -57,6 +63,7 @@ internal class SdkBuildCatalogue {
         target: TargetRef,
         projectRoot: Path,
         action: JsonNode,
+        destinationId: String?,
     ): BuildAction =
         BuildAction(
             id = sdkIdeText(action, "actionId"),
@@ -69,7 +76,7 @@ internal class SdkBuildCatalogue {
             inputRevision = sdkIdeText(action, "inputRevision"),
             stages = action.strings("stages"),
             prerequisites = sdkIdeDiagnostics(action, "prerequisites"),
-            selectionFingerprint = fingerprint(target, projectRoot, action),
+            selectionFingerprint = fingerprint(target, projectRoot, action, destinationId),
             native = action.get("native")?.let(::nativeAction),
         )
 
@@ -87,6 +94,7 @@ internal class SdkBuildCatalogue {
         target: TargetRef,
         projectRoot: Path,
         action: JsonNode,
+        destinationId: String?,
     ): String {
         val selection =
             listOf(
@@ -103,7 +111,7 @@ internal class SdkBuildCatalogue {
                 action.strings("roleIds"),
                 action.strings("stages"),
                 action.get("native"),
-            )
+            ) + listOfNotNull(destinationId)
         val bytes = sdkIdeJson.writeValueAsBytes(selection)
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
     }

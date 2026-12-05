@@ -97,8 +97,11 @@ export class VsCodeRunDebugViews {
     }
 
     private async chooseBuild(target: TargetRef, destination?: RunDestination): Promise<BuildRequest | undefined> {
-        const catalogue = await this.requests.read<readonly BuildAction[]>("sarga/build/actions", target);
-        const native = destination
+        const destinationId = destination && nativeBuildDestination(destination) ? destination.id : undefined;
+        const catalogue = destinationId
+            ? await this.requests.read<readonly BuildAction[]>("sarga/build/destinationActions", { target, destinationId })
+            : await this.requests.read<readonly BuildAction[]>("sarga/build/actions", target);
+        const native = destination && !destinationId
             ? catalogue.filter(action => action.id === "plan-archive" && destination.launchFormats.includes("sarga-plan-archive"))
             : catalogue;
         if (destination && !native.length) throw new Error("The selected target has no SDK build action for this launch format.");
@@ -130,7 +133,7 @@ export class VsCodeRunDebugViews {
             "Build the selected SDK action?", lines.filter(Boolean).join("\n"));
         return grant && {
             target, action: action.id, variant: action.variant, role, platform: action.platform,
-            architecture: action.architecture, profile: action.profile, declaredAction: action, inputReceipts, grant,
+            architecture: action.architecture, profile: action.profile, declaredAction: action, inputReceipts, destinationId, grant,
         };
     }
 
@@ -168,7 +171,7 @@ export class VsCodeRunDebugViews {
         }
         const destination = await this.destination(target, undefined, debug);
         if (!destination) return;
-        const build = destination.launchFormats.length
+        const build = nativeBuildDestination(destination) || destination.launchFormats.length
             ? await this.chooseBuild(target, destination)
             : await this.buildRequest(target, destination);
         if (!build) return;
@@ -433,6 +436,10 @@ export class VsCodeRunDebugViews {
     private receipts(receipts: readonly ArtefactRef[]): void {
         for (const result of receipts) this.output.info(`${result.format} · ${result.uri} · ${result.identity}`);
     }
+}
+
+function nativeBuildDestination(destination: RunDestination): boolean {
+    return destination.id !== "local" && destination.id !== "local-desktop";
 }
 
 function runLabel(run: RunRef): string {

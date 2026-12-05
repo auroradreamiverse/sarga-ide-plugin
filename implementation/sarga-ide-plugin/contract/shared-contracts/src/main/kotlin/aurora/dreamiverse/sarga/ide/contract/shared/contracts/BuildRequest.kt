@@ -8,6 +8,7 @@ import java.util.HexFormat
  *
  * @property declaredAction The SDK catalogue selection approved for a native build.
  * @property inputReceipts The exact saved outputs selected for each SDK-declared input slot.
+ * @property destinationId The SDK destination selected before reviewing a Run Game build.
  */
 data class BuildRequest(
     val target: TargetRef,
@@ -20,6 +21,7 @@ data class BuildRequest(
     val grant: ActionGrant,
     val declaredAction: BuildAction? = null,
     val inputReceipts: Map<String, ArtefactRef>? = null,
+    val destinationId: String? = null,
 ) {
     /** The selection identity includes all saved receipt IDs and digests shown at approval. */
     val approvalFingerprint: String

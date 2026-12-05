@@ -96,12 +96,13 @@ tasks.register<Exec>("packageVsix") {
 }
 
 tasks.assemble { dependsOn(stageExtension) }
-val test = tasks.register<Exec>("test") {
-    group = "verification"
-    dependsOn(compileTypeScript)
-    workingDir(adapterRoot)
-    commandLine(npm, "run", "test:unit")
-}
+val test =
+    tasks.register<Exec>("test") {
+        group = "verification"
+        dependsOn(compileTypeScript)
+        workingDir(adapterRoot)
+        commandLine(npm, "run", "test:unit")
+    }
 tasks.check { dependsOn(test) }
 tasks.register<Exec>("integrationTest") {
     if (providers.environmentVariable("SARGA_VSCODE_VSIX").isPresent) {

@@ -32,6 +32,23 @@ class SdkNativeBuildAdmissionIntegrationTest {
     lateinit var root: Path
 
     @Test
+    fun discoversBuildActionsBoundToTheInstalledCourseDestination() {
+        val target = target()
+        SargaSdkAdapter().use { sdk ->
+            val unbound = courseValue(sdk.actions(target)).single { it.id == "unreal-package-course" }
+            assertTrue(unbound.prerequisites.isEmpty(), unbound.prerequisites.toString())
+            val bound = courseValue(sdk.actions(target, "desktop-packaged")).single { it.id == unbound.id }
+
+            assertEquals(unbound.platform, bound.platform)
+            assertEquals(unbound.architecture, bound.architecture)
+            assertTrue(bound.stages.contains("package"))
+            assertTrue(bound.prerequisites.isEmpty(), bound.prerequisites.toString())
+            assertTrue(bound.selectionFingerprint != unbound.selectionFingerprint)
+            assertTrue(courseValue(sdk.actions(target, "android:emulator:sarga-tablet")).isEmpty())
+        }
+    }
+
+    @Test
     fun checksTheExactCourseProjectReceiptBeforePackaging() {
         val target = target()
         SargaSdkAdapter().use { sdk ->

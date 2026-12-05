@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -42,6 +43,16 @@ class SdkBuildCatalogueTest {
         assertEquals(listOf("project"), checkNotNull(packageCourse.native).inputIds)
         assertEquals(listOf(":course-play"), checkNotNull(packageCourse.native).entryIds)
         assertEquals(listOf("editor"), packageCourse.roles)
+    }
+
+    @Test
+    fun providesDestinationBoundIdentitiesOnEveryPage() {
+        val pages = captured.items("development").toList()
+        val desktop = collect(pages, "development", "desktop-packaged")
+        val tablet = collect(pages, "development", "android:emulator:sarga-tablet")
+
+        assertEquals(desktop.map { it.id }, tablet.map { it.id })
+        assertTrue(desktop.zip(tablet).all { (left, right) -> left.selectionFingerprint != right.selectionFingerprint })
     }
 
     @Test
@@ -134,6 +145,7 @@ class SdkBuildCatalogueTest {
     private fun collect(
         pages: List<JsonNode>,
         variant: String? = null,
+        destinationId: String? = null,
     ): List<BuildAction> {
         val remaining = ArrayDeque(pages)
         var cursor: String? = null
@@ -144,12 +156,13 @@ class SdkBuildCatalogueTest {
                     listOfNotNull(
                         variant?.let { "variantId" to it },
                         cursor?.let { "cursor" to it },
+                        destinationId?.let { "destinationId" to it },
                     ).toMap()
                 assertEquals(selection, payload)
                 val page = remaining.removeFirst()
                 cursor = page.path("nextCursor").textValue()
                 Result.success(page)
-            }, target, Path.of(target.workspace.root), variant)
+            }, target, Path.of(target.workspace.root), variant, destinationId)
         assertEquals(0, remaining.size)
         return (catalogue as Result.Success).value
     }

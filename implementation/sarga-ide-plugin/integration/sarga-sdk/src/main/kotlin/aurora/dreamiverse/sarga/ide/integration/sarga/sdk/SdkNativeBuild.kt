@@ -17,11 +17,14 @@ internal class SdkNativeBuild(
 
     fun supports(request: BuildRequest): Boolean = "ide" in channel.commands && request.profile != null
 
-    fun actions(target: TargetRef): Result<List<BuildAction>> =
+    fun actions(
+        target: TargetRef,
+        destinationId: String? = null,
+    ): Result<List<BuildAction>> =
         if ("ide" in channel.commands) {
             val scope = SdkBuildScope.resolve(target)
             val requests = channel.ideAt(scope.root).discoveryRequests(scope.target)
-            catalogue.list(requests::query, target, scope.root)
+            catalogue.list(requests::query, target, scope.root, destinationId = destinationId)
         } else {
             Result.success(emptyList())
         }
@@ -72,7 +75,7 @@ internal class SdkNativeBuild(
                 "abi" to action.architecture,
                 "profileId" to action.profile,
                 "inputRevision" to action.inputRevision,
-            )
+            ) + listOfNotNull(request.destinationId?.let { "destinationId" to it })
         return when {
             action.prerequisites.isNotEmpty() -> {
                 Result.failure(action.prerequisites)
@@ -109,8 +112,12 @@ internal class SdkNativeBuild(
         requests: SdkIdeRequests,
         scope: SdkBuildScope,
         request: BuildRequest,
-    ): Result<BuildAction> =
-        when (val listed = catalogue.list(requests::query, request.target, scope.root, request.variant)) {
+    ): Result<BuildAction> {
+        if (request.destinationId != null && request.declaredAction == null) {
+            return sdkFailure("sdk.build-selection", "Review the SDK build action for the selected destination.")
+        }
+        val listed = catalogue.list(requests::query, request.target, scope.root, request.variant, request.destinationId)
+        return when (listed) {
             is Result.Failure -> {
                 listed
             }
@@ -150,6 +157,7 @@ internal class SdkNativeBuild(
                 }
             }
         }
+    }
 
     @Suppress("TooGenericExceptionCaught")
     private fun observe(

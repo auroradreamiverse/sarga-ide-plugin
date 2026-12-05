@@ -17,7 +17,10 @@ class BuildService(
 ) : BuildPort {
     private val route = BuildRoute()
 
-    override fun actions(target: TargetRef) = sdk.actions(target)
+    override fun actions(
+        target: TargetRef,
+        destinationId: String?,
+    ) = sdk.actions(target, destinationId)
 
     override fun validate(request: BuildRequest): Result<List<Diagnostic>> =
         when (val choice = route.gradleRequest(request)) {

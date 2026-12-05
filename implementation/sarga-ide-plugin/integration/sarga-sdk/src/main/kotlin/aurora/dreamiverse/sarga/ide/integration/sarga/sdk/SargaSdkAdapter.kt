@@ -86,10 +86,13 @@ class SargaSdkAdapter(
             is Result.Success -> run(SdkProjectProvider(opened.value, scaffolds))
         }
 
-    override fun actions(target: TargetRef): Result<List<BuildAction>> =
+    override fun actions(
+        target: TargetRef,
+        destinationId: String?,
+    ): Result<List<BuildAction>> =
         when (val opened = sessions.open(target)) {
             is Result.Failure -> opened
-            is Result.Success -> SdkExecutionProvider(opened.value, reports).actions(target)
+            is Result.Success -> SdkExecutionProvider(opened.value, reports).actions(target, destinationId)
         }
 
     override fun check(request: BuildRequest): Result<List<Diagnostic>> =

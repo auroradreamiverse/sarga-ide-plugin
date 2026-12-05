@@ -14,6 +14,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CreativeClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DestinationBuildQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
@@ -82,6 +83,12 @@ internal class SargaWorkflowRequests(
     @JsonRequest("build/actions")
     fun buildActions(request: TargetRef) =
         operations.read { target(request) { clients.execution.buildCatalogue.actions(request) } }
+
+    @JsonRequest("build/destinationActions")
+    fun destinationBuildActions(request: DestinationBuildQuery) =
+        operations.read {
+            target(request.target) { clients.execution.buildCatalogue.actions(request.target, request.destinationId) }
+        }
 
     @JsonRequest("build/validate")
     fun validate(request: BuildRequest) = operations.read { target(request.target) { clients.execution.validate(request) } }

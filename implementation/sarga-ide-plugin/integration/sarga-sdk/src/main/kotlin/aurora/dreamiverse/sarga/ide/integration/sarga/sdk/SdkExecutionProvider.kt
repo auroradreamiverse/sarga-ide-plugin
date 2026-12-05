@@ -63,10 +63,13 @@ internal class SdkExecutionProvider(
     }
 
     @Suppress("TooGenericExceptionCaught")
-    override fun actions(target: TargetRef): Result<List<BuildAction>> =
+    override fun actions(
+        target: TargetRef,
+        destinationId: String?,
+    ): Result<List<BuildAction>> =
         try {
             if (target.workspace == channel.workspace) {
-                declaredBuild.actions(target)
+                declaredBuild.actions(target, destinationId)
             } else {
                 sdkFailure("sdk.workspace", "Select the active IDE workspace revision.")
             }

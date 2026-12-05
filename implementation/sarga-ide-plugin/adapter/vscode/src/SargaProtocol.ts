@@ -160,6 +160,7 @@ export interface BuildRequest {
     readonly grant: ActionGrant;
     readonly declaredAction?: BuildAction;
     readonly inputReceipts?: Readonly<Record<string, ArtefactRef>>;
+    readonly destinationId?: string;
 }
 
 export interface BuildOutput {

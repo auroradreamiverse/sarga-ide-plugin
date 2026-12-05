@@ -97,6 +97,14 @@ class LaunchBoundaryTest {
         for (invalid in invalids) {
             assertEquals("execution.build-selection", failure(flow.buildAndRun(invalid)))
         }
+        val mismatched = BoundaryReplies()
+        val wrongDestination = request.copy(build = build.copy(destinationId = "android:emulator:sarga-tablet"))
+        assertEquals(
+            "execution.build-destination",
+            failure(flow(mismatched).buildAndRun(wrongDestination)),
+        )
+        assertNull(mismatched.built.get())
+        assertNull(mismatched.launched.get())
         assertEquals("run.build-required", failure(flow.exact(choice)))
         val exact = choice.copy(build = output)
         val foreign = BoundaryReplies(opened = output.copy(identity = "prior"))
@@ -213,6 +221,7 @@ class LaunchBoundaryTest {
         RunPort,
         DebuggerPort {
         val launched = AtomicReference<LaunchRequest>()
+        val built = AtomicReference<BuildRequest>()
         val attached = AtomicReference<DebugRequest>()
         val cancelled = AtomicBoolean()
         private val stop = CountDownLatch(1)
@@ -223,13 +232,19 @@ class LaunchBoundaryTest {
         override fun browse(query: ArtefactQuery): Result<Page<ArtefactView>> =
             error("No artefact listing was requested.")
 
-        override fun actions(target: TargetRef): Result<List<BuildAction>> = error("No build actions were requested.")
+        override fun actions(
+            target: TargetRef,
+            destinationId: String?,
+        ): Result<List<BuildAction>> = error("No build actions were requested.")
 
         override fun validate(request: BuildRequest): Result<List<Diagnostic>> =
             error("No build validation was requested.")
 
-        override fun build(request: BuildRequest) =
-            completed("build", Result.Success(BuildOutput(request, primary, listOfNotNull(primary), true, emptyList())))
+        override fun build(request: BuildRequest): Operation<BuildOutput> {
+            built.set(request)
+            val output = BuildOutput(request, primary, listOfNotNull(primary), true, emptyList())
+            return completed("build", Result.Success(output))
+        }
 
         override fun destinations(target: TargetRef) = Result.Success(listOf(destination))
 

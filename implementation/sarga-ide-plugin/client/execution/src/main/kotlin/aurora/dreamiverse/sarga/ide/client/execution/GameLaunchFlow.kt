@@ -61,6 +61,9 @@ class GameLaunchFlow(
         if (selection.target != launch.target || selection.variant != launch.variant || launch.build != null) {
             reject("execution.build-selection", "Choose a build and launch for the same target and variant.")
         }
+        if (selection.destinationId != null && selection.destinationId != launch.destinationId) {
+            reject("execution.build-destination", "Choose the same destination for the build and launch.")
+        }
         approve(launch.grant, launch.target, "run")
         val preview = review(launch)
         val output = await(startChild { build.build(selection) })
