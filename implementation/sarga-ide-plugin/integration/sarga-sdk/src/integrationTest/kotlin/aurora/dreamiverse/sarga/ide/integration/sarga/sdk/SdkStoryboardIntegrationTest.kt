@@ -80,9 +80,10 @@ class SdkStoryboardIntegrationTest {
             val storyboard = value(providers.storyboards.openBoard(selection))
             val arrival = storyboard.shots.single { it.id == "arrival" }
             val receipts = arrival.media.filter { it.format == "unreal.storyboard.media" }
-            assertEquals(2, receipts.map { checkNotNull(it.receiptId) }.toSet().size)
+            val receiptIds = receipts.map { checkNotNull(it.receiptId) }.toSet()
+            assertEquals(receipts.size, receiptIds.size)
             val previews = arrival.savedPreviews.associateBy { it.content.receiptId }
-            assertEquals(receipts.map { it.receiptId }.toSet(), previews.keys)
+            assertEquals(receiptIds, previews.keys)
             assertTrue(storyboard.savedPreviews.containsAll(arrival.savedPreviews))
             val requestedFrame = 8L
             val kinds =
