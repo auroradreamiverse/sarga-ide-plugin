@@ -110,6 +110,9 @@ class StandalonePipelineLanguageServerIntegrationTest {
             assertTrue(Files.readString(output).contains("example.acting.preview"))
             assertEquals(source.contentDigest, digest(Path.of(source.uri)))
             assertFalse(Files.exists(root.resolve("build/sarga/ide")))
+            if (context.actions.single { it.id == "pipeline.validate" }.diagnostic == null) {
+                verifySavedValidation(server, query, output)
+            }
 
             Files.writeString(Path.of(source.uri), "\n", APPEND)
             assertEquals("pipeline.source-changed", failure(server.convertPipelineSource(Confirmed(review, grant))))
@@ -150,6 +153,42 @@ class StandalonePipelineLanguageServerIntegrationTest {
         }
     }
 
+    private fun verifySavedValidation(
+        server: TestServer,
+        query: PipelineSourceQuery,
+        output: Path,
+    ) {
+        val converted = PipelineSourceSelection(output.toUri(), digest(output))
+        val malformed = Files.writeString(output.resolveSibling("invalid.yaml"), "schema_version: [\n")
+        val invalid = PipelineSourceSelection(malformed.toUri(), digest(malformed))
+        val before = inventory(output.parent)
+
+        assertTrue(value(server.validatePipelineSource(query.copy(source = converted))).isEmpty())
+        val failed = await(server.validatePipelineSource(query.copy(source = invalid)))
+        assertNull(failed.value)
+        val diagnostic = failed.diagnostics.single()
+        assertEquals("sdk.command", diagnostic.code)
+        assertTrue(diagnostic.message.contains("invalid.yaml"))
+        assertTrue(diagnostic.message.contains("Invalid YAML"))
+        assertEquals(
+            "pipeline.source-changed",
+            failure(
+                server.validatePipelineSource(
+                    query.copy(source = converted.copy(contentDigest = invalid.contentDigest)),
+                ),
+            ),
+        )
+        assertEquals(before, inventory(output.parent))
+    }
+
+    private fun inventory(root: Path): Map<Path, String?> =
+        Files.walk(root).use { paths ->
+            paths.toList().associate { path ->
+                root.relativize(path) to
+                    if (Files.isRegularFile(path)) digest(path) else null
+            }
+        }
+
     private fun copyActingSource(root: Path): PipelineSourceSelection {
         val reference = Path.of(checkNotNull(System.getenv("SARGA_REFERENCE_CHECKOUT")))
         val file =
@@ -159,9 +198,6 @@ class StandalonePipelineLanguageServerIntegrationTest {
             )
         return PipelineSourceSelection(file.toUri(), digest(file))
     }
-
-    private fun digest(file: Path): String =
-        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)))
 
     private fun failure(response: CompletableFuture<out WorkflowReply<*>>): String {
         val reply = await(response)
@@ -180,6 +216,9 @@ class StandalonePipelineLanguageServerIntegrationTest {
             }
         }
 }
+
+private fun digest(file: Path): String =
+    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)))
 
 private const val STANDALONE_PIPELINE_SECONDS = 180L
 private const val STANDALONE_PIPELINE_RPC_SECONDS = 90L
