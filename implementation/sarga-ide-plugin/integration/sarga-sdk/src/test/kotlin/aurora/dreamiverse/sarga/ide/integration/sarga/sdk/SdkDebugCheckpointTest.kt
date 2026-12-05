@@ -144,6 +144,32 @@ class SdkDebugCheckpointTest {
         assertThrows(IllegalArgumentException::class.java) { snapshot(records).applyCheckpoint(event) }
     }
 
+    @Test
+    fun rejectsAnUnknownSdkCheckpointKindWithoutCreatingANativeStop() {
+        val records = recorded()
+        val terminal = records.last().deepCopy<ObjectNode>().put("kind", "vendor-specific")
+        val paused = snapshot(records).applyCheckpoint(records.first())
+
+        val rejected = assertThrows(IllegalStateException::class.java) { paused.applyCheckpoint(terminal) }
+
+        assertEquals("Sarga returned an unknown debugger event kind.", rejected.message)
+        assertEquals("paused", paused.mode)
+        assertEquals(records.first().required("sequence").longValue(), paused.checkpoint?.sequence)
+    }
+
+    @Test
+    fun keepsAnAlreadyTerminatedSessionClosedWhenTheFirstPersistedCheckpointArrivesLate() {
+        val records = recorded()
+        val terminated = snapshot(records).copy(mode = "terminated")
+        val delayed = terminated.applyCheckpoint(records.first())
+
+        assertEquals("terminated", delayed.mode)
+        assertEquals(terminated.revision, delayed.revision)
+        assertNull(delayed.stoppedThreadId)
+        assertEquals("configuration", delayed.checkpoint?.kind)
+        assertEquals(records.first().required("sequence").longValue(), delayed.checkpoint?.sequence)
+    }
+
     private fun recorded(): List<JsonNode> =
         checkNotNull(javaClass.getResourceAsStream("/sdk-runtime-replies/course-debug-checkpoints.json"))
             .use { sdkIdeJson.readTree(it).toList() }

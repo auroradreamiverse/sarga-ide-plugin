@@ -202,6 +202,51 @@ class SdkStoryboardReviewTest {
         assertEquals("production", approved.profile)
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["ordinary JSON file", "wrong SDK host", "empty board id", "wrong receipt format"])
+    fun requiresAnExactSdkBoardIdentityBeforeStoryboardActionsCanBeRead(locator: String) {
+        val board = fixture.board
+        val changed =
+            when (locator) {
+                "ordinary JSON file" -> {
+                    board.copy(
+                        uri =
+                            wire.scope.root
+                                .resolve("arrival.json")
+                                .toUri(),
+                    )
+                }
+
+                "wrong SDK host" -> {
+                    board.copy(uri = java.net.URI("sarga://media/arrival"))
+                }
+
+                "empty board id" -> {
+                    board.copy(uri = java.net.URI("sarga://storyboard/"))
+                }
+
+                else -> {
+                    board.copy(format = "json")
+                }
+            }
+
+        assertEquals("sdk.unsupported", failure(fixture.storyboards.openBoard(changed)))
+        assertEquals("sdk.unsupported", failure(fixture.storyboards.actions(StoryboardActionQuery(changed))))
+        assertEquals(0L, wire.requestCount())
+    }
+
+    @Test
+    fun keepsTheBoardScopedArrivalActionsWithoutSendingAShotFilter() {
+        fixture.offered.items("items").forEach { (it as ObjectNode).remove("shotId") }
+        wire.respond("storyboards.actions.list", fixture.offered)
+        val choices = value(fixture.storyboards.actions(StoryboardActionQuery(fixture.board)))
+
+        assertEquals(setOf("unreal.game.cutscene", "unreal.game.animatic"), choices.map { it.id }.toSet())
+        assertTrue(choices.all { it.review?.entryIds == listOf("arrival") })
+        assertFalse(wire.payload(0).has("shotId"))
+        assertEquals(fixture.board.identity, sdkIdeText(wire.payload(0), "boardRevision"))
+    }
+
     private fun <T> value(result: Result<T>): T = (result as Result.Success).value
 
     private fun failure(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code

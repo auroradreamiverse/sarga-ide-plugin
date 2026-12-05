@@ -562,6 +562,55 @@ class SdkRunEventsTest {
         assertEquals(admission, replay.payload(1).required("operation"))
     }
 
+    @Test
+    fun refusesASuccessfulCompletionThatNeverLaunchedAnInstalledRole() {
+        val terminal = records.last().put("status", "ok")
+        terminal.putArray("diagnostics")
+        val installed = snapshot(terminal)
+        installed.put("state", "installed").put("readiness", "pending")
+        installed.set<ObjectNode>("installation", installEvidence())
+
+        val observed = observe(listOf(terminal), 0)
+
+        assertFailure(observed, "Sarga ended without returning the launched role.")
+        assertTrue(observed.roles.isEmpty())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["changed process", "changed world", "changed run", "replacement native binding"])
+    fun refusesToReplaceAStableCourseIdentityAtTheReadinessBoundary(reason: String) {
+        val started = snapshot(records.first())
+        val pinned = started.required("debugBinding") as ObjectNode
+        val ready = snapshot(records[1])
+        val presented = ready.required("debugBinding") as ObjectNode
+        when (reason) {
+            "changed process" -> {
+                ready.put("processRef", "42424")
+                presented.put("processRef", "42424")
+            }
+
+            "changed world" -> {
+                pinned.put("worldId", "/Game/AnotherCourse")
+            }
+
+            "changed run" -> {
+                ready.put("runId", "another-run")
+                presented.put("runId", "another-run")
+            }
+
+            else -> {
+                started.remove("debugBinding")
+                ready.put("runId", "another-run")
+                presented.put("runId", "another-run")
+            }
+        }
+
+        val observed = observe(records, 130)
+
+        assertFailure(observed, "Sarga changed the identity of the launched role.")
+        assertEquals(sdkIdeText(started, "runId"), observed.roles.single().nativeRunId)
+    }
+
     private fun installEvidence(): ObjectNode {
         val saved = checkNotNull(reviewed.plan.resolvedBuild)
         return sdkIdeJson

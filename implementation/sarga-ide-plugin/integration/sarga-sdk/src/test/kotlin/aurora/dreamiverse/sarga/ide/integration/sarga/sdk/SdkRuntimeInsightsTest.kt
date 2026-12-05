@@ -268,6 +268,26 @@ class SdkRuntimeInsightsTest {
     }
 
     @Test
+    fun requiresACanonicalSnapshotPathUnderTheReviewedInsightsCapture() {
+        val reply = completed()
+        val native = reply.required("result") as ObjectNode
+        val directory =
+            Files.createDirectories(
+                replay.scope.root.resolve(".sarga-local/runtime-captures/insights-review"),
+            )
+        val snapshot = directory.resolve("course.utrace")
+        checkNotNull(javaClass.getResourceAsStream("/sdk-pipeline-replies/course-trace.json"))
+            .use { Files.copy(it, snapshot) }
+        val alias = Files.createSymbolicLink(directory.resolveSibling("insights-alias"), directory)
+        native.put("nativeUri", alias.resolve(snapshot.fileName).toUri().toASCIIString())
+        observe(reply, 0)
+
+        val rejected = assertThrows(IllegalArgumentException::class.java) { handoff.open() }
+
+        assertEquals("Sarga returned an invalid Insights snapshot path.", rejected.message)
+    }
+
+    @Test
     fun retainsANativeOpenFailureAfterAdmission() {
         val reply = completed().put("status", "failed")
         reply

@@ -230,7 +230,12 @@ class SdkAssetInventoryTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["current", "removed", "different preview", "missing", "linked directory", "non-file"])
+    @ValueSource(
+        strings = [
+            "current", "removed", "different preview", "missing", "linked directory", "non-file",
+            "different preview kind", "missing preview URI", "external raster", "linked raster", "changed bytes",
+        ],
+    )
     fun offersOnlyTheExactCurrentRasterInsideTheWorkspace(case: String) {
         val folder = Files.createDirectory(replay.scope.root.resolve("frames"))
         val actual = folder.resolve("arrival.png")
@@ -255,15 +260,47 @@ class SdkAssetInventoryTest {
                     folder.resolve("missing.png").toUri().toASCIIString()
                 }
 
+                "external raster" -> {
+                    val outside =
+                        Files.copy(
+                            actual,
+                            root.toRealPath().parent.resolve(root.fileName.toString() + ".png"),
+                        )
+                    try {
+                        return assertRasterPreviews(case, outside.toUri().toASCIIString(), actual, digest)
+                    } finally {
+                        Files.delete(outside)
+                    }
+                }
+
+                "linked raster" -> {
+                    Files.createSymbolicLink(folder.resolve("linked.png"), actual).toUri().toASCIIString()
+                }
+
                 else -> {
                     actual.toUri().toASCIIString()
                 }
             }
+        assertRasterPreviews(case, location, actual, digest)
+    }
+
+    private fun assertRasterPreviews(
+        case: String,
+        location: String,
+        actual: Path,
+        digest: String,
+    ) {
         inspected.put("assetRevision", digest)
         if (case == "removed") inspected.put("availability", "removed")
         (inspected.required("receipt") as ObjectNode).put("uri", location).put("digest", digest)
         val linked = inspected.items("previewChoices").single() as ObjectNode
         linked.put("uri", if (case == "different preview") savedFile.toUri().toASCIIString() else location)
+        if (case == "different preview kind") linked.put("kind", "metadata-only")
+        if (case == "missing preview URI") linked.remove("uri")
+        if (case == "changed bytes") {
+            checkNotNull(javaClass.getResourceAsStream("/sdk-asset-replies/source.png"))
+                .use { Files.copy(it, actual, java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
+        }
         val view = SdkAssetRecords(replay.scope, replay.target).asset(inspected)
         if (case == "current") {
             assertEquals(actual.toUri(), view.previews.single().uri)

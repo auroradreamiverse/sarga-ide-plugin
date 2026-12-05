@@ -188,6 +188,32 @@ class SdkProjectManifestTest {
         assertEquals("Locally edited before the result reached the IDE.", Files.readString(file))
     }
 
+    @ParameterizedTest
+    @CsvSource(
+        "empty manifest,The SDK project manifest is empty or contains duplicate paths.",
+        "root path,Sarga returned a project path outside the selected root.",
+        "creation with past digest,Sarga returned an inconsistent project file action.",
+    )
+    fun rejectsAnSdkResultThatCannotDescribeTheReviewedNewProject(
+        reason: String,
+        message: String,
+    ) {
+        val response = plan("model-project-plan.json")
+        val first = response.items("files").first() as ObjectNode
+        when (reason) {
+            "empty manifest" -> response.putArray("files")
+            "root path" -> first.put("path", "..")
+            else -> first.put("before", sdkIdeText(first, "after"))
+        }
+
+        val error =
+            assertThrows(IllegalArgumentException::class.java) {
+                SdkProjectManifest(root.toRealPath()).read(response, "files")
+            }
+
+        assertEquals(message, error.message)
+    }
+
     private fun plan(name: String): ObjectNode =
         checkNotNull(javaClass.getResourceAsStream("/sdk-batch/$name")).use { sdkIdeJson.readTree(it) as ObjectNode }
 }

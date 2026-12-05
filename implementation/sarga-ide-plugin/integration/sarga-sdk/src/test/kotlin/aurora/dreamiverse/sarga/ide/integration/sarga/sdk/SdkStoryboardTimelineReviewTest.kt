@@ -130,6 +130,48 @@ class SdkStoryboardTimelineReviewTest {
         assertNull(read.durationTicks)
     }
 
+    @Test
+    fun keepsTheResolvedVoiceCueWhenTheSdkHasNoResolvedRangeForItsPanel() {
+        val continuation = timing.first()
+        val rows =
+            continuation.items("items").filter {
+                sdkIdeText(it, "entryId") != "reaction" || sdkIdeText(it, "kind") == "cue"
+            }
+        continuation.putArray("items").addAll(rows)
+
+        val view = openTimeline()
+        val reaction = view.shots.single { it.id == "reaction" }
+
+        assertNull(reaction.resolvedRange)
+        assertNull(reaction.length)
+        assertEquals(45L, reaction.resolvedCues.single().tick)
+        assertEquals(
+            40L,
+            view.shots
+                .single { it.id == "arrival" }
+                .resolvedRange
+                ?.start,
+        )
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["1.5", "\"40\"", "18446744073709551616"])
+    fun refusesTickPositionsOutsideAnExactLongOnTheSavedHarbourTimeline(tick: String) {
+        val range =
+            timing
+                .first()
+                .items("items")
+                .first()
+                .required("range") as ObjectNode
+        range.replace("start", sdkIdeJson.readTree(tick))
+        queueTimeline()
+
+        val result = storyboards.openBoard(board) as Result.Failure
+
+        assertEquals("sdk.storyboard", result.diagnostics.single().code)
+        assertEquals("Sarga returned an invalid storyboard start.", result.diagnostics.single().message)
+    }
+
     private fun queueTimeline() {
         wire.respond("storyboards.query", page)
         timing.forEach { wire.respond("storyboards.timeline.resolve", it) }

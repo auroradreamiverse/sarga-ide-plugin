@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -233,6 +234,38 @@ class SdkReceiptProjectionTest {
             }
 
         assertEquals("The projected source range ends before it starts.", failure.message)
+    }
+
+    @Test
+    fun keepsTheLotusInterfaceAndSourceUriWhenOptionalPointAndSuperclassAreAbsent() {
+        val record = authoredLotus()
+        val item = record.items("items").single() as ObjectNode
+        item.remove("superclass")
+        (item.items("authored").single() as ObjectNode).remove(listOf("line", "column", "range"))
+
+        val projected = SdkReceiptProjection.read(query, record).items.single()
+
+        assertEquals("artwork.lotus.LotusLibrary", projected.id)
+        assertFalse(projected.attributes.containsKey("superclass"))
+        assertTrue(projected.attributes.getValue("interfaces").endsWith("CreativeExtension"))
+        val source = projected.authored.single()
+        assertEquals(URI("file:///lotus-ring/src/main/sarga/artwork/lotus/LotusLibrary.sarga"), source.uri)
+        assertNull(source.line)
+        assertNull(source.column)
+        assertNull(source.range)
+    }
+
+    @Test
+    fun keepsAnInventoryLocatorWithoutInventingAnOptionalChildDigest() {
+        val receipt = courseInventory()
+        val item = receipt.items("items").single() as ObjectNode
+        item.remove(listOf("digest", "childReceiptId"))
+
+        val projected = SdkReceiptProjection.read(query.copy(kind = "nativeInventory"), receipt).items.single()
+
+        assertEquals(sdkIdeText(item, "relativeLocator"), projected.relativeLocator)
+        assertNull(projected.digest)
+        assertNull(projected.relatedReceiptId)
     }
 
     private fun authoredLotus(): ObjectNode {

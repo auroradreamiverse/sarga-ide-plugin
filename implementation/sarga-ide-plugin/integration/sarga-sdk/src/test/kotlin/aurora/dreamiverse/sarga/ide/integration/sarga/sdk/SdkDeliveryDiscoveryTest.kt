@@ -153,7 +153,7 @@ class SdkDeliveryDiscoveryTest {
     }
 
     @ParameterizedTest
-    @CsvSource("no package", "duplicate package", "foreign target", "external uri", "missing receipt")
+    @CsvSource("no package", "duplicate package", "foreign target", "external uri", "missing receipt", "blank receipt")
     fun declinesAnInexactCoursePackageBeforeAnyNativeReview(reason: String) {
         val retained = request.outputs.single()
         val selection =
@@ -162,6 +162,7 @@ class SdkDeliveryDiscoveryTest {
                 "duplicate package" -> listOf(retained, retained)
                 "foreign target" -> listOf(retained.copy(target = request.target.copy(target = "other-game")))
                 "external uri" -> listOf(retained.copy(uri = URI("https://example.invalid/course/plan.jar")))
+                "blank receipt" -> listOf(retained.copy(receiptId = " "))
                 else -> listOf(retained.copy(receiptId = null))
             }
 

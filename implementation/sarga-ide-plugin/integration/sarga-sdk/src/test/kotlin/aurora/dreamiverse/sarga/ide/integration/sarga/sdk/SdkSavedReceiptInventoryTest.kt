@@ -372,6 +372,112 @@ class SdkSavedReceiptInventoryTest {
         assertEquals(if (reason == "project removed") 0L else 1L, replay.requestCount())
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["recorded", "unavailable file", "unrelated native error", "removed projection"])
+    fun onlyReconstructsTheVerifiedCourseIndexWhenTheSdkRejectsItsProjectionKind(reason: String) {
+        val response = courseArchive()
+        val source =
+            SdkReceiptRecord(response.required("receipt"), replay.scope, "current")
+                .summary(replay.target, emptyList())
+                .ref
+        val query = ArtefactProjectionQuery(source, "planDeclarations")
+        when (reason) {
+            "recorded" -> {
+                replay.fail("receipts.open", "RECEIPT_PROJECTION_INVALID")
+                replay.respond("receipts.open", response)
+            }
+
+            "unavailable file" -> {
+                replay.fail("receipts.open", "RECEIPT_PROJECTION_INVALID")
+                replay.fail("receipts.open", "RECEIPT_NOT_CURRENT")
+            }
+
+            "unrelated native error" -> {
+                replay.fail("receipts.open", "RECEIPT_NOT_FOUND")
+            }
+
+            else -> {
+                response.put("availability", "replaced").remove("contentUri")
+                replay.respond("receipts.open", response)
+            }
+        }
+
+        val result = replay.channel.artefacts.project(query)
+
+        when (reason) {
+            "recorded" -> {
+                val reopened = value(result)
+                assertTrue(reopened.reconstructed)
+                val declaration = checkNotNull(reopened.projection).items.single()
+                assertEquals(":course-play", declaration.id)
+                assertEquals("example.CoursePlan", declaration.attributes["providerClass"])
+            }
+
+            "unavailable file" -> {
+                assertEquals("RECEIPT_NOT_CURRENT", failure(result))
+            }
+
+            "unrelated native error" -> {
+                assertEquals("RECEIPT_NOT_FOUND", failure(result))
+            }
+
+            else -> {
+                assertEquals("artefact.modified", failure(result))
+            }
+        }
+        assertEquals(source.receiptId, sdkIdeText(replay.payload(0), "receiptId"))
+        if (reason == "recorded" || reason == "unavailable file") {
+            assertEquals(2L, replay.requestCount())
+            assertFalse(replay.payload(1).has("projection"))
+        } else {
+            assertEquals(1L, replay.requestCount())
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["foreign target", "relative locator", "unknown availability", "malformed digest"])
+    fun refusesToListAnInvalidBeaconReceiptAsSelectableEvidence(field: String) {
+        val inventoryPage = sdkAssetFixture("beacon-receipts.json") as ObjectNode
+        val row = inventoryPage.items("items").first() as ObjectNode
+        when (field) {
+            "foreign target" -> row.put("targetId", ":other")
+            "relative locator" -> row.put("uri", "Beacon.glb")
+            "unknown availability" -> row.put("availability", "pending")
+            else -> row.put("digest", "unverified")
+        }
+        replay.respond("receipts.list", inventoryPage)
+        val query = ArtefactQuery(replay.target, selected.format, null, null)
+
+        val rejected =
+            assertThrows(IllegalArgumentException::class.java) {
+                inventory.list(replay.scope, query, emptyList())
+            }
+
+        assertEquals("Sarga returned an unrelated or invalid artefact receipt.", rejected.message)
+        assertEquals(1L, replay.requestCount())
+    }
+
+    private fun courseArchive(): ObjectNode {
+        val embedded = "/sdk-build-observations/"
+        val archive = replay.scope.root.resolve("plan.jar")
+        checkNotNull(javaClass.getResourceAsStream(embedded + "plan.jar")).use { Files.copy(it, archive) }
+        val events =
+            checkNotNull(javaClass.getResourceAsStream(embedded + "events.json"))
+                .use { sdkIdeJson.readTree(it) }
+        val native =
+            events
+                .last()
+                .items("receipts")
+                .last()
+                .deepCopy<ObjectNode>()
+        native.put("uri", archive.toUri().toASCIIString())
+        return sdkIdeJson
+            .createObjectNode()
+            .put("availability", "current")
+            .put("contentUri", archive.toUri().toASCIIString())
+            .set<ObjectNode>("receipt", native)
+    }
+
     private fun <T> value(result: Result<T>): T = (result as Result.Success).value
 
     private fun failure(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code

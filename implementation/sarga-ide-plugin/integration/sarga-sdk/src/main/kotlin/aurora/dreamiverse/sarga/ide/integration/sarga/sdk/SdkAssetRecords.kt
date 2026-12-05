@@ -76,7 +76,7 @@ internal class SdkAssetRecords(
                 ?.lowercase() in rasterExtensions
         val localRaster =
             raster && path?.startsWith(scope.root) == true && Files.isRegularFile(path, NOFOLLOW_LINKS) &&
-                runCatching { path.toRealPath() == path }.getOrDefault(false)
+                runCatching { path.toRealPath() == path && artefactDigest(path) == ref.identity }.getOrDefault(false)
         return if (saved && availability == "current" && localRaster) {
             listOf(ref)
         } else {
