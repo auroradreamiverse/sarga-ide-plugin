@@ -14,6 +14,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import org.eclipse.lsp4j.debug.CancelArguments
 import org.eclipse.lsp4j.debug.ConfigurationDoneArguments
 import org.eclipse.lsp4j.debug.DisconnectArguments
 import org.eclipse.lsp4j.debug.ExceptionBreakMode
@@ -180,8 +181,16 @@ class DapEventStreamIntegrationTest {
             assertDapFailure("supported disconnect action", server.disconnect(pauseOnDisconnect))
             val stopAttached = DisconnectArguments().apply { terminateDebuggee = true }
             assertDapFailure("supported disconnect action", server.disconnect(stopAttached))
-            val disabled = server.setExceptionBreakpoints(SetExceptionBreakpointsArguments())
-            assertTrue(disabled.get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS).breakpoints.isEmpty())
+            val cleared =
+                SetExceptionBreakpointsArguments().apply {
+                    filters = emptyArray()
+                    filterOptions = emptyArray()
+                    exceptionOptions = emptyArray()
+                }
+            for (disabled in listOf(SetExceptionBreakpointsArguments(), cleared)) {
+                val response = server.setExceptionBreakpoints(disabled).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                assertTrue(response.breakpoints.isEmpty())
+            }
             assertEquals(
                 "Game thread",
                 server
@@ -247,6 +256,35 @@ class DapEventStreamIntegrationTest {
             assertEquals("Game thread", attached.threads.single().name)
         }
 
+    @Test
+    fun cancelsAnAdmittedAttachmentByProgressIdAndAllowsRetry() =
+        withCourseObservation(
+            beforeAttach = { server, editor, provider, request ->
+                provider.incompleteAttachments.add(IncompleteAttachment.FINISH_AFTER_CANCEL)
+                val pending = server.attach(mapOf("sarga" to request))
+                try {
+                    val started = checkNotNull(editor.progressStart.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                    val update = checkNotNull(editor.progressUpdates.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                    assertEquals("native-attach-ready", update.message)
+                    assertEquals(started.progressId, update.progressId)
+                    val cancel = CancelArguments().apply { progressId = started.progressId }
+                    server.cancel(cancel).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    assertDapFailure("cancelled", pending)
+                    assertEquals(request.run, provider.detached)
+                    assertTrue(editor.processes.isEmpty())
+                    val ended = checkNotNull(editor.progressEnd.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                    assertEquals(started.progressId, ended.progressId)
+                } finally {
+                    provider.attachmentCompletion.countDown()
+                }
+            },
+        ) { server, editor, _, _ ->
+            val process = checkNotNull(editor.processes.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertEquals(ProcessHandle.current().pid().toInt(), process.systemProcessId)
+            val attached = server.threads().get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            assertEquals("Game thread", attached.threads.single().name)
+        }
+
     private fun withCourseObservation(
         beforeAttach: (IDebugProtocolServer, DebugEditor, NativeDebugFixture, DebugRequest) -> Unit = { _, _, _, _ -> },
         action: (IDebugProtocolServer, DebugEditor, NativeDebugFixture, Path) -> Unit,
@@ -268,6 +306,7 @@ class DapEventStreamIntegrationTest {
                 initialize().apply {
                     pathFormat = "uri"
                     supportsInvalidatedEvent = true
+                    supportsProgressReporting = true
                 }
             server.initialize(options).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             beforeAttach(server, editor, provider, request)
@@ -297,6 +336,9 @@ class DapEventStreamIntegrationTest {
             )
         }
         assertEquals(previousThread, editor.continued.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)?.threadId)
+        val running = StackTraceArguments().apply { threadId = previousThread }
+        val stackWhileRunning = server.stackTrace(running).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        assertTrue(stackWhileRunning.stackFrames.isEmpty())
         reportStreamedCourse(provider, authored)
         val streaming = checkNotNull(editor.threads.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
         assertEquals("started", streaming.reason)
@@ -335,34 +377,34 @@ class DapEventStreamIntegrationTest {
         assertTrue(editor.terminated.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS) == true)
         assertDapFailure("active Sarga run", server.threads())
     }
+}
 
-    private fun reportStreamedCourse(
-        provider: NativeDebugFixture,
-        source: Path,
-    ) {
-        val streaming = DebugThread("content-streaming", "Course streaming")
-        val proof = DebugSourceEvidence("unreal.blueprint", "BP_CourseGate", null, 1, 1, null, null, null)
-        val authored = SourceSpan(source.toUri(), null, Range(0, 5))
-        val frame =
-            DebugFrame(
-                streaming.id,
-                "open-streamed-zone",
-                "Resume streamed course",
-                null,
-                authored,
-                emptyList(),
-                sourceEvidence = proof,
-            )
-        provider.report {
-            it.copy(
-                mode = "paused",
-                revision = it.revision + 1,
-                threads = it.threads + streaming,
-                frames = listOf(frame),
-                stoppedThreadId = streaming.id,
-                allThreadsStopped = true,
-            )
-        }
+private fun reportStreamedCourse(
+    provider: NativeDebugFixture,
+    source: Path,
+) {
+    val streaming = DebugThread("content-streaming", "Course streaming")
+    val proof = DebugSourceEvidence("unreal.blueprint", "BP_CourseGate", null, 1, 1, null, null, null)
+    val authored = SourceSpan(source.toUri(), null, Range(0, 5))
+    val frame =
+        DebugFrame(
+            streaming.id,
+            "open-streamed-zone",
+            "Resume streamed course",
+            null,
+            authored,
+            emptyList(),
+            sourceEvidence = proof,
+        )
+    provider.report {
+        it.copy(
+            mode = "paused",
+            revision = it.revision + 1,
+            threads = it.threads + streaming,
+            frames = listOf(frame),
+            stoppedThreadId = streaming.id,
+            allThreadsStopped = true,
+        )
     }
 }
 

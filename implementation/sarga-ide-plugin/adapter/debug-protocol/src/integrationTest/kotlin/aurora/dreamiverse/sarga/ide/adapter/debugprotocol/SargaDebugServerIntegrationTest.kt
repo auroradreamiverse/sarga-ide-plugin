@@ -48,6 +48,7 @@ import org.eclipse.lsp4j.debug.ProcessEventArguments
 import org.eclipse.lsp4j.debug.ProcessEventArgumentsStartMethod
 import org.eclipse.lsp4j.debug.ProgressEndEventArguments
 import org.eclipse.lsp4j.debug.ProgressStartEventArguments
+import org.eclipse.lsp4j.debug.ProgressUpdateEventArguments
 import org.eclipse.lsp4j.debug.ScopesArguments
 import org.eclipse.lsp4j.debug.SetBreakpointsArguments
 import org.eclipse.lsp4j.debug.SetExceptionBreakpointsArguments
@@ -828,6 +829,7 @@ internal class DebugEditor : IDebugProtocolClient {
     val stops = LinkedBlockingQueue<StoppedEventArguments>()
     val processes = LinkedBlockingQueue<ProcessEventArguments>()
     val progressStart = LinkedBlockingQueue<ProgressStartEventArguments>()
+    val progressUpdates = LinkedBlockingQueue<ProgressUpdateEventArguments>()
     val progressEnd = LinkedBlockingQueue<ProgressEndEventArguments>()
     val continued = LinkedBlockingQueue<ContinuedEventArguments>()
     val invalidated = LinkedBlockingQueue<InvalidatedEventArguments>()
@@ -868,6 +870,10 @@ internal class DebugEditor : IDebugProtocolClient {
         progressStart.add(args)
     }
 
+    override fun progressUpdate(args: ProgressUpdateEventArguments) {
+        progressUpdates.add(args)
+    }
+
     override fun progressEnd(args: ProgressEndEventArguments) {
         progressEnd.add(args)
     }
@@ -902,6 +908,7 @@ private fun courseTarget(environment: String): TargetRef {
 internal enum class IncompleteAttachment {
     CLOSED,
     WRONG_OPERATION,
+    FINISH_AFTER_CANCEL,
 }
 
 internal class NativeDebugFixture(
@@ -911,6 +918,7 @@ internal class NativeDebugFixture(
     val watching = CountDownLatch(1)
     val replacements = mutableListOf<List<BreakpointSpec>>()
     val incompleteAttachments = LinkedBlockingQueue<IncompleteAttachment>()
+    val attachmentCompletion = CountDownLatch(1)
     private val sequence = AtomicLong()
     private val reports = LinkedBlockingQueue<OperationEvent<DebugSnapshot>>()
     private val capabilities = CapabilitySet(setOf("breakpoints.replace", "breakpoints.conditional", "resume", "debug.observe"),
@@ -943,7 +951,7 @@ internal class NativeDebugFixture(
                 val incomplete = incompleteAttachments.poll()
                 if (incomplete == IncompleteAttachment.CLOSED) return Stream.empty()
                 val reportedId = if (incomplete == IncompleteAttachment.WRONG_OPERATION) "another-attachment" else id
-                return Stream.of(
+                val terminal =
                     OperationEvent(
                         reportedId,
                         0,
@@ -953,11 +961,30 @@ internal class NativeDebugFixture(
                         emptyList(),
                         emptyList(),
                         Result.success(current),
-                    ),
-                )
+                    )
+                return if (incomplete == IncompleteAttachment.FINISH_AFTER_CANCEL) {
+                    val partial =
+                        terminal.copy(
+                            stage = "native-attach-ready",
+                            phase = OperationPhase.RUNNING,
+                            terminal = null,
+                            snapshot = current,
+                        )
+                    val completion =
+                        Stream.of(terminal.copy(sequence = 1)).map { event ->
+                            check(attachmentCompletion.await(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                            event
+                        }
+                    Stream.concat(Stream.of(partial), completion)
+                } else {
+                    Stream.of(terminal)
+                }
             }
 
-            override fun cancel(): Result<Unit> = Result.success(Unit)
+            override fun cancel(): Result<Unit> {
+                attachmentCompletion.countDown()
+                return Result.success(Unit)
+            }
         }
     }
 
