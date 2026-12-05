@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.service.authoring.analysis
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditorActionSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
@@ -138,6 +139,52 @@ class AnalysisServiceIntegrationTest {
             assertEquals("sdk.connection", diagnostic.code)
             assertTrue(diagnostic.message.contains(missing.toString()))
             assertEquals(saved.text, Files.readString(Path.of(saved.uri)))
+        }
+    }
+
+    @Test
+    fun reviewsAGameplayMemberUsingTheLatestUnsavedInterfaceFromTheSameTarget() {
+        SargaSdkAdapter().use { sdk ->
+            val saved = starter(sdk)
+            val source =
+                saved.copy(
+                    version = 7,
+                    text = "package editorreview\nabstract class DraftCue : LightingCue {}\n",
+                )
+            val peer =
+                saved.copy(
+                    uri = Path.of(saved.uri).resolveSibling("LightingCue.sarga").toUri(),
+                    version = 9,
+                    text = "package editorreview\ninterface LightingCue { fun exposure(): Int }\n",
+                )
+            val service = AnalysisService(sdk)
+            value(service.update(source))
+            value(service.update(peer))
+            val query = SourceQuery(source, "generateMembers", null, null, null, null)
+
+            val context = value(service.editContext(query))
+            val candidate = context.editCandidates.single { it.label == "exposure" }
+            val selection = EditorActionSelection(typeSymbolId = candidate.symbolId, memberIds = listOf(candidate.id))
+            val preview =
+                value(service.edit(query.copy(selection = candidate.source.range, actionSelection = selection)))
+
+            assertEquals(source, context.source)
+            assertEquals(source.version, candidate.source.revision)
+            assertTrue(
+                preview.changes
+                    .single()
+                    .replacement
+                    .contains("override fun exposure(): Int"),
+            )
+            assertEquals(saved.text, Files.readString(Path.of(saved.uri)))
+            assertTrue(Files.notExists(Path.of(peer.uri)))
+
+            assertEquals("analysis.position", failure(service.editContext(query.copy(offset = source.text.length + 1))))
+            service.close(peer)
+            val withoutPeer = value(service.editContext(query))
+            assertTrue(withoutPeer.editCandidates.none { it.id == candidate.id })
+            service.close(source)
+            assertEquals("analysis.stale", failure(service.editContext(query)))
         }
     }
 
