@@ -46,6 +46,16 @@ internal class LspActionSources(
             null
         }
 
+    fun current(span: SourceSpan): ResolvedActionSource? =
+        if (span.revision == null) {
+            localPath(span.uri)?.let(::saved)?.takeIf { it.span == span }
+        } else {
+            val document = documents.forSource(span.uri, null)
+            document
+                ?.takeIf { it.version.toLong() == span.revision && it.positions.range(span.range) != null }
+                ?.let { ResolvedActionSource(it, span, span.range) }
+        }
+
     fun isCurrent(source: ResolvedActionSource): Boolean =
         if (source.span.contentDigest == null) {
             documents.get(source.document.uri) === source.document

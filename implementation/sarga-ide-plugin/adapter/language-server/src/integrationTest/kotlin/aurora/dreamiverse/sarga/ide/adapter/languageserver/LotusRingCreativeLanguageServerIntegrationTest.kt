@@ -8,6 +8,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceRelation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
@@ -96,6 +97,8 @@ class LotusRingCreativeLanguageServerIntegrationTest {
                 PipelineRequest(target, ref, null, emptyList(), null, grant(target, "pipeline.inspect"), pipeline)
             val workflow = value(server.pipelineGraph(inspect))
             assertEquals(ref, workflow.pipeline)
+            val priorGraph = inspect.copy(graphRevision = "previous-graph")
+            assertEquals("pipeline.graph-changed", failure(server.pipelineGraph(priorGraph)))
             assertTrue(workflow.nodes.any { it.id == "cup-petal-json/build" })
             val reviewed = inspect.copy(graphRevision = workflow.revision, stageId = "cup-petal-json/build")
             val contextual = PipelineContextSelection(reviewed, workflow)
@@ -168,6 +171,16 @@ class LotusRingCreativeLanguageServerIntegrationTest {
             assertEquals(":lotus-ring-assembly-direct", operation.entryId)
             assertEquals("artwork.lotus.assembly.LotusRingAssembly", operation.sourceEntry?.className)
             assertTrue(actions.none { it.id == "source.run-entry" })
+            val related = actions.single { it.id == "pipeline.source-uses" }.candidates.single { it.target == target }
+            val scope = checkNotNull(related.workflow?.sourcePipelines)
+            val links = value(server.sourcePipelines(scope))
+            assertTrue(
+                links.items.any {
+                    it.pipelineId == ":lotus-m1-ring" &&
+                        it.relation == PipelineSourceRelation.CONSUMER
+                },
+            )
+            assertTrue(links.items.none { it.pipelineId == ":lotus-photoshoot" })
 
             val schema =
                 file.copy(

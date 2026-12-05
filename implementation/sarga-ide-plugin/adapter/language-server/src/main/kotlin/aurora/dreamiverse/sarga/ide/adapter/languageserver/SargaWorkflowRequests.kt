@@ -44,12 +44,14 @@ import java.time.Duration
 import java.util.concurrent.CompletableFuture
 
 /** JSON-RPC extension on the same connection as the standard LSP methods. */
+@Suppress("TooManyFunctions") // Exposes the typed workflow requests on one JSON-RPC endpoint.
 @JsonSegment("sarga")
 internal class SargaWorkflowRequests(
     private val clients: SargaClientComposition,
     private val workspaces: SargaWorkspaceService,
     private val operations: WorkflowOperations,
     private val actionContext: WorkspaceActionContext,
+    private val sourceLineage: SourceLineageReader,
 ) {
     @JsonRequest("actions/context")
     fun actionContext(request: ActionContextSelection) = operations.read { actionContext.resolve(request) }
@@ -172,7 +174,17 @@ internal class SargaWorkflowRequests(
         }
 
     @JsonRequest("artefacts/list")
-    fun artefacts(request: ArtefactQuery) = operations.read { creative(request.target) { it.artefacts(request) } }
+    fun artefacts(request: ArtefactQuery) =
+        operations.read {
+            if (request.source != null) {
+                sourceLineage.receipts(request)
+            } else {
+                creative(request.target) { it.artefacts(request) }
+            }
+        }
+
+    @JsonRequest("pipelines/sourceUses")
+    fun sourcePipelines(query: SourcePipelineQuery) = operations.read { sourceLineage.pipelines(query) }
 
     @JsonRequest("artefacts/open")
     fun openArtefact(request: ArtefactRef) = operations.read { creative(request.target) { it.open(request) } }

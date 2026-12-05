@@ -1,6 +1,8 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 
 /** Projects workspace, target and source actions from the current SDK capabilities and execution catalogue. */
@@ -45,15 +47,42 @@ internal class WorkspaceActionCatalogue(
                     builds,
                 ),
             )
-            add(capability("results.source", "View Results from This Source", targets, "receipts.list"))
-            add(capability("pipeline.source-uses", "View Producing or Consuming Pipelines", targets, "pipeline.graph"))
-            if (source != null) addAll(execution.sourceActions(targets, builds, source))
+            if (source != null) {
+                addAll(sourceViews(project?.targets ?: targets, source.span))
+                addAll(execution.sourceActions(targets, builds, source))
+            }
             if (source?.selection != null && scope.source != null) {
                 for (choice in editingActions) {
                     add(capability(choice.id, choice.label, targets, choice.operation))
                 }
             }
         }
+
+    private fun sourceViews(
+        targets: List<TargetModel>,
+        source: SourceSpan,
+    ): List<ContextualAction> {
+        val receipts =
+            targets.map { target ->
+                val query = ArtefactQuery(target.ref, null, null, null, source = source)
+                candidate(target, diagnostic = capabilityDiagnostic(target, "receipts.list"))
+                    .copy(workflow = ContextualWorkflowChoice(sourceReceipts = query))
+            }
+        val pipelines =
+            targets.map { target ->
+                val query = SourcePipelineQuery(target.ref, source)
+                val diagnostic =
+                    capabilityDiagnostic(target, "pipeline.graph")?.takeIf {
+                        capabilityDiagnostic(target, "receipts.list") != null
+                    }
+                val workflow = ContextualWorkflowChoice(sourcePipelines = query)
+                candidate(target, diagnostic = diagnostic).copy(workflow = workflow)
+            }
+        return listOf(
+            action("results.source", "View Results from This Source", receipts),
+            action("pipeline.source-uses", "View Producing or Consuming Pipelines", pipelines),
+        )
+    }
 
     private fun projectViews(
         project: ProjectSnapshot?,

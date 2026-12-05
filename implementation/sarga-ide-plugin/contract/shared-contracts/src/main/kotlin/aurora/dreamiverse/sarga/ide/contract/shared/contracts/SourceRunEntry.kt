@@ -9,6 +9,7 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
  * @property planEntry Whether this declaration is the operation's executable plan entry.
  * @property operationSource Whether this declaration is the operation's authored component, assembly or class.
  * @property launchable Whether the published operation has a plan entry the SDK can package.
+ * @property instanceId Authored model instance selected by the published operation.
  */
 data class SourceRunEntry(
     val selector: String,
@@ -17,4 +18,5 @@ data class SourceRunEntry(
     val planEntry: Boolean,
     val operationSource: Boolean,
     val launchable: Boolean,
+    val instanceId: String? = null,
 )

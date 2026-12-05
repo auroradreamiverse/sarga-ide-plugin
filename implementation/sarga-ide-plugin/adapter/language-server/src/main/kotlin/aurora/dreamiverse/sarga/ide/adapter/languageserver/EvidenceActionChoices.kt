@@ -142,8 +142,31 @@ internal class EvidenceActionChoices(
                 add(action("results.source", "Go to Producing Source", listOf(selection)))
             }
             if (view.ref.launch != null) {
-                val run = selection.copy(diagnostic = capabilityDiagnostic(target, "run.plan"))
-                add(action("run.saved-build", "Run Saved Build", listOf(run)))
+                add(action("run.saved-build", "Run Saved Build", savedLaunchChoices(view.ref, target, selection)))
             }
         }
+
+    private fun savedLaunchChoices(
+        ref: ArtefactRef,
+        target: TargetModel,
+        selection: ContextualActionCandidate,
+    ): List<ContextualActionCandidate> {
+        val launch = checkNotNull(ref.launch)
+        val prerequisite = capabilityDiagnostic(target, "run.plan")
+        val nativeRole = target.gameTarget?.target?.role
+        return if (nativeRole == null) {
+            listOf(selection.copy(diagnostic = prerequisite))
+        } else if (nativeRole in launch.roles && launch.entries.isNotEmpty()) {
+            launch.entries.map { entry ->
+                selection.copy(
+                    label = "$entry · $nativeRole",
+                    entryId = entry,
+                    role = nativeRole,
+                    diagnostic = prerequisite,
+                )
+            }
+        } else {
+            listOf(selection.copy(diagnostic = noSelection("a launch entry for the saved package's native role")))
+        }
+    }
 }

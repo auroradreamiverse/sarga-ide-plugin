@@ -65,6 +65,8 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABIkAAASOCAIAAADO1eu3AAAABmJ
 
 == Request flows
 
+When a caller supplies a graph revision from a saved receipt, compare it with the graph returned by the SDK. Report a changed graph if the revisions differ so the caller can keep the original receipt open.
+
 === Inspect and execute
 
 . Discover registrations for the trusted workspace through paged CLI list or search. Preserve the exact selector and the observed source fingerprint.

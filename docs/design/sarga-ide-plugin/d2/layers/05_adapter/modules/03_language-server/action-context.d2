@@ -7,6 +7,7 @@ SargaWorkflowRequests: "SargaWorkflowRequests" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ sarga/actions/context(selection)": ""
+  "+ sarga/pipelines/sourceUses(query)": ""
 }
 WorkspaceActionContext: "WorkspaceActionContext" {
   shape: class
@@ -101,3 +102,12 @@ WorkflowActionContext -> PipelineActionChoices
 WorkflowActionContext -> TestActionChoices
 WorkflowActionContext -> RuntimeActionChoices
 WorkflowActionContext -> WorkflowOperations
+
+SourceLineageReader: "SourceLineageReader" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ receipts(query) → Result<Page<ArtefactView>>": ""
+  "+ pipelines(query) → Result<SourcePipelineUsePage>": ""
+}
+
+SargaWorkflowRequests -> SourceLineageReader

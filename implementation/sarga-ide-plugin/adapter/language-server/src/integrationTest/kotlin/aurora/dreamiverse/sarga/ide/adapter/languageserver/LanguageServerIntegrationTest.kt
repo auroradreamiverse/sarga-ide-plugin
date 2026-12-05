@@ -556,6 +556,9 @@ internal interface TestProjectRequests {
 }
 
 internal interface CreativeAssetRequests {
+    @JsonRequest("sarga/pipelines/sourceUses")
+    fun sourcePipelines(query: SourcePipelineQuery): CompletableFuture<WorkflowReply<SourcePipelineUsePage>>
+
     @JsonRequest("sarga/artefacts/list")
     fun artefacts(request: ArtefactQuery): CompletableFuture<WorkflowReply<Page<ArtefactView>>>
 

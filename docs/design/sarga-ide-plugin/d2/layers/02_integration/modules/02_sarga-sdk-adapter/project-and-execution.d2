@@ -101,3 +101,12 @@ PublishedOperation: "PublishedOperation" {
 
 SdkSourceRunEntries -> SdkPublishedProject
 SdkSourceRunEntries -> PublishedOperation
+
+SdkSourcePipelineUses: "SdkSourcePipelineUses" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(source, selection, ownsSource) → Result<List<SourcePipelineUse>>": ""
+}
+
+SdkSourcePipelineUses -> SdkPublishedProject
+SdkSourcePipelineUses -> SdkSourceRunEntries

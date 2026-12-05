@@ -36,6 +36,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkScaffoldAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SemanticContext
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourcePipelineUse
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceRunEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
@@ -44,6 +45,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 
+/** Binds the installed SDK's project, authoring, build, execution and inspection providers. */
+@Suppress("TooManyFunctions") // The facade routes independent ports to one scoped SDK session.
 class SargaSdkAdapter(
     private val sessions: SdkBindings = SdkBindings(),
     private val reports: SdkResultMapper = SdkResultMapper(),
@@ -80,6 +83,17 @@ class SargaSdkAdapter(
         when (val opened = sessions.open(source.target)) {
             is Result.Failure -> opened
             is Result.Success -> SdkSourceRunEntries(opened.value).read(source, range)
+        }
+
+    /** Reads published definition and consumer links for one exact source. */
+    fun sourcePipelineUses(
+        source: SourceSnapshot,
+        range: Range?,
+        ownsSource: Boolean,
+    ): Result<List<SourcePipelineUse>> =
+        when (val opened = sessions.open(source.target)) {
+            is Result.Failure -> opened
+            is Result.Success -> SdkSourcePipelineUses(opened.value).read(source, range, ownsSource)
         }
 
     override fun prepareScaffold(request: ScaffoldRequest): Result<List<StarterFile>> =

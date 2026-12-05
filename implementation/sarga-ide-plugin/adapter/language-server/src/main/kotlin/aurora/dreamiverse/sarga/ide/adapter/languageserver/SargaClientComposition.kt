@@ -116,6 +116,12 @@ class SargaClientComposition internal constructor(
         range: Range?,
     ) = sdk.sourceRunEntries(source, range)
 
+    internal fun sourcePipelineUses(
+        source: SourceSnapshot,
+        range: Range?,
+        ownsSource: Boolean,
+    ) = sdk.sourcePipelineUses(source, range, ownsSource)
+
     override fun close() {
         try {
             sdk.close()

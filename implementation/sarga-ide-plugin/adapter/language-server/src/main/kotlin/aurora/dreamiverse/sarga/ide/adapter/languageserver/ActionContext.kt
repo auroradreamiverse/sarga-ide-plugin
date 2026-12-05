@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetRecipe
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
@@ -134,4 +135,6 @@ internal data class ContextualWorkflowChoice(
     val logUris: List<URI> = emptyList(),
     val runtime: RuntimeObservation? = null,
     val capture: RuntimeCaptureOption? = null,
+    val sourceReceipts: ArtefactQuery? = null,
+    val sourcePipelines: SourcePipelineQuery? = null,
 )

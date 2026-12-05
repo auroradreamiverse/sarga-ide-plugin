@@ -235,6 +235,8 @@ ContextualWorkflowChoice: "ContextualWorkflowChoice" {
   "+ test, testResult": ""
   "+ run, debugger, runtime, capture": ""
   "+ active, artefacts, logUris": ""
+  "+ sourceReceipts: ArtefactQuery?": ""
+  "+ sourcePipelines: SourcePipelineQuery?": ""
 }
 
 ActiveWorkflowView: "ActiveWorkflowView" {
@@ -258,3 +260,22 @@ ActionWorkflowSelection -> TestContextSelection
 ContextualActionCandidate -> ContextualWorkflowChoice
 ContextualWorkflowChoice -> ActiveWorkflowView
 ActiveWorkflowView -> ActiveWorkflowProgress
+
+SourcePipelineQuery: "SourcePipelineQuery" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ source: SourceSpan": ""
+  "+ cursor: String?": ""
+}
+
+SourcePipelineUsePage: "SourcePipelineUsePage" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ items: List<SourcePipelineUse>": ""
+  "+ next: String?": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+
+ContextualWorkflowChoice -> SourcePipelineQuery
+SourcePipelineQuery -> SourcePipelineUsePage

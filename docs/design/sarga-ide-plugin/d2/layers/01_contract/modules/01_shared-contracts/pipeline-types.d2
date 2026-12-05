@@ -201,3 +201,24 @@ PipelineReceiptLineage: "«record»\nPipelineReceiptLineage" {
 }
 
 PipelineRun -> PipelineReceiptLineage: "retains reported receipt dependencies"
+
+SourcePipelineUse: "SourcePipelineUse" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ pipelineId: String": ""
+  "+ target: TargetRef": ""
+  "+ relation: PipelineSourceRelation": ""
+  "+ graphRevision: String?": ""
+  "+ stageId: String?": ""
+  "+ receipt: ArtefactRef?": ""
+}
+
+PipelineSourceRelation: "PipelineSourceRelation" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ DEFINITION": ""
+  "+ CONSUMER": ""
+  "+ PRODUCER": ""
+}
+
+SourcePipelineUse -> PipelineSourceRelation

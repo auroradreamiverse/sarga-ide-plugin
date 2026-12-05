@@ -28,3 +28,12 @@ ArtefactPort: "«interface»\nArtefactPort" {
 
 ArtefactService -> ArtefactPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
 ArtefactService -> ArtefactFormatResolver: "uses" {style.stroke-width: 2}
+
+SourceReceiptCursor: "SourceReceiptCursor" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ unwrap(cursor) → String?": ""
+  "+ wrap(cursor) → String": ""
+}
+
+ArtefactService -> SourceReceiptCursor: "binds the continuation to the source filter"

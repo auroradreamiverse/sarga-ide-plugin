@@ -121,6 +121,7 @@ internal class SdkSourceRunEntries(
                                 selector(declaration.required("task")),
                                 qualifiedType(item, "class"),
                                 qualifiedType(item, "planEntry"),
+                                declaration.path("instance").path("instanceId").textValue(),
                             )
                         } else {
                             null
@@ -184,13 +185,14 @@ internal class SdkSourceRunEntries(
         val selector: String,
         val origin: String?,
         val plan: String?,
+        val instanceId: String?,
     ) {
         fun classes(): List<String> = listOfNotNull(origin, plan).distinct()
 
         fun project(verified: Map<String, SourceMatch>): List<SourceRunEntry> =
             classes().mapNotNull { name ->
                 val match = verified[name] ?: return@mapNotNull null
-                SourceRunEntry(selector, name, match.source, plan == name, origin == name, plan != null)
+                SourceRunEntry(selector, name, match.source, plan == name, origin == name, plan != null, instanceId)
             }
     }
 }

@@ -57,12 +57,19 @@ class PipelineService(
             }
 
             is Result.Success -> {
-                if (result.value.pipeline ==
-                    request.pipeline
-                ) {
-                    projector.check(result.value)
-                } else {
-                    wrongSelection()
+                val graph = result.value
+                when {
+                    graph.pipeline != request.pipeline -> {
+                        wrongSelection()
+                    }
+
+                    request.graphRevision != null && request.graphRevision != graph.revision -> {
+                        pipelineFailure("pipeline.graph-changed", "The graph differs from the recorded revision.")
+                    }
+
+                    else -> {
+                        projector.check(graph)
+                    }
                 }
             }
         }
