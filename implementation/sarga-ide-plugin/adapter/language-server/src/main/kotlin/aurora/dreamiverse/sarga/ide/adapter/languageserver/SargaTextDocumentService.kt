@@ -72,6 +72,7 @@ internal class SargaTextDocumentService(
     private val mapping = LspSourceMapping(documents)
     val authoringEdits = LspAuthoringEdits(authoring, mapping)
     private val evaluations = ConcurrentHashMap<URI, Evaluation>()
+    private val activeReads = LspReads()
     private val gson = Gson()
 
     @Volatile
@@ -97,6 +98,7 @@ internal class SargaTextDocumentService(
     override fun didClose(params: DidCloseTextDocumentParams) {
         val resource = uri(params.textDocument.uri) ?: return
         val document = documents.close(resource) ?: return
+        activeReads.cancel(resource)
         clear(resource)
         publish(document, null)
     }
@@ -110,7 +112,15 @@ internal class SargaTextDocumentService(
 
     fun projectChanged(root: URI) {
         val folder = localPath(root) ?: return
-        documents.all().filter { localPath(it.sourceUri)?.startsWith(folder) == true }.forEach { document ->
+        val affected =
+            documents.all().filter { document ->
+                val owner = workspaces.projectFor(document.uri)?.workspace?.root
+                val evaluated = evaluations[document.uri]?.source
+                owner == root || evaluated?.target?.workspace?.root == root ||
+                    (owner == null && workspacePath(document.sourceUri)?.startsWith(folder) == true)
+            }
+        for (document in affected) {
+            activeReads.cancel(document.uri)
             executor.execute {
                 clear(document.uri)
                 refreshCurrent(document)
@@ -326,22 +336,28 @@ internal class SargaTextDocumentService(
         rawUri: String,
         empty: T,
         reader: (LspDocument, Evaluation) -> T,
-    ): CompletableFuture<T> =
-        CompletableFutures.computeAsync(executor) { cancelled ->
-            val document = uri(rawUri)?.let(documents::get) ?: return@computeAsync empty
-            val evaluation = evaluate(document) ?: return@computeAsync empty
-            cancelled.checkCanceled()
-            val result = reader(document, evaluation)
-            cancelled.checkCanceled()
-            if (!stillCurrent(document, evaluation.source)) {
-                throw protocolError(ResponseErrorCode.ContentModified, "The selected source or project revision changed.")
+    ): CompletableFuture<T> {
+        val resource = uri(rawUri) ?: return CompletableFuture.completedFuture(empty)
+        val future =
+            CompletableFutures.computeAsync(executor) { cancelled ->
+                val document = documents.get(resource) ?: return@computeAsync empty
+                cancelled.checkCanceled()
+                val evaluation = evaluate(document) ?: return@computeAsync empty
+                cancelled.checkCanceled()
+                val result = reader(document, evaluation)
+                cancelled.checkCanceled()
+                if (!stillCurrent(document, evaluation.source)) {
+                    throw protocolError(ResponseErrorCode.ContentModified, "The selected source or project revision changed.")
+                }
+                result
             }
-            result
-        }
+        return activeReads.track(resource, future)
+    }
 
     private fun evaluate(document: LspDocument): Evaluation? {
         val target = workspaces.targetFor(document.uri)?.ref ?: return null
-        val source = SourceSnapshot(target, document.sourceUri, document.version.toLong(), document.text)
+        val uri = workspaces.sourceUri(document.uri)
+        val source = SourceSnapshot(target, uri, document.version.toLong(), document.text)
         return evaluations
             .compute(document.uri) { _, prior ->
                 when {
@@ -372,6 +388,7 @@ internal class SargaTextDocumentService(
     }
 
     override fun close() {
+        activeReads.close()
         documents.all().forEach { document ->
             documents.close(document.uri)
             clear(document.uri)

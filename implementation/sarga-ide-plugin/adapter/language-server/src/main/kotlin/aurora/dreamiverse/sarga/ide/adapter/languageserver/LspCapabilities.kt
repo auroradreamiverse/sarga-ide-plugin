@@ -105,16 +105,7 @@ internal class LspCapabilities(
         }
 
     private fun workspaceFiles(): Registration {
-        val paths =
-            listOf(
-                "gradle.properties",
-                "build.gradle",
-                "build.gradle.kts",
-                "settings.gradle",
-                "settings.gradle.kts",
-                "sarga.project.json",
-            )
-        val watches = paths.map { FileSystemWatcher(Either.forLeft("**/$it")) }
+        val watches = WorkspaceDiscovery.watchPatterns.map { FileSystemWatcher(Either.forLeft(it)) }
         return Registration(
             "sarga-workspace-files",
             "workspace/didChangeWatchedFiles",

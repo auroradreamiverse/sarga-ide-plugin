@@ -10,8 +10,8 @@ ProjectModelService: "ProjectModelService" {
   "- sdk: SdkProjectAccess": ""
   "- snapshots: WorkspaceModels": ""
   "- imports: Map<WorkspaceRef, ProjectImport>": ""
-  "+ open(root) → Result<ProjectSnapshot>": ""
-  "- loadDeclared(root, dialect) → Result<ProjectSnapshot>": ""
+  "+ open(root, gradleInputsChanged) → Result<ProjectSnapshot>": ""
+  "- loadDeclared(root, dialect, gradleInputsChanged) → Result<ProjectSnapshot>": ""
   "+ refresh(workspace, grant) → Operation<ProjectSnapshot>": ""
   "+ select(target) → Result<TargetModel>": ""
   "+ forSource(workspace, uri) → Result<List<TargetModel>>": ""
@@ -25,7 +25,7 @@ WorkspaceModels: "WorkspaceModels" {
   "- active: Map<Uri, ProjectSnapshot>": ""
   "- declared: Map<Uri, DeclaredEvidence>": ""
   "+ open(root, dialect) → ProjectSnapshot": ""
-  "+ publishDeclared(previous, dialect, discovered) → Result<ProjectSnapshot>": ""
+  "+ publishDeclared(previous, dialect, discovered, gradleInputsChanged) → Result<ProjectSnapshot>": ""
   "+ read(workspace) → Result<ProjectSnapshot>": ""
   "+ publish(previous, model) → Result<ProjectSnapshot>": ""
   "+ select(target) → Result<TargetModel>": ""
@@ -44,7 +44,7 @@ TargetResolver: "TargetResolver" {
 ProjectModelPort: "«interface»\nProjectModelPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ open(root) → Result<ProjectSnapshot>": ""
+  "+ open(root, gradleInputsChanged) → Result<ProjectSnapshot>": ""
   "+ refresh(workspace, grant) → Operation<ProjectSnapshot>": ""
   "+ select(target) → Result<TargetModel>": ""
   "+ forSource(workspace, uri) → Result<List<TargetModel>>": ""

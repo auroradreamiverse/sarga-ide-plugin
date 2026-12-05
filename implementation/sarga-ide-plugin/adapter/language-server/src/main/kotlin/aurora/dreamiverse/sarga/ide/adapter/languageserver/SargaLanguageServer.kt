@@ -37,7 +37,7 @@ internal class SargaLanguageServer(
     private val ready = AtomicBoolean()
     private val closed = AtomicBoolean()
     private val pending = ConcurrentHashMap<URI, ProjectChange>()
-    private val workspaces = SargaWorkspaceService(clients.project, ::onProjectChanged)
+    private val workspaces = SargaWorkspaceService(clients.project, executor, ::onProjectChanged)
     private val documents = SargaTextDocumentService(clients.authoring, workspaces, executor) { editor }
     private val operations = WorkflowOperations(executor, { editor }, ready::get)
     private val features = LspCapabilities(workspaces) { editor }
@@ -61,7 +61,6 @@ internal class SargaLanguageServer(
         documents.versionedEdits = capabilities?.workspace?.workspaceEdit?.documentChanges == true
         val folders = params.workspaceFolders?.mapNotNull { uri(it.uri) }.orEmpty()
         val roots = folders.ifEmpty { listOfNotNull(uri(params.rootUri)) }
-        roots.forEach(workspaces::open)
         val server = ServerCapabilities().apply {
             positionEncoding = "utf-16"
             setTextDocumentSync(TextDocumentSyncOptions().apply {
@@ -79,7 +78,10 @@ internal class SargaLanguageServer(
                     is Result.Failure -> result.diagnostics
                 } })
         }
-        return CompletableFuture.completedFuture(InitializeResult(server, ServerInfo("Sarga")))
+        return CompletableFuture.supplyAsync({
+            roots.forEach(workspaces::discover)
+            InitializeResult(server, ServerInfo("Sarga"))
+        }, executor)
     }
 
     override fun initialized(params: InitializedParams) {
@@ -114,8 +116,9 @@ internal class SargaLanguageServer(
     }
 
     private fun onProjectChanged(change: ProjectChange) {
+        if (closed.get()) return
         documents.projectChanged(change.root)
-        if (ready.get() && !closed.get()) {
+        if (ready.get()) {
             editor?.projectChanged(change)
             executor.execute {
                 if (!closed.get()) features.refresh()

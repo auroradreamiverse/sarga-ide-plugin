@@ -14,39 +14,92 @@ import org.eclipse.lsp4j.services.WorkspaceService
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executor
 
 @Suppress("TooManyFunctions") // Owns workspace notification handling and target resolution.
 internal class SargaWorkspaceService(
     private val projects: ProjectClientApi,
+    private val executor: Executor,
     private val changed: (ProjectChange) -> Unit,
 ) : WorkspaceService,
     AutoCloseable {
+    constructor(projects: ProjectClientApi, changed: (ProjectChange) -> Unit) : this(projects, Runnable::run, changed)
+
     private val roots = linkedSetOf<URI>()
+    private val folders = linkedMapOf<Path, Path>()
     private val aliases = mutableMapOf<Path, Path>()
     private val snapshots = mutableMapOf<URI, ProjectSnapshot>()
     private val changedGraphs = mutableSetOf<URI>()
+    private var notifications = CompletableFuture.completedFuture(Unit)
+
+    @Volatile
+    private var closed = false
 
     @Synchronized
     fun open(root: URI): Result<ProjectSnapshot> {
-        val location =
-            localPath(root)?.let { path ->
-                runCatching { path to path.toRealPath() }.getOrNull()
-            } ?: return workspaceFailure("workspace.root", "Choose an existing local project folder.")
-        val (path, canonical) = location
-        val directory = canonical.toUri()
-        if (path != canonical) aliases[path] = canonical
-        roots.add(directory)
-        val result = projects.open(directory)
+        if (closed) return workspaceFailure("workspace.closed", "The editor workspace is closed.")
+        val path = localPath(root)
+        val canonical = path?.let(::canonical)
+        return if (path == null || canonical == null) {
+            workspaceFailure("workspace.root", "Choose an existing local project folder.")
+        } else {
+            if (path != canonical) aliases[path] = canonical
+            read(canonical.toUri())
+        }
+    }
+
+    fun discover(folder: URI) {
+        val path = localPath(folder) ?: return
+        val directory = canonical(path) ?: return
+        val registered =
+            synchronized(this) {
+                if (closed) {
+                    false
+                } else {
+                    folders[path] = directory
+                    if (path != directory) aliases[path] = directory
+                    true
+                }
+            }
+        if (registered) {
+            val candidates = WorkspaceDiscovery.projects(directory)
+            synchronized(this) {
+                if (!closed && folders[path] == directory) {
+                    for (project in candidates) {
+                        val root = project.toUri()
+                        if (root !in roots) read(root)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun read(
+        root: URI,
+        gradleInputsChanged: Boolean = false,
+    ): Result<ProjectSnapshot> {
+        roots.add(root)
+        val hadStaleGradle = root in changedGraphs
+        val result = projects.open(root, gradleInputsChanged)
         when (result) {
             is Result.Success -> {
                 val project = result.value
-                val previous = snapshots.put(directory, project)
-                if (previous?.workspace != project.workspace) changedGraphs.remove(directory)
-                if (previous != project) changed(ProjectChange(directory, project, project.problems, directory in changedGraphs))
+                val previous = snapshots.put(root, project)
+                if (previous?.workspace != project.workspace) changedGraphs.remove(root)
+                if (gradleInputsChanged && project.declaredModules.isEmpty() && project.targets.isNotEmpty()) {
+                    changedGraphs.add(root)
+                }
+                val needsImport = root in changedGraphs
+                if (previous != project || needsImport != hadStaleGradle) {
+                    changed(ProjectChange(root, project, project.problems, needsImport))
+                }
             }
+
             is Result.Failure -> {
-                snapshots.remove(directory)?.let { projects.close(it.workspace) }
-                changed(ProjectChange(directory, null, result.diagnostics))
+                changedGraphs.remove(root)
+                snapshots.remove(root)?.let { projects.close(it.workspace) }
+                changed(ProjectChange(root, null, result.diagnostics))
             }
         }
         return result
@@ -54,8 +107,11 @@ internal class SargaWorkspaceService(
 
     @Synchronized
     fun current(workspace: WorkspaceRef): Result<ProjectSnapshot> =
-        if (snapshots[workspace.root]?.workspace == workspace) projects.current(workspace)
-        else workspaceFailure("workspace.revision", "Select the current workspace revision.")
+        if (snapshots[workspace.root]?.workspace == workspace) {
+            projects.current(workspace)
+        } else {
+            workspaceFailure("workspace.revision", "Select the current workspace revision.")
+        }
 
     @Synchronized
     fun requireTarget(ref: TargetRef): Result<TargetModel> {
@@ -85,20 +141,35 @@ internal class SargaWorkspaceService(
     }
 
     @Synchronized
+    fun projectFor(uri: URI): ProjectSnapshot? = owner(uri)?.let(snapshots::get)
+
+    @Synchronized
+    fun targetsFor(uri: URI): List<TargetModel> =
+        projectFor(uri)
+            ?.takeUnless { it.workspace.root in changedGraphs }
+            ?.let {
+                (projects.forSource(it.workspace, sourceUri(uri)) as? Result.Success)?.value
+            }.orEmpty()
+
+    @Synchronized
     fun targetFor(uri: URI): TargetModel? {
-        val source = sourceUri(uri)
-        val file = localPath(source) ?: return null
-        val directory =
-            roots
-                .mapNotNull { root -> localPath(root)?.let { root to it } }
-                .filter { (_, path) -> file.startsWith(path) }
-                .maxByOrNull { (_, path) -> path.nameCount }
-                ?.first ?: return null
-        val cached = snapshots[directory] ?: return null
-        if (directory in changedGraphs) return null
-        val targets = projects.forSource(cached.workspace, source) as? Result.Success ?: return null
-        return targets.value.firstOrNull { it.ref == cached.active } ?: targets.value.singleOrNull()
+        val options = targetsFor(uri)
+        val active = projectFor(uri)?.active
+        return options.firstOrNull { it.ref == active } ?: options.singleOrNull()
     }
+
+    private fun owner(uri: URI): URI? {
+        val file = workspacePath(sourceUri(uri)) ?: return null
+        return owner(file)
+    }
+
+    private fun owner(file: Path): URI? =
+        roots
+            .asSequence()
+            .mapNotNull { root -> localPath(root)?.let { root to it } }
+            .filter { (_, path) -> file.startsWith(path) }
+            .maxByOrNull { (_, path) -> path.nameCount }
+            ?.first
 
     @Synchronized
     fun select(ref: TargetRef): Result<TargetModel> {
@@ -114,41 +185,91 @@ internal class SargaWorkspaceService(
     @Synchronized
     fun accept(project: ProjectSnapshot) {
         val workspace = project.workspace
-        val previous = snapshots[workspace.root]?.workspace ?: return
-        if (workspace.id == previous.id && workspace.revision >= previous.revision) {
-            if (workspace.revision > previous.revision) changedGraphs.remove(workspace.root)
-            snapshots[workspace.root] = project
-            changed(ProjectChange(workspace.root, project, project.problems, workspace.root in changedGraphs))
+        val previous = snapshots[workspace.root] ?: return
+        if (workspace.id != previous.workspace.id || workspace.revision < previous.workspace.revision) return
+        val current = (projects.current(workspace) as? Result.Success)?.value
+        if (current != null && current != previous) {
+            if (workspace.revision > previous.workspace.revision) changedGraphs.remove(workspace.root)
+            snapshots[workspace.root] = current
+            changed(ProjectChange(workspace.root, current, current.problems, workspace.root in changedGraphs))
         }
     }
 
     @Synchronized
-    fun requires(capability: String): Boolean = snapshots.values.any { snapshot ->
-        snapshot.workspace.root !in changedGraphs && snapshot.targets.any { capability in it.capabilities.available }
-    }
+    fun requires(capability: String): Boolean =
+        snapshots.values.any { snapshot ->
+            snapshot.workspace.root !in changedGraphs &&
+                snapshot.targets.any { capability in it.capabilities.available }
+        }
 
-    @Synchronized
     override fun didChangeConfiguration(params: DidChangeConfigurationParams) {
-        roots.toList().forEach(::open)
+        schedule { refreshConfiguration() }
     }
 
     @Synchronized
+    private fun refreshConfiguration() {
+        if (!closed) roots.toList().forEach { read(it) }
+    }
+
     override fun didChangeWatchedFiles(params: DidChangeWatchedFilesParams) {
-        val watched = params.changes.mapNotNull { event -> uri(event.uri)?.let(::workspacePath) }
-        for (root in roots.toList()) {
-            val directory = localPath(root) ?: continue
-            if (directory.resolve("gradle.properties") in watched) open(root)
-            if (watched.any { it.startsWith(directory) && it.fileName.toString() in graphInputs }) {
-                val project = snapshots[root] ?: continue
-                if (project.targets.isNotEmpty()) changedGraphs.add(root)
-                changed(ProjectChange(root, project, project.problems, true))
+        val watched = params.changes.mapNotNull { event -> uri(event.uri) }
+        schedule { refreshWatched(watched) }
+    }
+
+    @Synchronized
+    private fun refreshWatched(watched: List<URI>) {
+        if (closed) return
+        val paths = watched.mapNotNull { workspacePath(sourceUri(it)) }.filter(WorkspaceDiscovery::watches)
+        val added =
+            paths
+                .mapNotNull { it.parent }
+                .distinct()
+                .filter { directory ->
+                    val parent = owner(directory)?.let(::localPath)
+                    directory.toUri() !in roots &&
+                        folders.values.any { WorkspaceDiscovery.contained(it, directory) } &&
+                        WorkspaceDiscovery.recognizes(directory, parent)
+                }.map { directory ->
+                    directory.toUri().also { read(it) }
+                }.toSet()
+        val refresh = paths.groupBy(::owner)
+        for ((root, inputs) in refresh) {
+            val directory = root?.let(::localPath) ?: continue
+            val relevant = inputs.filter { WorkspaceDiscovery.contained(directory, it) }
+            val knownProject = snapshots[root] != null || directory.resolve("gradle.properties") in relevant
+            if (root !in added && relevant.isNotEmpty() && knownProject) {
+                read(root, relevant.any(WorkspaceDiscovery::changesGradle))
             }
         }
     }
 
     override fun didChangeWorkspaceFolders(params: DidChangeWorkspaceFoldersParams) {
-        params.event.removed.mapNotNull { uri(it.uri) }.forEach(::remove)
-        params.event.added.mapNotNull { uri(it.uri) }.forEach(::open)
+        val removed = params.event.removed.mapNotNull { uri(it.uri) }
+        val added = params.event.added.mapNotNull { uri(it.uri) }
+        schedule {
+            removed.forEach(::removeFolder)
+            added.forEach(::discover)
+        }
+    }
+
+    @Synchronized
+    private fun removeFolder(folder: URI) {
+        val path = localPath(folder) ?: return
+        val directory = folders.remove(path) ?: return
+        aliases.remove(path)
+        val uncovered =
+            roots.filter { root ->
+                val project = localPath(root) ?: return@filter false
+                project.startsWith(directory) && folders.values.none(project::startsWith)
+            }
+        uncovered.forEach(::remove)
+    }
+
+    @Synchronized
+    private fun schedule(action: () -> Unit) {
+        if (!closed) {
+            notifications = notifications.handleAsync({ _, _ -> if (!closed) action() }, executor)
+        }
     }
 
     @Synchronized
@@ -165,6 +286,9 @@ internal class SargaWorkspaceService(
 
     @Synchronized
     override fun close() {
+        closed = true
+        notifications.cancel(true)
+        folders.clear()
         snapshots.values.forEach { projects.close(it.workspace) }
         snapshots.clear()
         roots.clear()
@@ -172,10 +296,7 @@ internal class SargaWorkspaceService(
         changedGraphs.clear()
     }
 
-    private companion object {
-        val graphInputs = setOf("gradle.properties", "build.gradle", "build.gradle.kts", "settings.gradle",
-            "settings.gradle.kts", "sarga.project.json")
-    }
+    private fun canonical(path: Path): Path? = runCatching { path.toRealPath().takeIf(Files::isDirectory) }.getOrNull()
 }
 
 internal data class ProjectChange(

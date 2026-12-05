@@ -9,7 +9,7 @@ ProjectClient: "ProjectClient" {
   "- model: ProjectModelPort": ""
   "- creation: ProjectCreation": ""
   "- preparation: ProjectPreparation": ""
-  "+ open(root) → Result<ProjectSnapshot>": ""
+  "+ open(root, gradleInputsChanged) → Result<ProjectSnapshot>": ""
   "+ refresh(workspace, grant) → Operation<ProjectSnapshot>": ""
   "+ prepare(target, grant) → Operation<PreparedProjectTarget>": ""
   "+ select(target) → Result<TargetModel>": ""
@@ -35,7 +35,7 @@ ProjectCreation: "ProjectCreation" {
 ProjectClientApi: "«interface»\nProjectClientApi" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ open(root) → Result<ProjectSnapshot>": ""
+  "+ open(root, gradleInputsChanged) → Result<ProjectSnapshot>": ""
   "+ refresh(workspace, grant) → Operation<ProjectSnapshot>": ""
   "+ prepare(target, grant) → Operation<PreparedProjectTarget>": ""
   "+ select(target) → Result<TargetModel>": ""

@@ -21,7 +21,10 @@ class ProjectClient(private val model: ProjectModelPort, scaffold: ScaffoldingPo
     private val creation = ProjectCreation(model, scaffold)
     private val preparation = ProjectPreparation(model)
 
-    override fun open(root: Uri): Result<ProjectSnapshot> = model.open(root)
+    override fun open(
+        root: Uri,
+        gradleInputsChanged: Boolean,
+    ): Result<ProjectSnapshot> = model.open(root, gradleInputsChanged)
 
     override fun refresh(workspace: WorkspaceRef, grant: ActionGrant): Operation<ProjectSnapshot> =
         model.refresh(workspace, grant)

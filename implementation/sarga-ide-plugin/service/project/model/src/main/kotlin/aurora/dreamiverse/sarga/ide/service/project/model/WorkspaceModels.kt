@@ -35,6 +35,7 @@ internal class WorkspaceModels {
         previous: WorkspaceRef,
         dialect: SourceDialect,
         discovered: Result<DeclaredProjectTargets>,
+        gradleInputsChanged: Boolean = false,
     ): Result<ProjectSnapshot> {
         val current = readCurrent(previous) ?: return stale()
         val published = (discovered as? Result.Success)?.value
@@ -56,17 +57,19 @@ internal class WorkspaceModels {
                     problems = problems.toList(),
                     declaredModules = published?.modules.orEmpty().toMap(),
                 )
-            publishDiscovered(current, DeclaredEvidence(published?.fingerprint, snapshot))
+            val evidence = DeclaredEvidence(published?.fingerprint, snapshot)
+            publishDiscovered(current, evidence, forceRevision = gradleInputsChanged && published != null)
         }
     }
 
     private fun publishDiscovered(
         current: ProjectSnapshot,
         evidence: DeclaredEvidence,
+        forceRevision: Boolean,
     ): Result<ProjectSnapshot> {
         val previous = current.workspace
         val previousEvidence = declared[previous.root]
-        if (previousEvidence == evidence) return Result.success(current)
+        if (previousEvidence == evidence && !forceRevision) return Result.success(current)
 
         val workspace = if (previousEvidence == null) previous else previous.copy(revision = previous.revision + 1)
         val rebound = evidence.snapshot.targets.bindTo(workspace)

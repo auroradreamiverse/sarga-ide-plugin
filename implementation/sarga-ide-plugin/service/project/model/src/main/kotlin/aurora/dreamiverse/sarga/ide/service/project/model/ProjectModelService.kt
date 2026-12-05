@@ -26,7 +26,10 @@ class ProjectModelService(
     private val imports = mutableMapOf<WorkspaceRef, ProjectImport>()
 
     @Synchronized
-    override fun open(root: Uri): Result<ProjectSnapshot> {
+    override fun open(
+        root: Uri,
+        gradleInputsChanged: Boolean,
+    ): Result<ProjectSnapshot> {
         val directory = try {
             Path.of(root).toRealPath().takeIf(Files::isDirectory)
         } catch (_: Exception) {
@@ -36,7 +39,7 @@ class ProjectModelService(
         return when (val dialect = gradle.dialect(uri)) {
             is Result.Failure -> dialect
             is Result.Success -> {
-                loadDeclared(uri, dialect.value)
+                loadDeclared(uri, dialect.value, gradleInputsChanged)
             }
         }
     }
@@ -44,6 +47,7 @@ class ProjectModelService(
     private fun loadDeclared(
         root: Uri,
         dialect: SourceDialect,
+        gradleInputsChanged: Boolean,
     ): Result<ProjectSnapshot> {
         val current = snapshots.open(root, dialect)
         val discovered = sdk.declaredTargets(current.workspace, dialect)
@@ -54,7 +58,7 @@ class ProjectModelService(
             } else {
                 current.workspace
             }
-        val published = snapshots.publishDeclared(previous, dialect, discovered)
+        val published = snapshots.publishDeclared(previous, dialect, discovered, gradleInputsChanged)
         if (published is Result.Success && published.value.workspace != previous) {
             imports.remove(previous)?.cancel()
         }

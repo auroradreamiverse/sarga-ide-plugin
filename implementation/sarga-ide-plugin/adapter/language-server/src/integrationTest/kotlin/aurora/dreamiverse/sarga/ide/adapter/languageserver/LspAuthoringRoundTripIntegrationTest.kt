@@ -307,8 +307,8 @@ class LspAuthoringRoundTripIntegrationTest {
         await(server.initialize(params))
         server.initialized(InitializedParams())
         val actual = project.toRealPath().toUri()
-        val projects = List(params.workspaceFolders.size) { checkNotNull(editor.changes.next().project) }
-        val workspace = projects.single { it.workspace.root == actual }.workspace
+        val discovered = generateSequence { editor.changes.next() }.first { it.root == actual }
+        val workspace = checkNotNull(discovered.project).workspace
         val grant = ActionGrant(workspace, "gradle.import", true, "", "reviewed authoring project")
         val response = await(server.refresh(WorkflowRequest(grant)))
         val imported = checkNotNull(response.value) { response.diagnostics.joinToString { it.message } }

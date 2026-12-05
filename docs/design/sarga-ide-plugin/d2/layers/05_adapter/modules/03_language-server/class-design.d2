@@ -33,6 +33,8 @@ SargaLanguageServer: "SargaLanguageServer" {
 SargaTextDocumentService: "SargaTextDocumentService" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- activeReads: LspReads": ""
+  "+ projectChanged(root)": ""
   "+ didOpen(params)": ""
   "+ didChange(params)": ""
   "+ didClose(params)": ""
@@ -47,7 +49,11 @@ SargaTextDocumentService: "SargaTextDocumentService" {
 SargaWorkspaceService: "SargaWorkspaceService" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ open(root)": ""
   "+ discover(folder)": ""
+  "+ projectFor(uri)": ""
+  "+ targetsFor(uri)": ""
+  "+ accept(project)": ""
   "+ didChangeWorkspaceFolders(params)": ""
   "+ didChangeConfiguration(params)": ""
   "+ didChangeWatchedFiles(params)": ""
@@ -156,3 +162,23 @@ SargaTestBuildRequests: "SargaTestBuildRequests" {
 
 SargaLanguageServer -> SargaTestBuildRequests: "routes build-bound tests"
 SargaTestBuildRequests -> SargaClientComposition: "binds current target"
+
+WorkspaceDiscovery: "WorkspaceDiscovery" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ watchPatterns: List<String>": ""
+  "+ projects(folder) → List<Path>": ""
+  "+ recognizes(directory, parent) → Boolean": ""
+  "+ changesGradle(path) → Boolean": ""
+}
+
+LspReads: "LspReads" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ track(resource, future) → CompletableFuture<T>": ""
+  "+ cancel(resource)": ""
+  "+ close()": ""
+}
+
+SargaWorkspaceService -> WorkspaceDiscovery: "locates projects and watched inputs" {style.stroke-width: 2}
+SargaTextDocumentService -> LspReads: "withdraws stale document requests" {style.stroke-width: 2}

@@ -5,7 +5,12 @@ import java.util.HexFormat
 
 /** Exposes the open, import, target selection and creation interactions. */
 interface ProjectClientApi {
-    fun open(root: Uri): Result<ProjectSnapshot>
+    /** Reads published facts and invalidates prepared state when a watched Gradle input changed. */
+    fun open(
+        root: Uri,
+        gradleInputsChanged: Boolean = false,
+    ): Result<ProjectSnapshot>
+
     fun refresh(workspace: WorkspaceRef, grant: ActionGrant): Operation<ProjectSnapshot>
 
     /** Prepares Gradle for one exact target after the initiating action receives approval. */
