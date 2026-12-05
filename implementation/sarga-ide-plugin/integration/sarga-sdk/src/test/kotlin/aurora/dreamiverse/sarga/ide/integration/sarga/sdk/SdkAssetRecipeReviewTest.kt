@@ -20,6 +20,7 @@ import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
@@ -286,6 +287,53 @@ class SdkAssetRecipeReviewTest {
                 assertEquals(1, finished.outputs.size)
             }
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource("reused,REUSED", "unexecuted,SKIPPED", "failed,FAILED", "cancelled,CANCELLED")
+    fun preservesTheSdkImageConversionStagePhase(
+        state: String,
+        phase: OperationPhase,
+    ) {
+        val rows = recordedApply()
+        val latest = rows.first().put("state", state)
+        val stage = sdkIdeText(latest, "stageId")
+        val interrupted = state == "failed" || state == "cancelled"
+        if (interrupted) {
+            val end = rows.last().put("status", state).putNull("result")
+            end.putArray("receipts")
+            end
+                .putArray("diagnostics")
+                .addObject()
+                .put("code", "IMAGE_NATIVE_RESULT")
+                .put("message", "The SDK stopped the reviewed image conversion.")
+            queueApply(listOf(latest, end), sdkIdeFailureExit(state))
+        } else {
+            queueApply(rows)
+        }
+
+        val observed = completed()
+
+        assertTrue(observed.any { it.stage == stage && it.phase == phase })
+        assertEquals(if (interrupted) phase else OperationPhase.COMPLETED, observed.last().phase)
+        assertEquals(!interrupted, observed.last().outputs.isNotEmpty())
+    }
+
+    @Test
+    fun rejectsAnUnknownAssetStageStateWithoutReportingAnOutput() {
+        val rows = recordedApply()
+        rows.first().put("state", "queued").putArray("receipts")
+        queueApply(rows)
+
+        val finished = completed().last()
+
+        assertEquals(OperationPhase.FAILED, finished.phase)
+        val result = checkNotNull(finished.terminal) as Result.Failure
+        assertEquals(
+            "Sarga returned an unknown asset conversion stage state: queued.",
+            result.diagnostics.single().message,
+        )
+        assertTrue(finished.outputs.isEmpty())
     }
 
     private fun queueOpen() {

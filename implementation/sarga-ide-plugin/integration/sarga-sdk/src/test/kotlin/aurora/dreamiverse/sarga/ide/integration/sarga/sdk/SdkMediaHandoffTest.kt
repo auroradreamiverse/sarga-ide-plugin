@@ -143,6 +143,29 @@ class SdkMediaHandoffTest {
     }
 
     @ParameterizedTest
+    @CsvSource("review,MEDIA_HANDOFF_STALE,2", "frame,FRAME_NOT_RETAINED,3")
+    fun doesNotStartTheViewerWhenTheApprovedArrivalReviewOrFrameDisappears(
+        point: String,
+        expected: String,
+        reads: Long,
+    ) {
+        fixture.replay.respond(PLAN, fixture.handoff)
+        if (point == "review") {
+            fixture.replay.fail(PLAN, expected)
+        } else {
+            fixture.replay.respond(PLAN, fixture.handoff)
+            fixture.replay.fail(FRAME, expected)
+        }
+        val selection = planned(handoff)
+
+        val unavailable = handoff.open(selection) as Result.Failure
+
+        assertEquals(expected, unavailable.diagnostics.single().code)
+        assertEquals(reads, fixture.replay.requestCount())
+        assertEquals(selection.tools.single().profile, sdkIdeText(fixture.replay.payload(1), "toolProfileId"))
+    }
+
+    @ParameterizedTest
     @CsvSource(
         "missing receipt,sdk.unsupported",
         "start only,media.range",

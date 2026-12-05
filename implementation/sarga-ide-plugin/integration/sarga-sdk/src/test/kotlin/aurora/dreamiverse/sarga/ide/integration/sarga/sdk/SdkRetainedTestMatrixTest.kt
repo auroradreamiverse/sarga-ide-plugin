@@ -191,6 +191,21 @@ class SdkRetainedTestMatrixTest {
     }
 
     @Test
+    fun preservesTheSdkDenialFromTheExactInterruptedCellReview() {
+        val cell = fixture.first.items("cells").single() as ObjectNode
+        cell.put("retryEligible", false)
+        fixture.archived()
+        wire.fail("tests.matrices.open", "TEST_RETRY_BUILD_CHANGED")
+
+        val repeated = fixture.testing.retained(fixture.matrix)
+
+        assertEquals("TEST_RETRY_BUILD_CHANGED", failure(repeated))
+        assertEquals(sdkIdeText(cell, "cellId"), sdkIdeText(wire.payload(3), "cellId"))
+        assertTrue(wire.payload(3).required("retryPlan").booleanValue())
+        assertEquals(4L, wire.requestCount())
+    }
+
+    @Test
     fun retriesTheOriginalFailedDistanceCellWithAnSdkIssuedReviewInAFreshHost() {
         val before = fixture.reopenFailedCell()
         fixture.currentBuild()

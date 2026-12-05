@@ -326,6 +326,64 @@ class SdkDebugLaunchTest {
         assertFalse(events.any { it.stage == "installed" })
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["desktop-standalone", "local-desktop"])
+    fun admitsTheCourseConfigurationStopUnderTheReviewedDesktopDestination(destination: String) {
+        val reviewed = record("review")
+        (reviewed.required("selection") as ObjectNode).put("destinationId", destination)
+        (reviewed.required("destination") as ObjectNode).put("destinationId", destination)
+        replay.respond("receipts.open", record("archive"))
+        replay.respond("run.plan", reviewed)
+        replay.records("debug.launch", listOf(record("admission")), 0)
+        val progress =
+            sdkIdeJson
+                .createObjectNode()
+                .put("type", "event")
+                .put("operationId", sdkIdeText(stop, "operationId"))
+                .put("sequence", 1)
+        replay.records("operation.observe", listOf(progress, stop), 0)
+
+        val selected = request.copy(launch = request.launch.copy(destinationId = destination))
+        val events = launch(selected)
+        val end = events.last()
+        val snapshot = assertInstanceOf<Result.Success<DebugSnapshot>>(end.terminal).value
+
+        assertEquals(OperationPhase.COMPLETED, end.phase)
+        assertEquals(OperationPhase.RUNNING, events.single { it.stage == "configuration" }.phase)
+        assertEquals("paused", snapshot.mode)
+        assertEquals(destination, snapshot.run.destinationId)
+        assertEquals("desktop-standalone", snapshot.run.nativeBinding?.destinationId)
+        assertEquals(sdkIdeText(session, "sessionId"), snapshot.sessionId)
+        assertTrue(replay.channel.nativeRuns.inputs(snapshot.run) is Result.Success)
+        val released =
+            sdkIdeJson
+                .createObjectNode()
+                .put("action", "detach")
+                .put("state", "detached")
+                .put("sessionId", snapshot.sessionId)
+        replay.respond("debug.control", released)
+        assertTrue(debugger.detach(snapshot.run) is Result.Success)
+        assertEquals(snapshot.sessionId, sdkIdeText(replay.payload(4), "sessionId"))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["unavailable build", "unavailable review"])
+    fun preservesTheNativeReasonBeforeStartingAnInteractiveCourseRun(reason: String) {
+        val expected =
+            if (reason == "unavailable build") {
+                replay.fail("receipts.open", "RECEIPT_NOT_FOUND")
+                "RECEIPT_NOT_FOUND"
+            } else {
+                replay.respond("receipts.open", record("archive"))
+                replay.fail("run.plan", "RUN_PLAN_UNAVAILABLE")
+                "RUN_PLAN_UNAVAILABLE"
+            }
+
+        assertFailure(launch(), OperationPhase.FAILED, expected)
+
+        assertEquals(if (reason == "unavailable build") 1L else 2L, replay.requestCount())
+    }
+
     private fun queuePlanAndAdmission() {
         replay.respond("receipts.open", record("archive"))
         replay.respond("run.plan", record("review"))

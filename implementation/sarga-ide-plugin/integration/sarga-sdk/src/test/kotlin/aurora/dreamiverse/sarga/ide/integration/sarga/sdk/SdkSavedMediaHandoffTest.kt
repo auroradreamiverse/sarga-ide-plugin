@@ -160,6 +160,20 @@ class SdkSavedMediaHandoffTest {
         assertEquals(sdkIdeText(cancelled.items("diagnostics").single(), "code"), failure.diagnostics.single().code)
     }
 
+    @Test
+    fun rejectsAViewerLeaseWhoseDirectoryWasReplacedByALink() {
+        val plan = select()
+        val original = snapshot()
+        val lease = original.parent
+        val elsewhere = Files.move(lease, replay.scope.root.resolve("changed-media-lease"))
+        Files.createSymbolicLink(lease, elsewhere)
+        queueHandoff(terminal(original))
+
+        val denied = assertThrows(IllegalArgumentException::class.java) { handoff.open(plan) }
+
+        assertEquals("Sarga returned an unrelated or changed native media snapshot.", denied.message)
+    }
+
     private fun select(): MediaHandoffPlan {
         replay.respond("media.handoff.plan", captured.required("plan"))
         return (handoff.plan() as Result.Success).value

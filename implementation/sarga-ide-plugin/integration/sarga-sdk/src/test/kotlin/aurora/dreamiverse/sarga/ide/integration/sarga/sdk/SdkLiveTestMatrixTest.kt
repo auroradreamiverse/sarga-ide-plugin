@@ -11,6 +11,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -322,6 +323,65 @@ class SdkLiveTestMatrixTest {
         val failed = checkNotNull(result).cases.single { it.test.id == "incorrect-distance" }
         assertNotNull(failed.evidence.single().receiptId)
         assertEquals(null, failed.native?.matrixReceipt)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["1.5", "\"900\"", "18446744073709551616", "null"])
+    fun refusesDurationsThatCannotDescribeAnExactNativeTestInterval(elapsed: String) {
+        val records = sdkTestEvents("matrix")
+        val row =
+            records
+                .last()
+                .required("result")
+                .items("cells")
+                .first() as ObjectNode
+        row.set<JsonNode>("elapsedMillis", sdkIdeJson.readTree(elapsed))
+
+        val finished = run(records).last()
+
+        val failure = checkNotNull(finished.terminal) as Result.Failure
+        assertEquals("Sarga returned an invalid test duration.", failure.diagnostics.single().message)
+        assertTrue(finished.outputs.isEmpty())
+    }
+
+    @Test
+    fun preservesAnSdkSkippedTestWithoutInventingAnAssertionOrTime() {
+        val records = sdkTestEvents("matrix")
+        val matrix = records.last().required("result")
+        val cell = matrix.items("cells").first() as ObjectNode
+        val id = sdkIdeText(cell, "cellId")
+        cell.put("status", "skipped")
+        cell.putArray("assertions")
+        cell.remove("elapsedMillis")
+        val relatedUpdates = records.dropLast(1).filter { it.path("stageId").textValue() == id }
+        check(relatedUpdates.isNotEmpty())
+        relatedUpdates.last().put("state", "skipped")
+
+        val events = run(records)
+        val evidence = checkNotNull(events.firstNotNullOfOrNull { it.snapshot })
+        val skipped = evidence.cases.single { it.native?.cellId == id }
+
+        assertEquals("skipped", skipped.status)
+        assertNull(skipped.duration)
+        assertTrue(checkNotNull(skipped.native).assertions.isEmpty())
+        assertTrue(events.any { it.stage == id && it.phase == OperationPhase.SKIPPED })
+    }
+
+    @Test
+    fun refusesASameNamedTestFromAnotherSuiteInTheNativeResult() {
+        val records = sdkTestEvents("matrix")
+        val row =
+            records
+                .last()
+                .required("result")
+                .items("cells")
+                .first() as ObjectNode
+        row.put("suiteId", "unrelated-distance-suite")
+
+        val finished = run(records).last()
+
+        assertEquals("sdk.operation", failure(checkNotNull(finished.terminal)))
+        assertTrue(finished.outputs.isEmpty())
     }
 
     private fun run(

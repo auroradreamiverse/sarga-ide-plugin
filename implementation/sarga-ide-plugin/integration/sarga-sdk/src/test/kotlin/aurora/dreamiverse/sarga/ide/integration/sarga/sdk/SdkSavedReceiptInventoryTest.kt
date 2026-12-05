@@ -324,6 +324,54 @@ class SdkSavedReceiptInventoryTest {
         assertEquals(1L, replay.requestCount())
     }
 
+    @Test
+    fun cancelsBeforeReadingReceiptInventoryWhenTheEditorInterrupts() {
+        val query = ArtefactQuery(replay.target, null, null, null)
+        Thread.currentThread().interrupt()
+        val result =
+            try {
+                replay.channel.artefacts.browse(query)
+            } finally {
+                Thread.interrupted()
+            }
+
+        assertEquals(SDK_CANCELLED_CODE, failure(result))
+        assertEquals(0L, replay.requestCount())
+    }
+
+    @Test
+    fun rejectsAnSdkCursorWhenOnlyStandaloneSavedOutputsArePresent() {
+        Files.delete(replay.scope.root.resolve("sarga.project.json"))
+        val standalone = selected.copy(receiptId = null, nativeOperationId = null)
+        val provider = replay.channel.artefacts
+        provider.record(standalone)
+        val query = ArtefactQuery(replay.target, standalone.format, null, null)
+
+        val first = value(provider.browse(query))
+
+        assertEquals(listOf(standalone), first.items.map { it.ref })
+        assertNull(first.next)
+        assertEquals("artefact.cursor", failure(provider.browse(query.copy(cursor = "expired-sdk-page"))))
+        assertEquals(0L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["project removed", "saved file removed"])
+    fun keepsTheOriginalReasonWhenAnSdkOutputCanNoLongerBeOpened(reason: String) {
+        val provider = replay.channel.artefacts
+        if (reason == "project removed") {
+            Files.delete(replay.scope.root.resolve("sarga.project.json"))
+        } else {
+            Files.delete(beacon)
+            replay.respond("receipts.open", opened)
+        }
+
+        val result = provider.open(selected)
+
+        assertEquals(if (reason == "project removed") "artefact.inventory" else "artefact.removed", failure(result))
+        assertEquals(if (reason == "project removed") 0L else 1L, replay.requestCount())
+    }
+
     private fun <T> value(result: Result<T>): T = (result as Result.Success).value
 
     private fun failure(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code
