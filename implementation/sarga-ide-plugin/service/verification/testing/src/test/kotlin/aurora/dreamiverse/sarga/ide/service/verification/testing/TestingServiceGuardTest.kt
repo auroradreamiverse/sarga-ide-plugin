@@ -87,16 +87,19 @@ class TestingServiceGuardTest {
         val path = ":game:sargaTest__client"
         val task = TestCaseRef(path, "Sarga Gradle", target, emptyList(), null, path)
         val unsupported = testFailure("sdk.unsupported", "The installed SDK has no typed test inventory.")
+        val unpublished = testFailure("PROJECT_DECLARATIONS_REQUIRED", "Publish the authored SDK project declarations.")
         val gradleError = testFailure("gradle.unavailable", "The selected Gradle model is unavailable.")
         val nativeError = testFailure("TEST_TARGET_CHANGED", "The selected SDK target has changed.")
-        assertEquals(
-            Result.Success(listOf(task)),
-            service(unsupported, Result.Success(listOf(":game:assemble", path))).discover(target),
-        )
-        assertEquals(
-            Result.Failure(unsupported.diagnostics + gradleError.diagnostics),
-            service(unsupported, gradleError).discover(target),
-        )
+        for (independent in listOf(unsupported, unpublished)) {
+            assertEquals(
+                Result.Success(listOf(task)),
+                service(independent, Result.Success(listOf(":game:assemble", path))).discover(target),
+            )
+            assertEquals(
+                Result.Failure(independent.diagnostics + gradleError.diagnostics),
+                service(independent, gradleError).discover(target),
+            )
+        }
         assertEquals(nativeError, service(nativeError).discover(target))
         assertEquals(Result.Success(listOf(test)), service(Result.Success(listOf(test)), gradleError).discover(target))
         assertEquals("testing.discovery", code(service(Result.Success(listOf(test.copy(id = "")))).discover(target)))

@@ -23,7 +23,7 @@ class TestingService(private val sdk: SdkTestAccess, gradle: GradleAccess) : Tes
     override fun discover(target: TargetRef): Result<List<TestCaseRef>> {
         val native = sdk.discover(target)
         val gradle = gradleTests.discover(target)
-        if (native is Result.Failure && !unsupported(native)) return native
+        if (native is Result.Failure && !allowsFallback(native, "PROJECT_DECLARATIONS_REQUIRED")) return native
         if (native is Result.Failure && gradle is Result.Failure) {
             return Result.failure(native.diagnostics + gradle.diagnostics)
         }
@@ -112,7 +112,7 @@ class TestingService(private val sdk: SdkTestAccess, gradle: GradleAccess) : Tes
             return testFailure("testing.comparison", "Choose two attributable comparison receipts.")
         }
         return when (val result = sdk.compare(request)) {
-            is Result.Failure -> if (unsupported(result)) reports.compare(request) else result
+            is Result.Failure -> if (allowsFallback(result)) reports.compare(request) else result
             is Result.Success -> if (result.value.before == request.before && result.value.after == request.after) result
                 else testFailure("testing.comparison", "The returned comparison refers to a different result revision.")
         }
@@ -131,6 +131,10 @@ class TestingService(private val sdk: SdkTestAccess, gradle: GradleAccess) : Tes
         case.id.isNotBlank() && case.suite.isNotBlank() && case.roles.none(String::isBlank) &&
             case.roles.distinct().size == case.roles.size
 
-    private fun unsupported(failure: Result.Failure): Boolean =
-        failure.diagnostics.isNotEmpty() && failure.diagnostics.all { it.code == "sdk.unsupported" }
+    private fun allowsFallback(
+        failure: Result.Failure,
+        additionalCode: String? = null,
+    ): Boolean =
+        failure.diagnostics.isNotEmpty() &&
+            failure.diagnostics.all { it.code == "sdk.unsupported" || it.code == additionalCode }
 }
