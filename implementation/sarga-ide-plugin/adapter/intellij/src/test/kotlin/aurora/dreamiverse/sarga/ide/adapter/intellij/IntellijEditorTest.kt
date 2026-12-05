@@ -6,6 +6,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.execution.RunManager
+import com.intellij.execution.executors.DefaultRunExecutor
+import com.intellij.execution.runners.ProgramRunner
 import com.intellij.ide.plugins.PluginManagerCore
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.CommonDataKeys
@@ -16,11 +18,13 @@ import com.intellij.openapi.editor.highlighter.EditorHighlighterFactory
 import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.UiInterceptors
+import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +35,7 @@ import java.awt.GraphicsEnvironment
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipFile
+import javax.swing.JLabel
 import javax.swing.JList
 
 class IntellijEditorTest : BasePlatformTestCase() {
@@ -82,6 +87,47 @@ class IntellijEditorTest : BasePlatformTestCase() {
             ConfiguredRun(":", "course", "local-desktop", "main", "plan-archive", ":course-play"),
             reopened.options.selection(),
         )
+    }
+
+    fun testNativeRunSettingsKeepTheUserDestinationAndTrimEdits() {
+        val configuration =
+            RunManager
+                .getInstance(project)
+                .createConfiguration("Course Desktop", SargaRunConfigurationType::class.java)
+                .configuration as SargaRunConfiguration
+        assertEquals(ConfiguredRun("", "", "", "client", "compile"), configuration.options.selection())
+        val editor = configuration.configurationEditor
+        try {
+            editor.resetFrom(configuration)
+            val fields =
+                UIUtil
+                    .findComponentsOfType(editor.component, JLabel::class.java)
+                    .mapNotNull { label ->
+                        (label.labelFor as? JBTextField)?.let { field -> label.text.trimEnd(':') to field }
+                    }.toMap()
+            assertEquals("client", fields.getValue("Runtime role").text)
+            assertEquals("compile", fields.getValue("Build action").text)
+            val selections =
+                mapOf(
+                    "Gradle module" to ":course",
+                    "Sarga target" to "desktop",
+                    "Run destination" to "desktop-packaged",
+                    "Runtime role" to "main",
+                    "Launch entry" to ":play",
+                    "Build action" to "unreal-package-course",
+                )
+            selections.forEach { (name, value) -> fields.getValue(name).text = " $value " }
+            editor.applyTo(configuration)
+            assertEquals(
+                ConfiguredRun(":course", "desktop", "desktop-packaged", "main", "unreal-package-course", ":play"),
+                configuration.options.selection(),
+            )
+            val runner = ProgramRunner.getRunner(DefaultRunExecutor.EXECUTOR_ID, configuration)
+            assertTrue(runner is SargaProgramRunner)
+            assertFalse(checkNotNull(runner).canRun("Debug", configuration))
+        } finally {
+            Disposer.dispose(editor)
+        }
     }
 
     fun testPackagedDesktopIsTheDefaultAndOtherSdkDestinationsRemainSelectable() {

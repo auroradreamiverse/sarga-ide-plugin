@@ -1,45 +1,21 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.wm.ToolWindowManager
-import com.intellij.testFramework.PlatformTestUtil
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import com.intellij.ui.UiInterceptors
 import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.UIUtil
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.future.future
-import org.junit.Assume.assumeTrue
 import java.nio.file.Files
 import java.nio.file.Path
-import javax.swing.JList
 
-class IntellijWorkflowReviewTest : BasePlatformTestCase() {
-    private val worker = CoroutineScope(Dispatchers.Default)
-    private val requests get() = project.service<IntellijRequests>()
-
-    override fun tearDown() {
-        try {
-            UiInterceptors.clear()
-            worker.cancel()
-        } finally {
-            super.tearDown()
-        }
-    }
-
+internal class IntellijWorkflowReviewTest : IntellijSdkPlatformTestCase() {
     fun testStarterReviewUsesTheSdkFilePlanAndShowsEmptyProjectAsAnOption() {
         val sdk = environmentPath("SARGA_SDK_EXECUTABLE")
         val root = Files.createTempDirectory("sarga-intellij-starter-review-").toRealPath()
@@ -175,30 +151,6 @@ class IntellijWorkflowReviewTest : BasePlatformTestCase() {
         assertEquals("Select a managed SDK run to capture runtime evidence.", failure?.message)
     }
 
-    private fun environmentPath(variable: String): Path {
-        val location = System.getenv(variable)
-        assumeTrue("Set $variable to run this installed-SDK workflow test.", location != null)
-        return Path.of(checkNotNull(location)).toRealPath()
-    }
-
-    private fun imported(
-        variable: String,
-        name: String,
-    ): Pair<ProjectSnapshot, TargetRef> {
-        val root = environmentPath(variable)
-        return interact {
-            val original = requests.read { it.openProject(OpenProject(root.toUri())) }
-            val grant = ActionGrant(original.workspace, "gradle.import", true, "", "Review $name import")
-            val resolved =
-                requests.run<ProjectSnapshot>(
-                    "Import $name",
-                    grant,
-                    send = SargaWorkflowServer::refreshProject,
-                )
-            resolved to resolved.targets.single { it.ref.target == name }.ref
-        }
-    }
-
     private fun starterRequest(
         query: ScaffoldStarterQuery,
         starter: ScaffoldStarter,
@@ -216,32 +168,5 @@ class IntellijWorkflowReviewTest : BasePlatformTestCase() {
             targets = emptyList(),
             wrapper = true,
             selectedStarter = starter,
-        )
-
-    private fun select(
-        title: String,
-        exit: Int = DialogWrapper.OK_EXIT_CODE,
-        selectLabel: (List<String>) -> String,
-    ) {
-        UiInterceptors.register(
-            object : UiInterceptors.UiInterceptor<DialogWrapper>(DialogWrapper::class.java) {
-                override fun doIntercept(dialog: DialogWrapper) {
-                    assertEquals(title, dialog.title)
-                    val list = dialog.preferredFocusedComponent as JList<*>
-                    val labels = (0 until list.model.size).map { list.model.getElementAt(it).toString() }
-                    val label = selectLabel(labels)
-                    list.selectedIndex = labels.indexOf(label).also { assertTrue("$label is offered", it >= 0) }
-                    dialog.close(exit)
-                }
-            },
-        )
-    }
-
-    private fun <T> interact(action: suspend () -> T): T =
-        PlatformTestUtil.waitForFuture(
-            worker.future {
-                action()
-            },
-            90_000,
         )
 }
