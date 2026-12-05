@@ -530,6 +530,9 @@ internal interface NativeMediaRequests {
 }
 
 internal interface TestProjectRequests {
+    @JsonRequest("sarga/actions/context")
+    fun actionContext(request: ActionContextSelection): CompletableFuture<WorkflowReply<ActionContextResult>>
+
     @JsonRequest("sarga/project/open")
     fun openProject(request: OpenProject): CompletableFuture<WorkflowReply<ProjectSnapshot>>
 

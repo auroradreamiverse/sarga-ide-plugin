@@ -48,7 +48,11 @@ internal class SargaWorkflowRequests(
     private val clients: SargaClientComposition,
     private val workspaces: SargaWorkspaceService,
     private val operations: WorkflowOperations,
+    private val actionContext: WorkspaceActionContext,
 ) {
+    @JsonRequest("actions/context")
+    fun actionContext(request: ActionContextSelection) = operations.read { actionContext.resolve(request) }
+
     @JsonRequest("project/open")
     fun openProject(request: OpenProject) = operations.read { workspaces.open(request.root) }
 

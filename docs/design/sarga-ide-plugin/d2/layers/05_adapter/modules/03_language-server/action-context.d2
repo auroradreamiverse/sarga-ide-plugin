@@ -1,0 +1,59 @@
+# Contextual action resolution
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SargaWorkflowRequests: "SargaWorkflowRequests" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ sarga/actions/context(selection)": ""
+}
+WorkspaceActionContext: "WorkspaceActionContext" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(selection) → Result<ActionContextResult>": ""
+  "- resolveTarget(selection, target)": ""
+  "- resolveResource(selection, uri)": ""
+  "- resolveEvidence(selection, evidence)": ""
+}
+LspActionSources: "LspActionSources" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(selection) → Result<ResolvedActionSource>": ""
+}
+ResolvedActionSource: "«record»\nResolvedActionSource" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ document: LspDocument": ""
+  "+ span: SourceSpan": ""
+}
+WorkspaceActionCatalogue: "WorkspaceActionCatalogue" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ project(scope, project, targets, directory)": ""
+  "+ target(target, project)": ""
+  "+ source(scope, project, targets)": ""
+}
+EvidenceActionChoices: "EvidenceActionChoices" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(evidence, target)": ""
+  "- storyboard(creative, query, target)": ""
+  "- assetActions(view, target)": ""
+  "- resultActions(view, target)": ""
+}
+ExecutionActionChoices: "ExecutionActionChoices" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ actions(targets, project)": ""
+  "+ builds(target, project)": ""
+  "- destinations(target)": ""
+  "- nativeEntries(targets, builds, operation)": ""
+}
+
+SargaWorkflowRequests -> WorkspaceActionContext: "reads action context" {style.stroke-width: 2}
+WorkspaceActionContext -> LspActionSources: "checks the versioned caret" {style.stroke-width: 2}
+WorkspaceActionContext -> WorkspaceActionCatalogue: "resolves project and source actions" {style.stroke-width: 2}
+WorkspaceActionContext -> EvidenceActionChoices: "resolves creative references" {style.stroke-width: 2}
+LspActionSources -> ResolvedActionSource: "pins the open document" {style.stroke-width: 2}
+WorkspaceActionCatalogue -> ExecutionActionChoices: "reads exact build and destination choices" {style.stroke-width: 2}

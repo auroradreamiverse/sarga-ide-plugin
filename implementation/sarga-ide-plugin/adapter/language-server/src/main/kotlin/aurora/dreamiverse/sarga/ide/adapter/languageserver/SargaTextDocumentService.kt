@@ -69,6 +69,7 @@ internal class SargaTextDocumentService(
     private val client: () -> LanguageClient?,
 ) : TextDocumentService, AutoCloseable {
     private val documents = LspDocuments()
+    val actionSources = LspActionSources(documents, workspaces)
     private val mapping = LspSourceMapping(documents)
     val authoringEdits = LspAuthoringEdits(authoring, mapping)
     private val evaluations = ConcurrentHashMap<URI, Evaluation>()

@@ -41,7 +41,14 @@ internal class SargaLanguageServer(
     private val documents = SargaTextDocumentService(clients.authoring, workspaces, executor) { editor }
     private val operations = WorkflowOperations(executor, { editor }, ready::get)
     private val features = LspCapabilities(workspaces) { editor }
-    val workflows = SargaWorkflowRequests(clients, workspaces, operations)
+    private val actionContext =
+        WorkspaceActionContext(
+            workspaces,
+            documents.actionSources,
+            WorkspaceActionCatalogue(ExecutionActionChoices(workspaces, clients.execution)),
+            EvidenceActionChoices(clients),
+        )
+    val workflows = SargaWorkflowRequests(clients, workspaces, operations, actionContext)
     val mediaReviews = SargaMediaReviewRequests(clients, workspaces, operations)
     val testBuilds = SargaTestBuildRequests(clients, workspaces, operations)
     val delivery = SargaDeliveryRequests(clients, workspaces, operations)

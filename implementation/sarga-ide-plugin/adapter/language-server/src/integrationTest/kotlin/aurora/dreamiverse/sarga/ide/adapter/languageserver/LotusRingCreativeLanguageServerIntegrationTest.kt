@@ -9,6 +9,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import org.eclipse.lsp4j.InitializedParams
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -73,6 +74,7 @@ class LotusRingCreativeLanguageServerIntegrationTest {
             val stale = media.copy(target = target.copy(graphFingerprint = "prior-graph"))
             assertEquals("workspace.target", failure(server.openArtefact(stale)))
             verifyAvailableMediaActions(server, target, media)
+            verifyContextualEvidence(server, StoryboardActionQuery(view.board, hero.id), media)
         }
 
     @Test
@@ -91,6 +93,35 @@ class LotusRingCreativeLanguageServerIntegrationTest {
             assertTrue(workflow.nodes.any { it.id == "cup-petal-json/build" })
             assertEquals("pipeline.unapproved", failure(server.runPipeline(WorkflowRequest(inspect))))
         }
+
+    private fun verifyContextualEvidence(
+        server: TestServer,
+        board: StoryboardActionQuery,
+        media: ArtefactRef,
+    ) {
+        fun selection(evidence: ActionEvidenceSelection) =
+            ActionContextSelection(ActionContextSubject(evidence = evidence), checkNotNull(media.target).workspace)
+
+        val shot = value(server.actionContext(selection(ActionEvidenceSelection(storyboard = board))))
+        val openShot = shot.actions.single { it.id == "storyboard.open-shot" }
+        val shotEvidence = openShot.candidates.single().evidence
+        assertEquals(board.board.identity, shotEvidence?.ref?.identity)
+        assertEquals(board.shotId, shotEvidence?.shotId)
+
+        val asset = value(server.actionContext(selection(ActionEvidenceSelection(asset = media))))
+        val inspectAsset = asset.actions.single { it.id == "asset.inspect" }
+        val assetChoice = inspectAsset.candidates.single()
+        assertEquals(media, assetChoice.evidence?.ref)
+        val result = value(server.actionContext(selection(ActionEvidenceSelection(result = media))))
+        val openResult = result.actions.single { it.id == "results.open" }
+        val resultChoice = openResult.candidates.single()
+        assertEquals(media, resultChoice.evidence?.ref)
+        assertTrue(result.actions.none { it.id == "run.saved-build" })
+
+        val stale = media.copy(target = checkNotNull(media.target).copy(graphFingerprint = "prior-graph"))
+        val priorResult = selection(ActionEvidenceSelection(result = stale))
+        assertEquals("workspace.target", failure(server.actionContext(priorResult)))
+    }
 
     private fun verifyAvailableMediaActions(
         server: TestServer,
@@ -114,7 +145,8 @@ class LotusRingCreativeLanguageServerIntegrationTest {
         session { server, editor ->
             server.initialize(initialize(root)).get(INITIALIZE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             server.initialized(InitializedParams())
-            val workspace = checkNotNull(editor.changes.next().project).workspace
+            val opened = generateSequence { editor.changes.next() }.first { it.root == root.toUri() }
+            val workspace = checkNotNull(opened.project).workspace
             val import = ActionGrant(workspace, "gradle.import", true, "", "Review the LotusRing authoring model")
             exercise(server, value(server.refresh(WorkflowRequest(import))))
         }

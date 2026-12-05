@@ -1,0 +1,103 @@
+package aurora.dreamiverse.sarga.ide.adapter.languageserver
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
+
+/** Projects workspace, target and source actions from the current SDK capabilities and execution catalogue. */
+internal class WorkspaceActionCatalogue(
+    private val execution: ExecutionActionChoices,
+) {
+    fun project(
+        scope: ActionContextScope,
+        project: ProjectSnapshot?,
+        targets: List<TargetModel>,
+        directory: Boolean,
+    ): List<ContextualAction> =
+        buildList {
+            if (directory) add(ContextualAction("project.new", "New Sarga Project", emptyList()))
+            if (project != null) {
+                val kind = if (scope.module == null || scope.module == ":") "module" else "submodule"
+                val title = if (kind == "module") "Module" else "Submodule"
+                add(ContextualAction("project.add-$kind", "New Sarga $title", emptyList()))
+                addAll(projectViews(project, targets))
+                addAll(execution.actions(targets, project))
+            }
+        }
+
+    fun target(
+        target: TargetModel,
+        project: ProjectSnapshot?,
+    ): List<ContextualAction> = projectViews(project, listOf(target)) + execution.actions(listOf(target), project)
+
+    fun source(
+        scope: ActionContextScope,
+        project: ProjectSnapshot?,
+        targets: List<TargetModel>,
+    ): List<ContextualAction> =
+        buildList {
+            if (targets.isEmpty()) return@buildList
+            add(
+                action(
+                    "build.owning-target",
+                    "Build Owning Target",
+                    targets.flatMap { execution.builds(it, project) },
+                ),
+            )
+            add(capability("results.source", "View Results from This Source", targets, "receipts.list"))
+            add(capability("pipeline.source-uses", "View Producing or Consuming Pipelines", targets, "pipeline.graph"))
+            if (scope.source != null) {
+                for (choice in editingActions) {
+                    add(capability(choice.id, choice.label, targets, choice.operation))
+                }
+            }
+        }
+
+    private fun projectViews(
+        project: ProjectSnapshot?,
+        targets: List<TargetModel>,
+    ): List<ContextualAction> =
+        buildList {
+            val choices = targets.map(::candidate)
+            add(action("project.inspect", "Inspect Target", choices, targetsRequired))
+            if (project?.let(::gradleProject) == true) {
+                val preparation =
+                    targets.map { candidate(it, requiresPreparation = "gradle" !in it.capabilities.available) }
+                add(ContextualAction("project.resolve-dependencies", "Resolve Dependencies", preparation))
+            }
+            for (choice in projectActions) {
+                add(capability(choice.id, choice.label, targets, choice.operation))
+            }
+        }
+
+    private data class CapabilityAction(
+        val id: String,
+        val label: String,
+        val operation: String,
+    )
+
+    private companion object {
+        val projectActions =
+            listOf(
+                CapabilityAction("pipeline.view", "View Pipelines", "pipeline.graph"),
+                CapabilityAction("pipeline.run", "Run Pipeline", "pipeline.start"),
+                CapabilityAction("storyboard.gallery", "View Storyboards", "storyboards.query"),
+                CapabilityAction("results.project", "View Results", "receipts.list"),
+                CapabilityAction("asset.browse", "Browse Assets", "assets.search"),
+                CapabilityAction("test.run", "Run Tests", "tests.discover"),
+            )
+        val editingActions =
+            listOf(
+                CapabilityAction("source.definition", "Go to Definition", "editor.navigate"),
+                CapabilityAction("source.type", "Go to Type Definition", "editor.navigate"),
+                CapabilityAction("source.implementation", "Go to Implementation", "editor.navigate"),
+                CapabilityAction("source.references", "Find References", "editor.navigate"),
+                CapabilityAction("source.format", "Format", "editor.edits.preview"),
+                CapabilityAction("source.quick-fix", "Quick Fix", "editor.edits.preview"),
+                CapabilityAction("source.organize-imports", "Organize Imports", "editor.edits.preview.organizeImports"),
+                CapabilityAction("source.rename", "Rename", "editor.edits.preview.rename"),
+                CapabilityAction("source.extract", "Extract", "editor.edits.preview.extract"),
+                CapabilityAction("source.inline", "Inline", "editor.edits.preview.inline"),
+                CapabilityAction("source.move", "Move", "editor.edits.preview.move"),
+            )
+    }
+}

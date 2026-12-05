@@ -1,0 +1,84 @@
+package aurora.dreamiverse.sarga.ide.adapter.languageserver
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetRecipe
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import java.net.URI
+
+/** Identifies the selected subject and its expected workspace revision, when known by the editor. */
+internal data class ActionContextSelection(
+    val subject: ActionContextSubject?,
+    val workspace: WorkspaceRef? = null,
+)
+
+/** Contains one editor selection. The server verifies exclusivity at the wire boundary. */
+internal data class ActionContextSubject(
+    val resource: URI? = null,
+    val source: ActionContextSource? = null,
+    val target: TargetRef? = null,
+    val evidence: ActionEvidenceSelection? = null,
+)
+
+/** Holds one exact reference selected in a creative view. */
+internal data class ActionEvidenceSelection(
+    val storyboard: StoryboardActionQuery? = null,
+    val asset: ArtefactRef? = null,
+    val result: ArtefactRef? = null,
+)
+
+internal data class ActionContextSource(
+    val uri: URI?,
+    val version: Int?,
+    val range: Range?,
+)
+
+/** Pins available actions to the server's current project, resource and source revision. */
+internal data class ActionContextResult(
+    val scope: ActionContextScope,
+    val actions: List<ContextualAction>,
+)
+
+internal data class ActionContextScope(
+    val workspace: WorkspaceRef?,
+    val resource: URI?,
+    val source: SourceSpan?,
+    val module: String?,
+    val preferredTarget: TargetRef?,
+    val evidence: ActionEvidenceSelection? = null,
+)
+
+/** An editor action and its relevant choices. A diagnostic explains an unavailable action. */
+internal data class ContextualAction(
+    val id: String,
+    val label: String,
+    val candidates: List<ContextualActionCandidate>,
+    val diagnostic: Diagnostic? = null,
+)
+
+/** Carries the existing typed selections needed to review an action in the editor. */
+internal data class ContextualActionCandidate(
+    val label: String,
+    val target: TargetRef? = null,
+    val buildAction: BuildAction? = null,
+    val destination: RunDestination? = null,
+    val entryId: String? = null,
+    val role: String? = null,
+    val requiresGradlePreparation: Boolean = false,
+    val diagnostic: Diagnostic? = null,
+    val evidence: ContextualEvidenceChoice? = null,
+)
+
+internal data class ContextualEvidenceChoice(
+    val ref: ArtefactRef,
+    val shotId: String? = null,
+    val storyboardAction: StoryboardAction? = null,
+    val assetRecipe: AssetRecipe? = null,
+)

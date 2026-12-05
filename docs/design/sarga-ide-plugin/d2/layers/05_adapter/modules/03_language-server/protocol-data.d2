@@ -72,14 +72,14 @@ ActionContextSelection: "ActionContextSelection" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ workspace: WorkspaceRef?": ""
-  "+ subject: resource, source range or exact workflow ref": ""
+  "+ subject: ActionContextSubject": ""
 }
 
 ActionContextResult: "ActionContextResult" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ scope": ""
-  "+ action IDs, typed candidates, availability and diagnostics": ""
+  "+ scope: ActionContextScope": ""
+  "+ actions: List<ContextualAction>": ""
 }
 
 ProjectViewQuery: "ProjectViewQuery" {
@@ -128,3 +128,72 @@ AuthoringEditPreview: "AuthoringEditPreview" {
 }
 AuthoringEditContextRequest -> AuthoringEditContext: "returns SDK edit candidates"
 AuthoringEditRequest -> AuthoringEditPreview: "returns a versioned workspace edit"
+
+ActionContextSubject: "ActionContextSubject" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resource: Uri?": ""
+  "+ source: ActionContextSource?": ""
+  "+ target: TargetRef?": ""
+  "+ evidence: ActionEvidenceSelection?": ""
+}
+ActionContextSource: "ActionContextSource" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ uri: Uri": ""
+  "+ version: Int": ""
+  "+ range: Range": ""
+}
+ActionEvidenceSelection: "ActionEvidenceSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ storyboard: StoryboardActionQuery?": ""
+  "+ asset: ArtefactRef?": ""
+  "+ result: ArtefactRef?": ""
+}
+ActionContextScope: "ActionContextScope" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ workspace: WorkspaceRef?": ""
+  "+ resource: Uri?": ""
+  "+ source: SourceSpan?": ""
+  "+ module: String?": ""
+  "+ preferredTarget: TargetRef?": ""
+  "+ evidence: ActionEvidenceSelection?": ""
+}
+ContextualAction: "ContextualAction" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ label: String": ""
+  "+ candidates: List<ContextualActionCandidate>": ""
+  "+ diagnostic: Diagnostic?": ""
+}
+ContextualActionCandidate: "ContextualActionCandidate" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ label: String": ""
+  "+ target: TargetRef?": ""
+  "+ buildAction: BuildAction?": ""
+  "+ destination: RunDestination?": ""
+  "+ entryId, role: String?": ""
+  "+ requiresGradlePreparation: Boolean": ""
+  "+ diagnostic: Diagnostic?": ""
+  "+ evidence: ContextualEvidenceChoice?": ""
+}
+ContextualEvidenceChoice: "ContextualEvidenceChoice" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ ref: ArtefactRef": ""
+  "+ shotId: String?": ""
+  "+ storyboardAction: StoryboardAction?": ""
+  "+ assetRecipe: AssetRecipe?": ""
+}
+
+ActionContextSelection -> ActionContextSubject: "selects one subject"
+ActionContextSubject -> ActionContextSource: "versioned source"
+ActionContextSubject -> ActionEvidenceSelection: "exact creative reference"
+ActionContextResult -> ActionContextScope: "returns current ownership"
+ActionContextResult -> ContextualAction
+ContextualAction -> ContextualActionCandidate
+ContextualActionCandidate -> ContextualEvidenceChoice

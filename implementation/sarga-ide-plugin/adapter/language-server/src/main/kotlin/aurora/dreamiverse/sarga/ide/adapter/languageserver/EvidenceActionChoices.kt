@@ -1,0 +1,149 @@
+package aurora.dreamiverse.sarga.ide.adapter.languageserver
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CreativeClientApi
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
+
+/** Uses checked Creative views and provider choices to present actions for an exact retained reference. */
+internal class EvidenceActionChoices(
+    private val clients: SargaClientComposition,
+) {
+    fun resolve(
+        evidence: ActionEvidenceSelection,
+        target: TargetModel,
+    ): Result<List<ContextualAction>> =
+        clients.useClients(target.ref) { editor ->
+            when {
+                evidence.storyboard != null -> {
+                    storyboard(editor.creative, evidence.storyboard, target)
+                }
+
+                evidence.asset != null -> {
+                    when (val asset = editor.creative.asset(evidence.asset)) {
+                        is Result.Failure -> asset
+                        is Result.Success -> Result.success(assetActions(asset.value, target))
+                    }
+                }
+
+                evidence.result != null -> {
+                    when (val result = editor.creative.open(evidence.result)) {
+                        is Result.Failure -> result
+                        is Result.Success -> Result.success(resultActions(result.value, target))
+                    }
+                }
+
+                else -> {
+                    workspaceFailure("actions.evidence", "Choose a saved board, asset or result.")
+                }
+            }
+        }
+
+    private fun storyboard(
+        creative: CreativeClientApi,
+        query: StoryboardActionQuery,
+        target: TargetModel,
+    ): Result<List<ContextualAction>> =
+        when (val opened = creative.board(query.board)) {
+            is Result.Failure -> {
+                opened
+            }
+
+            is Result.Success -> {
+                val board = opened.value
+                if (query.shotId != null && board.shots.none { it.id == query.shotId }) {
+                    workspaceFailure("actions.shot", "Select a current shot from the opened storyboard.")
+                } else {
+                    val current = query.copy(board = board.board)
+                    Result.success(boardActions(creative, board, current, target))
+                }
+            }
+        }
+
+    private fun boardActions(
+        creative: CreativeClientApi,
+        board: StoryboardView,
+        query: StoryboardActionQuery,
+        target: TargetModel,
+    ): List<ContextualAction> =
+        buildList {
+            val selection = candidate(target).copy(evidence = ContextualEvidenceChoice(board.board, query.shotId))
+            if (query.shotId == null) {
+                add(action("storyboard.open", "Open This Storyboard", listOf(selection)))
+            } else {
+                add(action("storyboard.open-shot", "Open Selected Shot", listOf(selection)))
+            }
+            if (board.timing != null) add(action("storyboard.timeline", "View Timeline", listOf(selection)))
+            val shot = board.shots.singleOrNull { it.id == query.shotId }
+            val saved = if (shot == null) board.savedPreviews.isNotEmpty() else shot.savedPreviews.isNotEmpty()
+            if (saved) add(action("storyboard.saved-media", "Preview Saved Media", listOf(selection)))
+            val actions = creative.storyboardActions(query)
+            val choices = (actions as? Result.Success)?.value.orEmpty()
+            val diagnostic = (actions as? Result.Failure)?.diagnostics?.firstOrNull()
+            if (choices.isNotEmpty() || diagnostic != null) {
+                val reviewed =
+                    choices.map { choice ->
+                        selection.copy(
+                            label = "${choice.id} · ${choice.profile}",
+                            diagnostic = choice.prerequisites.firstOrNull(),
+                            evidence = ContextualEvidenceChoice(board.board, query.shotId, storyboardAction = choice),
+                        )
+                    }
+                add(action("storyboard.produce", "Produce Storyboard", reviewed, diagnostic))
+            }
+        }
+
+    private fun assetActions(
+        view: AssetView,
+        target: TargetModel,
+    ): List<ContextualAction> =
+        buildList {
+            val selection = candidate(target).copy(evidence = ContextualEvidenceChoice(view.asset))
+            add(action("asset.inspect", "Inspect Asset", listOf(selection)))
+            if (view.previews.isNotEmpty()) add(action("asset.preview", "Preview Asset", listOf(selection)))
+            if (view.asset.source != null) add(action("asset.source", "Go to Source", listOf(selection)))
+            add(action("asset.dependencies", "View Dependencies and Uses", listOf(selection)))
+            for ((kind, recipes) in view.recipes.groupBy { it.action.lowercase() }) {
+                val label =
+                    when (kind) {
+                        "import" -> "Import"
+                        "reimport" -> "Reimport"
+                        "convert" -> "Convert"
+                        else -> continue
+                    }
+                val choices =
+                    recipes.map { recipe ->
+                        selection.copy(
+                            label = recipe.id,
+                            diagnostic = recipe.prerequisites.firstOrNull(),
+                            evidence = ContextualEvidenceChoice(view.asset, assetRecipe = recipe),
+                        )
+                    }
+                add(action("asset.$kind", label, choices))
+            }
+            val native = selection.copy(diagnostic = capabilityDiagnostic(target, "assets.editor.open"))
+            add(action("asset.open-native", "Open in Native Tool", listOf(native)))
+        }
+
+    private fun resultActions(
+        view: ArtefactView,
+        target: TargetModel,
+    ): List<ContextualAction> =
+        buildList {
+            val selection = candidate(target).copy(evidence = ContextualEvidenceChoice(view.ref))
+            add(action("results.open", "Open Result", listOf(selection)))
+            add(action("results.inspect", "Inspect", listOf(selection)))
+            add(action("results.reveal", "Reveal File", listOf(selection)))
+            if (view.ref.source != null || view.sources.isNotEmpty()) {
+                add(action("results.source", "Go to Producing Source", listOf(selection)))
+            }
+            if (view.ref.launch != null) {
+                val run = selection.copy(diagnostic = capabilityDiagnostic(target, "run.plan"))
+                add(action("run.saved-build", "Run Saved Build", listOf(run)))
+            }
+        }
+}
