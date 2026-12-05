@@ -19,6 +19,7 @@ GradleConnections: "GradleConnections" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- roots: Set<Uri>": ""
+  "- environment: Map<String, String>?": ""
   "+ acquire(workspace) → Result<GradleConnection>": ""
   "+ close(workspace) → Unit": ""
 }
@@ -46,6 +47,7 @@ GradleResultMapper: "GradleResultMapper" {
 GradleTargetInspection: "GradleTargetInspection" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- environment: Map<String, String>?": ""
   "+ read(task, directory, module, target) → GradleTargetDetails": ""
 }
 
@@ -80,6 +82,7 @@ GradleConnections -> GradleConnection: "uses" {style.stroke-width: 2}
 ToolingGradleConnection: {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- environment: Map<String, String>?": ""
   "+ model(workspace)": ""
   "+ taskPaths(target) → Result<List<String>>": ""
   "+ validate(request)": ""

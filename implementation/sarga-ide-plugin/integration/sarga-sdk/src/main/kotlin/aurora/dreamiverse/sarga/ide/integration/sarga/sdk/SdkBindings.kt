@@ -75,6 +75,11 @@ class SdkBindings : AutoCloseable {
         sessions.clear()
     }
 
+    internal fun installedGradleHome(): Path? =
+        runCatching { executable("sarga") }.getOrNull()?.parent?.parent?.takeIf { home ->
+            Files.isDirectory(home.resolve("build-support/maven"))
+        }
+
     internal fun executable(selection: String): Path {
         val candidate = Path.of(selection)
         val primary = if (candidate.isAbsolute) {

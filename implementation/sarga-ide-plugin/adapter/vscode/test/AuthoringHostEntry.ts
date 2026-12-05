@@ -1,25 +1,28 @@
 import { strict as assert } from "node:assert";
-import { access, readFile, writeFile } from "node:fs/promises";
+import { access, appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import * as vscode from "vscode";
-import { assertQuickPickActions, assertSargaTreeItem, chooseDialogButton, chooseQuickPickItem, fillInputBox } from "./WorkbenchSelection";
+import {
+    assertQuickPickActions, assertSargaTreeItem, assertWorkbenchNotification, chooseDialogButton, chooseQuickPickItem, fillInputBox,
+} from "./WorkbenchSelection";
 import { verifyCreativeWorkflow } from "./verifyCreativeWorkflow";
 
 export async function activate(): Promise<void> {
     const result = process.env.SARGA_TEST_AUTHORING_RESULT;
     if (!result) throw new Error("Missing isolated authoring test result path.");
     try {
-        const [project, lotus] = vscode.workspace.workspaceFolders ?? [];
+        const [project, preparation, lotus] = vscode.workspace.workspaceFolders ?? [];
         const authored = process.env.SARGA_TEST_AUTHORED_SOURCE;
         const portFile = process.env.SARGA_TEST_EDITOR_PORT_FILE;
         const plugin = vscode.extensions.getExtension("auroradreamiverse.sarga-ide-plugin");
-        assert.ok(project && authored && portFile && plugin);
+        assert.ok(project && preparation && authored && portFile && plugin);
         await plugin.activate();
         await verifyProjectTree(project.uri, portFile);
         await verifyTargetInspection(project.uri);
         await verifyContextualActions(project.uri, vscode.Uri.file(authored), portFile);
         await verifyModuleScaffolding(project.uri, portFile);
+        await verifyActionPreparation(project.uri, preparation.uri, portFile);
         await verifySdkAuthoring(project.uri, vscode.Uri.file(authored), portFile);
         if (lotus) await verifyCreativeWorkflow(lotus.uri, portFile);
         await writeFile(result, JSON.stringify({ passed: true, creative: !!lotus }));
@@ -94,6 +97,39 @@ async function verifyContextualActions(project: vscode.Uri, uri: vscode.Uri, por
     active.selection = new vscode.Selection(changed, changed);
     await stale;
     assert.ok(active.selection.active.isEqual(changed));
+}
+
+async function verifyActionPreparation(authoring: vscode.Uri, project: vscode.Uri, portFile: string): Promise<void> {
+    const unrelated = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(authoring, "sarga.project.json"));
+    await vscode.window.showTextDocument(unrelated);
+    await resolveDependencies(project, portFile, "Cancel");
+    await assert.rejects(access(join(project.fsPath, ".gradle")), { code: "ENOENT" });
+
+    const build = join(project.fsPath, "build.gradle.kts");
+    const original = await readFile(build, "utf8");
+    const failure = "The selected fixture build script could not be configured.";
+    try {
+        await appendFile(build, `\nthrow GradleException("${failure}")\n`);
+        await Promise.all([
+            resolveDependencies(project, portFile, "Approve"),
+            assertWorkbenchNotification(portFile, failure),
+        ]);
+    } finally {
+        await writeFile(build, original);
+    }
+    await Promise.all([
+        resolveDependencies(project, portFile, "Approve"),
+        assertWorkbenchNotification(portFile, "Resolved Gradle dependencies for : · main."),
+    ]);
+    await assert.rejects(access(join(project.fsPath, "build", "sarga", "targets", "main", "compiled", "code.jar")), { code: "ENOENT" });
+    await assert.rejects(access(join(authoring.fsPath, ".gradle")), { code: "ENOENT" });
+}
+
+async function resolveDependencies(project: vscode.Uri, portFile: string, approval: string): Promise<void> {
+    const resolve = vscode.commands.executeCommand("sarga.resourceActions", project);
+    await chooseQuickPickItem(portFile, "Sarga Actions", "Resolve Dependencies");
+    await chooseDialogButton(portFile, "Resolve Gradle dependencies for the selected target?", approval);
+    await resolve;
 }
 
 async function verifySdkAuthoring(project: vscode.Uri, uri: vscode.Uri, portFile: string): Promise<void> {

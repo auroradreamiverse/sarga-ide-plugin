@@ -44,6 +44,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StarterFile
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import java.nio.file.Path
 
 /** Binds the installed SDK's project, authoring, build, execution and inspection providers. */
 @Suppress("TooManyFunctions") // The facade routes independent ports to one scoped SDK session.
@@ -59,6 +60,9 @@ class SargaSdkAdapter(
     AutoCloseable {
     private val scaffolds = SdkNativeScaffolds(sessions)
     override val nativeScaffolding: SdkScaffoldAccess get() = scaffolds
+
+    /** Reports the installed CLI's bundled Gradle repository to the editor composition. */
+    fun installedGradleHome(): Path? = sessions.installedGradleHome()
 
     override fun declaredTargets(
         workspace: WorkspaceRef,

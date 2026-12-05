@@ -10,6 +10,7 @@ import { VsCodeTargetDetails } from "./VsCodeTargetDetails";
 import { VsCodeProjectTree } from "./VsCodeProjectTree";
 import { ReadOnlyViews } from "./ReadOnlyViews";
 import { VsCodeContextualActions } from "./VsCodeContextualActions";
+import { VsCodeActionPreparation } from "./VsCodeActionPreparation";
 import type { ContextualActionHandler } from "./VsCodeContextualActions";
 
 export class VsCodeAdapter {
@@ -38,7 +39,7 @@ export class VsCodeAdapter {
         this.creative = new VsCodeCreativeViews(this.projects, requests, this.views);
         this.delivery = new VsCodeDeliveryViews(this.projects, requests, this.views, context.workspaceState);
         this.contextual = new VsCodeContextualActions(this.source, requests, this.contextualHandlers(),
-            () => this.execution.activeDebugRun());
+            () => this.execution.activeDebugRun(), new VsCodeActionPreparation(requests));
     }
 
     async activate(): Promise<void> {

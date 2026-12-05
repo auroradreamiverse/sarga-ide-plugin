@@ -35,7 +35,17 @@ export async function verifyAuthoringHost(
             pipelines: [{ id: ":acting-preview", source: "pipelines/preview.yaml" }],
         }));
     }
-    const workspace = await authoringWorkspace(profile, project);
+    const preparation = join(profile, "SDK Gradle Preparation");
+    await execute(sdk, ["init", preparation], { timeout: 60_000 });
+    await writeFile(join(preparation, "sarga.project.json"), JSON.stringify({
+        schemaVersion: 1,
+        projects: [{ projectPath: ":", directory: "" }],
+        targets: [{
+            id: ":main", kind: "MODEL", providerClass: "example.MainModel",
+            sourceRoots: [{ id: "main", sargaRoot: "src/main/sarga", kotlinRoot: "src/main/kotlin" }],
+        }],
+    }));
+    const workspace = await authoringWorkspace(profile, project, preparation);
     const companion = join(profile, "authoring-test");
     const user = join(profile, "ui");
     const settings = join(user, "User");
@@ -87,16 +97,19 @@ export async function verifyAuthoringHost(
 }
 
 
-async function authoringWorkspace(profile: string, project: string): Promise<string> {
+async function authoringWorkspace(profile: string, project: string, preparation: string): Promise<string> {
+    const paths = [project, preparation];
     const source = process.env.SARGA_VSCODE_LOTUS_PROJECT;
-    if (!source) return project;
-    const lotus = join(profile, "LotusRing");
-    const ignored = new Set([".git", ".gradle", "build"]);
-    await cp(source, lotus, {
-        recursive: true,
-        filter: file => !ignored.has(basename(file)),
-    });
+    if (source) {
+        const lotus = join(profile, "LotusRing");
+        const ignored = new Set([".git", ".gradle", "build"]);
+        await cp(source, lotus, {
+            recursive: true,
+            filter: file => !ignored.has(basename(file)),
+        });
+        paths.push(lotus);
+    }
     const workspace = join(profile, "authoring.code-workspace");
-    await writeFile(workspace, JSON.stringify({ folders: [{ path: project }, { path: lotus }] }));
+    await writeFile(workspace, JSON.stringify({ folders: paths.map(path => ({ path })) }));
     return workspace;
 }

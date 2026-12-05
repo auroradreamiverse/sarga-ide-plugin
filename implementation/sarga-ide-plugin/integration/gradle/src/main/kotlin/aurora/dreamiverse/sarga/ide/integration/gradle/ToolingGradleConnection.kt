@@ -25,13 +25,24 @@ internal class ToolingGradleConnection(
     private val connection: ProjectConnection,
     private val root: Path,
     private val mapper: GradleResultMapper,
+    private val environment: Map<String, String>?,
 ) : GradleConnection {
     private val imported = AtomicReference<GradleBuildModel?>()
 
     override fun model(workspace: WorkspaceRef): Operation<GradleBuildModel> =
         GradleOperation("gradle.import") { cancellation ->
-            val model = connection.model(GradleProject::class.java).withCancellationToken(cancellation).get()
-            val inspection = GradleTargetInspection(connection, cancellation)
+            val errors = ByteArrayOutputStream()
+            val builder = connection.model(GradleProject::class.java)
+                .withCancellationToken(cancellation)
+                .setStandardError(errors)
+                .apply { environment?.let(::setEnvironmentVariables) }
+            val model = try {
+                builder.get()
+            } catch (failure: BuildException) {
+                val message = errors.toString(Charsets.UTF_8).trim().ifEmpty { gradleMessage(failure) }
+                return@GradleOperation Result.failure(listOf(gradleDiagnostic("gradle.failed", message)))
+            }
+            val inspection = GradleTargetInspection(connection, cancellation, environment)
             val resolved = mapper.model(workspace, root, model, inspection)
             imported.updateAndGet { previous ->
                 if (previous != null && previous.project.workspace.revision > workspace.revision) previous else resolved
@@ -73,6 +84,7 @@ internal class ToolingGradleConnection(
                     .withArguments(request.arguments)
                     .withCancellationToken(cancellation)
                     .setStandardError(errors)
+                    .apply { environment?.let(::setEnvironmentVariables) }
             launcher.addProgressListener(
                 { event ->
                     GradleTaskProgress.dispatch(event) { progress ->

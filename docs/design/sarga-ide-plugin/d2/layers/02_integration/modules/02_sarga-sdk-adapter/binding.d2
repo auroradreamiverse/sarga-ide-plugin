@@ -8,6 +8,7 @@ SargaSdkAdapter: "SargaSdkAdapter" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- sessions: SdkBindings": ""
   "- reports: SdkResultMapper": ""
+  "+ installedGradleHome() → Path?": ""
   "+ bind(target) → Result<SdkProviders>": ""
   "+ declaredTargets(workspace, dialect) → Result<DeclaredProjectTargets>": ""
   "+ pipelineSources(workspace, sdk) → Result<SdkPipelineAccess>": ""
@@ -32,6 +33,7 @@ SdkBindings: "SdkBindings" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- pinnedSdk: Map<Pair<WorkspaceRef, String>, String>": ""
+  "+ installedGradleHome() → Path?": ""
   "+ open(target) → Result<SdkConnection>": ""
   "+ openInstalled(workspace) → Result<SdkConnection>": ""
   "+ release(workspace) → Unit": ""

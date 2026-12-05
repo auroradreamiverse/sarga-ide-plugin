@@ -68,7 +68,7 @@ export class SargaRequests {
     private value<T>(reply: WorkflowReply<T>): T {
         this.log(reply.diagnostics);
         if (reply.value === undefined || reply.value === null) {
-            throw new Error(reply.diagnostics.map(item => `${item.code}: ${item.message}`).join("\n") ||
+            throw new Error(diagnosticMessage(reply.diagnostics) ||
                 "The Sarga server returned no result.");
         }
         return reply.value;
@@ -81,6 +81,10 @@ export class SargaRequests {
             else this.output.info(message);
         }
     }
+}
+
+export function diagnosticMessage(diagnostics: readonly Diagnostic[]): string {
+    return diagnostics.map(item => `${item.code}: ${item.message}`).join("\n");
 }
 
 export async function reviewGrant(

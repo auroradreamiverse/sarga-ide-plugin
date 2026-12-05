@@ -129,3 +129,35 @@ VsCodeAdapter -> VsCodeContextualActions: "supplies workflow handlers"
 VsCodeContextualActions -> VsCodeSourceFeatures
 VsCodeContextualActions -> SargaRequests: "reads and rechecks typed choices"
 VsCodeContextualActions -> ContextualActionInvocation
+
+VsCodeActionPreparation: "VsCodeActionPreparation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ prepare(invocation)": ""
+  "- preparedTarget(prepared, target)": ""
+  "- resume(invocation, prepared, ready)": ""
+}
+
+ActionPreparationSelection: "ActionPreparationSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ context: ActionContextSelection": ""
+  "+ actionId: string": ""
+  "+ candidate: ContextualActionCandidate": ""
+  "+ source?: SourceSpan": ""
+}
+
+PreparedActionContext: "PreparedActionContext" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ project: ProjectSnapshot": ""
+  "+ target?: TargetModel": ""
+  "+ context?: ActionContextResult": ""
+  "+ diagnostics: Diagnostic[]": ""
+  "+ reviewRequired: boolean": ""
+}
+
+VsCodeContextualActions -> VsCodeActionPreparation: "prepares selected action"
+VsCodeActionPreparation -> SargaRequests: "observes Gradle preparation"
+VsCodeActionPreparation -> ActionPreparationSelection: "request"
+VsCodeActionPreparation -> PreparedActionContext: "reply"

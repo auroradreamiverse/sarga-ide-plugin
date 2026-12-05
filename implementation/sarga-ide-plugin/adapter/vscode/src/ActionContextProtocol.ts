@@ -1,6 +1,6 @@
 import type {
     ActionGrant, ArtefactRef, BuildAction, Diagnostic, OperationPhase, RunDestination, RunRef, TargetRef,
-    RuntimeCaptureOption, RuntimeObservation, TestCaseRef, TestCaseResult, WorkspaceRef,
+    ProjectSnapshot, RuntimeCaptureOption, RuntimeObservation, TargetModel, TestCaseRef, TestCaseResult, WorkspaceRef,
 } from "./SargaProtocol";
 import type {
     AssetRecipe, DeliveryChannel, DeliveryPlan, MediaHandoffPlan, MediaRequest, MediaView, PipelineEntry,
@@ -58,6 +58,21 @@ export interface ActionContextScope {
 export interface ActionContextResult {
     readonly scope: ActionContextScope;
     readonly actions: readonly ContextualAction[];
+}
+
+export interface ActionPreparationSelection {
+    readonly context: ActionContextSelection;
+    readonly actionId: string;
+    readonly candidate: ContextualActionCandidate;
+    readonly source?: SourceSpan;
+}
+
+export interface PreparedActionContext {
+    readonly project: ProjectSnapshot;
+    readonly target?: TargetModel;
+    readonly context?: ActionContextResult;
+    readonly diagnostics: readonly Diagnostic[];
+    readonly reviewRequired: boolean;
 }
 
 export interface ContextualAction {

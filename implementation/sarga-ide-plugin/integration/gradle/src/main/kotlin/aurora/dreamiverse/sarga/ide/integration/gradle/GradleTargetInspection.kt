@@ -13,6 +13,7 @@ import java.nio.file.Path
 internal class GradleTargetInspection(
     private val connection: ProjectConnection,
     private val cancellation: CancellationToken,
+    private val environment: Map<String, String>?,
 ) {
     private val json = ObjectMapper()
 
@@ -47,6 +48,7 @@ internal class GradleTargetInspection(
                 .withArguments("--console=plain", "--quiet")
                 .withCancellationToken(cancellation)
                 .setStandardOutput(reply)
+                .apply { environment?.let(::setEnvironmentVariables) }
                 .run()
             val rows = reply.toString(Charsets.UTF_8).lineSequence()
                 .filter { it.startsWith('{') }

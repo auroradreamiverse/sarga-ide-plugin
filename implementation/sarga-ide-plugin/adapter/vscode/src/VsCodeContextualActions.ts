@@ -9,6 +9,8 @@ import type { SargaRequests } from "./SargaRequests";
 import { ProjectTreeItem } from "./VsCodeProjectTree";
 import { projectModuleRoots } from "./VsCodeSourceFeatures";
 import type { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
+import { resolveDependenciesAction } from "./VsCodeActionPreparation";
+import type { VsCodeActionPreparation } from "./VsCodeActionPreparation";
 
 export interface ContextualActionInvocation {
     readonly selection: ActionContextSelection;
@@ -28,6 +30,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
         private readonly requests: Pick<SargaRequests, "read" | "command">,
         private readonly handlers: ReadonlyMap<string, ContextualActionHandler>,
         private readonly activeDebugRun: () => RunRef | undefined,
+        private readonly preparation: Pick<VsCodeActionPreparation, "prepare">,
     ) {}
 
     bind(): vscode.Disposable[] {
@@ -115,7 +118,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
         unchanged: () => boolean): Promise<(() => Promise<void>) | undefined> {
         const initial = await this.read(selection, token);
         if (token.isCancellationRequested || !unchanged()) return;
-        const applicable = initial.actions.filter(action => this.handlers.has(action.id));
+        const applicable = initial.actions.filter(action => action.id === resolveDependenciesAction || this.handlers.has(action.id));
         if (!applicable.length) {
             void vscode.window.showInformationMessage("No Sarga actions apply to this selection.");
             return;
@@ -155,8 +158,10 @@ export class VsCodeContextualActions implements vscode.Disposable {
             showChangedSelection();
             return;
         }
-        const handler = this.handlers.get(action.id);
-        return handler && (() => handler({ selection, scope: refreshed.scope, action, candidate: freshCandidate }));
+        return async () => {
+            const invocation = await this.preparation.prepare({ selection, scope: refreshed.scope, action, candidate: freshCandidate });
+            if (invocation) await this.handlers.get(invocation.action.id)?.(invocation);
+        };
     }
 
     private read(selection: ActionContextSelection, token: vscode.CancellationToken): Promise<ActionContextResult> {

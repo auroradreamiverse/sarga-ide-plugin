@@ -23,6 +23,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import aurora.dreamiverse.sarga.ide.integration.gradle.GradleAdapter
+import aurora.dreamiverse.sarga.ide.integration.gradle.GradleConnections
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SdkProviders
 import aurora.dreamiverse.sarga.ide.service.authoring.analysis.AnalysisService
@@ -46,7 +47,10 @@ class SargaClientComposition internal constructor(
     private val gradle: GradleAdapter,
     private val sdk: SargaSdkAdapter,
 ) : AutoCloseable {
-    constructor() : this(GradleAdapter(), SargaSdkAdapter())
+    constructor() : this(SargaSdkAdapter())
+
+    private constructor(sdk: SargaSdkAdapter) :
+        this(GradleAdapter(GradleConnections(sdkHome = sdk.installedGradleHome())), sdk)
 
     internal val project = ProjectClient(ProjectModelService(gradle, sdk, sdk), ScaffoldingService(sdk, gradle))
     private val completion = CompletionService()
