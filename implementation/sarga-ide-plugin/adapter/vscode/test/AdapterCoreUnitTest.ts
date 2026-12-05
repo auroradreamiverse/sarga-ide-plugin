@@ -2,8 +2,10 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { linkedUnrealAssetPipeline, nativeAssetStages } from "../src/AssetPipeline";
 import type { AssetRecipe, AssetView, PipelineGraph, PipelineSlot } from "../src/CreativeProtocol";
-import type { ArtefactSummary, Page, TargetRef } from "../src/SargaProtocol";
+import { OperationPhase } from "../src/SargaProtocol";
+import type { ArtefactSummary, Page, TargetRef, TestCaseResult } from "../src/SargaProtocol";
 import { readSavedArtefacts } from "../src/SavedArtefacts";
+import { testOutcome } from "../src/TestOutcome";
 
 const target: TargetRef = {
     workspace: { id: "course", root: "file:///workspace/Course", revision: 3 },
@@ -121,3 +123,62 @@ function receiptPages(responses: readonly Page<ArtefactSummary>[]) {
         },
     };
 }
+
+const distance: TestCaseResult = {
+    test: { id: "incorrect-distance", suite: "units", target: { ...target, target: "smoke" }, roles: ["main"] },
+    destination: {
+        id: "local-desktop", kind: "local-desktop", platform: "linux", version: "21", architecture: "x64",
+        capabilities: { available: [], unavailable: {}, revision: "local-jvm-21" },
+        launchFormats: ["jvm-class-archive"], readiness: [], acceptsArguments: true, prerequisites: [],
+    },
+    status: "failed", duration: "PT0.03S", evidence: [], diagnostics: [],
+};
+
+test("reports the exact failed test cell, evidence, assertion and retry origin", () => {
+    const receipt = {
+        uri: "file:///workspace/Distance/results/matrix.json", identity: "distance-matrix", format: "sarga-test-matrix",
+    };
+    const diagnostic = { code: "ASSERTION_FAILED", severity: "error", message: "Expected 2.5m, observed 25m." };
+    const cell = {
+        ...distance,
+        evidence: [receipt],
+        diagnostics: [diagnostic],
+        native: {
+            matrixId: "distance-matrix", cellId: "distance-main-retry", roleId: "main", mode: "sarga-assertions",
+            retryOf: "distance-main",
+            assertions: [
+                { id: "distance-is-finite", passed: true },
+                { id: "distance-is-correct", passed: false, message: diagnostic.message },
+            ],
+            logs: ["file:///workspace/Distance/results/stdout.log"],
+        },
+    };
+    assert.deepEqual(testOutcome([cell]), {
+        kind: "failed", messages: [diagnostic.message], output: [
+            "local-desktop · main · failed · PT0.03S · distance-main",
+            "sarga-test-matrix · file:///workspace/Distance/results/matrix.json",
+            "Passed · distance-is-finite ",
+            "Failed · distance-is-correct Expected 2.5m, observed 25m.",
+            "Log · file:///workspace/Distance/results/stdout.log",
+            "ASSERTION_FAILED: Expected 2.5m, observed 25m.",
+        ],
+    });
+});
+
+test("keeps measured failures distinct from task errors and passed or cancelled cells", () => {
+    const passed = { ...distance, status: "passed", duration: undefined };
+    const cancelled = { ...distance, status: "cancelled", duration: undefined, taskPhase: OperationPhase.Cancelled };
+    const taskFailed = { ...distance, status: "skipped", duration: undefined, taskPhase: OperationPhase.Failed };
+    assert.deepEqual(testOutcome([passed]), { kind: "passed", output: ["local-desktop · passed"] });
+    assert.deepEqual(testOutcome([passed, taskFailed]), {
+        kind: "errored", message: "The test task failed before reporting an assertion result.",
+        output: ["local-desktop · passed", "local-desktop · skipped"],
+    });
+    assert.deepEqual(testOutcome([passed, cancelled]), {
+        kind: "skipped", output: ["local-desktop · passed", "local-desktop · cancelled"],
+    });
+    assert.deepEqual(testOutcome([]), { kind: "skipped", output: [] });
+    const failed = testOutcome([taskFailed, distance]);
+    assert.equal(failed.kind, "failed");
+    assert.deepEqual(failed.messages, ["Failed on local-desktop"]);
+});

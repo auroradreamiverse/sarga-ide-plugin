@@ -1,7 +1,8 @@
 import * as vscode from "vscode";
-import { ArtefactRef, OperationPhase, TargetRef, TestCaseRef, TestCaseResult, TestRunResult } from "./SargaProtocol";
+import { ArtefactRef, TargetRef, TestCaseRef, TestCaseResult, TestRunResult } from "./SargaProtocol";
 import { readSavedArtefacts } from "./SavedArtefacts";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
+import { testOutcome } from "./TestOutcome";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
 
 export class VsCodeTesting implements vscode.Disposable {
@@ -208,28 +209,21 @@ export class VsCodeTesting implements vscode.Disposable {
     }
 
     private report(run: vscode.TestRun, item: vscode.TestItem, outcomes: readonly TestCaseResult[]): void {
-        for (const cell of outcomes) {
-            const detail = [cell.destination.id, cell.native?.roleId, cell.status, cell.duration, cell.native?.retryOf]
-                .filter(Boolean).join(" · ");
-            run.appendOutput(`${detail}\r\n`, undefined, item);
-            for (const evidence of cell.evidence) run.appendOutput(`${evidence.format} · ${evidence.uri}\r\n`, undefined, item);
-            for (const assertion of cell.native?.assertions ?? []) {
-                run.appendOutput(`${assertion.passed ? "Passed" : "Failed"} · ${assertion.id} ${assertion.message ?? ""}\r\n`, undefined, item);
-            }
-            for (const log of cell.native?.logs ?? []) run.appendOutput(`Log · ${log}\r\n`, undefined, item);
-            for (const diagnostic of cell.diagnostics) run.appendOutput(`${diagnostic.code}: ${diagnostic.message}\r\n`, undefined, item);
-        }
-        const failed = outcomes.filter(cell => cell.status === "failed");
-        if (failed.length) {
-            run.failed(item, failed.map(cell => new vscode.TestMessage(
-                cell.diagnostics.map(item => item.message).join("\n") || `Failed on ${cell.destination.id}`,
-            )));
-        } else if (outcomes.length > 0 && outcomes.every(cell => cell.status === "passed")) {
-            run.passed(item);
-        } else if (outcomes.some(cell => cell.taskPhase === OperationPhase.Failed)) {
-            run.errored(item, new vscode.TestMessage("The test task failed before reporting an assertion result."));
-        } else {
-            run.skipped(item);
+        const outcome = testOutcome(outcomes);
+        for (const line of outcome.output) run.appendOutput(`${line}\r\n`, undefined, item);
+        switch (outcome.kind) {
+            case "failed":
+                run.failed(item, outcome.messages.map(message => new vscode.TestMessage(message)));
+                break;
+            case "errored":
+                run.errored(item, new vscode.TestMessage(outcome.message));
+                break;
+            case "passed":
+                run.passed(item);
+                break;
+            case "skipped":
+                run.skipped(item);
+                break;
         }
     }
 }

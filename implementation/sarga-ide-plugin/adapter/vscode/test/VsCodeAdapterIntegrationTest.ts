@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import { verifyDebugStartup } from "./verifyDebugStartup";
+import { verifyRuntimeInspection } from "./verifyRuntimeInspection";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as vscode from "vscode";
@@ -9,6 +10,7 @@ export async function run(): Promise<void> {
     assert.equal(folders.length, 2);
     const kotlin = folders[0].uri.fsPath;
     const java = folders[1].uri.fsPath;
+    await verifyRuntimeInspection(folders[0].uri, process.env.SARGA_TEST_EDITOR_PORT_FILE);
     const source = vscode.Uri.file(join(kotlin, "Turntable.sarga"));
     const other = vscode.Uri.file(join(java, "Arena.sarga"));
     const plugin = vscode.extensions.getExtension("auroradreamiverse.sarga-ide-plugin");

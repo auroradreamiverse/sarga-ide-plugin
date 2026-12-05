@@ -56,7 +56,8 @@ async function main(): Promise<void> {
             vscodeExecutablePath,
             extensionDevelopmentPath: extension,
             extensionTestsPath: resolve("out/test/VsCodeAdapterIntegrationTest.js"),
-            launchArgs: [workspace, ...isolated],
+            extensionTestsEnv: { SARGA_TEST_EDITOR_PORT_FILE: join(user, "DevToolsActivePort") },
+            launchArgs: [workspace, ...isolated, "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0"],
         });
         const sdk = process.env.SARGA_SDK_EXECUTABLE;
         if (sdk && process.env.SARGA_HOME) await verifyAuthoringHost(profile, vscodeExecutablePath, extension, sdk);

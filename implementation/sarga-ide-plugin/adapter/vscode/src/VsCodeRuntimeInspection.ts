@@ -13,7 +13,7 @@ const formats = new Set([traceFormat, "sarga-unreal-log", "sarga-unreal-insights
 export class VsCodeRuntimeInspection {
     private readonly recent = new Map<string, RuntimeCapture>();
 
-    constructor(private readonly requests: SargaRequests, private readonly views: ReadOnlyViews) {}
+    constructor(private readonly requests: Pick<SargaRequests, "read" | "run">, private readonly views: ReadOnlyViews) {}
 
     async show(run: RunRef | undefined, target: TargetRef, capture: boolean): Promise<void> {
         if (!vscode.workspace.isTrusted) throw new Error("Trust the workspace before inspecting Sarga runtime evidence.");
