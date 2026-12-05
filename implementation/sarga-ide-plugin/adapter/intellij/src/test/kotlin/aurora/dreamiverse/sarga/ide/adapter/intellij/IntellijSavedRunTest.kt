@@ -1,6 +1,8 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.execution.impl.ConsoleViewImpl
 import com.intellij.execution.ui.RunContentDescriptor
@@ -9,6 +11,9 @@ import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.wm.ToolWindow
+import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.UIUtil
 import java.nio.file.Files
 import java.nio.file.Path
@@ -111,6 +116,80 @@ internal class IntellijSavedRunTest : IntellijSdkPlatformTestCase() {
         }
         assertEquals(before + produced, outputs(target))
         assertEquals(2, consoles.size)
+        verifyRuntimeCapture(run, file, target)
+    }
+
+    private fun verifyRuntimeCapture(
+        run: IntellijRunDebugViews,
+        file: VirtualFile,
+        target: TargetRef,
+    ) {
+        val windows = ToolWindowManager.getInstance(project)
+        val prior = windows.getToolWindow("Sarga")
+        val window = prior ?: windows.registerToolWindow("Sarga") { canCloseContent = true }
+        try {
+            val before = traces(target)
+            captureTrace(run, file, Messages.NO)
+            assertEquals(before, traces(target))
+            captureTrace(run, file, Messages.YES)
+            val trace = (traces(target) - before).single()
+            val observation =
+                wireJson.fromJson(
+                    textOf(window, "Sarga runtime observation"),
+                    RuntimeObservation::class.java,
+                )
+            assertEquals("recorded", observation.mode)
+            verifyReopenedTrace(target, trace, window)
+        } finally {
+            if (prior == null) windows.unregisterToolWindow("Sarga")
+        }
+    }
+
+    private fun captureTrace(
+        run: IntellijRunDebugViews,
+        file: VirtualFile,
+        answer: Int,
+    ) {
+        select(
+            "Sarga Runtime Role",
+        ) { labels -> labels.single { it.contains("local-desktop") && it.contains("process") } }
+        withReview(answer, { message ->
+            assertTrue(message.startsWith("Save trace for "))
+            assertTrue(message.contains("checkpoint"))
+        }) {
+            interact { run.inspect(file, capture = true) }
+        }
+    }
+
+    private fun verifyReopenedTrace(
+        target: TargetRef,
+        trace: ArtefactRef,
+        window: ToolWindow,
+    ) {
+        select("Sarga Runtime Inspection") { labels -> labels.single() }
+        select("Saved Sarga Runtime Receipt") { labels -> labels.single { it.endsWith(trace.receiptId.orEmpty()) } }
+        val reopened = IntellijRuntimeInspection(requests, project.service())
+        interact { reopened.show(null, target, capture = false) }
+        val sdk = interact { requests.query<ArtefactView>(trace, SargaWorkflowServer::artefact) }
+        assertEquals(trace, sdk.ref)
+        assertEquals(sdk.representation ?: wireJson.toJson(sdk), textOf(window, "Sarga runtime evidence"))
+    }
+
+    private fun traces(target: TargetRef): Set<ArtefactRef> =
+        interact { readSavedArtefacts(requests, target, "sarga-runtime-trace") }
+            .filter { it.isAvailable() && it.ref.receiptId != null }
+            .map { it.ref }
+            .toSet()
+
+    private fun textOf(
+        window: ToolWindow,
+        title: String,
+    ): String {
+        val content = checkNotNull(window.contentManager.selectedContent)
+        assertEquals(title, content.displayName)
+        val view = checkNotNull(UIUtil.findComponentOfType(content.component, JBTextArea::class.java))
+        assertFalse(view.isEditable)
+        return view.text
     }
 
     private fun reviewSavedLaunch(
