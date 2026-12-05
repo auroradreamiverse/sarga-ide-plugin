@@ -22,7 +22,7 @@ internal class SdkPipelineProvider(
     private val reports: SdkResultMapper,
 ) : SdkPipelineAccess {
     private val root = Path.of(channel.workspace.root).toRealPath()
-    private val catalogue = SdkPipelineCatalogue(channel, reports, root)
+    private val catalogue = SdkPipelineCatalogue(channel, reports)
     private val graphReader = SdkPipelineGraphReader()
     private val resolved = SdkResolvedPipeline(channel)
 
@@ -63,7 +63,11 @@ internal class SdkPipelineProvider(
             val unsupported = unsupportedRun(request)
             if (unsupported != null) return@SdkOperation channel.unsupported(unsupported)
             val logDir = channel.outputDirectory("build/sarga/ide")
-            val reply = execute(channel, projectCommand("run", "-pipeline", checkNotNull(request.registration).id))
+            val reply =
+                execute(
+                    channel,
+                    projectCommand(request.target, "run", "-pipeline", checkNotNull(request.registration).id),
+                )
             val log = Files.createTempFile(logDir, "pipeline-$id-", ".log")
             val text = listOf(reply.output, reply.errors).filter(String::isNotBlank).joinToString("\n")
             Files.writeString(log, text)
@@ -155,6 +159,7 @@ internal class SdkPipelineProvider(
             val reply =
                 channel.execute(
                     projectCommand(
+                        request.target,
                         "convert",
                         "--pipeline",
                         origin.toString(),
@@ -218,7 +223,10 @@ internal class SdkPipelineProvider(
         action: String,
     ): Boolean = target.workspace == channel.workspace && grant?.approvesSdkAction(target, action) == true
 
-    private fun projectCommand(vararg arguments: String): List<String> = listOf("-C", root.toString(), *arguments)
+    private fun projectCommand(
+        target: TargetRef,
+        vararg arguments: String,
+    ): List<String> = listOf("-C", SdkBuildScope.resolve(target).root.toString(), *arguments)
 
     private companion object {
         val supportedFormats = setOf("yaml", "yml", "sarga")

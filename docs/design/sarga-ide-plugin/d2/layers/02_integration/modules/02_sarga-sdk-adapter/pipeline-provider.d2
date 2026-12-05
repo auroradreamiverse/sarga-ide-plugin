@@ -14,9 +14,17 @@ SdkPipelineProvider: "SdkPipelineProvider" {
 SdkPipelineCatalogue: "SdkPipelineCatalogue" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- projectRoot: Path?": ""
   "+ page(target, term, cursor, execute) → Result<Page<PipelineEntry>>": ""
   "+ find(target, id, execute) → Result<PipelineEntry?>": ""
-  "+ revision() → String": ""
+  "+ revision(root) → String": ""
+}
+
+SdkBuildScope: "«record»\nSdkBuildScope" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ root: Path": ""
+  "+ resolve(target) → SdkBuildScope": ""
 }
 
 SdkPipelineGraphReader: "SdkPipelineGraphReader" {
@@ -62,6 +70,8 @@ SdkPipelineRunEvents: "SdkPipelineRunEvents" {
 SdkPipelineProvider -> SdkResolvedPipeline: "loads and runs the reviewed graph"
 SdkResolvedPipeline -> SdkResolvedPipelineGraph: "projects SDK graph pages"
 SdkResolvedPipeline -> SdkPipelineRunEvents: "observes the reviewed stage or graph"
-SdkPipelineProvider -> SdkPipelineCatalogue: "lists and checks registrations"
+SdkPipelineProvider -> SdkBuildScope: "resolves the target's Sarga project"
+SdkPipelineProvider -> SdkPipelineCatalogue: "lists and checks registrations in that project"
 SdkPipelineProvider -> SdkPipelineGraphReader: "projects canonical YAML"
+SdkPipelineCatalogue -> SdkBuildScope: "selects the owning project"
 SdkPipelineCatalogue -> SdkCataloguePage: "validates pagination"

@@ -82,11 +82,13 @@ class LotusRingCreativeLanguageServerIntegrationTest {
             val query = PipelineQuery(target, "lotus-m1-studio-assets", null, grant(target, "pipeline.discover"))
             val pipeline = value(server.pipelines(query)).items.single()
             val ref = checkNotNull(pipeline.ref)
+            assertEquals(":lotus-m1-studio-assets", pipeline.id)
+            assertEquals(target, ref.target)
             val inspect =
                 PipelineRequest(target, ref, null, emptyList(), null, grant(target, "pipeline.inspect"), pipeline)
             val workflow = value(server.pipelineGraph(inspect))
             assertEquals(ref, workflow.pipeline)
-            assertTrue(workflow.nodes.isNotEmpty())
+            assertTrue(workflow.nodes.any { it.id == "cup-petal-json/build" })
             assertEquals("pipeline.unapproved", failure(server.runPipeline(WorkflowRequest(inspect))))
         }
 

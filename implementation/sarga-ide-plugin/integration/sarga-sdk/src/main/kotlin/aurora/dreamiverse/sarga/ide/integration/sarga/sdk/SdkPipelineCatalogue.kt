@@ -15,10 +15,8 @@ import java.util.HexFormat
 internal class SdkPipelineCatalogue(
     private val channel: SdkConnection,
     private val reports: SdkResultMapper,
-    private val root: Path,
+    private val projectRoot: Path? = null,
 ) {
-    private val declarations = root.resolve("sarga.run.json")
-
     fun page(
         target: TargetRef,
         term: String?,
@@ -28,7 +26,7 @@ internal class SdkPipelineCatalogue(
         val search = term?.takeUnless(String::isBlank)
         val command = if (search == null) "list" else "search"
         if ("run pipeline $command" in channel.commands) {
-            load(target, command, search, cursor, execute)
+            load(projectRoot ?: SdkBuildScope.resolve(target).root, target, command, search, cursor, execute)
         } else {
             channel.unsupported("pipeline $command")
         }
@@ -60,14 +58,15 @@ internal class SdkPipelineCatalogue(
     }
 
     private fun load(
+        root: Path,
         target: TargetRef,
         command: String,
         term: String?,
         cursor: String?,
         execute: (List<String>) -> SdkReply,
     ): Result<Page<PipelineEntry>> {
-        val revision = revision()
-        val queryPin = queryPin(target, term, revision)
+        val revision = revision(root)
+        val queryPin = queryPin(root, target, term, revision)
         val page = pageNumber(cursor, queryPin)
             ?: return sdkFailure("pipeline.cursor", "The pipeline catalogue or search selection has changed.")
         val pageSize = SdkCataloguePage.PAGE_SIZE.toString()
@@ -76,11 +75,11 @@ internal class SdkPipelineCatalogue(
         val reply = execute(arguments)
         val result =
             when {
-                revision != revision() -> null
+                revision != revision(root) -> null
                 reply.exitCode != 0 -> reports.failure(reply, target)
-                else -> projectPage(target, reply.output, page, queryPin, revision)
+                else -> projectPage(root, target, reply.output, page, queryPin, revision)
             }
-        return if (result != null && revision == revision()) {
+        return if (result != null && revision == revision(root)) {
             result
         } else {
             sdkFailure("pipeline.catalogue-changed", "Refresh the changed pipeline registration.")
@@ -88,6 +87,7 @@ internal class SdkPipelineCatalogue(
     }
 
     private fun projectPage(
+        root: Path,
         target: TargetRef,
         output: String,
         page: Int,
@@ -98,13 +98,18 @@ internal class SdkPipelineCatalogue(
         if (page > response.pageCount.coerceAtLeast(1)) {
             return sdkFailure("pipeline.cursor", "The requested pipeline page is no longer available.")
         }
-        val entries = response.rows.map { entry(it, target, revision) }
+        val entries = response.rows.map { entry(root, it, target, revision) }
         require(entries.distinctBy(PipelineEntry::id).size == entries.size) { "The CLI returned duplicate pipeline IDs." }
         val next = if (page < response.pageCount) "$queryPin:${page + 1}" else null
         return Result.success(Page(entries, next, revision))
     }
 
-    private fun entry(row: JsonNode, target: TargetRef, revision: String): PipelineEntry {
+    private fun entry(
+        root: Path,
+        row: JsonNode,
+        target: TargetRef,
+        revision: String,
+    ): PipelineEntry {
         val id = requiredText(row, "id")
         val origin = requiredText(row, "origin")
         val status = row.path("runnable")
@@ -122,14 +127,15 @@ internal class SdkPipelineCatalogue(
         require(reported.isTextual || reported.isMissingNode || reported.isNull) {
             "The pipeline $id has an invalid source location."
         }
+        val declarations = root.resolve("sarga.run.json")
         val path =
             if (reported.isTextual) {
-                checkedFile(Path.of(reported.textValue()))
+                checkedFile(root, Path.of(reported.textValue()))
             } else if (runnable) {
                 require(origin == declarations.fileName.toString()) {
                     "The runnable pipeline $id lacks a project registration receipt."
                 }
-                checkedFile(declarations)
+                checkedFile(root, declarations)
             } else {
                 null
             }
@@ -140,7 +146,10 @@ internal class SdkPipelineCatalogue(
         return PipelineEntry(id, requiredText(row, "name"), version, origin, runnable, ref, revision)
     }
 
-    private fun checkedFile(file: Path): Path {
+    private fun checkedFile(
+        root: Path,
+        file: Path,
+    ): Path {
         val path = root.resolve(file).toRealPath()
         require(path.startsWith(root)) { "The pipeline file is outside the workspace: $file" }
         require(Files.isRegularFile(path, NOFOLLOW_LINKS)) { "Select a regular pipeline file: $file" }
@@ -153,6 +162,7 @@ internal class SdkPipelineCatalogue(
     }
 
     private fun queryPin(
+        root: Path,
         target: TargetRef,
         term: String?,
         revision: String,
@@ -160,6 +170,7 @@ internal class SdkPipelineCatalogue(
         val identity =
             listOf(
                 revision,
+                root.toUri().toASCIIString(),
                 target.workspace.id,
                 target.workspace.root.toASCIIString(),
                 target.workspace.revision.toString(),
@@ -174,14 +185,14 @@ internal class SdkPipelineCatalogue(
     }
 
     /** Pins the project declarations used by the native catalogues. */
-    fun revision(): String {
+    fun revision(root: Path): String {
         val pins =
             listOf("sarga.build.json", "sarga.run.json", "sarga.project.json").joinToString("|") { name ->
                 val file = root.resolve(name)
                 if (Files.notExists(file, NOFOLLOW_LINKS)) {
                     "$name:absent"
                 } else {
-                    "$name:${artefactDigest(checkedFile(file))}"
+                    "$name:${artefactDigest(checkedFile(root, file))}"
                 }
             }
         return hash(pins)
