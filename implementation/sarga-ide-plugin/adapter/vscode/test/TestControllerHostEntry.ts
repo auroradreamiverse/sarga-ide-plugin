@@ -10,9 +10,12 @@ import { assertTestExplorerItem, chooseDialogButton, chooseQuickPickItem } from 
 import { verifyCreativeReviews } from "./verifyCreativeReviews";
 import { verifyDeliveryReviews } from "./verifyDeliveryReviews";
 import { verifyDestinationBuild } from "./verifyDestinationBuild";
+import { verifyEvidenceLinks } from "./verifyEvidenceLinks";
 import { verifyProjectReviews } from "./verifyProjectReviews";
 import { verifyRunDebugHandoff } from "./verifyRunDebugHandoff";
 import { verifyRuntimeCaptureReview } from "./verifyRuntimeCaptureReview";
+import { verifyTestAdmission } from "./verifyTestAdmission";
+import { verifyWorkflowTransport } from "./verifyWorkflowTransport";
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
     const result = process.env.SARGA_TEST_CONTROLLER_RESULT;
@@ -21,12 +24,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     assert.ok(result && portFile && root, "The isolated Test Explorer fixture is missing.");
     try {
         await verifyNativeTestController(root, portFile);
-        await verifyRunDebugHandoff(context, root, portFile);
+        await verifyTestAdmission(root, portFile);
         await verifyDestinationBuild(context, root, portFile);
+        await verifyRunDebugHandoff(context, root, portFile);
         await verifyCreativeReviews(root, portFile);
         await verifyRuntimeCaptureReview(root, portFile);
         await verifyProjectReviews(root, portFile);
         await verifyDeliveryReviews(root, portFile);
+        await verifyWorkflowTransport();
+        await verifyEvidenceLinks(root);
         await writeFile(result, JSON.stringify({ passed: true }));
     } catch (failure) {
         const details = failure instanceof Error ? failure.stack ?? failure.message : String(failure);

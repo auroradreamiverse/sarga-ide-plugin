@@ -6,7 +6,7 @@ import { ReadOnlyViews } from "../src/ReadOnlyViews";
 import type { ArtefactRef, TargetRef } from "../src/SargaProtocol";
 import { VsCodeDeliveryViews } from "../src/VsCodeDeliveryViews";
 import { sdkReviews } from "./SdkReviewFixture";
-import { chooseDialogButton, chooseQuickPickItem, fillInputBox } from "./WorkbenchSelection";
+import { chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox } from "./WorkbenchSelection";
 
 export async function verifyDeliveryReviews(root: vscode.Uri, portFile: string): Promise<void> {
     const target: TargetRef = {
@@ -44,9 +44,20 @@ export async function verifyDeliveryReviews(root: vscode.Uri, portFile: string):
         id: "course-qa-receipt", idempotencyKey: "course-patch-review", providerReceiptId: "provider-qa-id", destination: "Course QA",
     } };
     const current: DeliveryReceipt = { ...submitted, status: "published", receipt: patch };
+    const readOnly: DeliveryChannel = { ...channel, id: "local-package-review", label: "Local package review",
+        destination: undefined, formats: [], actions: [], variantId: undefined,
+        capabilities: { ...channel.capabilities, available: [] } };
+    const reviewOnly: DeliveryPlan = {
+        request: { target, channelId: readOnly.id, outputs: [patch], actionId: undefined },
+        channel: readOnly,
+        fingerprint: "course-local-package-review",
+        approvalFingerprint: "course-local-package-review",
+        diagnostics: [{ severity: "warning", code: "LOCAL_REVIEW", message: "Only a local package review is available." }],
+    };
+    const channels = { method: "sarga/delivery/channels", input: target, result: [channel, unavailable, readOnly] };
     const sdk = sdkReviews(target, [
-        { method: "sarga/delivery/channels", input: target, result: [channel, unavailable] },
-        { method: "sarga/delivery/channels", input: target, result: [channel, unavailable] },
+        channels,
+        channels,
         { method: "sarga/artefacts/list", input: { target, format: undefined, cursor: undefined }, result: {
             revision: "patch-inventory", items: [
                 { ref: { ...patch, receiptId: "stale-patch" }, metadata: { availability: "stale", variantId: "development" } },
@@ -59,6 +70,12 @@ export async function verifyDeliveryReviews(root: vscode.Uri, portFile: string):
         { method: "sarga/delivery/submit", input: { selection: plan }, grantAction: "delivery.submit",
             grantFingerprint: plan.approvalFingerprint, result: submitted },
         { method: "sarga/delivery/status", input: { target, receipt: submitted }, result: current },
+        channels,
+        { method: "sarga/artefacts/list", input: { target, format: undefined, cursor: undefined }, result: {
+            revision: "local-inventory", items: [{ ref: patch, metadata: { availability: "current" } }],
+        } },
+        { method: "sarga/delivery/prepare", input: reviewOnly.request, result: reviewOnly },
+        channels,
     ]);
     const stored = new Map<string, unknown>();
     const storage: vscode.Memento = {
@@ -94,6 +111,18 @@ export async function verifyDeliveryReviews(root: vscode.Uri, portFile: string):
         await chooseQuickPickItem(portFile, "Retained Sarga delivery", "Course private channel · queued");
         await reopening;
         assertEvidence("published", "provider-qa-id", patch.uri);
+
+        const preview = vscode.commands.executeCommand("sarga.reviewDelivery", root);
+        await fillInputBox(portFile, "Distribution channel", readOnly.label);
+        await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+        await chooseQuickPickItem(portFile, "Exact delivery outputs", "CoursePatch.zip", true);
+        await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+        await preview;
+        assertEvidence("Only a local package review is available.", readOnly.label);
+
+        const cancel = vscode.commands.executeCommand("sarga.reviewDelivery", root);
+        await dismissQuickInput(portFile, "Distribution channel");
+        await cancel;
         sdk.verify();
     } finally {
         bindings.forEach(binding => binding.dispose());

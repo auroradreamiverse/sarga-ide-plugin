@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import * as vscode from "vscode";
 
 interface DebugTarget {
     readonly type: string;
@@ -62,8 +63,28 @@ export async function fillInputBox(portFile: string, title: string, value: strin
     await select(portFile, expression, `input box "${title}"`);
 }
 
+export async function dismissQuickInput(portFile: string, title: string): Promise<void> {
+    const expression = `[...document.querySelectorAll('.quick-input-widget')].some(widget =>
+        widget.getBoundingClientRect().width &&
+        widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)}))`;
+    await select(portFile, expression, `quick input "${title}"`);
+    await vscode.commands.executeCommand("workbench.action.closeQuickOpen");
+}
+
+export async function searchQuickPickItem(portFile: string, title: string, label: string): Promise<void> {
+    await fillInputBox(portFile, title, label);
+    const expression = `[...document.querySelectorAll('.quick-input-widget')].some(widget => {
+        if (!widget.getBoundingClientRect().width ||
+            !widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)})) return false;
+        const rows = [...widget.querySelectorAll('.monaco-list-row')].filter(row => row.getBoundingClientRect().width);
+        return rows.length === 1 && rows[0].querySelector('.monaco-highlighted-label')?.textContent.trim() === ${JSON.stringify(label)};
+    })`;
+    await select(portFile, expression, `filtered item "${label}" for "${title}"`);
+    await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+}
+
 export async function assertTestExplorerItem(
-    portFile: string, label: string, state?: "failed" | "passed", absent?: string,
+    portFile: string, label: string, state?: "error" | "failed" | "passed" | "skipped", absent?: string,
 ): Promise<void> {
     const expression = `(() => {
         const rows = [...document.querySelectorAll('.test-explorer-tree .monaco-list-row')]

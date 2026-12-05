@@ -5,7 +5,7 @@ import type {
 } from "../src/SargaProtocol";
 import { VsCodeProjectActions } from "../src/VsCodeProjectActions";
 import { sdkReviews } from "./SdkReviewFixture";
-import { chooseDialogButton, chooseQuickPickItem, fillInputBox } from "./WorkbenchSelection";
+import { chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox } from "./WorkbenchSelection";
 
 export async function verifyProjectReviews(root: vscode.Uri, portFile: string): Promise<void> {
     const workspace = { id: "course-project", root: root.toString(), revision: 1 };
@@ -48,6 +48,9 @@ export async function verifyProjectReviews(root: vscode.Uri, portFile: string): 
         ...newChild, name: "levels", selectedStarter: undefined, starter: "empty", modules: [], capabilities: [],
         targets: [], wrapper: false, parentModule: ":course", gameSelection: undefined,
     };
+    const rootOnly = { ...project, targets: [{ ...model, ref: { ...target, module: ":" } }] };
+    const moduleOnly = { workspace, parent: workspace.root, kind: "module", sdk: "sarga", dialect: "KOTLIN" } as const;
+    const moduleStarter = { ...starter, id: "sarga-assets", gameCombinations: undefined, targetIds: [], parentModuleIds: [] };
     const digest = { algorithm: "SHA-256", digest: "reviewed-component-source" };
     const review: ScaffoldPlan = {
         workspace, destination: vscode.Uri.joinPath(root, "Course").toString(), fingerprint: "desktop-starter-1",
@@ -77,11 +80,14 @@ export async function verifyProjectReviews(root: vscode.Uri, portFile: string): 
         { method: "sarga/project/preview", input: childRequest, result: child },
         { method: "sarga/project/create", input: { selection: child }, grantAction: "project.create",
             grantFingerprint: child.fingerprint, result: child.destination },
+        { method: "sarga/project/starters", input: newChild, result: [] },
+        { method: "sarga/project/starters", input: moduleOnly, result: [moduleStarter] },
     ]);
     const actions = new VsCodeProjectActions({ projectFor: async () => change }, sdk.requests);
     const bindings = actions.bind();
     try {
         await assert.rejects(actions.activeTarget(root), /Import the updated Sarga project/u);
+        await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.selectTarget", root)), /Import the Sarga project/u);
         change = undefined;
         await assert.rejects(actions.activeTarget(root), /Import the Sarga project/u);
 
@@ -117,6 +123,17 @@ export async function verifyProjectReviews(root: vscode.Uri, portFile: string): 
         await vscode.workspace.fs.createDirectory(childRoot);
         await chooseDialogButton(portFile, "Apply the reviewed Sarga project files?", "Approve");
         await nesting;
+
+        change = { root: workspace.root, needsImport: false, diagnostics: [], project: rootOnly };
+        const missingParent = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.newSubmodule", root)),
+            /choose an existing Gradle module/u);
+        await chooseQuickPickItem(portFile, "Sarga starter", "Empty submodule");
+        await missingParent;
+
+        const module = vscode.commands.executeCommand("sarga.newModule", childRoot);
+        await chooseQuickPickItem(portFile, "Sarga starter", moduleStarter.id);
+        await dismissQuickInput(portFile, "New Sarga module");
+        await module;
         sdk.verify();
     } finally {
         for (const binding of bindings) binding.dispose();
