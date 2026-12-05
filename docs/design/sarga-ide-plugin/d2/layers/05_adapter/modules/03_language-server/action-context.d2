@@ -46,7 +46,17 @@ EvidenceActionChoices: "EvidenceActionChoices" {
   "+ resolve(evidence, target)": ""
   "- storyboard(creative, query, target)": ""
   "- assetActions(view, target)": ""
-  "- resultActions(view, target)": ""
+  "- resultActions(editor, view, target, frame)": ""
+}
+SavedResultActionChoices: "SavedResultActionChoices" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(editor, view, frame, candidate)": ""
+  "- nativeHandoff(creative, request, media, candidate)": ""
+  "- handoffChoice(reply, scoped)": ""
+  "- renderOptions(creative, request, candidate)": ""
+  "- delivery(delivery, view, candidate)": ""
+  "- deliveryChoices(view, channel, candidate)": ""
 }
 ExecutionActionChoices: "ExecutionActionChoices" {
   shape: class
@@ -62,6 +72,7 @@ SargaWorkflowRequests -> WorkspaceActionContext: "reads action context" {style.s
 WorkspaceActionContext -> LspActionSources
 WorkspaceActionContext -> WorkspaceActionCatalogue
 WorkspaceActionContext -> EvidenceActionChoices
+EvidenceActionChoices -> SavedResultActionChoices: "reads verified result choices"
 LspActionSources -> ResolvedActionSource: "pins the open document" {style.stroke-width: 2}
 WorkspaceActionCatalogue -> ExecutionActionChoices: "reads exact build and destination choices" {style.stroke-width: 2}
 

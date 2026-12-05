@@ -211,13 +211,21 @@ class CourseDeliveryLanguageServerIntegrationTest {
                 "submit" in
                     it.capabilities.available
             }
-        val plan =
-            value(
-                server
-                    .prepareDelivery(
-                        DeliveryRequest(target, channel.id, listOf(receipt), "export"),
-                    ).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS),
-            )
+        val subject = ActionContextSubject(evidence = ActionEvidenceSelection(result = receipt))
+        val response =
+            server
+                .actionContext(ActionContextSelection(subject, target.workspace))
+                .get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        assertNull(response.operationId)
+        val actions = value(response).actions
+        val choice = actions.single { it.id == "results.delivery" }.candidates.single()
+        assertNull(choice.diagnostic)
+        assertEquals(channel, choice.evidence?.deliveryChannel)
+        assertEquals(receipt, choice.evidence?.ref)
+        val request = checkNotNull(choice.evidence?.delivery)
+        assertEquals(DeliveryRequest(target, channel.id, listOf(receipt), "export"), request)
+        assertTrue(actions.none { it.id in setOf("results.preview", "results.open-native", "results.render") })
+        val plan = value(server.prepareDelivery(request).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS))
         val authorization =
             ActionGrant(
                 target.workspace,

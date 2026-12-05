@@ -4,7 +4,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CreativeClientApi
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.IdeClients
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaFrame
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
@@ -13,6 +15,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 internal class EvidenceActionChoices(
     private val clients: SargaClientComposition,
 ) {
+    private val savedResults = SavedResultActionChoices()
+
     fun resolve(
         evidence: ActionEvidenceSelection,
         target: TargetModel,
@@ -33,7 +37,7 @@ internal class EvidenceActionChoices(
                 evidence.result != null -> {
                     when (val result = editor.creative.open(evidence.result)) {
                         is Result.Failure -> result
-                        is Result.Success -> Result.success(resultActions(result.value, target))
+                        is Result.Success -> Result.success(resultActions(editor, result.value, target, evidence.frame))
                     }
                 }
 
@@ -130,8 +134,10 @@ internal class EvidenceActionChoices(
         }
 
     private fun resultActions(
+        editor: IdeClients,
         view: ArtefactView,
         target: TargetModel,
+        frame: SavedMediaFrame?,
     ): List<ContextualAction> =
         buildList {
             val selection = candidate(target).copy(evidence = ContextualEvidenceChoice(view.ref))
@@ -144,6 +150,7 @@ internal class EvidenceActionChoices(
             if (view.ref.launch != null) {
                 add(action("run.saved-build", "Run Saved Build", savedLaunchChoices(view.ref, target, selection)))
             }
+            addAll(savedResults.resolve(editor, view, frame, selection))
         }
 
     private fun savedLaunchChoices(

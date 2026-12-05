@@ -77,6 +77,10 @@ internal class WorkspaceActionContext(
                 workspaceFailure("actions.evidence", "Choose one exact creative reference on a current target.")
             }
 
+            !evidence.validSavedFrame() -> {
+                workspaceFailure("actions.media-frame", "Choose one valid frame from the exact retained result.")
+            }
+
             request.workspace != null && request.workspace != target.workspace -> {
                 stale()
             }

@@ -151,6 +151,7 @@ ActionEvidenceSelection: "ActionEvidenceSelection" {
   "+ storyboard: StoryboardActionQuery?": ""
   "+ asset: ArtefactRef?": ""
   "+ result: ArtefactRef?": ""
+  "+ frame: SavedMediaFrame?": ""
 }
 ActionContextScope: "ActionContextScope" {
   shape: class
@@ -192,6 +193,12 @@ ContextualEvidenceChoice: "ContextualEvidenceChoice" {
   "+ shotId: String?": ""
   "+ storyboardAction: StoryboardAction?": ""
   "+ assetRecipe: AssetRecipe?": ""
+  "+ media: MediaRequest?": ""
+  "+ mediaView: MediaView?": ""
+  "+ nativeMedia: MediaHandoffSelection?": ""
+  "+ nativeTool: MediaHandoffTool?": ""
+  "+ delivery: DeliveryRequest?": ""
+  "+ deliveryChannel: DeliveryChannel?": ""
 }
 
 ActionContextSelection -> ActionContextSubject: "selects one subject"

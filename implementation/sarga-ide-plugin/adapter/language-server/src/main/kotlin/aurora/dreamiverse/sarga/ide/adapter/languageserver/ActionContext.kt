@@ -5,7 +5,13 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetRecipe
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryChannel
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffTool
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceFormat
@@ -15,6 +21,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCaptureOption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaFrame
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceRunEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
@@ -46,7 +53,14 @@ internal data class ActionEvidenceSelection(
     val storyboard: StoryboardActionQuery? = null,
     val asset: ArtefactRef? = null,
     val result: ArtefactRef? = null,
-)
+    val frame: SavedMediaFrame? = null,
+) {
+    fun validSavedFrame(): Boolean {
+        val saved = frame ?: return true
+        return !result?.receiptId.isNullOrBlank() &&
+            saved.ordinal >= 0 && listOfNotNull(saved.pass, saved.profile, saved.product).none(String::isBlank)
+    }
+}
 
 /** Holds one selected pipeline, test, run or active operation. */
 internal data class ActionWorkflowSelection(
@@ -119,6 +133,12 @@ internal data class ContextualEvidenceChoice(
     val shotId: String? = null,
     val storyboardAction: StoryboardAction? = null,
     val assetRecipe: AssetRecipe? = null,
+    val media: MediaRequest? = null,
+    val mediaView: MediaView? = null,
+    val nativeMedia: MediaHandoffSelection? = null,
+    val nativeTool: MediaHandoffTool? = null,
+    val delivery: DeliveryRequest? = null,
+    val deliveryChannel: DeliveryChannel? = null,
 )
 
 internal data class ContextualWorkflowChoice(

@@ -78,6 +78,13 @@ class BlenderMediaLanguageServerIntegrationTest {
         val choice = choices.single { it.product == "main" && it.profile == BLENDER_RENDER_PROFILE }
         assertTrue("beauty" in choice.planes)
         assertTrue(choice.ranges.any { it.start == 0L && it.endExclusive >= 1L })
+        val context = value(server.actionContext(savedResult(source)), BLENDER_RENDER_REVIEW_SECONDS)
+        val render = context.actions.single { it.id == "results.render" }
+        val selection = render.candidates.mapNotNull { it.evidence }.single { it.media?.renderChoice?.id == choice.id }
+        assertEquals(request.copy(renderChoice = choice), selection.media)
+        assertNull(selection.media?.grant)
+        assertNull(selection.media?.renderChoice?.review)
+        assertTrue(context.actions.none { it.id == "results.delivery" })
         val changed = request.copy(target = target.copy(graphFingerprint = "older-blender-graph"))
         assertFailure("workspace.target", server.renderOptions(changed))
     }
@@ -98,6 +105,20 @@ class BlenderMediaLanguageServerIntegrationTest {
         val plan = value(server.mediaHandoff(selection))
         assertEquals(selection, plan.selection)
         assertEquals("png", plan.format)
+        val context = value(server.actionContext(savedResult(bundle, frame)))
+        val previewAction = context.actions.single { it.id == "results.preview" }
+        val previewEvidence = previewAction.candidates.single().evidence
+        assertEquals(media, previewEvidence?.media)
+        assertEquals(preview, previewEvidence?.mediaView?.preview)
+        val native = context.actions.single { it.id == "results.open-native" }
+        val handoff = native.candidates.single()
+        assertEquals(selection, handoff.evidence?.nativeMedia)
+        assertEquals(plan.tools.singleOrNull(), handoff.evidence?.nativeTool)
+        assertEquals(plan.prerequisites.firstOrNull(), handoff.diagnostic)
+        assertTrue(context.actions.none { it.id in setOf("results.render", "results.delivery") })
+
+        val invalidFrame = savedResult(bundle, frame.copy(ordinal = -1))
+        assertFailure("actions.media-frame", server.actionContext(invalidFrame))
         assertFailure("workspace.target", server.mediaHandoff(selection.copy(source = bundle.copy(target = null))))
 
         val grant =
@@ -109,6 +130,15 @@ class BlenderMediaLanguageServerIntegrationTest {
             server.openReviewedMedia(ReviewedMediaHandoff(incomplete, grant.copy(trusted = true))),
         )
     }
+
+    private fun savedResult(
+        ref: ArtefactRef,
+        frame: SavedMediaFrame? = null,
+    ): ActionContextSelection =
+        ActionContextSelection(
+            ActionContextSubject(evidence = ActionEvidenceSelection(result = ref, frame = frame)),
+            checkNotNull(ref.target).workspace,
+        )
 
     private fun <T> value(
         response: CompletableFuture<WorkflowReply<T>>,
