@@ -79,14 +79,34 @@ class RunSessionsTest {
         assertEquals(Result.Success(Unit), sessions.update(event(installed, 1), plan))
         assertInstanceOf(Result.Failure::class.java, sessions.read(role))
 
-        val unrelated = installed.copy(installation = receipt.copy(nativeDeviceId = "emulator-5556"))
-        assertInstanceOf(Result.Failure::class.java, sessions.update(event(unrelated, 2), plan))
-        val wrongBuild = installed.copy(installation = receipt.copy(inputDigest = "replaced-build"))
-        assertInstanceOf(Result.Failure::class.java, sessions.update(event(wrongBuild, 2), plan))
+        val unrelated =
+            listOf(
+                receipt.copy(nativeDeviceId = "emulator-5556"),
+                receipt.copy(buildReceiptId = "previous-beacon-package"),
+                receipt.copy(inputDigest = "replaced-build"),
+                receipt.copy(entryId = "BeaconBenchmark"),
+                receipt.copy(roleId = "dedicatedServer"),
+                receipt.copy(receiptId = "previous-install"),
+                receipt.copy(destinationId = "another-destination"),
+            )
+        for (replacement in unrelated) {
+            val rejected = sessions.update(event(installed.copy(installation = replacement), 2), plan)
+            val failure = assertInstanceOf(Result.Failure::class.java, rejected)
+            assertEquals("run.session-mismatch", failure.diagnostics.single().code)
+        }
+
+        val beforeBuild = plan.copy(request = plan.request.copy(build = null), resolvedBuild = null)
+        val premature = sessions.update(event(installed.copy(launch = beforeBuild), 2), beforeBuild)
+        assertInstanceOf(Result.Failure::class.java, premature)
+        assertEquals(Result.Success(Unit), sessions.update(event(installed, 2).copy(snapshot = null), plan))
 
         val ready = installed.copy(roles = listOf(role), readiness = "ready", nativeState = "ready")
         assertEquals(Result.Success(Unit), sessions.update(event(ready, 2), plan))
         assertEquals(Result.Success(ready), sessions.read(role))
+
+        val defaults = plan.copy(request = plan.request.copy(entry = null, roles = emptyList()))
+        val initialized = installed.copy(launch = defaults)
+        assertEquals(Result.Success(Unit), RunSessions().update(event(initialized, 1), defaults))
     }
 
     @Test

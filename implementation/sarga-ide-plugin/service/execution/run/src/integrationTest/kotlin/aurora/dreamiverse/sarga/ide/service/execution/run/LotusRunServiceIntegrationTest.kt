@@ -68,7 +68,15 @@ class LotusRunServiceIntegrationTest {
                     }
                 assertNotEquals(original.nativeOperationId, role.nativeOperationId)
                 assertNotEquals(original.processId, role.processId)
-                assertEquals("run.unknown", failure(service.stop(role.copy(role = "unavailable-role"))))
+                val foreignRole = service.stop(role.copy(role = "unavailable-role"))
+                val refused = assertInstanceOf(Result.Failure::class.java, foreignRole).diagnostics.single()
+                assertEquals("sdk.run-review", refused.code)
+                assertEquals("Select the exact recorded SDK run and role.", refused.message)
+
+                val reopened = value(RunService(sdk).resumeInputs(role))
+                assertEquals(role.build, reopened.build)
+                assertEquals(listOf(role.role), reopened.roles)
+                assertFalse(reopened.grant.trusted)
                 assertEquals(Result.Success(Unit), service.stop(role))
                 val terminal = restarted.events().use { it.toList().last() }
                 assertEquals(OperationPhase.CANCELLED, terminal.phase)
