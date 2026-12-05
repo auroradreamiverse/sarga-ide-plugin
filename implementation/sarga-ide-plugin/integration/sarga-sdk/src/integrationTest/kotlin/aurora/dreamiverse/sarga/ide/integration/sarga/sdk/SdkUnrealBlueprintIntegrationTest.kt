@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.RepeatedTest
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.condition.EnabledOnOs
@@ -30,7 +30,7 @@ import java.util.concurrent.TimeoutException
 @EnabledOnOs(OS.MAC, architectures = ["aarch64"])
 @Timeout(COURSE_DEBUG_TIMEOUT)
 class SdkUnrealBlueprintIntegrationTest {
-    @Test
+    @RepeatedTest(2)
     fun mapsLiveBlueprintBreakpointsAndStepsToTheSavedSargaSource() {
         val fixture = SdkCourseDebugFixture("SARGA_UNREAL_BLUEPRINT_COURSE_PROJECT")
         val definitions = fixture.root.resolve("src/main/sarga/example/Course.sarga")
