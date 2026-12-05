@@ -8,8 +8,8 @@ import { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
 
 export class VsCodeProjectActions {
     constructor(
-        private readonly source: VsCodeSourceFeatures,
-        private readonly requests: SargaRequests,
+        private readonly source: Pick<VsCodeSourceFeatures, "projectFor">,
+        private readonly requests: Pick<SargaRequests, "command" | "read" | "run">,
     ) {}
 
     bind(): vscode.Disposable[] {

@@ -1,0 +1,203 @@
+import { strict as assert } from "node:assert";
+import { createHash } from "node:crypto";
+import * as vscode from "vscode";
+import { ReadOnlyViews } from "../src/ReadOnlyViews";
+import { OperationPhase } from "../src/SargaProtocol";
+import type {
+    ActionGrant, ArtefactRef, BuildAction, BuildRunRequest, OperationProgress, RunDestination, RunRef, RunSession, TargetRef,
+} from "../src/SargaProtocol";
+import { VsCodeRunDebugViews } from "../src/VsCodeRunDebugViews";
+import { chooseDialogButton, chooseQuickPickItem, fillInputBox } from "./WorkbenchSelection";
+
+export async function verifyDestinationBuild(context: vscode.ExtensionContext, root: vscode.Uri, portFile: string) {
+    const target: TargetRef = {
+        workspace: { id: "course-packaged", root: root.toString(), revision: 1 },
+        module: ":", target: "course", sdk: "sarga", graphFingerprint: "course-build-graph", dialect: "KOTLIN",
+    };
+    const project: ArtefactRef = {
+        target, uri: vscode.Uri.joinPath(root, "Course.uproject").toString(),
+        identity: "course-project-digest", receiptId: "course-project", format: "sarga.unreal.project",
+    };
+    const destination: RunDestination = {
+        id: "desktop-packaged", kind: "native", platform: "macos", version: "sdk-0b23a91bea0d", architecture: "arm64",
+        capabilities: { available: ["run"], unavailable: {}, revision: "desktop-package-1" },
+        launchFormats: ["sarga.artifact.uri"], readiness: [], acceptsArguments: true, prerequisites: [],
+    };
+    const blocked: RunDestination = { ...destination, id: "unavailable-desktop", prerequisites: [{
+        code: "UNREAL_TOOLCHAIN_REQUIRED", severity: "error", message: "Register the Unreal desktop toolchain.",
+    }] };
+    const standalone: RunDestination = { ...destination, id: "local", kind: "local", launchFormats: [] };
+    const action: BuildAction = {
+        id: "unreal-package-course", variant: "development", roles: ["client"], platform: destination.platform,
+        architecture: destination.architecture, profile: "desktop", toolchain: "unreal", inputRevision: "desktop-bound-input",
+        stages: ["compile", "cook", "stage", "package"], prerequisites: [], selectionFingerprint: "course-destination-fingerprint",
+        native: { engine: "unreal", engineBaseline: "5.8.4", role: "client", toolchainRevision: "desktop-engine-pin",
+            entryIds: [":course-play", ":course-spectate"], inputIds: ["project"] },
+    };
+    const build: ArtefactRef = {
+        target, uri: vscode.Uri.joinPath(root, "Course.zip").toString(), identity: "course-build-digest",
+        receiptId: "course-package", format: "sarga.artifact.uri",
+    };
+    const run: RunRef = { id: "course-client-run", build, role: "client", processId: "7302",
+        nativeBinding: { buildFingerprint: build.identity, destinationId: destination.id, roleId: "client", worldId: "/Game/Course" },
+        entryId: ":course-play", destinationId: destination.id };
+    const installed: RunSession = {
+        id: run.id, phase: OperationPhase.Running, roles: [run], logs: [build], outputs: [build], liveLogs: [build.uri], readiness: "ready",
+        nativeState: "running", installReceiptId: "course-install", installation: {
+            receiptId: "course-install", buildReceiptId: "course-package", inputDigest: build.identity, entryId: ":course-play",
+            roleId: "client", destinationId: destination.id, applicationId: "course-client",
+        },
+    };
+    let catalogue: readonly BuildAction[] = [action];
+    let projectCurrent = true;
+    let discovered = 0;
+    let builds = 0;
+    let restarts = 0;
+    let debugRequested = false;
+    const sdk = {
+        command: (name: string, callback: (...args: unknown[]) => Promise<void>) =>
+            vscode.commands.registerCommand(name, callback),
+        async read<T>(method: string, input: unknown): Promise<T> {
+            switch (method) {
+                case "sarga/run/destinationOptions":
+                    assert.deepEqual(input, { target, build: undefined, role: undefined, entry: undefined });
+                    return [destination, blocked, standalone] as T;
+                case "sarga/build/destinationActions":
+                    assert.deepEqual(input, { target, destinationId: destination.id });
+                    discovered++;
+                    return catalogue as T;
+                case "sarga/artefacts/list":
+                    assert.deepEqual(input, { target, format: undefined, cursor: undefined });
+                    return { revision: "course-project-pins", items: [
+                        { ref: { ...project, receiptId: "stale-course" }, metadata: { availability: "stale" } },
+                        ...(projectCurrent ? [{ ref: project, metadata: { availability: "current" } }] : []),
+                    ] } as T;
+                default:
+                    throw new Error(`Unexpected SDK request: ${method}`);
+            }
+        },
+        async run<T>(method: string, input: unknown, _title: string, observe?: (update: OperationProgress<T>) => void): Promise<T> {
+            if (method === "sarga/run/rerun") {
+                restarts++;
+                const request = input as { selection: RunRef; grant: ActionGrant };
+                assert.deepEqual(request.selection, run);
+                assertGrant(request.grant, target, "run", target.graphFingerprint);
+                return installed as T;
+            }
+            assert.equal(method, "sarga/run/buildAndRun");
+            builds++;
+            const request = input as BuildRunRequest;
+            const { grant: buildGrant, ...buildInput } = request.build;
+            assert.deepEqual(buildInput, {
+                target, action: action.id, variant: action.variant, role: "client", platform: destination.platform,
+                architecture: destination.architecture, profile: "desktop", declaredAction: action,
+                inputReceipts: { project }, destinationId: destination.id,
+            });
+            const { grant: launchGrant, ...launch } = request.launch;
+            assert.deepEqual(launch, {
+                target, build: undefined, destinationId: destination.id, variant: action.variant,
+                entry: ":course-play", arguments: [], roles: ["client"], debug: false,
+            });
+            const fingerprint = createHash("sha256")
+                .update("course-destination-fingerprint7:project14:course-project21:course-project-digest")
+                .digest("hex");
+            assertGrant(buildGrant, target, action.id, fingerprint);
+            assertGrant(launchGrant, target, "run", target.graphFingerprint);
+            if (request.debugGrant) {
+                debugRequested = true;
+                assertGrant(request.debugGrant, target, "debug.attach", target.graphFingerprint);
+                observe?.({ operationId: "course-run", sequence: 1, stage: "install", phase: OperationPhase.Running,
+                    diagnostics: [], outputs: [build], snapshot: { ...installed, readiness: "waiting" } as T });
+                observe?.({ operationId: "course-run", sequence: 2, stage: "ready", phase: OperationPhase.Running,
+                    diagnostics: [], outputs: [], snapshot: installed as T });
+                return installed as T;
+            }
+            observe?.({ operationId: "course-run", sequence: 1, stage: "install", phase: OperationPhase.Running,
+                outputs: [build], diagnostics: [], snapshot: installed as T });
+            return installed as T;
+        },
+    };
+    const output = vscode.window.createOutputChannel("Sarga destination fixture", { log: true });
+    const views = new ReadOnlyViews();
+    const bindings = new VsCodeRunDebugViews(context, sdk, { activeTarget: async () => target }, output, views).bind();
+    try {
+        const command = vscode.commands.executeCommand("sarga.buildAndRun", root);
+        await chooseQuickPickItem(portFile, "Sarga run destination", destination.id);
+        await chooseQuickPickItem(portFile, "Sarga build action", action.id);
+        await chooseQuickPickItem(portFile, "Sarga build input · project", "course-project");
+        await chooseDialogButton(portFile, "Build the selected SDK action?", "Approve");
+        await chooseQuickPickItem(portFile, "Launch entry", ":course-play");
+        await chooseDialogButton(portFile, "Run the selected Sarga target?", "Approve");
+        await command;
+
+        const restart = vscode.commands.executeCommand("sarga.rerun");
+        await chooseQuickPickItem(portFile, "Exact Sarga run", "client · process 7302");
+        await chooseDialogButton(portFile, "Rerun the recorded Sarga build?", "Approve");
+        await restart;
+        assert.equal(restarts, 1);
+
+        const refused = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.buildAndRun", root)),
+            /Register the Unreal desktop toolchain/u);
+        await chooseQuickPickItem(portFile, "Sarga run destination", blocked.id);
+        await refused;
+        assert.equal(discovered, 1);
+
+        catalogue = [];
+        const missing = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.buildAndRun", root)),
+            /no SDK build action/u);
+        await chooseQuickPickItem(portFile, "Sarga run destination", destination.id);
+        await missing;
+        assert.equal(discovered, 2);
+
+        const unableToCook = { code: "UNREAL_TOOLCHAIN_REQUIRED", severity: "error", message: "Verify the Mac package toolchain." };
+        catalogue = [{ ...action, prerequisites: [unableToCook] }];
+        const refusedBuild = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.buildAndRun", root)),
+            /Verify the Mac package toolchain/u);
+        await chooseQuickPickItem(portFile, "Sarga run destination", destination.id);
+        await chooseQuickPickItem(portFile, "Sarga build action", action.id);
+        await refusedBuild;
+
+        catalogue = [action];
+        projectCurrent = false;
+        const stale = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.buildAndRun", root)),
+            /publish the required SDK input receipts/u);
+        await chooseQuickPickItem(portFile, "Sarga run destination", destination.id);
+        await chooseQuickPickItem(portFile, "Sarga build action", action.id);
+        await stale;
+
+        const cancelled = vscode.commands.executeCommand("sarga.buildAndRun", root);
+        await chooseQuickPickItem(portFile, "Sarga run destination", standalone.id);
+        await fillInputBox(portFile, "Sarga build action", "compile");
+        await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+        await chooseDialogButton(portFile, "Build the selected target?", "Cancel");
+        await cancelled;
+        assert.equal(discovered, 4);
+        assert.equal(builds, 1);
+
+        projectCurrent = true;
+        const debug = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.debugGame", root)),
+            /did not start the reviewed debugger role/u);
+        await chooseQuickPickItem(portFile, "Sarga debugger startup", "Attach after startup");
+        await chooseQuickPickItem(portFile, "Sarga run destination", destination.id);
+        await chooseQuickPickItem(portFile, "Sarga build action", action.id);
+        await chooseQuickPickItem(portFile, "Sarga build input · project", "course-project");
+        await chooseDialogButton(portFile, "Build the selected SDK action?", "Approve");
+        await chooseQuickPickItem(portFile, "Launch entry", ":course-play");
+        await chooseDialogButton(portFile, "Run the selected Sarga target?", "Approve");
+        await chooseDialogButton(portFile, "Attach after startup", "Approve");
+        await debug;
+        assert.equal(debugRequested, true);
+        assert.equal(builds, 2);
+    } finally {
+        for (const binding of bindings) binding.dispose();
+        views.dispose();
+        output.dispose();
+    }
+}
+
+function assertGrant(grant: ActionGrant, target: TargetRef, action: string, selectionFingerprint: string) {
+    assert.ok(grant.confirmation);
+    assert.deepEqual({ ...grant, confirmation: undefined }, {
+        workspace: target.workspace, action, trusted: true, selectionFingerprint, confirmation: undefined,
+    });
+}

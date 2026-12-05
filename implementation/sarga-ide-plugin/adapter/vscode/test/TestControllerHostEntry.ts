@@ -2,12 +2,17 @@ import { strict as assert } from "node:assert";
 import { writeFile } from "node:fs/promises";
 import * as vscode from "vscode";
 import type {
-    ActionGrant, ArtefactRef, ArtefactSummary, NativeTestChoice, Page, RunDestination, TargetRef, TestCaseRef, TestRunResult,
+    ActionGrant, ArtefactRef, ArtefactSummary, NativeTestChoice, OperationProgress, Page, RunDestination, TargetRef, TestCaseRef, TestRunResult,
 } from "../src/SargaProtocol";
+import { OperationPhase } from "../src/SargaProtocol";
 import { VsCodeTesting } from "../src/VsCodeTesting";
 import { assertTestExplorerItem, chooseDialogButton, chooseQuickPickItem } from "./WorkbenchSelection";
 import { verifyCreativeReviews } from "./verifyCreativeReviews";
+import { verifyDeliveryReviews } from "./verifyDeliveryReviews";
+import { verifyDestinationBuild } from "./verifyDestinationBuild";
+import { verifyProjectReviews } from "./verifyProjectReviews";
 import { verifyRunDebugHandoff } from "./verifyRunDebugHandoff";
+import { verifyRuntimeCaptureReview } from "./verifyRuntimeCaptureReview";
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
     const result = process.env.SARGA_TEST_CONTROLLER_RESULT;
@@ -17,7 +22,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     try {
         await verifyNativeTestController(root, portFile);
         await verifyRunDebugHandoff(context, root, portFile);
+        await verifyDestinationBuild(context, root, portFile);
         await verifyCreativeReviews(root, portFile);
+        await verifyRuntimeCaptureReview(root, portFile);
+        await verifyProjectReviews(root, portFile);
+        await verifyDeliveryReviews(root, portFile);
         await writeFile(result, JSON.stringify({ passed: true }));
     } catch (failure) {
         const details = failure instanceof Error ? failure.stack ?? failure.message : String(failure);
@@ -82,6 +91,8 @@ async function verifyNativeTestController(root: vscode.Uri, portFile: string): P
     let reads = 0;
     let submitted: unknown;
     let retried: unknown;
+    let task: TestCaseRef | undefined;
+    let taskRequested = false;
     const sdk = {
         command: (name: string, callback: (...args: unknown[]) => Promise<void>) =>
             vscode.commands.registerCommand(name, callback),
@@ -105,18 +116,30 @@ async function verifyNativeTestController(root: vscode.Uri, portFile: string): P
             }
             assert.equal(method, "sarga/tests/discover");
             assert.deepEqual(input, active);
-            return [{ ...incorrect, id: "correct-distance", target: active }] as T;
+            task = { id: "correct-distance", suite: "units", target: active, roles: ["main"], gradleTask: ":testDistance" };
+            return [task] as T;
         },
-        async run<T>(method: string, input: unknown): Promise<T> {
+        async run<T>(method: string, input: unknown, _title: string, observe?: (update: OperationProgress<T>) => void): Promise<T> {
             if (method === "sarga/tests/rerun") {
                 assert.equal(retried, undefined);
                 retried = input;
                 return passed as T;
             }
             assert.equal(method, "sarga/tests/run");
+            if (task) {
+                assert.equal(taskRequested, false);
+                taskRequested = true;
+                const { grant, ...request } = input as { grant: ActionGrant };
+                assert.deepEqual(request, { cases: [task], destinations: [] });
+                assert.equal(grant.action, "testing.run");
+                assert.equal(grant.selectionFingerprint, active.graphFingerprint);
+                return { ...passed, cases: [{ ...passed.cases[0], test: task, native: undefined }] } as T;
+            }
             assert.equal(submitted, undefined);
             submitted = input;
-            return failure as T;
+            observe?.({ operationId: "distance-desktop-run", sequence: 1, stage: "cell", phase: OperationPhase.Running,
+                diagnostics: [], outputs: [matrix], snapshot: failure as T });
+            throw new Error("The test transport disconnected after the SDK recorded the failed cell.");
         },
     };
     const log = vscode.window.createOutputChannel("Sarga Test Controller fixture", { log: true });
@@ -178,6 +201,16 @@ async function verifyNativeTestController(root: vscode.Uri, portFile: string): P
         await vscode.commands.executeCommand("testing.refreshTests");
         await assertTestExplorerItem(portFile, "correct-distance", undefined, incorrect.id);
         assert.equal(reads, 8);
+
+        const cancel = vscode.commands.executeCommand("testing.runAll");
+        await chooseDialogButton(portFile, "Run the selected Sarga test?", "Cancel");
+        await cancel;
+        assert.equal(taskRequested, false);
+        const approved = vscode.commands.executeCommand("testing.runAll");
+        await chooseDialogButton(portFile, "Run the selected Sarga test?", "Approve");
+        await approved;
+        await assertTestExplorerItem(portFile, "correct-distance", "passed");
+        assert.equal(taskRequested, true);
     } finally {
         controller.dispose();
         log.dispose();

@@ -50,4 +50,5 @@ export async function verifyTestControllerHost(
     if (!outcome.passed) throw new Error(outcome.details ?? "Native Sarga Test Controller verification failed.");
     console.log("Verified native test selection, saved-matrix retry, reviewed run, and debugger routing in the headless VS Code workbench.");
     console.log("Verified reviewed pipeline inputs, asset reimport, storyboard production and media selections in the same headless workbench.");
+    console.log("Verified destination-bound builds, exact runtime captures, frame rejection and saved trace handoff.");
 }

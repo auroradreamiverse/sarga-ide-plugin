@@ -7,6 +7,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -37,10 +38,13 @@ class SdkNativeBuildAdmissionIntegrationTest {
         SargaSdkAdapter().use { sdk ->
             val unbound = courseValue(sdk.actions(target)).single { it.id == "unreal-package-course" }
             assertTrue(unbound.prerequisites.isEmpty(), unbound.prerequisites.toString())
-            val bound = courseValue(sdk.actions(target, "desktop-packaged")).single { it.id == unbound.id }
+            val options = courseValue(sdk.destinationOptions(RunDestinationQuery(target, role = unbound.roles.single())))
+            val destination = options.single { it.id == "desktop-packaged" }
+            val bound = courseValue(sdk.actions(target, destination.id)).single { it.id == unbound.id }
 
             assertEquals(unbound.platform, bound.platform)
             assertEquals(unbound.architecture, bound.architecture)
+            assertEquals(listOf("sarga.artifact.uri"), destination.launchFormats)
             assertTrue(bound.stages.contains("package"))
             assertTrue(bound.prerequisites.isEmpty(), bound.prerequisites.toString())
             assertTrue(bound.selectionFingerprint != unbound.selectionFingerprint)

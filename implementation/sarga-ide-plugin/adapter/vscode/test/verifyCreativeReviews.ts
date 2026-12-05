@@ -1,22 +1,15 @@
 import { strict as assert } from "node:assert";
+import { setTimeout as delay } from "node:timers/promises";
 import * as vscode from "vscode";
 import type {
     ArtefactView, AssetRecipe, AssetView, MediaHandoffPlan, MediaRenderChoice, MediaView,
     PipelineEntry, PipelineGraph, PipelineRun, RenderResult, StoryboardAction, StoryboardView,
 } from "../src/CreativeProtocol";
 import { ReadOnlyViews } from "../src/ReadOnlyViews";
-import { OperationPhase } from "../src/SargaProtocol";
-import type { ActionGrant, ArtefactRef, ArtefactSummary, Diagnostic, OperationProgress, Page, TargetRef } from "../src/SargaProtocol";
+import type { ArtefactRef, ArtefactSummary, Diagnostic, Page, TargetRef } from "../src/SargaProtocol";
 import { VsCodeCreativeViews } from "../src/VsCodeCreativeViews";
+import { sdkReviews, type ReviewReply } from "./SdkReviewFixture";
 import { chooseDialogButton, chooseQuickPickItem, fillInputBox } from "./WorkbenchSelection";
-
-type Reply = {
-    readonly method: string;
-    readonly input: unknown;
-    readonly result: unknown;
-    readonly grantAction?: string;
-    readonly progress?: readonly ArtefactRef[];
-};
 
 export async function verifyCreativeReviews(root: vscode.Uri, portFile: string): Promise<void> {
     const target: TargetRef = {
@@ -30,6 +23,25 @@ export async function verifyCreativeReviews(root: vscode.Uri, portFile: string):
     await verifyAsset(target, portFile, mesh, content);
     await verifyStoryboard(target, portFile);
     await verifyMedia(target, portFile);
+    await verifyCancelledTargetSelection(target);
+}
+
+async function verifyCancelledTargetSelection(target: TargetRef) {
+    const sdk = sdkReviews(target, []);
+    const views = new ReadOnlyViews();
+    const bindings = new VsCodeCreativeViews({ activeTarget: async () => undefined }, sdk.requests, views).bind();
+    const existing = vscode.window.tabGroups.all.flatMap(group => group.tabs).map(tab => tab.label);
+    try {
+        for (const command of ["inspectArtefact", "viewPipeline", "runPipeline", "inspectAsset", "convertAsset",
+            "openStoryboard", "runStoryboard", "previewMedia", "renderMedia", "openNative"]) {
+            await vscode.commands.executeCommand(`sarga.${command}`);
+        }
+        sdk.verify();
+        assert.deepEqual(vscode.window.tabGroups.all.flatMap(group => group.tabs).map(tab => tab.label), existing);
+    } finally {
+        for (const binding of bindings) binding.dispose();
+        views.dispose();
+    }
 }
 
 async function verifyArtefactProjection(target: TargetRef, portFile: string, content: ArtefactRef) {
@@ -112,6 +124,23 @@ async function verifyPipeline(target: TargetRef, portFile: string, mesh: Artefac
         assert.ok(vscode.window.tabGroups.all.flatMap(group => group.tabs).some(tab => tab.label === entry.name));
         await expectEvidence("Saved Unreal asset", content.identity);
     });
+
+    const changed = { ...currentInput, metadata: { ...currentInput.metadata, workflowGraphRevision: "previous-graph" } };
+    const preview = { ...graph, diagnostics: [{ code: "MISSING_UPSTREAM_RECEIPT", severity: "warning",
+        message: "Export Beacon for this graph revision before importing it." }] };
+    await withReviews(target, [
+        { method: "sarga/pipelines/discover", input: { target, term: undefined }, grantAction: "pipeline.discover", result: page([entry]) },
+        { method: "sarga/pipelines/graph", input: graphSelection, grantAction: "pipeline.inspect", result: preview },
+        artefacts(target, [changed]),
+    ], async () => {
+        const command = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.runPipeline")),
+            /Run export-mesh to save a matching receipt for asset/u);
+        await chooseDialogButton(portFile, "Read the SDK pipeline catalogue?", "Approve");
+        await chooseQuickPickItem(portFile, "Sarga pipeline", entry.name);
+        await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
+        await chooseQuickPickItem(portFile, "Pipeline scope", "Import Beacon");
+        await command;
+    });
 }
 
 async function verifyAsset(target: TargetRef, portFile: string, mesh: ArtefactRef, content: ArtefactRef) {
@@ -151,6 +180,28 @@ async function verifyAsset(target: TargetRef, portFile: string, mesh: ArtefactRe
         await command;
         await expectEvidence(converted.asset.identity, "Some dependency revisions are unavailable.",
             "The SDK returned a partial derived output inventory.", "collision: preserve");
+    });
+
+    const location = vscode.Uri.parse(content.uri);
+    const atLocation = { ...search, locations: [location.toString()] };
+    await withReviews(target, [
+        { method: "sarga/assets/search", input: { ...atLocation, cursor: undefined }, result: page([asset], "changed") },
+        { method: "sarga/assets/search", input: { ...atLocation, cursor: "changed" },
+            result: { ...page([asset]), revision: "new-asset-inventory" } },
+        { method: "sarga/assets/search", input: { ...search, cursor: undefined }, result: page([asset]) },
+        { method: "sarga/assets/inspect", input: content, result: { ...asset, recipes: [asset.recipes![0]] } },
+    ], async () => {
+        const inspect = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.inspectAsset", location)),
+            /asset inventory changed/u);
+        await enter(portFile, "Search Sarga assets", "Beacon");
+        await inspect;
+
+        const convert = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.convertAsset")),
+            /Register the Unreal editor/u);
+        await enter(portFile, "Search Sarga assets", "Beacon");
+        await chooseQuickPickItem(portFile, "Sarga asset", "Beacon");
+        await convert;
+        await expectEvidence(content.identity);
     });
 }
 
@@ -234,45 +285,73 @@ async function verifyMedia(target: TargetRef, portFile: string) {
         await open;
         await expectEvidence("blender", "Opened Beacon frame 8");
     });
+
+    const unavailable: Diagnostic = { code: "RENDER_FRAME_LOST", severity: "error", message: "The renderer lost frame 9.",
+        sourceLocation: { file: "Beacon.sarga", line: 42, column: 8 }, logReferences: ["blender-review.log"] };
+    const partial: RenderResult = { ...result, missingFrames: [9], frameOutcomes: [], diagnostics: [unavailable] };
+    const legacyChoice = { ...choice, product: undefined, ranges: [{ unit: "frames" as const, start: 5, endExclusive: 10 }] };
+    const selected = { ...selection, renderChoice: legacyChoice };
+    const admitted = { ...legacyChoice, review: reviewed.review };
+    await withReviews(target, [
+        artefacts(target, [{ ref: scene, metadata: {} }]),
+        { method: "sarga/media/renderOptions", input: { target, source: scene }, result: [legacyChoice] },
+        { method: "sarga/media/renderOptions", input: selected, result: [admitted] },
+        { method: "sarga/media/render", input: { ...selected, renderChoice: admitted, variant: choice.pass, profile: choice.profile },
+            grantAction: "media.render", result: undefined, snapshot: partial, failure: new Error(unavailable.message) },
+        artefacts(target, [{ ref: output, metadata: {} }]),
+        { method: "sarga/media/preview", input: { target, source: output }, result: { ...view, profile: undefined } },
+    ], async () => {
+        const render = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.renderMedia")), /lost frame 9/u);
+        await chooseQuickPickItem(portFile, "Exact Sarga output", scene.format);
+        await chooseQuickPickItem(portFile, "Sarga render product and profile", "beauty");
+        await enter(portFile, "Render frame range", "8:9");
+        await chooseDialogButton(portFile, "Render the selected range?", "Approve");
+        await render;
+        await expectEvidence("Frame outcomes: 9", unavailable.message, "At Beacon.sarga:42:8", "Native log · blender-review.log");
+
+        const preview = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.previewMedia")), /saved render profile/u);
+        await chooseQuickPickItem(portFile, "Exact Sarga output", output.format);
+        await preview;
+    });
+
+    const currentFrame = receipt(target, "beacon-frame-8.png", "png", "beacon-frame-8");
+    const imageUri = vscode.Uri.parse(currentFrame.uri);
+    const image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQaFgAAAHUATFEKli4AAAAAElFTkSuQmCC";
+    await vscode.workspace.fs.writeFile(imageUri, Buffer.from(image, "base64"));
+    try {
+        await withReviews(target, [
+            artefacts(target, [{ ref: { ...output, receiptId: "old-render" }, metadata: { availability: "stale" } },
+                { ref: output, metadata: { availability: "current" } }]),
+            { method: "sarga/media/preview", input: { target, source: output }, result: view },
+            { method: "sarga/media/preview", input: { target, source: output, savedFrame: frame },
+                result: { ...view, resource: imageUri.toString(), variants: [currentFrame] } },
+        ], async () => {
+            const preview = vscode.commands.executeCommand("sarga.previewMedia");
+            await chooseQuickPickItem(portFile, "Exact Sarga output", output.format);
+            await enter(portFile, "Saved frame", "8");
+            await preview;
+            await expectMediaTab();
+        });
+    } finally {
+        await vscode.workspace.fs.delete(imageUri);
+    }
 }
 
-async function withReviews(target: TargetRef, replies: readonly Reply[], scenario: () => Promise<void>) {
-    let consumed = 0;
-    function take(method: string, input: unknown): Reply {
-        const reply = replies[consumed++];
-        assert.ok(reply, `Unexpected SDK request: ${method}`);
-        assert.equal(method, reply.method);
-        if (reply.grantAction) {
-            const { grant, ...selection } = input as { grant: ActionGrant };
-            assert.ok(grant.confirmation);
-            assert.deepEqual({ ...grant, confirmation: undefined }, {
-                workspace: target.workspace, action: reply.grantAction, trusted: true,
-                selectionFingerprint: target.graphFingerprint, confirmation: undefined,
-            });
-            assert.deepEqual(selection, reply.input);
-        } else {
-            assert.deepEqual(input, reply.input);
-        }
-        return reply;
+async function expectMediaTab(): Promise<void> {
+    for (let attempt = 0; attempt < 100; attempt++) {
+        if (vscode.window.tabGroups.all.some(group => group.tabs.some(tab => tab.label === "Sarga media"))) return;
+        await delay(50);
     }
-    const sdk = {
-        command: (name: string, callback: (...args: unknown[]) => Promise<void>) =>
-            vscode.commands.registerCommand(name, callback),
-        async read<T>(method: string, input: unknown): Promise<T> {
-            return take(method, input).result as T;
-        },
-        async run<T>(method: string, input: unknown, _title: string, observe?: (update: OperationProgress<T>) => void): Promise<T> {
-            const reply = take(method, input);
-            if (reply.progress) observe?.({ operationId: "creative-progress", sequence: 1, stage: "publish",
-                phase: OperationPhase.Running, diagnostics: [], outputs: reply.progress });
-            return reply.result as T;
-        },
-    };
+    assert.fail("The editor did not open the selected frame preview.");
+}
+
+async function withReviews(target: TargetRef, replies: readonly ReviewReply[], scenario: () => Promise<void>) {
+    const sdk = sdkReviews(target, replies);
     const views = new ReadOnlyViews();
-    const bindings = new VsCodeCreativeViews({ activeTarget: async () => target }, sdk, views).bind();
+    const bindings = new VsCodeCreativeViews({ activeTarget: async () => target }, sdk.requests, views).bind();
     try {
         await scenario();
-        assert.equal(consumed, replies.length);
+        sdk.verify();
     } finally {
         for (const binding of bindings) binding.dispose();
         views.dispose();
@@ -297,7 +376,7 @@ function page<T>(items: readonly T[], next?: string): Page<T> {
     return { items, next, revision: "creative-inventory-1" };
 }
 
-function artefacts(target: TargetRef, items: readonly ArtefactSummary[]): Reply {
+function artefacts(target: TargetRef, items: readonly ArtefactSummary[]): ReviewReply {
     return { method: "sarga/artefacts/list", input: { target, format: undefined, cursor: undefined }, result: page(items) };
 }
 

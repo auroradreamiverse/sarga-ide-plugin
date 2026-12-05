@@ -23,12 +23,13 @@ export async function chooseQuickPickItem(portFile: string, title: string, label
     const expression = `[...document.querySelectorAll('.quick-input-widget')].some(widget => {
         if (!widget.getBoundingClientRect().width ||
             !widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)})) return false;
-        const row = [...widget.querySelectorAll('[role="option"], .monaco-list-row')].find(item =>
+        const rows = [...widget.querySelectorAll('[role="option"], .monaco-list-row')];
+        const row = rows.find(item =>
             [...item.querySelectorAll('.monaco-highlighted-label, .label-description')].some(text =>
                 text.textContent.trim() === ${JSON.stringify(label)}));
         if (!row) {
             const field = widget.querySelector('input');
-            if (field && !field.value) {
+            if (rows.length >= 8 && field && !field.value) {
                 field.value = ${JSON.stringify(label.split(" · ").at(-1) ?? label)};
                 field.dispatchEvent(new Event('input', { bubbles: true }));
             }
@@ -86,10 +87,16 @@ async function select(portFile: string, expression: string, selection: string): 
         });
         const deadline = Date.now() + 30_000;
         for (let id = 1; Date.now() < deadline; id++) {
-            if (await evaluate(socket, id, expression)) return;
+            if (await evaluate(socket, id, expression) === true) return;
             await delay(50);
         }
-        throw new Error(`The isolated editor did not show the ${selection}.`);
+        const shown = await evaluate(socket, -1, `[...document.querySelectorAll('.quick-input-widget, [role="dialog"]')]
+            .filter(widget => widget.getBoundingClientRect().width)
+            .map(widget => ({ title: widget.querySelector('.quick-input-title')?.textContent,
+                value: widget.querySelector('input')?.value,
+                options: [...widget.querySelectorAll('.monaco-list-row, button')].map(row => row.textContent.trim()).slice(0, 15),
+            }))`);
+        throw new Error(`The isolated editor did not show the ${selection}. Visible controls: ${JSON.stringify(shown)}`);
     } finally {
         socket.close();
     }
@@ -110,18 +117,18 @@ async function workbenchDebugger(portFile: string): Promise<string> {
     throw new Error("Cannot find the isolated VS Code workbench.");
 }
 
-function evaluate(socket: WebSocket, id: number, expression: string): Promise<boolean> {
+function evaluate(socket: WebSocket, id: number, expression: string): Promise<unknown> {
     return new Promise((complete, fail) => {
         const timeout = setTimeout(() => {
             socket.removeEventListener("message", receive);
             fail(new Error("The isolated workbench did not reply."));
         }, 5_000);
         function receive(event: MessageEvent): void {
-            const reply = JSON.parse(String(event.data)) as { id?: number; result?: { result?: { value?: boolean } } };
+            const reply = JSON.parse(String(event.data)) as { id?: number; result?: { result?: { value?: unknown } } };
             if (reply.id !== id) return;
             clearTimeout(timeout);
             socket.removeEventListener("message", receive);
-            complete(reply.result?.result?.value === true);
+            complete(reply.result?.result?.value);
         }
         socket.addEventListener("message", receive);
         socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true } }));
