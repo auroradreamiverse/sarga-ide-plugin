@@ -18,6 +18,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
@@ -98,14 +100,33 @@ class SdkBuildObservationsTest {
         assertEquals(2, receipts.record(recorded.last()).size)
     }
 
-    @Test
-    fun invalidProgressKeepsOnlyOutputsFromEarlierEvents() {
+    @ParameterizedTest
+    @CsvSource(
+        "overflowing total,Sarga returned an invalid total.",
+        "negative total,Sarga returned an invalid total.",
+        "missing completed,Sarga returned invalid build progress.",
+        "fractional completed,Sarga returned an invalid completed.",
+        "completed exceeds total,Sarga returned invalid build progress.",
+    )
+    fun invalidProgressKeepsOnlyOutputsFromEarlierEvents(
+        reason: String,
+        message: String,
+    ) {
         val receipts = receipts("course-build")
         val invalid = recorded[3].deepCopy<ObjectNode>()
-        invalid.set<JsonNode>(
-            "progress",
-            sdkIdeJson.readTree("""{"unit":"stages","completed":1,"total":18446744073709551617}"""),
-        )
+        val progress =
+            invalid
+                .putObject("progress")
+                .put("unit", "stages")
+                .put("completed", 1)
+                .put("total", 2)
+        when (reason) {
+            "overflowing total" -> progress.replace("total", sdkIdeJson.readTree("18446744073709551617"))
+            "negative total" -> progress.put("total", -1)
+            "missing completed" -> progress.remove("completed")
+            "fractional completed" -> progress.put("completed", 1.5)
+            else -> progress.put("completed", 3)
+        }
         val build =
             SdkOperation(request.action) {
                 val progress = SdkBuildProgress(this, receipts, request.action)
@@ -115,10 +136,7 @@ class SdkBuildObservationsTest {
             }
         val events = build.events().use { it.toList() }
         assertEquals(OperationPhase.FAILED, events.last().phase)
-        assertEquals(
-            "Sarga returned an invalid total.",
-            (events.last().terminal as Result.Failure).diagnostics.single().message,
-        )
+        assertEquals(message, (events.last().terminal as Result.Failure).diagnostics.single().message)
         assertEquals(listOf("jvm-class-archive"), receipts.outputs.map { it.format })
         assertEquals(receipts.outputs, events.flatMap { it.outputs })
     }
@@ -267,6 +285,32 @@ class SdkBuildObservationsTest {
         assertTrue(receipts.outputs.isEmpty())
     }
 
+    @ParameterizedTest
+    @CsvSource(
+        "started,Sarga changed the final outcome of build stage compile.",
+        "failed,Sarga changed the final outcome of build stage compile.",
+        "unknown,Sarga returned unknown build stage state unknown.",
+    )
+    fun retainsTheOriginalCompileOutcomeIfALaterNativeEventContradictsIt(
+        state: String,
+        message: String,
+    ) {
+        val published = receipts("course-build")
+        val build =
+            SdkOperation(request.action) {
+                val progress = SdkBuildProgress(this, published, request.action)
+                progress.publish(recorded[1])
+                val contradictory = recorded.first().deepCopy<ObjectNode>().put("state", state)
+                progress.publish(contradictory)
+                Result.success(emptyOutput())
+            }
+        val events = build.events().use { it.toList() }
+
+        assertEquals(OperationPhase.COMPLETED, events.single { it.stage == "compile" }.phase)
+        assertEquals(message, (events.last().terminal as Result.Failure).diagnostics.single().message)
+        assertEquals(published.outputs.single(), events.single { it.stage == "compile" }.outputs.single())
+    }
+
     private fun receipts(producer: String): SdkBuildReceipts =
         SdkBuildReceipts(connection, request, SdkBuildScope.resolve(request.target), producer, nativeId())
 
@@ -275,6 +319,7 @@ class SdkBuildObservationsTest {
     private fun query() = ArtefactQuery(request.target, null, null, null)
 
     private fun emptyOutput() = BuildOutput(request, null, emptyList(), false, emptyList())
-
-    private fun resource(name: String) = checkNotNull(javaClass.getResourceAsStream("/sdk-build-observations/$name"))
 }
+
+private fun resource(name: String) =
+    checkNotNull(SdkBuildObservationsTest::class.java.getResourceAsStream("/sdk-build-observations/$name"))

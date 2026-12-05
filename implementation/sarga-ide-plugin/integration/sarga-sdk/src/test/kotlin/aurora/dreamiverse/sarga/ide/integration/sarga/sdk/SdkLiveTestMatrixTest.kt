@@ -19,8 +19,10 @@ import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.net.URI
+import java.nio.file.Files
 import java.nio.file.Path
 
 @EnabledOnOs(OS.LINUX, OS.MAC)
@@ -212,28 +214,72 @@ class SdkLiveTestMatrixTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["no case", "no build", "grant", "duplicate choice", "duplicate role", "no destination"])
-    fun declinesIncompleteOrUnapprovedSelectionsBeforeNativeAdmission(dimension: String) {
+    @CsvSource(
+        "no case,testing.selection,0",
+        "no build,testing.review,0",
+        "unretained build,testing.review,0",
+        "grant,testing.review,0",
+        "undeclared project,sdk.unsupported,0",
+        "duplicate choice,testing.selection,2",
+        "duplicate role,testing.selection,2",
+        "no destination,testing.selection,2",
+        "native discovery unavailable,OPERATION_UNAVAILABLE,2",
+    )
+    fun declinesIncompleteOrUnapprovedSelectionsBeforeNativeAdmission(
+        dimension: String,
+        expected: String,
+        nativeReads: Long,
+    ) {
         val saved = fixture.request
         val request =
             when (dimension) {
-                "no case" -> saved.copy(cases = emptyList())
-                "no build" -> saved.copy(build = null)
-                "grant" -> saved.copy(grant = saved.grant.copy(trusted = false))
-                "duplicate choice" -> saved.copy(choiceIds = saved.choiceIds + saved.choiceIds.first())
-                "duplicate role" -> saved.copy(roleIds = listOf("main", "main"))
-                else -> saved.copy(destinations = emptyList())
+                "no case" -> {
+                    saved.copy(cases = emptyList())
+                }
+
+                "no build" -> {
+                    saved.copy(build = null)
+                }
+
+                "unretained build" -> {
+                    saved.copy(build = checkNotNull(saved.build).copy(receiptId = null))
+                }
+
+                "undeclared project" -> {
+                    Files.delete(wire.scope.root.resolve("sarga.project.json"))
+                    saved
+                }
+
+                "native discovery unavailable" -> {
+                    wire.respond("receipts.open", fixture.buildReply)
+                    wire.fail("tests.discover", "OPERATION_UNAVAILABLE")
+                    saved
+                }
+
+                "grant" -> {
+                    saved.copy(grant = saved.grant.copy(trusted = false))
+                }
+
+                "duplicate choice" -> {
+                    saved.copy(choiceIds = saved.choiceIds + saved.choiceIds.first())
+                }
+
+                "duplicate role" -> {
+                    saved.copy(roleIds = listOf("main", "main"))
+                }
+
+                else -> {
+                    saved.copy(destinations = emptyList())
+                }
             }
-        val usesCatalogue = dimension in setOf("duplicate choice", "duplicate role", "no destination")
-        if (usesCatalogue) fixture.currentBuild()
+        if (dimension in setOf("duplicate choice", "duplicate role", "no destination")) fixture.currentBuild()
         val terminal =
             fixture.testing
                 .run(request)
                 .events()
                 .use { it.toList().last() }
-        val expected = if (dimension in setOf("no build", "grant")) "testing.review" else "testing.selection"
         assertEquals(expected, failure(checkNotNull(terminal.terminal)))
-        assertEquals(if (usesCatalogue) 2L else 0L, wire.requestCount())
+        assertEquals(nativeReads, wire.requestCount())
     }
 
     @Test

@@ -346,7 +346,7 @@ class SdkRetainedTestMatrixTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["missing review", "prerequisite", "native denial"])
+    @ValueSource(strings = ["missing review", "prerequisite", "native denial", "legacy denial"])
     fun preservesTheOriginalNativeReasonWhenARetainedRetryCannotStart(stage: String) {
         val before = fixture.reopenFailedCell()
         fixture.currentBuild()
@@ -368,20 +368,79 @@ class SdkRetainedTestMatrixTest {
                     "TEST_RETRY_BUILD_CHANGED"
                 }
 
+                "legacy denial" -> {
+                    wire.fail("tests.retry", "TEST_RETRY_INELIGIBLE")
+                    "TEST_RETRY_INELIGIBLE"
+                }
+
                 else -> {
                     wire.respond("tests.matrices.open", sdkTestFixture("distance-retry-review.json"))
                     wire.fail("tests.retry", "TEST_RETRY_INELIGIBLE")
                     "TEST_RETRY_INELIGIBLE"
                 }
             }
-        assertEquals(expected, failure(finishRetry(before)))
+        val selected =
+            if (stage == "legacy denial") {
+                before.copy(native = checkNotNull(before.native).copy(matrixReceipt = null))
+            } else {
+                before
+            }
+        assertEquals(expected, failure(finishRetry(before, selected)))
+        if (stage == "legacy denial") {
+            val payload = wire.payload(8)
+            assertFalse(payload.has("matrixReceipt"))
+            assertEquals(before.native?.matrixId, sdkIdeText(payload, "matrixId"))
+            assertEquals(before.native?.selectionRevision, sdkIdeText(payload, "selectionRevision"))
+        }
     }
 
-    private fun finishRetry(before: TestCaseResult): Result<TestRunResult> =
+    @ParameterizedTest
+    @CsvSource(
+        "passing cell,testing.retry",
+        "missing native outcome,testing.retry",
+        "changed build,TEST_RETRY_SELECTION_CHANGED",
+        "changed catalogue,TEST_RETRY_SELECTION_CHANGED",
+    )
+    fun rejectsADifferentRetainedDistanceAttemptBeforeStartingTheSdkRetry(
+        reason: String,
+        expected: String,
+    ) {
+        val before = fixture.reopenFailedCell()
+        fixture.currentBuild()
+        val native = checkNotNull(before.native)
+        val selected =
+            when (reason) {
+                "passing cell" -> {
+                    before.copy(status = "passed")
+                }
+
+                "missing native outcome" -> {
+                    before.copy(native = null)
+                }
+
+                "changed build" -> {
+                    before.copy(
+                        build = checkNotNull(before.build).copy(identity = "another-distance-build"),
+                    )
+                }
+
+                else -> {
+                    before.copy(native = native.copy(selectionRevision = "previous-distance-catalogue"))
+                }
+            }
+
+        assertEquals(expected, failure(finishRetry(before, selected)))
+        assertEquals(8L, wire.requestCount())
+    }
+
+    private fun finishRetry(
+        before: TestCaseResult,
+        selected: TestCaseResult = before,
+    ): Result<TestRunResult> =
         fixture.testing
             .retry(
                 fixture.retryRequest(before),
-                before,
+                selected,
             ).events()
             .use { checkNotNull(it.toList().last().terminal) }
 
@@ -392,8 +451,8 @@ class SdkRetainedTestMatrixTest {
             .items("attempts")
             .last()
             .required("outcome") as ObjectNode
-
-    private fun <T> value(result: Result<T>): T = (result as Result.Success).value
-
-    private fun failure(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code
 }
+
+private fun <T> value(result: Result<T>): T = (result as Result.Success).value
+
+private fun failure(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code
