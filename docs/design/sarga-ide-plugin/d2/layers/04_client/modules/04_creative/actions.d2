@@ -81,3 +81,23 @@ CreativeClientApi: "«interface»\nCreativeClientApi" {
 
 CreativeClient -> CreativeClientApi: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
 CreativeClient -> ShotPreviewFlow: "uses" {style.stroke-width: 2}
+
+PipelineSourceClientApi: "«interface»\nPipelineSourceClientApi" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ validatePipelineSource(source) → Result<List<Diagnostic>>": ""
+  "+ convertPipelineSource(selection, grant) → Result<ArtefactRef>": ""
+}
+
+CreativeClientApi -> PipelineSourceClientApi: "extends" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
+
+PipelineSourceClient: "PipelineSourceClient" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- pipelines: PipelinePort": ""
+  "+ validatePipelineSource(source) → Result<List<Diagnostic>>": ""
+  "+ convertPipelineSource(selection, grant) → Result<ArtefactRef>": ""
+}
+
+CreativeClient -> PipelineSourceClient: "delegates saved definition actions" {style.stroke-width: 2}
+PipelineSourceClient -> PipelineSourceClientApi: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}

@@ -2,22 +2,14 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
 /** Exposes creative browsing and explicit production requests to both editors. */
 @Suppress("TooManyFunctions") // The editor-facing interface groups the creative calls used by both hosts.
-interface CreativeClientApi : ArtefactProjectionAccess {
+interface CreativeClientApi :
+    ArtefactProjectionAccess,
+    PipelineSourceClientApi {
     fun artefacts(query: ArtefactQuery): Result<Page<ArtefactView>>
     fun open(ref: ArtefactRef): Result<ArtefactView>
     fun discoverPipelines(query: PipelineQuery): Result<Page<PipelineEntry>>
     fun pipeline(request: PipelineRequest): Result<PipelineGraph>
     fun runPipeline(request: PipelineRequest): Operation<PipelineRun>
-
-    /** Validates the selected saved pipeline definition without starting a run. */
-    fun validatePipelineSource(source: PipelineSourceSelection): Result<List<Diagnostic>> =
-        pipelineSourceUnavailable("validation")
-
-    /** Converts the exact reviewed pipeline definition. */
-    fun convertPipelineSource(
-        selection: PipelineConversionSelection,
-        grant: ActionGrant,
-    ): Result<ArtefactRef> = pipelineSourceUnavailable("conversion")
 
     fun assets(query: AssetQuery): Result<Page<AssetView>>
     fun asset(ref: ArtefactRef): Result<AssetView>
