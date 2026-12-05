@@ -41,6 +41,9 @@ class PipelineServiceIntegrationTest {
             val entry = success(service.discover(query)).items.single()
             assertEquals(":acting-preview", entry.id)
             assertTrue(entry.runnable)
+            assertEquals(entry, success(service.discover(query.copy(term = " acting "))).items.single())
+            val expired = service.discover(query.copy(cursor = "expired-acting-catalogue")) as Result.Failure
+            assertEquals("pipeline.cursor", expired.diagnostics.single().code)
 
             val ref = checkNotNull(entry.ref)
             val request = PipelineRequest(target, ref, null, emptyList(), null, grant(target, "pipeline.inspect"))
