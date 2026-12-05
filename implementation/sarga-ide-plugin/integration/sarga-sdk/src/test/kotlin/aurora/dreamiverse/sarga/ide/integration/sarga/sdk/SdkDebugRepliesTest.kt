@@ -323,5 +323,40 @@ class SdkDebugRepliesTest {
         assertEquals(sdkIdeText(evidence, "unitId"), frame.sourceEvidence?.unitId)
     }
 
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            """["text",null]""",
+            """["number",1]""",
+            """["section",{}]""",
+            """["reference",["output",1]]""",
+            """{"kind":"logical"}""",
+            """["null",1]""",
+        ],
+    )
+    fun keepsInvalidNestedCourseValuesOutOfTheDebuggerView(payload: String) {
+        val reply = response("variables")
+        val value = reply.items("variables").first() as ObjectNode
+        val root = sdkIdeJson.createArrayNode().add("record")
+        root.addObject().set<JsonNode>("round", sdkIdeJson.readTree(payload))
+        value.set<JsonNode>("value", root)
+
+        assertThrows(IllegalArgumentException::class.java) { replies.decode(current, command, "variables", reply) }
+    }
+
+    @Test
+    fun refusesAnUnknownNativeValueKindRatherThanGuessingItsPresentation() {
+        val reply = response("variables")
+        val value = reply.items("variables").first() as ObjectNode
+        value.putArray("value").add("unknown-engine-value").add("Course")
+
+        val rejected =
+            assertThrows(IllegalStateException::class.java) {
+                replies.decode(current, command, "variables", reply)
+            }
+
+        assertEquals("Sarga returned an unknown debugger value type.", rejected.message)
+    }
+
     private fun response(action: String): ObjectNode = observed.required(action).deepCopy<ObjectNode>()
 }

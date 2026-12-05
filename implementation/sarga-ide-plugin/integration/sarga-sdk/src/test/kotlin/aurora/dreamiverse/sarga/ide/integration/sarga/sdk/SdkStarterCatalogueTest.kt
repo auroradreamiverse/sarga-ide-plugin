@@ -206,6 +206,36 @@ class SdkStarterCatalogueTest {
         assertEquals("STARTERS_UNAVAILABLE", result.diagnostics.single().code)
     }
 
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "legacy catalogue revision",
+            "legacy toolchain details",
+            "changed wrapper",
+            "changed starter revision",
+        ],
+    )
+    fun checksAnAlreadySelectedStarterAgainstTheCurrentSdkDeclaration(reason: String) {
+        repeat(2) { replay.respond(OPERATION, recorded()) }
+        val model = listed(query).single { it.id == "model-test" }
+        val selected =
+            when (reason) {
+                "legacy catalogue revision" -> model.copy(catalogueRevision = null)
+                "legacy toolchain details" -> model.copy(toolchain = null)
+                "changed wrapper" -> model.copy(wrapperMode = "different-wrapper")
+                else -> model.copy(revision = model.revision + 1)
+            }
+
+        val checked = SdkStarterCatalogue().available(replay.requests, query, selected, null)
+
+        if (reason.startsWith("legacy")) {
+            assertTrue(checked is Result.Success)
+        } else {
+            assertEquals("sdk.starter-stale", (checked as Result.Failure).diagnostics.single().code)
+        }
+        assertEquals(2L, replay.requestCount())
+    }
+
     private fun listed(request: ScaffoldStarterQuery): List<ScaffoldStarter> =
         (SdkStarterCatalogue().list(replay.requests, request) as Result.Success).value
 

@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import java.nio.file.Files
 import java.nio.file.Path
 
 /** Exercises protocol failures the real SDK's Course build cannot be instructed to emit. */
@@ -205,6 +207,90 @@ class SdkIdeOperationTransportTest {
         }
         assertEquals(1L, replay.requestCount())
     }
+
+    @ParameterizedTest
+    @CsvSource(
+        "schema missing,Sarga returned an incompatible or unrelated IDE response.",
+        "schema string,Sarga returned an incompatible or unrelated IDE response.",
+        "schema version,Sarga returned an incompatible or unrelated IDE response.",
+        "wrong request,Sarga returned an incompatible or unrelated IDE response.",
+        "missing request,Sarga did not return requestId.",
+        "empty request,Sarga did not return requestId.",
+    )
+    fun refusesABuildAdmissionWithoutTheSameSdkSchemaAndRequest(
+        scenario: String,
+        expected: String,
+    ) {
+        replay.records("build.start", listOf(accepted()), 0)
+        val file = root.resolve("sdk-replay/reply-0.ndjson")
+        val response = sdkIdeJson.readTree(file.toFile()) as ObjectNode
+        when (scenario) {
+            "schema missing" -> response.remove("schemaVersion")
+            "schema string" -> response.put("schemaVersion", "1")
+            "schema version" -> response.put("schemaVersion", 2)
+            "wrong request" -> response.put("requestId", "a-different-course-build")
+            "missing request" -> response.remove("requestId")
+            else -> response.put("requestId", "")
+        }
+        Files.writeString(file, sdkIdeJson.writeValueAsString(response) + "\n")
+
+        val problem =
+            assertThrows(IllegalArgumentException::class.java) {
+                replay.requests.start("build.start", selection())
+            }
+
+        assertEquals(expected, problem.message)
+        assertEquals(1L, replay.requestCount())
+    }
+
+    @Test
+    fun keepsTheNativePublishDeclarationsResolutionForAnUnregisteredCourseTarget() {
+        replay.records("capabilities.list", listOf(missingDeclarations()), 2)
+
+        val failure = replay.requests.capabilities(setOf("build.start")) as Result.Failure
+
+        val diagnostic = failure.diagnostics.single()
+        assertEquals("PROJECT_DECLARATIONS_REQUIRED", diagnostic.code)
+        val resolution = checkNotNull(diagnostic.resolution)
+        assertEquals("sarga.project-initializer", resolution.ownerId)
+        assertEquals("project.declarations.publish", resolution.actionId)
+        assertEquals("project.plan", resolution.sdkOperation)
+        assertEquals("publishDeclarations", resolution.requiredSelection["kind"])
+        assertEquals("<workspace-relative declaration file>", resolution.requiredSelection["sourcePath"])
+        assertEquals("<SHA-256 of the declaration file>", resolution.requiredSelection["expectedDigest"])
+        assertEquals(1L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "fractional line,0.5",
+        "oversized line,2147483648",
+        "quoted column,'\"4\"'",
+        "empty column,null",
+    )
+    fun preservesTheBuildFailureWithoutAnInvalidEditorCoordinate(
+        scenario: String,
+        value: String,
+    ) {
+        val denial = buildRejection("rejected")
+        val location = denial.items("diagnostics").single().required("source") as ObjectNode
+        val line = scenario.endsWith("line")
+        location.set<JsonNode>(if (line) "line" else "column", sdkIdeJson.readTree(value))
+        replay.records("build.start", listOf(denial), 2)
+
+        val result = replay.requests.start("build.start", selection()) as Result.Failure
+
+        val diagnostic = result.diagnostics.single()
+        assertEquals("BUILD_SELECTION_UNAVAILABLE", diagnostic.code)
+        val source = checkNotNull(diagnostic.sourceLocation)
+        assertEquals("src/main/sarga/example/Course.sarga", source.file)
+        assertEquals(9.takeUnless { line }, source.line)
+        assertEquals(4.takeIf { line }, source.column)
+    }
+
+    private fun missingDeclarations(): ObjectNode =
+        checkNotNull(javaClass.getResourceAsStream("/sdk-runtime-replies/course-missing-declarations.json"))
+            .use { sdkIdeJson.readTree(it) as ObjectNode }
 
     private fun accepted(): ObjectNode =
         sdkIdeJson

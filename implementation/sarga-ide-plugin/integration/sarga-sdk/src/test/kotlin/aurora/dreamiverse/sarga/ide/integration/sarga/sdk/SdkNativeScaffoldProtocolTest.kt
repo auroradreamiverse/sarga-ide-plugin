@@ -186,10 +186,71 @@ class SdkNativeScaffoldProtocolTest {
         assertTrue(Files.notExists(Path.of(preview.destination)))
     }
 
-    private fun chooseStarter(): ScaffoldRequest {
-        repeat(2) { replay.respond("project.starters.list", sdkObservationFixture("project-starters.json")) }
-        val selection = (scaffolding.starters(query) as Result.Success).value.single { it.id == "model-test" }
-        return ScaffoldRequest(
+    @ParameterizedTest
+    @ValueSource(strings = ["outside workspace", "regular file"])
+    fun requiresAnOwnedParentBeforeDiscoveringProjectStarters(reason: String) {
+        val parent =
+            if (reason == "outside workspace") {
+                Files.createTempDirectory(root.toRealPath().parent, "other-sarga-workspace")
+            } else {
+                Files.writeString(replay.scope.root.resolve("settings.gradle.kts"), "rootProject.name = \"gallery\"")
+            }
+        try {
+            val result = scaffolding.starters(query.copy(parent = parent.toUri())) as Result.Failure
+            assertEquals("sdk.project-review", result.diagnostics.single().code)
+            assertEquals("Select a parent inside the open workspace.", result.diagnostics.single().message)
+            assertEquals(0L, replay.requestCount())
+        } finally {
+            if (reason == "outside workspace") Files.delete(parent)
+        }
+    }
+
+    @Test
+    fun keepsProjectDiscoveryUnavailableOnAnSdkWithoutItsIdeEndpoint() {
+        val help = replay.scope.root.resolve("sdk-help.txt")
+        Files.writeString(
+            help,
+            "  --version          Show the Sarga version.\n  modules list       List available modules.\n",
+        )
+
+        val list = scaffolding.starters(query) as Result.Success
+        val preview = scaffolding.preview(gallery()) as Result.Failure
+
+        assertTrue(list.value.isEmpty())
+        assertEquals("sdk.unsupported", preview.diagnostics.single().code)
+        assertEquals(0L, replay.requestCount())
+    }
+
+    @Test
+    fun requiresASelectedStarterBeforeRequestingAProjectPlan() {
+        val preview = scaffolding.preview(gallery()) as Result.Failure
+
+        assertEquals("sdk.project-review", preview.diagnostics.single().code)
+        assertEquals("Choose an offered SDK starter.", preview.diagnostics.single().message)
+        assertEquals(0L, replay.requestCount())
+    }
+
+    @Test
+    fun retainsASdkApplyDenialAndRequiresAFreshReviewBeforeRetrying() {
+        val request = chooseStarter()
+        replay.respond("project.plan", plan)
+        val reviewed = (scaffolding.preview(request) as Result.Success).value
+        val approved = ActionGrant(reviewed.workspace, "project.create", true, reviewed.fingerprint, "Review gallery")
+        replay.fail("project.apply", "STALE_SELECTION")
+
+        val denied = scaffolding.apply(reviewed, approved) as Result.Failure
+
+        assertEquals("STALE_SELECTION", denied.diagnostics.single().code)
+        assertEquals(
+            "sdk.project-review",
+            (scaffolding.apply(reviewed, approved) as Result.Failure).diagnostics.single().code,
+        )
+        assertEquals(4L, replay.requestCount())
+        assertTrue(Files.notExists(Path.of(reviewed.destination)))
+    }
+
+    private fun gallery(): ScaffoldRequest =
+        ScaffoldRequest(
             query.workspace,
             query.parent,
             "render-gallery",
@@ -201,8 +262,12 @@ class SdkNativeScaffoldProtocolTest {
             emptySet(),
             emptyList(),
             true,
-            selectedStarter = selection,
         )
+
+    private fun chooseStarter(): ScaffoldRequest {
+        repeat(2) { replay.respond("project.starters.list", sdkObservationFixture("project-starters.json")) }
+        val selection = (scaffolding.starters(query) as Result.Success).value.single { it.id == "model-test" }
+        return gallery().copy(selectedStarter = selection)
     }
 
     private fun publishResult(
