@@ -178,3 +178,24 @@ async function canonical(path: string): Promise<string> {
         }
     }
 }
+
+/** Uses the backend's module directories, including modules that declare no targets. */
+export function projectModuleRoots(project: ProjectSnapshot): ReadonlyMap<string, string> {
+    const roots = new Map([[":", project.workspace.root], ...Object.entries(project.declaredModules ?? {})]);
+    for (const { ref } of project.targets) {
+        if (ref.moduleRoot && !roots.has(ref.module)) roots.set(ref.module, ref.moduleRoot);
+    }
+    return roots;
+}
+
+export async function owningProjectModule(resource: vscode.Uri, roots: ReadonlyMap<string, string>): Promise<string | undefined> {
+    if (resource.scheme !== "file") return undefined;
+    const path = await canonical(resource.fsPath);
+    let owner: { module: string; depth: number } | undefined;
+    for (const [module, uri] of roots) {
+        if (module === ":") continue;
+        const root = vscode.Uri.parse(uri).fsPath;
+        if (contains(root, path) && (!owner || root.length > owner.depth)) owner = { module, depth: root.length };
+    }
+    return owner?.module;
+}

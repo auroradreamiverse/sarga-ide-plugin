@@ -9,8 +9,10 @@ import { assertInputValidation, chooseDialogButton, chooseQuickPickItem, dismiss
 
 export async function verifyProjectReviews(root: vscode.Uri, portFile: string): Promise<void> {
     const workspace = { id: "course-project", root: root.toString(), revision: 1 };
+    const courseRoot = vscode.Uri.joinPath(root, "course");
     const target: TargetRef = {
         workspace, module: ":course", target: "editor", sdk: "sarga", graphFingerprint: "course-graph", dialect: "KOTLIN",
+        moduleRoot: courseRoot.toString(),
     };
     const model: TargetModel = {
         ref: target, sources: [], outputs: [], capabilities: { available: [], unavailable: {}, revision: target.graphFingerprint },
@@ -43,12 +45,16 @@ export async function verifyProjectReviews(root: vscode.Uri, portFile: string): 
         targets: [], wrapper: true, parentModule: undefined, gameSelection: selection,
     };
     const childRoot = vscode.Uri.joinPath(root, "course", "levels");
-    const newChild = { workspace, parent: workspace.root, kind: "submodule", sdk: "sarga", dialect: "KOTLIN" } as const;
+    const newChild = { workspace, parent: courseRoot.toString(), kind: "submodule", sdk: "sarga", dialect: "KOTLIN" } as const;
     const childRequest: ScaffoldRequest = {
         ...newChild, name: "levels", selectedStarter: undefined, starter: "empty", modules: [], capabilities: [],
         targets: [], wrapper: false, parentModule: ":course", gameSelection: undefined,
     };
-    const rootOnly = { ...project, targets: [{ ...model, ref: { ...target, module: ":" } }] };
+    const rootOnly = { ...project, targets: [{ ...model, ref: { ...target, module: ":", moduleRoot: workspace.root } }] };
+    const discovered = {
+        ...project, workspace: { ...workspace, revision: 2 },
+        declaredModules: { ":": workspace.root, ":course": courseRoot.toString(), ":course:levels": childRoot.toString() },
+    };
     const moduleOnly = { workspace, parent: workspace.root, kind: "module", sdk: "sarga", dialect: "KOTLIN" } as const;
     const moduleStarter = { ...starter, id: "sarga-assets", gameCombinations: undefined, targetIds: [], parentModuleIds: [] };
     const moduleRequest: ScaffoldRequest = {
@@ -84,11 +90,10 @@ export async function verifyProjectReviews(root: vscode.Uri, portFile: string): 
         { method: "sarga/project/preview", input: childRequest, result: child },
         { method: "sarga/project/create", input: { selection: child }, grantAction: "project.create",
             grantFingerprint: child.fingerprint, result: child.destination },
-        { method: "sarga/project/starters", input: newChild, result: [] },
+        { method: "sarga/project/open", input: { root: workspace.root }, result: discovered },
         { method: "sarga/project/starters", input: moduleOnly, result: [moduleStarter] },
         { method: "sarga/project/open", input: { root: workspace.root }, result: project },
         { method: "sarga/project/starters", input: newProject, result: [starter] },
-        { method: "sarga/project/starters", input: newChild, result: [] },
         { method: "sarga/project/starters", input: moduleOnly, result: [moduleStarter] },
         { method: "sarga/project/preview", input: moduleRequest, result: { ...child, diagnostics: [{
             code: "MODULE_ALREADY_EXISTS", severity: "error", message: "The levels module is already registered.",
@@ -129,9 +134,9 @@ export async function verifyProjectReviews(root: vscode.Uri, portFile: string): 
         await chooseDialogButton(portFile, "Apply the reviewed Sarga project files?", "Cancel");
         await cancelled;
 
-        const nesting = vscode.commands.executeCommand("sarga.newSubmodule", root);
+        await vscode.workspace.fs.createDirectory(courseRoot);
+        const nesting = vscode.commands.executeCommand("sarga.newSubmodule", courseRoot);
         await chooseQuickPickItem(portFile, "Sarga starter", "Empty submodule");
-        await chooseQuickPickItem(portFile, "Parent Gradle module", ":course");
         await enterDirectory(portFile, "New Sarga module", "levels");
         await vscode.workspace.fs.createDirectory(childRoot);
         await chooseDialogButton(portFile, "Apply the reviewed Sarga project files?", "Approve");
@@ -140,7 +145,6 @@ export async function verifyProjectReviews(root: vscode.Uri, portFile: string): 
         change = { root: workspace.root, needsImport: false, diagnostics: [], project: rootOnly };
         const missingParent = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.newSubmodule", root)),
             /choose an existing Gradle module/u);
-        await chooseQuickPickItem(portFile, "Sarga starter", "Empty submodule");
         await missingParent;
 
         const module = vscode.commands.executeCommand("sarga.newModule", childRoot);
@@ -161,7 +165,6 @@ export async function verifyProjectReviews(root: vscode.Uri, portFile: string): 
         await dismissQuickInput(portFile, "Sarga starter");
         await starterCancelled;
         const parentCancelled = vscode.commands.executeCommand("sarga.newSubmodule", root);
-        await chooseQuickPickItem(portFile, "Sarga starter", "Empty submodule");
         await dismissQuickInput(portFile, "Parent Gradle module");
         await parentCancelled;
         const conflict = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.newModule", childRoot)),

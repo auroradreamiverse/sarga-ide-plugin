@@ -3,7 +3,7 @@ import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import * as vscode from "vscode";
-import { assertSargaTreeItem, chooseDialogButton, chooseQuickPickItem, fillInputBox } from "./WorkbenchSelection";
+import { assertSargaTreeItem, assertWorkbenchNotification, chooseDialogButton, chooseQuickPickItem, fillInputBox } from "./WorkbenchSelection";
 import { verifyCreativeWorkflow } from "./verifyCreativeWorkflow";
 
 export async function activate(): Promise<void> {
@@ -18,8 +18,8 @@ export async function activate(): Promise<void> {
         await plugin.activate();
         await verifyProjectTree(project.uri, portFile);
         await verifyTargetInspection(project.uri);
-        await verifySdkAuthoring(project.uri, vscode.Uri.file(authored), portFile);
         await verifyModuleScaffolding(project.uri, portFile);
+        await verifySdkAuthoring(project.uri, vscode.Uri.file(authored), portFile);
         if (lotus) await verifyCreativeWorkflow(lotus.uri, portFile);
         await writeFile(result, JSON.stringify({ passed: true, creative: !!lotus }));
     } catch (failure) {
@@ -139,11 +139,35 @@ async function verifyModuleScaffolding(project: vscode.Uri, portFile: string): P
     assert.ok(registration.includes(`include(":${name}")`));
     const build = await readFile(join(module, "build.gradle.kts"), "utf8");
     assert.ok(build.includes("alias(libs.plugins.sarga)"));
+    await vscode.commands.executeCommand("sarga.projects.focus");
+    await assertSargaTreeItem(portFile, `:${name}`);
+
+    const child = "shot-review";
+    const moduleFolder = vscode.Uri.file(module);
+    await addModule(moduleFolder, portFile, child, "Approve", "sarga.newSubmodule");
+    await vscode.commands.executeCommand("sarga.projects.focus");
+    await assertSargaTreeItem(portFile, `:${name}:${child}`);
+    const exactModule = vscode.Uri.joinPath(moduleFolder, child);
+    await vscode.commands.executeCommand("sarga.inspectTarget", exactModule);
+    const report = vscode.window.activeTextEditor?.document;
+    assert.equal(report?.uri.scheme, "sarga-evidence");
+    assert.ok(report?.getText().includes(`:${name}:${child} · main`));
+    assert.ok(report?.getText().includes(`:${name}:${child} · smoke`));
+    assert.ok(report?.getText().includes("Kotlin syntax"));
+
+    await addModule(project, portFile, "empty-assets", "Approve", "sarga.newModule", "Empty module");
+    await assertWorkbenchNotification(portFile, "The current declarations do not register module :empty-assets");
+    await access(join(project.fsPath, "empty-assets", "build.gradle.kts"));
+    await vscode.commands.executeCommand("sarga.projects.focus");
+    await assertSargaTreeItem(portFile, `:${name}:${child}`);
+    await assert.rejects(access(join(project.fsPath, ".gradle")), { code: "ENOENT" });
 }
 
-async function addModule(project: vscode.Uri, portFile: string, name: string, review: string): Promise<void> {
-    const create = vscode.commands.executeCommand("sarga.newModule", project);
-    await chooseQuickPickItem(portFile, "Sarga starter", "Empty module");
+async function addModule(
+    location: vscode.Uri, portFile: string, name: string, review: string, command = "sarga.newModule", starter = "model-test",
+): Promise<void> {
+    const create = vscode.commands.executeCommand(command, location);
+    await chooseQuickPickItem(portFile, "Sarga starter", starter);
     await fillInputBox(portFile, "New Sarga module", name);
     await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
     await chooseDialogButton(portFile, "Apply the reviewed Sarga project files?", review);

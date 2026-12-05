@@ -39,8 +39,10 @@ VsCodeProjectActions: "VsCodeProjectActions" {
   "+ bind()": ""
   "+ activeTarget(location)": ""
   "- create(kind, location)": ""
-  "- starter(query)": ""
-  "- reviewDetail(plan): starter, toolchain and file review": ""
+  "- scaffoldContext(kind, location)": ""
+  "- discoverScaffold(selection, plan, destination)": ""
+  "- starter(query, parentModule?)": ""
+  "- reviewDetail(plan, request)": ""
   "+ actionContext(selection)": ""
   "+ selectTarget(location)": ""
 }
@@ -93,3 +95,13 @@ ScaffoldChoice: "ScaffoldChoice" {
 }
 
 VsCodeProjectActions -> ScaffoldChoice: "offers exact starter combinations"
+
+ScaffoldContext: "ScaffoldContext" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ folder: Uri": ""
+  "+ project: ProjectSnapshot": ""
+  "+ parentModule?: string": ""
+}
+
+VsCodeProjectActions -> ScaffoldContext: "binds the clicked folder and exact parent"

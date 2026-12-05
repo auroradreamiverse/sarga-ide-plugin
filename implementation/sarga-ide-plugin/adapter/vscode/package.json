@@ -91,11 +91,13 @@
         { "command": "sarga.refreshInventory", "when": "view == sarga.projects", "group": "navigation" }
       ],
       "view/item/context": [
-        { "command": "sarga.inspectTarget", "when": "view == sarga.projects && (viewItem == sarga.project || viewItem == sarga.module || viewItem == sarga.target)", "group": "sarga@1" }
+        { "command": "sarga.inspectTarget", "when": "view == sarga.projects && (viewItem == sarga.project || viewItem == sarga.module || viewItem == sarga.target)", "group": "sarga@1" },
+        { "command": "sarga.newModule", "when": "view == sarga.projects && viewItem == sarga.project && isWorkspaceTrusted", "group": "sarga@2" },
+        { "command": "sarga.newSubmodule", "when": "view == sarga.projects && viewItem == sarga.module && isWorkspaceTrusted", "group": "sarga@3" }
       ],
       "explorer/context": [
         { "command": "sarga.refreshInventory", "title": "Refresh Sarga Projects", "category": "Sarga", "icon": "$(refresh)" },
-      { "command": "sarga.newProject", "when": "explorerResourceIsFolder && resourceScheme == file && isWorkspaceTrusted", "group": "sarga@1" },
+        { "command": "sarga.newProject", "when": "explorerResourceIsFolder && resourceScheme == file && isWorkspaceTrusted", "group": "sarga@1" },
         { "command": "sarga.newModule", "when": "explorerResourceIsFolder && resourceScheme == file && isWorkspaceTrusted", "group": "sarga@2" },
         { "command": "sarga.newSubmodule", "when": "explorerResourceIsFolder && resourceScheme == file && isWorkspaceTrusted", "group": "sarga@3" },
         { "command": "sarga.importProject", "when": "explorerResourceIsFolder && resourceScheme == file && isWorkspaceTrusted", "group": "sarga@4" },

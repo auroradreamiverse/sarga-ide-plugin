@@ -1,11 +1,11 @@
-import { realpath } from "node:fs/promises";
-import { basename, isAbsolute, relative, sep } from "node:path";
+import { basename } from "node:path";
 import * as vscode from "vscode";
 import type { ArtefactView } from "./CreativeProtocol";
 import type { ReadOnlyViews } from "./ReadOnlyViews";
 import type { Diagnostic, ProjectSnapshot, TargetModel, TargetRef } from "./SargaProtocol";
 import type { SargaRequests } from "./SargaRequests";
 import { ProjectTreeItem } from "./VsCodeProjectTree";
+import { owningProjectModule, projectModuleRoots } from "./VsCodeSourceFeatures";
 import type { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
 
 /** Opens the published project facts for one selection without preparing Gradle. */
@@ -33,8 +33,8 @@ export class VsCodeTargetDetails {
             return;
         }
         const project = await this.requests.read<ProjectSnapshot>("sarga/project/current", change.project.workspace);
-        const modules = moduleRoots(project);
-        const module = tree ? tree.module : await moduleForResource(resource, modules);
+        const modules = projectModuleRoots(project);
+        const module = tree ? tree.module : await owningProjectModule(resource, modules);
         const selectedTarget = tree?.target;
         const targets = project.targets.filter(({ ref }) => selectedTarget
             ? sameTarget(ref, selectedTarget)
@@ -88,27 +88,6 @@ async function selectedResource(location: unknown): Promise<vscode.Uri | undefin
     const active = vscode.window.activeTextEditor?.document.uri;
     if (active?.scheme === "file") return active;
     return (await vscode.window.showWorkspaceFolderPick())?.uri;
-}
-
-function moduleRoots(project: ProjectSnapshot): ReadonlyMap<string, string> {
-    const roots = new Map([[":", project.workspace.root], ...Object.entries(project.declaredModules ?? {})]);
-    for (const { ref } of project.targets) {
-        if (ref.moduleRoot && !roots.has(ref.module)) roots.set(ref.module, ref.moduleRoot);
-    }
-    return roots;
-}
-
-async function moduleForResource(resource: vscode.Uri, roots: ReadonlyMap<string, string>): Promise<string | undefined> {
-    const path = await realpath(resource.fsPath).catch(() => resource.fsPath);
-    let owner: { module: string; depth: number } | undefined;
-    for (const [module, uri] of roots) {
-        if (module === ":") continue;
-        const root = vscode.Uri.parse(uri).fsPath;
-        const suffix = relative(root, path);
-        if (suffix === ".." || suffix.startsWith(`..${sep}`) || isAbsolute(suffix)) continue;
-        if (!owner || root.length > owner.depth) owner = { module, depth: root.length };
-    }
-    return owner?.module;
 }
 
 function sameTarget(left: TargetRef, right: TargetRef): boolean {
