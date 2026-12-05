@@ -1,0 +1,36 @@
+{
+  "items": [
+    {
+      "abi": "arm64",
+      "actionId": "unreal-package-course",
+      "inputRevision": "74d5a29e130ca52d9454343d9d0fa38a3494673e6c7deffaa16dd5e8121fade1",
+      "native": {
+        "engine": "unreal",
+        "engineBaseline": "unreal-5.8.4-58902052",
+        "entryIds": [
+          ":course-play"
+        ],
+        "inputIds": [
+          "project"
+        ],
+        "role": "editor",
+        "toolchainRevision": "course-editor-existing-baseline"
+      },
+      "platform": "Mac",
+      "prerequisites": [],
+      "profileId": "unreal-editor",
+      "roleIds": [
+        "editor"
+      ],
+      "stages": [
+        "compile",
+        "cook",
+        "stage",
+        "package"
+      ],
+      "toolchainId": "unreal",
+      "variantId": "development"
+    }
+  ],
+  "revision": "1180772afa60f6898fb25dbe1b2ca079c6e11a21b730d594fccf37cfb0614b18"
+}

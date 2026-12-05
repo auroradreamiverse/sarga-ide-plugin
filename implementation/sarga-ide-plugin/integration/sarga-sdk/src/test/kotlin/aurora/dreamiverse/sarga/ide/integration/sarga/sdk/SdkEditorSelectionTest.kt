@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -198,6 +199,36 @@ class SdkEditorSelectionTest {
             assertNull(span.revision)
             assertEquals("materialPreview", text.substring(span.range.start, span.range.end))
         }
+    }
+
+    @Test
+    fun carriesTheMaterialSymbolSearchAndSdkPageCursorIntoTheNextRequest() {
+        val first = recorded("references").put("nextCursor", "after-material-preview")
+        replay.respond("editor.navigate", first)
+        replay.respond("editor.navigate", recorded("references"))
+        val referencePeer = peer.copy(text = sdkIdeText(record, "referencePeer"))
+        val query =
+            SourceQuery(
+                source,
+                "symbols",
+                null,
+                null,
+                "materialPreview",
+                null,
+                relatedDocuments = listOf(referencePeer),
+            )
+        val navigation = SdkEditorNavigation(replay.channel)
+
+        val page = success(navigation.navigate(query))
+        val continued = success(navigation.navigate(query.copy(cursor = page.next, text = " ")))
+
+        assertEquals("after-material-preview", page.next)
+        assertEquals("symbols", sdkIdeText(replay.payload(0), "query"))
+        assertEquals("materialPreview", sdkIdeText(replay.payload(0), "search"))
+        assertEquals(page.next, sdkIdeText(replay.payload(1), "pageCursor"))
+        assertFalse(replay.payload(1).has("search"))
+        assertEquals("materialPreview", continued.items.single().label)
+        assertNull(continued.next)
     }
 
     private fun recorded(name: String): ObjectNode = record.required(name).deepCopy()

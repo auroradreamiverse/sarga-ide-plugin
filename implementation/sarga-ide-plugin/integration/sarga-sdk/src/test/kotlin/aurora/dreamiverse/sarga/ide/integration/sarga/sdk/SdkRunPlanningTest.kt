@@ -177,6 +177,24 @@ class SdkRunPlanningTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = ["missing build", "foreign target", "unreviewed map", "two roles", "debug mode changed"])
+    fun requiresACourseLaunchReviewForTheSameBuildAndLaunchMode(reason: String) {
+        val selection =
+            when (reason) {
+                "missing build" -> request.copy(build = null)
+                "foreign target" -> request.copy(build = build.copy(target = replay.target.copy(target = "other")))
+                "unreviewed map" -> request.copy(map = "/Game/Course/Intro")
+                "two roles" -> request.copy(roles = listOf("main", "server"))
+                else -> request.copy(debug = true)
+            }
+
+        val error = assertThrows(IllegalArgumentException::class.java) { planning.preview(selection) }
+
+        assertTrue(error.message.orEmpty().contains("Select"))
+        assertEquals(0L, replay.requestCount())
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = ["entry", "role", "variant", "requires entry", "requires role", "no launch"])
     fun refusesInvalidSelectionsBeforeRequestingAPlan(dimension: String) {
         val record = opened.required("receipt") as ObjectNode

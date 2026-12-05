@@ -206,6 +206,34 @@ class SdkUnrealArtefactPreviewTest {
         assertEquals("More entries are available in the saved directory.", lines.last())
     }
 
+    @Test
+    fun rejectsADescriptorReplacedAfterItsOuterReceiptWasVerified() {
+        val saved = copyNativePreview("Course.uproject", root)
+        val admitted = view("descriptor-receipt.json", saved, localDigest = true)
+        val changed = sdkIdeJson.readTree(saved.toFile()) as ObjectNode
+        changed.put("Description", "Course descriptor changed during inspection")
+        sdkIdeJson.writeValue(saved.toFile(), changed)
+
+        val result = SdkUnrealArtefactPreview.open(saved, admitted) as Result.Failure
+
+        assertEquals("artefact.modified", result.diagnostics.single().code)
+        assertNull(admitted.representation)
+    }
+
+    @Test
+    fun keepsAnUnrealCookedDirectoryWithoutAKnownPackageSuffixAsReceiptMetadata() {
+        val directory = Files.createDirectory(root.resolve("CourseCookedContent"))
+        copyNativePreview("global.utoc", directory)
+        val candidate = view("cooked-index-receipt.json", directory)
+        val cooked = candidate.copy(metadata = candidate.metadata + ("directory" to "true"))
+
+        val result = SdkUnrealArtefactPreview.open(directory, cooked)
+
+        assertNull(result)
+        assertEquals("unreal-cooked-file", cooked.ref.format)
+        assertNull(cooked.representation)
+    }
+
     private fun view(
         name: String,
         path: Path,

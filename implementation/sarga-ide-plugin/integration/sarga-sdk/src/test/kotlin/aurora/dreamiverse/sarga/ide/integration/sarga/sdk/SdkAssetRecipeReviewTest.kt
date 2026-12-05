@@ -166,6 +166,29 @@ class SdkAssetRecipeReviewTest {
     }
 
     @Test
+    fun reportsTheWithdrawnImageReceiptBeforeAdmittingTheReviewedImport() {
+        replay.fail("receipts.open", "RECEIPT_NOT_CURRENT")
+
+        val terminal = completed().last()
+
+        assertEquals("RECEIPT_NOT_CURRENT", failure(checkNotNull(terminal.terminal)))
+        assertTrue(terminal.outputs.isEmpty())
+        assertEquals(source.receiptId, sdkIdeText(replay.payload(0), "receiptId"))
+        assertEquals(1L, replay.requestCount())
+    }
+
+    @Test
+    fun requiresTheSelectedProjectBeforeAdmittingTheReviewedImport() {
+        Files.delete(replay.scope.root.resolve("sarga.project.json"))
+
+        val terminal = completed().last()
+
+        assertEquals("sdk.unsupported", failure(checkNotNull(terminal.terminal)))
+        assertTrue(terminal.outputs.isEmpty())
+        assertEquals(0L, replay.requestCount())
+    }
+
+    @Test
     fun preservesTheOriginalNativeAdmissionDenialAndDoesNotInventAnOutput() {
         queueOpen()
         replay.fail("assets.apply", "ASSET_RECIPE_STALE")

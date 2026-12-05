@@ -262,6 +262,45 @@ class SdkNativeBuildLifecycleTest {
         assertEquals(listOf("jvm-class-archive", "sarga-plan-archive"), output.produced.map { it.format })
     }
 
+    @Test
+    fun keepsTheNativeCatalogueDenialDuringCheckAndBuildWithoutStartingAnAction() {
+        replay.fail("build.actions.list", "COURSE_BUILD_REVIEW_STALE")
+        replay.fail("build.actions.list", "COURSE_BUILD_REVIEW_STALE")
+
+        val preflight = adapter.check(request) as Result.Failure
+        val terminal = build(request).last()
+
+        assertEquals("COURSE_BUILD_REVIEW_STALE", preflight.diagnostics.single().code)
+        assertEquals(preflight.diagnostics, (terminal.terminal as Result.Failure).diagnostics)
+        assertTrue(terminal.outputs.isEmpty())
+        assertEquals(2L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "failed,Sarga returned no diagnostic for the build failure.",
+        "cancelled,Sarga returned no diagnostic for the build failure.",
+    )
+    fun reportsAnUnattributedNativeAbortWhileKeepingTheVerifiedCompileResult(
+        status: String,
+        message: String,
+    ) {
+        replay.respond("build.actions.list", actions)
+        admit()
+        val terminal = recorded.last().deepCopy<ObjectNode>()
+        terminal.put("status", status).putNull("result")
+        terminal.putArray("diagnostics")
+        terminal.withArray("receipts").remove(1)
+        terminal.withArray("receiptIds").remove(1)
+        replay.records("operation.observe", recorded.take(3) + listOf(terminal), sdkIdeFailureExit(status))
+
+        val finished = build(request).last()
+
+        assertEquals(OperationPhase.FAILED, finished.phase)
+        assertEquals(message, (finished.terminal as Result.Failure).diagnostics.single().message)
+        assertEquals("jvm-class-archive", finished.outputs.single().format)
+    }
+
     private fun admit() {
         val nativeId = sdkIdeText(recorded.last(), "operationId")
         val response = sdkIdeJson.createObjectNode().put("status", "accepted").put("operationId", nativeId)
