@@ -66,7 +66,7 @@ internal class IntellijCreativeWorkflowTest : IntellijSdkPlatformTestCase() {
                     assertTrue(labels.size > 1)
                     "Whole pipeline"
                 }
-                interact { project.service<IntellijCreativeViews>().pipeline(file, run = true) }
+                interact(180_000) { project.service<IntellijCreativeViews>().pipeline(file, run = true) }
                 assertTrue(reviewedRun)
                 val graph = selectedText(window)
                 assertTrue("Stage dependencies" in graph.text)

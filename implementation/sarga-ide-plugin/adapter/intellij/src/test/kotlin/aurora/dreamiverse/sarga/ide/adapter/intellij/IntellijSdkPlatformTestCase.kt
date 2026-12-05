@@ -73,11 +73,14 @@ internal abstract class IntellijSdkPlatformTestCase : BasePlatformTestCase() {
         )
     }
 
-    protected fun <T> interact(action: suspend () -> T): T =
+    protected fun <T> interact(
+        timeoutMillis: Long = 90_000,
+        action: suspend () -> T,
+    ): T =
         PlatformTestUtil.waitForFuture(
             worker.future {
                 action()
             },
-            90_000,
+            timeoutMillis,
         )
 }
