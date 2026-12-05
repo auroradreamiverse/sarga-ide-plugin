@@ -174,6 +174,7 @@ export class VsCodeProjectActions {
     private async starter(query: ScaffoldStarterQuery, parentModule?: string): Promise<ScaffoldChoice | undefined> {
         const starters = await this.requests.read<readonly ScaffoldStarter[]>("sarga/project/starters", query);
         const eligible = starters.filter(starter => !parentModule || starter.parentModuleIds.includes(parentModule));
+        const emptyLabel = `Empty ${query.kind}`;
         const options = eligible.flatMap((starter): ScaffoldChoice[] => {
             const description = [
                 starter.toolchainId,
@@ -193,7 +194,7 @@ export class VsCodeProjectActions {
                 }));
             }
             return [{
-                label: starter.id,
+                label: starter.id === "empty" ? emptyLabel : starter.id,
                 description,
                 detail: (query.kind === "project" ? starter.targetIds : [])
                     .concat(starter.prerequisites.map(item => item.message)).join(" · "),
@@ -201,7 +202,7 @@ export class VsCodeProjectActions {
                 starter,
             }];
         });
-        options.push({ label: `Empty ${query.kind}`, prerequisites: [] });
+        if (!eligible.some(starter => starter.id === "empty")) options.push({ label: emptyLabel, prerequisites: [] });
         const chosen = await vscode.window.showQuickPick(options, { title: "Sarga starter" });
         if (chosen?.prerequisites.length) throw new Error(chosen.prerequisites.join("\n"));
         return chosen;

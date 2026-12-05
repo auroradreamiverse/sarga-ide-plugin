@@ -3,7 +3,7 @@ import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import * as vscode from "vscode";
-import { assertSargaTreeItem, assertWorkbenchNotification, chooseDialogButton, chooseQuickPickItem, fillInputBox } from "./WorkbenchSelection";
+import { assertSargaTreeItem, chooseDialogButton, chooseQuickPickItem, fillInputBox } from "./WorkbenchSelection";
 import { verifyCreativeWorkflow } from "./verifyCreativeWorkflow";
 
 export async function activate(): Promise<void> {
@@ -155,12 +155,27 @@ async function verifyModuleScaffolding(project: vscode.Uri, portFile: string): P
     assert.ok(report?.getText().includes(`:${name}:${child} · smoke`));
     assert.ok(report?.getText().includes("Kotlin syntax"));
 
-    await addModule(project, portFile, "empty-assets", "Approve", "sarga.newModule", "Empty module");
-    await assertWorkbenchNotification(portFile, "The current declarations do not register module :empty-assets");
-    await access(join(project.fsPath, "empty-assets", "build.gradle.kts"));
-    await vscode.commands.executeCommand("sarga.projects.focus");
+    await verifyEmptyModules(project, portFile);
     await assertSargaTreeItem(portFile, `:${name}:${child}`);
     await assert.rejects(access(join(project.fsPath, ".gradle")), { code: "ENOENT" });
+}
+
+async function verifyEmptyModules(project: vscode.Uri, portFile: string): Promise<void> {
+    await addModule(project, portFile, "empty-assets", "Approve", "sarga.newModule", "Empty module");
+    const parent = vscode.Uri.joinPath(project, "empty-assets");
+    await access(join(parent.fsPath, "build.gradle.kts"));
+    await vscode.commands.executeCommand("sarga.projects.focus");
+    await assertSargaTreeItem(portFile, ":empty-assets");
+
+    await addModule(parent, portFile, "references", "Approve", "sarga.newSubmodule", "Empty submodule");
+    await vscode.commands.executeCommand("sarga.projects.focus");
+    await assertSargaTreeItem(portFile, ":empty-assets:references");
+    const child = vscode.Uri.joinPath(parent, "references");
+    await vscode.commands.executeCommand("sarga.inspectTarget", child);
+    const report = vscode.window.activeTextEditor?.document;
+    assert.equal(report?.uri.scheme, "sarga-evidence");
+    assert.ok(report?.getText().includes("Kotlin syntax"));
+    assert.ok(report?.getText().includes("No targets are declared for this selection."));
 }
 
 async function addModule(

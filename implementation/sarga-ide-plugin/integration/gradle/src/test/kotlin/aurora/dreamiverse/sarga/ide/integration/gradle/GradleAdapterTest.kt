@@ -31,6 +31,29 @@ class GradleAdapterTest {
     }
 
     @Test
+    fun readsThePublishedDialectForAReviewedEmptyProject() {
+        val manifest = directory.resolve("sarga.project.json")
+        val project = """{"schemaVersion":1,"projects":[{"projectPath":":","directory":""}],"targets":[]}"""
+        Files.writeString(manifest, project.replaceFirst("{", """{"dialect":"java","""))
+        GradleAdapter().use { adapter ->
+            assertEquals(Result.Success(SourceDialect.JAVA), adapter.dialect(directory.toUri()))
+
+            Files.writeString(directory.resolve("gradle.properties"), "sarga.dialect=kotlin\n")
+            assertEquals(Result.Success(SourceDialect.JAVA), adapter.dialect(directory.toUri()))
+
+            Files.writeString(manifest, project)
+            assertEquals(Result.Success(SourceDialect.KOTLIN), adapter.dialect(directory.toUri()))
+
+            Files.writeString(manifest, """{"dialect":false}""")
+            val failure = assertInstanceOf(Result.Failure::class.java, adapter.dialect(directory.toUri()))
+            assertEquals("gradle.dialect", failure.diagnostics.single().code)
+
+            Files.writeString(manifest, "{")
+            assertEquals(Result.Success(SourceDialect.KOTLIN), adapter.dialect(directory.toUri()))
+        }
+    }
+
+    @Test
     fun rejectsAnArchiveUriAsAWorkspace() {
         val archive = URI.create("jar:" + directory.resolve("gallery.jar").toUri() + "!/")
         val workspace = WorkspaceRef("review", archive, 1L)

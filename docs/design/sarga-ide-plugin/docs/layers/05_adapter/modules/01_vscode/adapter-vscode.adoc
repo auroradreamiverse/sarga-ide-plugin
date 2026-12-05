@@ -217,7 +217,7 @@ The delivery picker shows the saved file name, format and receipt identity. The 
 === Review creation and discover the result
 
 . Resolve the clicked local folder, project descriptor or tree selection before querying starters. A module uses the owning project root. A submodule uses the selected registered module directory and identity. When a project has more than one eligible parent and the invocation has no module, offer the current module names. Use the existing project's dialect for modules and submodules.
-. Limit the native starters to the exact selected parent. Show the reviewed files, destination, parent, dialect, SDK and registrations before applying the pinned plan. A declined or rejected plan leaves the current inventory in place.
+. Limit the native starters to the exact selected parent. When the SDK offers an empty starter, apply its reviewed project and workspace declarations through the same route. A module with no targets remains selectable as a submodule parent. Show the reviewed files, destination, parent, dialect, SDK and registrations before applying the pinned plan. A declined or rejected plan leaves the current inventory in place.
 . After apply, read the created project or the owning project through `sarga/project/open`. The existing project-change notification refreshes the tree and affected source dialects. Recheck the reviewed module location and target registrations against the returned snapshot. Report the SDK discovery error in the creation workflow if the committed files cannot yet be discovered. Open the new project folder so the workspace startup uses the same discovery flow.
 
 === Open a project and expose the actions

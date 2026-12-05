@@ -38,6 +38,7 @@ GradleResultMapper: "GradleResultMapper" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- sdkHome: String?": ""
   "+ model(workspace, root, build, inspection) → GradleBuildModel": ""
+  "+ dialect(root) → SourceDialect": ""
   "+ artefacts(paths, request, operationId) → List<ArtefactRef>": ""
   "+ build(request, primary, outputs, reused) → BuildOutput": ""
 }
