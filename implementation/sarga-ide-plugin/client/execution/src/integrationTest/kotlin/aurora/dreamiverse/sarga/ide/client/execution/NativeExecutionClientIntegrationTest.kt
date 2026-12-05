@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.client.execution
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
@@ -23,6 +24,7 @@ import aurora.dreamiverse.sarga.ide.service.execution.runtime.inspection.Runtime
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -30,6 +32,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.concurrent.TimeUnit
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_COURSE_PROJECT", matches = ".+")
@@ -139,6 +142,35 @@ class NativeExecutionClientIntegrationTest {
             }
         }
 
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_PACKAGED_COURSE_PROJECT", matches = ".+")
+    fun startsTheReviewedCourseAtItsNativeConfigurationStop() {
+        withCourse { client, request ->
+            val launch = request.launch.copy(debug = true)
+            val grant = grant(launch.target, "debug.launch")
+            val reviewed = request.copy(launch = launch, debugGrant = grant)
+            val declined = client.debugGame(reviewed.copy(debugGrant = grant.copy(trusted = false)), "main")
+            assertEquals("execution.unapproved", failureCode(terminal(declined)))
+            val refusedRun = reviewed.copy(launch = launch.copy(grant = launch.grant.copy(trusted = false)))
+            assertEquals("execution.unapproved", failureCode(terminal(client.debugGame(refusedRun, "main"))))
+            val unavailable = client.debugGame(reviewed, "main")
+            assertEquals("LIVE_DEBUG_UNAVAILABLE", failureCode(terminal(unavailable)))
+        }
+
+        withCourse("SARGA_UNREAL_PACKAGED_COURSE_PROJECT") { client, request ->
+            val launch = request.launch.copy(destinationId = "desktop-packaged", debug = true)
+            val reviewed = request.copy(launch = launch, debugGrant = grant(launch.target, "debug.launch"))
+            val missing = client.debugGame(reviewed, "main")
+            assertEquals("sdk.unsupported", failureCode(terminal(missing)))
+
+            val build = checkNotNull(success(terminal(client.build(request.build))).primary)
+            val retained = launch.copy(build = build)
+            val changed = reviewed.copy(launch = retained.copy(variant = "different-configuration"))
+            assertEquals("execution.build-selection", failureCode(terminal(client.debugGame(changed, "main"))))
+            verifyConfigurationStop(client, reviewed.copy(launch = retained))
+        }
+    }
+
     private fun ready(operation: Operation<RunSession>): RunRef {
         val event =
             operation.events().use { stream ->
@@ -166,8 +198,11 @@ class NativeExecutionClientIntegrationTest {
         }
     }
 
-    private fun withCourse(run: (ExecutionClient, BuildRunRequest) -> Unit) {
-        val root = Path.of(checkNotNull(System.getenv("SARGA_UNREAL_COURSE_PROJECT"))).toRealPath()
+    private fun withCourse(
+        environment: String = "SARGA_UNREAL_COURSE_PROJECT",
+        run: (ExecutionClient, BuildRunRequest) -> Unit,
+    ) {
+        val root = Path.of(checkNotNull(System.getenv(environment))).toRealPath()
         val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
         val graph = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(root.resolve("sarga.project.json")))
         val target =
@@ -230,12 +265,45 @@ class NativeExecutionClientIntegrationTest {
         action: String,
         pin: String = target.graphFingerprint,
     ): ActionGrant = ActionGrant(target.workspace, action, true, pin, "reviewed Unreal Course execution")
-
-    private fun <T> success(result: Result<T>): T =
-        when (result) {
-            is Result.Success -> result.value
-            is Result.Failure -> error(result.diagnostics.joinToString { "${it.code}: ${it.message}" })
-        }
 }
 
 private const val COURSE_RUN_TIMEOUT_SECONDS = 300L
+
+private fun verifyConfigurationStop(
+    client: ExecutionClient,
+    reviewed: BuildRunRequest,
+) {
+    val stopped = success(terminal(client.debugGame(reviewed, "main")))
+    val run = stopped.run
+    val process = ProcessHandle.of(run.processId.toLong()).orElseThrow()
+    try {
+        assertEquals("paused", stopped.mode)
+        assertEquals(reviewed.launch.destinationId, run.destinationId)
+        assertEquals(reviewed.launch.entry, run.entryId)
+        assertNotNull(stopped.stoppedThreadId)
+        assertTrue(process.isAlive)
+        val configure = DebugCommand(run, "configuration-done", null, null, null, stopped.revision, stopped.sessionId)
+        assertEquals("running", success(client.debug(configure)).mode)
+        success(client.detach(run))
+    } finally {
+        try {
+            success(client.stop(run))
+            process.onExit().get(COURSE_STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
+        }
+    }
+}
+
+private fun <T> terminal(operation: Operation<T>): Result<T> =
+    checkNotNull(operation.events().use { it.toList().last().terminal })
+
+private fun <T> success(result: Result<T>): T =
+    when (result) {
+        is Result.Success -> result.value
+        is Result.Failure -> error(result.diagnostics.joinToString { "${it.code}: ${it.message}" })
+    }
+
+private fun failureCode(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code
+
+private const val COURSE_STOP_TIMEOUT_SECONDS = 30L
