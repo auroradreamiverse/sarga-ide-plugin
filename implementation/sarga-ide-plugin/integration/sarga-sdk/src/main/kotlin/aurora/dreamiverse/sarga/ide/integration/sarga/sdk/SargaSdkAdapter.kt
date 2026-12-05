@@ -8,6 +8,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeclaredProjectTargets
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
@@ -37,7 +38,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StarterFile
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -58,7 +58,7 @@ class SargaSdkAdapter(
     override fun declaredTargets(
         workspace: WorkspaceRef,
         dialect: SourceDialect,
-    ): Result<List<TargetModel>> =
+    ): Result<DeclaredProjectTargets> =
         when (val opened = sessions.openInstalled(workspace)) {
             is Result.Failure -> opened
             is Result.Success -> SdkProjectProvider(opened.value, scaffolds).declaredTargets(workspace, dialect)

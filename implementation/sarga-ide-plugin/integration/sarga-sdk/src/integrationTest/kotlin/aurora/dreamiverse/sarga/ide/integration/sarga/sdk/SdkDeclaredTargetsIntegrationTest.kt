@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeclaredProjectTargets
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
@@ -29,7 +30,7 @@ class SdkDeclaredTargetsIntegrationTest {
         Files.writeString(script, rejectedScript)
 
         SargaSdkAdapter().use { adapter ->
-            val targets = discover(adapter, workspace)
+            val targets = discover(adapter, workspace).targets
             assertEquals(listOf("editor", "court-library"), targets.map { it.ref.target })
             assertTrue(targets.all { it.ref.workspace == workspace && it.ref.dialect == SourceDialect.KOTLIN })
             val editor = targets.first()
@@ -59,16 +60,53 @@ class SdkDeclaredTargetsIntegrationTest {
         val workspace = publishedCourse()
         val root = Path.of(workspace.root)
         SargaSdkAdapter().use { adapter ->
-            var targets = discover(adapter, workspace)
-            assertEquals(targets, discover(adapter, workspace))
+            var snapshot = discover(adapter, workspace)
+            assertEquals(snapshot, discover(adapter, workspace))
             for (file in listOf("sarga.build.json", "sarga.run.json", "sarga.project.json")) {
                 Files.writeString(root.resolve(file), "\n", APPEND)
                 val changed = discover(adapter, workspace)
-                assertEquals(targets.map { it.ref.target }, changed.map { it.ref.target })
-                assertNotEquals(targets.first().ref.graphFingerprint, changed.first().ref.graphFingerprint, file)
-                targets = changed
+                assertEquals(snapshot.targets.map { it.ref.target }, changed.targets.map { it.ref.target })
+                assertNotEquals(snapshot.fingerprint, changed.fingerprint, file)
+                val previousTarget = snapshot.targets.first().ref
+                val currentTarget = changed.targets.first().ref
+                assertNotEquals(previousTarget.graphFingerprint, currentTarget.graphFingerprint, file)
+                snapshot = changed
             }
         }
+    }
+
+    @Test
+    fun readsAndRepinsDeclarationsWhenAProjectHasNoRegisteredTargets() {
+        val workspace = InstalledSdkProject(temporary).initialize().workspace
+        val root = Path.of(workspace.root)
+        val declaration = root.resolve("sarga.project.json")
+        val support = Files.createDirectories(root.resolve("support"))
+        Files.writeString(
+            declaration,
+            """
+            {
+              "schemaVersion": 1,
+              "projects": [{"projectPath":":","directory":""},{"projectPath":":support","directory":"support"}],
+              "targets": []
+            }
+            """.trimIndent(),
+        )
+
+        SargaSdkAdapter().use { adapter ->
+            val original = discover(adapter, workspace)
+            assertTrue(original.targets.isEmpty())
+            assertEquals(mapOf(":" to root.toUri(), ":support" to support.toUri()), original.modules)
+            assertEquals(original, discover(adapter, workspace))
+
+            Files.writeString(declaration, "\n", APPEND)
+            val revised = discover(adapter, workspace)
+            assertTrue(revised.targets.isEmpty())
+            assertNotEquals(original.fingerprint, revised.fingerprint)
+            assertEquals(revised, discover(adapter, workspace))
+        }
+
+        assertFalse(Files.exists(root.resolve(".gradle")))
+        assertFalse(Files.exists(root.resolve("build")))
     }
 
     @Test
@@ -112,7 +150,7 @@ class SdkDeclaredTargetsIntegrationTest {
     private fun discover(
         adapter: SargaSdkAdapter,
         workspace: WorkspaceRef,
-    ): List<TargetModel> =
+    ): DeclaredProjectTargets =
         when (val result = adapter.declaredTargets(workspace, SourceDialect.KOTLIN)) {
             is Result.Success -> result.value
             is Result.Failure -> error(result.diagnostics.joinToString { "${it.code}: ${it.message}" })

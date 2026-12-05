@@ -199,8 +199,19 @@ class ProjectModelServiceIntegrationTest {
                 val declaration = folder.resolve("sarga.project.json")
                 publishStarterDeclarations(declaration, withGameTarget = true)
                 val project = ProjectModelService(gradle, sdk, sdk)
-                val workspace = success(project.open(folder.toUri())).workspace
-                val imported = success(last(project.refresh(workspace, grant(workspace))))
+                val published = success(project.open(folder.toUri()))
+                val initial = published.targets.single { it.ref.target == "main" }
+                assertEquals("dedicatedServer", initial.gameTarget?.target?.role)
+                assertEquals(published, success(project.open(folder.resolve(".").toUri())))
+                assertFalse(Files.exists(folder.resolve(".gradle")))
+                success(project.select(initial.ref))
+
+                Files.writeString(declaration, "\n", java.nio.file.StandardOpenOption.APPEND)
+                val republished = success(project.open(folder.toUri()))
+                assertEquals(published.workspace.revision + 1, republished.workspace.revision)
+                assertEquals("main", republished.active?.target)
+                assertInstanceOf(Result.Failure::class.java, project.select(initial.ref))
+                val imported = success(last(project.refresh(republished.workspace, grant(republished.workspace))))
                 val main = imported.targets.single { it.ref.target == "main" }
                 val tests = imported.targets.single { it.ref.target == "smoke" }
                 val selected = success(project.select(main.ref))

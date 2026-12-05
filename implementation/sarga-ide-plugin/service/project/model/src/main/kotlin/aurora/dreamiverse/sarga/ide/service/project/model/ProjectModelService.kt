@@ -8,6 +8,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectModelPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkProjectAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
@@ -22,7 +23,7 @@ class ProjectModelService(
 ) : ProjectModelPort {
     private val snapshots = WorkspaceModels()
     private val resolver = TargetResolver(sdk, builds)
-    private val imports = mutableMapOf<String, ProjectImport>()
+    private val imports = mutableMapOf<WorkspaceRef, ProjectImport>()
 
     @Synchronized
     override fun open(root: Uri): Result<ProjectSnapshot> {
@@ -35,11 +36,29 @@ class ProjectModelService(
         return when (val dialect = gradle.dialect(uri)) {
             is Result.Failure -> dialect
             is Result.Success -> {
-                val previous = snapshots.find(uri)
-                if (previous != null && previous.dialect != dialect.value) close(previous.workspace)
-                Result.success(snapshots.open(uri, dialect.value))
+                loadDeclared(uri, dialect.value)
             }
         }
+    }
+
+    private fun loadDeclared(
+        root: Uri,
+        dialect: SourceDialect,
+    ): Result<ProjectSnapshot> {
+        val current = snapshots.open(root, dialect)
+        val discovered = sdk.declaredTargets(current.workspace, dialect)
+        val previous =
+            if (current.dialect != dialect && discovered is Result.Failure) {
+                close(current.workspace)
+                snapshots.open(root, dialect).workspace
+            } else {
+                current.workspace
+            }
+        val published = snapshots.publishDeclared(previous, dialect, discovered)
+        if (published is Result.Success && published.value.workspace != previous) {
+            imports.remove(previous)?.cancel()
+        }
+        return published
     }
 
     @Synchronized
@@ -49,7 +68,7 @@ class ProjectModelService(
         }
         val current = snapshots.read(workspace)
         if (current is Result.Failure) return ProjectImport.rejected(current)
-        if (workspace.id in imports) {
+        if (workspace in imports) {
             return ProjectImport.rejected(projectFailure("project.import-active", "A Gradle import is already running for this workspace."))
         }
 
@@ -59,7 +78,7 @@ class ProjectModelService(
             accept = { snapshots.publish(workspace, it) },
             finish = { finish(workspace, it) },
         )
-        imports[workspace.id] = operation
+        imports[workspace] = operation
         operation.start()
         return operation
     }
@@ -83,7 +102,7 @@ class ProjectModelService(
     @Synchronized
     override fun close(workspace: WorkspaceRef) {
         val active = snapshots.discard(workspace) ?: return
-        imports.remove(workspace.id)?.cancel()
+        imports.keys.filter { it.id == active.id }.forEach { imports.remove(it)?.cancel() }
         gradle.close(active)
         sdk.close(active)
     }
@@ -91,6 +110,6 @@ class ProjectModelService(
     @Synchronized
     private fun finish(workspace: WorkspaceRef, terminal: Result<ProjectSnapshot>) {
         if (terminal is Result.Failure) snapshots.report(workspace, terminal)
-        imports.remove(workspace.id)
+        imports.remove(workspace)
     }
 }

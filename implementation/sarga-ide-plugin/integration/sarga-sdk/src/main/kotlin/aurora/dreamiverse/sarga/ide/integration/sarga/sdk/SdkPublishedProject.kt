@@ -12,17 +12,18 @@ internal class SdkPublishedProject private constructor(
     val root: Path,
     private val declarations: Map<Path, String?>,
     val targets: List<SdkPublishedTarget>,
+    val modules: Map<String, Path>,
 ) {
     val graphRevision: String get() = checkNotNull(declarations[SdkBuildScope.declarationsFile(root)])
 
     fun fingerprint(
         sdk: String,
         sdkRevision: String,
-        targetId: String,
+        targetId: String? = null,
     ): String =
         sha256(
             (
-                listOf(sdk, sdkRevision, targetId) +
+                listOf(sdk, sdkRevision, targetId.orEmpty()) +
                     declarations.map { (file, digest) ->
                         "${file.fileName}=${digest.orEmpty()}"
                     }
@@ -54,7 +55,7 @@ internal class SdkPublishedProject private constructor(
                         sha256(bytes)
                     }
             }
-            return SdkPublishedProject(root, declarations, targets)
+            return SdkPublishedProject(root, declarations, targets, modules)
         }
 
         private fun modules(

@@ -1,17 +1,20 @@
 package aurora.dreamiverse.sarga.ide.service.project.model
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeclaredProjectTargets
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleBuildModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import java.util.UUID
 
 internal class WorkspaceModels {
     private val active = mutableMapOf<Uri, ProjectSnapshot>()
+    private val declared = mutableMapOf<Uri, DeclaredEvidence>()
 
     @Synchronized
     fun open(root: Uri, dialect: SourceDialect): ProjectSnapshot =
@@ -28,6 +31,53 @@ internal class WorkspaceModels {
         readCurrent(workspace)?.let { Result.success(it) } ?: stale()
 
     @Synchronized
+    fun publishDeclared(
+        previous: WorkspaceRef,
+        dialect: SourceDialect,
+        discovered: Result<DeclaredProjectTargets>,
+    ): Result<ProjectSnapshot> {
+        val current = readCurrent(previous) ?: return stale()
+        val published = (discovered as? Result.Success)?.value
+        val targets = published?.targets.orEmpty()
+        val problems = (discovered as? Result.Failure)?.diagnostics.orEmpty()
+        return if (targets.any { it.ref.workspace != previous || it.ref.dialect != dialect }) {
+            projectFailure(
+                "project.declaration-mismatch",
+                "Sarga returned facts for a different workspace or dialect.",
+            )
+        } else {
+            val comparison = previous.copy(revision = 0)
+            val snapshot =
+                ProjectSnapshot(
+                    workspace = comparison,
+                    dialect = dialect,
+                    targets = targets.bindTo(comparison),
+                    active = null,
+                    problems = problems.toList(),
+                    declaredModules = published?.modules.orEmpty().toMap(),
+                )
+            publishDiscovered(current, DeclaredEvidence(published?.fingerprint, snapshot))
+        }
+    }
+
+    private fun publishDiscovered(
+        current: ProjectSnapshot,
+        evidence: DeclaredEvidence,
+    ): Result<ProjectSnapshot> {
+        val previous = current.workspace
+        val previousEvidence = declared[previous.root]
+        if (previousEvidence == evidence) return Result.success(current)
+
+        val workspace = if (previousEvidence == null) previous else previous.copy(revision = previous.revision + 1)
+        val rebound = evidence.snapshot.targets.bindTo(workspace)
+        val updated =
+            evidence.snapshot.copy(workspace = workspace, targets = rebound, active = rebound.retaining(current.active))
+        declared[previous.root] = evidence
+        active[previous.root] = updated
+        return Result.success(updated)
+    }
+
+    @Synchronized
     fun publish(previous: WorkspaceRef, model: GradleBuildModel): Result<ProjectSnapshot> {
         val current = readCurrent(previous) ?: return stale()
         val imported = model.project
@@ -35,10 +85,18 @@ internal class WorkspaceModels {
             return projectFailure("project.import-mismatch", "Gradle returned a model for a different workspace revision.")
         }
 
-        val retained = current.active?.let { selected ->
-            imported.targets.firstOrNull { it.ref.module == selected.module && it.ref.target == selected.target }?.ref
-        }
-        val next = imported.copy(active = retained ?: imported.active, targets = imported.targets.toList())
+        val declaredTargets = declared[previous.root]?.snapshot?.targets.orEmpty()
+        val additional =
+            declaredTargets.filter { target ->
+                target.ref.dialect == imported.dialect && imported.targets.retaining(target.ref) == null
+            }
+        val targets = imported.targets + additional.bindTo(imported.workspace)
+        val next =
+            imported.copy(
+                active = targets.retaining(current.active) ?: imported.active,
+                targets = targets,
+                declaredModules = current.declaredModules,
+            )
         active[previous.root] = next
         return Result.success(next)
     }
@@ -66,6 +124,7 @@ internal class WorkspaceModels {
     fun discard(workspace: WorkspaceRef): WorkspaceRef? {
         val previous = active[workspace.root]?.workspace?.takeIf { it.id == workspace.id } ?: return null
         active.remove(workspace.root)
+        declared.remove(workspace.root)
         return previous
     }
 
@@ -74,7 +133,20 @@ internal class WorkspaceModels {
 
     private fun stale(): Result.Failure =
         projectFailure("project.stale", "Refresh the selection from the current workspace revision.")
+
+    private data class DeclaredEvidence(
+        val fingerprint: String?,
+        val snapshot: ProjectSnapshot,
+    )
 }
+
+private fun List<TargetModel>.bindTo(workspace: WorkspaceRef): List<TargetModel> =
+    map { it.copy(ref = it.ref.copy(workspace = workspace)) }
+
+private fun List<TargetModel>.retaining(previous: TargetRef?): TargetRef? =
+    previous?.let { selected ->
+        firstOrNull { it.ref.module == selected.module && it.ref.target == selected.target }?.ref
+    }
 
 internal fun projectFailure(code: String, message: String): Result.Failure =
     Result.Failure(listOf(Diagnostic(code, "error", message, null, null, null)))

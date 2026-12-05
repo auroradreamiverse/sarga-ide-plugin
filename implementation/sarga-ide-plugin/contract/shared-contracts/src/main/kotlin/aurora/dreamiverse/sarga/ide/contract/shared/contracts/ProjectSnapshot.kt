@@ -7,6 +7,8 @@ data class ProjectSnapshot(
     val targets: List<TargetModel>,
     val active: TargetRef?,
     val problems: List<Diagnostic>,
+    /** Canonical directories keyed by the SDK's published project paths. */
+    val declaredModules: Map<String, Uri> = emptyMap(),
 ) {
     init {
         require(targets.all { it.ref.workspace == workspace && it.ref.dialect == dialect }) {
