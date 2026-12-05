@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -68,6 +69,23 @@ class BuildServiceIntegrationTest {
         }
     }
 
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_IDE_RECEIPT_CONFIGURATION", matches = "producer\\.json")
+    @EnabledIfEnvironmentVariable(named = "SARGA_IDE_RECEIPT_REGISTRY", matches = "registry\\.json")
+    fun rejectsMissingPublicationConfigurationBeforeRunningGradle() =
+        withBuild { service, target ->
+            Files.delete(root.resolve("producer.json"))
+            val request = request(target, ":sargaPackage__main")
+            assertTrue(success(service.validate(request)).isEmpty())
+
+            val result = service.build(request).events().use { it.toList().single() }
+            assertEquals(OperationPhase.FAILED, result.phase)
+            assertEquals("artefact.producer", failure(checkNotNull(result.terminal)))
+            assertTrue(result.outputs.isEmpty())
+            assertTrue(Files.notExists(root.resolve("build/sarga/targets/main")))
+        }
+
     private fun withBuild(run: (BuildService, TargetRef) -> Unit) {
         fixture()
         val workspace = WorkspaceRef("review", root.toUri(), 1)
@@ -82,6 +100,10 @@ class BuildServiceIntegrationTest {
     }
 
     private fun fixture() {
+        Files.writeString(
+            root.resolve("producer.json"),
+            """{"schemaVersion":1,"workspaceUri":"${root.toUri()}","outputs":[]}""",
+        )
         val wrapper = Files.createDirectories(root.resolve("gradle/wrapper"))
         Files.copy(Path.of("../../../../gradle/wrapper/gradle-wrapper.properties"), wrapper.resolve("gradle-wrapper.properties"))
         Files.writeString(root.resolve("settings.gradle.kts"), "rootProject.name = \"prop-library\"")

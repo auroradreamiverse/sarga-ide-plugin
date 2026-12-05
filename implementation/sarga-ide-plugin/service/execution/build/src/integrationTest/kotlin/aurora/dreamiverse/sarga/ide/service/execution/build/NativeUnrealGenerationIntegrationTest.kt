@@ -74,6 +74,14 @@ class NativeUnrealGenerationIntegrationTest {
                     assertEquals("unreal", evidence.toolchain)
                     assertTrue(Files.isRegularFile(Path.of(receipt.uri)))
                     assertTrue(events.any { it.stage == "descriptor/generate" && receipt in it.outputs })
+
+                    val withUnexpectedInput = request.copy(inputReceipts = mapOf("project" to receipt))
+                    val updatedGrant = grant.copy(selectionFingerprint = withUnexpectedInput.approvalFingerprint)
+                    val reviewed = withUnexpectedInput.copy(grant = updatedGrant)
+                    val declined = build.build(reviewed).events().use { it.toList().single() }
+                    assertEquals(OperationPhase.FAILED, declined.phase)
+                    assertEquals("build.inputs", declined.diagnostics.single().code)
+                    assertTrue(declined.outputs.isEmpty())
                 }
             }
         }
