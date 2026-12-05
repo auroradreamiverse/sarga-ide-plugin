@@ -10,6 +10,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -38,7 +40,7 @@ class SdkTestMatrixIntegrationTest {
                 val providers = success(sdk.bind(target))
                 val build = compile(providers, target)
                 val testing = TestingService(providers.testing, gradle)
-                val cases = success(providers.testing.discover(target))
+                verifyBuildChoices(testing, target, build)
                 val destination =
                     success(providers.run.destinationOptions(RunDestinationQuery(target))).single {
                         it.id ==
@@ -46,6 +48,7 @@ class SdkTestMatrixIntegrationTest {
                     }
                 val grant =
                     ActionGrant(target.workspace, "testing.run", true, target.graphFingerprint, "reviewed units")
+                val cases = success(providers.testing.discover(target))
                 val request = TestRunRequest(cases, build, listOf(destination), grant, "local-jvm", listOf("main"))
                 val events = testing.run(request).events().use { it.toList() }
                 assertEquals(OperationPhase.FAILED, events.last().phase)
@@ -62,7 +65,12 @@ class SdkTestMatrixIntegrationTest {
                 assertRetryRejected(testing.rerun(failed, grant.copy(trusted = false)), "testing.unapproved")
                 val again = testing.rerun(failed, grant).events().use { it.toList() }
                 assertEquals(OperationPhase.FAILED, again.last().phase)
-                val retried = checkNotNull(again.lastOrNull { it.snapshot != null }?.snapshot).cases.single()
+                val retried =
+                    checkNotNull(
+                        again.lastOrNull { it.snapshot != null }?.snapshot,
+                    ) { again.last().diagnostics.toString() }
+                        .cases
+                        .single()
                 assertEquals(failed.test, retried.test)
                 assertEquals(cell.cellId, retried.native?.cellId)
                 assertEquals(cell.matrixId, retried.native?.retryOf)
@@ -76,9 +84,60 @@ class SdkTestMatrixIntegrationTest {
                             testing.compare(ResultComparison(before, after, "test")),
                         ).differences,
                 )
+                verifyRetainedMatrix(gradle, failed)
             }
         }
     }
+
+    private fun verifyBuildChoices(
+        testing: TestingService,
+        target: TargetRef,
+        build: ArtefactRef,
+    ) {
+        val selected = TestBuildSelection(target, build)
+        val offered = success(testing.discoverBuild(selected))
+        assertEquals(setOf("correct-distance", "incorrect-distance"), offered.map { it.id }.toSet())
+        val invalid =
+            listOf(
+                build.copy(identity = ""),
+                build.copy(target = target.copy(target = "previous")),
+                build.copy(receiptId = null),
+            )
+        for (other in invalid) {
+            assertEquals("testing.build", failure(testing.discoverBuild(selected.copy(build = other))))
+        }
+    }
+
+    private fun verifyRetainedMatrix(
+        gradle: GradleAdapter,
+        failed: TestCaseResult,
+    ) {
+        val cell = checkNotNull(failed.native)
+        val matrix = checkNotNull(cell.matrixReceipt)
+        SargaSdkAdapter().use { fresh ->
+            val testing = TestingService(success(fresh.bind(failed.test.target)).testing, gradle)
+            val archived = success(testing.retainedTests(matrix)).single()
+            assertEquals(failed.test.id, archived.test.id)
+            assertEquals(failed.test.suite, archived.test.suite)
+            assertEquals(failed.test.target, archived.test.target)
+            assertEquals(failed.build?.receiptId, archived.build?.receiptId)
+            assertEquals(failed.build?.identity, archived.build?.identity)
+            assertEquals(cell.matrixId, archived.native?.matrixId)
+            assertEquals(cell.cellId, archived.native?.cellId)
+            assertEquals(cell.assertions, archived.native?.assertions)
+            val invalid =
+                listOf(
+                    matrix.copy(identity = ""),
+                    matrix.copy(format = "jvm-class-archive"),
+                    matrix.copy(receiptId = null),
+                )
+            for (other in invalid) {
+                assertEquals("testing.matrix", failure(testing.retainedTests(other)))
+            }
+        }
+    }
+
+    private fun failure(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code
 
     private fun assertRetryRejected(
         operation: Operation<TestRunResult>,
