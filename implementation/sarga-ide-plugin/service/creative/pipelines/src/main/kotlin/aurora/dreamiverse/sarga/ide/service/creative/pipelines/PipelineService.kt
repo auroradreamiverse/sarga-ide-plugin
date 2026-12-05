@@ -1,14 +1,18 @@
 package aurora.dreamiverse.sarga.ide.service.creative.pipelines
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineConversionSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelinePort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkPipelineAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -70,6 +74,18 @@ class PipelineService(
         if (!selected(request) || !validRunSelection(request)) return PipelineOperation.rejected(wrongSelection())
         return PipelineOperation(sdk.run(request), request, projector)
     }
+
+    override fun validateSource(source: PipelineSourceSelection): Result<List<Diagnostic>> = sdk.validateSource(source)
+
+    override fun convertSource(
+        selection: PipelineConversionSelection,
+        grant: ActionGrant,
+    ): Result<ArtefactRef> =
+        if (selection.isApprovedBy(grant)) {
+            sdk.convertSource(selection, grant)
+        } else {
+            unapproved()
+        }
 
     private fun validRunSelection(request: PipelineRequest): Boolean {
         val named = request.inputBindings.orEmpty()
