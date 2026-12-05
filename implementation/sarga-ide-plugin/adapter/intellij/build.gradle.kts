@@ -102,6 +102,10 @@ tasks.named<VerifyPluginTask>("verifyPlugin") {
     archiveFile.set(verifiedArchive)
     if (verificationReports.isPresent) verificationReportsDirectory.set(layout.dir(verificationReports))
 }
+tasks.withType<Test>().configureEach {
+    systemProperty("java.awt.headless", "true")
+}
+
 tasks.named<Test>("test") {
     if (suppliedArchive.isPresent) {
         inputs.file(suppliedArchive)

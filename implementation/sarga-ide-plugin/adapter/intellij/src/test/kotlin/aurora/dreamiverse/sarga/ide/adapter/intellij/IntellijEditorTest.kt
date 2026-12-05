@@ -18,12 +18,14 @@ import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ui.UIUtil
 import org.jdom.Element
+import java.awt.GraphicsEnvironment
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipFile
 
 class IntellijEditorTest : BasePlatformTestCase() {
     fun testSargaFileTypeProvidesNativePsiAndRegisteredActions() {
+        assertTrue("The IntelliJ platform fixture must run headless.", GraphicsEnvironment.isHeadless())
         val content = "val ringRadius = 7"
         val file = myFixture.configureByText("ring.sarga", content)
 

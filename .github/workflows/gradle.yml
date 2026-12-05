@@ -58,13 +58,10 @@ jobs:
         if: inputs.stage == 'quality'
         run: python -m sarga_ci tool actionlint .github/workflows/*.yml
       - name: Run Gradle stage
-        if: inputs.stage != 'coverage' && inputs.stage != 'integration'
+        if: inputs.stage != 'coverage'
         env:
           GRADLE_STAGE: ${{ inputs.stage }}
         run: python -m sarga_ci gradle "$GRADLE_STAGE"
-      - name: Run integrations with a native editor display
-        if: inputs.stage == 'integration'
-        run: xvfb-run -a python -m sarga_ci gradle integration
       - name: Test release planning against Git repositories
         if: inputs.stage == 'unit'
         run: python -m unittest discover -s .github/workflows/tests

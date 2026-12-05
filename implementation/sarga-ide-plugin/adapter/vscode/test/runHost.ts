@@ -41,8 +41,10 @@ async function main(): Promise<void> {
             const [cli, ...arguments_] = resolveCliArgsFromVSCodeExecutablePath(vscodeExecutablePath, {
                 reuseMachineInstall: true,
             });
-            const outcome = await execute(cli, [...arguments_, ...isolated, "--install-extension", vsix, "--force"],
-                { timeout: 60_000 });
+            const outcome = await execute(cli, [...arguments_, ...isolated, "--install-extension", vsix, "--force"], {
+                env: { ...process.env, DONT_PROMPT_WSL_INSTALL: "1" },
+                timeout: 60_000,
+            });
             console.log(outcome.stdout.trim());
             const installed = (await readdir(extensions, { withFileTypes: true })).filter(
                 entry => entry.isDirectory() && entry.name.startsWith("auroradreamiverse.sarga-ide-plugin-")
@@ -64,10 +66,9 @@ async function main(): Promise<void> {
 }
 
 async function downloadedEditor(): Promise<string> {
-    const executable = await downloadAndUnzipVSCode({
-        version: supportedEditor,
-        cachePath: resolve("build/vscode-host"),
-    });
+    const cachePath = resolve("build/vscode-host");
+    await mkdir(cachePath, { recursive: true });
+    const executable = await downloadAndUnzipVSCode({ version: supportedEditor, cachePath });
     try {
         await access(executable);
         return executable;
