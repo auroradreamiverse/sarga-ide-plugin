@@ -75,9 +75,13 @@ internal class IntellijEvidenceViews(private val project: Project) {
 
     suspend fun media(title: String, view: MediaView) {
         val resource = view.resource?.takeIf { it.scheme == "file" }?.let(Path::of)
-        val image = if (resource != null && Files.isRegularFile(resource) && view.kind.startsWith("image")) {
-            withContext(Dispatchers.IO) { ImageIcon(resource.toString()) }
-        } else null
+        val isImage = view.kind.startsWith("image") || view.preview?.format in imageFormats
+        val image =
+            if (resource != null && Files.isRegularFile(resource) && isImage) {
+                withContext(Dispatchers.IO) { ImageIcon(resource.toString()) }
+            } else {
+                null
+            }
         withContext(Dispatchers.EDT) {
             val text = describe(view.source, view.metadata + view.settings, view.diagnostics, view.variants)
             val layout = JPanel(BorderLayout())
@@ -119,6 +123,8 @@ internal class IntellijEvidenceViews(private val project: Project) {
     }
 
     companion object {
+        private val imageFormats = setOf("png", "jpg", "jpeg", "gif", "bmp")
+
         fun describe(
             ref: ArtefactRef,
             fields: Map<String, String> = emptyMap(),

@@ -63,7 +63,10 @@ internal class IntellijMediaViews(
         val pass =
             view.metadata["pass"] ?: requests.text("Saved Render Product", "Enter the declared product ID.")
                 ?: return null
-        val profile = checkNotNull(view.profile) { "Sarga did not report the saved render profile." }
+        val profile =
+            checkNotNull(view.profile ?: view.metadata["profileId"]) {
+                "Sarga did not report the saved render profile."
+            }
         val input = requests.text("Saved Frame", "Enter the frame ordinal within $pass.", "0")
         return input?.let {
             val ordinal =
