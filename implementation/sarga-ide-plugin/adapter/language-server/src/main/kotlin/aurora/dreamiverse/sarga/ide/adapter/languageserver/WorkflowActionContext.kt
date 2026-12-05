@@ -10,7 +10,7 @@ internal class WorkflowActionContext(
     private val operations: WorkflowOperations,
     clients: SargaClientComposition,
 ) {
-    private val pipelines = PipelineActionChoices(clients, workspaces)
+    private val pipelines = PipelineActionChoices(clients, PipelineSourceScopes(workspaces))
     private val tests = TestActionChoices(clients)
     private val runtime = RuntimeActionChoices(clients.execution)
 

@@ -311,6 +311,37 @@ TestContextSelection: "TestContextSelection" {
   "+ suite: Boolean": ""
 }
 
+PipelineSourceQuery: "PipelineSourceQuery" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ workspace: WorkspaceRef": ""
+  "+ source: PipelineSourceSelection": ""
+}
+PipelineSourceInspection: "PipelineSourceInspection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ source: PipelineSourceSelection": ""
+  "+ workspace: WorkspaceRef": ""
+  "+ text: String": ""
+}
+PipelineConversionReview: "PipelineConversionReview" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ selection: PipelineConversionSelection": ""
+  "+ sdk: String": ""
+  "+ approvalFingerprint: String": ""
+}
+PipelineSourceBinding: "PipelineSourceBinding" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ workspace: WorkspaceRef": ""
+  "+ project: WorkspaceRef?": ""
+  "+ path: Path": ""
+  "+ sdk: String": ""
+}
+PipelineSourceQuery -> PipelineSourceInspection: "reads selected bytes"
+PipelineSourceQuery -> PipelineSourceBinding: "resolves workspace and SDK"
+
 ContextualWorkflowChoice: "ContextualWorkflowChoice" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}

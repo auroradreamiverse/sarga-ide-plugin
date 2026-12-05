@@ -3,23 +3,15 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceFormat
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceSelection
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
-import java.io.IOException
-import java.io.OutputStream
-import java.nio.file.Files
-import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
-import java.security.DigestInputStream
-import java.security.MessageDigest
-import java.util.HexFormat
 
 /** Keeps contextual pipeline actions bound to the exact saved definition and selected graph stage. */
 internal class PipelineActionChoices(
     private val clients: SargaClientComposition,
-    private val workspaces: SargaWorkspaceService,
+    private val sources: PipelineSourceScopes,
 ) {
     fun resolve(
         selection: PipelineContextSelection,
@@ -37,7 +29,7 @@ internal class PipelineActionChoices(
                 workspaceFailure("actions.pipeline", "Select the exact pipeline registration for this target.")
             }
 
-            !currentSource(path, root, request.pipeline.identity) -> {
+            !matchesPipelineSource(path, root, request.pipeline.identity) -> {
                 workspaceFailure("pipeline.source-changed", "Choose the current saved pipeline definition.")
             }
 
@@ -107,63 +99,33 @@ internal class PipelineActionChoices(
         expected: WorkspaceRef?,
         source: PipelineSourceSelection,
         selection: ActionWorkflowSelection,
-    ): Result<ActionContextResult> {
-        val path =
-            localPath(source.uri)
-                ?: return workspaceFailure(
-                    "actions.pipeline-source",
-                    "Select an exact saved local pipeline definition.",
-                )
-        val project = workspaces.projectFor(source.uri)
-        val root = project?.let { Path.of(it.workspace.root) } ?: path.parent
-        val workspace = root?.let { project?.workspace ?: WorkspaceRef("pipeline-source:${it.toUri()}", it.toUri(), 0) }
-        return when {
-            root == null || workspace == null -> {
-                workspaceFailure("actions.pipeline-source", "Select a local pipeline directory.")
+    ): Result<ActionContextResult> =
+        when (val scoped = sources.resolve(source, expected)) {
+            is Result.Failure -> {
+                scoped
             }
 
-            expected != null && expected != workspace -> {
-                staleDefinition()
-            }
-
-            !currentSource(path, root, source.contentDigest) -> {
-                workspaceFailure("pipeline.source-changed", "Choose the current saved pipeline definition.")
-            }
-
-            else -> {
-                publishStandalone(project, workspace, source, selection)
+            is Result.Success -> {
+                val binding = scoped.value
+                val availability = clients.pipelineSourceActions(binding.workspace, binding.sdk)
+                val options = standaloneChoices(source, binding, availability)
+                if (sources.isCurrent(binding, source)) {
+                    val scope = ActionContextScope(binding.project, source.uri, null, null, null, workflow = selection)
+                    Result.success(ActionContextResult(scope, options))
+                } else {
+                    stalePipelineWorkspace()
+                }
             }
         }
-    }
-
-    private fun publishStandalone(
-        project: ProjectSnapshot?,
-        workspace: WorkspaceRef,
-        source: PipelineSourceSelection,
-        selection: ActionWorkflowSelection,
-    ): Result<ActionContextResult> {
-        val target = project?.let { it.active ?: it.targets.firstOrNull()?.ref }
-        val sdk = target?.sdk ?: "sarga"
-        val options = standaloneChoices(source, workspace, clients.pipelineSourceActions(workspace, sdk))
-        return if (project != null && workspaces.current(project.workspace) is Result.Failure) {
-            staleDefinition()
-        } else {
-            val scope = ActionContextScope(project?.workspace, source.uri, null, null, null, workflow = selection)
-            Result.success(ActionContextResult(scope, options))
-        }
-    }
-
-    private fun staleDefinition(): Result.Failure =
-        workspaceFailure("actions.workspace-stale", "Select the current workspace revision for this definition.")
 
     private fun standaloneChoices(
         source: PipelineSourceSelection,
-        workspace: WorkspaceRef,
+        binding: PipelineSourceBinding,
         availability: Result<Set<PipelineSourceAction>>,
     ): List<ContextualAction> {
         val choices = (availability as? Result.Success)?.value.orEmpty()
         val problem = (availability as? Result.Failure)?.diagnostics?.firstOrNull()
-        val selection = ContextualWorkflowChoice(pipelineSource = source, pipelineWorkspace = workspace)
+        val selection = ContextualWorkflowChoice(pipelineSource = source, pipelineWorkspace = binding.workspace)
         val display = Path.of(source.uri).fileName.toString()
         val inspect = ContextualActionCandidate(display, workflow = selection)
         val validate =
@@ -173,15 +135,19 @@ internal class PipelineActionChoices(
                         PipelineSourceAction.VALIDATE in choices
                     },
             )
+        val conversionProblem =
+            problem
+                ?: noSelection("an SDK with standalone pipeline conversion").takeUnless {
+                    PipelineSourceAction.CONVERT in
+                        choices
+                }
+                ?: pipelineConversionPrerequisite(binding)
         val convert =
             PipelineSourceFormat.entries.map { format ->
                 ContextualActionCandidate(
                     format.id,
                     workflow = selection.copy(pipelineFormat = format),
-                    diagnostic =
-                        problem ?: noSelection("an SDK with standalone pipeline conversion").takeUnless {
-                            PipelineSourceAction.CONVERT in choices
-                        },
+                    diagnostic = conversionProblem,
                 )
             }
         return listOf(
@@ -190,24 +156,4 @@ internal class PipelineActionChoices(
             action("pipeline.convert", "Convert Pipeline", convert),
         )
     }
-
-    private fun currentSource(
-        path: Path?,
-        root: Path,
-        identity: String,
-    ): Boolean =
-        try {
-            val local = path?.takeIf { it.startsWith(root) && Files.isRegularFile(it, NOFOLLOW_LINKS) }
-            if (local != null && local.toRealPath() == local) {
-                val digest = MessageDigest.getInstance("SHA-256")
-                Files.newInputStream(local, NOFOLLOW_LINKS).use { input ->
-                    DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream())
-                }
-                HexFormat.of().formatHex(digest.digest()) == identity
-            } else {
-                false
-            }
-        } catch (_: IOException) {
-            false
-        }
 }

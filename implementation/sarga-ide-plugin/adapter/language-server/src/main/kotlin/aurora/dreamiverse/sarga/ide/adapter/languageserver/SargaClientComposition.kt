@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.client.authoring.AuthoringClient
 import aurora.dreamiverse.sarga.ide.client.creative.CreativeClient
+import aurora.dreamiverse.sarga.ide.client.creative.PipelineSourceClient
 import aurora.dreamiverse.sarga.ide.client.creative.ShotPreviewFlow
 import aurora.dreamiverse.sarga.ide.client.delivery.DeliveryClient
 import aurora.dreamiverse.sarga.ide.client.execution.DebugAttachFlow
@@ -15,6 +16,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.IdeClients
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
@@ -109,6 +111,15 @@ class SargaClientComposition internal constructor(
         when (val provider = sdk.pipelineSources(workspace, sdkSelection)) {
             is Result.Failure -> provider
             is Result.Success -> Result.success(provider.value.sourceActions)
+        }
+
+    internal fun pipelineSourceClient(
+        workspace: WorkspaceRef,
+        sdkSelection: String,
+    ): Result<PipelineSourceClientApi> =
+        when (val provider = sdk.pipelineSources(workspace, sdkSelection)) {
+            is Result.Failure -> provider
+            is Result.Success -> Result.success(PipelineSourceClient(PipelineService(provider.value)))
         }
 
     internal fun sourceRunEntries(

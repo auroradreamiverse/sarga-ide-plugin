@@ -32,6 +32,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineConversionSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
@@ -472,6 +473,7 @@ internal fun <T> LinkedBlockingQueue<T>.next(): T =
 internal interface TestServer :
     LanguageServer,
     CreativeAssetRequests,
+    StandalonePipelineRequests,
     StoryboardPreviewRequests,
     VerificationRequests,
     TestProjectRequests,
@@ -593,6 +595,24 @@ internal interface CreativeAssetRequests {
 
     @JsonRequest("sarga/pipelines/run")
     fun runPipeline(request: WorkflowRequest<PipelineRequest>): CompletableFuture<WorkflowReply<PipelineRun>>
+}
+
+internal interface StandalonePipelineRequests {
+    @JsonRequest("sarga/pipelines/inspectSource")
+    fun inspectPipelineSource(query: PipelineSourceQuery): CompletableFuture<WorkflowReply<PipelineSourceInspection>>
+
+    @JsonRequest("sarga/pipelines/validateSource")
+    fun validatePipelineSource(query: PipelineSourceQuery): CompletableFuture<WorkflowReply<List<Diagnostic>>>
+
+    @JsonRequest("sarga/pipelines/previewConversion")
+    fun previewPipelineConversion(
+        selection: PipelineConversionSelection,
+    ): CompletableFuture<WorkflowReply<PipelineConversionReview>>
+
+    @JsonRequest("sarga/pipelines/convertSource")
+    fun convertPipelineSource(
+        request: Confirmed<PipelineConversionReview>,
+    ): CompletableFuture<WorkflowReply<ArtefactRef>>
 }
 
 internal interface StoryboardPreviewRequests {

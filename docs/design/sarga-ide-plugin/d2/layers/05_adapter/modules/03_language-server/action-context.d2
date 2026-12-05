@@ -104,6 +104,24 @@ PipelineActionChoices: "PipelineActionChoices" {
   "+ standalone(workspace, source, selection)": ""
 }
 
+PipelineDefinitionDispatch: "PipelineDefinitionDispatch" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ inspect(query)": ""
+  "+ validate(query)": ""
+  "+ previewConversion(selection)": ""
+  "+ convert(review, grant)": ""
+}
+PipelineSourceScopes: "PipelineSourceScopes" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(source, expected)": ""
+  "+ isCurrent(previous, source)": ""
+}
+SargaWorkflowRequests -> PipelineDefinitionDispatch: "dispatches saved definitions"
+PipelineActionChoices -> PipelineSourceScopes: "resolves menu scope"
+PipelineDefinitionDispatch -> PipelineSourceScopes: "rechecks the saved definition"
+
 TestActionChoices: "TestActionChoices" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}

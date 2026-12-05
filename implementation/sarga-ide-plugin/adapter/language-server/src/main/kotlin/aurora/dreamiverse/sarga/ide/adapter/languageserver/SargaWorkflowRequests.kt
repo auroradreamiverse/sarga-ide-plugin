@@ -20,6 +20,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineConversionSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -54,6 +55,7 @@ internal class SargaWorkflowRequests(
     private val sourceLineage: SourceLineageReader,
 ) {
     private val projectViews = ProjectViewPages(workspaces, sourceLineage)
+    private val pipelineDefinitions = PipelineDefinitionDispatch(clients, PipelineSourceScopes(workspaces))
     private val preparation = ActionPreparation(clients.project, workspaces, actionContext, sourceLineage)
 
     @JsonRequest("actions/context")
@@ -215,6 +217,22 @@ internal class SargaWorkflowRequests(
     @JsonRequest("artefacts/project")
     fun projectArtefact(request: ArtefactProjectionQuery) =
         operations.read { creative(request.ref.target) { it.project(request) } }
+
+    @JsonRequest("pipelines/inspectSource")
+    fun inspectPipelineSource(query: PipelineSourceQuery) =
+        operations.readCancellable { pipelineDefinitions.inspect(query) }
+
+    @JsonRequest("pipelines/validateSource")
+    fun validatePipelineSource(query: PipelineSourceQuery) =
+        operations.readCancellable { pipelineDefinitions.validate(query) }
+
+    @JsonRequest("pipelines/previewConversion")
+    fun previewPipelineConversion(selection: PipelineConversionSelection) =
+        operations.readCancellable { pipelineDefinitions.previewConversion(selection) }
+
+    @JsonRequest("pipelines/convertSource")
+    fun convertPipelineSource(request: Confirmed<PipelineConversionReview>) =
+        operations.readCancellable { pipelineDefinitions.convert(request.selection, request.grant) }
 
     @JsonRequest("pipelines/discover")
     fun pipelines(request: PipelineQuery) = operations.read { creative(request.target) { it.discoverPipelines(request) } }

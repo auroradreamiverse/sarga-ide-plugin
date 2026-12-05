@@ -145,7 +145,7 @@ class ActionContextLanguageServerIntegrationTest {
                     ?.pipelineSource,
             )
             val convert = context.actions.single { it.id == "pipeline.convert" }
-            assertNull(convert.diagnostic)
+            assertEquals("pipeline.project-required", convert.diagnostic?.code)
             assertEquals(PipelineSourceFormat.entries, convert.candidates.map { it.workflow?.pipelineFormat })
             assertFalse(Files.exists(folder.resolve("build")))
 
