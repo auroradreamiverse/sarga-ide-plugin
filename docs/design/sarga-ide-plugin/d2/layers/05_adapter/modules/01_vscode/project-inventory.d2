@@ -39,6 +39,13 @@ ProjectTreeInventory: {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ read(section, target, cursor, token)": ""
 }
+VsCodeTargetDetails: {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ bind()": ""
+  "- open(location)": ""
+  "- browseCompiled(targets)": ""
+}
 InventoryEntry: {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
@@ -62,3 +69,7 @@ ProjectTreeInventory -> InventoryEntry: "projects SDK reply"
 ProjectTreeInventory -> InventorySection: "routes read"
 ProjectTreeInventory -> SargaRequests: "reads current inventories"
 VsCodeRunDebugViews -> VsCodeProjectTree: "updates active run branches"
+VsCodeAdapter -> VsCodeTargetDetails: "binds Inspect Target"
+VsCodeTargetDetails -> ProjectTreeSelection: "keeps clicked project, module or target"
+VsCodeTargetDetails -> SargaRequests: "reads current project and verified archive"
+VsCodeTargetDetails -> ReadOnlyViews: "shows target facts and source links"

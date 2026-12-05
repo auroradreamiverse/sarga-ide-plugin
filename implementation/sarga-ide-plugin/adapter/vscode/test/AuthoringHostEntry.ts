@@ -17,6 +17,7 @@ export async function activate(): Promise<void> {
         assert.ok(project && authored && portFile && plugin);
         await plugin.activate();
         await verifyProjectTree(project.uri, portFile);
+        await verifyTargetInspection(project.uri);
         await verifySdkAuthoring(project.uri, vscode.Uri.file(authored), portFile);
         await verifyModuleScaffolding(project.uri, portFile);
         if (lotus) await verifyCreativeWorkflow(lotus.uri, portFile);
@@ -42,6 +43,24 @@ async function verifyProjectTree(project: vscode.Uri, portFile: string): Promise
         await assertSargaTreeItem(portFile, "Pipelines", true);
         await assertSargaTreeItem(portFile, pipeline);
     }
+    await assert.rejects(access(join(project.fsPath, ".gradle")), { code: "ENOENT" });
+}
+
+async function verifyTargetInspection(project: vscode.Uri): Promise<void> {
+    const unrelated = await vscode.workspace.openTextDocument({ language: "plaintext" });
+    await vscode.window.showTextDocument(unrelated);
+    const declaration = vscode.Uri.joinPath(project, "sarga.project.json");
+    await vscode.commands.executeCommand("sarga.inspectTarget", declaration);
+    const report = vscode.window.activeTextEditor?.document;
+    assert.equal(report?.uri.scheme, "sarga-evidence");
+    assert.ok(report);
+    const text = report.getText();
+    assert.ok(text.includes("Kotlin syntax"));
+    assert.ok(text.includes(": · main"));
+    assert.match(text, /SDK: sarga · [a-f0-9]{12,}/u);
+    assert.ok(text.includes("JVM dependency: org.joml:joml:1.10.8 (runtime)"));
+    const links = await vscode.commands.executeCommand<vscode.DocumentLink[]>("vscode.executeDocumentLinkProvider", report.uri);
+    assert.ok(links.some(link => link.target?.toString() === declaration.toString()));
     await assert.rejects(access(join(project.fsPath, ".gradle")), { code: "ENOENT" });
 }
 

@@ -14,7 +14,7 @@ export async function verifyProjectReviews(root: vscode.Uri, portFile: string): 
     };
     const model: TargetModel = {
         ref: target, sources: [], outputs: [], capabilities: { available: [], unavailable: {}, revision: target.graphFingerprint },
-        buildActions: [], buildActionDiagnostics: [],
+        dependencies: [], profileIds: [], buildActions: [], buildActionDiagnostics: [],
     };
     const project: ProjectSnapshot = { workspace, dialect: "KOTLIN", targets: [model], problems: [] };
     let change: ProjectChange | undefined = { root: workspace.root, needsImport: true, diagnostics: [] };

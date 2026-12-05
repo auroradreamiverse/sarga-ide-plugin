@@ -30,10 +30,20 @@ export interface CapabilitySet {
     readonly revision: string;
 }
 
+export interface DependencyView {
+    readonly coordinate: string;
+    readonly kind: string;
+    readonly sources?: string;
+    readonly binary?: ArtefactRef;
+    readonly scope?: string;
+}
+
 export interface TargetModel {
     readonly ref: TargetRef;
     readonly sources: readonly string[];
     readonly outputs: readonly string[];
+    readonly dependencies: readonly DependencyView[];
+    readonly profileIds: readonly string[];
     readonly capabilities: CapabilitySet;
     readonly kind?: string;
     readonly resourceOnly?: boolean;

@@ -21,6 +21,9 @@ export async function verifyAuthoringHost(
         targets: [{
             id: ":main", kind: "MODEL", providerClass: "example.MainModel",
             sourceRoots: [{ id: "main", sargaRoot: "src/main/sarga", kotlinRoot: "src/main/kotlin" }],
+            runtimeLibraries: [{
+                kind: "jvmModule", coordinate: { group: "org.joml", module: "joml", version: "1.10.8" },
+            }],
         }],
     }));
     const reference = process.env.SARGA_REFERENCE_CHECKOUT;
