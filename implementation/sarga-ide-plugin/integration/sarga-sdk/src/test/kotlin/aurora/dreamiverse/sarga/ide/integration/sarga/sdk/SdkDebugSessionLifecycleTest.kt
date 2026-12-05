@@ -25,6 +25,7 @@ import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -353,6 +354,72 @@ class SdkDebugSessionLifecycleTest {
         assertEquals(native.required("binding"), replay.payload(1).required("binding"))
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["native denial", "foreign session", "unconfirmed detach"])
+    fun retainsTheOriginalDebuggerUntilItsDetachIsConfirmed(reason: String) {
+        queueAttachPlan()
+        queueAttachment(native)
+        val active = (result(debugger.attach(request())) as Result.Success).value
+        if (reason == "native denial") {
+            replay.fail("debug.control", "DEBUG_SESSION_BUSY")
+        } else {
+            val response =
+                if (reason == "foreign session") {
+                    detachReply("another-course-session")
+                } else {
+                    detachReply(active.sessionId).put("state", "active")
+                }
+            replay.respond("debug.control", response)
+        }
+
+        val denied = debugger.detach(run) as Result.Failure
+
+        assertEquals(
+            if (reason ==
+                "native denial"
+            ) {
+                "DEBUG_SESSION_BUSY"
+            } else {
+                "sdk.debug-detach"
+            },
+            denied.diagnostics.single().code,
+        )
+        replay.respond("debug.control", detachReply(active.sessionId))
+        assertTrue(debugger.detach(run) is Result.Success)
+        assertEquals(active.sessionId, sdkIdeText(replay.payload(3), "sessionId"))
+        assertEquals(active.sessionId, sdkIdeText(replay.payload(4), "sessionId"))
+        assertEquals("sdk.debug-stale", (debugger.detach(run) as Result.Failure).diagnostics.single().code)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["provider failure", "terminal without exit"])
+    fun keepsTheOriginalDebugSessionAvailableAfterAnUnconfirmedObservationEnd(reason: String) {
+        queueAttachPlan()
+        queueAttachment(native)
+        val attached = (result(debugger.attach(request())) as Result.Success).value
+        if (reason == "provider failure") {
+            val response = sdkIdeJson.createObjectNode().put("type", "terminal").put("status", "rejected")
+            response
+                .putArray("diagnostics")
+                .addObject()
+                .put("code", "DEBUG_CURSOR_EXPIRED")
+                .put("message", "The last Course checkpoint expired.")
+            replay.records("debug.observe", listOf(response), 2)
+        } else {
+            replay.records("debug.observe", listOf(page(0, true)), 0)
+        }
+
+        val observed = failure(debugger.observe(DebugSessionRef(run, attached.sessionId)))
+
+        assertEquals(
+            if (reason == "provider failure") "DEBUG_CURSOR_EXPIRED" else "sdk.operation",
+            observed.diagnostics.single().code,
+        )
+        replay.respond("debug.control", detachReply(attached.sessionId))
+        assertTrue(debugger.detach(run) is Result.Success)
+        assertEquals(attached.sessionId, sdkIdeText(replay.payload(4), "sessionId"))
+    }
+
     private fun queueAttachPlan() = replay.respond("run.plan", attachmentPlan())
 
     private fun attachmentPlan(): ObjectNode {
@@ -401,7 +468,7 @@ class SdkDebugSessionLifecycleTest {
         return value
     }
 
-    private fun detachReply(session: String): JsonNode =
+    private fun detachReply(session: String): ObjectNode =
         sdkIdeJson
             .createObjectNode()
             .put("action", "detach")

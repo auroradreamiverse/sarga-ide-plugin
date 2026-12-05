@@ -268,6 +268,62 @@ class SdkSavedReceiptInventoryTest {
         assertEquals("previewCapabilities", sdkIdeText(replay.payload(0).required("projection"), "kind"))
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["foreign workspace", "standalone output", "missing project declaration"])
+    fun requiresAnExactSdkWorkspaceAndReceiptBeforeProjectingTheBeaconAsset(reason: String) {
+        val subject =
+            when (reason) {
+                "foreign workspace" -> {
+                    val workspace = replay.target.workspace
+                    val next = workspace.copy(revision = workspace.revision + 1)
+                    selected.copy(target = replay.target.copy(workspace = next))
+                }
+
+                "standalone output" -> {
+                    selected.copy(receiptId = null)
+                }
+
+                else -> {
+                    Files.delete(replay.scope.root.resolve("sarga.project.json"))
+                    selected
+                }
+            }
+
+        val result = replay.channel.artefacts.project(ArtefactProjectionQuery(subject, "previewCapabilities"))
+
+        val expected = if (reason == "foreign workspace") "artefact.workspace" else "artefact.projection-unavailable"
+        assertEquals(expected, failure(result))
+        assertEquals(0L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["receipt removed", "malformed projection", "foreign digest"])
+    fun preservesAProjectionFailureForTheExactCourseReceipt(reason: String) {
+        val provider = replay.channel.artefacts
+        when (reason) {
+            "receipt removed" -> {
+                replay.fail("receipts.open", "RECEIPT_NOT_FOUND")
+            }
+
+            "malformed projection" -> {
+                opened.putObject("projection").put("kind", "unexpected")
+                replay.respond("receipts.open", opened)
+            }
+
+            else -> {
+                (opened.required("receipt") as ObjectNode).put("digest", "0".repeat(64))
+                replay.respond("receipts.open", opened)
+            }
+        }
+
+        val result = provider.project(ArtefactProjectionQuery(selected, "previewCapabilities"))
+
+        assertEquals(if (reason == "receipt removed") "RECEIPT_NOT_FOUND" else "artefact.projection", failure(result))
+        assertEquals(selected.receiptId, sdkIdeText(replay.payload(0), "receiptId"))
+        assertEquals(selected.identity, sdkIdeText(replay.payload(0), "expectedDigest"))
+        assertEquals(1L, replay.requestCount())
+    }
+
     private fun <T> value(result: Result<T>): T = (result as Result.Success).value
 
     private fun failure(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code

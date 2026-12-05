@@ -246,6 +246,28 @@ class SdkCoursePipelineReviewTest {
         assertTrue(sent.required("review").sdkText("authorizationRef").isNotBlank())
     }
 
+    @Test
+    fun retainsTheExactExplicitProfileAndInputReceiptsInAPackageAdmission() {
+        val profile = "unreal-editor"
+        val current = pinned(fixture.required("graph"), nativeScope) as ObjectNode
+        current.put("profileId", profile)
+        replay.respond("pipeline.graph", current)
+        replay.respond("receipts.open", projectReceipt)
+        replay.respond("receipts.open", contentReceipt)
+        replay.fail("pipeline.start", "PIPELINE_PROFILE_UNAVAILABLE")
+
+        assertEquals("PIPELINE_PROFILE_UNAVAILABLE", denied(review.copy(profile = profile)))
+
+        assertEquals(profile, sdkIdeText(replay.payload(0), "profileId"))
+        val admission = replay.payload(3)
+        assertEquals(profile, sdkIdeText(admission, "profileId"))
+        assertEquals(review.graphRevision, sdkIdeText(admission, "graphRevision"))
+        assertEquals(
+            review.inputBindings.getValue("project").receiptId,
+            sdkIdeText(admission.required("inputBindings"), "project"),
+        )
+    }
+
     private fun pinned(
         page: JsonNode,
         scope: Map<String, String>,

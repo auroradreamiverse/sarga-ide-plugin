@@ -6,11 +6,13 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -363,6 +365,101 @@ class SdkRunPlanningTest {
         val decisions = attempts.map { it.get(30, TimeUnit.SECONDS) }
         assertEquals(setOf("COURSE_DESTINATION_REJECTED", "sdk.run-review"), decisions.toSet())
         assertEquals(5L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["original review", "changed build", "changed destination", "changed entry", "changed role"])
+    fun requiresExactPreviousInputsBeforeDispatchingAnSdkRestart(reason: String) {
+        val runs = SdkNativeRuns(replay.channel)
+        val original = reviewed()
+        val previous = recordedRun(original)
+        val previousReview =
+            when (reason) {
+                "changed build" -> {
+                    original.copy(
+                        plan = original.plan.copy(resolvedBuild = build.copy(identity = "0".repeat(64))),
+                    )
+                }
+
+                "changed destination" -> {
+                    original.copy(
+                        plan =
+                            original.plan.copy(
+                                destination = original.plan.destination.copy(id = "other-destination"),
+                            ),
+                    )
+                }
+
+                "changed entry" -> {
+                    original.copy(entry = ":course-server")
+                }
+
+                "changed role" -> {
+                    original.copy(role = "server")
+                }
+
+                else -> {
+                    original
+                }
+            }
+        runs.launched.record(previous, previousReview)
+        val selection = launchApprovedRequest().copy(restartOf = previous)
+        replay.respond("receipts.open", opened)
+        replay.respond("run.plan", course)
+        val approved = successes(runs.resolve(selection))
+        replay.respond("receipts.open", opened)
+        replay.respond("run.destinations.list", page(course.required("destination")))
+        if (reason == "original review") replay.fail("run.control", "RUN_CONTROL_STALE")
+
+        val result = terminal(runs.launch(approved, selection.grant)) as Result.Failure
+
+        if (reason == "original review") {
+            assertEquals("RUN_CONTROL_STALE", result.diagnostics.single().code)
+            assertEquals("restart", sdkIdeText(replay.payload(6), "action"))
+            assertEquals(previous.nativeRunId, sdkIdeText(replay.payload(6), "runId"))
+            assertEquals(previous.role, sdkIdeText(replay.payload(6), "roleId"))
+        } else {
+            assertEquals(
+                "Restart requires the original build, destination, entry and role.",
+                result.diagnostics.single().message,
+            )
+            assertEquals(6L, replay.requestCount())
+        }
+    }
+
+    @Test
+    fun restoresTheExactPreviousInputsWithoutCarryingOverApproval() {
+        val original = reviewed()
+        val previous = recordedRun(original)
+        val runs = SdkNativeRuns(replay.channel)
+        runs.launched.record(previous, original)
+
+        val recovered = successes(runs.inputs(previous))
+
+        assertEquals(original.plan.request.build, recovered.build)
+        assertEquals(original.plan.request.roles, recovered.roles)
+        assertFalse(recovered.grant.trusted)
+        assertTrue(recovered.grant.confirmation.isEmpty())
+        assertFalse(recovered.debug)
+        assertNull(recovered.restartOf)
+        runs.clear()
+        assertEquals("sdk.run-review", failure(runs.inputs(previous)))
+        assertEquals(2L, replay.requestCount())
+    }
+
+    private fun recordedRun(original: SdkReviewedRun): RunRef {
+        val row = sdkObservationFixture("course-run-events.json").last().required("result")
+        return RunRef(
+            "course-launch",
+            build,
+            original.plan.destination.id,
+            original.role,
+            sdkIdeText(row, "processRef"),
+            sdkIdeText(row, "runId"),
+            sdkIdeText(row.required("operation"), "operationId"),
+            original.entry,
+            original.review,
+        )
     }
 
     private fun launchApprovedRequest(): LaunchRequest =

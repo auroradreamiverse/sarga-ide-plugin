@@ -297,6 +297,31 @@ class SdkEditorPreviewRepliesTest {
         assertTrue((preview as Result.Success).value.items.isEmpty())
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["unknown editor action", "missing hover cursor", "denied hover", "denied search"])
+    fun preservesNavigationUnavailabilityWithoutSubstitutingAnUnrelatedQuery(reason: String) {
+        val selected =
+            when (reason) {
+                "unknown editor action" -> SourceQuery(primary, "unsupportedNavigation", null, null, null, null)
+                "missing hover cursor" -> SourceQuery(primary, "hover", null, null, null, null)
+                "denied hover" -> SourceQuery(primary, "hover", 0, null, null, null)
+                else -> SourceQuery(primary, "workspaceSymbols", null, null, "roughnessFallback", null)
+            }
+        if (reason == "denied hover") replay.fail("editor.describe", "EDITOR_SOURCE_STALE")
+        if (reason == "denied search") replay.fail("editor.navigate", "EDITOR_SOURCE_STALE")
+
+        val result = assertInstanceOf<Result.Failure>(SdkEditorNavigation(replay.channel).navigate(selected))
+
+        val expected =
+            when (reason) {
+                "unknown editor action" -> "sdk.unsupported"
+                "missing hover cursor" -> "sdk.editor-navigation"
+                else -> "EDITOR_SOURCE_STALE"
+            }
+        assertEquals(expected, result.diagnostics.single().code)
+        assertEquals(if (reason.startsWith("denied")) 1L else 0L, replay.requestCount())
+    }
+
     @Test
     fun rejectsTheEditBeforeSendingACursorWithinAnEmoji() {
         val inside = primary.text.indexOf("🧪") + 1

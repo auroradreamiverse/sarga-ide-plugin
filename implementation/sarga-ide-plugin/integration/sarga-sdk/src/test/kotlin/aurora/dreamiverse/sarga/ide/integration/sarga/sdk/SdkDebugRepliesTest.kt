@@ -293,5 +293,35 @@ class SdkDebugRepliesTest {
         assertEquals(sdkIdeText(evidence, "unitId"), frame.sourceEvidence?.unitId)
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["relative file", "wrong syntax URI", "same reviewed file"])
+    fun showsOnlySourceLocationsThatResolveToOwnedFilesAtTheCourseStop(reason: String) {
+        val project = root.toRealPath()
+        val authoredPath = project.resolve("distance-assertions.sarga")
+        checkNotNull(javaClass.getResourceAsStream("/sdk-test-matrices/distance-assertions.sarga"))
+            .use { Files.copy(it, authoredPath) }
+        val stack = response("stack")
+        val evidence = stack.items("frames").first().required("source") as ObjectNode
+        evidence.put("buildFingerprint", current.run.sdkReview?.buildFingerprint)
+        evidence.put("generatedDigest", artefactDigest(authoredPath))
+        val locator =
+            when (reason) {
+                "relative file" -> authoredPath.fileName.toString()
+                "wrong syntax URI" -> "https://example.invalid/saved-distance.sarga"
+                else -> authoredPath.toUri().toASCIIString()
+            }
+        evidence.putObject("nativeLocation").put("file", locator).put("line", 1)
+        val source = SdkEditorDocument.readSaved(project, authoredPath.toUri(), null)
+        evidence.set<JsonNode>("authoredRange", sdkIdeJson.valueToTree(source.wireRange(Range(0, 0))))
+
+        val frame = replies.decode(current, command, "stack", stack).frames.first()
+
+        val same = reason == "same reviewed file"
+        assertEquals(authoredPath.toUri().takeIf { same }, frame.native?.uri)
+        assertEquals(authoredPath.toUri().takeUnless { same }, frame.authored?.uri)
+        assertNull(frame.mapping)
+        assertEquals(sdkIdeText(evidence, "unitId"), frame.sourceEvidence?.unitId)
+    }
+
     private fun response(action: String): ObjectNode = observed.required(action).deepCopy<ObjectNode>()
 }
