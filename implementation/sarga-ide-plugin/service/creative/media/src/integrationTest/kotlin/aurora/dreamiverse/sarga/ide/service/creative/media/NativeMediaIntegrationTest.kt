@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.service.creative.media
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
@@ -76,6 +77,7 @@ class NativeMediaIntegrationTest {
                     target.graphFingerprint,
                     "reviewed Preview app",
                 )
+            rejectsUnreviewedHandoffs(service, ReviewedMediaHandoff(plan, grant))
             val changed =
                 ReviewedMediaHandoff(plan.copy(review = review.copy(planRevision = "different-review")), grant)
             val failure = assertInstanceOf(Result.Failure::class.java, service.openMedia(changed))
@@ -109,6 +111,20 @@ class NativeMediaIntegrationTest {
             val failure =
                 assertInstanceOf(Result.Failure::class.java, service.preview(request.copy(savedFrame = plane)))
             assertEquals("RENDER_PRODUCT_REQUIRED", failure.diagnostics.single().code)
+            assertEquals("media.selection", failureCode(service.renderOptions(request)))
+            val render = ActionGrant(target.workspace, "media.render", true, target.graphFingerprint, "reviewed frame")
+            val rendered = service.render(request.copy(grant = render)).events().use { it.toList().single() }
+            assertEquals("media.selection", failureCode(checkNotNull(rendered.terminal)))
+
+            val invalidFrames = listOf(selection.copy(ordinal = -1), selection.copy(profile = ""))
+            for (frame in invalidFrames) {
+                val handoff = MediaHandoffSelection(source, frame)
+                assertEquals("media.selection", failureCode(service.mediaHandoff(handoff)))
+                assertEquals("media.selection", failureCode(service.preview(request.copy(savedFrame = frame))))
+            }
+            val validFrame = MediaHandoffSelection(source, selection)
+            val reviewed = success(service.mediaHandoff(validFrame))
+            assertEquals(validFrame, reviewed.selection)
         }
     }
 
@@ -156,6 +172,35 @@ class NativeMediaIntegrationTest {
             assertTrue(Files.isRegularFile(frame) && frame.startsWith(Path.of(output.uri)))
         }
     }
+
+    private fun rejectsUnreviewedHandoffs(
+        service: MediaService,
+        reviewed: ReviewedMediaHandoff,
+    ) {
+        val plan = reviewed.plan
+        val source = plan.selection.source
+        val missingTarget = plan.selection.copy(source = source.copy(target = null))
+        assertEquals("media.selection", failureCode(service.mediaHandoff(missingTarget)))
+        val missingIdentity = plan.selection.copy(source = source.copy(identity = ""))
+        assertEquals("media.selection", failureCode(service.mediaHandoff(missingIdentity)))
+        val unscoped = reviewed.copy(plan = plan.copy(selection = missingTarget))
+        assertEquals("media.selection", failureCode(service.openMedia(unscoped)))
+        val untrusted = reviewed.copy(grant = reviewed.grant.copy(trusted = false))
+        assertEquals("media.unapproved", failureCode(service.openMedia(untrusted)))
+        val unavailable = Diagnostic("sdk.unsupported", "error", "The retained tool is unavailable.", null, null, null)
+        val invalid =
+            listOf(
+                plan.copy(review = null),
+                plan.copy(tools = emptyList()),
+                plan.copy(prerequisites = listOf(unavailable)),
+            )
+        for (incomplete in invalid) {
+            assertEquals("media.handoff-review", failureCode(service.openMedia(reviewed.copy(plan = incomplete))))
+        }
+    }
+
+    private fun failureCode(result: Result<*>): String =
+        assertInstanceOf(Result.Failure::class.java, result).diagnostics.single().code
 
     private fun reviewedRender(
         service: MediaService,
