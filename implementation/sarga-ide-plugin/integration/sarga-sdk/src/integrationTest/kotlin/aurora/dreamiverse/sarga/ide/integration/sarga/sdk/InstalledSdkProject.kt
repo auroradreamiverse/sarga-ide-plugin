@@ -45,20 +45,21 @@ internal class InstalledSdkProject(
         arguments: List<String>,
     ): String {
         val transcript = Files.createTempFile(temporary, "sdk-fixture-", ".log")
+        val errors = Files.createTempFile(temporary, "sdk-fixture-", ".err")
         val builder =
             ProcessBuilder(arguments)
                 .directory(directory.toFile())
-                .redirectErrorStream(true)
                 .redirectOutput(transcript.toFile())
+                .redirectError(errors.toFile())
         builder.environment()["SARGA_HOME"] = sdk.parent.parent.toString()
         val child = builder.start()
         if (!child.waitFor(COMMAND_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
             child.descendants().use { processes -> processes.forEach(ProcessHandle::destroyForcibly) }
             child.destroyForcibly()
-            error("Preparing the SDK project timed out. ${Files.readString(transcript)}")
+            error("Preparing the SDK project timed out. ${Files.readString(transcript)}\n${Files.readString(errors)}")
         }
         val output = Files.readString(transcript)
-        check(child.exitValue() == 0) { output }
+        check(child.exitValue() == 0) { "$output\n${Files.readString(errors)}" }
         return output
     }
 

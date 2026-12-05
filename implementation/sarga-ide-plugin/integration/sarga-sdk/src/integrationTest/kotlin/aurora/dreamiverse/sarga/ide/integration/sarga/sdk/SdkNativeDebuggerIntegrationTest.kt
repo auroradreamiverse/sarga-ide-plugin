@@ -27,6 +27,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.concurrent.TimeUnit
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "SARGA_LOTUSRING_PROJECT", matches = ".+")
@@ -44,7 +45,8 @@ class SdkNativeDebuggerIntegrationTest {
                 value(debugger.bind(target))
                 val run = launch(runner, target)
                 val binding = started(run)
-                val attachment = value(completed(debugger.attach(attach(binding))))
+                val attachment =
+                    whileBlenderIsLive(binding) { value(completed(debugger.attach(attach(binding)))) }
                 assertEquals(binding, attachment.run)
                 assertEquals("observe", attachment.mode)
                 assertEquals(setOf("debug.observe", "detach"), attachment.capabilities.available)
@@ -80,9 +82,13 @@ class SdkNativeDebuggerIntegrationTest {
                 value(debugger.bind(target))
                 val run = launch(runner, target)
                 val binding = started(run)
-                val attachment = value(completed(debugger.attach(attach(binding))))
-                assertTrue(debugger.detach(binding.copy(processId = "different-process")) is Result.Failure)
-                value(debugger.detach(binding))
+                val attachment =
+                    whileBlenderIsLive(binding) {
+                        val session = value(completed(debugger.attach(attach(binding))))
+                        assertTrue(debugger.detach(binding.copy(processId = "different-process")) is Result.Failure)
+                        value(debugger.detach(binding))
+                        session
+                    }
                 val old = debugger.observe(DebugSessionRef(binding, attachment.sessionId))
                 assertTrue(completed(old) is Result.Failure)
                 val finished = value(completed(run))
@@ -173,6 +179,61 @@ class SdkNativeDebuggerIntegrationTest {
 }
 
 private const val SDK_DEBUG_TIMEOUT = 180L
+private const val BLENDER_START_SECONDS = 30L
+private const val BLENDER_PROCESS_POLL_MILLIS = 25L
+
+private fun <T> whileBlenderIsLive(
+    binding: RunRef,
+    action: () -> T,
+): T {
+    val project = Path.of(checkNotNull(binding.build.target).workspace.root).toString()
+    val process = ownedBlender(project)
+    // Preserve the live checkpoint through the independent SDK host's attachment review.
+    signal(process, "-STOP")
+    try {
+        return action()
+    } finally {
+        if (process.isAlive) signal(process, "-CONT")
+    }
+}
+
+private fun ownedBlender(project: String): ProcessHandle {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(BLENDER_START_SECONDS)
+    do {
+        val processes =
+            ProcessHandle.current().descendants().use { descendants ->
+                descendants
+                    .filter { child ->
+                        val executable =
+                            child
+                                .info()
+                                .command()
+                                .orElse("")
+                                .substringAfterLast('/')
+                        val parentArguments = child.parent().map { it.info().arguments().orElse(emptyArray()) }
+                        child.isAlive && executable.equals("blender", ignoreCase = true) &&
+                            parentArguments.orElse(emptyArray()).contains(project)
+                    }.toList()
+            }
+        check(processes.size <= 1) { "Expected one Blender process for the copied LotusRing project." }
+        processes.singleOrNull()?.let { return it }
+        Thread.sleep(BLENDER_PROCESS_POLL_MILLIS)
+    } while (System.nanoTime() < deadline)
+    error("The copied LotusRing project did not start Blender.")
+}
+
+private fun signal(
+    process: ProcessHandle,
+    signal: String,
+) {
+    val command = ProcessBuilder("/bin/kill", signal, process.pid().toString()).start()
+    try {
+        assertTrue(command.waitFor(BLENDER_START_SECONDS, TimeUnit.SECONDS))
+        assertEquals(0, command.exitValue())
+    } finally {
+        if (command.isAlive) command.destroyForcibly()
+    }
+}
 
 private fun digest(path: Path): String =
     HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)))
