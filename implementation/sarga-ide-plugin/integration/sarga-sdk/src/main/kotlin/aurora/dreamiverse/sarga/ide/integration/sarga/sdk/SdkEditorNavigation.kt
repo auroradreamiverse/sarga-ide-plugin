@@ -5,6 +5,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import com.fasterxml.jackson.databind.JsonNode
 import java.io.IOException
 import java.net.URI
@@ -62,22 +63,37 @@ internal class SdkEditorNavigation(
         documents: Map<URI, SdkEditorDocument>,
     ): Page<SourceMatch> {
         val root = Path.of(query.source.target.workspace.root).toRealPath()
+        val sources = documents.toMutableMap()
         val entries =
             reply.sdkRecords("items").map { item ->
-                val range = item.required("range")
-                val uri = URI.create(range.sdkText("uri"))
-                val document = documents[uri] ?: SdkEditorDocument.readSaved(root, range)
+                val calls =
+                    if (item.has("invocationRanges")) {
+                        item.sdkRecords("invocationRanges").map { span(root, sources, it) }
+                    } else {
+                        emptyList()
+                    }
                 SourceMatch(
                     item.sdkText("name"),
                     item.sdkText("kind"),
-                    document.span(range),
+                    span(root, sources, item.required("range")),
                     item.sdkText("relationship"),
                     item.sdkText("symbolId"),
+                    invocationRanges = calls,
                 )
             }
         val highlightsOnly = query.action == "documentHighlight"
         val matches = if (highlightsOnly) entries.filter { it.source.uri == query.source.uri } else entries
         return Page(matches, reply.get("nextCursor")?.textValue(), reply.sdkText("revision"))
+    }
+
+    private fun span(
+        root: Path,
+        documents: MutableMap<URI, SdkEditorDocument>,
+        range: JsonNode,
+    ): SourceSpan {
+        val uri = URI.create(range.sdkText("uri"))
+        val document = documents.getOrPut(uri) { SdkEditorDocument.readSaved(root, range) }
+        return document.span(range)
     }
 
     private fun describe(

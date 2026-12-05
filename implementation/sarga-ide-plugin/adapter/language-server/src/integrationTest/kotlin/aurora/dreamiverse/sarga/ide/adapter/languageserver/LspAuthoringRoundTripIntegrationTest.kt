@@ -12,6 +12,7 @@ import org.eclipse.lsp4j.CodeAction
 import org.eclipse.lsp4j.CodeActionContext
 import org.eclipse.lsp4j.CodeActionKind
 import org.eclipse.lsp4j.CodeActionParams
+import org.eclipse.lsp4j.CodeActionResolveSupportCapabilities
 import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.CompletionParams
 import org.eclipse.lsp4j.DeclarationParams
@@ -394,6 +395,151 @@ class LspAuthoringRoundTripIntegrationTest {
                 val error = assertInstanceOf(ResponseErrorException::class.java, failure.cause)
                 assertEquals(ResponseErrorCode.ContentModified.value, error.responseError.code)
             }
+        }
+    }
+
+    @Nested
+    inner class V11Authoring {
+        @Test
+        fun resolvesOrganizeImportsForTheReviewedEditorVersion() {
+            val project = scaffoldAuthoringProject(sandbox)
+            val path = project.resolve("src/main/sarga/example/Main.sarga").toRealPath()
+            val saved = Files.readString(path)
+            val source =
+                """
+                package example
+                import java.io.File
+                import java.net.URI as Url
+                import java.time.Instant
+                fun label(input: Url) = "${'$'}input at ${'$'}{Instant.EPOCH}"
+                """.trimIndent()
+            val document = TextDocumentIdentifier(path.toUri().toString())
+            session { server, editor ->
+                val options = authoringCapabilities(supportsVersionedEdits = true)
+                options.textDocument.codeAction.resolveSupport = CodeActionResolveSupportCapabilities(listOf("edit"))
+                selectProject(server, editor, project, options)
+                editor.registrations.next()
+                val registered =
+                    editor.registrations.next().registrations.single {
+                        it.method ==
+                            "textDocument/codeAction"
+                    }
+                assertTrue(
+                    Gson()
+                        .toJsonTree(registered.registerOptions)
+                        .asJsonObject
+                        .get("resolveProvider")
+                        .asBoolean,
+                )
+                val service = server.textDocumentService
+                openSource(service, editor, document, source)
+                val caret = Position(4, 4)
+                val context = CodeActionContext(emptyList(), listOf(CodeActionKind.SourceOrganizeImports))
+                val request = CodeActionParams(document, Range(caret, caret), context)
+                val pending = await(service.codeAction(request)).single().right
+                assertNull(pending.edit)
+                val reviewed = await(service.resolveCodeAction(pending))
+                val edit =
+                    reviewed.edit.documentChanges
+                        .single()
+                        .left
+                assertEquals(SOURCE_VERSION, edit.textDocument.version)
+                val removal = edit.edits.single().left
+                assertEquals(Range(Position(1, 0), Position(2, 0)), removal.range)
+                assertEquals("", removal.newText)
+                assertEquals(saved, Files.readString(path))
+
+                val version = VersionedTextDocumentIdentifier(document.uri, SOURCE_VERSION + 1)
+                val updated = source.replace(" at ", " around ")
+                service.didChange(DidChangeTextDocumentParams(version, listOf(TextDocumentContentChangeEvent(updated))))
+                assertEquals(version.version, editor.diagnostics.next().version)
+                assertStaleOrganize(server, pending, document, updated)
+            }
+        }
+
+        @Test
+        fun mapsRepeatedAndUnsavedCrossFileCallsToTheirCallerDocuments() {
+            val project = scaffoldAuthoringProject(sandbox)
+            val directory = project.resolve("src/main/sarga/example").toRealPath()
+            val main = directory.resolve("Main.sarga")
+            val other = directory.resolve("Other.sarga")
+            val savedOther = "package example\nfun otherFile() = 0\n"
+            Files.writeString(other, savedOther)
+            val primary = "package example\nfun draw() = 1\nfun sameFile() = draw() + draw()\n"
+            val unsaved = "package example\nfun otherFile() = draw()\n"
+            val primaryDocument = TextDocumentIdentifier(main.toUri().toString())
+            val otherDocument = TextDocumentIdentifier(other.toUri().toString())
+            session { server, editor ->
+                selectProject(server, editor, project)
+                val service = server.textDocumentService
+                openSource(service, editor, primaryDocument, primary)
+                openSource(service, editor, otherDocument, unsaved)
+                val subject =
+                    await(service.prepareCallHierarchy(CallHierarchyPrepareParams(primaryDocument, Position(1, 5))))
+                val incoming =
+                    await(service.callHierarchyIncomingCalls(CallHierarchyIncomingCallsParams(subject.single())))
+                val byName = incoming.associateBy { it.from.name }
+                val same = checkNotNull(byName["sameFile"])
+                val distinct = checkNotNull(byName["otherFile"])
+                assertEquals(primaryDocument.uri, same.from.uri)
+                assertEquals(otherDocument.uri, distinct.from.uri)
+                val first = primary.indexOf("draw()", primary.indexOf("sameFile"))
+                val second = primary.lastIndexOf("draw()")
+                val expected = listOf(callRange(primary, first), callRange(primary, second))
+                assertEquals(expected, same.fromRanges)
+                val otherRange = callRange(unsaved, unsaved.indexOf("draw()"))
+                assertEquals(listOf(otherRange), distinct.fromRanges)
+                val outgoing =
+                    await(service.callHierarchyOutgoingCalls(CallHierarchyOutgoingCallsParams(distinct.from)))
+                assertEquals(primaryDocument.uri, outgoing.single().to.uri)
+                assertEquals("draw", outgoing.single().to.name)
+                assertEquals(listOf(otherRange), outgoing.single().fromRanges)
+                assertEquals(savedOther, Files.readString(other))
+            }
+        }
+
+        private fun callRange(
+            source: String,
+            offset: Int,
+        ) = Range(position(source, offset), position(source, offset + "draw()".length))
+
+        private fun openSource(
+            service: TextDocumentService,
+            editor: Editor,
+            document: TextDocumentIdentifier,
+            source: String,
+        ) {
+            val item = TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, source)
+            service.didOpen(DidOpenTextDocumentParams(item))
+            assertEquals(SOURCE_VERSION, editor.diagnostics.next().version)
+        }
+
+        private fun assertStaleOrganize(
+            server: TestServer,
+            pending: CodeAction,
+            document: TextDocumentIdentifier,
+            updated: String,
+        ) {
+            val failure =
+                assertThrows(ExecutionException::class.java) {
+                    await(server.textDocumentService.resolveCodeAction(pending))
+                }
+            val response = assertInstanceOf(ResponseErrorException::class.java, failure.cause)
+            assertEquals(ResponseErrorCode.ContentModified.value, response.responseError.code)
+
+            val data = Gson().toJsonTree(pending.data).asJsonObject
+            val previous = data.get("previewRevision").asString
+            val request =
+                AuthoringEditRequest(
+                    document.uri,
+                    SOURCE_VERSION + 1,
+                    "organizeImports",
+                    SourceRange(0, updated.length),
+                    EditorActionSelection(reviewedPreviewRevision = previous),
+                )
+            val stale = await(server.authoringEditPreview(request))
+            assertNull(stale.value)
+            assertEquals("STALE_DOCUMENT", stale.diagnostics.single().code)
         }
     }
 

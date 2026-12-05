@@ -67,6 +67,7 @@ internal class SargaLanguageServer(
         }
         val capabilities = params.capabilities
         features.editor(capabilities)
+        documents.authoringEdits.resolvesOrganizeImports = supportsOrganizeImportResolve(capabilities)
         documents.snippets = capabilities?.textDocument?.completion?.completionItem?.snippetSupport == true
         documents.versionedEdits = capabilities?.workspace?.workspaceEdit?.documentChanges == true
         val folders = params.workspaceFolders?.mapNotNull { uri(it.uri) }.orEmpty()

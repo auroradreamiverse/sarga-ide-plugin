@@ -204,7 +204,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACQ0AAA6jCAIAAAD17UZtAAAABmJ
 
 |`SdkEditorNavigation`
 |Class
-|Requests declarations, references, symbols, hierarchies and descriptions from the compiler. Sends the compiler symbol ID when expanding a hierarchy. Verifies a saved primary input by digest and preserves SDK continuations and source revisions.
+|Requests declarations, references, symbols, hierarchies and descriptions from the compiler. Sends the compiler symbol ID when expanding a hierarchy. Verifies a saved primary input by digest and preserves SDK continuations, source revisions and compiler-attributed call sites.
 |`navigate(query)` +
 `search(query, primary, documents)` +
 `describe(query, kind, source, documents)` +

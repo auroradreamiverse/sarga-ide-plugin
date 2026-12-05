@@ -14,6 +14,7 @@ import org.eclipse.lsp4j.CallHierarchyIncomingCallsParams
 import org.eclipse.lsp4j.CallHierarchyOutgoingCallsParams
 import org.eclipse.lsp4j.CallHierarchyPrepareParams
 import org.eclipse.lsp4j.CodeAction
+import org.eclipse.lsp4j.CodeActionKind
 import org.eclipse.lsp4j.CodeActionParams
 import org.eclipse.lsp4j.Command
 import org.eclipse.lsp4j.CompletionItem
@@ -369,6 +370,44 @@ internal class SargaTextDocumentService(
             val organize = workspaces.supports(evaluation.source.target, "editor.edits.preview.organizeImports")
             authoringEdits.actions(evaluation.source, document, range, params.context.only.orEmpty(), organize)
         }
+
+    override fun resolveCodeAction(unresolved: CodeAction): CompletableFuture<CodeAction> {
+        if (unresolved.kind != CodeActionKind.SourceOrganizeImports || unresolved.edit != null) {
+            return CompletableFuture.completedFuture(unresolved)
+        }
+        val selection =
+            runCatching {
+                gson.fromJson(
+                    gson.toJsonTree(unresolved.data),
+                    OrganizeImportsReview::class.java,
+                )
+            }.getOrNull()
+        val uri = selection?.uri?.takeIf(String::isNotBlank)
+        val revision = selection?.previewRevision?.takeIf(String::isNotBlank)
+        return if (uri == null || revision == null) {
+            CompletableFuture.completedFuture(unresolved)
+        } else {
+            request(uri, unresolved) { document, evaluation ->
+                val source = evaluation.source
+                if (document.version != selection.version || source.target != selection.target ||
+                    !workspaces.supports(source.target, "editor.edits.preview.organizeImports")
+                ) {
+                    throw protocolError(
+                        ResponseErrorCode.ContentModified,
+                        "Review Organize Imports again for the current document.",
+                    )
+                }
+                when (val verified = authoringEdits.resolveOrganize(source, document, revision)) {
+                    is Result.Success -> unresolved.apply { edit = verified.value.edit }
+
+                    is Result.Failure -> throw protocolError(
+                        ResponseErrorCode.ContentModified,
+                        verified.diagnostics.joinToString("\n") { it.message },
+                    )
+                }
+            }
+        }
+    }
 
     private fun matches(
         evaluation: Evaluation,

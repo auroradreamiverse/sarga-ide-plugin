@@ -45,7 +45,13 @@ class AnalysisService(
         } else {
             evaluate(source, { language.navigate(scoped) }) { page ->
                 Result.success(
-                    page.copy(items = page.items.filter { snapshots.matches(source.target.workspace, it.source) }),
+                    page.copy(
+                        items =
+                            page.items.filter { match ->
+                                snapshots.matches(source.target.workspace, match.source) &&
+                                    match.invocationRanges.all { snapshots.matches(source.target.workspace, it) }
+                            },
+                    ),
                 )
             }
         }

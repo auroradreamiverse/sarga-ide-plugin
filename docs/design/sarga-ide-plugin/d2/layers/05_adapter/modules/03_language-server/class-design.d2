@@ -163,7 +163,8 @@ LspAuthoringEdits: "LspAuthoringEdits" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ context(source, range)": ""
   "+ preview(source, document, request)": ""
-  "+ actions(source, document, range, only)": ""
+  "+ actions(source, document, range, only, organizeImports)": ""
+  "+ resolveOrganize(source, document, reviewedRevision)": ""
 }
 SargaLanguageServer -> SargaAuthoringRequests: "versioned edit requests"
 SargaAuthoringRequests -> SargaTextDocumentService: "resolves the open document"
@@ -226,6 +227,7 @@ HierarchyAnchor: "HierarchyAnchor" {
   "+ uri, version": ""
   "+ target: TargetRef": ""
   "+ symbolId": ""
+  "+ declaration: SourceSpan?": ""
 }
 
 LspWorkspaceSymbols: "LspWorkspaceSymbols" {
@@ -248,3 +250,13 @@ PipelineList: "PipelineList" {
 }
 
 SargaWorkflowRequests -> PipelineList: "read published registrations"
+
+OrganizeImportsReview: "OrganizeImportsReview" {
+  shape: class
+  style: {fill: "#dce6fa"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ uri, version": ""
+  "+ target: TargetRef?": ""
+  "+ previewRevision: String?": ""
+}
+
+LspAuthoringEdits -> OrganizeImportsReview: "pins native code-action resolve"

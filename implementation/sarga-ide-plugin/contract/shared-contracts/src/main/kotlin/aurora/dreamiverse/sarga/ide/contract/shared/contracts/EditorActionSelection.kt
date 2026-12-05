@@ -13,7 +13,7 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
  * @property typeSymbolId Type selected for generated members.
  * @property memberIds SDK identities of the selected members.
  * @property exportIds Selected public exports in a reviewed multi-import.
- * @property reviewedPreviewRevision Prior edit preview revision for reviewed imports.
+ * @property reviewedPreviewRevision Prior edit preview revision for reviewed import changes.
  */
 data class EditorActionSelection(
     val fixId: String? = null,

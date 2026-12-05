@@ -100,9 +100,19 @@ internal class LspCapabilities(
                 val (supported, sdkOperation) = feature
                 val method = "textDocument/$name"
                 if (supported == true && workspaces.requires(sdkOperation)) {
-                    add(Registration("sarga-$name", method, mapOf("documentSelector" to selector)))
+                    add(Registration("sarga-$name", method, featureOptions(name, selector, editor)))
                 }
             }
+        }
+
+    private fun featureOptions(
+        name: String,
+        selector: List<DocumentFilter>,
+        editor: ClientCapabilities,
+    ): Map<String, Any> =
+        buildMap {
+            put("documentSelector", selector)
+            if (name == "codeAction" && supportsOrganizeImportResolve(editor)) put("resolveProvider", true)
         }
 
     private fun navigationMethods(editor: ClientCapabilities): List<Registration> {
@@ -131,3 +141,11 @@ internal class LspCapabilities(
         )
     }
 }
+
+internal fun supportsOrganizeImportResolve(editor: ClientCapabilities?): Boolean =
+    editor
+        ?.textDocument
+        ?.codeAction
+        ?.resolveSupport
+        ?.properties
+        ?.contains("edit") == true
