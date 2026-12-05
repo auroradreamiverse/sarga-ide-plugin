@@ -105,6 +105,7 @@ class SdkExecutableDiscoveryIntegrationTest {
         val home = Files.createDirectories(root.resolve("home"))
         val workspace = Files.createDirectory(root.resolve("workspace"))
         val output = root.resolve("discovery.log")
+        val errors = root.resolve("discovery.err")
         val java = Path.of(System.getProperty("java.home"), "bin", "java")
         val classpath =
             listOf(
@@ -130,7 +131,7 @@ class SdkExecutableDiscoveryIntegrationTest {
         val command =
             listOf(java.toString(), "-Duser.home=$home") + coverage +
                 listOf("-cp", classpath, SdkDiscoveryChild::class.java.name, workspace.toString(), selection)
-        val builder = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(output.toFile())
+        val builder = ProcessBuilder(command).redirectOutput(output.toFile()).redirectError(errors.toFile())
         builder.environment().apply {
             remove("SARGA_HOME")
             sdkHome?.let { put("SARGA_HOME", it.toString()) }
@@ -150,7 +151,7 @@ class SdkExecutableDiscoveryIntegrationTest {
         try {
             assertTrue(child.waitFor(DISCOVERY_TIMEOUT_SECONDS, TimeUnit.SECONDS), "SDK discovery did not finish")
             val transcript = Files.readString(output).trim()
-            assertEquals(0, child.exitValue(), transcript)
+            assertEquals(0, child.exitValue()) { listOf(transcript, Files.readString(errors)).joinToString("\n") }
             return transcript
         } finally {
             if (child.isAlive) child.destroyForcibly()

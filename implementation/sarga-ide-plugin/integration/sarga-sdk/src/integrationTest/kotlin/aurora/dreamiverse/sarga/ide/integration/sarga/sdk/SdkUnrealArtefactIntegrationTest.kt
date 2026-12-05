@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /** Opens receipts from a reviewed Course pipeline that generated a map and imported a real Blender mesh. */
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
@@ -145,28 +147,52 @@ class SdkUnrealArtefactIntegrationTest {
             val grant = ActionGrant(target.workspace, "asset.open-native", true, target.graphFingerprint, "approved")
             val declined = providers.assets.openNative(selected.ref, grant.copy(trusted = false)) as Result.Failure
             assertEquals("asset.unapproved", declined.diagnostics.single().code)
-            val descriptor = Path.of(courseValue(providers.assets.openNative(selected.ref, grant)))
-            val matching =
-                ProcessHandle.allProcesses().use { processes ->
-                    processes
-                        .filter { process ->
-                            process
-                                .info()
-                                .arguments()
-                                .orElse(emptyArray())
-                                .contains(descriptor.toString())
-                        }.toList()
-                }
+            val handoffs = root.resolve(".sarga/editor-handoffs")
+            val existing = handoffEditors(handoffs).toSet()
             try {
+                val descriptor = Path.of(courseValue(providers.assets.openNative(selected.ref, grant)))
                 assertEquals("Board.uproject", descriptor.fileName.toString())
-                assertTrue(descriptor.startsWith(root.resolve(".sarga/editor-handoffs")))
+                assertTrue(descriptor.startsWith(handoffs))
                 assertTrue(Files.isRegularFile(descriptor))
-                assertTrue(matching.single().isAlive)
+                val launched = handoffEditors(handoffs).filterNot(existing::contains)
+                val editor =
+                    launched.single { process ->
+                        val arguments = process.info().arguments().orElse(emptyArray())
+                        descriptor.toString() in arguments
+                    }
+                assertTrue(editor.isAlive)
                 val reopened = courseValue(providers.artefacts.open(selected.ref))
                 assertEquals(selected.ref, reopened.ref)
             } finally {
-                matching.forEach { if (it.isAlive) it.destroy() }
+                handoffEditors(handoffs).filterNot(existing::contains).forEach(::closeHandoffEditor)
             }
         }
+    }
+
+    private fun handoffEditors(directory: Path): List<ProcessHandle> =
+        ProcessHandle.allProcesses().use { processes ->
+            processes
+                .filter { process ->
+                    val info = process.info()
+                    val executable = info.command().map { Path.of(it).fileName.toString() }.orElse("")
+                    executable in setOf("UnrealEditor", "UnrealEditor.exe") &&
+                        info.arguments().orElse(emptyArray()).any { argument ->
+                            argument.endsWith(".uproject") && Path.of(argument).normalize().startsWith(directory)
+                        }
+                }.toList()
+        }
+
+    private fun closeHandoffEditor(process: ProcessHandle) {
+        process.destroy()
+        try {
+            process.onExit().get(EDITOR_EXIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        } catch (_: TimeoutException) {
+            process.destroyForcibly()
+            process.onExit().get(EDITOR_EXIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        }
+    }
+
+    private companion object {
+        const val EDITOR_EXIT_TIMEOUT_SECONDS = 30L
     }
 }
