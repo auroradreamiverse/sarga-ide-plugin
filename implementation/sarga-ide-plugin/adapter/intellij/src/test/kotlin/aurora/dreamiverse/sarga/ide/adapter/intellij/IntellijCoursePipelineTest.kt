@@ -22,7 +22,19 @@ import java.nio.file.Path
 
 internal class IntellijCoursePipelineTest : IntellijSdkPlatformTestCase() {
     fun testReopensTheGeneratedDescriptorAndReviewsItAsThePackageInput() {
-        val (snapshot, target) = imported("SARGA_INTELLIJ_COURSE_PROJECT", "course")
+        val source = environmentPath("SARGA_INTELLIJ_COURSE_PROJECT")
+        val scratch = Files.createTempDirectory("sarga-intellij-course-pipeline-").toRealPath()
+        try {
+            copyCourseFixtureWithPlans(source, scratch)
+            reviewPipelineInputs(scratch)
+        } finally {
+            scratch.toFile().deleteRecursively()
+        }
+    }
+
+    private fun reviewPipelineInputs(scratch: Path) {
+        val snapshot = importedProject(scratch, "course")
+        val target = snapshot.targets.single { it.ref.target == "course" }.ref
         val workspace = snapshot.workspace
         val root = checkNotNull(VfsUtil.findFile(Path.of(workspace.root), true))
         project.service<IntellijAdapter>().projectChanged(

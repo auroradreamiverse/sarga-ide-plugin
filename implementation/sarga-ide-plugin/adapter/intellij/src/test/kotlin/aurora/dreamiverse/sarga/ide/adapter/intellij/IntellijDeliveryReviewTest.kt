@@ -23,7 +23,7 @@ internal class IntellijDeliveryReviewTest : IntellijSdkPlatformTestCase() {
         val prior = windows.getToolWindow("Sarga")
         val window = prior ?: windows.registerToolWindow("Sarga") { canCloseContent = true }
         try {
-            copyInputs(source, scratch)
+            copyFixtureInputs(source, scratch)
             val export = Files.createDirectory(scratch.resolve("local-export"))
             addReviewChannels(scratch)
             val snapshot = importedProject(scratch, "course")
@@ -85,18 +85,6 @@ internal class IntellijDeliveryReviewTest : IntellijSdkPlatformTestCase() {
             assertTrue(advised)
         } finally {
             TestDialogManager.setTestDialog(dialogs)
-        }
-    }
-
-    private fun copyInputs(
-        source: Path,
-        destination: Path,
-    ) {
-        Files.list(source).use { entries ->
-            val generated = setOf(".gradle", ".sarga", ".sarga-local", "build")
-            entries
-                .filter { it.fileName.toString() !in generated }
-                .forEach { input -> input.toFile().copyRecursively(destination.resolve(input.fileName).toFile()) }
         }
     }
 

@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.future.future
 import org.junit.Assume.assumeTrue
+import java.nio.file.Files
 import java.nio.file.Path
 import javax.swing.JList
 
@@ -53,6 +54,30 @@ internal abstract class IntellijSdkPlatformTestCase : BasePlatformTestCase() {
             val grant = ActionGrant(original.workspace, "gradle.import", true, "", "Review $label import")
             requests.run<ProjectSnapshot>("Import $label", grant, send = SargaWorkflowServer::refreshProject)
         }
+
+    protected fun copyFixtureInputs(
+        source: Path,
+        destination: Path,
+    ) {
+        val generated = setOf(".gradle", ".sarga", ".sarga-local", "build")
+        Files.list(source).use { entries ->
+            entries
+                .filter { it.fileName.toString() !in generated }
+                .forEach { input -> input.toFile().copyRecursively(destination.resolve(input.fileName).toFile()) }
+        }
+    }
+
+    protected fun copyCourseFixtureWithPlans(
+        source: Path,
+        destination: Path,
+    ) {
+        copyFixtureInputs(source, destination)
+        val plans = Path.of("build", "plans")
+        val target = Files.createDirectories(destination.resolve(plans))
+        listOf("course-descriptor.splan", "course-package-preview.splan").forEach { name ->
+            Files.copy(source.resolve(plans).resolve(name), target.resolve(name))
+        }
+    }
 
     protected fun select(
         title: String,

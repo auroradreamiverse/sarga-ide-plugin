@@ -38,7 +38,18 @@ internal class IntellijGameSelectionTest : IntellijSdkPlatformTestCase() {
     }
 
     fun testConfiguredGameReviewsTheDestinationBoundBuildAndExactLaunchEntry() {
-        val (_, target) = imported("SARGA_INTELLIJ_COURSE_PROJECT", "course")
+        val source = environmentPath("SARGA_INTELLIJ_COURSE_PROJECT")
+        val scratch = Files.createTempDirectory("sarga-intellij-course-build-review-").toRealPath()
+        try {
+            copyCourseFixtureWithPlans(source, scratch)
+            val snapshot = importedProject(scratch, "course")
+            verifyConfiguredGameReview(snapshot.targets.single { it.ref.target == "course" }.ref)
+        } finally {
+            scratch.toFile().deleteRecursively()
+        }
+    }
+
+    private fun verifyConfiguredGameReview(target: TargetRef) {
         val descriptor = generateCourseDescriptor(target)
         val destination = "desktop-packaged"
         val action =
