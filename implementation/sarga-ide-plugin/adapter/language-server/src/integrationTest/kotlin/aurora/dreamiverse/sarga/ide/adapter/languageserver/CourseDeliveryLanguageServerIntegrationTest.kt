@@ -1,21 +1,35 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryReceipt
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditorActionSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.JsonObject
+import org.eclipse.lsp4j.CodeActionContext
+import org.eclipse.lsp4j.CodeActionKind
+import org.eclipse.lsp4j.CodeActionParams
+import org.eclipse.lsp4j.DidCloseTextDocumentParams
+import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.InitializedParams
+import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.TextDocumentIdentifier
+import org.eclipse.lsp4j.TextDocumentItem
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range as SourceRange
 
 class CourseDeliveryLanguageServerIntegrationTest {
     @Test
@@ -26,7 +40,9 @@ class CourseDeliveryLanguageServerIntegrationTest {
         lateinit var retained: DeliveryReceipt
         session { server, editor ->
             val target = importCourse(server, editor, course)
+            assertCourseQuickFix(server, editor, course, target)
             val output = buildCoursePlan(server, editor, target)
+            assertCoursePlanProjection(server, output)
             retained = exportCoursePlan(server, target, output)
         }
         session { server, editor ->
@@ -58,12 +74,77 @@ class CourseDeliveryLanguageServerIntegrationTest {
         editor: Editor,
         course: Path,
     ): TargetRef {
-        server.initialize(initialize(course)).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        val params = initialize(course).apply { capabilities = authoringCapabilities(supportsVersionedEdits = true) }
+        server.initialize(params).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         server.initialized(InitializedParams())
         val workspace = checkNotNull(editor.changes.next().project).workspace
         val grant = ActionGrant(workspace, "gradle.import", true, "", "Import Course")
         val graph = value(server.refresh(WorkflowRequest(grant)).get(COURSE_IMPORT_TIMEOUT_SECONDS, TimeUnit.SECONDS))
         return graph.targets.single { it.ref.target == "course" }.ref
+    }
+
+    private fun assertCourseQuickFix(
+        server: TestServer,
+        editor: Editor,
+        course: Path,
+        target: TargetRef,
+    ) {
+        value(server.selectTarget(target).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        val file = course.resolve("src/main/sarga/example/Course.sarga")
+        val saved = Files.readString(file)
+        val missing = "UnrealTargetSpec"
+        val use = "fun selectTarget(): $missing? = null"
+        val source = "package example\n\n$use\nfun openProject(): UnrealProjectApi? = null\n"
+        val uri = file.toUri().toString()
+        val documents = server.textDocumentService
+        val version = 31
+        documents.didOpen(DidOpenTextDocumentParams(TextDocumentItem(uri, "sarga-kotlin", version, source)))
+        try {
+            assertEquals(version, editor.diagnostics.next().version)
+            verifyUnrealImport(server, uri, version, source, use.indexOf(missing), missing)
+            assertEquals(saved, Files.readString(file))
+        } finally {
+            documents.didClose(DidCloseTextDocumentParams(TextDocumentIdentifier(uri)))
+        }
+    }
+
+    private fun verifyUnrealImport(
+        server: TestServer,
+        uri: String,
+        version: Int,
+        source: String,
+        column: Int,
+        name: String,
+    ) {
+        val offset = source.indexOf(name)
+        val scope = AuthoringEditContextRequest(uri, version, SourceRange(offset, offset + name.length))
+        val analysis = value(server.authoringEditContext(scope).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        val diagnostic = analysis.diagnostics.single { it.code == "UNRESOLVED_REFERENCE" && it.fixIds.isNotEmpty() }
+        val selection =
+            EditorActionSelection(
+                diagnosticId = checkNotNull(diagnostic.diagnosticId),
+                fixId = diagnostic.fixIds.single(),
+            )
+        val range = checkNotNull(diagnostic.authored).range
+        val request = AuthoringEditRequest(uri, version, "quickFix", range, selection)
+        val reviewed = value(server.authoringEditPreview(request).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        val edit =
+            reviewed.edit.documentChanges
+                .single()
+                .left
+        assertEquals(version, edit.textDocument.version)
+        assertTrue(edit.edits.any { "import aurora.dreamiverse.sarga.authoring.unreal.core.$name" in it.left.newText })
+        val location = Range(Position(2, column), Position(2, column + name.length))
+        val params = CodeActionParams(TextDocumentIdentifier(uri), location, CodeActionContext(emptyList()))
+        val service = server.textDocumentService
+        val actions = service.codeAction(params).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        val refactors = CodeActionContext(emptyList(), listOf(CodeActionKind.Refactor))
+        val restricted = CodeActionParams(params.textDocument, location, refactors)
+        assertTrue(service.codeAction(restricted).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS).isEmpty())
+        assertEquals(
+            reviewed.edit,
+            actions.single { it.isRight && it.right.kind == CodeActionKind.QuickFix }.right.edit,
+        )
     }
 
     private fun buildCoursePlan(
@@ -101,6 +182,23 @@ class CourseDeliveryLanguageServerIntegrationTest {
         assertEquals(completed.operationId, event.get("operationId").asString)
         val output = value(completed)
         return (listOfNotNull(output.primary) + output.produced).distinct().single { it.format == "sarga-plan-archive" }
+    }
+
+    private fun assertCoursePlanProjection(
+        server: TestServer,
+        receipt: ArtefactRef,
+    ) {
+        val query = ArtefactProjectionQuery(receipt, "planDeclarations", limit = 50)
+        val current = value(server.projectArtefact(query).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        assertEquals(receipt, current.ref)
+        val projection = checkNotNull(current.projection)
+        assertEquals("planDeclarations", projection.kind)
+        assertTrue(projection.items.any { it.kind == "plan" && it.id.startsWith(":course") })
+
+        val stale = receipt.copy(target = checkNotNull(receipt.target).copy(graphFingerprint = "older-course-graph"))
+        val refused = server.projectArtefact(query.copy(ref = stale)).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        assertNull(refused.value)
+        assertEquals("workspace.target", refused.diagnostics.single().code)
     }
 
     private fun exportCoursePlan(

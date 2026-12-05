@@ -93,6 +93,8 @@ class RecordedRuntimeLanguageServerIntegrationTest {
         verifyFailure("inspection.capture-selection", await(server.captureRuntime(WorkflowRequest(capture))))
         val handoff = RuntimeToolSelection(run, "frame-debugger", grant.copy(action = "inspection.open-native"))
         verifyFailure("sdk.unsupported", await(server.openRuntimeTool(handoff)))
+        val insights = Confirmed(trace, handoff.grant.copy(selectionFingerprint = trace.identity))
+        verifyFailure("inspection.unapproved", await(server.openSavedInsights(insights)))
     }
 
     private fun Properties.run(target: TargetRef): RunRef {

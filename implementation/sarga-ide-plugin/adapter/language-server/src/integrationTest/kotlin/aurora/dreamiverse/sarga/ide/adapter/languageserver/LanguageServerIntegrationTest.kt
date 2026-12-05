@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
@@ -24,6 +25,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRenderChoice
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
@@ -36,6 +40,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
@@ -62,6 +67,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject
+import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
 import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.DidChangeConfigurationParams
@@ -139,6 +145,8 @@ class LanguageServerIntegrationTest {
             assertEquals(dialect, wire.fromJson(wire.toJson(dialect), SourceDialect::class.java))
             assertEquals(dialect, wire.fromJson(dialect.ordinal.toString(), SourceDialect::class.java))
         }
+        assertThrows(JsonParseException::class.java) { wire.fromJson("\"python\"", SourceDialect::class.java) }
+        assertThrows(JsonParseException::class.java) { wire.fromJson("-1", SourceDialect::class.java) }
     }
 
     @Test
@@ -170,8 +178,9 @@ class LanguageServerIntegrationTest {
                 TextDocumentContentChangeEvent(Range(Position(0, 6), Position(0, 8)), "hero"),
             )))
             assertEquals(2, editor.diagnostics.next().version)
-            documents.didClose(DidCloseTextDocumentParams(TextDocumentIdentifier(source)))
-            assertTrue(editor.diagnostics.next().diagnostics.isEmpty())
+            val desktop = java.resolve("Preview.sarga").toUri().toString()
+            documents.didOpen(DidOpenTextDocumentParams(TextDocumentItem(desktop, "sarga-java", 1, "ring();")))
+            assertEquals(desktop, editor.diagnostics.next().uri)
 
             Files.writeString(properties, "sarga.dialect=java\n")
             server.workspaceService.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(
@@ -184,6 +193,19 @@ class LanguageServerIntegrationTest {
             assertNull(stale.value)
             assertEquals("workspace.revision", stale.diagnostics.single().code)
             assertEquals(newProject, server.currentProject(newProject.workspace).get(10, TimeUnit.SECONDS).value)
+            val refreshed = editor.diagnostics.next()
+            assertEquals(source, refreshed.uri)
+            assertEquals(2, refreshed.version)
+            val desktopEdit =
+                DidChangeTextDocumentParams(
+                    VersionedTextDocumentIdentifier(desktop, 2),
+                    listOf(TextDocumentContentChangeEvent("ring(2);")),
+                )
+            documents.didChange(desktopEdit)
+            val desktopUpdate = generateSequence { editor.diagnostics.next() }.first { it.uri == desktop }
+            assertEquals(2, desktopUpdate.version)
+            documents.didClose(DidCloseTextDocumentParams(TextDocumentIdentifier(source)))
+            documents.didClose(DidCloseTextDocumentParams(TextDocumentIdentifier(desktop)))
         }
     }
 
@@ -202,6 +224,8 @@ class LanguageServerIntegrationTest {
             server.initialized(InitializedParams())
             val original = checkNotNull(editor.changes.next().project)
             assertEquals(SourceDialect.KOTLIN, original.dialect)
+            server.initialized(InitializedParams())
+            assertEquals(original, protocolReply(server.currentProject(original.workspace)).value)
 
             val missing = protocolReply(server.openProject(OpenProject(studio.resolve("missing").toUri())))
             assertEquals("workspace.root", missing.diagnostics.single().code)
@@ -226,6 +250,7 @@ class LanguageServerIntegrationTest {
             assertNotEquals(configured.workspace.id, reopened.workspace.id)
             assertEquals(SourceDialect.JAVA, reopened.dialect)
             protocolReply(server.shutdown())
+            server.initialized(InitializedParams())
             protocolFailure(ResponseErrorCode.InvalidRequest, server.currentProject(reopened.workspace))
         }
     }
@@ -453,7 +478,9 @@ internal interface TestServer :
     TestRunRequests,
     TestDebugRequests,
     ReviewedCreativeRequests,
-    TestRuntimeEvidenceRequests {
+    TestRuntimeEvidenceRequests,
+    ReviewedAuthoringRequests,
+    NativeMediaRequests {
     @JsonRequest("sarga/run/destinations")
     fun destinations(target: TargetRef): CompletableFuture<WorkflowReply<List<RunDestination>>>
 
@@ -479,6 +506,27 @@ internal interface TestServer :
 
     @JsonRequest("sarga/operations/cancel")
     fun cancel(request: CancelOperation): CompletableFuture<WorkflowReply<Unit>>
+}
+
+internal interface ReviewedAuthoringRequests {
+    @JsonRequest("sarga/authoring/editContext")
+    fun authoringEditContext(
+        request: AuthoringEditContextRequest,
+    ): CompletableFuture<WorkflowReply<AuthoringEditContext>>
+
+    @JsonRequest("sarga/authoring/editPreview")
+    fun authoringEditPreview(request: AuthoringEditRequest): CompletableFuture<WorkflowReply<AuthoringEditPreview>>
+}
+
+internal interface NativeMediaRequests {
+    @JsonRequest("sarga/media/renderOptions")
+    fun renderOptions(request: MediaRequest): CompletableFuture<WorkflowReply<List<MediaRenderChoice>>>
+
+    @JsonRequest("sarga/media/handoffPlan")
+    fun mediaHandoff(request: MediaHandoffSelection): CompletableFuture<WorkflowReply<MediaHandoffPlan>>
+
+    @JsonRequest("sarga/media/handoffOpen")
+    fun openReviewedMedia(request: ReviewedMediaHandoff): CompletableFuture<WorkflowReply<URI>>
 }
 
 internal interface TestProjectRequests {
@@ -510,6 +558,9 @@ internal interface CreativeAssetRequests {
 
     @JsonRequest("sarga/artefacts/open")
     fun openArtefact(request: ArtefactRef): CompletableFuture<WorkflowReply<ArtefactView>>
+
+    @JsonRequest("sarga/artefacts/project")
+    fun projectArtefact(query: ArtefactProjectionQuery): CompletableFuture<WorkflowReply<ArtefactView>>
 
     @JsonRequest("sarga/assets/search")
     fun assets(request: AssetQuery): CompletableFuture<WorkflowReply<Page<AssetView>>>
@@ -626,6 +677,9 @@ internal interface TestRuntimeEvidenceRequests {
 
     @JsonRequest("sarga/runtime/openNative")
     fun openRuntimeTool(request: RuntimeToolSelection): CompletableFuture<WorkflowReply<URI>>
+
+    @JsonRequest("sarga/runtime/openSavedInsights")
+    fun openSavedInsights(request: Confirmed<ArtefactRef>): CompletableFuture<WorkflowReply<URI>>
 }
 
 internal interface VerificationRequests {

@@ -1,10 +1,13 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditorActionSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.Gson
 import org.eclipse.lsp4j.ClientCapabilities
+import org.eclipse.lsp4j.CodeAction
 import org.eclipse.lsp4j.CodeActionContext
+import org.eclipse.lsp4j.CodeActionKind
 import org.eclipse.lsp4j.CodeActionParams
 import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.CompletionParams
@@ -60,6 +63,7 @@ import java.nio.file.StandardOpenOption
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range as SourceRange
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
@@ -122,6 +126,17 @@ class LspAuthoringRoundTripIntegrationTest {
             val selection = Range(Position(0, 0), position(source, source.length))
             val action = CodeActionParams(document, selection, CodeActionContext(emptyList()))
             assertTrue(await(service.codeAction(action)).isEmpty())
+            val request =
+                AuthoringEditRequest(
+                    document.uri,
+                    SOURCE_VERSION,
+                    "quickFix",
+                    SourceRange(0, source.length),
+                    EditorActionSelection(),
+                )
+            val preview = await(server.authoringEditPreview(request))
+            assertNull(preview.value)
+            assertEquals("authoring.edit-stale", preview.diagnostics.single().code)
             assertEquals(saved, Files.readString(path))
         }
     }
@@ -133,7 +148,9 @@ class LspAuthoringRoundTripIntegrationTest {
             val project = scaffoldAuthoringProject(sandbox).toRealPath()
             val path = project.resolve("src/main/sarga/example/Main.sarga")
             val saved = Files.readString(path)
-            val source = saved + "\ninterface BandTitle { fun title(): String }\nclass BandShot : BandTitle { }\n"
+            val source =
+                saved + "\ninterface BandTitle { fun title(): String }\nclass BandShot : BandTitle { }\n" +
+                    "interface BandLength { fun millimetres(): Int }\nclass BandDimensions : BandLength { }\n"
             val document = TextDocumentIdentifier(path.toUri().toString())
             session { server, editor ->
                 selectProject(server, editor, project)
@@ -149,14 +166,54 @@ class LspAuthoringRoundTripIntegrationTest {
                     CodeActionParams(document, selection, CodeActionContext(emptyList(), listOf("refactor")))
                 val action = await(service.codeAction(requested)).single().right
                 assertEquals("Generate title", action.title)
+                val match = CodeActionContext(emptyList(), listOf(CodeActionKind.RefactorRewrite))
+                val exact = CodeActionParams(document, selection, match)
+                assertEquals(action, await(service.codeAction(exact)).single().right)
                 val edit =
                     action.edit.documentChanges
                         .single()
                         .left
                 assertEquals(SOURCE_VERSION, edit.textDocument.version)
                 assertTrue(edit.edits.any { "override fun title(): String" in it.left.newText })
+                val offsets = SourceRange(start, start + "BandShot".length)
+                assertReviewedMember(server, document, offsets, action)
                 assertEquals(saved, Files.readString(path))
             }
+        }
+
+        private fun assertReviewedMember(
+            server: TestServer,
+            document: TextDocumentIdentifier,
+            offsets: SourceRange,
+            action: CodeAction,
+        ) {
+            val scope = AuthoringEditContextRequest(document.uri, SOURCE_VERSION, offsets)
+            val context = checkNotNull(await(server.authoringEditContext(scope)).value)
+            val candidate = context.candidates.single { it.kind == "generateMembers" && it.label == "title" }
+            assertEquals(document.uri, candidate.source.uri.toString())
+            assertTrue(context.diagnostics.all { it.authored?.uri.toString() == document.uri })
+            context.symbol?.let { assertEquals(document.uri, it.source.uri.toString()) }
+            val request =
+                AuthoringEditRequest(
+                    document.uri,
+                    SOURCE_VERSION,
+                    candidate.kind,
+                    candidate.source.range,
+                    EditorActionSelection(typeSymbolId = candidate.symbolId, memberIds = listOf(candidate.id)),
+                )
+            val preview = checkNotNull(await(server.authoringEditPreview(request)).value)
+            assertEquals(action.edit, preview.edit)
+            assertTrue(preview.revision?.isNotEmpty() == true)
+            assertTrue(preview.diagnostics.none { it.severity == "error" })
+            val staleContext = await(server.authoringEditContext(scope.copy(version = SOURCE_VERSION - 1)))
+            assertNull(staleContext.value)
+            assertEquals("authoring.edit-stale", staleContext.diagnostics.single().code)
+            val stalePreview = await(server.authoringEditPreview(request.copy(version = SOURCE_VERSION - 1)))
+            assertNull(stalePreview.value)
+            assertEquals("authoring.edit-stale", stalePreview.diagnostics.single().code)
+            val missing = await(server.authoringEditPreview(request.copy(selection = EditorActionSelection())))
+            assertNull(missing.value)
+            assertTrue(missing.diagnostics.isNotEmpty())
         }
     }
 
@@ -418,7 +475,7 @@ class LspAuthoringRoundTripIntegrationTest {
     }
 }
 
-private fun authoringCapabilities(supportsVersionedEdits: Boolean): ClientCapabilities {
+internal fun authoringCapabilities(supportsVersionedEdits: Boolean): ClientCapabilities {
     val textDocument =
         AUTHORING_FEATURES.associateWith { feature ->
             if (feature == "completion") {
@@ -447,6 +504,10 @@ private fun assertUnavailableCompletionIsPreserved(
     val unchanged = await(service.resolveCompletionItem(item))
     assertEquals(item, unchanged)
     assertNull(unchanged.textEdit)
+    val foreignIdentity = CompletionItem("Completion from another extension").apply { data = listOf("completion") }
+    val foreign = await(service.resolveCompletionItem(foreignIdentity))
+    assertEquals(foreignIdentity.label, foreign.label)
+    assertNull(foreign.textEdit)
 }
 
 private fun assertContentModified(
@@ -553,6 +614,8 @@ private fun assertInvalidPositionIsRejected(
     val beyondSource = Range(last, invalid)
     val options = FormattingOptions(INDENT_SIZE, true)
     assertTrue(await(service.rangeFormatting(DocumentRangeFormattingParams(document, options, beyondSource))).isEmpty())
+    val caret = Range(last, last)
+    assertTrue(await(service.rangeFormatting(DocumentRangeFormattingParams(document, options, caret))).isEmpty())
     assertTrue(await(service.inlayHint(InlayHintParams(document, beyondSource))).isEmpty())
     val context = CodeActionContext(emptyList())
     assertTrue(await(service.codeAction(CodeActionParams(document, beyondSource, context))).isEmpty())

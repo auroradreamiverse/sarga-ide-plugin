@@ -63,6 +63,8 @@ class LspSourceMappingTest {
         val marker = text.indexOf("🎮")
         assertEquals(Position(2, 0), positions.position(marker))
         assertNull(positions.position(marker + 1))
+        assertNull(positions.range(SourceRange(marker + 1, marker + 2)))
+        assertEquals(Position(1, 0), Utf16Positions("lens\r").position("lens\r".length))
         assertEquals(text.length, positions.offset(Position(3, 0)))
         assertNull(positions.offset(Position(3, 1)))
         assertNull(positions.offset(Position(4, 0)))

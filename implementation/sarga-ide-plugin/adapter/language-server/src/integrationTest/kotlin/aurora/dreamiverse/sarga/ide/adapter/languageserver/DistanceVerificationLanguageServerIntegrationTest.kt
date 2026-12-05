@@ -64,6 +64,8 @@ class DistanceVerificationLanguageServerIntegrationTest {
         target: TargetRef,
     ): TestRunRequest {
         val artifact = compileDistanceAssertions(server, target)
+        val declared = value(await(server.tests(target))).filter { it.suite == "units" }
+        assertEquals(setOf("correct-distance", "incorrect-distance"), declared.map { it.id }.toSet())
         val selection = TestBuildSelection(target, artifact)
         val stale = await(server.testBuildChoices(selection.copy(target = target.copy(graphFingerprint = "old-graph"))))
         assertNull(stale.value)
@@ -134,7 +136,15 @@ class DistanceVerificationLanguageServerIntegrationTest {
         assertFalse(native.assertions.single().passed)
         assertTrue(native.logs.any { Files.readString(Path.of(it)).contains("actual 2.5 m, expected 25.0 m") })
 
-        val retained = value(await(server.retainedTests(checkNotNull(native.matrixReceipt)))).single()
+        val matrix = checkNotNull(native.matrixReceipt)
+        val missing = await(server.retainedTests(matrix.copy(target = null)))
+        assertNull(missing.value)
+        assertEquals("workspace.target", missing.diagnostics.single().code)
+        val priorGraph = checkNotNull(matrix.target).copy(graphFingerprint = "earlier-distance-graph")
+        val stale = await(server.retainedTests(matrix.copy(target = priorGraph)))
+        assertNull(stale.value)
+        assertEquals("workspace.target", stale.diagnostics.single().code)
+        val retained = value(await(server.retainedTests(matrix))).single()
         assertEquals(native.cellId, retained.native?.cellId)
         assertEquals(native.choice, retained.native?.choice)
         assertEquals(native.assertions, retained.native?.assertions)

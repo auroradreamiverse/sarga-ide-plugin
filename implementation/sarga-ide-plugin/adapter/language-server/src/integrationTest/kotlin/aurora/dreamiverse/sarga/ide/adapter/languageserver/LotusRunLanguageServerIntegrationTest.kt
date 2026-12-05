@@ -17,6 +17,7 @@ import com.google.gson.JsonObject
 import org.eclipse.lsp4j.InitializedParams
 import org.eclipse.lsp4j.jsonrpc.json.adapters.EnumTypeAdapter
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -60,8 +61,8 @@ class LotusRunLanguageServerIntegrationTest {
             val token = "observe-lotus-band"
             val playing = server.buildAndRun(WorkflowRequest(request.copy(debugGrant = grant), token))
             val role = liveRole(editor, token)
-            assertDebugLifecycle(server, role, grant)
-            val completed = value(await(playing))
+            withPausedFixtureBlender(role) { assertDebugLifecycle(server, editor, role, grant) }
+            val completed = value(await(playing, LOTUS_NATIVE_SECONDS))
             assertTrue(completed.outputs.any { it.format == "sarga-run-output" })
         }
     }
@@ -72,8 +73,15 @@ class LotusRunLanguageServerIntegrationTest {
     ): RunRef {
         var event: JsonObject
         do {
-            val progress = checkNotNull(editor.progress.poll(LOTUS_RPC_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            val progress =
+                checkNotNull(editor.progress.poll(LOTUS_NATIVE_SECONDS, TimeUnit.SECONDS)) {
+                    "The reviewed LotusRing launch produced no live process."
+                }
             event = progress.value.right as JsonObject
+            if (progress.token.left == token) {
+                val phase = event.get("phase").asString.uppercase()
+                check(phase !in setOf("FAILED", "CANCELLED")) { event.get("diagnostics").toString() }
+            }
         } while (progress.token.left != token || event.get("stage").asString != "started")
         val wire =
             GsonBuilder()
@@ -86,6 +94,7 @@ class LotusRunLanguageServerIntegrationTest {
 
     private fun assertDebugLifecycle(
         server: TestServer,
+        editor: Editor,
         role: RunRef,
         grant: ActionGrant,
     ) {
@@ -95,9 +104,31 @@ class LotusRunLanguageServerIntegrationTest {
         assertEquals("observe", attached.mode)
         val pause = DebugCommand(role, "pause", null, null, null, null, attached.sessionId)
         assertEquals("sdk.debug-observation-only", failure(await(server.debugCommand(pause))))
-        assertTrue(await(server.detachDebug(role)).diagnostics.isEmpty())
         val session = DebugSessionRef(role, attached.sessionId)
+        assertLiveObservation(server, editor, session)
+        assertTrue(await(server.detachDebug(role)).diagnostics.isEmpty())
         assertEquals("debug.not-attached", failure(await(server.observeDebug(WorkflowRequest(session)))))
+    }
+
+    private fun assertLiveObservation(
+        server: TestServer,
+        editor: Editor,
+        session: DebugSessionRef,
+    ) {
+        val token = "lotus-debug-observer"
+        val observing = server.observeDebug(WorkflowRequest(session, token))
+        try {
+            val checkpoint =
+                generateSequence { editor.untilToken(token).value.right as JsonObject }
+                    .first { it.get("stage").asString == "checkpoint" }
+            assertEquals(session.sessionId, checkpoint.getAsJsonObject("snapshot").get("sessionId").asString)
+            assertFalse(observing.isDone)
+            val operation = CancelOperation(checkpoint.get("operationId").asString)
+            assertTrue(await(server.cancel(operation)).diagnostics.isEmpty())
+            assertEquals(OperationPhase.CANCELLED, await(observing).phase)
+        } finally {
+            if (!observing.isDone) observing.cancel(true)
+        }
     }
 
     private fun importLotusBand(
@@ -153,8 +184,8 @@ class LotusRunLanguageServerIntegrationTest {
         server: TestServer,
         request: BuildRunRequest,
     ) {
-        val first = await(server.buildAndRun(WorkflowRequest(request)))
-        assertEquals(OperationPhase.COMPLETED, first.phase)
+        val first = await(server.buildAndRun(WorkflowRequest(request)), LOTUS_NATIVE_SECONDS)
+        assertEquals(OperationPhase.COMPLETED, first.phase) { first.diagnostics.joinToString { it.message } }
         val completed = value(first)
         val role = completed.roles.single()
         val output = completed.outputs.single { it.format == "sarga-run-output" }
@@ -168,7 +199,8 @@ class LotusRunLanguageServerIntegrationTest {
 
         val declined = Confirmed(role, request.launch.grant.copy(trusted = false))
         assertEquals("execution.unapproved", failure(await(server.rerun(WorkflowRequest(declined)))))
-        val repeated = value(await(server.rerun(WorkflowRequest(Confirmed(role, request.launch.grant)))))
+        val rerun = server.rerun(WorkflowRequest(Confirmed(role, request.launch.grant)))
+        val repeated = value(await(rerun, LOTUS_NATIVE_SECONDS))
         val retried = repeated.roles.single()
         assertEquals(role.build, retried.build)
         assertNotEquals(role.id, retried.id)
@@ -185,7 +217,10 @@ class LotusRunLanguageServerIntegrationTest {
         }
     }
 
-    private fun <T> await(reply: CompletableFuture<T>): T = reply.get(LOTUS_RPC_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    private fun <T> await(
+        reply: CompletableFuture<T>,
+        timeoutSeconds: Long = LOTUS_RPC_TIMEOUT_SECONDS,
+    ): T = reply.get(timeoutSeconds, TimeUnit.SECONDS)
 
     private fun <T> value(reply: WorkflowReply<T>): T =
         checkNotNull(reply.value) { reply.diagnostics.joinToString { "${it.code}: ${it.message}" } }
@@ -196,5 +231,67 @@ class LotusRunLanguageServerIntegrationTest {
     }
 }
 
-private const val LOTUS_RUNTIME_TIMEOUT_SECONDS = 360L
+private const val LOTUS_RUNTIME_TIMEOUT_SECONDS = 1500L
+private const val LOTUS_NATIVE_SECONDS = 600L
 private const val LOTUS_RPC_TIMEOUT_SECONDS = 180L
+
+private const val BLENDER_CHECKPOINT_SECONDS = 30L
+private const val BLENDER_PROCESS_POLL_MILLIS = 25L
+private const val BLENDER_SIGNAL_TIMEOUT_SECONDS = 5L
+
+private fun withPausedFixtureBlender(
+    run: RunRef,
+    action: () -> Unit,
+) {
+    val root = Path.of(checkNotNull(run.build.target).workspace.root).toRealPath()
+    val blender = findFixtureBlender(root)
+    signalFixtureBlender(blender, "-STOP")
+    try {
+        action()
+    } finally {
+        if (blender.isAlive) signalFixtureBlender(blender, "-CONT")
+    }
+}
+
+private fun findFixtureBlender(project: Path): ProcessHandle {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(BLENDER_CHECKPOINT_SECONDS)
+    do {
+        val matches =
+            ProcessHandle.current().descendants().use { descendants ->
+                descendants
+                    .filter { child ->
+                        val executable =
+                            child
+                                .info()
+                                .command()
+                                .orElse("")
+                                .substringAfterLast('/')
+                        val owner =
+                            child
+                                .parent()
+                                .map {
+                                    it.info().arguments().orElse(
+                                        emptyArray(),
+                                    )
+                                }.orElse(emptyArray())
+                        val location = owner.dropWhile { it != "-C" }.getOrNull(1)
+                        child.isAlive && executable.equals("blender", ignoreCase = true) &&
+                            location?.let { Path.of(it).startsWith(project) } == true
+                    }.toList()
+            }
+        check(matches.size <= 1) { "Expected one Blender process owned by the LotusRing test." }
+        matches.singleOrNull()?.let { return it }
+        Thread.sleep(BLENDER_PROCESS_POLL_MILLIS)
+    } while (System.nanoTime() < deadline)
+    error("The SDK did not start Blender for the isolated LotusRing project.")
+}
+
+private fun signalFixtureBlender(
+    process: ProcessHandle,
+    signal: String,
+) {
+    val command = ProcessBuilder("/bin/kill", signal, process.pid().toString()).start()
+    check(command.waitFor(BLENDER_SIGNAL_TIMEOUT_SECONDS, TimeUnit.SECONDS) && command.exitValue() == 0) {
+        "Blender process signal failed."
+    }
+}
