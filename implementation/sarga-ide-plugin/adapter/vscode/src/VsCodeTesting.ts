@@ -6,6 +6,7 @@ import { testOutcome } from "./TestOutcome";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
 
 export class VsCodeTesting implements vscode.Disposable {
+    readonly retryProfile: vscode.TestRunProfile;
     private readonly controller = vscode.tests.createTestController("sarga", "Sarga");
     private readonly subscriptions: vscode.Disposable[];
     private readonly cases = new Map<string, TestCaseRef>();
@@ -24,13 +25,12 @@ export class VsCodeTesting implements vscode.Disposable {
                 this.output.warn(String(failure));
             }
         };
-        this.subscriptions = [
-            this.requests.command("sarga.discoverTests", location => this.discover(location, true)),
-            this.controller.createRunProfile("Run Sarga tests", vscode.TestRunProfileKind.Run,
-                (request, cancellation) => this.run(request, cancellation), true),
-            this.controller.createRunProfile("Retry failed Sarga test cells", vscode.TestRunProfileKind.Run,
-                (request, cancellation) => this.run(request, cancellation, true)),
-        ];
+        const discover = this.requests.command("sarga.discoverTests", location => this.discover(location, true));
+        const run = this.controller.createRunProfile("Run Sarga tests", vscode.TestRunProfileKind.Run,
+            (request, cancellation) => this.run(request, cancellation), true);
+        this.retryProfile = this.controller.createRunProfile("Retry failed Sarga test cells", vscode.TestRunProfileKind.Run,
+            (request, cancellation) => this.run(request, cancellation, true));
+        this.subscriptions = [discover, run, this.retryProfile];
     }
 
     dispose(): void {

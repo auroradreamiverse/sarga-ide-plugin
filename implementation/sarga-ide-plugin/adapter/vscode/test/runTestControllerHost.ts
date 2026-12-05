@@ -15,6 +15,7 @@ export async function verifyTestControllerHost(
     await Promise.all([
         cp(dirname(__dirname), join(companion, "out"), { recursive: true }),
         symlink(join(extension, "node_modules"), join(companion, "node_modules"), "dir"),
+        symlink(join(extension, "servers"), join(companion, "servers"), "dir"),
         writeFile(join(companion, "package.json"), JSON.stringify({
             name: "sarga-test-controller",
             publisher: "sarga-test",
@@ -22,6 +23,7 @@ export async function verifyTestControllerHost(
             engines: { vscode: "^1.95.0" },
             main: "./out/test/TestControllerHostEntry.js",
             activationEvents: ["onStartupFinished"],
+            contributes: { debuggers: [{ type: "sarga", label: "Sarga" }] },
         })),
         writeFile(join(settings, "settings.json"), JSON.stringify({
             "chat.disableAIFeatures": true,
@@ -46,5 +48,5 @@ export async function verifyTestControllerHost(
     });
     const outcome = JSON.parse(await readFile(result, "utf8")) as { passed: boolean; details?: string };
     if (!outcome.passed) throw new Error(outcome.details ?? "Native Sarga Test Controller verification failed.");
-    console.log("Verified native Sarga test discovery, review, and failure reporting in the headless Test Explorer.");
+    console.log("Verified native test selection, saved-matrix retry, reviewed run, and debugger routing in the headless VS Code workbench.");
 }

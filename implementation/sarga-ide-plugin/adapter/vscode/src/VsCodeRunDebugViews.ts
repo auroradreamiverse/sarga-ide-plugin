@@ -36,8 +36,8 @@ export class VsCodeRunDebugViews {
 
     constructor(
         private readonly context: vscode.ExtensionContext,
-        private readonly requests: SargaRequests,
-        private readonly projects: VsCodeProjectActions,
+        private readonly requests: Pick<SargaRequests, "command" | "read" | "run">,
+        private readonly projects: Pick<VsCodeProjectActions, "activeTarget">,
         private readonly output: vscode.LogOutputChannel,
         views: ReadOnlyViews,
     ) {

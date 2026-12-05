@@ -6,14 +6,16 @@ import type {
 } from "../src/SargaProtocol";
 import { VsCodeTesting } from "../src/VsCodeTesting";
 import { assertTestExplorerItem, chooseDialogButton, chooseQuickPickItem } from "./WorkbenchSelection";
+import { verifyRunDebugHandoff } from "./verifyRunDebugHandoff";
 
-export async function activate(): Promise<void> {
+export async function activate(context: vscode.ExtensionContext): Promise<void> {
     const result = process.env.SARGA_TEST_CONTROLLER_RESULT;
     const portFile = process.env.SARGA_TEST_EDITOR_PORT_FILE;
     const root = vscode.workspace.workspaceFolders?.[0]?.uri;
     assert.ok(result && portFile && root, "The isolated Test Explorer fixture is missing.");
     try {
         await verifyNativeTestController(root, portFile);
+        await verifyRunDebugHandoff(context, root, portFile);
         await writeFile(result, JSON.stringify({ passed: true }));
     } catch (failure) {
         const details = failure instanceof Error ? failure.stack ?? failure.message : String(failure);
@@ -50,25 +52,44 @@ async function verifyNativeTestController(root: vscode.Uri, portFile: string): P
         revision: "distance-receipts-1", items: [{ ref: build, metadata: { availability: "current" } }],
     };
     const diagnostic = { code: "ASSERTION_FAILED", severity: "error", message: "Expected 2.5m, observed 25m." };
+    const matrix: ArtefactRef = {
+        target, uri: vscode.Uri.joinPath(root, "distance-matrix.json").toString(),
+        identity: "distance-matrix", receiptId: "distance-matrix-receipt", format: "sarga-test-matrix",
+    };
     const failure: TestRunResult = {
         id: "distance-desktop-run", diagnostics: [], cases: [{
             test: incorrect, destination, status: "failed", build, diagnostics: [diagnostic], evidence: [],
             native: {
-                matrixId: "distance-matrix", cellId: "incorrect-distance-main", roleId: "main",
+                matrixId: "distance-matrix", matrixReceipt: matrix, cellId: "incorrect-distance-main", roleId: "main",
                 mode: choice.evidenceMode, assertions: [{ id: "distance-is-correct", passed: false, message: diagnostic.message }],
                 logs: [],
+            },
+        }],
+    };
+    const original = failure.cases[0];
+    assert.ok(original.native);
+    const passed: TestRunResult = {
+        id: "distance-retry-run", diagnostics: [], cases: [{
+            ...original, status: "passed", diagnostics: [], native: {
+                ...original.native, cellId: "incorrect-distance-main-retry", retryOf: "incorrect-distance-main",
+                assertions: [{ id: "distance-is-correct", passed: true }],
             },
         }],
     };
     let active = target;
     let reads = 0;
     let submitted: unknown;
+    let retried: unknown;
     const sdk = {
         command: (name: string, callback: (...args: unknown[]) => Promise<void>) =>
             vscode.commands.registerCommand(name, callback),
         async read<T>(method: string, input: unknown): Promise<T> {
             ++reads;
             if (method === "sarga/artefacts/list") {
+                if ((input as { format?: string }).format === "sarga-test-matrix") {
+                    assert.deepEqual(input, { target, format: "sarga-test-matrix", cursor: undefined });
+                    return { ...inventory, items: [{ ref: matrix, metadata: { availability: "current" } }] } as T;
+                }
                 assert.deepEqual(input, { target, format: undefined, cursor: undefined });
                 return inventory as T;
             }
@@ -76,11 +97,20 @@ async function verifyNativeTestController(root: vscode.Uri, portFile: string): P
                 assert.deepEqual(input, { target, build });
                 return [incorrect] as T;
             }
+            if (method === "sarga/tests/retained") {
+                assert.deepEqual(input, matrix);
+                return [original] as T;
+            }
             assert.equal(method, "sarga/tests/discover");
             assert.deepEqual(input, active);
             return [{ ...incorrect, id: "correct-distance", target: active }] as T;
         },
         async run<T>(method: string, input: unknown): Promise<T> {
+            if (method === "sarga/tests/rerun") {
+                assert.equal(retried, undefined);
+                retried = input;
+                return passed as T;
+            }
             assert.equal(method, "sarga/tests/run");
             assert.equal(submitted, undefined);
             submitted = input;
@@ -88,11 +118,15 @@ async function verifyNativeTestController(root: vscode.Uri, portFile: string): P
         },
     };
     const log = vscode.window.createOutputChannel("Sarga Test Controller fixture", { log: true });
-    const controller = new VsCodeTesting({ activeTarget: async () => active }, sdk, log);
-    try {
+    const projects = { activeTarget: async () => active };
+    let controller = new VsCodeTesting(projects, sdk, log);
+    const discoverBuild = async () => {
         const discovering = vscode.commands.executeCommand("sarga.discoverTests", root);
         await chooseQuickPickItem(portFile, "Sarga test discovery source", "jvm-class-archive");
         await discovering;
+    };
+    try {
+        await discoverBuild();
         await vscode.commands.executeCommand("workbench.view.extension.test");
         await assertTestExplorerItem(portFile, incorrect.id);
 
@@ -113,10 +147,35 @@ async function verifyNativeTestController(root: vscode.Uri, portFile: string): P
             roleIds: choice.roleIds, choiceIds: [choice.choiceId],
         });
 
+        controller.dispose();
+        controller = new VsCodeTesting(projects, sdk, log);
+        await discoverBuild();
+        await vscode.commands.executeCommand("workbench.view.extension.test");
+        const cancellation = new vscode.CancellationTokenSource();
+        try {
+            const retry = controller.retryProfile.runHandler(
+                new vscode.TestRunRequest(undefined, undefined, controller.retryProfile),
+                cancellation.token,
+            );
+            await chooseQuickPickItem(portFile, "Saved Sarga test matrix", "distance-matrix-receipt");
+            await chooseDialogButton(portFile, "Retry the selected Sarga test cell?", "Approve");
+            await retry;
+        } finally {
+            cancellation.dispose();
+        }
+        await assertTestExplorerItem(portFile, incorrect.id, "passed");
+        assert.ok(retried && typeof retried === "object");
+        const { grant: retryGrant, selection: retained } = retried as { grant: ActionGrant; selection: unknown };
+        assert.ok(retryGrant.confirmation);
+        assert.equal(retryGrant.action, "testing.run");
+        assert.equal(retryGrant.selectionFingerprint, target.graphFingerprint);
+        assert.deepEqual(retryGrant.workspace, target.workspace);
+        assert.deepEqual(retained, original);
+
         active = { ...target, workspace: { ...target.workspace, revision: 2 }, graphFingerprint: "distance-tests-2" };
         await vscode.commands.executeCommand("testing.refreshTests");
         await assertTestExplorerItem(portFile, "correct-distance", undefined, incorrect.id);
-        assert.equal(reads, 4);
+        assert.equal(reads, 8);
     } finally {
         controller.dispose();
         log.dispose();
