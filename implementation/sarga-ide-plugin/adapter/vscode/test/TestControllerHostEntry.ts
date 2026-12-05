@@ -6,6 +6,7 @@ import type {
 } from "../src/SargaProtocol";
 import { VsCodeTesting } from "../src/VsCodeTesting";
 import { assertTestExplorerItem, chooseDialogButton, chooseQuickPickItem } from "./WorkbenchSelection";
+import { verifyCreativeReviews } from "./verifyCreativeReviews";
 import { verifyRunDebugHandoff } from "./verifyRunDebugHandoff";
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
@@ -16,6 +17,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     try {
         await verifyNativeTestController(root, portFile);
         await verifyRunDebugHandoff(context, root, portFile);
+        await verifyCreativeReviews(root, portFile);
         await writeFile(result, JSON.stringify({ passed: true }));
     } catch (failure) {
         const details = failure instanceof Error ? failure.stack ?? failure.message : String(failure);

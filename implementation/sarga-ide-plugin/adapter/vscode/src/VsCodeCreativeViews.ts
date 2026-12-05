@@ -12,8 +12,8 @@ import { VsCodeProjectActions } from "./VsCodeProjectActions";
 
 export class VsCodeCreativeViews {
     constructor(
-        private readonly projects: VsCodeProjectActions,
-        private readonly requests: SargaRequests,
+        private readonly projects: Pick<VsCodeProjectActions, "activeTarget">,
+        private readonly requests: Pick<SargaRequests, "command" | "read" | "run">,
         private readonly views: ReadOnlyViews,
     ) {}
 

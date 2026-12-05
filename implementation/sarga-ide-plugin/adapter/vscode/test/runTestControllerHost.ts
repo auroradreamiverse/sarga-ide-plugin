@@ -43,10 +43,11 @@ export async function verifyTestControllerHost(
         env: {
             ...process.env, SARGA_TEST_EDITOR_PORT_FILE: join(user, "DevToolsActivePort"), SARGA_TEST_CONTROLLER_RESULT: result,
         },
-        timeout: 100_000,
+        timeout: 160_000,
         maxBuffer: 2 * 1024 * 1024,
     });
     const outcome = JSON.parse(await readFile(result, "utf8")) as { passed: boolean; details?: string };
     if (!outcome.passed) throw new Error(outcome.details ?? "Native Sarga Test Controller verification failed.");
     console.log("Verified native test selection, saved-matrix retry, reviewed run, and debugger routing in the headless VS Code workbench.");
+    console.log("Verified reviewed pipeline inputs, asset reimport, storyboard production and media selections in the same headless workbench.");
 }
