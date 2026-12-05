@@ -214,6 +214,27 @@ class SdkReceiptProjectionTest {
         assertEquals(message, declined.message)
     }
 
+    @Test
+    fun rejectsAnAuthoredRangeThatMovesBackwardWithinOneLine() {
+        val record = authoredLotus()
+        val range =
+            record
+                .items("items")
+                .single()
+                .items("authored")
+                .single()
+                .required("range")
+        (range.required("start") as ObjectNode).put("character", 6)
+        (range.required("end") as ObjectNode).put("line", 4)
+
+        val failure =
+            assertThrows(IllegalArgumentException::class.java) {
+                SdkReceiptProjection.read(query, record)
+            }
+
+        assertEquals("The projected source range ends before it starts.", failure.message)
+    }
+
     private fun authoredLotus(): ObjectNode {
         val file = "file:///lotus-ring/src/main/sarga/artwork/lotus/LotusLibrary.sarga"
         val updated = page.deepCopy()

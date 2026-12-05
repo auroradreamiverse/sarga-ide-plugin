@@ -73,6 +73,27 @@ class SdkStoryboardTimingRecordsTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = ["source", "profile"])
+    fun retainsNativeTimingPinsWhenAnOlderHeaderOmitsOneDuplicatePin(missing: String) {
+        val selection = header.required("timingSelection")
+        val authoredPin = sdkIdeText(selection, "sourceDigest")
+        val profilePin = sdkIdeText(selection, "profileDigest")
+        if (missing == "source") {
+            (header.required("source") as ObjectNode).remove("digest")
+        } else {
+            (header.required("declared") as ObjectNode).remove("profileDigest")
+        }
+
+        val board = records.board(header, panels)
+        val timing = checkNotNull(board.timing).selection
+
+        assertEquals(authoredPin, timing.sourceDigest)
+        assertEquals(profilePin, timing.profileDigest)
+        if (missing == "source") assertNull(board.sdkIdentity?.source)
+        if (missing == "profile") assertNull(board.sdkIdentity?.profileDigest)
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = ["negative", "zero denominator", "malformed numerator"])
     fun rejectsAnInvalidRationalPanelOffset(dimension: String) {
         val first =

@@ -115,6 +115,55 @@ class SdkDebugPageTest {
         assertEquals("Sarga returned an inconsistent debugger status.", failure.message)
     }
 
+    @Test
+    fun keepsAnIdleCursorWithoutReplayingCheckpoints() {
+        replay.records("debug.observe", listOf(terminal(2)), 0)
+
+        val page = (readDebugPage(replay.requests, session, 2) as Result.Success).value
+
+        assertEquals(2L, page.afterSequence)
+        assertFalse(page.terminal)
+        assertTrue(page.events.isEmpty())
+        assertEquals(1L, replay.requestCount())
+    }
+
+    @Test
+    fun refusesToAdvanceTheCursorWhenTheStreamEndsBeforeThePageResponse() {
+        replay.records("debug.observe", listOf(events.first()), 1)
+
+        val failure =
+            assertThrows(IllegalArgumentException::class.java) {
+                readDebugPage(replay.requests, session, 0)
+            }
+
+        assertEquals("The Sarga IDE request exited with code 1 without a response.", failure.message)
+    }
+
+    @Test
+    fun refusesToAdvancePastAnUnreportedCheckpoint() {
+        val missingFirstEvent = events.first().put("sequence", 2)
+        replay.records("debug.observe", listOf(missingFirstEvent, terminal(2)), 0)
+
+        val failure =
+            assertThrows(IllegalArgumentException::class.java) {
+                readDebugPage(replay.requests, session, 0)
+            }
+
+        assertEquals("Sarga returned an unrelated or out-of-order debugger checkpoint.", failure.message)
+    }
+
+    @Test
+    fun refusesToRewindToACursorFromAnEarlierPage() {
+        replay.records("debug.observe", listOf(terminal(0)), 0)
+
+        val failure =
+            assertThrows(IllegalArgumentException::class.java) {
+                readDebugPage(replay.requests, session, 1)
+            }
+
+        assertEquals("Sarga returned an inconsistent debugger page.", failure.message)
+    }
+
     private fun terminal(
         after: Long,
         completed: Boolean = false,

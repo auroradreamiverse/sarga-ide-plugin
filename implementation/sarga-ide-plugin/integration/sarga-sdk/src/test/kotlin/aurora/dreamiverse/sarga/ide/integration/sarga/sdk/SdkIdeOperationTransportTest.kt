@@ -178,6 +178,34 @@ class SdkIdeOperationTransportTest {
         assertEquals(1L, replay.requestCount())
     }
 
+    @ParameterizedTest
+    @CsvSource(
+        "empty diagnostics,rejected,2",
+        "unrecognized status,waiting,1",
+    )
+    fun refusesAnAdmissionWithoutASupportedStatusOrDiagnostic(
+        scenario: String,
+        status: String,
+        exit: Int,
+    ) {
+        val denial = buildRejection(status)
+        if (scenario == "empty diagnostics") denial.putArray("diagnostics")
+        replay.records("build.start", listOf(denial), exit)
+
+        if (scenario == "empty diagnostics") {
+            assertThrows(IllegalArgumentException::class.java) {
+                replay.requests.start("build.start", selection())
+            }
+        } else {
+            val failure =
+                assertThrows(IllegalStateException::class.java) {
+                    replay.requests.start("build.start", selection())
+                }
+            assertEquals("Sarga returned unexpected IDE status waiting.", failure.message)
+        }
+        assertEquals(1L, replay.requestCount())
+    }
+
     private fun accepted(): ObjectNode =
         sdkIdeJson
             .createObjectNode()

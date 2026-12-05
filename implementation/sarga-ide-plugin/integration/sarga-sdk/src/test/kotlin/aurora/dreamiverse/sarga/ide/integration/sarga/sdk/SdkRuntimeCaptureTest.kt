@@ -160,7 +160,8 @@ class SdkRuntimeCaptureTest {
     @ParameterizedTest
     @ValueSource(
         strings = [
-            "binding", "kind", "profile", "sequence", "overflow sequence", "settings", "frame", "entity",
+            "binding", "kind", "profile", "sequence", "fractional sequence", "overflow sequence",
+            "settings", "frame", "entity",
         ],
     )
     fun refusesEvidenceFromAnotherRuntimeCheckpoint(dimension: String) {
@@ -172,6 +173,7 @@ class SdkRuntimeCaptureTest {
             "kind" -> body.put("kind", "unreal-log")
             "profile" -> body.put("profileId", "other")
             "sequence" -> body.put("sequence", reviewed.sequence + 1)
+            "fractional sequence" -> body.put("sequence", reviewed.sequence + 0.5)
             "overflow sequence" -> body.set<JsonNode>("sequence", sdkIdeJson.readTree("18446744073709551621"))
             "settings" -> (body.required("effectiveSettings") as ObjectNode).put("destinationId", "other")
             "frame" -> capture.put("frame", 8)
@@ -226,7 +228,7 @@ class SdkRuntimeCaptureTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["kind", "owner generation", "binding", "sequence", "revision", "settings"])
+    @ValueSource(strings = ["kind", "owner generation", "binding", "sequence", "revision", "profileId", "settings"])
     fun refusesAReceiptWhoseStoredObservationDiffersFromTheApprovedCapture(field: String) {
         val terminal = completion()
         val body = terminal.required("result")
@@ -238,6 +240,7 @@ class SdkRuntimeCaptureTest {
             "binding" -> (observation.required("binding") as ObjectNode).put("processRef", "other-process")
             "sequence" -> observation.put("sequence", reviewed.sequence + 1)
             "revision" -> observation.put("revision", "other-observation")
+            "profileId" -> observation.put("profileId", "other-profile")
             else -> (evidence.required("effectiveSettings") as ObjectNode).put("profileId", "other-profile")
         }
         val end = observe(terminal, 0)
@@ -540,6 +543,31 @@ class SdkRuntimeCaptureTest {
             )
         }
         assertEquals(1L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = ["copy outside capture directory", "alias in capture directory", "directory instead of file"],
+    )
+    fun rejectsAnSdkCaptureLocatorEvenWhenItPreservesTheTraceIdentity(location: String) {
+        val terminal = completion()
+        val evidence = terminal.required("result").required("receipt") as ObjectNode
+        val candidate =
+            when (location) {
+                "copy outside capture directory" -> Files.copy(file, replay.scope.root.resolve("course-trace.json"))
+                "alias in capture directory" -> Files.createSymbolicLink(file.resolveSibling("alias.json"), file)
+                else -> Files.createDirectory(file.resolveSibling("trace-directory"))
+            }
+        evidence.put("uri", candidate.toUri().toASCIIString())
+
+        val event = observe(terminal, 0)
+
+        assertEquals(OperationPhase.FAILED, event.phase)
+        assertTrue(event.outputs.isEmpty())
+        assertEquals(
+            "The runtime capture file does not match the SDK receipt.",
+            (event.terminal as Result.Failure).diagnostics.single().message,
+        )
     }
 
     private fun reviewedRequest(): CaptureRequest {

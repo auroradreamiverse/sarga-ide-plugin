@@ -136,6 +136,34 @@ class SdkRunStopTest {
         }
     }
 
+    @Test
+    fun preservesAnSdkRejectionWithoutStartingAnotherShutdown() {
+        SdkRequestReplay(root, ":course-package").use { replay ->
+            replay.fail("run.control", "RUN_CONTROL_STALE")
+
+            val diagnostic = assertInstanceOf<Result.Failure>(stop(replay)).diagnostics.single()
+
+            assertEquals("RUN_CONTROL_STALE", diagnostic.code)
+            assertEquals(1L, replay.requestCount())
+        }
+    }
+
+    @Test
+    fun retainsTheNativeReasonWhenAnAcceptedEditorStopIsCancelled() {
+        SdkRequestReplay(root, ":course-package").use { replay ->
+            val cancelled = terminal("cancelled", null)
+            addExitDiagnostic(cancelled)
+            replay.respond("run.control", runResult())
+            replay.records("operation.observe", listOf(cancelled), 130)
+
+            val diagnostic = assertInstanceOf<Result.Failure>(stop(replay)).diagnostics.single()
+
+            assertEquals("UNREAL_EDITOR_EXIT_UNCONFIRMED", diagnostic.code)
+            assertEquals("The owned editor remained alive.", diagnostic.message)
+            assertEquals(2L, replay.requestCount())
+        }
+    }
+
     private fun stop(replay: SdkRequestReplay): Result<Unit> = replay.requests.stopRun(runId, "main", LAUNCH, "141")
 
     private fun runResult(state: String = "stopping"): ObjectNode =

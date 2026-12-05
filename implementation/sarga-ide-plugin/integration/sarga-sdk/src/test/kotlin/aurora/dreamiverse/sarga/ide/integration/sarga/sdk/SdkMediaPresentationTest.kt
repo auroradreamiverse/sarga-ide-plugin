@@ -302,6 +302,37 @@ class SdkMediaPresentationTest {
         assertEquals(2L, fixture.replay.requestCount())
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["different timebase", "range selection"])
+    fun neverOpensAnUnrealFrameByAnUnreviewedPosition(reason: String) {
+        val row = fixture.page.items("items").single() as ObjectNode
+        val current = fixture.current.copy(metadata = fixture.current.metadata - "workflowGraphRevision")
+        if (reason == "different timebase") {
+            val retained =
+                row
+                    .required("previewReceipt")
+                    .required("media")
+                    .items("ranges")
+                    .single() as ObjectNode
+            retained.put("unit", "ticks")
+        }
+        fixture.replay.respond(QUERY, fixture.page)
+
+        if (reason == "different timebase") {
+            val rejected =
+                assertThrows(IllegalArgumentException::class.java) {
+                    presentation.preview(fixture.request, current, MediaRange("frames", 8, 9))
+                }
+            assertEquals("Sarga did not report the requested frame in the retained Unreal range.", rejected.message)
+        } else {
+            val request = fixture.request.copy(lastFrame = 9)
+            val presented = presentation.preview(request, current, MediaRange("frames", 8, 10)) as Result.Success
+            assertNull(presented.value.preview)
+            assertEquals(listOf(MediaRange("frames", 8, 9)), presented.value.availableRanges)
+        }
+        assertEquals(1L, fixture.replay.requestCount())
+    }
+
     private fun preview(): Result<MediaView> =
         presentation.preview(fixture.request, fixture.current, MediaRange("frames", 8, 9))
 

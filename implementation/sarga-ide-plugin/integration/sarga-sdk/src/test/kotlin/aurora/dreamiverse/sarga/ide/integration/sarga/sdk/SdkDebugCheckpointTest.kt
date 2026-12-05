@@ -96,6 +96,54 @@ class SdkDebugCheckpointTest {
         assertEquals(exited.diagnostics, delayed.diagnostics)
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun recordsAnExecutionConfigurationThatHasNoInitialStop(explicitNull: Boolean) {
+        val records = recorded()
+        val configuration = records.first().deepCopy<ObjectNode>()
+        if (explicitNull) configuration.putNull("snapshot") else configuration.remove("snapshot")
+
+        val configured = snapshot(records).applyCheckpoint(configuration)
+
+        assertEquals("running", configured.mode)
+        assertEquals(0L, configured.revision)
+        assertNull(configured.stoppedThreadId)
+        assertEquals("configuration", configured.checkpoint?.kind)
+        assertEquals(1L, configured.checkpoint?.sequence)
+    }
+
+    @Test
+    fun keepsNativeSourceEvidenceWithoutInventingANewStop() {
+        val records = recorded()
+        val reply =
+            checkNotNull(javaClass.getResourceAsStream("/sdk-runtime-replies/course-debug.json"))
+                .use { sdkIdeJson.readTree(it) }
+        val frame = reply.required("stack").items("frames").first()
+        val source = frame.required("source")
+        val event = records.last().deepCopy<ObjectNode>().put("kind", "checkpoint")
+        event.remove("snapshot")
+        event.putArray("sourceMap").add(source)
+        val paused = snapshot(records).applyCheckpoint(records.first())
+
+        val checkpoint = paused.applyCheckpoint(event)
+
+        assertEquals("paused", checkpoint.mode)
+        assertEquals(paused.revision, checkpoint.revision)
+        assertEquals(paused.stoppedThreadId, checkpoint.stoppedThreadId)
+        val evidence = checkNotNull(checkpoint.checkpoint).sources.single()
+        assertEquals(sdkIdeText(source, "unitId"), evidence.unitId)
+        assertEquals(sdkIdeText(source, "nativeInputId"), evidence.nativeInputId)
+        assertEquals(sdkIdeText(source.required("authored"), "file"), evidence.authoredFile)
+    }
+
+    @Test
+    fun refusesEvidenceThatIsNotAListOfMappings() {
+        val records = recorded()
+        val event = records.last().deepCopy<ObjectNode>()
+        event.putObject("sourceMap").put("file", "Course.sarga")
+        assertThrows(IllegalArgumentException::class.java) { snapshot(records).applyCheckpoint(event) }
+    }
+
     private fun recorded(): List<JsonNode> =
         checkNotNull(javaClass.getResourceAsStream("/sdk-runtime-replies/course-debug-checkpoints.json"))
             .use { sdkIdeJson.readTree(it).toList() }

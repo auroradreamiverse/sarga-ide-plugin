@@ -113,6 +113,50 @@ class SdkNativeMediaPreviewTest {
         assertEquals(if (unchanged) 3L else 4L, replay.requestCount())
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["explicit pass", "explicit profile", "replaced preview", "deleted original"])
+    fun doesNotUseTheExternalProjectionToBypassTheSelectedPreview(reason: String) {
+        val row = catalogue.items("items").single() as ObjectNode
+        val media = SdkMedia(replay.channel)
+        var selection = request
+        when (reason) {
+            "explicit pass" -> {
+                row.put("passId", "main")
+                selection = request.copy(variant = "main")
+            }
+
+            "explicit profile" -> {
+                row.put("profileId", "production")
+                selection = request.copy(profile = "production")
+            }
+
+            "replaced preview" -> {
+                row.put("availability", "available")
+                row.set<ObjectNode>("previewReceipt", receipt.required("receipt"))
+            }
+
+            "deleted original" -> {
+                row.putNull("previewReceipt")
+            }
+        }
+        respondToSelection()
+        if (reason == "replaced preview") {
+            replay.fail("receipts.open", "RECEIPT_REPLACED")
+            replay.fail("receipts.open", "RECEIPT_PROJECTION_INVALID")
+        }
+
+        if (reason == "deleted original") Files.delete(frame)
+        val result = media.preview(selection)
+
+        if (reason == "deleted original") {
+            assertEquals("sdk.media", (result as Result.Failure).diagnostics.single().code)
+            assertEquals(1L, replay.requestCount())
+        } else {
+            assertNull((result as Result.Success).value.preview)
+            assertEquals(if (reason == "replaced preview") 4L else 2L, replay.requestCount())
+        }
+    }
+
     private fun respondToSelection() {
         replay.respond("receipts.open", receipt)
         replay.respond("media.query", catalogue)
