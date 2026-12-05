@@ -15,6 +15,7 @@ dependencies {
     implementation(libs.joni)
     testImplementation(platform(libs.jackson.bom))
     testImplementation("junit:junit:4.13.2")
+    testImplementation(project(":sarga-ide-plugin:integration.sarga-sdk"))
     testRuntimeOnly("org.junit.vintage:junit-vintage-engine:${libs.versions.junit.get()}")
     "integrationTestImplementation"(libs.gson)
 
