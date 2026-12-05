@@ -44,6 +44,9 @@ class DapConfigurationTest {
                 )
             val run = RunRef("course-serving", receipt, "local-desktop", "server", "1919")
             val reviewed = DebugRequest(run, null, receipt.identity, grant(target, "debug.attach"))
+            assertRejected("exact running build") {
+                configuration.attach(mapOf("sarga" to reviewed.copy(expectedBuild = "prior-course")))
+            }
             val attachment = gson.toJsonTree(reviewed).asJsonObject
             val selected = attachment.getAsJsonObject("run").getAsJsonObject("build").getAsJsonObject("target")
             for (wireDialect in listOf(

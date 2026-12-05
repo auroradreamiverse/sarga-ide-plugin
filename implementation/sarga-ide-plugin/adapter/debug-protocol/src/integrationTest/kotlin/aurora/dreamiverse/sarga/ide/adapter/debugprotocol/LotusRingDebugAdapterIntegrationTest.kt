@@ -63,18 +63,17 @@ class LotusRingDebugAdapterIntegrationTest {
         val target = copyProject()
         withAdapter(target) { server, editor ->
             withRun(target) { run, role ->
-                val request = attachRequest(role)
-                val stale = request.copy(expectedBuild = request.expectedBuild + "-previous")
-                assertRejection("exact running build", server.attach(mapOf("sarga" to stale)))
-                server.attach(mapOf("sarga" to request)).await()
-                val progress = editor.progressStart.next()
-                assertEquals("Attach to Sarga run", progress.title)
-                assertTrue(progress.cancellable)
-                assertEquals(progress.progressId, editor.progressEnd.next().progressId)
-                val process = editor.processes.next()
-                assertEquals(ProcessEventArgumentsStartMethod.ATTACH, process.startMethod)
-                assertProcess(role, process)
-                server.configurationDone(ConfigurationDoneArguments()).await()
+                withPausedBlender(role) {
+                    server.attach(mapOf("sarga" to attachRequest(role))).await()
+                    val progress = editor.progressStart.next()
+                    assertEquals("Attach to Sarga run", progress.title)
+                    assertTrue(progress.cancellable)
+                    assertEquals(progress.progressId, editor.progressEnd.next().progressId)
+                    val process = editor.processes.next()
+                    assertEquals(ProcessEventArgumentsStartMethod.ATTACH, process.startMethod)
+                    assertProcess(role, process)
+                    server.configurationDone(ConfigurationDoneArguments()).await()
+                }
                 editor.completion.await()
                 assertEquals(0, editor.exits.next().exitCode)
                 val output = editor.console.toList().joinToString("") { it.output }
@@ -90,22 +89,24 @@ class LotusRingDebugAdapterIntegrationTest {
         val target = copyProject()
         withAdapter(target) { server, editor ->
             withRun(target) { run, role ->
-                server.attach(mapOf("sarga" to attachRequest(role))).await()
-                assertProcess(role, editor.processes.next())
-                assertRejection("debug session's own launch", server.terminate(TerminateArguments()))
-                val stop = DisconnectArguments().apply { terminateDebuggee = true }
-                assertRejection("supported disconnect action", server.disconnect(stop))
-                val filters = SetExceptionBreakpointsArguments().apply { this.filters = arrayOf("uncaught") }
-                assertRejection("supported exception filters", server.setExceptionBreakpoints(filters))
-                filters.filters = emptyArray()
-                assertTrue(
-                    server
-                        .setExceptionBreakpoints(filters)
-                        .await()
-                        .breakpoints
-                        .isEmpty(),
-                )
-                server.disconnect(DisconnectArguments().apply { terminateDebuggee = false }).await()
+                withPausedBlender(role) {
+                    server.attach(mapOf("sarga" to attachRequest(role))).await()
+                    assertProcess(role, editor.processes.next())
+                    assertRejection("debug session's own launch", server.terminate(TerminateArguments()))
+                    val stop = DisconnectArguments().apply { terminateDebuggee = true }
+                    assertRejection("supported disconnect action", server.disconnect(stop))
+                    val filters = SetExceptionBreakpointsArguments().apply { this.filters = arrayOf("uncaught") }
+                    assertRejection("supported exception filters", server.setExceptionBreakpoints(filters))
+                    filters.filters = emptyArray()
+                    assertTrue(
+                        server
+                            .setExceptionBreakpoints(filters)
+                            .await()
+                            .breakpoints
+                            .isEmpty(),
+                    )
+                    server.disconnect(DisconnectArguments().apply { terminateDebuggee = false }).await()
+                }
                 editor.completion.await()
                 assertTrue(editor.exits.isEmpty())
                 assertTrue(value(run).outputs.any { it.format == "sarga-run-output" })
@@ -128,7 +129,7 @@ class LotusRingDebugAdapterIntegrationTest {
         return TargetRef(
             WorkspaceRef("lotus-observation", project.toUri(), 1),
             ":",
-            "component-band",
+            "direct-ring",
             sdk,
             fingerprint,
             SourceDialect.KOTLIN,
@@ -286,6 +287,55 @@ private fun assertProcess(
 private fun attachRequest(role: RunRef): DebugRequest =
     DebugRequest(role, null, role.build.identity, grant(checkNotNull(role.build.target), "debug.attach"))
 
+private fun withPausedBlender(
+    role: RunRef,
+    action: () -> Unit,
+) {
+    val project = Path.of(checkNotNull(role.build.target).workspace.root).toString()
+    val process = findOwnedBlender(project)
+
+    // Keep the real process alive while the independent adapter opens its SDK connection.
+    signalBlender(process, "-STOP")
+    try {
+        action()
+    } finally {
+        if (process.isAlive) signalBlender(process, "-CONT")
+    }
+}
+
+private fun findOwnedBlender(project: String): ProcessHandle {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(BLENDER_PROCESS_WAIT_SECONDS)
+    do {
+        val owned =
+            ProcessHandle.current().descendants().use { descendants ->
+                descendants
+                    .filter { child ->
+                        val command = child.info().command().orElse("")
+                        val parentArguments = child.parent().map { it.info().arguments().orElse(emptyArray()) }
+                        child.isAlive && command.substringAfterLast('/').equals("blender", ignoreCase = true) &&
+                            parentArguments.orElse(emptyArray()).contains(project)
+                    }.toList()
+            }
+        check(owned.size <= 1) { "The fixture must launch one Blender process." }
+        owned.singleOrNull()?.let { return it }
+        Thread.sleep(BLENDER_PROCESS_POLL_MILLIS)
+    } while (System.nanoTime() < deadline)
+    error("The SDK did not start a Blender process for the copied project.")
+}
+
+private fun signalBlender(
+    process: ProcessHandle,
+    signal: String,
+) {
+    val command = ProcessBuilder("/bin/kill", signal, process.pid().toString()).start()
+    try {
+        assertTrue(command.waitFor(DAP_WAIT_SECONDS, TimeUnit.SECONDS))
+        assertEquals(0, command.exitValue())
+    } finally {
+        if (command.isAlive) command.destroyForcibly()
+    }
+}
+
 private fun grant(
     target: TargetRef,
     action: String,
@@ -327,3 +377,5 @@ private fun <T> value(result: Result<T>): T =
 
 private const val LOTUS_DEBUG_TEST_SECONDS = 180L
 private const val DAP_WAIT_SECONDS = 40L
+private const val BLENDER_PROCESS_WAIT_SECONDS = 5L
+private const val BLENDER_PROCESS_POLL_MILLIS = 25L
