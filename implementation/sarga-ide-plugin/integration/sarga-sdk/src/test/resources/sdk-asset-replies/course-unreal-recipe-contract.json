@@ -1,0 +1,151 @@
+{
+  "import": {
+    "recipeId": ":course-artefacts/blender-import",
+    "recipeRevision": "ee20e69d6e56493c33e907308b24dce561cd9c0572d7e896bbfda2cb5e511bc1",
+    "action": "import",
+    "profileId": "unreal-editor",
+    "destinationId": "local-project",
+    "inputs": [
+      {
+        "id": "plan",
+        "producer": {
+          "identity": "blender-import/plan",
+          "kind": "literal"
+        },
+        "shape": "value",
+        "typeId": "sarga.artifact.uri",
+        "version": 1
+      },
+      {
+        "id": "project",
+        "producer": {
+          "identity": "descriptor",
+          "kind": "stage",
+          "outputId": "project"
+        },
+        "shape": "file",
+        "typeId": "sarga.artifact.uri",
+        "version": 1
+      },
+      {
+        "id": "asset",
+        "producer": {
+          "identity": "source",
+          "kind": "stage",
+          "outputId": "asset"
+        },
+        "shape": "file",
+        "typeId": "sarga.artifact.uri",
+        "version": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "content",
+        "shape": "file",
+        "typeId": "sarga.artifact.uri",
+        "version": 1
+      }
+    ],
+    "settings": {
+      "destinationPackage": "/Game/Props/Beacon",
+      "assetClass": "StaticMesh",
+      "replaceExisting": "false"
+    },
+    "prerequisites": [],
+    "native": {
+      "source": {
+        "receiptId": "b1d70f2c-3bfb-4f2b-9720-80043ad6794b.stage.1",
+        "digest": "e34782d429881ce510579f1281da81dd3ca3d18bc7bc33219bbecdef07f05df2"
+      },
+      "project": {
+        "receiptId": "5d08487d-8c8f-4334-89d4-edd8c30673ba.stage.1",
+        "digest": "41d7df7f8dbb9783cf5b18025bb1796901f8e0bef68d0b532d9face530a774cd"
+      },
+      "packagePath": "/Game/Props/Beacon",
+      "settingsSchema": "unreal.import.v1"
+    }
+  },
+  "reimport": {
+    "recipeId": ":course-artefacts/blender-reimport",
+    "recipeRevision": "f69974c99bf37999f34711f0c887da084c1ea776a3809c69a10135b70ef1813b",
+    "action": "reimport",
+    "profileId": "unreal-editor",
+    "destinationId": "local-project",
+    "inputs": [
+      {
+        "id": "plan",
+        "producer": {
+          "identity": "blender-reimport/plan",
+          "kind": "literal"
+        },
+        "shape": "value",
+        "typeId": "sarga.artifact.uri",
+        "version": 1
+      },
+      {
+        "id": "project",
+        "producer": {
+          "identity": "descriptor",
+          "kind": "stage",
+          "outputId": "project"
+        },
+        "shape": "file",
+        "typeId": "sarga.artifact.uri",
+        "version": 1
+      },
+      {
+        "id": "asset",
+        "producer": {
+          "identity": "source",
+          "kind": "stage",
+          "outputId": "asset"
+        },
+        "shape": "file",
+        "typeId": "sarga.artifact.uri",
+        "version": 1
+      },
+      {
+        "id": "prior",
+        "producer": {
+          "identity": "blender-import",
+          "kind": "stage",
+          "outputId": "content"
+        },
+        "shape": "file",
+        "typeId": "sarga.artifact.uri",
+        "version": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "content",
+        "shape": "file",
+        "typeId": "sarga.artifact.uri",
+        "version": 1
+      }
+    ],
+    "settings": {
+      "destinationPackage": "/Game/Props/Beacon",
+      "assetClass": "StaticMesh",
+      "replaceExisting": "true"
+    },
+    "prerequisites": [],
+    "native": {
+      "source": {
+        "receiptId": "b1d70f2c-3bfb-4f2b-9720-80043ad6794b.stage.1",
+        "digest": "e34782d429881ce510579f1281da81dd3ca3d18bc7bc33219bbecdef07f05df2"
+      },
+      "project": {
+        "receiptId": "5d08487d-8c8f-4334-89d4-edd8c30673ba.stage.1",
+        "digest": "41d7df7f8dbb9783cf5b18025bb1796901f8e0bef68d0b532d9face530a774cd"
+      },
+      "packagePath": "/Game/Props/Beacon",
+      "settingsSchema": "unreal.import.v1",
+      "prior": {
+        "receiptId": "30588a18-514c-4144-bf69-549be45e06c5.stage.1",
+        "digest": "af5ea0dee8c2f16cc35a1cbee5822e80a81e8619a7babe9ef666b62ce3d5f773"
+      }
+    }
+  }
+}

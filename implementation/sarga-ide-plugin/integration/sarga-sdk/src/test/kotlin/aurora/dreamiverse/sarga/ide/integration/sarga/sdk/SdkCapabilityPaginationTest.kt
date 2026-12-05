@@ -155,6 +155,64 @@ class SdkCapabilityPaginationTest {
         assertEquals(2L, replay.requestCount())
     }
 
+    @ParameterizedTest
+    @CsvSource(
+        "qualified,,1",
+        "unchanged local,sdk.unsupported,0",
+        "foreign workspace,sdk.workspace,0",
+        "native prerequisite,LIVE_DEBUG_UNAVAILABLE,1",
+        "native denial,OPERATION_UNAVAILABLE,1",
+        "foreign scope,sdk.debug-capabilities,1",
+    )
+    fun reportsWhetherTheCourseDestinationCanAttachADebugger(
+        state: String,
+        expected: String?,
+        requests: Long,
+    ) {
+        val selected = replay.target
+        val destination = if (state == "unchanged local") "local" else "desktop-standalone"
+        val target =
+            if (state == "foreign workspace") {
+                selected.copy(workspace = selected.workspace.copy(revision = selected.workspace.revision + 1))
+            } else {
+                selected
+            }
+        val page = pages[1].deepCopy().apply { remove("nextCursor") }
+        val capability = record(page)
+        when (state) {
+            "qualified" -> {
+                replay.respond("capabilities.list", page)
+            }
+
+            "native prerequisite" -> {
+                capability.put("state", "missingPrerequisites")
+                capability
+                    .withArray("prerequisites")
+                    .addObject()
+                    .put("code", "LIVE_DEBUG_UNAVAILABLE")
+                    .put("message", "The Course process has no active debugger.")
+                replay.respond("capabilities.list", page)
+            }
+
+            "native denial" -> {
+                replay.fail("capabilities.list", "OPERATION_UNAVAILABLE")
+            }
+
+            "foreign scope" -> {
+                (capability.required("effectiveScope") as ObjectNode).put("targetId", ":another-course")
+                replay.respond("capabilities.list", page)
+            }
+        }
+
+        val result = SdkNativeDebugger(replay.channel).checkManagedAttach(target, destination)
+        if (expected == null) {
+            assertEquals(Result.Success(Unit), result)
+        } else {
+            assertEquals(expected, (result as Result.Failure).diagnostics.single().code)
+        }
+        assertEquals(requests, replay.requestCount())
+    }
+
     private fun queuePages() = pages.forEach { replay.respond("capabilities.list", it) }
 
     private fun record(page: JsonNode): ObjectNode = page.items("items").single() as ObjectNode

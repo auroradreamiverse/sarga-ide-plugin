@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
@@ -221,17 +222,37 @@ class SdkDebugSessionLifecycleTest {
                 .put("stopRevision", initial.revision)
                 .put("threadId", initial.stoppedThreadId)
         }
+        val unrelatedStack = row.deepCopy()
+        (unrelatedStack.items("frames").first() as ObjectNode).put("threadId", "different-course-thread")
+        replay.respond("debug.control", unrelatedStack)
+        val rejected = failure(debugger.adopt(approved))
+        assertTrue(
+            rejected.diagnostics
+                .single()
+                .message
+                .contains("thread"),
+        )
+
         replay.respond("debug.control", row)
         val adopted = (result(debugger.adopt(approved)) as Result.Success).value
-        assertEquals(initial.stoppedThreadId, sdkIdeText(replay.payload(0).required("arguments"), "threadId"))
+        assertEquals(initial.stoppedThreadId, sdkIdeText(replay.payload(1).required("arguments"), "threadId"))
         assertEquals(initial.sessionId, adopted.sessionId)
         assertEquals(initial.revision, adopted.revision)
         assertEquals(initial.stoppedThreadId, adopted.frames.first().threadId)
 
         replay.respond("debug.control", row)
         assertEquals("sdk.debug-active", failure(debugger.adopt(approved)).diagnostics.single().code)
-        val stale = approved.copy(snapshot = initial.copy(mode = "running"))
-        assertEquals("sdk.unapproved", failure(debugger.adopt(stale)).diagnostics.single().code)
+        val invalid =
+            listOf(
+                approved.copy(snapshot = initial.copy(mode = "running")),
+                approved.copy(snapshot = initial.copy(stoppedThreadId = null)),
+                approved.copy(snapshot = initial.copy(run = run.copy(sdkReview = null))),
+                approved.copy(grant = grant("debug.attach")),
+            )
+        for (request in invalid) {
+            assertEquals("sdk.unapproved", failure(debugger.adopt(request)).diagnostics.single().code)
+        }
+        assertEquals(3L, replay.requestCount())
     }
 
     @ParameterizedTest

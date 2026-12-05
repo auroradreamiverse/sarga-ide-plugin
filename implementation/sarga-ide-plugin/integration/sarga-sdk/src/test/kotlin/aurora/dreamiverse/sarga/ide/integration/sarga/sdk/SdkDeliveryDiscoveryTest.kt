@@ -14,6 +14,7 @@ import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -149,6 +150,78 @@ class SdkDeliveryDiscoveryTest {
         replay.fail("delivery.channels.list", code)
         val result = planning.channels(replay.target) as Result.Failure
         assertEquals(expected, result.diagnostics.single().code)
+    }
+
+    @ParameterizedTest
+    @CsvSource("no package", "duplicate package", "foreign target", "external uri", "missing receipt")
+    fun declinesAnInexactCoursePackageBeforeAnyNativeReview(reason: String) {
+        val retained = request.outputs.single()
+        val selection =
+            when (reason) {
+                "no package" -> emptyList()
+                "duplicate package" -> listOf(retained, retained)
+                "foreign target" -> listOf(retained.copy(target = request.target.copy(target = "other-game")))
+                "external uri" -> listOf(retained.copy(uri = URI("https://example.invalid/course/plan.jar")))
+                else -> listOf(retained.copy(receiptId = null))
+            }
+
+        val rejected = planning.prepare(request.copy(outputs = selection)) as Result.Failure
+        assertEquals("delivery.package-receipt", rejected.diagnostics.single().code)
+        assertEquals(0L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "missing variant,delivery.package-variant,1",
+        "inconsistent launch identity,sdk.delivery,1",
+        "missing channel,delivery.channel,2",
+        "missing action,delivery.action,2",
+        "foreign action,delivery.action,2",
+        "provider prerequisite,DELIVERY_CREDENTIALS_REQUIRED,2",
+        "provider rejection,DELIVERY_PLAN_STALE,3",
+    )
+    fun preservesTheReasonTheExactCoursePackageCannotBeReviewed(
+        reason: String,
+        expected: String,
+        reads: Long,
+    ) {
+        val row = channelRow(channels)
+        val selection =
+            when (reason) {
+                "missing channel" -> request.copy(channelId = "other-course-channel")
+                "foreign action" -> request.copy(actionId = "upload")
+                else -> request
+            }
+        when (reason) {
+            "missing variant" -> {
+                (archive.required("receipt") as ObjectNode).remove(listOf("variantId", "launch"))
+            }
+
+            "inconsistent launch identity" -> {
+                val launch = archive.required("receipt").required("launch") as ObjectNode
+                launch.put("variantId", "android")
+            }
+
+            "missing action" -> {
+                row.putArray("actions")
+            }
+
+            "provider prerequisite" -> {
+                row.putArray("actions")
+                row
+                    .withArray("prerequisites")
+                    .addObject()
+                    .put("code", "DELIVERY_CREDENTIALS_REQUIRED")
+                    .put("message", "The reviewed delivery profile is unavailable.")
+            }
+        }
+        replay.respond("receipts.open", archive)
+        if (reads > 1) replay.respond("delivery.channels.list", channels)
+        if (reason == "provider rejection") replay.fail("delivery.plan", "DELIVERY_PLAN_STALE")
+
+        val rejected = planning.prepare(selection) as Result.Failure
+        assertEquals(expected, rejected.diagnostics.single().code)
+        assertEquals(reads, replay.requestCount())
     }
 
     private fun channelRow(page: JsonNode): ObjectNode = page.items("items").single() as ObjectNode

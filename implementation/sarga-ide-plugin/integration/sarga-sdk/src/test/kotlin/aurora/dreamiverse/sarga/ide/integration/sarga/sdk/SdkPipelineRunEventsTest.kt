@@ -194,20 +194,29 @@ class SdkPipelineRunEventsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["completed stage repeats as running", "completed stage changes in final snapshot"])
+    @ValueSource(
+        strings = [
+            "completed stage repeats as running",
+            "completed stage changes in final snapshot",
+            "running stage becomes unexecuted",
+        ],
+    )
     fun refusesToReplaceAReportedTerminalStageOutcome(reason: String) {
-        val index = records.indexOfFirst { it.path("state").textValue() == "completed" }
+        val started = reason == "running stage becomes unexecuted"
+        val state = if (started) "running" else "completed"
+        val index = records.indexOfFirst { it.path("state").textValue() == state }
         val stageId = sdkIdeText(records[index], "stageId")
         val observed =
-            if (reason.endsWith("running")) {
-                val update = records[index].deepCopy().put("state", "running")
-                (update.required("result") as ObjectNode).put("state", "running").putArray("receipts")
-                records.take(index + 1) + listOf(update) + records.drop(index + 1)
-            } else {
+            if (reason.endsWith("final snapshot")) {
                 val final = records.last().required("result")
                 val completed = final.items("stages").single { it.path("stageId").textValue() == stageId } as ObjectNode
                 completed.put("state", "unexecuted")
                 records
+            } else {
+                val changed = if (started) "unexecuted" else "running"
+                val update = records[index].deepCopy().put("state", changed)
+                (update.required("result") as ObjectNode).put("state", changed).putArray("receipts")
+                records.take(index + 1) + listOf(update) + records.drop(index + 1)
             }
 
         val terminal = observe(observed).last()
@@ -302,6 +311,20 @@ class SdkPipelineRunEventsTest {
         assertEquals(expected, result.diagnostics.single().message)
     }
 
+    @Test
+    fun keepsTheRealRenderReceiptWhenAnInitiallyUnexecutedStageLaterRuns() {
+        val index = records.indexOfFirst { it.path("state").textValue() == "running" }
+        val pending = records[index].deepCopy().put("state", "unexecuted")
+        (pending.required("result") as ObjectNode).put("state", "unexecuted").putArray("receipts")
+        val updates = records.take(index) + listOf(pending) + records.drop(index)
+        val terminal = observe(updates).last()
+
+        val result = (terminal.terminal as Result.Success).value
+        val selected = sdkIdeText(pending, "stageId")
+        assertEquals(OperationPhase.COMPLETED, result.states[selected])
+        assertTrue(result.evidence.isNotEmpty())
+    }
+
     private fun completedReceipt(event: ObjectNode): String =
         sdkIdeText(event.required("result").items("receipts").single(), "receiptId")
 
@@ -325,6 +348,6 @@ class SdkPipelineRunEventsTest {
         assertTrue(terminal.outputs.isEmpty())
         assertEquals("sdk.operation", (terminal.terminal as Result.Failure).diagnostics.single().code)
     }
-
-    private fun recorded(name: String): List<ObjectNode> = sdkPipelineFixture(name).map { it as ObjectNode }
 }
+
+private fun recorded(name: String): List<ObjectNode> = sdkPipelineFixture(name).map { it as ObjectNode }
