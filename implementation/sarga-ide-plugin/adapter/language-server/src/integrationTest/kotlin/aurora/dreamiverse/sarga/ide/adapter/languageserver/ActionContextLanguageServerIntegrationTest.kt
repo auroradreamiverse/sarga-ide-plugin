@@ -1,5 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceFormat
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidChangeWatchedFilesParams
@@ -21,6 +23,8 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.concurrent.TimeUnit
 
 @Timeout(CONTEXT_TIMEOUT)
@@ -110,6 +114,44 @@ class ActionContextLanguageServerIntegrationTest {
             val stale = server.actionContext(previousProject).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
             assertEquals("actions.workspace-stale", stale.diagnostics.single().code)
             assertNull(stale.value)
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+    fun offersInstalledStandaloneActionsForTheExactSavedActingPreview() {
+        val folder = Files.createDirectory(sandbox.resolve("standalone")).toRealPath()
+        val reference = Path.of(checkNotNull(System.getenv("SARGA_REFERENCE_CHECKOUT")))
+        val definition = reference.resolve("examples/blender/acting/pipelines/preview.yaml")
+        val local = Files.copy(definition, folder.resolve("preview.yaml"))
+        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(local)))
+        val source = PipelineSourceSelection(local.toUri(), digest)
+        val query =
+            ActionContextSelection(ActionContextSubject(workflow = ActionWorkflowSelection(pipelineSource = source)))
+        session { server, _ ->
+            server.initialize(initialize(folder)).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+            val opened = server.actionContext(query).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
+            val context = checkNotNull(opened.value)
+            assertNull(context.scope.preferredTarget)
+            assertEquals(
+                source,
+                context.actions
+                    .first()
+                    .candidates
+                    .single()
+                    .workflow
+                    ?.pipelineSource,
+            )
+            val convert = context.actions.single { it.id == "pipeline.convert" }
+            assertNull(convert.diagnostic)
+            assertEquals(PipelineSourceFormat.entries, convert.candidates.map { it.workflow?.pipelineFormat })
+            assertFalse(Files.exists(folder.resolve("build")))
+
+            Files.writeString(local, "\n# Updated locally", APPEND)
+            val old = server.actionContext(query).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
+            assertEquals("pipeline.source-changed", old.diagnostics.single().code)
         }
     }
 

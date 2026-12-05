@@ -73,6 +73,8 @@ class RunService(private val sdk: SdkRunAccess) : RunPort {
         }
     }
 
+    override fun status(run: RunRef): Result<RunSession> = sessions.read(run)
+
     override fun stop(run: RunRef): Result<Unit> =
         when (val found = sessions.read(run)) {
             is Result.Failure -> {

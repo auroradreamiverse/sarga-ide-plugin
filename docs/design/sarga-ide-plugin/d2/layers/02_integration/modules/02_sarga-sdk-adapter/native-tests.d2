@@ -12,6 +12,7 @@ SdkResultProvider: "SdkResultProvider" {
   "+ run(request)": ""
   "+ retry(request, previous)": ""
   "+ compare(request)": ""
+  "+ retainedTestCell(matrix, cellId) → Result<RetainedTestCell>": ""
 }
 
 SdkTesting: "SdkTesting" {
@@ -21,6 +22,7 @@ SdkTesting: "SdkTesting" {
   "+ retained(matrix)": ""
   "+ run(request) → Operation<TestRunResult>": ""
   "+ retry(request, previous) → Operation<TestRunResult>": ""
+  "+ retainedCell(matrix, cellId)": ""
 }
 
 SdkTestCatalogue: "SdkTestCatalogue" {
@@ -70,6 +72,7 @@ SdkRetainedTests: "SdkRetainedTests" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
   "+ open(matrix) → Result<List<TestCaseResult>>": ""
+  "+ openCell(matrix, cellId) → Result<RetainedTestCell>": ""
 }
 
 SdkTesting -> SdkRetainedTests: "reopens exact eligible cells"

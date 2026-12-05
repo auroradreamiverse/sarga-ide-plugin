@@ -10,6 +10,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RetainedTestCell
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkDeliveryAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkTestAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -34,6 +35,11 @@ internal class SdkResultProvider(
         tests.discover(selection.target, selection.build)
 
     override fun retainedTests(matrix: ArtefactRef): Result<List<TestCaseResult>> = tests.retained(matrix)
+
+    override fun retainedTestCell(
+        matrix: ArtefactRef,
+        cellId: String,
+    ): Result<RetainedTestCell> = tests.retainedCell(matrix, cellId)
 
     override fun run(request: TestRunRequest): Operation<TestRunResult> = tests.run(request)
 

@@ -13,6 +13,7 @@ RunService: "RunService" {
   "+ launch(plan, grant) → Operation<RunSession>": ""
   "+ stop(run) → Result<Unit>": ""
   "+ resumeInputs(run) → Result<LaunchRequest>": ""
+  "+ status(run) → Result<RunSession>": ""
 }
 
 RunSessions: "RunSessions" {
@@ -49,6 +50,7 @@ RunPort: "«interface»\nRunPort" {
   "+ launch(plan, grant) → Operation<RunSession>": ""
   "+ stop(run) → Result<Unit>": ""
   "+ resumeInputs(run) → Result<LaunchRequest>": ""
+  "+ status(run) → Result<RunSession>": ""
 }
 
 RunService -> RunPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}

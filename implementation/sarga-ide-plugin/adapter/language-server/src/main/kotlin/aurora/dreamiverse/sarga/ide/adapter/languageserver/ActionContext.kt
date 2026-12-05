@@ -3,13 +3,24 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetRecipe
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceFormat
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCaptureOption
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import java.net.URI
 
@@ -25,6 +36,7 @@ internal data class ActionContextSubject(
     val source: ActionContextSource? = null,
     val target: TargetRef? = null,
     val evidence: ActionEvidenceSelection? = null,
+    val workflow: ActionWorkflowSelection? = null,
 )
 
 /** Holds one exact reference selected in a creative view. */
@@ -32,6 +44,27 @@ internal data class ActionEvidenceSelection(
     val storyboard: StoryboardActionQuery? = null,
     val asset: ArtefactRef? = null,
     val result: ArtefactRef? = null,
+)
+
+/** Holds one selected pipeline, test, run or active operation. */
+internal data class ActionWorkflowSelection(
+    val pipeline: PipelineContextSelection? = null,
+    val pipelineSource: PipelineSourceSelection? = null,
+    val test: TestContextSelection? = null,
+    val testResult: TestCaseResult? = null,
+    val run: RunRef? = null,
+    val operationId: String? = null,
+)
+
+internal data class PipelineContextSelection(
+    val request: PipelineRequest,
+    val graph: PipelineGraph? = null,
+)
+
+internal data class TestContextSelection(
+    val test: TestCaseRef,
+    val build: TestBuildSelection? = null,
+    val suite: Boolean = false,
 )
 
 internal data class ActionContextSource(
@@ -53,6 +86,7 @@ internal data class ActionContextScope(
     val module: String?,
     val preferredTarget: TargetRef?,
     val evidence: ActionEvidenceSelection? = null,
+    val workflow: ActionWorkflowSelection? = null,
 )
 
 /** An editor action and its relevant choices. A diagnostic explains an unavailable action. */
@@ -74,6 +108,7 @@ internal data class ContextualActionCandidate(
     val requiresGradlePreparation: Boolean = false,
     val diagnostic: Diagnostic? = null,
     val evidence: ContextualEvidenceChoice? = null,
+    val workflow: ContextualWorkflowChoice? = null,
 )
 
 internal data class ContextualEvidenceChoice(
@@ -81,4 +116,20 @@ internal data class ContextualEvidenceChoice(
     val shotId: String? = null,
     val storyboardAction: StoryboardAction? = null,
     val assetRecipe: AssetRecipe? = null,
+)
+
+internal data class ContextualWorkflowChoice(
+    val pipeline: PipelineRequest? = null,
+    val pipelineSource: PipelineSourceSelection? = null,
+    val pipelineFormat: PipelineSourceFormat? = null,
+    val pipelineWorkspace: WorkspaceRef? = null,
+    val test: TestContextSelection? = null,
+    val testResult: TestCaseResult? = null,
+    val run: RunRef? = null,
+    val debugger: DebugSessionRef? = null,
+    val active: ActiveWorkflowView? = null,
+    val artefacts: List<ArtefactRef> = emptyList(),
+    val logUris: List<URI> = emptyList(),
+    val runtime: RuntimeObservation? = null,
+    val capture: RuntimeCaptureOption? = null,
 )

@@ -47,6 +47,7 @@ internal class SargaLanguageServer(
             documents.actionSources,
             WorkspaceActionCatalogue(ExecutionActionChoices(workspaces, clients.execution)),
             EvidenceActionChoices(clients),
+            WorkflowActionContext(workspaces, operations, clients),
         )
     val workflows = SargaWorkflowRequests(clients, workspaces, operations, actionContext)
     val mediaReviews = SargaMediaReviewRequests(clients, workspaces, operations)

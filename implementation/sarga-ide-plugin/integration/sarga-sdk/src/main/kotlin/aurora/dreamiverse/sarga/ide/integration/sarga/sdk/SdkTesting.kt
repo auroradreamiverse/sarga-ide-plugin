@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeTestChoice
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RetainedTestCell
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
@@ -22,8 +23,18 @@ internal class SdkTesting(
         build: ArtefactRef? = null,
     ) = catalogue.discover(target, build)
 
+    fun retained(matrix: ArtefactRef): Result<List<TestCaseResult>> = readMatrix(matrix, SdkRetainedTests::open)
+
+    fun retainedCell(
+        matrix: ArtefactRef,
+        cellId: String,
+    ): Result<RetainedTestCell> = readMatrix(matrix) { receipt -> openCell(receipt, cellId) }
+
     @Suppress("TooGenericExceptionCaught")
-    fun retained(matrix: ArtefactRef): Result<List<TestCaseResult>> =
+    private fun <T> readMatrix(
+        matrix: ArtefactRef,
+        read: SdkRetainedTests.(ArtefactRef) -> Result<T>,
+    ): Result<T> =
         try {
             val target = checkNotNull(matrix.target)
             val scope = saved.scope(target)
@@ -44,7 +55,7 @@ internal class SdkTesting(
                             catalogue,
                             requests,
                             scope,
-                        ).open(retained.ref.copy(nativeOperationId = operation))
+                        ).read(retained.ref.copy(nativeOperationId = operation))
                     }
                 }
             }

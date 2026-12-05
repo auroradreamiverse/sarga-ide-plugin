@@ -16,6 +16,7 @@ SargaClientComposition: "SargaClientComposition" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ project, authoring, execution": ""
   "+ bindClients(target)": "Result<IdeClients>"
+  "+ pipelineSourceActions(workspace, sdk)": ""
 }
 
 SargaLanguageServer: "SargaLanguageServer" {
@@ -108,6 +109,7 @@ WorkflowOperations: "WorkflowOperations" {
   "+ run(token, accepted, work)": ""
   "+ cancel(id)": ""
   "+ close()": ""
+  "+ active(id, workspace)": ""
 }
 
 LanguageServerMain -> SargaLanguageServer: "launch" {style.stroke-width: 2}

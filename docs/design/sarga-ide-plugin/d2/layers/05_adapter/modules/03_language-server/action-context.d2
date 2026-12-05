@@ -52,8 +52,46 @@ ExecutionActionChoices: "ExecutionActionChoices" {
 }
 
 SargaWorkflowRequests -> WorkspaceActionContext: "reads action context" {style.stroke-width: 2}
-WorkspaceActionContext -> LspActionSources: "checks the versioned caret" {style.stroke-width: 2}
-WorkspaceActionContext -> WorkspaceActionCatalogue: "resolves project and source actions" {style.stroke-width: 2}
-WorkspaceActionContext -> EvidenceActionChoices: "resolves creative references" {style.stroke-width: 2}
+WorkspaceActionContext -> LspActionSources
+WorkspaceActionContext -> WorkspaceActionCatalogue
+WorkspaceActionContext -> EvidenceActionChoices
 LspActionSources -> ResolvedActionSource: "pins the open document" {style.stroke-width: 2}
 WorkspaceActionCatalogue -> ExecutionActionChoices: "reads exact build and destination choices" {style.stroke-width: 2}
+
+WorkflowActionContext: "WorkflowActionContext" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(workspace, selection) → Result<ActionContextResult>": ""
+}
+
+PipelineActionChoices: "PipelineActionChoices" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(selection, target)": ""
+  "+ standalone(workspace, source, selection)": ""
+}
+
+TestActionChoices: "TestActionChoices" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ run(selection, target)": ""
+  "+ result(selection, target)": ""
+}
+
+RuntimeActionChoices: "RuntimeActionChoices" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(run, target)": ""
+}
+
+WorkflowOperations: "WorkflowOperations" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ active(id, workspace) → Result<ActiveWorkflowView>": ""
+}
+
+WorkspaceActionContext -> WorkflowActionContext
+WorkflowActionContext -> PipelineActionChoices
+WorkflowActionContext -> TestActionChoices
+WorkflowActionContext -> RuntimeActionChoices
+WorkflowActionContext -> WorkflowOperations

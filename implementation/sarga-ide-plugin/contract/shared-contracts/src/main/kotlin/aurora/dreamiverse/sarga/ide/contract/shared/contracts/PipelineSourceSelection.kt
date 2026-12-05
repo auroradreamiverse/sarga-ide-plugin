@@ -23,3 +23,9 @@ data class PipelineSourceSelection(
         val sha256 = Regex("[0-9a-f]{64}")
     }
 }
+
+/** The standalone operations advertised by the selected SDK command catalogue. */
+enum class PipelineSourceAction {
+    VALIDATE,
+    CONVERT,
+}

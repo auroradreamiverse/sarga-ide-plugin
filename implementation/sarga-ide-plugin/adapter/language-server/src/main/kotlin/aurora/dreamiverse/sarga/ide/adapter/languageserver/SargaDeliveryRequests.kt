@@ -24,7 +24,7 @@ internal class SargaDeliveryRequests(
 
     @JsonRequest("delivery/submit")
     fun submitDelivery(request: WorkflowRequest<Confirmed<DeliveryPlan>>) =
-        operations.run(request.progressToken) {
+        operations.run(request.progressToken, workspace = request.input.selection.request.target.workspace) {
             delivery(request.input.selection.request.target) {
                 Result.success(it.submit(request.input.selection, request.input.grant))
             }

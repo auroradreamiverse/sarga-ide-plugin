@@ -23,4 +23,6 @@ ExecutionClientApi: "«interface»\nExecutionClientApi" {
   "+ capture(request) → Operation<RuntimeCapture>": ""
   "+ compareCaptures(before, after) → Result<ComparisonView>": ""
   "+ openNative(run, tool, grant) → Result<Uri>": ""
+  "+ runStatus(run) → Result<RunSession>": ""
+  "+ debugSession(run) → Result<DebugSessionRef>": ""
 }

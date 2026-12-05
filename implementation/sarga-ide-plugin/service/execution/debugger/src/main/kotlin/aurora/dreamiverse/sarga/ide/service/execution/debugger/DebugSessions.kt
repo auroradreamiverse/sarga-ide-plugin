@@ -138,6 +138,10 @@ internal class DebugSessions {
         sessions[run]?.takeIf { it.snapshot != null }?.let { Result.success(it) } ?: missing()
 
     @Synchronized
+    fun currentSession(run: RunRef): Result<DebugSessionRef> =
+        sessions[run]?.snapshot?.let { Result.success(DebugSessionRef(it.run, it.sessionId)) } ?: missing()
+
+    @Synchronized
     fun remove(attachment: DebugAttachment) {
         sessions.remove(attachment.request.run, attachment)
     }

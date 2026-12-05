@@ -15,6 +15,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 
+@Suppress("TooManyFunctions") // Coordinates debugger controls and session reads.
 class DebugAttachFlow(
     private val launch: GameLaunchFlow,
     private val debugger: DebuggerPort,
@@ -101,6 +102,9 @@ class DebugAttachFlow(
     fun observe(session: DebugSessionRef) = debugger.observe(session)
 
     fun command(command: DebugCommand) = debugger.command(command)
+
+    /** Reads the current debugger binding without changing the attachment. */
+    fun currentSession(run: RunRef) = debugger.currentSession(run)
 
     fun detach(run: RunRef) = debugger.detach(run)
 }

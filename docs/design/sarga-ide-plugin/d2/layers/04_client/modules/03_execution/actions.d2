@@ -28,6 +28,8 @@ ExecutionClient: "ExecutionClient" {
   "+ capture(request) → Operation<RuntimeCapture>": ""
   "+ compareCaptures(before, after) → Result<ComparisonView>": ""
   "+ openNative(run, tool, grant) → Result<Uri>": ""
+  "+ runStatus(run) → Result<RunSession>": ""
+  "+ debugSession(run) → Result<DebugSessionRef>": ""
 }
 
 GameLaunchFlow: "GameLaunchFlow" {
@@ -56,6 +58,7 @@ DebugAttachFlow: "DebugAttachFlow" {
   "+ command(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
   "- managedRole(session, selectedRole) → RunRef?": ""
+  "+ currentSession(run) → Result<DebugSessionRef>": ""
 }
 
 ExecutionClientApi: "«interface»\nExecutionClientApi" {
@@ -77,6 +80,8 @@ ExecutionClientApi: "«interface»\nExecutionClientApi" {
   "+ capture(request) → Operation<RuntimeCapture>": ""
   "+ compareCaptures(before, after) → Result<ComparisonView>": ""
   "+ openNative(run, tool, grant) → Result<Uri>": ""
+  "+ runStatus(run) → Result<RunSession>": ""
+  "+ debugSession(run) → Result<DebugSessionRef>": ""
 }
 
 ExecutionOperation: "ExecutionOperation<T>" {

@@ -7,6 +7,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
 import com.google.gson.GsonBuilder
@@ -72,6 +73,17 @@ class DistanceVerificationLanguageServerIntegrationTest {
         assertEquals("workspace.target", stale.diagnostics.single().code)
         val cases = value(await(server.testBuildChoices(selection))).filter { it.suite == "units" }
         assertEquals(setOf("correct-distance", "incorrect-distance"), cases.map { it.id }.toSet())
+        val selected = TestContextSelection(cases.first(), selection)
+        val query = ActionContextSelection(ActionContextSubject(workflow = ActionWorkflowSelection(test = selected)))
+        val available = value(await(server.actionContext(query))).actions.single()
+        assertEquals("test.run-case", available.id)
+        assertEquals(
+            selected,
+            available.candidates
+                .single()
+                .workflow
+                ?.test,
+        )
         val destination = checkNotNull(cases.first().native).destinations.single { it.id == "local-desktop" }
         val choices =
             cases.map {
@@ -148,6 +160,8 @@ class DistanceVerificationLanguageServerIntegrationTest {
         assertEquals(native.cellId, retained.native?.cellId)
         assertEquals(native.choice, retained.native?.choice)
         assertEquals(native.assertions, retained.native?.assertions)
+        verifyResultActions(server, failed, retryEligible = true)
+        verifyResultActions(server, initial.cases.single { it.test.id == "correct-distance" }, retryEligible = false)
         val retryToken = "distance-retry"
         val retry = await(server.rerunTest(WorkflowRequest(Confirmed(retained, request.grant), retryToken)))
         val repeated = failedSnapshot(retry, editor, retryToken).cases.single()
@@ -162,6 +176,26 @@ class DistanceVerificationLanguageServerIntegrationTest {
         assertEquals(before, compared.before)
         assertEquals(after, compared.after)
         assertTrue("test-cell-elapsed" in compared.differences)
+    }
+
+    private fun verifyResultActions(
+        server: TestServer,
+        result: TestCaseResult,
+        retryEligible: Boolean,
+    ) {
+        val input =
+            ActionContextSelection(ActionContextSubject(workflow = ActionWorkflowSelection(testResult = result)))
+        val choices = value(await(server.actionContext(input))).actions
+        val opened =
+            choices
+                .single { it.id == "test.results" }
+                .candidates
+                .single()
+                .workflow
+                ?.testResult
+        assertEquals(result.native?.cellId, opened?.native?.cellId)
+        assertEquals(result.status, opened?.status)
+        assertEquals(retryEligible, choices.any { it.id == "test.retry" })
     }
 
     private fun failedSnapshot(

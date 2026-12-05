@@ -98,6 +98,22 @@ class LotusRunLanguageServerIntegrationTest {
         role: RunRef,
         grant: ActionGrant,
     ) {
+        val selected =
+            ActionContextSelection(
+                ActionContextSubject(workflow = ActionWorkflowSelection(run = role)),
+                grant.workspace,
+            )
+        val before = value(await(server.actionContext(selected))).actions
+        assertEquals(
+            role,
+            before
+                .single { it.id == "run.stop" }
+                .candidates
+                .single()
+                .workflow
+                ?.run,
+        )
+        assertFalse(before.any { it.id == "run.detach" })
         val request = DebugRequest(role, null, role.build.identity, grant)
         val attached = value(await(server.attachDebug(WorkflowRequest(request))))
         assertEquals(role, attached.run)
@@ -105,6 +121,16 @@ class LotusRunLanguageServerIntegrationTest {
         val pause = DebugCommand(role, "pause", null, null, null, null, attached.sessionId)
         assertEquals("sdk.debug-observation-only", failure(await(server.debugCommand(pause))))
         val session = DebugSessionRef(role, attached.sessionId)
+        val after = value(await(server.actionContext(selected))).actions
+        assertEquals(
+            session,
+            after
+                .single { it.id == "run.detach" }
+                .candidates
+                .single()
+                .workflow
+                ?.debugger,
+        )
         assertLiveObservation(server, editor, session)
         assertTrue(await(server.detachDebug(role)).diagnostics.isEmpty())
         assertEquals("debug.not-attached", failure(await(server.observeDebug(WorkflowRequest(session)))))
@@ -124,6 +150,28 @@ class LotusRunLanguageServerIntegrationTest {
             assertEquals(session.sessionId, checkpoint.getAsJsonObject("snapshot").get("sessionId").asString)
             assertFalse(observing.isDone)
             val operation = CancelOperation(checkpoint.get("operationId").asString)
+            val workspace = checkNotNull(session.run.build.target).workspace
+            val subject = ActionContextSubject(workflow = ActionWorkflowSelection(operationId = operation.id))
+            val context = value(await(server.actionContext(ActionContextSelection(subject, workspace))))
+            val cancel =
+                context.actions
+                    .single { it.id == "operation.cancel" }
+                    .candidates
+                    .single()
+                    .workflow
+                    ?.active
+            assertEquals(operation.id, cancel?.id)
+            assertEquals(workspace, cancel?.workspace)
+            assertEquals(
+                "operation.unavailable",
+                failure(
+                    await(
+                        server.actionContext(
+                            ActionContextSelection(subject, workspace.copy(revision = workspace.revision + 1)),
+                        ),
+                    ),
+                ),
+            )
             assertTrue(await(server.cancel(operation)).diagnostics.isEmpty())
             assertEquals(OperationPhase.CANCELLED, await(observing).phase)
         } finally {

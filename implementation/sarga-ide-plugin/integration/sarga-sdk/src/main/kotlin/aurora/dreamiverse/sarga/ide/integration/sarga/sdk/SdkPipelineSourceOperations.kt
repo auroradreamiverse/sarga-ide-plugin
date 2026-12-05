@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineConversionSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkPipelineAccess
@@ -19,8 +20,14 @@ internal class SdkPipelineSourceOperations(
 ) : SdkPipelineAccess by SdkPipelineProvider(channel, reports) {
     private val root = Path.of(channel.workspace.root).toRealPath()
 
+    override val sourceActions: Set<PipelineSourceAction> =
+        buildSet {
+            if ("validate --pipeline" in channel.commands) add(PipelineSourceAction.VALIDATE)
+            if ("convert" in channel.commands) add(PipelineSourceAction.CONVERT)
+        }
+
     override fun validateSource(source: PipelineSourceSelection): Result<List<Diagnostic>> {
-        if ("validate --pipeline" !in channel.commands) {
+        if (PipelineSourceAction.VALIDATE !in sourceActions) {
             return channel.unsupported("standalone pipeline source validation")
         }
         return withCurrentSource(source) { path ->
@@ -38,7 +45,7 @@ internal class SdkPipelineSourceOperations(
                 sdkFailure("pipeline.unapproved", "Approve conversion for the exact saved source and destination.")
             }
 
-            "convert" !in channel.commands -> {
+            PipelineSourceAction.CONVERT !in sourceActions -> {
                 channel.unsupported("standalone pipeline source conversion")
             }
 

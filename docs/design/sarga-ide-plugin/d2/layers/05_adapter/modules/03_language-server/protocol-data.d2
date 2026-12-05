@@ -136,6 +136,7 @@ ActionContextSubject: "ActionContextSubject" {
   "+ source: ActionContextSource?": ""
   "+ target: TargetRef?": ""
   "+ evidence: ActionEvidenceSelection?": ""
+  "+ workflow: ActionWorkflowSelection?": ""
 }
 ActionContextSource: "ActionContextSource" {
   shape: class
@@ -160,6 +161,7 @@ ActionContextScope: "ActionContextScope" {
   "+ module: String?": ""
   "+ preferredTarget: TargetRef?": ""
   "+ evidence: ActionEvidenceSelection?": ""
+  "+ workflow: ActionWorkflowSelection?": ""
 }
 ContextualAction: "ContextualAction" {
   shape: class
@@ -180,6 +182,7 @@ ContextualActionCandidate: "ContextualActionCandidate" {
   "+ requiresGradlePreparation: Boolean": ""
   "+ diagnostic: Diagnostic?": ""
   "+ evidence: ContextualEvidenceChoice?": ""
+  "+ workflow: ContextualWorkflowChoice?": ""
 }
 ContextualEvidenceChoice: "ContextualEvidenceChoice" {
   shape: class
@@ -197,3 +200,60 @@ ActionContextResult -> ActionContextScope: "returns current ownership"
 ActionContextResult -> ContextualAction
 ContextualAction -> ContextualActionCandidate
 ContextualActionCandidate -> ContextualEvidenceChoice
+
+ActionWorkflowSelection: "ActionWorkflowSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ pipeline: PipelineContextSelection?": ""
+  "+ pipelineSource: PipelineSourceSelection?": ""
+  "+ test: TestContextSelection?": ""
+  "+ testResult: TestCaseResult?": ""
+  "+ run: RunRef?": ""
+  "+ operationId: String?": ""
+}
+
+PipelineContextSelection: "PipelineContextSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ request: PipelineRequest": ""
+  "+ graph: PipelineGraph?": ""
+}
+
+TestContextSelection: "TestContextSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ test: TestCaseRef": ""
+  "+ build: TestBuildSelection?": ""
+  "+ suite: Boolean": ""
+}
+
+ContextualWorkflowChoice: "ContextualWorkflowChoice" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ pipeline, pipelineSource, pipelineFormat, pipelineWorkspace": ""
+  "+ test, testResult": ""
+  "+ run, debugger, runtime, capture": ""
+  "+ active, artefacts, logUris": ""
+}
+
+ActiveWorkflowView: "ActiveWorkflowView" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ workspace: WorkspaceRef?": ""
+  "+ progress: ActiveWorkflowProgress?": ""
+}
+
+ActiveWorkflowProgress: "ActiveWorkflowProgress" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ sequence, stage, phase, percent": ""
+  "+ outputs, diagnostics": ""
+}
+
+ActionContextSubject -> ActionWorkflowSelection
+ActionWorkflowSelection -> PipelineContextSelection
+ActionWorkflowSelection -> TestContextSelection
+ContextualActionCandidate -> ContextualWorkflowChoice
+ContextualWorkflowChoice -> ActiveWorkflowView
+ActiveWorkflowView -> ActiveWorkflowProgress

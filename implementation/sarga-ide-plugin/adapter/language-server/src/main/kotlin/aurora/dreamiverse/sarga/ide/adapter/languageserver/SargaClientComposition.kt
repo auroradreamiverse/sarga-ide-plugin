@@ -14,8 +14,10 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.IdeClients
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import aurora.dreamiverse.sarga.ide.integration.gradle.GradleAdapter
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SdkProviders
@@ -96,6 +98,15 @@ class SargaClientComposition internal constructor(
         when (val binding = bindClients(target)) {
             is Result.Failure -> binding
             is Result.Success -> work(binding.value)
+        }
+
+    internal fun pipelineSourceActions(
+        workspace: WorkspaceRef,
+        sdkSelection: String,
+    ): Result<Set<PipelineSourceAction>> =
+        when (val provider = sdk.pipelineSources(workspace, sdkSelection)) {
+            is Result.Failure -> provider
+            is Result.Success -> Result.success(provider.value.sourceActions)
         }
 
     override fun close() {

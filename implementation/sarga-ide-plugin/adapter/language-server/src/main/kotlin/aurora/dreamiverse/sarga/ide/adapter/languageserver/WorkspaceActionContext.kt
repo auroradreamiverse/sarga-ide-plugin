@@ -15,13 +15,17 @@ internal class WorkspaceActionContext(
     private val sources: LspActionSources,
     private val actions: WorkspaceActionCatalogue,
     private val evidenceActions: EvidenceActionChoices,
+    private val workflowActions: WorkflowActionContext,
 ) {
     fun resolve(request: ActionContextSelection): Result<ActionContextResult> {
         val subject = request.subject
-        val count = subject?.let { listOfNotNull(it.resource, it.source, it.target, it.evidence).size }
+        val count = subject?.let { listOfNotNull(it.resource, it.source, it.target, it.evidence, it.workflow).size }
         return when {
             subject == null || count != 1 -> {
-                workspaceFailure("actions.subject", "Choose one resource, source range, target or creative reference.")
+                workspaceFailure(
+                    "actions.subject",
+                    "Choose one resource, source range, target, creative reference or workflow selection.",
+                )
             }
 
             subject.target != null -> {
@@ -30,6 +34,10 @@ internal class WorkspaceActionContext(
 
             subject.evidence != null -> {
                 resolveEvidence(request, subject.evidence)
+            }
+
+            subject.workflow != null -> {
+                workflowActions.resolve(request.workspace, subject.workflow)
             }
 
             else -> {

@@ -11,6 +11,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleTaskRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RetainedTestCell
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkTestAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
@@ -217,6 +218,11 @@ class TestingServiceGuardTest {
 
         override fun retainedTests(matrix: ArtefactRef): Result<List<TestCaseResult>> =
             error("No retained matrix was requested.")
+
+        override fun retainedTestCell(
+            matrix: ArtefactRef,
+            cellId: String,
+        ): Result<RetainedTestCell> = error("No retained cell was requested.")
 
         override fun compare(request: ResultComparison) = checkNotNull(comparison)
 

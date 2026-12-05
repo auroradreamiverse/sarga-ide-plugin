@@ -91,6 +91,19 @@ class LotusRingCreativeLanguageServerIntegrationTest {
             val workflow = value(server.pipelineGraph(inspect))
             assertEquals(ref, workflow.pipeline)
             assertTrue(workflow.nodes.any { it.id == "cup-petal-json/build" })
+            val reviewed = inspect.copy(graphRevision = workflow.revision, stageId = "cup-petal-json/build")
+            val contextual = PipelineContextSelection(reviewed, workflow)
+            val selection =
+                ActionContextSelection(ActionContextSubject(workflow = ActionWorkflowSelection(pipeline = contextual)))
+            val actions = value(server.actionContext(selection)).actions
+            val start = actions.single { it.id == "pipeline.run-stage" }.candidates.single()
+            assertEquals(reviewed.copy(grant = null), start.workflow?.pipeline)
+            val stale = contextual.copy(request = reviewed.copy(graphRevision = "previous-graph"))
+            val staleQuery =
+                selection.copy(
+                    subject = ActionContextSubject(workflow = ActionWorkflowSelection(pipeline = stale)),
+                )
+            assertEquals("actions.pipeline-graph", failure(server.actionContext(staleQuery)))
             assertEquals("pipeline.unapproved", failure(server.runPipeline(WorkflowRequest(inspect))))
         }
 
