@@ -105,7 +105,7 @@ class ProjectClientIntegrationTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
     @EnabledOnOs(OS.MAC, architectures = ["aarch64"])
-    fun createsAndImportsExactUnrealGameRegistrations() =
+    fun honorsTheReviewedUnrealStarterPrerequisitesAndImportsItsRegistrations() =
         useClient { client ->
             val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
             val parent = success(client.open(root.toUri()))
@@ -128,7 +128,15 @@ class ProjectClientIntegrationTest {
                     selectedStarter = starter,
                     gameSelection = desktop.selection,
                 )
-            val preview = success(client.preview(request))
+            val result = client.preview(request)
+            val prerequisites = starter.prerequisites.ifEmpty { desktop.prerequisites }
+            if (prerequisites.isNotEmpty()) {
+                val unavailable = result as Result.Failure
+                assertEquals(prerequisites, unavailable.diagnostics)
+                assertFalse(Files.exists(root.resolve("course-studio")))
+                return@useClient
+            }
+            val preview = success(result)
             val review = checkNotNull(preview.review)
             assertEquals(desktop.selection, review.selection?.gameSelection)
             assertFalse(Files.exists(Path.of(preview.destination)))
