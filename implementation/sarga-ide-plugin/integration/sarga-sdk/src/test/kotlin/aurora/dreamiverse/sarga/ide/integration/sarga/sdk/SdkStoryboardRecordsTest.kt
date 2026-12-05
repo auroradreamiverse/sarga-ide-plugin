@@ -197,11 +197,11 @@ class SdkStoryboardRecordsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = [false, true])
-    fun keepsTheNativeArrivalShotGroupsAndTheirOriginalReadingOrder(sdkProvidesDescription: Boolean) {
+    @ValueSource(strings = ["omitted", "empty", "authored"])
+    fun keepsTheNativeArrivalShotGroupsAndTheirOriginalReadingOrder(descriptionKind: String) {
         val rows = groupedArrival()
-        val description = "Alternate framing of the Arrival shot."
-        if (sdkProvidesDescription) {
+        val description = if (descriptionKind == "authored") "Alternate framing of the Arrival shot." else ""
+        if (descriptionKind != "omitted") {
             val child = rows.single { sdkIdeText(it, "entryId") == "arrival-pickups" }
             (child.required("declared") as ObjectNode).put("description", description)
         }
@@ -215,7 +215,7 @@ class SdkStoryboardRecordsTest {
         assertNull(primary.parent)
         assertEquals(primary.id, pickups.parent)
         assertEquals(listOf("arrival-pickup"), pickups.entries)
-        assertEquals(if (sdkProvidesDescription) description else "", pickups.description)
+        assertEquals(description, pickups.description)
         assertEquals(source.toUri(), board.sdkIdentity?.source)
         assertEquals(artefactDigest(source), board.sdkIdentity?.sourceDigest)
     }

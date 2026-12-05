@@ -114,6 +114,30 @@ class SdkStoryboardIntegrationTest {
     }
 
     @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_GROUPED_ARRIVAL_PROJECT", matches = ".+")
+    fun reopensTheAuthoredArrivalGroupDescriptionAndReadingOrder() {
+        val target = arrivalTarget("SARGA_GROUPED_ARRIVAL_PROJECT")
+        val selection =
+            SargaSdkAdapter().use { adapter ->
+                val boards = value(adapter.bind(target)).storyboards
+                value(boards.boards(target, null)).items.single { it.title == "Arrival" }.board
+            }
+
+        SargaSdkAdapter().use { adapter ->
+            val storyboard = value(value(adapter.bind(target)).storyboards.openBoard(selection))
+            val sequence = storyboard.groups.single { it.id == "arrival-sequence" }
+            val pickups = storyboard.groups.single { it.id == "arrival-pickups" }
+            assertNull(sequence.parent)
+            assertEquals(sequence.id, pickups.parent)
+            assertEquals(listOf("arrival"), sequence.entries)
+            assertEquals(listOf("arrival-pickup"), pickups.entries)
+            assertEquals("Alternate framing of the Arrival shot.", pickups.description)
+            assertEquals(listOf("arrival", "arrival-pickup"), storyboard.shots.map { it.id })
+            assertEquals(selection.identity, storyboard.sdkIdentity?.sourceDigest)
+        }
+    }
+
+    @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_STORYBOARD_PRODUCTION_PROJECT", matches = ".+")
     fun producesTheReviewedUnrealCutsceneAndAnimaticForTheAuthoredEntry() {
         val target = arrivalTarget("SARGA_UNREAL_STORYBOARD_PRODUCTION_PROJECT")
