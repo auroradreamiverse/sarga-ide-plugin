@@ -55,7 +55,7 @@ class ProjectClientIntegrationTest {
     fun importsTheReviewedStarterAndRejectsAnOldModulePlan() =
         useClient { client ->
             val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
-            val preview = nativeProjectPlan(client, sdk)
+            val preview = nativeProjectPlan(client, root, sdk)
             val review = checkNotNull(preview.review)
             val created = success(client.create(preview, grant(preview)))
             assertEquals(preview.destination, created)
@@ -162,61 +162,63 @@ class ProjectClientIntegrationTest {
                 assertEquals(target, success(client.select(refs.getValue(target.target.targetId))).gameTarget)
             }
         }
+}
 
-    private fun nativeProjectPlan(
-        client: ProjectClient,
-        sdk: String,
-    ): ScaffoldPlan {
-        val parent = success(client.open(root.toUri()))
-        val query =
-            ScaffoldStarterQuery(parent.workspace, root.toUri(), "project", sdk, SourceDialect.KOTLIN, listOf(":main"))
-        val starter = success(client.starters(query)).single { it.id == "model-test" }
-        val toolchain = checkNotNull(starter.toolchain)
-        val request =
-            ScaffoldRequest(
-                parent.workspace,
-                root.toUri(),
-                "gallery",
-                "project",
-                sdk,
-                SourceDialect.KOTLIN,
-                null,
-                emptyList(),
-                emptySet(),
-                emptyList(),
-                true,
-                selectedStarter = starter,
-            )
-        val preview = success(client.preview(request))
-        val review = checkNotNull(preview.review)
-        val reviewed = checkNotNull(review.selection)
-        assertEquals(starter, reviewed.starter)
-        assertEquals(SourceDialect.KOTLIN, reviewed.dialect)
-        assertEquals(listOf(":main", ":smoke"), review.registrations.single().targetIds)
-        val staleToolchain = toolchain.copy(releaseDigest = "0".repeat(toolchain.releaseDigest.length))
-        val changed =
-            preview.copy(
-                review = review.copy(selection = reviewed.copy(starter = starter.copy(toolchain = staleToolchain))),
-            )
-        val rejected = client.create(changed, grant(preview)) as Result.Failure
-        assertEquals("sdk.project-review", rejected.diagnostics.single().code)
-        assertFalse(Files.exists(Path.of(preview.destination)))
-        return preview
-    }
+internal fun nativeProjectPlan(
+    client: ProjectClient,
+    root: Path,
+    sdk: String,
+): ScaffoldPlan {
+    val parent = success(client.open(root.toUri()))
+    val query =
+        ScaffoldStarterQuery(parent.workspace, root.toUri(), "project", sdk, SourceDialect.KOTLIN, listOf(":main"))
+    val starter = success(client.starters(query)).single { it.id == "model-test" }
+    val toolchain = checkNotNull(starter.toolchain)
+    val request =
+        ScaffoldRequest(
+            parent.workspace,
+            root.toUri(),
+            "gallery",
+            "project",
+            sdk,
+            SourceDialect.KOTLIN,
+            null,
+            emptyList(),
+            emptySet(),
+            emptyList(),
+            true,
+            selectedStarter = starter,
+        )
+    val preview = success(client.preview(request))
+    val review = checkNotNull(preview.review)
+    val reviewed = checkNotNull(review.selection)
+    assertEquals(starter, reviewed.starter)
+    assertEquals(SourceDialect.KOTLIN, reviewed.dialect)
+    assertEquals(listOf(":main", ":smoke"), review.registrations.single().targetIds)
+    val staleToolchain = toolchain.copy(releaseDigest = "0".repeat(toolchain.releaseDigest.length))
+    val changed =
+        preview.copy(
+            review = review.copy(selection = reviewed.copy(starter = starter.copy(toolchain = staleToolchain))),
+        )
+    val rejected = client.create(changed, grant(preview)) as Result.Failure
+    assertEquals("sdk.project-review", rejected.diagnostics.single().code)
+    assertFalse(Files.exists(Path.of(preview.destination)))
+    return preview
+}
 
-    private fun useClient(run: (ProjectClient) -> Unit) {
-        GradleAdapter().use { gradle ->
-            SargaSdkAdapter().use { sdk ->
-                run(ProjectClient(ProjectModelService(gradle, sdk, sdk), ScaffoldingService(sdk, gradle)))
-            }
+internal fun useClient(run: (ProjectClient) -> Unit) {
+    GradleAdapter().use { gradle ->
+        SargaSdkAdapter().use { sdk ->
+            run(ProjectClient(ProjectModelService(gradle, sdk, sdk), ScaffoldingService(sdk, gradle)))
         }
     }
+}
 
-    private fun grant(plan: ScaffoldPlan) =
-        ActionGrant(plan.workspace, "project.create", true, plan.fingerprint, "approved")
+internal fun grant(plan: ScaffoldPlan) =
+    ActionGrant(plan.workspace, "project.create", true, plan.fingerprint, "approved")
 
-    private fun <T> success(result: Result<T>): T = when (result) {
+internal fun <T> success(result: Result<T>): T =
+    when (result) {
         is Result.Success -> result.value
         is Result.Failure -> error(result.diagnostics.joinToString { it.message })
     }
-}

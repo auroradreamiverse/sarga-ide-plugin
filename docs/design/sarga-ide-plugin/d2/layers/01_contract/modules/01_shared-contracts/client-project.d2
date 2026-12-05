@@ -8,6 +8,8 @@ ProjectClientApi: "«interface»\nProjectClientApi" {
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ open(root) → Result<ProjectSnapshot>": ""
   "+ refresh(workspace, grant) → Operation<ProjectSnapshot>": ""
+  "+ prepare(target, grant) → Operation<PreparedProjectTarget>": ""
+  "+ preparationFingerprint(target) → String": ""
   "+ select(target) → Result<TargetModel>": ""
   "+ current(workspace) → Result<ProjectSnapshot>": ""
   "+ forSource(workspace, uri) → Result<List<TargetModel>>": ""
@@ -29,3 +31,12 @@ IdeClients: "«record»\nIdeClients" {
 }
 
 IdeClients -> ProjectClientApi: "uses" {style.stroke-width: 2}
+
+PreparedProjectTarget: "«record»\nPreparedProjectTarget" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ project: ProjectSnapshot": ""
+  "+ target: Result<TargetModel>": ""
+}
+
+ProjectClientApi -> PreparedProjectTarget: "reports the prepared action scope" {style.stroke-width: 2}
