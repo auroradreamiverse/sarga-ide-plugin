@@ -16,7 +16,11 @@ internal class SdkEditorNavigation(
 ) {
     fun navigate(query: SourceQuery): Result<Page<SourceMatch>> =
         try {
-            val documents = sdkEditorDocuments(query.source, query.relatedDocuments)
+            val documents = sdkEditorDocuments(query.source, query.relatedDocuments).toMutableMap()
+            query.savedSourceDigest?.let { digest ->
+                val root = Path.of(query.source.target.workspace.root).toRealPath()
+                documents[query.source.uri] = SdkEditorDocument.readSaved(root, query.source.uri, digest)
+            }
             val primary = documents.getValue(query.source.uri)
             val description = descriptions[query.action]
             if (description != null) {
@@ -42,6 +46,7 @@ internal class SdkEditorNavigation(
                 put("query", action)
                 put("documents", documents.values.map(SdkEditorDocument::payload))
                 query.cursor?.let { put("pageCursor", it) }
+                query.symbolId?.let { put("symbolId", it) }
                 query.offset?.let { put("cursor", primary.wireRange(Range(it, it))) }
                 if (action == "symbols") query.text?.takeUnless(String::isBlank)?.let { put("search", it) }
             }

@@ -74,7 +74,7 @@ internal class SdkEditorEdits(
         documents: Map<URI, SdkEditorDocument>,
     ): Map<String, Any> =
         when (kind) {
-            "format" -> {
+            "format", "organizeImports" -> {
                 emptyMap()
             }
 
@@ -209,6 +209,7 @@ internal class SdkEditorEdits(
                 "move",
                 "generateMembers",
                 "addImports",
+                "organizeImports",
             )
     }
 }

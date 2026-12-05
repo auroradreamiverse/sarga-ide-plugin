@@ -10,6 +10,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import com.google.gson.Gson
+import org.eclipse.lsp4j.CallHierarchyIncomingCallsParams
+import org.eclipse.lsp4j.CallHierarchyOutgoingCallsParams
+import org.eclipse.lsp4j.CallHierarchyPrepareParams
 import org.eclipse.lsp4j.CodeAction
 import org.eclipse.lsp4j.CodeActionParams
 import org.eclipse.lsp4j.Command
@@ -51,7 +54,11 @@ import org.eclipse.lsp4j.SymbolKind
 import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.TextDocumentPositionParams
 import org.eclipse.lsp4j.TypeDefinitionParams
+import org.eclipse.lsp4j.TypeHierarchyPrepareParams
+import org.eclipse.lsp4j.TypeHierarchySubtypesParams
+import org.eclipse.lsp4j.TypeHierarchySupertypesParams
 import org.eclipse.lsp4j.WorkspaceEdit
+import org.eclipse.lsp4j.WorkspaceSymbolParams
 import org.eclipse.lsp4j.jsonrpc.CompletableFutures
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
@@ -62,6 +69,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 
+@Suppress("TooManyFunctions") // Implements the LSP text-document protocol.
 internal class SargaTextDocumentService(
     private val authoring: AuthoringClientApi,
     private val workspaces: SargaWorkspaceService,
@@ -71,6 +79,8 @@ internal class SargaTextDocumentService(
     private val documents = LspDocuments()
     val actionSources = LspActionSources(documents, workspaces)
     private val mapping = LspSourceMapping(documents)
+    private val hierarchies = LspHierarchies(authoring, mapping)
+    private val symbols = LspWorkspaceSymbols(authoring, workspaces, mapping, executor)
     val authoringEdits = LspAuthoringEdits(authoring, mapping)
     private val evaluations = ConcurrentHashMap<URI, Evaluation>()
     private val activeReads = LspReads()
@@ -198,6 +208,9 @@ internal class SargaTextDocumentService(
             SignatureHelp(entries, null, null).takeIf { entries.isNotEmpty() }
         }
 
+    fun workspaceSymbols(params: WorkspaceSymbolParams) =
+        symbols.search(params.query) { documents.all().mapNotNull { evaluate(it)?.source } }
+
     override fun definition(params: DefinitionParams) = navigate(params, "definition")
 
     override fun declaration(params: DeclarationParams) = navigate(params, "declaration")
@@ -242,6 +255,57 @@ internal class SargaTextDocumentService(
                 Either.forRight(DocumentSymbol(symbol.label, kind, range, range, symbol.detail))
             }
         }
+
+    override fun prepareTypeHierarchy(params: TypeHierarchyPrepareParams) =
+        request(params.textDocument.uri, emptyList()) { document, evaluation ->
+            if (workspaces.supports(evaluation.source.target, "editor.navigate")) {
+                hierarchies.prepareType(document, evaluation.source, params.position)
+            } else {
+                emptyList()
+            }
+        }
+
+    override fun typeHierarchySupertypes(params: TypeHierarchySupertypesParams) =
+        hierarchy(params.item.data) { item, document, source -> hierarchies.types(item, document, source, "supertype") }
+
+    override fun typeHierarchySubtypes(params: TypeHierarchySubtypesParams) =
+        hierarchy(params.item.data) { item, document, source -> hierarchies.types(item, document, source, "subtype") }
+
+    override fun prepareCallHierarchy(params: CallHierarchyPrepareParams) =
+        request(params.textDocument.uri, emptyList()) { document, evaluation ->
+            if (workspaces.supports(evaluation.source.target, "editor.navigate")) {
+                hierarchies.prepareCall(document, evaluation.source, params.position)
+            } else {
+                emptyList()
+            }
+        }
+
+    override fun callHierarchyIncomingCalls(params: CallHierarchyIncomingCallsParams) =
+        hierarchy(params.item.data, hierarchies::incoming)
+
+    override fun callHierarchyOutgoingCalls(params: CallHierarchyOutgoingCallsParams) =
+        hierarchy(params.item.data, hierarchies::outgoing)
+
+    private fun <T> hierarchy(
+        data: Any?,
+        expand: (HierarchyAnchor, LspDocument, SourceSnapshot) -> List<T>,
+    ): CompletableFuture<List<T>> {
+        val anchor = runCatching { gson.fromJson(gson.toJsonTree(data), HierarchyAnchor::class.java) }.getOrNull()
+        val uri = anchor?.uri?.takeIf(String::isNotBlank) ?: return CompletableFuture.completedFuture(emptyList())
+        return request(uri, emptyList()) { document, evaluation ->
+            if (anchor.version != document.version || anchor.target != evaluation.source.target) {
+                throw protocolError(
+                    ResponseErrorCode.ContentModified,
+                    "Open the hierarchy again for the current source revision.",
+                )
+            }
+            if (workspaces.supports(evaluation.source.target, "editor.navigate")) {
+                expand(anchor, document, evaluation.source)
+            } else {
+                emptyList()
+            }
+        }
+    }
 
     override fun foldingRange(params: FoldingRangeRequestParams): CompletableFuture<List<FoldingRange>> =
         request(params.textDocument.uri, emptyList()) { document, evaluation ->
@@ -302,7 +366,8 @@ internal class SargaTextDocumentService(
         request(params.textDocument.uri, emptyList()) { document, evaluation ->
             val range = document.positions.offsets(params.range) ?: return@request emptyList()
             if (!versionedEdits) return@request emptyList()
-            authoringEdits.actions(evaluation.source, document, range, params.context.only.orEmpty())
+            val organize = workspaces.supports(evaluation.source.target, "editor.edits.preview.organizeImports")
+            authoringEdits.actions(evaluation.source, document, range, params.context.only.orEmpty(), organize)
         }
 
     private fun matches(

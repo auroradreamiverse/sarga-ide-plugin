@@ -45,6 +45,8 @@ SargaTextDocumentService: "SargaTextDocumentService" {
   "+ hover(params)": ""
   "+ semanticTokensFull(params)": ""
   "+ standard navigation and edit requests": ""
+  "+ prepareTypeHierarchy(params)": ""
+  "+ prepareCallHierarchy(params)": ""
 }
 
 SargaWorkspaceService: "SargaWorkspaceService" {
@@ -61,6 +63,8 @@ SargaWorkspaceService: "SargaWorkspaceService" {
   "+ current(workspace)": ""
   "+ select(target)": ""
   "+ targetFor(uri)": ""
+  "+ navigationTargets()": ""
+  "+ symbol(params)": ""
 }
 
 SargaWorkflowRequests: "SargaWorkflowRequests" {
@@ -204,3 +208,33 @@ LspReads: "LspReads" {
 
 SargaWorkspaceService -> WorkspaceDiscovery: "locates projects and watched inputs" {style.stroke-width: 2}
 SargaTextDocumentService -> LspReads: "withdraws stale document requests" {style.stroke-width: 2}
+
+LspHierarchies: "LspHierarchies" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ prepareType(document, source, position)": ""
+  "+ prepareCall(document, source, position)": ""
+  "+ types(anchor, document, source, direction)": ""
+  "+ incoming(anchor, document, source)": ""
+  "+ outgoing(anchor, document, source)": ""
+}
+
+HierarchyAnchor: "HierarchyAnchor" {
+  shape: class
+  style: {fill: "#dce6fa"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ uri, version": ""
+  "+ target: TargetRef": ""
+  "+ symbolId": ""
+}
+
+LspWorkspaceSymbols: "LspWorkspaceSymbols" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ search(query, openSources)": ""
+  "- searchTarget(query, cancelled)": ""
+}
+
+SargaTextDocumentService -> LspHierarchies: "read compiler relationships"
+SargaTextDocumentService -> LspWorkspaceSymbols: "find declarations across targets"
+LspHierarchies -> HierarchyAnchor: "preserve source and target identity"
+LspWorkspaceSymbols -> SargaWorkspaceService: "read current navigation targets"

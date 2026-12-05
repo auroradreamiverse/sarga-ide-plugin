@@ -72,10 +72,30 @@ internal class LspAuthoringEdits(
         document: LspDocument,
         range: Range,
         only: List<String>,
+        organizeImports: Boolean,
     ): List<Either<Command, CodeAction>> {
         val query = SourceQuery(source, "editActions", null, range, null, null)
-        val context = authoring.editContext(query).value() ?: return emptyList()
-        return proposals(context, document, range)
+        val context = authoring.editContext(query).value()
+        val proposals = context?.let { proposals(it, document, range) }.orEmpty()
+        val organize =
+            if (organizeImports) {
+                listOf(
+                    Proposal(
+                        "Organize Sarga imports",
+                        CodeActionKind.SourceOrganizeImports,
+                        AuthoringEditRequest(
+                            document.uri.toString(),
+                            document.version,
+                            "organizeImports",
+                            Range(0, document.text.length),
+                            EditorActionSelection(),
+                        ),
+                    ),
+                )
+            } else {
+                emptyList()
+            }
+        return (proposals + organize)
             .filter { proposal ->
                 only.isEmpty() || only.any { proposal.kind == it || proposal.kind.startsWith("$it.") }
             }.mapNotNull { proposal -> action(source, document, proposal) }

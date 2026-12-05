@@ -39,10 +39,15 @@ class AnalysisService(
         if (!validQuery(query)) return invalidPosition()
         val source = query.source
         val scoped = query.copy(relatedDocuments = snapshots.relatedTo(source))
-        return evaluate(source, { language.navigate(scoped) }) { page ->
-            Result.success(
-                page.copy(items = page.items.filter { snapshots.matches(source.target.workspace, it.source) }),
-            )
+        return if (query.savedSourceDigest != null && query.action == "workspaceSymbols") {
+            val result = language.navigate(scoped)
+            if (snapshots.read(source.target.workspace, source.uri) != null) stale() else result
+        } else {
+            evaluate(source, { language.navigate(scoped) }) { page ->
+                Result.success(
+                    page.copy(items = page.items.filter { snapshots.matches(source.target.workspace, it.source) }),
+                )
+            }
         }
     }
 

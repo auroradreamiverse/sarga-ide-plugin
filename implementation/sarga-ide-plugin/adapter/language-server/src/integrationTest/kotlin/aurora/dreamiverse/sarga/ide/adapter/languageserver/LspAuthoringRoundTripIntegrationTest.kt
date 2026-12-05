@@ -4,6 +4,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditorActionSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.Gson
+import org.eclipse.lsp4j.CallHierarchyIncomingCallsParams
+import org.eclipse.lsp4j.CallHierarchyOutgoingCallsParams
+import org.eclipse.lsp4j.CallHierarchyPrepareParams
 import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.CodeAction
 import org.eclipse.lsp4j.CodeActionContext
@@ -42,7 +45,11 @@ import org.eclipse.lsp4j.TextDocumentContentChangeEvent
 import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.eclipse.lsp4j.TextDocumentItem
 import org.eclipse.lsp4j.TypeDefinitionParams
+import org.eclipse.lsp4j.TypeHierarchyPrepareParams
+import org.eclipse.lsp4j.TypeHierarchySubtypesParams
+import org.eclipse.lsp4j.TypeHierarchySupertypesParams
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
+import org.eclipse.lsp4j.WorkspaceSymbolParams
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import org.eclipse.lsp4j.services.TextDocumentService
@@ -295,6 +302,99 @@ class LspAuthoringRoundTripIntegrationTest {
         assertTrue(unbound.diagnostics.isEmpty())
         val completion = await(service.completion(CompletionParams(document, Position(0, 0))))
         assertTrue(completion.left.isEmpty())
+    }
+
+    @Nested
+    inner class NativeNavigation {
+        @Test
+        fun workspaceSymbolSearchUsesSavedAndUnsavedCompilerDeclarations() {
+            val project = scaffoldAuthoringProject(sandbox)
+            val authored = project.resolve("src/main/sarga/example/Main.sarga").toRealPath()
+            val saved = "package example\nfun savedLensExposure() = 4\n"
+            Files.writeString(authored, saved)
+            session { server, editor ->
+                val options = authoringCapabilities(supportsVersionedEdits = true)
+                options.workspace.symbol =
+                    org.eclipse.lsp4j
+                        .SymbolCapabilities()
+                        .apply { dynamicRegistration = true }
+                selectProject(server, editor, project, options)
+                editor.registrations.next()
+                val registration =
+                    editor.registrations
+                        .next()
+                        .registrations
+                        .single { it.method == "workspace/symbol" }
+                assertEquals("sarga-workspace-symbols", registration.id)
+
+                val workspace = server.workspaceService
+                val results = await(workspace.symbol(WorkspaceSymbolParams("LensExposure"))).left
+                assertEquals(listOf("savedLensExposure"), results.map { it.name })
+                val uri = authored.toUri().toString()
+                assertEquals(uri, results.single().location.uri)
+                val buffer = saved.replace("savedLensExposure", "unsavedLensExposure")
+                server.textDocumentService.didOpen(
+                    DidOpenTextDocumentParams(TextDocumentItem(uri, "sarga-kotlin", 1, buffer)),
+                )
+                editor.diagnostics.next()
+                val updated = await(workspace.symbol(WorkspaceSymbolParams("LensExposure"))).left
+                assertEquals(listOf("unsavedLensExposure"), updated.map { it.name })
+                assertEquals(saved, Files.readString(authored))
+            }
+        }
+
+        @Test
+        fun expandsNativeTypeAndCallTreesAndRejectsAnOldAnchor() {
+            val project = scaffoldAuthoringProject(sandbox)
+            val authored = project.resolve("src/main/sarga/example/Main.sarga").toRealPath()
+            val source = Files.readString(authored) + BAND_AUTHORING_SOURCE
+            session { server, editor ->
+                val options = authoringCapabilities(supportsVersionedEdits = true)
+                options.textDocument.typeHierarchy = org.eclipse.lsp4j.TypeHierarchyCapabilities(true)
+                options.textDocument.callHierarchy = org.eclipse.lsp4j.CallHierarchyCapabilities(true)
+                selectProject(server, editor, project, options)
+                editor.registrations.next()
+                val methods =
+                    editor.registrations
+                        .next()
+                        .registrations
+                        .map { it.method }
+                assertTrue("textDocument/prepareTypeHierarchy" in methods)
+                assertTrue("textDocument/prepareCallHierarchy" in methods)
+                val service = server.textDocumentService
+                val doc = TextDocumentIdentifier(authored.toUri().toString())
+                service.didOpen(DidOpenTextDocumentParams(TextDocumentItem(doc.uri, "sarga-kotlin", 1, source)))
+                editor.diagnostics.next()
+
+                val lens = position(source, source.indexOf("class StudioLens") + "class ".length + 1)
+                val type = await(service.prepareTypeHierarchy(TypeHierarchyPrepareParams(doc, lens))).single()
+                assertEquals("StudioLens", type.name)
+                val parents = await(service.typeHierarchySupertypes(TypeHierarchySupertypesParams(type)))
+                assertEquals(listOf("LensCalibration"), parents.map { it.name })
+                val descendants = await(service.typeHierarchySubtypes(TypeHierarchySubtypesParams(parents.single())))
+                assertEquals(listOf("StudioLens"), descendants.map { it.name })
+
+                val call = position(source, source.indexOf("shadeValue()") + 1)
+                val selected = await(service.prepareCallHierarchy(CallHierarchyPrepareParams(doc, call))).single()
+                assertEquals("shadeValue", selected.name)
+                val callers = await(service.callHierarchyIncomingCalls(CallHierarchyIncomingCallsParams(selected)))
+                assertEquals(listOf("frameShade"), callers.map { it.from.name })
+                val called =
+                    await(service.callHierarchyOutgoingCalls(CallHierarchyOutgoingCallsParams(callers.single().from)))
+                assertEquals(listOf("shadeValue"), called.map { it.to.name })
+
+                val changed = TextDocumentContentChangeEvent(source + "\n")
+                val identifier = VersionedTextDocumentIdentifier(doc.uri, 2)
+                service.didChange(DidChangeTextDocumentParams(identifier, listOf(changed)))
+                editor.diagnostics.next()
+                val failure =
+                    assertThrows(ExecutionException::class.java) {
+                        await(service.typeHierarchySupertypes(TypeHierarchySupertypesParams(type)))
+                    }
+                val error = assertInstanceOf(ResponseErrorException::class.java, failure.cause)
+                assertEquals(ResponseErrorCode.ContentModified.value, error.responseError.code)
+            }
+        }
     }
 
     private fun selectProject(

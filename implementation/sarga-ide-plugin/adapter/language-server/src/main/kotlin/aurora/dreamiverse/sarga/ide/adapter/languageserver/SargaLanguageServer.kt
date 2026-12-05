@@ -10,6 +10,7 @@ import org.eclipse.lsp4j.TextDocumentSyncKind
 import org.eclipse.lsp4j.TextDocumentSyncOptions
 import org.eclipse.lsp4j.WorkspaceFoldersOptions
 import org.eclipse.lsp4j.WorkspaceServerCapabilities
+import org.eclipse.lsp4j.WorkspaceSymbolParams
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import org.eclipse.lsp4j.jsonrpc.services.JsonNotification
 import org.eclipse.lsp4j.services.LanguageClient
@@ -37,7 +38,7 @@ internal class SargaLanguageServer(
     private val ready = AtomicBoolean()
     private val closed = AtomicBoolean()
     private val pending = ConcurrentHashMap<URI, ProjectChange>()
-    private val workspaces = SargaWorkspaceService(clients.project, executor, ::onProjectChanged)
+    private val workspaces = SargaWorkspaceService(clients.project, executor, ::onProjectChanged, ::workspaceSymbols)
     private val documents = SargaTextDocumentService(clients.authoring, workspaces, executor) { editor }
     private val operations = WorkflowOperations(executor, { editor }, ready::get)
     private val features = LspCapabilities(workspaces) { editor }
@@ -89,6 +90,23 @@ internal class SargaLanguageServer(
         }
         return CompletableFuture.supplyAsync({
             roots.forEach(workspaces::discover)
+            if (workspaces.requires("editor.navigate")) {
+                if (capabilities?.workspace?.symbol?.dynamicRegistration ==
+                    false
+                ) {
+                    server.setWorkspaceSymbolProvider(true)
+                }
+                if (capabilities?.textDocument?.typeHierarchy?.dynamicRegistration ==
+                    false
+                ) {
+                    server.setTypeHierarchyProvider(true)
+                }
+                if (capabilities?.textDocument?.callHierarchy?.dynamicRegistration ==
+                    false
+                ) {
+                    server.setCallHierarchyProvider(true)
+                }
+            }
             InitializeResult(server, ServerInfo("Sarga"))
         }, executor)
     }
@@ -100,6 +118,9 @@ internal class SargaLanguageServer(
         }
         features.refresh()
     }
+
+    private fun workspaceSymbols(params: WorkspaceSymbolParams): CompletableFuture<WorkspaceSymbols> =
+        documents.workspaceSymbols(params)
 
     override fun getTextDocumentService() = documents
 

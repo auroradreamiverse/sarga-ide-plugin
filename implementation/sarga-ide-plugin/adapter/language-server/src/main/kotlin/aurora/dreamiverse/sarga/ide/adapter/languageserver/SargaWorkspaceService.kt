@@ -10,6 +10,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.eclipse.lsp4j.DidChangeConfigurationParams
 import org.eclipse.lsp4j.DidChangeWatchedFilesParams
 import org.eclipse.lsp4j.DidChangeWorkspaceFoldersParams
+import org.eclipse.lsp4j.WorkspaceSymbolParams
+import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.services.WorkspaceService
 import java.net.URI
 import java.nio.file.Files
@@ -22,6 +24,7 @@ internal class SargaWorkspaceService(
     private val projects: ProjectClientApi,
     private val executor: Executor,
     private val changed: (ProjectChange) -> Unit,
+    private val searchSymbols: ((WorkspaceSymbolParams) -> CompletableFuture<WorkspaceSymbols>)? = null,
 ) : WorkspaceService,
     AutoCloseable {
     constructor(projects: ProjectClientApi, changed: (ProjectChange) -> Unit) : this(projects, Runnable::run, changed)
@@ -210,6 +213,26 @@ internal class SargaWorkspaceService(
             snapshot.workspace.root !in changedGraphs &&
                 snapshot.targets.any { capability in it.capabilities.available }
         }
+
+    @Synchronized
+    fun navigationTargets(): List<TargetModel> =
+        snapshots.values
+            .filter { it.workspace.root !in changedGraphs }
+            .flatMap { snapshot -> snapshot.targets.filter { "editor.navigate" in it.capabilities.available } }
+
+    @Synchronized
+    fun supports(
+        target: TargetRef,
+        capability: String,
+    ): Boolean =
+        target.workspace.root !in changedGraphs &&
+            snapshots[target.workspace.root]?.targets.orEmpty().any {
+                it.ref == target &&
+                    capability in it.capabilities.available
+            }
+
+    override fun symbol(params: WorkspaceSymbolParams): CompletableFuture<WorkspaceSymbols> =
+        searchSymbols?.invoke(params) ?: CompletableFuture.completedFuture(Either.forLeft(emptyList()))
 
     override fun didChangeConfiguration(params: DidChangeConfigurationParams) {
         schedule { refreshConfiguration() }
