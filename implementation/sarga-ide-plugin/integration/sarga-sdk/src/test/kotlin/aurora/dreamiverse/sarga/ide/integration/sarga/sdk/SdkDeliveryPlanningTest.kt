@@ -198,5 +198,33 @@ class SdkDeliveryPlanningTest {
         assertEquals("Sarga returned a nonportable delivery file name.", error.message)
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun acceptsAManifestSelectionWithoutEvidenceOnlyWhenTheSdkReportsWhyItCannotVerifyIt(rejected: Boolean) {
+        val selected = planning.decodeChannel(scope, request.target, channelRow(recorded))
+        val row = recorded.items("packages").single() as ObjectNode
+        row.put("format", DELIVERY_MANIFEST_FORMAT)
+        val manifest = request.outputs.single().copy(format = DELIVERY_MANIFEST_FORMAT)
+        val selection = request.copy(outputs = listOf(manifest))
+        recorded.remove("packageManifests")
+        if (rejected) {
+            recorded
+                .putArray("prerequisites")
+                .addObject()
+                .put("code", "DELIVERY_BASE_RECEIPT_UNAVAILABLE")
+                .put("message", "The installed SDK could not reopen the selected base package.")
+                .put("severity", "error")
+            val plan = planning.decodePlan(scope, selection, selected, "export", "jvm", recorded)
+            assertEquals("DELIVERY_BASE_RECEIPT_UNAVAILABLE", plan.diagnostics.single().code)
+            assertTrue(checkNotNull(plan.native).packageManifests.isEmpty())
+        } else {
+            val failure =
+                assertThrows(IllegalArgumentException::class.java) {
+                    planning.decodePlan(scope, selection, selected, "export", "jvm", recorded)
+                }
+            assertEquals("The selected SDK could not verify the selected delivery manifest.", failure.message)
+        }
+    }
+
     private fun channelRow(row: ObjectNode): ObjectNode = row.required("channel") as ObjectNode
 }

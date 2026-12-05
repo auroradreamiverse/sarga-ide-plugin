@@ -251,15 +251,31 @@ class SdkRuntimeInsightsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["original locator", "workspace file"])
+    @ValueSource(strings = ["original locator", "workspace file", "unowned capture file"])
     fun requiresANewSnapshotInsideTheSdkCaptureDirectory(location: String) {
         val reply = completed()
         val native = reply.required("result") as ObjectNode
         val path =
-            if (location == "original locator") {
-                ref.uri
-            } else {
-                Files.writeString(replay.scope.root.resolve("unrelated.utrace"), "unrelated SDK trace").toUri()
+            when (location) {
+                "original locator" -> {
+                    ref.uri
+                }
+
+                "workspace file" -> {
+                    Files
+                        .writeString(
+                            replay.scope.root.resolve("unrelated.utrace"),
+                            "unrelated SDK trace",
+                        ).toUri()
+                }
+
+                else -> {
+                    val parent = Files.createDirectories(replay.scope.root.resolve(".sarga-local/runtime-captures"))
+                    val trace = parent.resolve("unowned.utrace")
+                    checkNotNull(javaClass.getResourceAsStream("/sdk-pipeline-replies/course-trace.json"))
+                        .use { Files.copy(it, trace) }
+                    trace.toUri()
+                }
             }
         native.put("nativeUri", path.toASCIIString())
         observe(reply, 0)
@@ -297,6 +313,20 @@ class SdkRuntimeInsightsTest {
             .put("message", "The native reader could not open the saved trace.")
         observe(reply, 1)
         assertEquals("UNREAL_INSIGHTS_OPEN_FAILED", failure(handoff.open()))
+    }
+
+    @Test
+    fun keepsTheNativeRuntimeChoiceUnavailableWithoutInventingACaptureReview() {
+        replay.respond("receipts.open", retained)
+        val choice = review.items("captureOptions").single() as ObjectNode
+        choice.put("state", "unsupported").remove("reviewRevision")
+        choice.putArray("prerequisites")
+        replay.respond("runtime.inspect", review)
+
+        val rejected = handoff.open() as Result.Failure
+
+        assertEquals("sdk.runtime-insights", rejected.diagnostics.single().code)
+        assertEquals(2L, replay.requestCount())
     }
 
     private fun observe(

@@ -304,6 +304,19 @@ class SdkStoryboardProductionTest {
         assertTrue(terminal.outputs.isEmpty())
     }
 
+    @Test
+    fun doesNotAdmitTheReviewedArrivalProductionWhenItsProjectCloses() {
+        val request = fixture.request("cutscene")
+        java.nio.file.Files
+            .delete(wire.scope.root.resolve("sarga.project.json"))
+
+        val terminal = produce(request).last()
+
+        assertEquals("sdk.unsupported", failure(checkNotNull(terminal.terminal)))
+        assertTrue(terminal.outputs.isEmpty())
+        assertEquals(1L, wire.requestCount())
+    }
+
     private fun produce(request: StoryboardProductionRequest): List<OperationEvent<List<ArtefactRef>>> =
         fixture.storyboards
             .produce(request)

@@ -249,6 +249,42 @@ class SdkNativeScaffoldProtocolTest {
         assertTrue(Files.notExists(Path.of(reviewed.destination)))
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["same workspace", "another id", "another root", "all workspaces"])
+    fun discardsOnlyTheGalleryApprovalsOwnedByAClosedWorkspace(owner: String) {
+        val request = chooseStarter()
+        replay.respond("project.plan", plan)
+        val reviewed = (scaffolding.preview(request) as Result.Success).value
+        val approved = ActionGrant(reviewed.workspace, "project.create", true, reviewed.fingerprint, "Review gallery")
+        val workspace = reviewed.workspace
+        val closesPlan = owner == "same workspace" || owner == "all workspaces"
+        when (owner) {
+            "same workspace" -> scaffolding.release(workspace.copy(revision = workspace.revision + 1))
+            "another id" -> scaffolding.release(workspace.copy(id = "other-workspace"))
+            "another root" -> scaffolding.release(workspace.copy(root = root.resolve("other-workspace").toUri()))
+            else -> scaffolding.clear()
+        }
+        if (!closesPlan) replay.fail("project.apply", "PROJECT_IO_REJECTED")
+
+        val result = scaffolding.apply(reviewed, approved) as Result.Failure
+
+        assertEquals(if (closesPlan) "sdk.project-review" else "PROJECT_IO_REJECTED", result.diagnostics.single().code)
+        assertEquals(if (closesPlan) 3L else 4L, replay.requestCount())
+        assertTrue(Files.notExists(Path.of(reviewed.destination)))
+    }
+
+    @Test
+    fun preservesTheConnectionErrorWhenTheReviewedSdkCannotBeOpened() {
+        val missing = root.resolve("missing-sdk").toString()
+
+        val discovery = scaffolding.starters(query.copy(sdk = missing)) as Result.Failure
+        val preview = scaffolding.preview(gallery().copy(sdk = missing)) as Result.Failure
+
+        assertEquals("sdk.connection", discovery.diagnostics.single().code)
+        assertEquals(discovery.diagnostics, preview.diagnostics)
+        assertEquals(0L, replay.requestCount())
+    }
+
     private fun gallery(): ScaffoldRequest =
         ScaffoldRequest(
             query.workspace,

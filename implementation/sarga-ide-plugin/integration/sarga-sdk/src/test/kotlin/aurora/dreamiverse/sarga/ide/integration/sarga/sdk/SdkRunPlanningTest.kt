@@ -386,7 +386,12 @@ class SdkRunPlanningTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["original review", "changed build", "changed destination", "changed entry", "changed role"])
+    @ValueSource(
+        strings = [
+            "original review", "existing install", "changed build", "changed destination", "changed entry",
+            "changed role",
+        ],
+    )
     fun requiresExactPreviousInputsBeforeDispatchingAnSdkRestart(reason: String) {
         val runs = SdkNativeRuns(replay.channel)
         val original = reviewed()
@@ -423,15 +428,16 @@ class SdkRunPlanningTest {
         runs.launched.record(previous, previousReview)
         val selection = launchApprovedRequest().copy(restartOf = previous)
         replay.respond("receipts.open", opened)
+        if (reason == "existing install") course.put("installRequired", true)
         replay.respond("run.plan", course)
         val approved = successes(runs.resolve(selection))
         replay.respond("receipts.open", opened)
         replay.respond("run.destinations.list", page(course.required("destination")))
-        if (reason == "original review") replay.fail("run.control", "RUN_CONTROL_STALE")
+        if (reason == "original review" || reason == "existing install") replay.fail("run.control", "RUN_CONTROL_STALE")
 
         val result = terminal(runs.launch(approved, selection.grant)) as Result.Failure
 
-        if (reason == "original review") {
+        if (reason == "original review" || reason == "existing install") {
             assertEquals("RUN_CONTROL_STALE", result.diagnostics.single().code)
             assertEquals("restart", sdkIdeText(replay.payload(6), "action"))
             assertEquals(previous.nativeRunId, sdkIdeText(replay.payload(6), "runId"))
@@ -539,6 +545,25 @@ class SdkRunPlanningTest {
             assertEquals(listOf("local"), options.map { it.id })
         }
         assertEquals(0L, replay.requestCount())
+    }
+
+    @Test
+    fun propagatesTheInstallDenialBeforeStartingTheApprovedCourseRole() {
+        val runs = SdkNativeRuns(replay.channel)
+        val selected = launchApprovedRequest()
+        replay.respond("receipts.open", opened)
+        replay.respond("run.plan", course.put("installRequired", true))
+        val approved = successes(runs.resolve(selected))
+        replay.respond("receipts.open", opened)
+        replay.respond("run.destinations.list", page(course.required("destination")))
+        replay.fail("run.install", "COURSE_INSTALL_DESTINATION_UNAVAILABLE")
+
+        val result = terminal(runs.launch(approved, selected.grant))
+
+        assertTrue(approved.installRequired)
+        assertEquals("COURSE_INSTALL_DESTINATION_UNAVAILABLE", failure(result))
+        assertEquals(sdkIdeText(course, "planId"), sdkIdeText(replay.payload(4).required("review"), "planId"))
+        assertEquals(5L, replay.requestCount())
     }
 
     private fun recordedRun(original: SdkReviewedRun): RunRef {

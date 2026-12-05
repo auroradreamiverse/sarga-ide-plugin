@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -298,6 +299,58 @@ class SdkNativeBuildLifecycleTest {
 
         assertEquals(OperationPhase.FAILED, finished.phase)
         assertEquals(message, (finished.terminal as Result.Failure).diagnostics.single().message)
+        assertEquals("jvm-class-archive", finished.outputs.single().format)
+    }
+
+    @Test
+    fun keepsNativeBuildActionsUnavailableOnAnSdkWithOnlyTheLegacyCompileSurface() {
+        val old =
+            SdkConnection(Path.of(replay.target.sdk), replay.target.workspace, "course", setOf("compile"), emptySet())
+
+        old.use {
+            val build = SdkNativeBuild(it)
+            assertFalse(build.supports(request))
+            assertTrue((build.actions(replay.target) as Result.Success).value.isEmpty())
+        }
+        assertEquals(0L, replay.requestCount())
+    }
+
+    @Test
+    fun cancelsTheReviewedBuildBeforeAnyNativeActionIsAdmitted() {
+        replay.respond("build.actions.list", actions)
+        val start = java.util.concurrent.CountDownLatch(1)
+        val operation =
+            SdkOperation<BuildOutput>(request.action) {
+                check(start.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                adapter.run(request, this)
+            }
+
+        try {
+            assertTrue(operation.cancel() is Result.Success)
+        } finally {
+            start.countDown()
+        }
+        val finished = operation.events().use { it.toList().last() }
+
+        assertEquals(OperationPhase.CANCELLED, finished.phase)
+        assertEquals(SDK_CANCELLED_CODE, failureCode(finished))
+        assertTrue(finished.outputs.isEmpty())
+        assertEquals(1L, replay.requestCount())
+    }
+
+    @Test
+    fun keepsTheCompileReceiptWhenAReportedSuccessfulBuildHasNoFinalResult() {
+        replay.respond("build.actions.list", actions)
+        admit()
+        val terminal = recorded.last().deepCopy<ObjectNode>().putNull("result")
+        terminal.withArray("receipts").remove(1)
+        terminal.withArray("receiptIds").remove(1)
+        replay.records("operation.observe", recorded.take(3) + listOf(terminal), 0)
+
+        val finished = build(request).last()
+
+        assertEquals(OperationPhase.FAILED, finished.phase)
+        assertEquals("sdk.ide-observe", failureCode(finished))
         assertEquals("jvm-class-archive", finished.outputs.single().format)
     }
 

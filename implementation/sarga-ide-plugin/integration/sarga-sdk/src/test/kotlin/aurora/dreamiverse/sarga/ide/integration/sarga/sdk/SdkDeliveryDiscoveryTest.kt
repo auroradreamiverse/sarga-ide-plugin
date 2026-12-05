@@ -255,5 +255,19 @@ class SdkDeliveryDiscoveryTest {
         assertEquals("jvm", sdkIdeText(replay.payload(1), "variantId"))
     }
 
+    @Test
+    fun rejectsTheDeliveryCatalogueWhenItIgnoresTheSelectedArchiveVariant() {
+        replay.respond("receipts.open", archive)
+        channelRow(channels).put("variantId", "android")
+        replay.respond("delivery.channels.list", channels)
+
+        val rejected = planning.prepare(request) as Result.Failure
+
+        assertEquals("sdk.delivery", rejected.diagnostics.single().code)
+        assertEquals("Sarga returned a channel for a different build variant.", rejected.diagnostics.single().message)
+        assertEquals("jvm", sdkIdeText(replay.payload(1), "variantId"))
+        assertEquals(2L, replay.requestCount())
+    }
+
     private fun channelRow(page: JsonNode): ObjectNode = page.items("items").single() as ObjectNode
 }

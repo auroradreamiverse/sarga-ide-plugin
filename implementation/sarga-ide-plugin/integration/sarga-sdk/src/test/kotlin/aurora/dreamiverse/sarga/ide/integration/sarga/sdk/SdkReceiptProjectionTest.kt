@@ -268,6 +268,44 @@ class SdkReceiptProjectionTest {
         assertNull(projected.relatedReceiptId)
     }
 
+    @Test
+    fun rejectsAnSdkProjectionKindTheEditorCannotPresent() {
+        val result = page.deepCopy().put("kind", "vendor-inventory")
+
+        val problem =
+            assertThrows(IllegalStateException::class.java) {
+                SdkReceiptProjection.read(query.copy(kind = "vendor-inventory"), result)
+            }
+
+        assertEquals("The SDK returned an unknown receipt projection kind.", problem.message)
+    }
+
+    @Test
+    fun retainsAnAuthoredLotusRangeEntirelyOnOneLine() {
+        val record = authoredLotus()
+        val authored =
+            record
+                .items("items")
+                .single()
+                .items("authored")
+                .single()
+        val range = authored.required("range")
+        (range.required("end") as ObjectNode).put("line", 4)
+
+        val result =
+            SdkReceiptProjection
+                .read(query, record)
+                .items
+                .single()
+                .authored
+                .single()
+        val resolved = checkNotNull(result.range)
+
+        assertEquals(4, resolved.startLine)
+        assertEquals(4, resolved.endLine)
+        assertEquals(2, resolved.endCharacter)
+    }
+
     private fun authoredLotus(): ObjectNode {
         val file = "file:///lotus-ring/src/main/sarga/artwork/lotus/LotusLibrary.sarga"
         val updated = page.deepCopy()

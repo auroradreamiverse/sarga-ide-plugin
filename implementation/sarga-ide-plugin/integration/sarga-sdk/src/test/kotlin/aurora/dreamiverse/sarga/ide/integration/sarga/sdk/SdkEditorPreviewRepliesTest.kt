@@ -446,6 +446,30 @@ class SdkEditorPreviewRepliesTest {
         assertEquals(0L, replay.requestCount())
     }
 
+    @Test
+    fun preservesAnImportRejectionFromTheNativeCompletionAction() {
+        val export = "aurora.dreamiverse.sarga.authoring.unreal.core.UnrealTargetSpec"
+        val query = SourceQuery(primary, "completion.imports", null, null, export, null)
+        replay.fail("editor.edits.preview", "EDITOR_IMPORT_CONFLICT")
+
+        val result = assertInstanceOf<Result.Failure>(SdkEditorEdits(replay.channel).preview(query))
+
+        assertEquals("EDITOR_IMPORT_CONFLICT", result.diagnostics.single().code)
+        val action = replay.payload(0).required("action")
+        assertEquals("addImport", action.sdkText("kind"))
+        assertEquals(export, action.sdkText("replacement"))
+    }
+
+    @Test
+    fun refusesAnUnregisteredEditActionBeforeSendingTheAuthoredSource() {
+        val query = SourceQuery(primary, "vendorEdit", null, null, null, null)
+
+        val result = assertInstanceOf<Result.Failure>(SdkEditorEdits(replay.channel).preview(query))
+
+        assertEquals("sdk.unsupported", result.diagnostics.single().code)
+        assertEquals(0L, replay.requestCount())
+    }
+
     private fun imports(source: SourceSnapshot): SourceQuery =
         SourceQuery(
             source,

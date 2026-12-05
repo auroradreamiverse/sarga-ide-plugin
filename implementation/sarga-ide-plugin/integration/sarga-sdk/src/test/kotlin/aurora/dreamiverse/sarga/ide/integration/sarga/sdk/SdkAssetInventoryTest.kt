@@ -310,6 +310,37 @@ class SdkAssetInventoryTest {
         }
     }
 
+    @Test
+    fun rejectsAnSdkResultThatSubstitutesAnotherSourceForTheReviewedBeaconAsset() {
+        val response = inspected.deepCopy()
+        val row = response.required("receipt") as ObjectNode
+        row.put(
+            "uri",
+            replay.scope.root
+                .resolve("different-beacon.glb")
+                .toUri()
+                .toASCIIString(),
+        )
+        replay.respond("assets.inspect", response)
+
+        val rejected = assets.inspect(selected) as Result.Failure
+
+        assertEquals("sdk.asset", rejected.diagnostics.single().code)
+        assertEquals("Sarga returned a different saved asset.", rejected.diagnostics.single().message)
+        assertEquals(1L, replay.requestCount())
+    }
+
+    @Test
+    fun requiresASavedBeaconReceiptBeforeInspectingOrOpeningANativeAsset() {
+        val unsaved = selected.copy(receiptId = null)
+        val target = replay.target
+        val grant = ActionGrant(target.workspace, "asset.open-native", true, target.graphFingerprint, "Open Beacon")
+
+        assertEquals("sdk.unsupported", failure(assets.inspect(unsaved)))
+        assertEquals("sdk.unsupported", failure(assets.openNative(unsaved, grant)))
+        assertEquals(0L, replay.requestCount())
+    }
+
     private fun query(): AssetQuery = AssetQuery(replay.target, null, null, null, null)
 
     private fun <T> value(result: Result<T>): T = (result as Result.Success).value
