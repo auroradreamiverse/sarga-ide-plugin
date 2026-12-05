@@ -166,31 +166,12 @@ internal class SdkNativeDebugger(
                 }
 
                 else -> {
-                    managedAttachCapability(target)
+                    managedAttachCapability(channel, target)
                 }
             }
         } catch (failure: Exception) {
             sdkFailure("sdk.debug-capabilities", failure)
         }
-
-    private fun managedAttachCapability(target: TargetRef): Result<Unit> {
-        val scope = SdkBuildScope.resolve(target)
-        val requests = channel.ideAt(scope.root).discoveryRequests(scope.target)
-        return when (val result = requests.capabilities(setOf("debug.attach"))) {
-            is Result.Failure -> {
-                result
-            }
-
-            is Result.Success -> {
-                if ("debug.attach" in result.value.available) {
-                    Result.success(Unit)
-                } else {
-                    result.value.unavailable["debug.attach"]?.let { Result.failure(listOf(it)) }
-                        ?: channel.unsupported("attaching to a reviewed run on the selected destination")
-                }
-            }
-        }
-    }
 
     override fun launch(request: DebugLaunchRequest): Operation<DebugSnapshot> =
         SdkOperation("debug.launch") {
@@ -199,7 +180,31 @@ internal class SdkNativeDebugger(
             }
         }
 
+    fun adoptedStopRequests(run: RunRef): SdkIdeRequests? = sessions[run]?.adoptedStopRequests()
+
     fun clear() = sessions.clear()
+}
+
+private fun managedAttachCapability(
+    channel: SdkConnection,
+    target: TargetRef,
+): Result<Unit> {
+    val scope = SdkBuildScope.resolve(target)
+    val requests = channel.ideAt(scope.root).discoveryRequests(scope.target)
+    return when (val result = requests.capabilities(setOf("debug.attach"))) {
+        is Result.Failure -> {
+            result
+        }
+
+        is Result.Success -> {
+            if ("debug.attach" in result.value.available) {
+                Result.success(Unit)
+            } else {
+                result.value.unavailable["debug.attach"]?.let { Result.failure(listOf(it)) }
+                    ?: channel.unsupported("attaching to a reviewed run on the selected destination")
+            }
+        }
+    }
 }
 
 private fun adoptVerifiedStop(
@@ -207,7 +212,7 @@ private fun adoptVerifiedStop(
     snapshot: DebugSnapshot,
     sessions: MutableMap<RunRef, SdkDebugSession>,
 ): Result<DebugSnapshot> {
-    val session = SdkDebugSession(binding, snapshot)
+    val session = SdkDebugSession(binding, snapshot, adoptedConfigurationStop = true)
     val command =
         DebugCommand(
             binding.run,

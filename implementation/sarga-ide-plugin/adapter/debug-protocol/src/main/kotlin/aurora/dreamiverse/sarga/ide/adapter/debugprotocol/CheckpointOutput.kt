@@ -8,13 +8,13 @@ import org.eclipse.lsp4j.debug.services.IDebugProtocolClient
 /** Displays native checkpoint labels and source evidence in the editor's debug console. */
 internal object CheckpointOutput {
     fun publish(
-        client: IDebugProtocolClient?,
+        client: IDebugProtocolClient,
         prior: DebugSnapshot?,
         next: DebugSnapshot,
     ) {
         val checkpoint = next.checkpoint
         if (checkpoint != null && checkpoint.sequence > (prior?.checkpoint?.sequence ?: 0L)) {
-            client?.output(render(checkpoint))
+            client.output(render(checkpoint))
         }
     }
 

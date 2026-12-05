@@ -92,7 +92,11 @@ internal class SdkNativeRuns(
 
     fun stop(run: RunRef): Result<Unit> =
         sdkRunResult {
-            find(run).requests.stopRun(checkNotNull(run.nativeRunId), run.role, run.nativeOperationId, run.processId)
+            val requests =
+                requireNotNull(launched.find(run)?.requests ?: channel.debugger.adoptedStopRequests(run)) {
+                    "Select the exact recorded SDK run and role."
+                }
+            requests.stopRun(checkNotNull(run.nativeRunId), run.role, run.nativeOperationId, run.processId)
         }
 
     fun inputs(run: RunRef): Result<LaunchRequest> =

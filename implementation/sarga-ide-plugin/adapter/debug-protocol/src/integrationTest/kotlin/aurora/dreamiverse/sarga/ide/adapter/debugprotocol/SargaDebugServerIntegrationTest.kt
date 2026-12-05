@@ -32,23 +32,35 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import aurora.dreamiverse.sarga.ide.integration.gradle.GradleAdapter
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
 import org.eclipse.lsp4j.debug.CancelArguments
+import org.eclipse.lsp4j.debug.CapabilitiesEventArguments
 import org.eclipse.lsp4j.debug.ConfigurationDoneArguments
 import org.eclipse.lsp4j.debug.ContinueArguments
+import org.eclipse.lsp4j.debug.ContinuedEventArguments
 import org.eclipse.lsp4j.debug.DisconnectArguments
 import org.eclipse.lsp4j.debug.EvaluateArguments
+import org.eclipse.lsp4j.debug.ExitedEventArguments
 import org.eclipse.lsp4j.debug.InitializeRequestArguments
+import org.eclipse.lsp4j.debug.InvalidatedEventArguments
 import org.eclipse.lsp4j.debug.NextArguments
+import org.eclipse.lsp4j.debug.OutputEventArguments
+import org.eclipse.lsp4j.debug.PauseArguments
 import org.eclipse.lsp4j.debug.ProcessEventArguments
 import org.eclipse.lsp4j.debug.ProcessEventArgumentsStartMethod
+import org.eclipse.lsp4j.debug.ProgressEndEventArguments
+import org.eclipse.lsp4j.debug.ProgressStartEventArguments
 import org.eclipse.lsp4j.debug.ScopesArguments
 import org.eclipse.lsp4j.debug.SetBreakpointsArguments
+import org.eclipse.lsp4j.debug.SetExceptionBreakpointsArguments
 import org.eclipse.lsp4j.debug.Source
 import org.eclipse.lsp4j.debug.SourceBreakpoint
+import org.eclipse.lsp4j.debug.StackFrame
 import org.eclipse.lsp4j.debug.StackTraceArguments
 import org.eclipse.lsp4j.debug.StepInArguments
 import org.eclipse.lsp4j.debug.SteppingGranularity
 import org.eclipse.lsp4j.debug.StoppedEventArguments
 import org.eclipse.lsp4j.debug.TerminateArguments
+import org.eclipse.lsp4j.debug.TerminatedEventArguments
+import org.eclipse.lsp4j.debug.ThreadEventArguments
 import org.eclipse.lsp4j.debug.VariablesArguments
 import org.eclipse.lsp4j.debug.VariablesArgumentsFilter
 import org.eclipse.lsp4j.debug.launch.DSPLauncher
@@ -59,6 +71,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -75,6 +88,7 @@ import java.util.HexFormat
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -83,8 +97,8 @@ import java.util.function.Function
 import java.util.stream.Stream
 
 private const val COURSE_TIMEOUT_SECONDS = 180L
-private const val ATTACH_TIMEOUT_SECONDS = 25L
-private const val DAP_TIMEOUT_SECONDS = 10L
+internal const val ATTACH_TIMEOUT_SECONDS = 25L
+internal const val DAP_TIMEOUT_SECONDS = 10L
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
 class SargaDebugServerIntegrationTest {
@@ -95,7 +109,14 @@ class SargaDebugServerIntegrationTest {
     fun `reports the installed SDK capability failure without building an unsupported debug destination`() {
         val target = target()
         session(target) { server, editor ->
-            val capabilities = server.initialize(initialize()).get(10, TimeUnit.SECONDS)
+            val options =
+                initialize().apply {
+                    pathFormat = null
+                    supportsProgressReporting = true
+                    supportsInvalidatedEvent = false
+                    supportsVariableType = false
+                }
+            val capabilities = server.initialize(options).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             assertTrue(capabilities.supportsConfigurationDoneRequest)
             assertFalse(capabilities.supportsConditionalBreakpoints)
             assertFalse(capabilities.supportsEvaluateForHovers)
@@ -109,6 +130,10 @@ class SargaDebugServerIntegrationTest {
             }
             val reason = failed.cause?.message.orEmpty()
             assertTrue(reason.contains("sdk.unsupported"), reason)
+            val started = checkNotNull(editor.progressStart.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            val ended = checkNotNull(editor.progressEnd.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertEquals("Launch Sarga game", started.title)
+            assertEquals(started.progressId, ended.progressId)
             assertTrue(editor.initialized.isEmpty())
             assertFalse(Files.exists(root.resolve("build")))
             server.disconnect(DisconnectArguments()).get(10, TimeUnit.SECONDS)
@@ -151,7 +176,9 @@ class SargaDebugServerIntegrationTest {
         val target = courseTarget("SARGA_UNREAL_DAP_COURSE_PROJECT")
         val selected = courseDebugLaunch(target)
         session(target) { server, editor ->
-            server.initialize(initialize()).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val options = initialize().apply { supportsProgressReporting = true }
+            server.initialize(options).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            cancelCourseStartup(server, editor, selected)
             server.launch(mapOf("sarga" to selected)).get(COURSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             val process = checkNotNull(editor.processes.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
             assertEquals("game", process.name)
@@ -181,6 +208,10 @@ class SargaDebugServerIntegrationTest {
                     .orEmpty()
                     .contains("run managed by the editor"),
             )
+            assertTrue(running.isAlive)
+            server.configurationDone(ConfigurationDoneArguments()).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val restart = TerminateArguments().apply { restart = true }
+            assertDapFailure("own launch", server.terminate(restart))
             assertTrue(running.isAlive)
             server.terminate(TerminateArguments()).get(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             running.onExit().get(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -212,8 +243,14 @@ class SargaDebugServerIntegrationTest {
             val running = ProcessHandle.of(configured.run.processId.toLong()).orElseThrow()
             try {
                 session(target) { server, editor ->
-                    server.initialize(initialize()).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    val options = initialize().apply { supportsVariableType = false }
+                    server.initialize(options).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                     val adoption = DebugSessionAdoption(configured, grant)
+                    val wrongTarget = target.copy(graphFingerprint = "previous-course")
+                    val wrongBuild = configured.run.build.copy(target = wrongTarget)
+                    val wrongRun = configured.run.copy(build = wrongBuild)
+                    val changed = adoption.copy(snapshot = configured.copy(run = wrongRun))
+                    assertDapFailure("reviewed configuration stop", server.launch(mapOf("sarga" to changed)))
                     server.launch(mapOf("sarga" to adoption)).get(COURSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                     val points =
                         SetBreakpointsArguments().apply {
@@ -230,6 +267,7 @@ class SargaDebugServerIntegrationTest {
                 nativeResult(owner.stop(configured.run))
                 running.onExit().get(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             }
+            CourseDapControl.terminateEditorOwned(target, owner, providers.debug, launch, grant)
         }
     }
 
@@ -240,7 +278,7 @@ class SargaDebugServerIntegrationTest {
         val ref = ArtefactRef(root.resolve("ring-preview.jar").toUri(), "jar", "reviewed-ring", target, "compile", null)
         val run = RunRef("client-run", ref, "local", "client", ProcessHandle.current().pid().toString())
         val request = DebugRequest(run, "ring-preview", ref.identity, grant(target, "debug.attach"))
-        // The installed CLI has no native debugger. Only its SDK debug boundary is supplied by the fixture.
+        // The supplied SDK snapshots make this authored collision stop and its exact values repeatable.
         val provider = NativeDebugFixture(request, SourceSpan(source.toUri(), null, Range(8, 15)))
         session(target, provider) { server, editor ->
             server.initialize(initialize()).get(10, TimeUnit.SECONDS)
@@ -315,6 +353,10 @@ class SargaDebugServerIntegrationTest {
             assertDapFailure("already initialized", server.initialize(uri))
             assertDapFailure("active Sarga run", server.configurationDone(ConfigurationDoneArguments()))
             assertDapFailure("active Sarga run", server.threads())
+            assertDapFailure("active Sarga run", server.stackTrace(StackTraceArguments()))
+            val filters = SetExceptionBreakpointsArguments().apply { filters = arrayOf("cpp_throw") }
+            assertDapFailure("supported exception filters", server.setExceptionBreakpoints(filters))
+            assertDapFailure("requires a Sarga selection", server.launch(emptyMap()))
             assertDapFailure("requires a Sarga selection", server.attach(emptyMap()))
             val ignored = CancelArguments().apply { progressId = "already-finished" }
             server.cancel(ignored).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -438,6 +480,32 @@ class SargaDebugServerIntegrationTest {
         ActionGrant(target.workspace, action, true, target.graphFingerprint, "approved ring preview")
 }
 
+private fun cancelCourseStartup(
+    server: IDebugProtocolServer,
+    editor: DebugEditor,
+    selection: DapLaunchSelection,
+) {
+    val arguments = mapOf("sarga" to selection)
+    val starting = server.launch(arguments)
+    val opened = checkNotNull(editor.progressStart.poll(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+    assertEquals("Launch Sarga game", opened.title)
+    assertTrue(opened.cancellable)
+    assertDapFailure("select one debugging session", server.launch(arguments))
+    val unrelated =
+        CancelArguments().apply {
+            progressId = "previous-course-launch"
+            requestId = 0
+        }
+    server.cancel(unrelated).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    assertFalse(starting.isDone)
+    val cancel = CancelArguments().apply { requestId = checkNotNull(opened.requestId) }
+    server.cancel(cancel).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    assertDapFailure("cancelled", starting)
+    val closed = checkNotNull(editor.progressEnd.poll(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+    assertEquals(opened.progressId, closed.progressId)
+    assertTrue(editor.processes.isEmpty())
+}
+
 private fun verifyPackagedBreakpoint(
     server: IDebugProtocolServer,
     editor: DebugEditor,
@@ -474,7 +542,127 @@ private fun verifyPackagedBreakpoint(
             expression = "BeaconCharge"
             frameId = stopped.id
         }
+    val watched = server.evaluate(watch).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    assertEquals("41", watched.result)
+    assertNull(watched.type)
+    watch.context = "hover"
     assertEquals("41", server.evaluate(watch).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS).result)
+    watch.frameId = null
+    watch.context = "watch"
+    assertEquals("41", server.evaluate(watch).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS).result)
+    watch.frameId = Int.MAX_VALUE
+    assertDapFailure("stale", server.evaluate(watch))
+    val locals = assertBeaconLocals(server, stopped)
+    val thread = assertCourseStep(server, editor, stack.threadId, locals)
+    CourseDapControl.resumeAndPause(server, editor, source, thread)
+}
+
+private fun assertBeaconLocals(
+    server: IDebugProtocolServer,
+    frame: StackFrame,
+): Int {
+    val scopes = ScopesArguments().apply { frameId = frame.id }
+    val response = server.scopes(scopes).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    val localScope = response.scopes.single { it.presentationHint == "locals" }
+    val variables = VariablesArguments().apply { variablesReference = localScope.variablesReference }
+    val values = server.variables(variables).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS).variables
+    val index = values.indexOfFirst { it.name == "BeaconCharge" }
+    assertTrue(index >= 0)
+    assertEquals("41", values[index].value)
+    assertNull(values[index].type)
+    variables.start = index
+    variables.count = 1
+    val page = server.variables(variables).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS).variables
+    assertEquals("BeaconCharge", page.single().name)
+    variables.count = -1
+    assertDapFailure("valid debugger result range", server.variables(variables))
+    return localScope.variablesReference
+}
+
+private fun assertCourseStep(
+    server: IDebugProtocolServer,
+    editor: DebugEditor,
+    thread: Int,
+    oldScope: Int,
+): Int {
+    val step =
+        NextArguments().apply {
+            threadId = thread
+            granularity = SteppingGranularity.STATEMENT
+        }
+    server.next(step).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    val stopped = checkNotNull(editor.stops.poll(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+    assertEquals("step", stopped.reason)
+    val stale = VariablesArguments().apply { variablesReference = oldScope }
+    assertDapFailure("stale", server.variables(stale))
+    return stopped.threadId
+}
+
+private object CourseDapControl {
+    fun resumeAndPause(
+        server: IDebugProtocolServer,
+        editor: DebugEditor,
+        source: Path,
+        thread: Int,
+    ) {
+        val clear =
+            SetBreakpointsArguments().apply {
+                this.source = Source().apply { path = source.toString() }
+                breakpoints = emptyArray()
+            }
+        val cleared = server.setBreakpoints(clear).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        assertTrue(cleared.breakpoints.isEmpty())
+        val resume =
+            ContinueArguments().apply {
+                threadId = thread
+                singleThread = false
+            }
+        assertTrue(server.continue_(resume).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS).allThreadsContinued)
+        val pause = PauseArguments().apply { threadId = thread }
+        server.pause(pause).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        val stopped = checkNotNull(editor.stops.poll(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        val threads = server.threads().get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS).threads
+        assertTrue(threads.any { it.id == stopped.threadId })
+    }
+
+    fun terminateEditorOwned(
+        target: TargetRef,
+        owner: SargaSdkAdapter,
+        debugger: SdkDebugAccess,
+        launch: LaunchRequest,
+        approval: ActionGrant,
+    ) {
+        val configured =
+            debugger.launch(DebugLaunchRequest(launch, approval)).events().use {
+                nativeResult(checkNotNull(it.toList().last().terminal))
+            }
+        val running = ProcessHandle.of(configured.run.processId.toLong()).orElseThrow()
+        try {
+            DapTestTransport.withServer(target) { backend, executor, adapter ->
+                DapTestTransport.connect(backend, executor) { server, editor ->
+                    server.initialize(initialize()).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    val unverified = assertInstanceOf(Result.Failure::class.java, adapter.stop(configured.run))
+                    assertEquals("sdk.run-review", unverified.diagnostics.single().code)
+
+                    val adoption = DebugSessionAdoption(configured, approval)
+                    server.launch(mapOf("sarga" to adoption)).get(COURSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    val process = checkNotNull(editor.processes.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                    assertEquals(configured.run.processId.toInt(), process.systemProcessId)
+                    val wrongRun = configured.run.copy(role = "server")
+                    val wrongRole = assertInstanceOf(Result.Failure::class.java, adapter.stop(wrongRun))
+                    assertEquals("sdk.run-review", wrongRole.diagnostics.single().code)
+                    assertTrue(running.isAlive)
+
+                    server.configurationDone(ConfigurationDoneArguments()).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    server.terminate(TerminateArguments()).get(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    running.onExit().get(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    assertFalse(running.isAlive)
+                }
+            }
+        } finally {
+            if (running.isAlive) nativeResult(owner.stop(configured.run))
+        }
+    }
 }
 
 private fun <T> nativeResult(result: Result<T>): T {
@@ -482,39 +670,69 @@ private fun <T> nativeResult(result: Result<T>): T {
     return result.value
 }
 
-private fun session(
+internal fun session(
     target: TargetRef,
     native: SdkDebugAccess? = null,
     action: (IDebugProtocolServer, DebugEditor) -> Unit,
 ) {
-    Executors.newVirtualThreadPerTaskExecutor().use { executor ->
-        SargaSdkAdapter().use { sdk ->
-            GradleAdapter().use { gradle ->
-                val configuration = DapConfiguration(target)
-                DebugAdapterMain.create(configuration, sdk, gradle, executor, native ?: sdk).use { server ->
-                    val loopback = InetAddress.getLoopbackAddress()
-                    ServerSocket(0, 1, loopback).use { listener ->
-                        Socket(loopback, listener.localPort).use { clientSocket ->
-                            listener.accept().use { serverSocket ->
-                                val editor = DebugEditor()
-                                val backend = DebugAdapterMain.launch(
-                                    server, serverSocket.getInputStream(), serverSocket.getOutputStream(), executor,
-                                )
-                                val client = DSPLauncher.createClientLauncher(editor, clientSocket.getInputStream(),
-                                    clientSocket.getOutputStream(), executor, Function.identity())
-                                backend.startListening()
-                                client.startListening()
-                                action(client.remoteProxy, editor)
-                            }
-                        }
+    DapTestTransport.withServer(target, native) { server, executor, _ ->
+        DapTestTransport.connect(server, executor, action)
+    }
+}
+
+internal object DapTestTransport {
+    fun withServer(
+        target: TargetRef,
+        native: SdkDebugAccess? = null,
+        action: (SargaDebugServer, ExecutorService, SargaSdkAdapter) -> Unit,
+    ) {
+        Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+            SargaSdkAdapter().use { sdk ->
+                GradleAdapter().use { gradle ->
+                    val configuration = DapConfiguration(target)
+                    DebugAdapterMain.create(configuration, sdk, gradle, executor, native ?: sdk).use { server ->
+                        action(server, executor, sdk)
                     }
+                }
+            }
+        }
+    }
+
+    fun connect(
+        server: SargaDebugServer,
+        executor: ExecutorService,
+        action: (IDebugProtocolServer, DebugEditor) -> Unit,
+    ) {
+        val loopback = InetAddress.getLoopbackAddress()
+        ServerSocket(0, 1, loopback).use { listener ->
+            Socket(loopback, listener.localPort).use { clientSocket ->
+                listener.accept().use { serverSocket ->
+                    val editor = DebugEditor()
+                    val backend =
+                        DebugAdapterMain.launch(
+                            server,
+                            serverSocket.getInputStream(),
+                            serverSocket.getOutputStream(),
+                            executor,
+                        )
+                    val client =
+                        DSPLauncher.createClientLauncher(
+                            editor,
+                            clientSocket.getInputStream(),
+                            clientSocket.getOutputStream(),
+                            executor,
+                            Function.identity(),
+                        )
+                    backend.startListening()
+                    client.startListening()
+                    action(client.remoteProxy, editor)
                 }
             }
         }
     }
 }
 
-private fun initialize() =
+internal fun initialize() =
     InitializeRequestArguments().apply {
         adapterID = "sarga"
         linesStartAt1 = true
@@ -593,7 +811,7 @@ private fun assertUnsupportedControls(
     assertDapFailure("evaluate", server.evaluate(hover))
 }
 
-private fun assertDapFailure(
+internal fun assertDapFailure(
     message: String,
     reply: CompletableFuture<*>,
 ) {
@@ -602,10 +820,57 @@ private fun assertDapFailure(
     assertTrue(protocol.responseError.message.contains(message), protocol.responseError.message)
 }
 
-private class DebugEditor : IDebugProtocolClient {
+// Records the DAP listener callbacks delivered to an editor over the test connection.
+@Suppress("TooManyFunctions")
+internal class DebugEditor : IDebugProtocolClient {
     val initialized = LinkedBlockingQueue<Boolean>()
+    val capabilityChanges = LinkedBlockingQueue<CapabilitiesEventArguments>()
     val stops = LinkedBlockingQueue<StoppedEventArguments>()
     val processes = LinkedBlockingQueue<ProcessEventArguments>()
+    val progressStart = LinkedBlockingQueue<ProgressStartEventArguments>()
+    val progressEnd = LinkedBlockingQueue<ProgressEndEventArguments>()
+    val continued = LinkedBlockingQueue<ContinuedEventArguments>()
+    val invalidated = LinkedBlockingQueue<InvalidatedEventArguments>()
+    val threads = LinkedBlockingQueue<ThreadEventArguments>()
+    val exited = LinkedBlockingQueue<ExitedEventArguments>()
+    val terminated = LinkedBlockingQueue<Boolean>()
+    val outputs = LinkedBlockingQueue<OutputEventArguments>()
+
+    override fun capabilities(args: CapabilitiesEventArguments) {
+        capabilityChanges.add(args)
+    }
+
+    override fun continued(args: ContinuedEventArguments) {
+        continued.add(args)
+    }
+
+    override fun invalidated(args: InvalidatedEventArguments) {
+        invalidated.add(args)
+    }
+
+    override fun thread(args: ThreadEventArguments) {
+        threads.add(args)
+    }
+
+    override fun exited(args: ExitedEventArguments) {
+        exited.add(args)
+    }
+
+    override fun terminated(args: TerminatedEventArguments) {
+        terminated.add(true)
+    }
+
+    override fun output(args: OutputEventArguments) {
+        outputs.add(args)
+    }
+
+    override fun progressStart(args: ProgressStartEventArguments) {
+        progressStart.add(args)
+    }
+
+    override fun progressEnd(args: ProgressEndEventArguments) {
+        progressEnd.add(args)
+    }
 
     override fun process(args: ProcessEventArguments) {
         processes.add(args)
@@ -634,9 +899,18 @@ private fun courseTarget(environment: String): TargetRef {
     )
 }
 
-private class NativeDebugFixture(val request: DebugRequest, private val location: SourceSpan) : SdkDebugAccess {
+internal enum class IncompleteAttachment {
+    CLOSED,
+    WRONG_OPERATION,
+}
+
+internal class NativeDebugFixture(
+    val request: DebugRequest,
+    private val location: SourceSpan,
+) : SdkDebugAccess {
     val watching = CountDownLatch(1)
     val replacements = mutableListOf<List<BreakpointSpec>>()
+    val incompleteAttachments = LinkedBlockingQueue<IncompleteAttachment>()
     private val sequence = AtomicLong()
     private val reports = LinkedBlockingQueue<OperationEvent<DebugSnapshot>>()
     private val capabilities = CapabilitySet(setOf("breakpoints.replace", "breakpoints.conditional", "resume", "debug.observe"),
@@ -664,9 +938,25 @@ private class NativeDebugFixture(val request: DebugRequest, private val location
         assertEquals(this.request, request)
         return object : Operation<DebugSnapshot> {
             override val id = "debug-attach"
-            override fun events(): Stream<OperationEvent<DebugSnapshot>> = Stream.of(
-                OperationEvent(id, 0, "attach", OperationPhase.COMPLETED, 100, emptyList(), emptyList(), Result.success(current)),
-            )
+
+            override fun events(): Stream<OperationEvent<DebugSnapshot>> {
+                val incomplete = incompleteAttachments.poll()
+                if (incomplete == IncompleteAttachment.CLOSED) return Stream.empty()
+                val reportedId = if (incomplete == IncompleteAttachment.WRONG_OPERATION) "another-attachment" else id
+                return Stream.of(
+                    OperationEvent(
+                        reportedId,
+                        0,
+                        "attach",
+                        OperationPhase.COMPLETED,
+                        null,
+                        emptyList(),
+                        emptyList(),
+                        Result.success(current),
+                    ),
+                )
+            }
+
             override fun cancel(): Result<Unit> = Result.success(Unit)
         }
     }
@@ -676,7 +966,13 @@ private class NativeDebugFixture(val request: DebugRequest, private val location
         watching.countDown()
         return object : Operation<DebugSnapshot> {
             override val id = "debug-observe"
-            override fun events(): Stream<OperationEvent<DebugSnapshot>> = Stream.generate { reports.take() }
+
+            override fun events(): Stream<OperationEvent<DebugSnapshot>> =
+                Stream.generate { reports.take() }.takeWhile { event ->
+                    if (event.stage == "transport-io-error") throw java.io.IOException("The SDK event channel closed.")
+                    event.stage != "transport-closed"
+                }
+
             override fun cancel(): Result<Unit> {
                 val why = Diagnostic("fixture.cancelled", "info", "Stopped listening.", null, null, null)
                 reports.offer(OperationEvent(id, sequence.getAndIncrement(), "observe", OperationPhase.CANCELLED, null,
@@ -712,6 +1008,53 @@ private class NativeDebugFixture(val request: DebugRequest, private val location
         current = paused(current.revision + 1, depth, "breakpoint").copy(bindings = current.bindings)
         reports.offer(OperationEvent("debug-observe", sequence.getAndIncrement(), "collision", OperationPhase.RUNNING, null,
             emptyList(), emptyList(), null, current))
+    }
+
+    @Synchronized
+    fun report(
+        terminal: Boolean = false,
+        update: (DebugSnapshot) -> DebugSnapshot,
+    ) {
+        current = update(current)
+        val phase = if (terminal) OperationPhase.COMPLETED else OperationPhase.RUNNING
+        reports.offer(
+            OperationEvent(
+                "debug-observe",
+                sequence.getAndIncrement(),
+                "course-role",
+                phase,
+                null,
+                emptyList(),
+                emptyList(),
+                Result.success(current).takeIf { terminal },
+                current.takeUnless { terminal },
+            ),
+        )
+    }
+
+    fun closeObservationTransport(
+        failure: Diagnostic? = null,
+        ioError: Boolean = false,
+    ) {
+        val stage =
+            when {
+                ioError -> "transport-io-error"
+                failure != null -> "observer-error"
+                else -> "transport-closed"
+            }
+        val terminal = failure?.let { Result.Failure(listOf(it)) }
+        reports.offer(
+            OperationEvent(
+                "debug-observe",
+                sequence.getAndIncrement(),
+                stage,
+                if (terminal == null) OperationPhase.RUNNING else OperationPhase.FAILED,
+                null,
+                emptyList(),
+                emptyList(),
+                terminal,
+            ),
+        )
     }
 
     override fun detach(run: RunRef): Result<Unit> {

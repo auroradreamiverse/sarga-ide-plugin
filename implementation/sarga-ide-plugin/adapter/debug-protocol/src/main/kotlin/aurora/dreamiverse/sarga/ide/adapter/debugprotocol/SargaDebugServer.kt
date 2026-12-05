@@ -79,7 +79,7 @@ internal class SargaDebugServer(
     private val requestIds = ThreadLocal<Int?>()
 
     @Volatile
-    private var client: IDebugProtocolClient? = null
+    private var client: IDebugProtocolClient = DisconnectedEditor
     private var sourceFiles: DapSourceFiles? = null
     private var progress = false
     private var invalidation = false
@@ -155,12 +155,7 @@ internal class SargaDebugServer(
                     if (closed || attempt.cancelled) throw cancelled()
                     start().also { attempt.operation = it }
                 }
-                if (progress) client?.progressStart(ProgressStartEventArguments().apply {
-                    progressId = op.id
-                    this.title = title
-                    requestId = attempt.requestId
-                    cancellable = true
-                })
+                if (progress) client.progressStart(progressStarted(op.id, title, attempt.requestId))
                 try {
                     val ownsProcess = ownsRun && !usesEditorOwner
                     val live = collect(attempt, op, ownsProcess)
@@ -177,14 +172,12 @@ internal class SargaDebugServer(
                         ownsLaunch = ownsRun
                         update(live)
                         pending = null
-                        client?.capabilities(CapabilitiesEventArguments().apply {
-                            capabilities = capabilities(live.capabilities.supported(), ownsLaunch)
-                        })
-                        client?.process(processEvent(live.run, ownsRun))
-                        client?.initialized()
+                        client.capabilities(capabilitiesChanged(live.capabilities, ownsLaunch))
+                        client.process(processEvent(live.run, ownsRun))
+                        client.initialized()
                     }
                 } finally {
-                    if (progress) client?.progressEnd(ProgressEndEventArguments().apply { progressId = op.id })
+                    if (progress) client.progressEnd(ProgressEndEventArguments().apply { progressId = op.id })
                 }
                 null
             } finally {
@@ -215,11 +208,7 @@ internal class SargaDebugServer(
                         }
                     }
                     event.diagnostics.forEach(::output)
-                    if (progress) client?.progressUpdate(ProgressUpdateEventArguments().apply {
-                        progressId = operation.id
-                        message = event.stage
-                        percentage = event.progress?.coerceIn(0, 100)?.toDouble()
-                    })
+                    if (progress) client.progressUpdate(progressUpdated(operation.id, event.stage, event.progress))
                     if (event.phase == OperationPhase.CANCELLED) throw cancelled()
                     event.terminal?.let { return it.accept() }
                 }
@@ -488,7 +477,7 @@ internal class SargaDebugServer(
         cancelObservation()
         snapshot = null
         handles.clear()
-        if (notify && live != null) client?.terminated(TerminatedEventArguments())
+        if (notify && live != null) client.terminated(TerminatedEventArguments())
     }
 
     private fun cancelStartup(start: DapStartup) {
@@ -587,72 +576,76 @@ internal class SargaDebugServer(
         val previous = snapshot
         if (previous != null && (previous.run != next.run || previous.sessionId != next.sessionId ||
                 previous.revision > next.revision)) return
-        val previousThreads = handles.nativeThreads().associate { it.id to handles.threadId(it.id) }
+        val previousThreads = handles.threadIds
         snapshot = next
         handles.update(next)
         next.diagnostics.forEach(::output)
         if (!configured) return
         CheckpointOutput.publish(client, previous, next)
-        if (previous?.capabilities != next.capabilities) client?.capabilities(CapabilitiesEventArguments().apply {
-            capabilities = capabilities(next.capabilities.supported(), ownsLaunch)
-        })
+        if (previous?.capabilities != next.capabilities) {
+            client.capabilities(capabilitiesChanged(next.capabilities, ownsLaunch))
+        }
         if (next.mode == "exited" || next.mode == "terminated") {
-            next.exitCode?.let { code -> client?.exited(ExitedEventArguments().apply { exitCode = code }) }
+            next.exitCode?.let { code -> client.exited(ExitedEventArguments().apply { exitCode = code }) }
             cancelObservation()
             snapshot = null
             handles.clear()
-            client?.terminated(TerminatedEventArguments())
+            client.terminated(TerminatedEventArguments())
         } else {
             threadEvents(previousThreads)
             if (next.inspectable() && (previous?.revision != next.revision || previous.mode != next.mode)) {
                 stopped(next)
             } else if (observed && previous?.inspectable() == true && next.mode == "running") {
                 val thread = previous.stoppedThreadId?.let(previousThreads::get) ?: previousThreads.values.singleOrNull()
-                thread?.let { id -> client?.continued(ContinuedEventArguments().apply { threadId = id }) }
+                thread?.let { id -> client.continued(ContinuedEventArguments().apply { threadId = id }) }
             } else if (invalidation && previous?.revision != next.revision) {
-                client?.invalidated(InvalidatedEventArguments().apply { areas = arrayOf("stacks", "variables") })
+                client.invalidated(InvalidatedEventArguments().apply { areas = arrayOf("stacks", "variables") })
             }
         }
     }
 
-    private fun threadEvents(previous: Map<String, Int?>) {
-        val current = handles.nativeThreads().map { it.id }.toSet()
-        for (closed in previous.keys - current) {
-            previous[closed]?.let { id ->
-                client?.thread(ThreadEventArguments().apply {
+    private fun threadEvents(previous: Map<String, Int>) {
+        val current = handles.threadIds
+        for (id in (previous - current.keys).values) {
+            client.thread(
+                ThreadEventArguments().apply {
                     reason = "exited"
                     threadId = id
-                })
-            }
+                },
+            )
         }
-        for (opened in current - previous.keys) {
-            handles.threadId(opened)?.let { id ->
-                client?.thread(ThreadEventArguments().apply {
+        for (id in (current - previous.keys).values) {
+            client.thread(
+                ThreadEventArguments().apply {
                     reason = "started"
                     threadId = id
-                })
-            }
+                },
+            )
         }
     }
 
     private fun stopped(next: DebugSnapshot) {
-        client?.stopped(StoppedEventArguments().apply {
-            reason = next.stopReason ?: "pause"
-            threadId = next.stoppedThreadId?.let(handles::threadId)
-            allThreadsStopped = next.allThreadsStopped
-        })
+        client.stopped(
+            StoppedEventArguments().apply {
+                reason = next.stopReason ?: "pause"
+                threadId = next.stoppedThreadId?.let(handles::threadId)
+                allThreadsStopped = next.allThreadsStopped
+            },
+        )
     }
 
     private fun output(diagnostic: Diagnostic) {
-        client?.output(OutputEventArguments().apply {
-            category = if (diagnostic.severity == "error") "stderr" else "console"
-            output = "${diagnostic.code}: ${diagnostic.message}\n"
-            (diagnostic.authored ?: diagnostic.native)?.let { sourceFiles?.coordinates(it) }?.let {
-                source = it.source
-                line = it.from.line
-                column = it.from.column
-            }
-        })
+        client.output(
+            OutputEventArguments().apply {
+                category = if (diagnostic.severity == "error") "stderr" else "console"
+                output = "${diagnostic.code}: ${diagnostic.message}\n"
+                (diagnostic.authored ?: diagnostic.native)?.let { sourceFiles?.coordinates(it) }?.let {
+                    source = it.source
+                    line = it.from.line
+                    column = it.from.column
+                }
+            },
+        )
     }
 
     private fun frame(frame: DebugFrame): StackFrame =
@@ -663,28 +656,19 @@ internal class SargaDebugServer(
             val position =
                 frame.authored?.let { sourceFiles?.coordinates(it) }
                     ?: frame.native?.let { sourceFiles?.coordinates(it) }
-            line = position?.from?.line ?: 0
-            column = position?.from?.column ?: 0
-            position?.let {
-                source = it.source
-                endLine = it.to.line
-                endColumn = it.to.column
+            if (position == null) {
+                line = 0
+                column = 0
+            } else {
+                line = position.from.line
+                column = position.from.column
+                source = position.source
+                endLine = position.to.line
+                endColumn = position.to.column
             }
         }
 
     private fun thread(id: Int): String = handles.nativeThread(id) ?: throw badRequest("Select a current runtime thread.")
-
-    private fun capabilities(available: Set<String>, ownsRun: Boolean) = Capabilities().apply {
-        supportsConfigurationDoneRequest = true
-        supportsCancelRequest = true
-        supportsConditionalBreakpoints = "breakpoints.replace" in available && "breakpoints.conditional" in available
-        supportsHitConditionalBreakpoints = "breakpoints.replace" in available && "breakpoints.hit-count" in available
-        supportsLogPoints = "breakpoints.replace" in available && "breakpoints.log" in available
-        supportsEvaluateForHovers = "evaluate.hover" in available
-        supportsSingleThreadExecutionRequests = "single-thread" in available
-        supportsSteppingGranularity = "stepping-granularity" in available
-        supportsTerminateRequest = ownsRun
-    }
 
     private fun <T> request(work: () -> T): CompletableFuture<T> = CompletableFuture.supplyAsync({
         try {
@@ -710,6 +694,53 @@ internal class SargaDebugServer(
         var cancelled = false
     }
 }
+
+private fun progressStarted(
+    id: String,
+    title: String,
+    requestSequence: Int?,
+): ProgressStartEventArguments =
+    ProgressStartEventArguments().apply {
+        progressId = id
+        this.title = title
+        requestId = requestSequence
+        cancellable = true
+    }
+
+private fun progressUpdated(
+    id: String,
+    stage: String,
+    percent: Int?,
+): ProgressUpdateEventArguments =
+    ProgressUpdateEventArguments().apply {
+        progressId = id
+        message = stage
+        percentage = percent?.coerceIn(0, DAP_PROGRESS_MAX)?.toDouble()
+    }
+
+private fun capabilitiesChanged(
+    available: CapabilitySet,
+    ownsRun: Boolean,
+): CapabilitiesEventArguments =
+    CapabilitiesEventArguments().apply {
+        capabilities = capabilities(available.supported(), ownsRun)
+    }
+
+private fun capabilities(available: Set<String>, ownsRun: Boolean) = Capabilities().apply {
+    supportsConfigurationDoneRequest = true
+    supportsCancelRequest = true
+    supportsConditionalBreakpoints = "breakpoints.replace" in available && "breakpoints.conditional" in available
+    supportsHitConditionalBreakpoints = "breakpoints.replace" in available && "breakpoints.hit-count" in available
+    supportsLogPoints = "breakpoints.replace" in available && "breakpoints.log" in available
+    supportsEvaluateForHovers = "evaluate.hover" in available
+    supportsSingleThreadExecutionRequests = "single-thread" in available
+    supportsSteppingGranularity = "stepping-granularity" in available
+    supportsTerminateRequest = ownsRun
+}
+
+private const val DAP_PROGRESS_MAX = 100
+
+private object DisconnectedEditor : IDebugProtocolClient
 
 private fun unavailableScope() = badRequest("The debugger frame or variable reference is stale. Inspect the current stopped revision.")
 

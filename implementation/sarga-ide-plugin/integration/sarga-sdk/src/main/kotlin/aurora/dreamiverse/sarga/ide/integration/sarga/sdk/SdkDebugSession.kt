@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class SdkDebugSession(
     private val selected: SdkRunBinding,
     val initial: DebugSnapshot,
+    private val adoptedConfigurationStop: Boolean = false,
 ) {
     constructor(selected: SdkRunBinding, native: JsonNode) : this(selected, decodeInitial(selected, native))
 
@@ -19,6 +20,8 @@ internal class SdkDebugSession(
     private val controls = SdkDebugControls(selected)
     private var current = initial
     private var after = 0L
+
+    fun adoptedStopRequests(): SdkIdeRequests? = selected.requests.takeIf { adoptedConfigurationStop }
 
     fun observe(
         operation: SdkOperation<DebugSnapshot>,

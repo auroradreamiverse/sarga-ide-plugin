@@ -99,7 +99,7 @@ class DapSourceFilesTest {
                 source = Source()
                 lines = intArrayOf(1)
             }
-        for (path in listOf(link, directory, project.resolve("deleted.sarga"))) {
+        for (path in listOf(link, directory, project.resolve("deleted.sarga"), Path.of("PracticeCourse.sarga"))) {
             request.source.path = path.toString()
             val breakpoint =
                 adapter
@@ -145,6 +145,14 @@ class DapSourceFilesTest {
         val split = emoji + 1
         assertNull(files.coordinates(seen.copy(range = Range(split, split))))
         assertNull(files.coordinates(seen.copy(range = Range(0, text.length + 1))))
+
+        val trailingReturn = Files.writeString(root.resolve("Course Preview.sarga"), "startPractice()\r")
+        val uriEditor = DapSourceFiles(root.toUri(), InitializeRequestArguments().apply { pathFormat = "uri" })
+        val selected =
+            checkNotNull(uriEditor.breakpointSource(Source().apply { path = trailingReturn.toUri().toString() }))
+        assertEquals(DapPosition(2, 1), selected.position("startPractice()\r".length))
+        val span = checkNotNull(selected.span(1, 1)).copy(contentDigest = null)
+        assertEquals(trailingReturn.toUri().toString(), uriEditor.coordinates(span)?.source?.path)
     }
 
     @Test

@@ -35,6 +35,8 @@ internal class DapHandles {
         return (current.threads + current.frames.map { DebugThread(it.threadId, it.threadId) }).distinctBy { it.id }
     }
 
+    val threadIds: Map<String, Int> get() = threads.toMap()
+
     fun threadId(id: String): Int? = threads[id]
 
     fun nativeThread(id: Int): String? = threads.entries.firstOrNull { it.value == id }?.key

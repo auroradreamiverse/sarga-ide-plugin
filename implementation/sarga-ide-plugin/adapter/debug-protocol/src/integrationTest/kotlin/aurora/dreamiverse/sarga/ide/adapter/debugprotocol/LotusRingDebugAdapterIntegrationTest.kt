@@ -59,6 +59,29 @@ class LotusRingDebugAdapterIntegrationTest {
     lateinit var sandbox: Path
 
     @Test
+    fun rejectsAnUnsupportedProjectDialectBeforeOpeningThePackagedProtocol() {
+        val installation = Path.of(checkNotNull(System.getenv("SARGA_DAP_APPLICATION")))
+        val command = installation.resolve("bin/adapter.debug-protocol").toString()
+        val output = sandbox.resolve("invalid-adapter.out")
+        val errors = sandbox.resolve("invalid-adapter.log")
+        val process =
+            ProcessBuilder(command, "--target", """{"dialect":"python"}""")
+                .directory(sandbox.toFile())
+                .redirectOutput(output.toFile())
+                .redirectError(errors.toFile())
+                .start()
+        try {
+            process.outputStream.close()
+            assertTrue(process.waitFor(DAP_WAIT_SECONDS, TimeUnit.SECONDS))
+            assertEquals(2, process.exitValue())
+            assertEquals(0L, Files.size(output))
+            assertTrue(Files.readString(errors).contains("Unknown Sarga project dialect."))
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
+        }
+    }
+
+    @Test
     fun reportsRealBlenderCheckpointsAndExactExitFromThePackagedAdapter() {
         val target = copyProject()
         withAdapter(target) { server, editor ->
@@ -111,6 +134,27 @@ class LotusRingDebugAdapterIntegrationTest {
                 assertTrue(editor.exits.isEmpty())
                 assertTrue(value(run).outputs.any { it.format == "sarga-run-output" })
             }
+        }
+    }
+
+    @Test
+    fun detachesFromARealBlenderRunBeforeAnEditorTransportIsConnected() {
+        val target = copyProject()
+        withRun(target) { run, role ->
+            withPausedBlender(role) {
+                DapTestTransport.withServer(target) { server, _, _ ->
+                    val options =
+                        initialize().apply {
+                            supportsProgressReporting = true
+                            supportsInvalidatedEvent = true
+                        }
+                    server.initialize(options).await()
+                    server.attach(mapOf("sarga" to attachRequest(role))).await()
+                    server.configurationDone(ConfigurationDoneArguments()).await()
+                    server.disconnect(DisconnectArguments().apply { terminateDebuggee = false }).await()
+                }
+            }
+            assertTrue(value(run).outputs.any { it.format == "sarga-run-output" })
         }
     }
 
