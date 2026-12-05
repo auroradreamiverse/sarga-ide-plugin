@@ -1,0 +1,436 @@
+{
+  "items": [
+    {
+      "assetId": "e9738658-6ea2-4023-ab62-83e466c2d40f.stage.1",
+      "assetRevision": "e34782d429881ce510579f1281da81dd3ca3d18bc7bc33219bbecdef07f05df2",
+      "availability": "current",
+      "dependencies": [],
+      "dependencyCatalogueAvailable": false,
+      "derivedVariants": [],
+      "derivedVariantsComplete": false,
+      "digest": "e34782d429881ce510579f1281da81dd3ca3d18bc7bc33219bbecdef07f05df2",
+      "graphUsages": [
+        ":course-artefacts"
+      ],
+      "name": "Beacon.glb",
+      "nativeType": "sarga.artifact.uri",
+      "previewChoices": [
+        {
+          "kind": "saved-content",
+          "uri": "file:///recorded/beacon/build/sarga/run/execution-14132100136129992283/Beacon.glb"
+        }
+      ],
+      "receipt": {
+        "dependencyReceiptIds": [],
+        "digest": "e34782d429881ce510579f1281da81dd3ca3d18bc7bc33219bbecdef07f05df2",
+        "format": "sarga.artifact.uri",
+        "formatVersion": 1,
+        "operationId": "e9738658-6ea2-4023-ab62-83e466c2d40f",
+        "producedOrReused": "produced",
+        "producerId": "orchestration.installed",
+        "receiptId": "e9738658-6ea2-4023-ab62-83e466c2d40f.stage.1",
+        "sourceRefs": [],
+        "stageId": "source",
+        "targetId": ":course",
+        "uri": "file:///recorded/beacon/build/sarga/run/execution-14132100136129992283/Beacon.glb",
+        "workflow": {
+          "directory": false,
+          "graphRevision": "48048c968d2ac96f9e4f515e92c0c26bcb7d6f804c2f44a8a75855a0ae982730",
+          "outputId": "asset",
+          "pipelineRef": ":course-artefacts"
+        }
+      },
+      "source": [],
+      "version": 1
+    },
+    {
+      "assetId": "f3a3704e-8f52-441e-a666-97ab1f00836d.stage.1",
+      "assetRevision": "e429c23fa7453694395f9e36a57eb6bdd6fca8346edf91d9ed30fcb5ead007f9",
+      "availability": "current",
+      "dependencies": [
+        {
+          "availability": "unavailable",
+          "receiptId": "5801c867-9ec4-45b7-80c8-1cb9d1354aa9.stage.1"
+        },
+        {
+          "availability": "unavailable",
+          "receiptId": "e9738658-6ea2-4023-ab62-83e466c2d40f.stage.1"
+        },
+        {
+          "availability": "unavailable",
+          "receiptId": "f4d34c03-f341-4c8f-96fe-c211313660af.stage.1"
+        }
+      ],
+      "dependencyCatalogueAvailable": false,
+      "derivedVariants": [],
+      "derivedVariantsComplete": false,
+      "digest": "e429c23fa7453694395f9e36a57eb6bdd6fca8346edf91d9ed30fcb5ead007f9",
+      "graphUsages": [
+        ":course-artefacts"
+      ],
+      "name": "Beacon-reimported.unreal-content",
+      "nativeType": "sarga.artifact.uri",
+      "previewChoices": [],
+      "receipt": {
+        "dependencyReceiptIds": [
+          "5801c867-9ec4-45b7-80c8-1cb9d1354aa9.stage.1",
+          "e9738658-6ea2-4023-ab62-83e466c2d40f.stage.1",
+          "f4d34c03-f341-4c8f-96fe-c211313660af.stage.1"
+        ],
+        "digest": "e429c23fa7453694395f9e36a57eb6bdd6fca8346edf91d9ed30fcb5ead007f9",
+        "format": "sarga.artifact.uri",
+        "formatVersion": 1,
+        "nativeAsset": {
+          "diagnostics": [],
+          "engine": "unreal-5.8.4-58902052",
+          "packagePath": "/Game/Props/Beacon/StaticMeshes/Beacon"
+        },
+        "operationId": "f3a3704e-8f52-441e-a666-97ab1f00836d",
+        "producedOrReused": "produced",
+        "producerId": "orchestration.installed",
+        "receiptId": "f3a3704e-8f52-441e-a666-97ab1f00836d.stage.1",
+        "sourceRefs": [],
+        "stageId": "blender-reimport",
+        "targetId": ":course",
+        "uri": "file:///recorded/beacon/build/sarga/run/execution-4677968725326786587/Beacon-reimported.unreal-content/",
+        "workflow": {
+          "directory": true,
+          "graphRevision": "48048c968d2ac96f9e4f515e92c0c26bcb7d6f804c2f44a8a75855a0ae982730",
+          "outputId": "content",
+          "pipelineRef": ":course-artefacts"
+        }
+      },
+      "source": [],
+      "version": 1
+    },
+    {
+      "assetId": "f4d34c03-f341-4c8f-96fe-c211313660af.stage.1",
+      "assetRevision": "e82dc76889269fba63530e62c45cf00b34232859fe8bd2d9289e5948954c0e92",
+      "availability": "current",
+      "dependencies": [
+        {
+          "availability": "unavailable",
+          "receiptId": "5801c867-9ec4-45b7-80c8-1cb9d1354aa9.stage.1"
+        },
+        {
+          "availability": "unavailable",
+          "receiptId": "e9738658-6ea2-4023-ab62-83e466c2d40f.stage.1"
+        }
+      ],
+      "dependencyCatalogueAvailable": false,
+      "derivedVariants": [],
+      "derivedVariantsComplete": false,
+      "digest": "e82dc76889269fba63530e62c45cf00b34232859fe8bd2d9289e5948954c0e92",
+      "graphUsages": [
+        ":course-artefacts"
+      ],
+      "name": "Beacon.unreal-content",
+      "nativeType": "sarga.artifact.uri",
+      "previewChoices": [],
+      "receipt": {
+        "dependencyReceiptIds": [
+          "5801c867-9ec4-45b7-80c8-1cb9d1354aa9.stage.1",
+          "e9738658-6ea2-4023-ab62-83e466c2d40f.stage.1"
+        ],
+        "digest": "e82dc76889269fba63530e62c45cf00b34232859fe8bd2d9289e5948954c0e92",
+        "format": "sarga.artifact.uri",
+        "formatVersion": 1,
+        "nativeAsset": {
+          "diagnostics": [],
+          "engine": "unreal-5.8.4-58902052",
+          "packagePath": "/Game/Props/Beacon/StaticMeshes/Beacon"
+        },
+        "operationId": "f4d34c03-f341-4c8f-96fe-c211313660af",
+        "producedOrReused": "produced",
+        "producerId": "orchestration.installed",
+        "receiptId": "f4d34c03-f341-4c8f-96fe-c211313660af.stage.1",
+        "sourceRefs": [],
+        "stageId": "blender-import",
+        "targetId": ":course",
+        "uri": "file:///recorded/beacon/build/sarga/run/execution-1888522391311312492/Beacon.unreal-content/",
+        "workflow": {
+          "directory": true,
+          "graphRevision": "48048c968d2ac96f9e4f515e92c0c26bcb7d6f804c2f44a8a75855a0ae982730",
+          "outputId": "content",
+          "pipelineRef": ":course-artefacts"
+        }
+      },
+      "source": [],
+      "version": 1
+    },
+    {
+      "assetId": "5801c867-9ec4-45b7-80c8-1cb9d1354aa9.stage.1",
+      "assetRevision": "41d7df7f8dbb9783cf5b18025bb1796901f8e0bef68d0b532d9face530a774cd",
+      "availability": "current",
+      "dependencies": [],
+      "dependencyCatalogueAvailable": false,
+      "derivedVariants": [],
+      "derivedVariantsComplete": false,
+      "digest": "41d7df7f8dbb9783cf5b18025bb1796901f8e0bef68d0b532d9face530a774cd",
+      "graphUsages": [
+        ":course-artefacts"
+      ],
+      "name": "Course.unreal-project",
+      "nativeType": "sarga.artifact.uri",
+      "previewChoices": [
+        {
+          "kind": "saved-content",
+          "uri": "file:///recorded/beacon/build/sarga/run/execution-18249366887381441857/Course.unreal-project/"
+        }
+      ],
+      "receipt": {
+        "dependencyReceiptIds": [],
+        "digest": "41d7df7f8dbb9783cf5b18025bb1796901f8e0bef68d0b532d9face530a774cd",
+        "format": "sarga.artifact.uri",
+        "formatVersion": 1,
+        "operationId": "5801c867-9ec4-45b7-80c8-1cb9d1354aa9",
+        "producedOrReused": "produced",
+        "producerId": "orchestration.installed",
+        "receiptId": "5801c867-9ec4-45b7-80c8-1cb9d1354aa9.stage.1",
+        "sourceRefs": [],
+        "stageId": "descriptor",
+        "targetId": ":course",
+        "uri": "file:///recorded/beacon/build/sarga/run/execution-18249366887381441857/Course.unreal-project/",
+        "workflow": {
+          "directory": true,
+          "graphRevision": "48048c968d2ac96f9e4f515e92c0c26bcb7d6f804c2f44a8a75855a0ae982730",
+          "outputId": "project",
+          "pipelineRef": ":course-artefacts"
+        }
+      },
+      "source": [],
+      "version": 1
+    },
+    {
+      "assetId": "c10b5c62-cdd4-4054-9d67-62fac5ae207a.stage.1",
+      "assetRevision": "22178ee3988d03e89e7ba08d24bbef96c73568f7e9dd12c2ed6bb9007448f946",
+      "availability": "current",
+      "dependencies": [
+        {
+          "availability": "unavailable",
+          "receiptId": "5801c867-9ec4-45b7-80c8-1cb9d1354aa9.stage.1"
+        },
+        {
+          "availability": "unavailable",
+          "receiptId": "e9738658-6ea2-4023-ab62-83e466c2d40f.stage.1"
+        },
+        {
+          "availability": "unavailable",
+          "receiptId": "f02b4011-c068-474b-b060-aff29d364ca8.stage.1"
+        }
+      ],
+      "dependencyCatalogueAvailable": false,
+      "derivedVariants": [],
+      "derivedVariantsComplete": false,
+      "digest": "22178ee3988d03e89e7ba08d24bbef96c73568f7e9dd12c2ed6bb9007448f946",
+      "graphUsages": [
+        ":course-artefacts"
+      ],
+      "name": "Beacon-reimported.unreal-content",
+      "nativeType": "sarga.artifact.uri",
+      "previewChoices": [],
+      "receipt": {
+        "dependencyReceiptIds": [
+          "5801c867-9ec4-45b7-80c8-1cb9d1354aa9.stage.1",
+          "e9738658-6ea2-4023-ab62-83e466c2d40f.stage.1",
+          "f02b4011-c068-474b-b060-aff29d364ca8.stage.1"
+        ],
+        "digest": "22178ee3988d03e89e7ba08d24bbef96c73568f7e9dd12c2ed6bb9007448f946",
+        "format": "sarga.artifact.uri",
+        "formatVersion": 1,
+        "nativeAsset": {
+          "diagnostics": [],
+          "engine": "unreal-5.8.4-58902052",
+          "packagePath": "/Game/Props/Beacon/StaticMeshes/Beacon"
+        },
+        "operationId": "c10b5c62-cdd4-4054-9d67-62fac5ae207a",
+        "producedOrReused": "produced",
+        "producerId": "orchestration.installed",
+        "receiptId": "c10b5c62-cdd4-4054-9d67-62fac5ae207a.stage.1",
+        "sourceRefs": [],
+        "stageId": "blender-reimport",
+        "targetId": ":course",
+        "uri": "file:///recorded/beacon/build/sarga/run/execution-6477721813666532045/Beacon-reimported.unreal-content/",
+        "workflow": {
+          "directory": true,
+          "graphRevision": "48048c968d2ac96f9e4f515e92c0c26bcb7d6f804c2f44a8a75855a0ae982730",
+          "outputId": "content",
+          "pipelineRef": ":course-artefacts"
+        }
+      },
+      "source": [],
+      "version": 1
+    },
+    {
+      "assetId": "00921abb-6b5d-48e6-b494-aa43f7d275b7.stage.1",
+      "assetRevision": "8c3a5696ea94610dd4a653160c705965bd94c62b71a1d2974192f6879408d0fb",
+      "availability": "current",
+      "dependencies": [
+        {
+          "availability": "unavailable",
+          "receiptId": "5801c867-9ec4-45b7-80c8-1cb9d1354aa9.stage.1"
+        },
+        {
+          "availability": "unavailable",
+          "receiptId": "e9738658-6ea2-4023-ab62-83e466c2d40f.stage.1"
+        },
+        {
+          "availability": "unavailable",
+          "receiptId": "4e64fd44-0281-4552-bc4b-366a7ac184b1.stage.1"
+        }
+      ],
+      "dependencyCatalogueAvailable": false,
+      "derivedVariants": [],
+      "derivedVariantsComplete": false,
+      "digest": "8c3a5696ea94610dd4a653160c705965bd94c62b71a1d2974192f6879408d0fb",
+      "graphUsages": [
+        ":course-artefacts"
+      ],
+      "name": "Beacon-reimported.unreal-content",
+      "nativeType": "sarga.artifact.uri",
+      "previewChoices": [],
+      "receipt": {
+        "dependencyReceiptIds": [
+          "5801c867-9ec4-45b7-80c8-1cb9d1354aa9.stage.1",
+          "e9738658-6ea2-4023-ab62-83e466c2d40f.stage.1",
+          "4e64fd44-0281-4552-bc4b-366a7ac184b1.stage.1"
+        ],
+        "digest": "8c3a5696ea94610dd4a653160c705965bd94c62b71a1d2974192f6879408d0fb",
+        "format": "sarga.artifact.uri",
+        "formatVersion": 1,
+        "nativeAsset": {
+          "diagnostics": [],
+          "engine": "unreal-5.8.4-58902052",
+          "packagePath": "/Game/Props/Beacon/StaticMeshes/Beacon"
+        },
+        "operationId": "00921abb-6b5d-48e6-b494-aa43f7d275b7",
+        "producedOrReused": "produced",
+        "producerId": "orchestration.installed",
+        "receiptId": "00921abb-6b5d-48e6-b494-aa43f7d275b7.stage.1",
+        "sourceRefs": [],
+        "stageId": "blender-reimport",
+        "targetId": ":course",
+        "uri": "file:///recorded/beacon/build/sarga/run/execution-8963810673435340045/Beacon-reimported.unreal-content/",
+        "workflow": {
+          "directory": true,
+          "graphRevision": "48048c968d2ac96f9e4f515e92c0c26bcb7d6f804c2f44a8a75855a0ae982730",
+          "outputId": "content",
+          "pipelineRef": ":course-artefacts"
+        }
+      },
+      "source": [],
+      "version": 1
+    },
+    {
+      "assetId": "f02b4011-c068-474b-b060-aff29d364ca8.stage.1",
+      "assetRevision": "5af5f872894d45ed0f049d64cfae2639d21eff2238eaec48c0ce79037281fb57",
+      "availability": "current",
+      "dependencies": [
+        {
+          "availability": "unavailable",
+          "receiptId": "5801c867-9ec4-45b7-80c8-1cb9d1354aa9.stage.1"
+        },
+        {
+          "availability": "unavailable",
+          "receiptId": "e9738658-6ea2-4023-ab62-83e466c2d40f.stage.1"
+        }
+      ],
+      "dependencyCatalogueAvailable": false,
+      "derivedVariants": [],
+      "derivedVariantsComplete": false,
+      "digest": "5af5f872894d45ed0f049d64cfae2639d21eff2238eaec48c0ce79037281fb57",
+      "graphUsages": [
+        ":course-artefacts"
+      ],
+      "name": "Beacon.unreal-content",
+      "nativeType": "sarga.artifact.uri",
+      "previewChoices": [],
+      "receipt": {
+        "dependencyReceiptIds": [
+          "5801c867-9ec4-45b7-80c8-1cb9d1354aa9.stage.1",
+          "e9738658-6ea2-4023-ab62-83e466c2d40f.stage.1"
+        ],
+        "digest": "5af5f872894d45ed0f049d64cfae2639d21eff2238eaec48c0ce79037281fb57",
+        "format": "sarga.artifact.uri",
+        "formatVersion": 1,
+        "nativeAsset": {
+          "diagnostics": [],
+          "engine": "unreal-5.8.4-58902052",
+          "packagePath": "/Game/Props/Beacon/StaticMeshes/Beacon"
+        },
+        "operationId": "f02b4011-c068-474b-b060-aff29d364ca8",
+        "producedOrReused": "produced",
+        "producerId": "orchestration.installed",
+        "receiptId": "f02b4011-c068-474b-b060-aff29d364ca8.stage.1",
+        "sourceRefs": [],
+        "stageId": "blender-import",
+        "targetId": ":course",
+        "uri": "file:///recorded/beacon/build/sarga/run/execution-9677942883391841876/Beacon.unreal-content/",
+        "workflow": {
+          "directory": true,
+          "graphRevision": "48048c968d2ac96f9e4f515e92c0c26bcb7d6f804c2f44a8a75855a0ae982730",
+          "outputId": "content",
+          "pipelineRef": ":course-artefacts"
+        }
+      },
+      "source": [],
+      "version": 1
+    },
+    {
+      "assetId": "4e64fd44-0281-4552-bc4b-366a7ac184b1.stage.1",
+      "assetRevision": "90e241a0bcf816d2f40151015e06df5f670aabbe09bec23fbe57bd89ae56e33b",
+      "availability": "current",
+      "dependencies": [
+        {
+          "availability": "unavailable",
+          "receiptId": "5801c867-9ec4-45b7-80c8-1cb9d1354aa9.stage.1"
+        },
+        {
+          "availability": "unavailable",
+          "receiptId": "e9738658-6ea2-4023-ab62-83e466c2d40f.stage.1"
+        }
+      ],
+      "dependencyCatalogueAvailable": false,
+      "derivedVariants": [],
+      "derivedVariantsComplete": false,
+      "digest": "90e241a0bcf816d2f40151015e06df5f670aabbe09bec23fbe57bd89ae56e33b",
+      "graphUsages": [
+        ":course-artefacts"
+      ],
+      "name": "Beacon.unreal-content",
+      "nativeType": "sarga.artifact.uri",
+      "previewChoices": [],
+      "receipt": {
+        "dependencyReceiptIds": [
+          "5801c867-9ec4-45b7-80c8-1cb9d1354aa9.stage.1",
+          "e9738658-6ea2-4023-ab62-83e466c2d40f.stage.1"
+        ],
+        "digest": "90e241a0bcf816d2f40151015e06df5f670aabbe09bec23fbe57bd89ae56e33b",
+        "format": "sarga.artifact.uri",
+        "formatVersion": 1,
+        "nativeAsset": {
+          "diagnostics": [],
+          "engine": "unreal-5.8.4-58902052",
+          "packagePath": "/Game/Props/Beacon/StaticMeshes/Beacon"
+        },
+        "operationId": "4e64fd44-0281-4552-bc4b-366a7ac184b1",
+        "producedOrReused": "produced",
+        "producerId": "orchestration.installed",
+        "receiptId": "4e64fd44-0281-4552-bc4b-366a7ac184b1.stage.1",
+        "sourceRefs": [],
+        "stageId": "blender-import",
+        "targetId": ":course",
+        "uri": "file:///recorded/beacon/build/sarga/run/execution-9665522566534323988/Beacon.unreal-content/",
+        "workflow": {
+          "directory": true,
+          "graphRevision": "48048c968d2ac96f9e4f515e92c0c26bcb7d6f804c2f44a8a75855a0ae982730",
+          "outputId": "content",
+          "pipelineRef": ":course-artefacts"
+        }
+      },
+      "source": [],
+      "version": 1
+    }
+  ],
+  "revision": "e24f9a54e7359ccd8af7607d8d98958ed23b3286ab63356ee4dbb1151f8f4ab7"
+}

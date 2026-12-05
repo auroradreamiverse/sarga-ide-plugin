@@ -1,0 +1,649 @@
+package example.storyboardproduction
+
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.asset.model.*
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.document.authoring.captureTypedBoardDocument
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.document.model.*
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.document.operation.TypedBoardDocumentCodecs
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.panel.model.*
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.type.model.*
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.type.authoring.narrativeSequence
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.RenderImageAddress
+import aurora.dreamiverse.sarga.contracts.core.resources.model.ResourceKind
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.direction.model.AttachmentProvenance
+
+import aurora.dreamiverse.sarga.execution.storyboard.production.profile.model.StoryboardHtmlLabels
+import aurora.dreamiverse.sarga.execution.storyboard.production.profile.model.StoryboardHtmlProfile
+import aurora.dreamiverse.sarga.execution.storyboard.production.profile.model.StoryboardHtmlView
+import aurora.dreamiverse.sarga.execution.storyboard.production.schema.model.StoryboardAnimaticAudio
+import aurora.dreamiverse.sarga.execution.storyboard.production.schema.model.StoryboardAnimaticBindingDefinition
+import aurora.dreamiverse.sarga.execution.storyboard.production.schema.model.StoryboardAnimaticBindingSchema
+import aurora.dreamiverse.sarga.execution.storyboard.production.schema.model.StoryboardAnimaticEntryBinding
+import aurora.dreamiverse.sarga.execution.storyboard.production.schema.model.StoryboardCueWindow
+import aurora.dreamiverse.sarga.execution.storyboard.production.schema.model.StoryboardDirectCueRoute
+import aurora.dreamiverse.sarga.execution.storyboard.production.schema.model.StoryboardMixCueRoute
+import aurora.dreamiverse.sarga.execution.storyboard.production.schema.model.StoryboardPageBinding
+import aurora.dreamiverse.sarga.execution.storyboard.production.schema.model.StoryboardPageDefinition
+import aurora.dreamiverse.sarga.execution.storyboard.production.schema.model.StoryboardPageSchema
+import aurora.dreamiverse.sarga.execution.storyboard.production.schema.model.StoryboardPresentationDefinition
+import aurora.dreamiverse.sarga.execution.storyboard.production.schema.model.StoryboardPresentationSchema
+
+import aurora.dreamiverse.sarga.libraries.storyboard.production.profile.model.StoryboardAnnotationStyle
+import aurora.dreamiverse.sarga.libraries.storyboard.production.profile.model.StoryboardAnnotationVisibility
+import aurora.dreamiverse.sarga.libraries.storyboard.production.profile.model.StoryboardBlockId
+import aurora.dreamiverse.sarga.libraries.storyboard.production.profile.model.StoryboardFontFace
+import aurora.dreamiverse.sarga.libraries.storyboard.production.profile.model.StoryboardFontId
+import aurora.dreamiverse.sarga.libraries.storyboard.production.profile.model.StoryboardImageFit
+import aurora.dreamiverse.sarga.libraries.storyboard.production.profile.model.StoryboardImageLayout
+import aurora.dreamiverse.sarga.libraries.storyboard.production.profile.model.StoryboardImageSampling
+import aurora.dreamiverse.sarga.libraries.storyboard.production.profile.model.StoryboardLayoutProfile
+import aurora.dreamiverse.sarga.libraries.storyboard.production.profile.model.StoryboardMissingPixels
+import aurora.dreamiverse.sarga.libraries.storyboard.production.profile.model.StoryboardPageCanvas
+import aurora.dreamiverse.sarga.libraries.storyboard.production.profile.model.StoryboardPixelRect
+import aurora.dreamiverse.sarga.libraries.storyboard.production.profile.model.StoryboardSrgb
+import aurora.dreamiverse.sarga.libraries.storyboard.production.profile.model.StoryboardTextBlock
+import aurora.dreamiverse.sarga.libraries.storyboard.production.profile.model.StoryboardTextDirection
+import aurora.dreamiverse.sarga.libraries.storyboard.production.profile.model.StoryboardTextSource
+import aurora.dreamiverse.sarga.libraries.storyboard.production.profile.model.StoryboardTextStyle
+import aurora.dreamiverse.sarga.libraries.storyboard.production.profile.model.StoryboardTextTabs
+import aurora.dreamiverse.sarga.libraries.storyboard.production.profile.model.StoryboardTextWrap
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.document.model.StoryboardDocumentDefinition
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.document.model.StoryboardDocumentMetadata
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.document.model.StoryboardEntry
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.document.model.StoryboardEntryId
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.document.model.StoryboardPanelUse
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.document.model.StoryboardSection
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.document.model.StoryboardSectionId
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.document.model.StoryboardSectionParent
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.panel.model.StoryboardAnnotation
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.panel.model.StoryboardAnnotationId
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.panel.model.StoryboardAnnotationShape
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.panel.model.StoryboardImagePoint
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.panel.model.StoryboardImageSelection
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.panel.model.StoryboardPanelDefinition
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.panel.model.StoryboardPanelNotes
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.timeline.model.StoryboardAudioCue
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.timeline.model.StoryboardCueId
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.timeline.model.StoryboardCueOverflow
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.timeline.model.StoryboardCuePlacement
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.timeline.model.StoryboardHoldOverride
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.timeline.model.StoryboardPlayback
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.timeline.model.StoryboardPlaybackProfile
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoAudioEncodingAdmission
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoAudioPreparation
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoCadenceKind
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoChromaFilter
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoCompositionUse
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoContainerSettings
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoDeliveryDefinition
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoDeliveryId
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoDeliveryMetadata
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoDeliveryPicture
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoDeliveryProfile
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoDeliveryTypes
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoEncodedAlphaPolicy
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoEncoderAdmission
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoEncoderIdentity
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoEncoderProfile
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoEncoding
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoGop
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoMuxAudio
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoMuxAudioEncoding
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoPixelConversion
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoPixelRangePolicy
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoRateControl
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoSceneCut
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoTimestampPolicy
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoTimestampQuantization
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.VideoX26Preset
+import aurora.dreamiverse.sarga.libraries.video.delivery.source.model.VideoAudioExtractSchema
+import aurora.dreamiverse.sarga.libraries.video.timeline.composition.model.VideoAudioGapPolicy
+import aurora.dreamiverse.sarga.libraries.video.timeline.composition.model.VideoAudioPlacement
+import aurora.dreamiverse.sarga.libraries.video.timeline.composition.model.VideoCompositionDefinition
+import aurora.dreamiverse.sarga.libraries.video.timeline.composition.model.VideoCompositionId
+import aurora.dreamiverse.sarga.libraries.video.timeline.composition.model.VideoCompositionTypes
+import aurora.dreamiverse.sarga.libraries.video.timeline.composition.model.VideoPlacementId
+import aurora.dreamiverse.sarga.libraries.video.timeline.composition.model.VideoSoundtrack
+import aurora.dreamiverse.sarga.libraries.video.timeline.composition.model.VideoSoundtrackId
+import aurora.dreamiverse.sarga.libraries.video.timeline.processing.model.VideoBackground
+import aurora.dreamiverse.sarga.libraries.video.timeline.processing.model.VideoCanvas
+import aurora.dreamiverse.sarga.libraries.video.timeline.processing.model.VideoColorConversion
+import aurora.dreamiverse.sarga.libraries.video.timeline.processing.model.VideoImageRegion
+import aurora.dreamiverse.sarga.libraries.video.timeline.processing.model.VideoMissingPixels
+import aurora.dreamiverse.sarga.libraries.video.timeline.processing.model.VideoOrientationPolicy
+import aurora.dreamiverse.sarga.libraries.video.timeline.processing.model.VideoPixelPoint
+import aurora.dreamiverse.sarga.libraries.video.timeline.processing.model.VideoPlacement
+import aurora.dreamiverse.sarga.libraries.video.timeline.processing.model.VideoScalarAnimation
+import aurora.dreamiverse.sarga.libraries.video.timeline.processing.model.VideoVisualProcessing
+import aurora.dreamiverse.sarga.libraries.video.timeline.processing.model.VideoZeroAlphaPolicy
+import aurora.dreamiverse.sarga.libraries.video.timeline.profile.model.VideoWorkingColor
+import aurora.dreamiverse.sarga.libraries.video.timeline.source.model.VideoAudioCodecExpectation
+import aurora.dreamiverse.sarga.libraries.video.timeline.source.model.VideoAudioExtractDefinition
+import aurora.dreamiverse.sarga.libraries.video.timeline.source.model.VideoEncodedAudioMetadata
+import aurora.dreamiverse.sarga.libraries.video.timeline.source.model.VideoStillUse
+import aurora.dreamiverse.sarga.libraries.video.timeline.timeline.model.VideoClip
+import aurora.dreamiverse.sarga.libraries.video.timeline.timeline.model.VideoClipId
+import aurora.dreamiverse.sarga.libraries.video.timeline.timeline.model.VideoTimelineDefinition
+import aurora.dreamiverse.sarga.libraries.video.timeline.timeline.model.VideoTimelineId
+import aurora.dreamiverse.sarga.libraries.video.timeline.timeline.model.VideoTimelineTypes
+import aurora.dreamiverse.sarga.libraries.video.timeline.timeline.model.VideoTimelineUse
+import aurora.dreamiverse.sarga.libraries.video.timeline.timeline.model.VideoTrackId
+import aurora.dreamiverse.sarga.libraries.video.timeline.timeline.model.VideoVisualSource
+import aurora.dreamiverse.sarga.libraries.video.timeline.timeline.model.VideoVisualTrack
+import aurora.dreamiverse.sarga.libraries.video.timeline.delivery.model.VideoDeliverySampling
+import aurora.dreamiverse.sarga.libraries.video.timeline.signal.model.H264Level
+import aurora.dreamiverse.sarga.libraries.video.timeline.signal.model.H264Profile
+import aurora.dreamiverse.sarga.libraries.video.timeline.signal.model.H273Color
+import aurora.dreamiverse.sarga.libraries.video.timeline.signal.model.VideoChromaLocation
+import aurora.dreamiverse.sarga.libraries.video.timeline.signal.model.VideoChromaSubsampling
+import aurora.dreamiverse.sarga.libraries.video.timeline.signal.model.VideoMatrix
+import aurora.dreamiverse.sarga.libraries.video.timeline.signal.model.VideoPixelEncoding
+import aurora.dreamiverse.sarga.libraries.video.timeline.signal.model.VideoPrimaries
+import aurora.dreamiverse.sarga.libraries.video.timeline.signal.model.VideoRange
+import aurora.dreamiverse.sarga.libraries.video.timeline.signal.model.VideoScan
+import aurora.dreamiverse.sarga.libraries.video.timeline.signal.model.VideoSignalSpec
+import aurora.dreamiverse.sarga.libraries.video.timeline.signal.model.VideoTransfer
+import aurora.dreamiverse.sarga.libraries.video.timeline.source.model.ContainerStreamIndex
+import aurora.dreamiverse.sarga.libraries.video.timeline.source.model.ContainerStreamSelector
+import aurora.dreamiverse.sarga.libraries.video.timeline.source.model.VideoContainerTrackId
+import aurora.dreamiverse.sarga.libraries.video.timeline.source.model.VideoPtsClock
+import aurora.dreamiverse.sarga.libraries.video.timeline.source.model.VideoSourceContainer
+import aurora.dreamiverse.sarga.libraries.video.timeline.timeline.model.VideoFrameMapping
+import aurora.dreamiverse.sarga.libraries.video.timeline.timeline.model.VideoFrameRange
+import aurora.dreamiverse.sarga.libraries.video.timeline.timeline.model.VideoPlayback
+import aurora.dreamiverse.sarga.libraries.video.timeline.timeline.model.VideoPresentationSchedule
+import aurora.dreamiverse.sarga.libraries.video.timeline.timeline.model.VideoTimeRange
+import aurora.dreamiverse.sarga.libraries.audio.delivery.timeline.model.AudioMixSchema
+import aurora.dreamiverse.sarga.libraries.audio.mixing.processing.model.AudioPan
+import aurora.dreamiverse.sarga.libraries.audio.mixing.timeline.model.AudioBus
+import aurora.dreamiverse.sarga.libraries.audio.mixing.timeline.model.AudioEnvelope
+import aurora.dreamiverse.sarga.libraries.audio.mixing.timeline.model.AudioEnvelopeCurve
+import aurora.dreamiverse.sarga.libraries.audio.mixing.timeline.model.AudioFitPolicy
+import aurora.dreamiverse.sarga.libraries.audio.mixing.timeline.model.AudioMixDefinition
+import aurora.dreamiverse.sarga.libraries.audio.mixing.timeline.model.AudioPlacement
+import aurora.dreamiverse.sarga.libraries.audio.mixing.timeline.model.AudioPlaybackLoop
+import aurora.dreamiverse.sarga.libraries.audio.mixing.timeline.model.AudioTrack
+import aurora.dreamiverse.sarga.libraries.audio.sources.capability.model.AudioEncoderAdmission
+import aurora.dreamiverse.sarga.libraries.audio.sources.capability.model.AudioEncodingAdmission
+import aurora.dreamiverse.sarga.libraries.audio.sources.capability.model.AudioMixAdmission
+import aurora.dreamiverse.sarga.libraries.audio.sources.capability.model.AudioProductionCapabilities
+import aurora.dreamiverse.sarga.libraries.audio.sources.delivery.model.AudioDeliveryMetadata
+import aurora.dreamiverse.sarga.libraries.audio.sources.delivery.model.AudioDither
+import aurora.dreamiverse.sarga.libraries.audio.sources.delivery.model.AudioDitherKind
+import aurora.dreamiverse.sarga.libraries.audio.sources.delivery.model.AudioEncoderSettings
+import aurora.dreamiverse.sarga.libraries.audio.sources.delivery.model.AudioIntegerRounding
+import aurora.dreamiverse.sarga.libraries.audio.sources.delivery.model.AudioQuantization
+import aurora.dreamiverse.sarga.libraries.audio.sources.processing.model.AudioGain
+import aurora.dreamiverse.sarga.libraries.audio.sources.processing.model.AudioGainControl
+import aurora.dreamiverse.sarga.libraries.audio.sources.processing.model.AudioResampling
+import aurora.dreamiverse.sarga.libraries.audio.sources.profile.model.AudioBackendModel
+import aurora.dreamiverse.sarga.libraries.audio.sources.profile.model.AudioBackendProfile
+import aurora.dreamiverse.sarga.libraries.audio.sources.profile.model.AudioDeliveryProfile
+import aurora.dreamiverse.sarga.libraries.audio.sources.profile.model.AudioProductionSupport
+import aurora.dreamiverse.sarga.libraries.audio.sources.profile.model.AudioVoiceSupport
+import aurora.dreamiverse.sarga.libraries.audio.sources.source.model.AudioSourceDefinition
+import aurora.dreamiverse.sarga.libraries.audio.sources.source.model.AudioSourceMetadata
+import aurora.dreamiverse.sarga.libraries.audio.sources.source.model.AudioSourceSchema
+import aurora.dreamiverse.sarga.libraries.audio.sources.timeline.model.SampleClock
+import aurora.dreamiverse.sarga.libraries.audio.sources.processing.model.AudioProcessingPrecision
+import aurora.dreamiverse.sarga.libraries.audio.sources.signal.model.AudioFileFormat
+import aurora.dreamiverse.sarga.libraries.audio.sources.signal.model.AudioSignalSpec
+import aurora.dreamiverse.sarga.libraries.audio.sources.signal.model.AudioStreamSpec
+import aurora.dreamiverse.sarga.libraries.audio.sources.signal.model.NonnegativeDecimal
+import aurora.dreamiverse.sarga.libraries.audio.sources.signal.model.PcmEncoding
+import aurora.dreamiverse.sarga.libraries.audio.sources.signal.model.SampleFrameCount
+import aurora.dreamiverse.sarga.libraries.audio.sources.signal.model.SampleFrameIndex
+import aurora.dreamiverse.sarga.libraries.audio.sources.signal.model.SampleRateHz
+import aurora.dreamiverse.sarga.libraries.audio.sources.signal.model.WaveContainer
+import aurora.dreamiverse.sarga.libraries.audio.sources.signal.model.WaveHeader
+import aurora.dreamiverse.sarga.libraries.audio.sources.source.model.AudioCodecTrim
+import aurora.dreamiverse.sarga.libraries.audio.sources.timeline.model.AudioClipUse
+import aurora.dreamiverse.sarga.libraries.audio.sources.timeline.model.AudioSourceSelection
+import aurora.dreamiverse.sarga.libraries.audio.sources.timeline.model.AudioTimeRange
+import aurora.dreamiverse.sarga.libraries.audio.sources.timeline.model.ClipId
+import aurora.dreamiverse.sarga.libraries.audio.sources.timeline.model.SampleFrameRange
+import aurora.dreamiverse.sarga.libraries.rendering.frames.source.model.ImageSourceDefinition
+import aurora.dreamiverse.sarga.libraries.rendering.frames.source.model.ImageSourceSchema
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.ImageAlpha
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.ImageColorEncoding
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.ImageGeometry
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.ImageId
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.ImageOrientation
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.ImageSize
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.Index
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.OrientationExpectation
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.PixelAspect
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.PixelWindow
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.PngColorMetadata
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.PngIntent
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.PngInterlace
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.PngLayout
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.PngStorage
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.RenderChannelId
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.RenderChannelRole
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.RenderChannelSpec
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.RenderColorProvenance
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.RenderColorSpace
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.RenderImageSpec
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.RenderImageStorage
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.RenderImageUse
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.RenderPassSemantic
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.RenderPlaneId
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.RenderPlaneSpec
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.RenderProductId
+import aurora.dreamiverse.sarga.libraries.rendering.images.image.model.RenderSampleType
+import aurora.dreamiverse.sarga.libraries.rendering.images.sequence.model.RenderFrameMapping
+import aurora.dreamiverse.sarga.libraries.rendering.images.sequence.model.RenderSequenceId
+import aurora.dreamiverse.sarga.libraries.audio.sources.generation.model.AudioLocalId
+import aurora.dreamiverse.sarga.libraries.audio.sources.generation.model.FiniteDecimal
+import aurora.dreamiverse.sarga.libraries.audio.sources.layout.model.AudioChannelLayout
+import aurora.dreamiverse.sarga.libraries.audio.sources.profile.authoring.audioProfile
+import aurora.dreamiverse.sarga.libraries.audio.delivery.schema.model.AudioTypes
+import aurora.dreamiverse.sarga.libraries.audio.sources.schema.operation.AudioContracts
+import aurora.dreamiverse.sarga.libraries.audio.sources.source.authoring.audioFile
+import aurora.dreamiverse.sarga.libraries.audio.sources.source.operation.AudioSourceContracts
+import aurora.dreamiverse.sarga.libraries.components.configuration.authoring.configure
+import aurora.dreamiverse.sarga.libraries.components.definition.model.*
+import aurora.dreamiverse.sarga.libraries.components.port.authoring.outputOf
+import aurora.dreamiverse.sarga.libraries.components.port.model.*
+import aurora.dreamiverse.sarga.libraries.components.schema.model.ComponentSchema
+import aurora.dreamiverse.sarga.libraries.components.schema.model.ComponentSchemas
+import aurora.dreamiverse.sarga.contracts.core.buffers.model.LargeSequence
+import aurora.dreamiverse.sarga.libraries.foundation.model.*
+import aurora.dreamiverse.sarga.libraries.contracts.CreativeValue
+import aurora.dreamiverse.sarga.libraries.core.registry.TypeKey
+import aurora.dreamiverse.sarga.libraries.rendering.frames.schema.operation.RenderingContracts
+import aurora.dreamiverse.sarga.libraries.rendering.frames.source.authoring.renderingFile
+import aurora.dreamiverse.sarga.libraries.rendering.frames.source.operation.RenderingSourceContracts
+import aurora.dreamiverse.sarga.libraries.foundation.temporal.model.*
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.document.model.*
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.panel.model.*
+import aurora.dreamiverse.sarga.libraries.storyboard.production.profile.authoring.storyboardProfile
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.panel.model.StoryboardPanelSchema
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.document.model.StoryboardDocumentSchema
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.schema.operation.StoryboardPortContracts
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.schema.operation.StoryboardTypes
+import aurora.dreamiverse.sarga.libraries.storyboard.boards.timeline.model.*
+import aurora.dreamiverse.sarga.libraries.storyboard.production.timeline.model.*
+import aurora.dreamiverse.sarga.libraries.video.delivery.composition.model.*
+import aurora.dreamiverse.sarga.libraries.video.timeline.composition.model.*
+import aurora.dreamiverse.sarga.libraries.video.delivery.composition.operation.VideoCompositionContracts
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.model.*
+import aurora.dreamiverse.sarga.libraries.video.timeline.delivery.model.*
+import aurora.dreamiverse.sarga.libraries.video.delivery.delivery.operation.VideoDeliveryContracts
+import aurora.dreamiverse.sarga.libraries.video.timeline.processing.model.*
+import aurora.dreamiverse.sarga.libraries.video.timeline.profile.authoring.videoProfile
+import aurora.dreamiverse.sarga.libraries.video.timeline.profile.model.*
+import aurora.dreamiverse.sarga.libraries.video.delivery.schema.model.VideoTypes
+import aurora.dreamiverse.sarga.libraries.video.timeline.signal.model.*
+import aurora.dreamiverse.sarga.libraries.video.delivery.source.authoring.videoMediaFile
+import aurora.dreamiverse.sarga.libraries.video.delivery.source.model.*
+import aurora.dreamiverse.sarga.libraries.video.timeline.source.model.*
+import aurora.dreamiverse.sarga.libraries.video.delivery.source.operation.VideoSourceContracts
+import aurora.dreamiverse.sarga.libraries.video.delivery.timeline.model.*
+import aurora.dreamiverse.sarga.libraries.video.timeline.timeline.model.*
+import aurora.dreamiverse.sarga.libraries.video.delivery.timeline.operation.VideoTimelineContracts
+import aurora.dreamiverse.sarga.execution.audio.provider.runtime.model.*
+import aurora.dreamiverse.sarga.execution.media.codecs.bindings.model.MediaCodecSettings
+import aurora.dreamiverse.sarga.execution.media.codecs.bindings.model.MediaTools
+import aurora.dreamiverse.sarga.execution.storyboard.boards.schema.authoring.storyboardFontFile
+import aurora.dreamiverse.sarga.execution.storyboard.production.schema.operation.StoryboardProductionContracts
+
+/** Four ordered entries, three original pictures and one exact Direct spoken cue. */
+class ReviewProduction : CreativeModelProvider {
+    override fun buildModel(context: CreativeContext): CreativeModel = buildModel(context, OutputSelection.Scalar)
+
+    internal fun buildModel(context: CreativeContext, packageAudioSelection: OutputSelection, mixAudio: Boolean = false,
+        singlePageVideo: Boolean = false, extractedRecording: Boolean = false,
+        pageLayout: StoryboardLayoutProfile = reviewLayout(), entries: List<ReviewEntry> = reviewEntries): CreativeModel {
+        val images = context.schema(ImageSourceSchema.definitionType, ImageSourceSchema.configurationType)
+        val panels = context.schema(StoryboardPanelSchema.definitionType, StoryboardPanelSchema.configurationType)
+        val documents = context.schema(StoryboardDocumentSchema.definitionType, StoryboardDocumentSchema.configurationType)
+        val pages = context.schema(StoryboardPageSchema.definitionType, StoryboardPageSchema.configurationType)
+        val presentations = context.schema(StoryboardPresentationSchema.definitionType, StoryboardPresentationSchema.configurationType)
+        val timelines = context.schema(VideoTimelineTypes.definition, VideoTimelineTypes.configuration)
+        val compositions = context.schema(VideoCompositionTypes.definition, VideoCompositionTypes.configuration)
+        val deliveries = context.schema(VideoDeliveryTypes.definition, VideoDeliveryTypes.configuration)
+        val bindings = context.schema(StoryboardAnimaticBindingSchema.definitionType, StoryboardAnimaticBindingSchema.configurationType)
+        val domain = TimeDomainId("review")
+        val origin = TimePoint(domain, TimeSpan.seconds(10))
+        val cueInEntry = TimeSpan.seconds(1, 4)
+        val cueEntry = if (entries.size == 1) 0 else 1
+        val cueOffset = TimeSpan.seconds(entries.take(cueEntry).sumOf { it.durationQuarterSeconds }, 4) + cueInEntry
+        val cue = StoryboardCueId("voice")
+        val voice = ClipId("narrator")
+        val mono = AudioSignalSpec(SampleRateHz(48000), AudioChannelLayout.Mono)
+        val voiceStream = AudioStreamSpec(mono, AudioFileFormat.Wave(WaveContainer.RIFF, PcmEncoding.Signed(16, 16), WaveHeader.CLASSIC))
+        val voiceWindow = SampleFrameCount(48000)
+        val voiceSelection = AudioSourceSelection.Range(SampleFrameRange(SampleFrameIndex(0), SampleFrameIndex(48000)))
+        val entryIds = entries.map { StoryboardEntryId(it.name) }
+        val shots = reviewShots.take(entries.maxOf { it.image } + 1)
+        val cueShot = entries[cueEntry].image
+        val original = originalPicture(pageLayout.canvas.size)
+        val selection = StoryboardImageSelection(RenderImageUse.Still("images", 0, ImageId("main")), RenderPlaneId("beauty"))
+
+        return context.model("review-production") {
+            if (!extractedRecording) define("audio-runtime", AudioTools.settingsType) {
+                AudioRuntimeSettings(AudioRuntimeBackend.DSP_V1, AudioCompute.Cpu, 1)
+            }
+            define("media-runtime", MediaTools.settingsType) { MediaCodecSettings(threads = 1) }
+            val font = storyboardFontFile("body-font", "fonts/body.ttf")
+            val recordings = if (extractedRecording) {
+                val extract = context.schema(VideoAudioExtractSchema.definitionType, VideoAudioExtractSchema.configurationType)
+                val media = videoMediaFile("narrator-file", "audio/narrator.mov")
+                val frames = SampleFrameCount(96000)
+                val source = VideoEncodedAudioMetadata(VideoSourceContainer.Mov,
+                    ContainerStreamSelector(ContainerStreamIndex(0), VideoContainerTrackId.Unchecked),
+                    VideoAudioCodecExpectation.Pcm(PcmEncoding.Signed(16, 16)), mono,
+                    VideoPtsClock(TimeSpan.seconds(1, mono.sampleRate.value), origin),
+                    0, frames, SampleFrameCount(0), SampleFrameCount(0), frames)
+                val recording = instantiate("narrator", define("narrator-definition", extract.definitionType) {
+                    VideoAudioExtractDefinition(clipId = Default.Value(voice), source = Default.Value(source))
+                })
+                configure("narrator-config", recording, extract) {
+                    bind(extract.input("media", VideoSourceContracts.media), InputBinding.ExistingResource(media))
+                }
+                val clips = extract.output("clips", AudioContracts.clips)
+                outputOf(recording, clips, OutputSelection.Scalar) to outputOf(recording, clips, packageAudioSelection)
+            } else {
+                val audio = context.schema(AudioSourceSchema.definitionType, AudioSourceSchema.configurationType)
+                val file = audioFile("narrator-file", "audio/narrator.wav")
+                val recording = instantiate("narrator", define("narrator-definition", audio.definitionType) {
+                    AudioSourceDefinition(Default.Value(AudioSourceMetadata(voice, origin, voiceStream, 0, SampleFrameCount(96000), AudioCodecTrim.None)))
+                })
+                configure("narrator-config", recording, audio) {
+                    bind(audio.input("audio", AudioSourceContracts.audio), InputBinding.ExistingResource(file))
+                }
+                val clips = audio.output("clips", AudioContracts.clips)
+                outputOf(recording, clips, OutputSelection.Scalar) to outputOf(recording, clips, packageAudioSelection)
+            }
+            val (recordingOutput, packagedRecording) = recordings
+            val originalFiles = shots.map { shot -> renderingFile("$shot-png", "art/$shot.png") }
+            val originals = shots.mapIndexed { index, shot ->
+                val file = originalFiles[index]
+                val instance = instantiate("$shot-image", define("$shot-image-definition", images.definitionType) {
+                    ImageSourceDefinition(image = Default.Value(original))
+                })
+                configure("$shot-image-config", instance, images) {
+                    bind(images.input("images", RenderingSourceContracts.images), InputBinding.ExistingResource(file))
+                }
+                outputOf(instance, images.output("images", RenderingContracts.images), OutputSelection.Scalar)
+            }
+            val panelOutputs = shots.mapIndexed { ordinal, shot ->
+                val panel = instantiate("$shot-panel", define("$shot-panel-definition", panels.definitionType) {
+                    val cues = if (ordinal == cueShot) LargeSequence.of(StoryboardAudioCue(cue, AudioClipUse("clips", 0, voice),
+                        voiceSelection, StoryboardCuePlacement.At(cueInEntry))) else LargeSequence.empty()
+                    StoryboardPanelDefinition(Default.Value(selection), notes = Default.Value(StoryboardPanelNotes(
+                        "Review $shot", "Camera: $shot", "", "")),
+                        annotations = Default.Value(LargeSequence.of(StoryboardAnnotation(StoryboardAnnotationId("subject"),
+                            StoryboardAnnotationShape.Rectangle(StoryboardImagePoint(.32, .25), StoryboardImagePoint(.68, .75)), ""))),
+                        audioCues = Default.Value(cues))
+                })
+                configure("$shot-panel-config", panel, panels) {
+                    bind(panels.input("images", RenderingContracts.images), InputBinding.FromOutput(originals[ordinal]))
+                    if (ordinal == cueShot) bind(panels.input("clips", AudioContracts.clips), InputBinding.FromOutput(recordingOutput))
+                }
+                outputOf(panel, panels.output("panel", StoryboardPortContracts.panel), OutputSelection.Scalar)
+            }
+            val playback = storyboardProfile("review-playback", StoryboardTypes.playbackProfile,
+                StoryboardPlaybackProfile(TimeSpan.seconds(1), StoryboardCueOverflow.AllowAcrossPanels))
+
+            val owner = AuthoringOwner.KotlinSource(BoardSourcePath("src/main/sarga/example/ReviewProduction.sarga"), null)
+            val typedSchema = context.schema(TypedStoryboardDocumentSchema.definitionType, TypedStoryboardDocumentSchema.configurationType)
+
+            val sourceEntries = entries.take(3)
+            val sourceViews = listOf(DesignView(DesignViewId("wide"), entryIds.first(), BoardViewRoles.front, null, null))
+            val subject = BoardSubjectRef(SubjectNamespace("example.storyboardproduction"), SubjectId("harbour-review"), SubjectVersion("1.0.0"))
+            val scene = narrativeSequence(subject, BoardAspectId("production"),
+                NarrativeSequenceSpec(sourceViews, listOf(BoardViewRoles.front), emptyList(), emptyList(), emptyList()),
+                LargeSequence.empty(), codecContext)
+            val originalDigests = listOf("1bf1d9d6ee6e14b44558eaa97460ea383ee127556dc1cfde9dd6ebe7ad032c6f", "ddc4d30401a68897b65280021636fbaab18d780ac5a011f928e9fe34bf4c05ec")
+            val owned = originalDigests.mapIndexed { index, digest ->
+                OwnedImageRef(BoardAssetIdentity(modelId, BoardAssetId(shots[index]), BoardAssetRevision(1)),
+                    originalFiles[index], ContentPin(digest), ImageMediaType("image/png"), original,
+                    ImageOrigin.Supplied(AttachmentProvenance(null, null, null, null, null)))
+            }
+            val documentsEntries = sourceEntries.mapIndexed { ordinal, item ->
+                val panel = panelOutputs[item.image]
+                BoardEntry(entryIds[ordinal], StoryboardPanelAddress(modelId.value, panel.producer, panel.port.id),
+                    owned[item.image], null, emptyList())
+            }
+            val doc = BoardDocument(StoryboardDocumentId("harbour-review"), DocumentRevision(0), BoardKind.Storyboard, owner,
+                StoryboardDocumentMetadata("Harbour review", "Arrival timing and a recorded reaction cue", "v2"),
+                documentsEntries, entryIds.take(sourceEntries.size), StoryboardPlayback.Timed(playback, origin, emptyList(), emptyList()),
+                emptyList(), emptyList(), null, codecContext)
+            val typed = TypedBoardDocument(doc, scene, codecContext)
+            captureTypedBoardDocument("harbour-definition", "harbour-board", "harbour-config", "harbour-capture",
+                typed, BoardSourceIdentity(doc.id, doc.revision, TypedBoardDocumentCodecs.contentPin(typed, codecContext)), typedSchema) { entry ->
+                    val index = sourceEntries[entryIds.indexOf(entry.id)].image
+                    val image = originals[index]
+                    BoardPanelSourceBinding(panelOutputs[index], owned[index], ResolvedStoryboardImage.Still(
+                        RenderImageAddress(modelId.value, image.producer, image.port.id, ImageId("main")),
+                        RenderPlaneId("beauty"), null))
+                }
+            val document = instantiate("document", define("document-definition", documents.definitionType) {
+                val documentEntries = entryIds.mapIndexed { ordinal, id ->
+                    StoryboardEntry(id, StoryboardPanelUse("panels", ordinal.toLong()))
+                }
+                val story = StoryboardSectionId("story")
+                val parent = StoryboardSectionParent.Child(story)
+                val sections = if (entryIds.size == 1) {
+                    listOf(StoryboardSection(story, "Story", "", StoryboardSectionParent.Root, entryIds))
+                } else listOf(
+                    StoryboardSection(story, "Story", "", StoryboardSectionParent.Root, emptyList()),
+                    StoryboardSection(StoryboardSectionId("opening"), "Opening", "", parent, listOf(entryIds[0])),
+                    StoryboardSection(StoryboardSectionId("exchange"), "Exchange", "", parent, listOf(entryIds[1], entryIds[3])),
+                    StoryboardSection(StoryboardSectionId("closing"), "Closing", "", parent, listOf(entryIds[2])),
+                )
+                val holds = entries.mapIndexed { ordinal, entry ->
+                    StoryboardHoldOverride(entryIds[ordinal], TimeSpan.seconds(entry.durationQuarterSeconds, 4))
+                }
+                StoryboardDocumentDefinition(Default.Value(StoryboardDocumentMetadata("Review storyboard", "Four shots and one cue", "v1")),
+                    Default.Value(LargeSequence.inline(documentEntries)), Default.Value(LargeSequence.inline(entryIds)),
+                    Default.Value(LargeSequence.inline(sections)), Default.Value(StoryboardPlayback.Timed(playback, origin, holds, emptyList())))
+            })
+            configure("document-config", document, documents) {
+                val port = documents.input("panels", StoryboardPortContracts.panel)
+                for (entry in entries) bind(port, InputBinding.FromOutput(panelOutputs[entry.image]))
+            }
+            val documentOutput = outputOf(document, documents.output("document", StoryboardPortContracts.document), OutputSelection.Scalar)
+            val pageOutputs = entries.mapIndexed { ordinal, entry ->
+                val id = "page-${entry.name}"
+                val page = instantiate(id, define("$id-definition", pages.definitionType) {
+                    StoryboardPageDefinition(Default.Value(entryIds[ordinal]), Default.Value(selection), Default.Value(pageLayout),
+                        Default.Value(RenderFrameMapping(domain, FrameRate.of(1), TimePoint(domain, TimeSpan.seconds(0)))))
+                })
+                configure("$id-config", page, pages) {
+                    bind(pages.input("document", StoryboardPortContracts.document), InputBinding.FromOutput(documentOutput))
+                    bind(pages.input("images", RenderingContracts.images), InputBinding.FromOutput(originals[entry.image]))
+                    bind(pages.input("fonts", StoryboardProductionContracts.fonts), InputBinding.ExistingResource(font))
+                }
+                outputOf(page, pages.output("frames", RenderingContracts.sequences), OutputSelection.Scalar)
+            }
+            val presentation = instantiate("presentation", define("presentation-definition", presentations.definitionType) {
+                val html = StoryboardHtmlProfile(StoryboardHtmlView.FIT_WIDTH,
+                    StoryboardHtmlLabels("Previous", "Next", "Index", "Sections", "Ungrouped", "Source", "Transcript"))
+                StoryboardPresentationDefinition(Default.Value(LargeSequence.inline(entryIds.mapIndexed { ordinal, id ->
+                    StoryboardPageBinding(id, ordinal.toLong())
+                })), Default.Value(html))
+            })
+            configure("presentation-config", presentation, presentations) {
+                bind(presentations.input("document", StoryboardPortContracts.document), InputBinding.FromOutput(documentOutput))
+                for (page in pageOutputs) bind(presentations.input("pages", RenderingContracts.sequences), InputBinding.FromOutput(page))
+            }
+            val presentationOutput = outputOf(presentation, presentations.output("presentation", StoryboardProductionContracts.presentation), OutputSelection.Scalar)
+
+            val canvas = VideoCanvas(original.geometry, VideoWorkingColor.Srgb, VideoBackground.Solid(0.0, 0.0, 0.0))
+            val schedule = VideoPresentationSchedule.Cfr(VideoFrameMapping(domain, FrameRate.of(24), origin),
+                VideoFrameRange(FrameIndex(0), FrameIndex(Math.multiplyExact(entries.sumOf { it.durationQuarterSeconds }, 6))))
+            val processing = VideoVisualProcessing(VideoOrientationPolicy.ApplyDeclared, VideoColorConversion.MatchWorking(),
+                VideoImageRegion.FullDisplay(VideoMissingPixels.Reject), VideoPlacement.NativeAt(VideoPixelPoint(0.0, 0.0)),
+                VideoScalarAnimation.Constant(1.0))
+            val track = VideoTrackId("pages")
+            var start = origin
+            val selectedEntries = if (singlePageVideo) entries.take(1) else entries
+            val clips = selectedEntries.mapIndexed { ordinal, entry ->
+                val end = if (singlePageVideo) schedule.range.end else start + TimeSpan.seconds(entry.durationQuarterSeconds, 4)
+                val image = RenderImageUse.Frame("frameSequences", ordinal.toLong(), RenderSequenceId("page"), FrameIndex(0), RenderProductId("page"))
+                VideoClip(VideoClipId(entry.name), VideoVisualSource.Still(VideoStillUse(image, RenderPlaneId("beauty"))),
+                    VideoTimeRange(start, end), VideoPlayback.Still(), processing).also { start = end }
+            }
+            val timeline = instantiate("review-timeline", define("timeline-definition", timelines.definitionType) {
+                VideoTimelineDefinition(schedule = Default.Value(schedule), canvas = Default.Value(canvas),
+                    tracks = Default.Value(LargeSequence.of(VideoVisualTrack(track, clips, emptyList()))))
+            })
+            configure("timeline-config", timeline, timelines) {
+                for (index in selectedEntries.indices) bind(timelines.input("frameSequences", RenderingContracts.sequences), InputBinding.FromOutput(pageOutputs[index]))
+            }
+            val timelineOutput = outputOf(timeline, timelines.output("timelines", VideoTimelineContracts.timelines), OutputSelection.Scalar)
+            val lane = VideoSoundtrackId("mono")
+            val placement = VideoPlacementId("voice")
+            val cueStart = origin + cueOffset
+            val mixTrack = AudioLocalId("spoken")
+            val mixPlacement = AudioLocalId("voice")
+            val masterClip = ClipId("main")
+            val mixFrames = SampleFrameCount(SampleClock(mono.sampleRate, origin).frameAt(schedule.range.end).value)
+            val mixOutput = if (mixAudio) {
+                val mixes = context.schema(AudioMixSchema.definitionType, AudioMixSchema.configurationType)
+                val mix = instantiate("review-mix", define("mix-definition", mixes.definitionType) {
+                    reviewMix(voiceStream, origin, schedule.range.end, voice, voiceSelection, cueStart, voiceWindow, mixTrack, mixPlacement)
+                })
+                configure("mix-config", mix, mixes) {
+                    bind(mixes.input("sources", AudioContracts.clips), InputBinding.FromOutput(recordingOutput))
+                }
+                outputOf(mix, mixes.output("clips", AudioContracts.clips), OutputSelection.Scalar)
+            } else null
+            val composition = instantiate("review-composition", define("composition-definition", compositions.definitionType) {
+                val authoredPlacement = if (mixOutput == null) VideoAudioPlacement(placement, AudioClipUse("audio", 0, voice),
+                    voiceSelection, cueStart, voiceWindow, AudioFitPolicy.Exact, AudioResampling.ExactRate)
+                else VideoAudioPlacement(VideoPlacementId("mix"), AudioClipUse("audio", 0, masterClip), AudioSourceSelection.Whole,
+                    origin, mixFrames, AudioFitPolicy.Exact, AudioResampling.ExactRate)
+                val soundtrack = VideoSoundtrack(lane, mono, placements = listOf(authoredPlacement), gaps = VideoAudioGapPolicy.Silence)
+                VideoCompositionDefinition(timeline = Default.Value(VideoTimelineUse("timelines", 0, VideoTimelineId("main"))),
+                    soundtracks = Default.Value(LargeSequence.of(soundtrack)))
+            })
+            configure("composition-config", composition, compositions) {
+                bind(compositions.input("timelines", VideoTimelineContracts.timelines), InputBinding.FromOutput(timelineOutput))
+                bind(compositions.input("audio", AudioContracts.clips), InputBinding.FromOutput(mixOutput ?: recordingOutput))
+            }
+            val compositionOutput = outputOf(composition, compositions.output("compositions", VideoCompositionContracts.compositions), OutputSelection.Scalar)
+
+            val container = VideoContainerSettings.Mp4(24000, 24000, false)
+            val encoding = VideoEncoding.X264(H264Profile.High, H264Level("4.1"), VideoRateControl.ConstantQuality(18),
+                VideoX26Preset.Medium, VideoGop(48, VideoSceneCut.AlgorithmDefault, 2))
+            val signal = VideoSignalSpec(original.geometry, VideoPixelEncoding.Ycbcr(8, VideoChromaSubsampling.S420),
+                H273Color(VideoPrimaries.Bt709, VideoTransfer.Srgb, VideoMatrix.Bt709, VideoRange.Limited, VideoChromaLocation.Left),
+                ImageAlpha.Absent, VideoScan.Progressive)
+            val packing = VideoPixelConversion(VideoPixelRangePolicy.Reject, VideoChromaFilter.BoxArea,
+                VideoEncodedAlphaPolicy.RequireOpaque, VideoZeroAlphaPolicy.DiscardHidden)
+            val audioEncoding = VideoMuxAudioEncoding.AacLc(128000)
+            val encoder = videoProfile("review-encoder", VideoTypes.encoderProfile, VideoEncoderProfile(VideoEncoderIdentity("example.storyboard-review", 1),
+                LargeSequence.of(VideoEncoderAdmission(container, encoding, signal, packing, VideoCadenceKind.Cfr,
+                    LargeSequence.of(VideoAudioEncodingAdmission(mono, audioEncoding))))))
+            val profile = videoProfile("review-delivery-profile", VideoTypes.deliveryProfile, VideoDeliveryProfile(
+                VideoDeliveryPicture(canvas, processing),
+                VideoDeliverySampling.Preserve, signal, encoding, packing, container,
+                VideoTimestampPolicy(VideoTimestampQuantization.Exact, VideoTimestampQuantization.Exact),
+                LargeSequence.of(VideoMuxAudio(lane, VideoAudioPreparation.None, audioEncoding)), encoder, VideoDeliveryMetadata(null, null)))
+            val delivery = instantiate("review-delivery", define("delivery-definition", deliveries.definitionType) {
+                VideoDeliveryDefinition(composition = Default.Value(VideoCompositionUse("composition", 0, VideoCompositionId("main"))), profile = Default.Value(profile))
+            })
+            configure("delivery-config", delivery, deliveries) {
+                bind(deliveries.input("composition", VideoCompositionContracts.compositions), InputBinding.FromOutput(compositionOutput))
+            }
+            if (singlePageVideo) return@model
+            val deliveryOutput = outputOf(delivery, deliveries.output("deliveries", VideoDeliveryContracts.deliveries), OutputSelection.Scalar)
+            val binding = instantiate("review-binding", define("animatic-definition", bindings.definitionType) {
+                val spoken = AudioClipUse("clips", 0, voice)
+                val routing = if (mixOutput == null) StoryboardAnimaticAudio.Direct(lane, LargeSequence.of(
+                    StoryboardDirectCueRoute(entryIds[cueEntry], cue, spoken, placement, StoryboardCueWindow.Exact)))
+                else StoryboardAnimaticAudio.Mixed(lane, masterClip, LargeSequence.of(
+                    StoryboardMixCueRoute(entryIds[cueEntry], cue, spoken, mixTrack, mixPlacement, StoryboardCueWindow.Exact)))
+                StoryboardAnimaticBindingDefinition(Default.Value(VideoTimelineId("main")), Default.Value(VideoCompositionId("main")),
+                    Default.Value(VideoDeliveryId("main")), Default.Value(track),
+                    Default.Value(LargeSequence.inline(entryIds.map { StoryboardAnimaticEntryBinding(it, VideoClipId(it.value)) })),
+                    Default.Value(routing))
+            })
+            configure("animatic-config", binding, bindings) {
+                bind(bindings.input("presentation", StoryboardProductionContracts.presentation), InputBinding.FromOutput(presentationOutput))
+                bind(bindings.input("timeline", VideoTimelineContracts.timelines), InputBinding.FromOutput(timelineOutput))
+                bind(bindings.input("composition", VideoCompositionContracts.compositions), InputBinding.FromOutput(compositionOutput))
+                bind(bindings.input("delivery", VideoDeliveryContracts.deliveries), InputBinding.FromOutput(deliveryOutput))
+                bind(bindings.input("clips", AudioContracts.clips), InputBinding.FromOutput(packagedRecording))
+                if (mixOutput != null) bind(bindings.input("mixes", AudioContracts.clips), InputBinding.FromOutput(mixOutput))
+            }
+        }
+    }
+}
+
+/** Same review with the narration extracted from absolute Audio stream 0 of a MOV source. */
+class ReviewExtractedProduction : CreativeModelProvider {
+    override fun buildModel(context: CreativeContext): CreativeModel =
+        ReviewProduction().buildModel(context, OutputSelection.Scalar, extractedRecording = true)
+}
+
+private fun CreativeModelBuilder.reviewMix(stream: AudioStreamSpec, origin: TimePoint, end: TimePoint, voice: ClipId,
+    selection: AudioSourceSelection, start: TimePoint, frames: SampleFrameCount, track: AudioLocalId,
+    placement: AudioLocalId): AudioMixDefinition {
+    val signal = stream.signal
+    val delivery = audioProfile("mix-delivery", AudioTypes.deliveryProfile, AudioDeliveryProfile("PCM", stream, null,
+        AudioResampling.ExactRate, AudioQuantization.Integer(AudioIntegerRounding.NEAREST_EVEN, AudioDither.None),
+        AudioEncoderSettings.Pcm, AudioDeliveryMetadata(null, null, null)))
+    val mixing = AudioMixAdmission(listOf(signal), AudioProcessingPrecision.FLOAT64, emptySet(),
+        emptyList(), emptySet(), setOf(AudioDitherKind.NONE), NonnegativeDecimal(0.0), codecContext)
+    val backend = audioProfile("mix-backend", AudioTypes.backendProfile, AudioBackendProfile(AudioRuntimeBackend.DSP_V1.identity,
+        AudioBackendModel.None, AudioVoiceSupport.None, AudioProductionSupport.Supported(AudioProductionCapabilities(
+            emptyList(), mixing, listOf(stream), listOf(AudioEncodingAdmission(stream, AudioEncoderAdmission.Pcm, false)), codecContext)), codecContext))
+    val master = AudioLocalId("master")
+    val unity = AudioGainControl.Constant(AudioGain.Linear(FiniteDecimal(1.0)))
+    val clip = AudioPlacement(placement, AudioClipUse("sources", 0, voice), selection, start, frames, AudioFitPolicy.Exact,
+        AudioPlaybackLoop.Once, AudioResampling.ExactRate, unity,
+        AudioEnvelope(SampleFrameCount(0), SampleFrameCount(0), AudioEnvelopeCurve.LINEAR_AMPLITUDE))
+    return AudioMixDefinition(Default.Value(origin), Default.Value(AudioTimeRange(origin, end)), Default.Value(signal.sampleRate),
+        Default.Value(signal.layout), Default.Value(LargeSequence.of(AudioTrack(track, listOf(clip), signal.layout,
+            inserts = emptyList(), pan = AudioPan.None, fader = unity, output = master))),
+        Default.Value(LargeSequence.of(AudioBus(master, signal.layout, emptyList(), unity, null))),
+        Default.Value(master), Default.Value(LargeSequence.empty()), Default.Value(delivery), Default.Value(backend))
+}
+
+private fun originalPicture(size: ImageSize): RenderImageSpec {
+    val window = PixelWindow(0, 0, size.width, size.height)
+    val geometry = ImageGeometry(window, window, PixelAspect(1, 1), ImageOrientation.Identity)
+    val channels = listOf(RenderChannelSpec(RenderChannelId("r"), RenderChannelRole.Red(), RenderSampleType.UNorm8),
+        RenderChannelSpec(RenderChannelId("g"), RenderChannelRole.Green(), RenderSampleType.UNorm8),
+        RenderChannelSpec(RenderChannelId("b"), RenderChannelRole.Blue(), RenderSampleType.UNorm8),
+        RenderChannelSpec(RenderChannelId("a"), RenderChannelRole.Alpha(), RenderSampleType.UNorm8))
+    val colour = ImageColorEncoding.Color(RenderColorSpace.Srgb(), RenderColorProvenance.DeclaredSource())
+    val plane = RenderPlaneSpec(RenderPlaneId("beauty"), RenderPassSemantic.Beauty(), channels, colour, ImageAlpha.Straight)
+    val storage = RenderImageStorage.Png(PngStorage(PngLayout.RGBA, 8, PngInterlace.None,
+        PngColorMetadata.Srgb(PngIntent.RelativeColorimetric), OrientationExpectation.AbsentIdentity()))
+    return RenderImageSpec(geometry, LargeSequence.of(plane), storage)
+}
+
+private fun reviewLayout(): StoryboardLayoutProfile {
+    val black = StoryboardSrgb(0.0, 0.0, 0.0)
+    val white = StoryboardSrgb(1.0, 1.0, 1.0)
+    val font = StoryboardFontId("body")
+    val style = StoryboardTextStyle(font, 36.0, 4.0, white, StoryboardTextDirection.AUTO, StoryboardTextWrap.CLUSTER_SAFE, StoryboardTextTabs.REJECT)
+    return StoryboardLayoutProfile(StoryboardPageCanvas(ImageSize(1920, 1080), black),
+        StoryboardImageLayout(StoryboardPixelRect(0, 80, 1920, 920), StoryboardImageFit.Contain(.5, .5),
+            StoryboardMissingPixels.REJECT, StoryboardImageSampling.BILINEAR),
+        blocks = listOf(StoryboardTextBlock(StoryboardBlockId("title"), StoryboardTextSource.DocumentTitle, StoryboardPixelRect(60, 12, 1800, 56), style),
+            StoryboardTextBlock(StoryboardBlockId("caption"), StoryboardTextSource.Caption, StoryboardPixelRect(60, 1012, 1800, 56), style)),
+        annotations = StoryboardAnnotationStyle(StoryboardAnnotationVisibility.ALL, 2.0, white, 12.0, 5.0, null, 0),
+        fonts = listOf(StoryboardFontFace(font, 0, 0)))
+}
+
+@Suppress("UNCHECKED_CAST")
+private fun <D : ComponentDefinition<C>, C : CreativeValue> CreativeContext.schema(definition: TypeKey<D>, configuration: TypeKey<C>): ComponentSchema<D, C> {
+    val selected = requireNotNull(ComponentSchemas.registered(registry, definition.id))
+    require(selected.definitionType == definition && selected.configurationType == configuration)
+    return selected as ComponentSchema<D, C>
+}
+
+@Suppress("UNCHECKED_CAST")
+private fun <D : ComponentDefinition<C>, C : CreativeValue, T : Any> ComponentSchema<D, C>.input(id: String, contract: PortContract<T>): InputPortKey<D, T> =
+    inputs.single { it.key.id == id && it.contract.matches(contract) }.key as InputPortKey<D, T>
+
+@Suppress("UNCHECKED_CAST")
+private fun <D : ComponentDefinition<C>, C : CreativeValue, T : Any> ComponentSchema<D, C>.output(id: String, contract: PortContract<T>): OutputPortKey<D, T> =
+    outputs.single { it.key.id == id && it.contract.matches(contract) }.key as OutputPortKey<D, T>

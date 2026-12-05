@@ -20,6 +20,8 @@ InspectionQuery: "«record»\nInspectionQuery" {
   "+ entity: String?": ""
   "+ topics: Set<String>": ""
   "+ observedAt: Long?": ""
+  "+ captureFrame: Long?": ""
+  "+ recordedReceiptDigest: String?": ""
 }
 
 InspectionValue: "«record»\nInspectionValue" {
@@ -39,6 +41,13 @@ RuntimeObservation: "«record»\nRuntimeObservation" {
   "+ mode: String": ""
   "+ sequence: Long": ""
   "+ values: List<InspectionValue>": ""
+  "+ entity: String?": ""
+  "+ settings: Map<String, String>": ""
+  "+ availability: String?": ""
+  "+ captureReviewRevisions: Map<String, String>?": ""
+  "+ gameRecords: List<RuntimeGameRecord>": ""
+  "+ availableTopics: Set<String>": ""
+  "+ captureOptions: List<RuntimeCaptureOption>": ""
 }
 
 CaptureRequest: "«record»\nCaptureRequest" {
@@ -59,6 +68,10 @@ RuntimeCapture: "«record»\nRuntimeCapture" {
   "+ frame: Long?": ""
   "+ profile: String": ""
   "+ settings: Map<String, String>": ""
+  "+ kind: String": ""
+  "+ world: String?": ""
+  "+ entity: String?": ""
+  "+ observationSequence: Long?": ""
 }
 
 RuntimeInspectionPort -> RuntimeObservation: "uses" {style.stroke-width: 2}
@@ -66,3 +79,34 @@ RuntimeInspectionPort -> CaptureRequest: "uses" {style.stroke-width: 2}
 RuntimeInspectionPort -> RuntimeCapture: "uses" {style.stroke-width: 2}
 RuntimeObservation -> InspectionValue: "uses" {style.stroke-width: 2}
 CaptureRequest -> InspectionQuery: "uses" {style.stroke-width: 2}
+
+RuntimeGameRecord: "RuntimeGameRecord" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ topic: String": ""
+  "+ ordinal: Long": ""
+  "+ entity: String?": ""
+  "+ values: Map<String, String>": ""
+  "+ source: DiagnosticLocation?": ""
+}
+
+RuntimeCaptureOption: "RuntimeCaptureOption" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ format: String": ""
+  "+ selectionMode: String": ""
+  "+ state: String": ""
+  "+ reviewRevision: String?": ""
+  "+ prerequisites: List<Diagnostic>": ""
+  "+ frame: Long?": ""
+}
+
+RuntimeInsightsAccess: "RuntimeInsightsAccess" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ openSavedInsights(ref, grant) → Result<Uri>": ""
+}
+RuntimeObservation -> RuntimeGameRecord: "keeps ordered native facts"
+RuntimeObservation -> RuntimeCaptureOption: "advertises capture choices"
+RuntimeInspectionPort -> RuntimeInsightsAccess: "inherits exact saved handoff"

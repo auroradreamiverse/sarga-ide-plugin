@@ -4,4 +4,7 @@ plugins {
 
 dependencies {
     api(project(":sarga-ide-plugin:shared.contracts"))
+    "integrationTestImplementation"(project(":sarga-ide-plugin:integration.sarga-sdk"))
+    "integrationTestImplementation"(libs.jackson.databind)
+    "integrationTestImplementation"(libs.snakeyaml.engine)
 }

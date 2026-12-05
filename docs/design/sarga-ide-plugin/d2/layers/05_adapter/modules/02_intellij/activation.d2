@@ -1,20 +1,7 @@
-# Project service lifecycle and source integration
+# Native source and project integration
 vars: {d2-config: {layout-engine: elk; pad: 26}}
 style.fill: "#f8faff"
 direction: down
-
-IntellijAdapter: "IntellijAdapter" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- connection: LspClientManager": ""
-  "- bindings: List<HostBinding>": ""
-  "- source: IntellijSourceFeatures": ""
-  "- projects: IntellijProjectActions": ""
-  "- execution: IntellijRunDebugViews": ""
-  "- creative: IntellijCreativeViews": ""
-  "+ activate(host) → Unit": ""
-  "+ dispose() → Unit": ""
-}
 
 IntellijSourceFeatures: "IntellijSourceFeatures" {
   shape: class
@@ -22,24 +9,52 @@ IntellijSourceFeatures: "IntellijSourceFeatures" {
   "+ fileOpened(project, file, clientStarter)": ""
 }
 
-IntellijProjectActions: "IntellijProjectActions" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ bind(host) → List<HostBinding>": ""
-  "+ show(project) → Unit": ""
-  "+ review(plan) → Result<ActionGrant>": ""
-  "+ runExample(example, grant) → Operation<RunSession>": ""
-}
-
-IntellijAdapter -> IntellijSourceFeatures: "uses" {style.stroke-width: 2}
-IntellijAdapter -> IntellijProjectActions: "uses" {style.stroke-width: 2}
-
 SargaLspClientDescriptor: "SargaLspClientDescriptor" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ isSupportedFile(file)": ""
   "+ createCommandLine()": ""
-  "+ lsp4jServerClass": ""
+}
+
+SargaLspClient: "SargaLspClient" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ projectChanged(change)": ""
+  "+ notifyProgress(params)": ""
+}
+
+IntellijAdapter: "IntellijAdapter" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ projectChanged(change)": ""
+  "+ projectFor(file) → ProjectChange?": ""
+}
+
+SargaFileType: "SargaFileType" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ getName()": ""
+  "+ getDefaultExtension()": ""
+}
+
+SargaParserDefinition: "SargaParserDefinition" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ createLexer(project)": ""
+  "+ createParser(project)": ""
+}
+
+SargaPsiFile: "SargaPsiFile" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ getFileType()": ""
+}
+
+SargaDocumentLexer: "SargaDocumentLexer" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ start(buffer, startOffset, endOffset, initialState)": ""
+  "+ getTokenType()": ""
 }
 
 SargaEditorHighlighterProvider: "SargaEditorHighlighterProvider" {
@@ -48,5 +63,34 @@ SargaEditorHighlighterProvider: "SargaEditorHighlighterProvider" {
   "+ getEditorHighlighter(project, fileType, virtualFile, colors)": ""
 }
 
+SargaSyntaxHighlighter: "SargaSyntaxHighlighter" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ getHighlightingLexer()": ""
+  "+ getTokenHighlights(tokenType)": ""
+}
+
+SargaGrammarLexer: "SargaGrammarLexer" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ start(buffer, startOffset, endOffset, initialState)": ""
+  "+ getState()": ""
+}
+
+ScopeColor: "ScopeColor" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ scope": ""
+  "+ color": ""
+}
+
 IntellijSourceFeatures -> SargaLspClientDescriptor: "starts"
-IntellijAdapter -> SargaEditorHighlighterProvider: "selects dialect grammar"
+SargaLspClientDescriptor -> SargaLspClient: "creates"
+SargaLspClient -> IntellijAdapter: "updates"
+IntellijAdapter -> SargaEditorHighlighterProvider: "refreshes mapped project files"
+SargaEditorHighlighterProvider -> SargaSyntaxHighlighter: "selects"
+SargaSyntaxHighlighter -> SargaGrammarLexer: "tokenizes with TM4E"
+SargaGrammarLexer -> ScopeColor: "maps scopes"
+SargaParserDefinition -> SargaDocumentLexer: "uses"
+SargaParserDefinition -> SargaPsiFile: "creates"
+SargaPsiFile -> SargaFileType: "exposes"

@@ -8,9 +8,13 @@ MediaService: "MediaService" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- sdk: SdkMediaAccess": ""
   "- playback: MediaPlayback": ""
+  "- saved: SavedMedia": ""
   "+ preview(request) → Result<MediaView>": ""
   "+ seek(view, time) → Result<MediaView>": ""
   "+ compare(before, after) → Result<ComparisonView>": ""
+  "+ renderOptions(request) → Result<List<MediaRenderChoice>>": ""
+  "+ mediaHandoff(selection) → Result<MediaHandoffPlan>": ""
+  "+ openMedia(reviewed) → Result<Uri>": ""
   "+ render(request) → Operation<RenderResult>": ""
   "+ openNative(asset, grant) → Result<Uri>": ""
 }
@@ -28,9 +32,40 @@ MediaPort: "«interface»\nMediaPort" {
   "+ preview(request) → Result<MediaView>": ""
   "+ seek(view, time) → Result<MediaView>": ""
   "+ compare(before, after) → Result<ComparisonView>": ""
+  "+ renderOptions(request) → Result<List<MediaRenderChoice>>": ""
+  "+ mediaHandoff(selection) → Result<MediaHandoffPlan>": ""
+  "+ openMedia(reviewed) → Result<Uri>": ""
   "+ render(request) → Operation<RenderResult>": ""
   "+ openNative(asset, grant) → Result<Uri>": ""
 }
 
 MediaService -> MediaPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
 MediaService -> MediaPlayback: "uses" {style.stroke-width: 2}
+
+SavedMedia: "SavedMedia" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ preview(source) → Result<MediaView>": ""
+  "+ present(view, time, playback) → Result<MediaView>": ""
+}
+
+Descriptor: "Descriptor" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ kind: String": ""
+  "+ controls: Set<String>": ""
+  "+ duration: Duration?": ""
+  "+ metadata: Map<String, String>": ""
+}
+
+MediaRenderOperation: "MediaRenderOperation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ events() → Stream<OperationEvent<RenderResult>>": ""
+  "+ cancel() → Result<Unit>": ""
+}
+
+MediaService -> MediaRenderOperation: "checks render evidence"
+MediaService -> SavedMedia: "verifies saved previews"
+SavedMedia -> Descriptor: "projects"

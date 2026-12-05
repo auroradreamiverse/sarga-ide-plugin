@@ -1,0 +1,584 @@
+[
+  {
+    "diagnostics": [],
+    "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+    "logRefs": [],
+    "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+    "receiptIds": [],
+    "receipts": [],
+    "result": {
+      "diagnostics": [],
+      "receipts": [],
+      "stageId": "capture-scene-settings/materialize",
+      "state": "running"
+    },
+    "schemaVersion": 1,
+    "sequence": 1,
+    "stageId": "capture-scene-settings/materialize",
+    "state": "running",
+    "type": "event"
+  },
+  {
+    "diagnostics": [],
+    "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+    "logRefs": [],
+    "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+    "receiptIds": [],
+    "receipts": [],
+    "result": {
+      "diagnostics": [],
+      "receipts": [],
+      "stageId": "build-camera/materialize",
+      "state": "running"
+    },
+    "schemaVersion": 1,
+    "sequence": 2,
+    "stageId": "build-camera/materialize",
+    "state": "running",
+    "type": "event"
+  },
+  {
+    "diagnostics": [],
+    "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+    "logRefs": [],
+    "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+    "receiptIds": [
+      "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.1"
+    ],
+    "receipts": [
+      {
+        "dependencyReceiptIds": [],
+        "digest": "52dda658de539e688d326db6fdb2417c7043b89f0ac5ba5584bd0209b45baaae",
+        "format": "sarga.blender.native-asset-bundle",
+        "formatVersion": 1,
+        "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+        "producedOrReused": "produced",
+        "producerId": "orchestration.installed",
+        "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.1",
+        "sourceRefs": [],
+        "stageId": "capture-scene-settings/materialize",
+        "targetId": ":main",
+        "uri": "file:///course-review/build/sarga/executions/pl-8c66bd5600abb7bc5a8d5dc5edde7314becfbb4f352f3ec2e8e20a9614d5/accepted/artifacts/bundle/content/",
+        "workflow": {
+          "directory": true,
+          "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+          "outputId": "bundle",
+          "pipelineRef": ":review-frame",
+          "producerReceiptSha256": "f00885d52a8a2cc819f94966b42d478375eab842acb7cdde5b23015cae3ddf1b"
+        }
+      }
+    ],
+    "result": {
+      "diagnostics": [],
+      "receipts": [
+        {
+          "dependencyReceiptIds": [],
+          "digest": "52dda658de539e688d326db6fdb2417c7043b89f0ac5ba5584bd0209b45baaae",
+          "format": "sarga.blender.native-asset-bundle",
+          "formatVersion": 1,
+          "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.1",
+          "sourceRefs": [],
+          "stageId": "capture-scene-settings/materialize",
+          "targetId": ":main",
+          "uri": "file:///course-review/build/sarga/executions/pl-8c66bd5600abb7bc5a8d5dc5edde7314becfbb4f352f3ec2e8e20a9614d5/accepted/artifacts/bundle/content/",
+          "workflow": {
+            "directory": true,
+            "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+            "outputId": "bundle",
+            "pipelineRef": ":review-frame",
+            "producerReceiptSha256": "f00885d52a8a2cc819f94966b42d478375eab842acb7cdde5b23015cae3ddf1b"
+          }
+        }
+      ],
+      "stageId": "capture-scene-settings/materialize",
+      "state": "completed"
+    },
+    "schemaVersion": 1,
+    "sequence": 3,
+    "stageId": "capture-scene-settings/materialize",
+    "state": "completed",
+    "type": "event"
+  },
+  {
+    "diagnostics": [],
+    "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+    "logRefs": [],
+    "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+    "receiptIds": [
+      "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.2"
+    ],
+    "receipts": [
+      {
+        "dependencyReceiptIds": [],
+        "digest": "163913a4b7c7654531caf7c37c690e9caca1dcb2e2d36fb66668e3127a983549",
+        "format": "sarga.blender.native-asset-bundle",
+        "formatVersion": 1,
+        "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+        "producedOrReused": "produced",
+        "producerId": "orchestration.installed",
+        "profileId": "sarga.blender.tool",
+        "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.2",
+        "sourceRefs": [],
+        "stageId": "build-camera/materialize",
+        "targetId": ":main",
+        "uri": "file:///course-review/build/sarga/executions/pl-5fbbf22ef6c300754f1f2482f3cb85095d56dcaa53db73ed2f8d2d313b56/accepted/artifacts/bundle/content/",
+        "workflow": {
+          "directory": true,
+          "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+          "outputId": "bundle",
+          "pipelineRef": ":review-frame",
+          "producerReceiptSha256": "f9afe6854ce5feefcf1a05edaa4b259a6906c1fc4c835abb5c8e1b926fd6646c"
+        }
+      }
+    ],
+    "result": {
+      "diagnostics": [],
+      "receipts": [
+        {
+          "dependencyReceiptIds": [],
+          "digest": "163913a4b7c7654531caf7c37c690e9caca1dcb2e2d36fb66668e3127a983549",
+          "format": "sarga.blender.native-asset-bundle",
+          "formatVersion": 1,
+          "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "sarga.blender.tool",
+          "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.2",
+          "sourceRefs": [],
+          "stageId": "build-camera/materialize",
+          "targetId": ":main",
+          "uri": "file:///course-review/build/sarga/executions/pl-5fbbf22ef6c300754f1f2482f3cb85095d56dcaa53db73ed2f8d2d313b56/accepted/artifacts/bundle/content/",
+          "workflow": {
+            "directory": true,
+            "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+            "outputId": "bundle",
+            "pipelineRef": ":review-frame",
+            "producerReceiptSha256": "f9afe6854ce5feefcf1a05edaa4b259a6906c1fc4c835abb5c8e1b926fd6646c"
+          }
+        }
+      ],
+      "stageId": "build-camera/materialize",
+      "state": "completed"
+    },
+    "schemaVersion": 1,
+    "sequence": 4,
+    "stageId": "build-camera/materialize",
+    "state": "completed",
+    "type": "event"
+  },
+  {
+    "diagnostics": [],
+    "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+    "logRefs": [],
+    "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+    "receiptIds": [],
+    "receipts": [],
+    "result": {
+      "diagnostics": [],
+      "receipts": [],
+      "stageId": "build-scene/materialize",
+      "state": "running"
+    },
+    "schemaVersion": 1,
+    "sequence": 5,
+    "stageId": "build-scene/materialize",
+    "state": "running",
+    "type": "event"
+  },
+  {
+    "diagnostics": [],
+    "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+    "logRefs": [],
+    "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+    "receiptIds": [
+      "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.3"
+    ],
+    "receipts": [
+      {
+        "dependencyReceiptIds": [
+          "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.2",
+          "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.1"
+        ],
+        "digest": "5bc0ccb987e74f54c52a998ec0439a9f72c27aa9cadf12814506b348dad02f35",
+        "format": "sarga.blender.native-asset-bundle",
+        "formatVersion": 1,
+        "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+        "producedOrReused": "produced",
+        "producerId": "orchestration.installed",
+        "profileId": "sarga.blender.tool",
+        "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.3",
+        "sourceRefs": [],
+        "stageId": "build-scene/materialize",
+        "targetId": ":main",
+        "uri": "file:///course-review/build/sarga/executions/pl-12a3e7c4b7c916725c8c2cbf9138987e4d6475735501f91dd74cd3255a22/accepted/artifacts/bundle/content/",
+        "workflow": {
+          "directory": true,
+          "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+          "outputId": "bundle",
+          "pipelineRef": ":review-frame",
+          "producerReceiptSha256": "4bff282d8c3675f6f4ee54654b8d4de1639e3763c6d36b9d4236cec7f16f8341"
+        }
+      }
+    ],
+    "result": {
+      "diagnostics": [],
+      "receipts": [
+        {
+          "dependencyReceiptIds": [
+            "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.2",
+            "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.1"
+          ],
+          "digest": "5bc0ccb987e74f54c52a998ec0439a9f72c27aa9cadf12814506b348dad02f35",
+          "format": "sarga.blender.native-asset-bundle",
+          "formatVersion": 1,
+          "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "sarga.blender.tool",
+          "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.3",
+          "sourceRefs": [],
+          "stageId": "build-scene/materialize",
+          "targetId": ":main",
+          "uri": "file:///course-review/build/sarga/executions/pl-12a3e7c4b7c916725c8c2cbf9138987e4d6475735501f91dd74cd3255a22/accepted/artifacts/bundle/content/",
+          "workflow": {
+            "directory": true,
+            "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+            "outputId": "bundle",
+            "pipelineRef": ":review-frame",
+            "producerReceiptSha256": "4bff282d8c3675f6f4ee54654b8d4de1639e3763c6d36b9d4236cec7f16f8341"
+          }
+        }
+      ],
+      "stageId": "build-scene/materialize",
+      "state": "completed"
+    },
+    "schemaVersion": 1,
+    "sequence": 6,
+    "stageId": "build-scene/materialize",
+    "state": "completed",
+    "type": "event"
+  },
+  {
+    "diagnostics": [],
+    "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+    "logRefs": [],
+    "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+    "receiptIds": [],
+    "receipts": [],
+    "result": {
+      "diagnostics": [],
+      "receipts": [],
+      "stageId": "render-review/render",
+      "state": "running"
+    },
+    "schemaVersion": 1,
+    "sequence": 7,
+    "stageId": "render-review/render",
+    "state": "running",
+    "type": "event"
+  },
+  {
+    "diagnostics": [],
+    "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+    "logRefs": [],
+    "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+    "receiptIds": [
+      "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.4"
+    ],
+    "receipts": [
+      {
+        "dependencyReceiptIds": [
+          "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.3"
+        ],
+        "digest": "be75ac9a396c5e81c96515a2a7a7ddf6e9082c4e32c28de3dd88c8b47da16ccc",
+        "format": "sarga.blender.rendered-frame-files",
+        "formatVersion": 1,
+        "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+        "producedOrReused": "produced",
+        "producerId": "orchestration.installed",
+        "profileId": "sarga.blender.render-tool",
+        "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.4",
+        "sourceRefs": [],
+        "stageId": "render-review/render",
+        "targetId": ":main",
+        "uri": "file:///course-review/build/sarga/runs/pl-0a10696f821c92d8add048e768c45688207ad3f8b4ea3610595efb9aad48/0642e07c-150a-4d2f-b847-c38abfcfb947/bundle/",
+        "workflow": {
+          "directory": true,
+          "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+          "outputId": "bundle",
+          "pipelineRef": ":review-frame"
+        }
+      }
+    ],
+    "result": {
+      "diagnostics": [],
+      "receipts": [
+        {
+          "dependencyReceiptIds": [
+            "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.3"
+          ],
+          "digest": "be75ac9a396c5e81c96515a2a7a7ddf6e9082c4e32c28de3dd88c8b47da16ccc",
+          "format": "sarga.blender.rendered-frame-files",
+          "formatVersion": 1,
+          "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "sarga.blender.render-tool",
+          "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.4",
+          "sourceRefs": [],
+          "stageId": "render-review/render",
+          "targetId": ":main",
+          "uri": "file:///course-review/build/sarga/runs/pl-0a10696f821c92d8add048e768c45688207ad3f8b4ea3610595efb9aad48/0642e07c-150a-4d2f-b847-c38abfcfb947/bundle/",
+          "workflow": {
+            "directory": true,
+            "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+            "outputId": "bundle",
+            "pipelineRef": ":review-frame"
+          }
+        }
+      ],
+      "stageId": "render-review/render",
+      "state": "completed"
+    },
+    "schemaVersion": 1,
+    "sequence": 8,
+    "stageId": "render-review/render",
+    "state": "completed",
+    "type": "event"
+  },
+  {
+    "diagnostics": [],
+    "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+    "receiptIds": [
+      "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.1",
+      "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.2",
+      "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.3",
+      "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.4"
+    ],
+    "receipts": [
+      {
+        "dependencyReceiptIds": [],
+        "digest": "52dda658de539e688d326db6fdb2417c7043b89f0ac5ba5584bd0209b45baaae",
+        "format": "sarga.blender.native-asset-bundle",
+        "formatVersion": 1,
+        "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+        "producedOrReused": "produced",
+        "producerId": "orchestration.installed",
+        "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.1",
+        "sourceRefs": [],
+        "stageId": "capture-scene-settings/materialize",
+        "targetId": ":main",
+        "uri": "file:///course-review/build/sarga/executions/pl-8c66bd5600abb7bc5a8d5dc5edde7314becfbb4f352f3ec2e8e20a9614d5/accepted/artifacts/bundle/content/",
+        "workflow": {
+          "directory": true,
+          "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+          "outputId": "bundle",
+          "pipelineRef": ":review-frame",
+          "producerReceiptSha256": "f00885d52a8a2cc819f94966b42d478375eab842acb7cdde5b23015cae3ddf1b"
+        }
+      },
+      {
+        "dependencyReceiptIds": [],
+        "digest": "163913a4b7c7654531caf7c37c690e9caca1dcb2e2d36fb66668e3127a983549",
+        "format": "sarga.blender.native-asset-bundle",
+        "formatVersion": 1,
+        "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+        "producedOrReused": "produced",
+        "producerId": "orchestration.installed",
+        "profileId": "sarga.blender.tool",
+        "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.2",
+        "sourceRefs": [],
+        "stageId": "build-camera/materialize",
+        "targetId": ":main",
+        "uri": "file:///course-review/build/sarga/executions/pl-5fbbf22ef6c300754f1f2482f3cb85095d56dcaa53db73ed2f8d2d313b56/accepted/artifacts/bundle/content/",
+        "workflow": {
+          "directory": true,
+          "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+          "outputId": "bundle",
+          "pipelineRef": ":review-frame",
+          "producerReceiptSha256": "f9afe6854ce5feefcf1a05edaa4b259a6906c1fc4c835abb5c8e1b926fd6646c"
+        }
+      },
+      {
+        "dependencyReceiptIds": [
+          "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.2",
+          "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.1"
+        ],
+        "digest": "5bc0ccb987e74f54c52a998ec0439a9f72c27aa9cadf12814506b348dad02f35",
+        "format": "sarga.blender.native-asset-bundle",
+        "formatVersion": 1,
+        "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+        "producedOrReused": "produced",
+        "producerId": "orchestration.installed",
+        "profileId": "sarga.blender.tool",
+        "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.3",
+        "sourceRefs": [],
+        "stageId": "build-scene/materialize",
+        "targetId": ":main",
+        "uri": "file:///course-review/build/sarga/executions/pl-12a3e7c4b7c916725c8c2cbf9138987e4d6475735501f91dd74cd3255a22/accepted/artifacts/bundle/content/",
+        "workflow": {
+          "directory": true,
+          "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+          "outputId": "bundle",
+          "pipelineRef": ":review-frame",
+          "producerReceiptSha256": "4bff282d8c3675f6f4ee54654b8d4de1639e3763c6d36b9d4236cec7f16f8341"
+        }
+      },
+      {
+        "dependencyReceiptIds": [
+          "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.3"
+        ],
+        "digest": "be75ac9a396c5e81c96515a2a7a7ddf6e9082c4e32c28de3dd88c8b47da16ccc",
+        "format": "sarga.blender.rendered-frame-files",
+        "formatVersion": 1,
+        "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+        "producedOrReused": "produced",
+        "producerId": "orchestration.installed",
+        "profileId": "sarga.blender.render-tool",
+        "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.4",
+        "sourceRefs": [],
+        "stageId": "render-review/render",
+        "targetId": ":main",
+        "uri": "file:///course-review/build/sarga/runs/pl-0a10696f821c92d8add048e768c45688207ad3f8b4ea3610595efb9aad48/0642e07c-150a-4d2f-b847-c38abfcfb947/bundle/",
+        "workflow": {
+          "directory": true,
+          "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+          "outputId": "bundle",
+          "pipelineRef": ":review-frame"
+        }
+      }
+    ],
+    "result": {
+      "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+      "pipelineRef": ":review-frame",
+      "runId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+      "stages": [
+        {
+          "diagnostics": [],
+          "receipts": [
+            {
+              "dependencyReceiptIds": [],
+              "digest": "52dda658de539e688d326db6fdb2417c7043b89f0ac5ba5584bd0209b45baaae",
+              "format": "sarga.blender.native-asset-bundle",
+              "formatVersion": 1,
+              "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+              "producedOrReused": "produced",
+              "producerId": "orchestration.installed",
+              "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.1",
+              "sourceRefs": [],
+              "stageId": "capture-scene-settings/materialize",
+              "targetId": ":main",
+              "uri": "file:///course-review/build/sarga/executions/pl-8c66bd5600abb7bc5a8d5dc5edde7314becfbb4f352f3ec2e8e20a9614d5/accepted/artifacts/bundle/content/",
+              "workflow": {
+                "directory": true,
+                "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+                "outputId": "bundle",
+                "pipelineRef": ":review-frame",
+                "producerReceiptSha256": "f00885d52a8a2cc819f94966b42d478375eab842acb7cdde5b23015cae3ddf1b"
+              }
+            }
+          ],
+          "stageId": "capture-scene-settings/materialize",
+          "state": "completed"
+        },
+        {
+          "diagnostics": [],
+          "receipts": [
+            {
+              "dependencyReceiptIds": [],
+              "digest": "163913a4b7c7654531caf7c37c690e9caca1dcb2e2d36fb66668e3127a983549",
+              "format": "sarga.blender.native-asset-bundle",
+              "formatVersion": 1,
+              "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+              "producedOrReused": "produced",
+              "producerId": "orchestration.installed",
+              "profileId": "sarga.blender.tool",
+              "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.2",
+              "sourceRefs": [],
+              "stageId": "build-camera/materialize",
+              "targetId": ":main",
+              "uri": "file:///course-review/build/sarga/executions/pl-5fbbf22ef6c300754f1f2482f3cb85095d56dcaa53db73ed2f8d2d313b56/accepted/artifacts/bundle/content/",
+              "workflow": {
+                "directory": true,
+                "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+                "outputId": "bundle",
+                "pipelineRef": ":review-frame",
+                "producerReceiptSha256": "f9afe6854ce5feefcf1a05edaa4b259a6906c1fc4c835abb5c8e1b926fd6646c"
+              }
+            }
+          ],
+          "stageId": "build-camera/materialize",
+          "state": "completed"
+        },
+        {
+          "diagnostics": [],
+          "receipts": [
+            {
+              "dependencyReceiptIds": [
+                "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.2",
+                "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.1"
+              ],
+              "digest": "5bc0ccb987e74f54c52a998ec0439a9f72c27aa9cadf12814506b348dad02f35",
+              "format": "sarga.blender.native-asset-bundle",
+              "formatVersion": 1,
+              "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+              "producedOrReused": "produced",
+              "producerId": "orchestration.installed",
+              "profileId": "sarga.blender.tool",
+              "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.3",
+              "sourceRefs": [],
+              "stageId": "build-scene/materialize",
+              "targetId": ":main",
+              "uri": "file:///course-review/build/sarga/executions/pl-12a3e7c4b7c916725c8c2cbf9138987e4d6475735501f91dd74cd3255a22/accepted/artifacts/bundle/content/",
+              "workflow": {
+                "directory": true,
+                "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+                "outputId": "bundle",
+                "pipelineRef": ":review-frame",
+                "producerReceiptSha256": "4bff282d8c3675f6f4ee54654b8d4de1639e3763c6d36b9d4236cec7f16f8341"
+              }
+            }
+          ],
+          "stageId": "build-scene/materialize",
+          "state": "completed"
+        },
+        {
+          "diagnostics": [],
+          "receipts": [
+            {
+              "dependencyReceiptIds": [
+                "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.3"
+              ],
+              "digest": "be75ac9a396c5e81c96515a2a7a7ddf6e9082c4e32c28de3dd88c8b47da16ccc",
+              "format": "sarga.blender.rendered-frame-files",
+              "formatVersion": 1,
+              "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+              "producedOrReused": "produced",
+              "producerId": "orchestration.installed",
+              "profileId": "sarga.blender.render-tool",
+              "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.4",
+              "sourceRefs": [],
+              "stageId": "render-review/render",
+              "targetId": ":main",
+              "uri": "file:///course-review/build/sarga/runs/pl-0a10696f821c92d8add048e768c45688207ad3f8b4ea3610595efb9aad48/0642e07c-150a-4d2f-b847-c38abfcfb947/bundle/",
+              "workflow": {
+                "directory": true,
+                "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+                "outputId": "bundle",
+                "pipelineRef": ":review-frame"
+              }
+            }
+          ],
+          "stageId": "render-review/render",
+          "state": "completed"
+        }
+      ]
+    },
+    "schemaVersion": 1,
+    "status": "ok",
+    "type": "terminal"
+  }
+]

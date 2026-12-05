@@ -1,0 +1,141 @@
+# Debugger observation and editor handoff
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkNativeDebugger: "SdkNativeDebugger" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ launch(request) → Operation<DebugSnapshot>": ""
+  "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ observe(session) → Operation<DebugSnapshot>": ""
+  "+ command(command) → Result<DebugSnapshot>": ""
+  "+ detach(run) → Result<Unit>": ""
+  "+ checkManagedAttach(target, destinationId) → Result<Unit>": ""
+}
+
+SdkRunBinding: "SdkRunBinding" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ binding() → Map<String, String>": ""
+  "+ approval(planId, planRevision) → Map<String, String>": ""
+  "+ reviewAttachment(binding) → Result<Map>": ""
+  "+ requests: SdkIdeRequests": ""
+  "+ world: String?": ""
+  "- native: SdkRuntimeBinding?": ""
+}
+
+SdkDebugSession: "SdkDebugSession" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ initial: DebugSnapshot": ""
+  "- current: DebugSnapshot": ""
+  "- after: Long": ""
+  "+ command(command) → Result<DebugSnapshot>": ""
+  "+ observe(operation, finished) → Result<DebugSnapshot>": ""
+  "+ detach() → Result<Unit>": ""
+}
+
+SdkDebugPage: "SdkDebugPage" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ events: List<JsonNode>": ""
+  "+ afterSequence: Long": ""
+  "+ terminal: Boolean": ""
+}
+
+SdkRunReview: "SdkRunReview" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ hostSession, hostGeneration, sdkRevision": ""
+  "+ graphRevision, planId, planRevision": ""
+  "+ buildFingerprint": ""
+}
+
+DebugCheckpoint: "DebugCheckpoint" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ sequence, kind, boundary": ""
+  "+ stage, invocation, phase": ""
+  "+ sources: List<DebugSourceEvidence>": ""
+}
+
+DebugSourceEvidence: "DebugSourceEvidence" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ unitId, nativeInputId, generatedDigest": ""
+  "+ firstLine, lastLine": ""
+  "+ authoredFile, authoredLine, authoredColumn": ""
+}
+
+SdkNativeDebugger -> SdkRunBinding: "selects run"
+SdkNativeDebugger -> SdkDebugSession: "tracks or adopts the exact live session"
+SdkRunBinding -> SdkRunReview: "reuses owning CLI session"
+SdkDebugSession -> SdkDebugPage: "validates ordered pages"
+SdkDebugPage -> DebugCheckpoint: "projects SDK evidence"
+DebugCheckpoint -> DebugSourceEvidence: "carries"
+
+SdkDebugControls: "SdkDebugControls" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ capabilities(native) → CapabilitySet": ""
+  "+ apply(current, command) → Result<DebugSnapshot>": ""
+}
+
+SdkDebugReplies: "SdkDebugReplies" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ decode(current, command, action, reply) → DebugSnapshot": ""
+}
+
+SdkDebugSources: "SdkDebugSources" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(record) → SdkDebugLocation": ""
+}
+
+SdkDebugLocation: "SdkDebugLocation" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ native, authored, mapping, evidence": ""
+}
+
+SdkEditorDocument: "SdkEditorDocument" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ readSaved(root, uri, expectedDigest)": ""
+  "+ point(line, column), span(record), wireRange(range)": ""
+}
+SdkDebugSession -> SdkDebugControls: "validates stop and forwards control"
+SdkDebugControls -> SdkDebugReplies: "projects SDK reply"
+SdkDebugControls -> SdkEditorDocument: "pins breakpoint source"
+SdkDebugReplies -> SdkDebugSources: "resolves native source evidence"
+SdkDebugSources -> SdkEditorDocument: "verifies saved bytes"
+SdkDebugSources -> SdkDebugLocation: "returns"
+
+SdkDebugRoute: "SdkDebugRoute" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ launch(request)": ""
+  "+ attach(request)": ""
+  "- owner(run)": ""
+}
+
+SdkDebugLaunch: "SdkDebugLaunch" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ start(request, operation, accept)": ""
+  "- runRef(selection, operation, binding)": ""
+}
+
+SdkNativeRunTracker: "SdkNativeRunTracker" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ record(run, review)": ""
+  "+ find(run)": ""
+  "+ clear()": ""
+}
+SdkDebugRoute -> SdkNativeDebugger: "binds the selected SDK"
+SdkNativeDebugger -> SdkDebugLaunch: "admits an interactive launch"
+SdkDebugLaunch -> SdkRunBinding: "verifies native run identity"
+SdkDebugLaunch -> SdkNativeRunTracker: "retains run control"

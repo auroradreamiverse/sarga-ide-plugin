@@ -1,0 +1,77 @@
+# Public CLI pipeline operations
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkPipelineProvider: "SdkPipelineProvider" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ discover(query) → Result<Page<PipelineEntry>>": ""
+  "+ graph(request) → Result<PipelineGraph>": ""
+  "+ run(request) → Operation<PipelineRun>": ""
+}
+
+SdkPipelineCatalogue: "SdkPipelineCatalogue" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- projectRoot: Path?": ""
+  "+ page(target, term, cursor, execute) → Result<Page<PipelineEntry>>": ""
+  "+ find(target, id, execute) → Result<PipelineEntry?>": ""
+  "+ revision(root) → String": ""
+}
+
+SdkBuildScope: "«record»\nSdkBuildScope" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ root: Path": ""
+  "+ resolve(target) → SdkBuildScope": ""
+}
+
+SdkPipelineGraphReader: "SdkPipelineGraphReader" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(file, ref) → PipelineGraph": ""
+}
+
+SdkCataloguePage: "«record»\nSdkCataloguePage" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ rows: List<JsonNode>": ""
+  "+ pageCount: Int": ""
+  "+ totalCount: Long": ""
+  "+ read(output, page, message) → SdkCataloguePage": ""
+}
+
+SdkResolvedPipeline: "SdkResolvedPipeline" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ scope(request) → SdkBuildScope?": ""
+  "+ graph(scope, request) → Result<PipelineGraph>": ""
+  "+ run(scope, request, operation, sourceCurrent) → Result<PipelineRun>": ""
+  "- pipelineRequests(scope, request) → SdkIdeRequests": ""
+}
+
+SdkResolvedPipelineGraph: "SdkResolvedPipelineGraph" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ add(page)": ""
+  "+ build(revision, inputRevision, profile) → PipelineGraph": ""
+}
+
+SdkPipelineRunEvents: "SdkPipelineRunEvents" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ event(envelope)": ""
+  "+ finish(completion) → Result<PipelineRun>": ""
+  "- readCompletion(result, succeeded)": ""
+  "- rememberReceipt(stage, phase, receipt)": ""
+}
+
+SdkPipelineProvider -> SdkResolvedPipeline: "loads and runs the reviewed graph"
+SdkResolvedPipeline -> SdkResolvedPipelineGraph: "projects SDK graph pages"
+SdkResolvedPipeline -> SdkPipelineRunEvents: "observes the reviewed stage or graph"
+SdkPipelineProvider -> SdkBuildScope: "resolves the target's Sarga project"
+SdkPipelineProvider -> SdkPipelineCatalogue: "lists and checks registrations in that project"
+SdkPipelineProvider -> SdkPipelineGraphReader: "projects canonical YAML"
+SdkPipelineCatalogue -> SdkBuildScope: "selects the owning project"
+SdkPipelineCatalogue -> SdkCataloguePage: "validates pagination"

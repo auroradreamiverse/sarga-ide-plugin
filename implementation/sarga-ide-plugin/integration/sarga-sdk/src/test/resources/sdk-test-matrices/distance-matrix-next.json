@@ -1,0 +1,132 @@
+{
+  "cells": [
+    {
+      "attempts": [
+        {
+          "attemptId": "98963f1e-3c24-426c-afab-43c3fe8972be.3bc2c94c7e988378bbedfeb8c9d094ef62f6e696bb3927abe84ba03e2270ac4f",
+          "operationId": "98963f1e-3c24-426c-afab-43c3fe8972be",
+          "outcome": {
+            "assertions": [
+              {
+                "id": "length",
+                "message": "actual 2.5 m, expected 2.5 m",
+                "passed": true
+              }
+            ],
+            "caseId": "correct-distance",
+            "cellId": "3bc2c94c7e988378bbedfeb8c9d094ef62f6e696bb3927abe84ba03e2270ac4f",
+            "destinationId": "local-desktop",
+            "diagnostics": [],
+            "elapsedMillis": 5675,
+            "logs": [
+              "file:///recorded/distance/.sarga-local/test-evidence/98963f1e-3c24-426c-afab-43c3fe8972be/3bc2c94c7e988378bbedfeb8c9d094ef62f6e696bb3927abe84ba03e2270ac4f/stdout.utf8",
+              "file:///recorded/distance/.sarga-local/test-evidence/98963f1e-3c24-426c-afab-43c3fe8972be/3bc2c94c7e988378bbedfeb8c9d094ef62f6e696bb3927abe84ba03e2270ac4f/stderr.utf8"
+            ],
+            "receipts": [
+              {
+                "dependencyReceiptIds": [
+                  "b49e116f-de8c-468f-a59c-9dd225d0875e.compile"
+                ],
+                "digest": "10219810440083996e6a0418b62d124175ee9256e7e30b9d66d29dd968644c1d",
+                "directory": true,
+                "format": "sarga-test-cell",
+                "formatVersion": 1,
+                "measurements": {
+                  "device": "local-desktop",
+                  "inputDigest": "f88710e51c1a78766d3a047bfa4ce1a8eecc2662cbe698069d24607ed2580ded",
+                  "metrics": [
+                    {
+                      "definition": "test-cell-wall-time-v1",
+                      "metricId": "test-cell-elapsed",
+                      "unit": "ms",
+                      "value": "5675"
+                    }
+                  ],
+                  "platform": "Mac OS X/aarch64",
+                  "roleId": "main",
+                  "settings": {
+                    "case": "correct-distance",
+                    "mode": "local-jvm",
+                    "selectionRevision": "4e6312f32b15d3f675a7279494e192458ec99e1402175c47f50798b85e91e625",
+                    "toolchain": "jvm"
+                  }
+                },
+                "operationId": "98963f1e-3c24-426c-afab-43c3fe8972be",
+                "producedOrReused": "produced",
+                "producerId": "sarga.tests.installed",
+                "profileId": "local-jvm",
+                "receiptId": "98963f1e-3c24-426c-afab-43c3fe8972be.3bc2c94c7e988378bbedfeb8c9d094ef62f6e696bb3927abe84ba03e2270ac4f",
+                "sourceRefs": [],
+                "stageId": "test",
+                "targetId": ":smoke",
+                "toolchainId": "jvm",
+                "uri": "file:///recorded/distance/.sarga-local/test-evidence/98963f1e-3c24-426c-afab-43c3fe8972be/3bc2c94c7e988378bbedfeb8c9d094ef62f6e696bb3927abe84ba03e2270ac4f/",
+                "variantId": "jvm"
+              }
+            ],
+            "roleId": "main",
+            "source": {
+              "column": null,
+              "file": "src/test/sarga/example/Smoke.sarga",
+              "line": null
+            },
+            "status": "passed",
+            "suiteId": "units"
+          }
+        }
+      ],
+      "cellId": "3bc2c94c7e988378bbedfeb8c9d094ef62f6e696bb3927abe84ba03e2270ac4f",
+      "retryEligible": false
+    }
+  ],
+  "matrixId": "98963f1e-3c24-426c-afab-43c3fe8972be",
+  "matrixReceipt": {
+    "dependencyReceiptIds": [
+      "b49e116f-de8c-468f-a59c-9dd225d0875e.compile",
+      "98963f1e-3c24-426c-afab-43c3fe8972be.22c8fa96fad6a3e5483c8c064d63506c883c6dfdfb566221419b8d0b6aa91b4c",
+      "98963f1e-3c24-426c-afab-43c3fe8972be.3bc2c94c7e988378bbedfeb8c9d094ef62f6e696bb3927abe84ba03e2270ac4f"
+    ],
+    "digest": "4124a88de32611dded393b1cdc61634b5f240e1600c337692f8ea3773d7dd70b",
+    "directory": true,
+    "format": "sarga-test-matrix",
+    "formatVersion": 1,
+    "operationId": "98963f1e-3c24-426c-afab-43c3fe8972be",
+    "producedOrReused": "produced",
+    "producerId": "sarga.tests.installed",
+    "profileId": "local-jvm",
+    "receiptId": "98963f1e-3c24-426c-afab-43c3fe8972be.matrix",
+    "sourceRefs": [],
+    "stageId": "test-matrix",
+    "targetId": ":smoke",
+    "toolchainId": "jvm",
+    "uri": "file:///recorded/distance/.sarga-local/test-evidence/98963f1e-3c24-426c-afab-43c3fe8972be/matrix/",
+    "variantId": "jvm"
+  },
+  "originalSelection": {
+    "build": {
+      "digest": "f88710e51c1a78766d3a047bfa4ce1a8eecc2662cbe698069d24607ed2580ded",
+      "receiptId": "b49e116f-de8c-468f-a59c-9dd225d0875e.compile"
+    },
+    "caseIds": [
+      "correct-distance",
+      "incorrect-distance"
+    ],
+    "choiceIds": [
+      "bb27984c3d0c23516510a4f72eadd2b6cfbe5a8fd4b6bf252f103a83c31133bc",
+      "af16b21eb695afa31ff44c2a5be5d7cbaa9cf10f9dd31fa73182ccbf871797a8"
+    ],
+    "destinationIds": [
+      "local-desktop"
+    ],
+    "mode": "local-jvm",
+    "roleIds": [
+      "main"
+    ],
+    "selectionRevision": "4e6312f32b15d3f675a7279494e192458ec99e1402175c47f50798b85e91e625",
+    "settings": {},
+    "toolchainId": "jvm",
+    "toolchainRevision": "abaadd072fd847b9cc7d91acb1d51fd1e8fd3affa2ba4c1b191e4f4bfcadd459"
+  },
+  "retryPrerequisites": [],
+  "selectionRevision": "4e6312f32b15d3f675a7279494e192458ec99e1402175c47f50798b85e91e625"
+}

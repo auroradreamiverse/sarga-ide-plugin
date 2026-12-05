@@ -1,0 +1,275 @@
+[
+  {
+    "diagnostics": [],
+    "logRefs": [],
+    "operationId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd",
+    "receiptIds": [],
+    "receipts": [],
+    "requestId": "build-events",
+    "schemaVersion": 1,
+    "sequence": 1,
+    "stageId": "compile",
+    "state": "started",
+    "type": "event"
+  },
+  {
+    "diagnostics": [],
+    "logRefs": [],
+    "operationId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd",
+    "receiptIds": [
+      "a28c543e-c099-4a61-9eca-a8f5a93bb7cd.compile"
+    ],
+    "receipts": [
+      {
+        "dependencyReceiptIds": [],
+        "digest": "d53ae9b2b9dedd48603cf87a8bfa50df6148afbea7bff538817bc2d21bee2c87",
+        "format": "jvm-class-archive",
+        "formatVersion": 1,
+        "operationId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd",
+        "producedOrReused": "produced",
+        "producerId": "sarga.compilation.installed",
+        "profileId": "local-jvm",
+        "receiptId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd.compile",
+        "sourceRefs": [],
+        "stageId": "compile",
+        "targetId": ":course",
+        "toolchainId": "jvm",
+        "uri": "file:///observed-course/classes.jar",
+        "variantId": "jvm"
+      }
+    ],
+    "requestId": "build-events",
+    "schemaVersion": 1,
+    "sequence": 2,
+    "stageId": "compile",
+    "state": "completed",
+    "type": "event"
+  },
+  {
+    "diagnostics": [],
+    "logRefs": [],
+    "operationId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd",
+    "receiptIds": [],
+    "receipts": [],
+    "requestId": "build-events",
+    "schemaVersion": 1,
+    "sequence": 3,
+    "stageId": "package",
+    "state": "started",
+    "type": "event"
+  },
+  {
+    "diagnostics": [],
+    "logRefs": [],
+    "operationId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd",
+    "receiptIds": [
+      "a28c543e-c099-4a61-9eca-a8f5a93bb7cd.package"
+    ],
+    "receipts": [
+      {
+        "dependencyReceiptIds": [
+          "a28c543e-c099-4a61-9eca-a8f5a93bb7cd.compile"
+        ],
+        "digest": "de04dff9bd0c62ac23014be06b16cf312f266fba446e7645c0dd917c7382eb05",
+        "format": "sarga-plan-archive",
+        "formatVersion": 1,
+        "launch": {
+          "abi": "aarch64",
+          "buildFingerprint": "5646f6936e48fa38f03b7cd6329c65dbb8f158c14ff18a951d8ef2de05055ab4",
+          "destinationClasses": [
+            "desktop"
+          ],
+          "digest": "de04dff9bd0c62ac23014be06b16cf312f266fba446e7645c0dd917c7382eb05",
+          "entryIds": [
+            ":course-play"
+          ],
+          "format": "sarga-plan-archive",
+          "platform": "macos",
+          "receiptId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd.package",
+          "roleIds": [
+            "main"
+          ],
+          "variantId": "jvm"
+        },
+        "operationId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd",
+        "producedOrReused": "produced",
+        "producerId": "sarga.compilation.installed",
+        "profileId": "local-jvm",
+        "receiptId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd.package",
+        "sourceRefs": [],
+        "stageId": "package",
+        "targetId": ":course",
+        "toolchainId": "jvm",
+        "uri": "file:///observed-course/plan.jar",
+        "variantId": "jvm"
+      }
+    ],
+    "requestId": "build-events",
+    "schemaVersion": 1,
+    "sequence": 4,
+    "stageId": "package",
+    "state": "completed",
+    "type": "event"
+  },
+  {
+    "diagnostics": [],
+    "operationId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd",
+    "receiptIds": [
+      "a28c543e-c099-4a61-9eca-a8f5a93bb7cd.compile",
+      "a28c543e-c099-4a61-9eca-a8f5a93bb7cd.package"
+    ],
+    "receipts": [
+      {
+        "dependencyReceiptIds": [],
+        "digest": "d53ae9b2b9dedd48603cf87a8bfa50df6148afbea7bff538817bc2d21bee2c87",
+        "format": "jvm-class-archive",
+        "formatVersion": 1,
+        "operationId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd",
+        "producedOrReused": "produced",
+        "producerId": "sarga.compilation.installed",
+        "profileId": "local-jvm",
+        "receiptId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd.compile",
+        "sourceRefs": [],
+        "stageId": "compile",
+        "targetId": ":course",
+        "toolchainId": "jvm",
+        "uri": "file:///observed-course/classes.jar",
+        "variantId": "jvm"
+      },
+      {
+        "dependencyReceiptIds": [
+          "a28c543e-c099-4a61-9eca-a8f5a93bb7cd.compile"
+        ],
+        "digest": "de04dff9bd0c62ac23014be06b16cf312f266fba446e7645c0dd917c7382eb05",
+        "format": "sarga-plan-archive",
+        "formatVersion": 1,
+        "launch": {
+          "abi": "aarch64",
+          "buildFingerprint": "5646f6936e48fa38f03b7cd6329c65dbb8f158c14ff18a951d8ef2de05055ab4",
+          "destinationClasses": [
+            "desktop"
+          ],
+          "digest": "de04dff9bd0c62ac23014be06b16cf312f266fba446e7645c0dd917c7382eb05",
+          "entryIds": [
+            ":course-play"
+          ],
+          "format": "sarga-plan-archive",
+          "platform": "macos",
+          "receiptId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd.package",
+          "roleIds": [
+            "main"
+          ],
+          "variantId": "jvm"
+        },
+        "operationId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd",
+        "producedOrReused": "produced",
+        "producerId": "sarga.compilation.installed",
+        "profileId": "local-jvm",
+        "receiptId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd.package",
+        "sourceRefs": [],
+        "stageId": "package",
+        "targetId": ":course",
+        "toolchainId": "jvm",
+        "uri": "file:///observed-course/plan.jar",
+        "variantId": "jvm"
+      }
+    ],
+    "requestId": "build-events",
+    "result": {
+      "operationId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd",
+      "primaryLaunchReceipt": {
+        "abi": "aarch64",
+        "buildFingerprint": "5646f6936e48fa38f03b7cd6329c65dbb8f158c14ff18a951d8ef2de05055ab4",
+        "destinationClasses": [
+          "desktop"
+        ],
+        "digest": "de04dff9bd0c62ac23014be06b16cf312f266fba446e7645c0dd917c7382eb05",
+        "entryIds": [
+          ":course-play"
+        ],
+        "format": "sarga-plan-archive",
+        "platform": "macos",
+        "receiptId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd.package",
+        "roleIds": [
+          "main"
+        ],
+        "variantId": "jvm"
+      },
+      "stages": [
+        {
+          "diagnostics": [],
+          "kind": "compile",
+          "receipts": [
+            {
+              "dependencyReceiptIds": [],
+              "digest": "d53ae9b2b9dedd48603cf87a8bfa50df6148afbea7bff538817bc2d21bee2c87",
+              "format": "jvm-class-archive",
+              "formatVersion": 1,
+              "operationId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd",
+              "producedOrReused": "produced",
+              "producerId": "sarga.compilation.installed",
+              "profileId": "local-jvm",
+              "receiptId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd.compile",
+              "sourceRefs": [],
+              "stageId": "compile",
+              "targetId": ":course",
+              "toolchainId": "jvm",
+              "uri": "file:///observed-course/classes.jar",
+              "variantId": "jvm"
+            }
+          ],
+          "stageId": "compile",
+          "state": "completed"
+        },
+        {
+          "diagnostics": [],
+          "kind": "package",
+          "receipts": [
+            {
+              "dependencyReceiptIds": [
+                "a28c543e-c099-4a61-9eca-a8f5a93bb7cd.compile"
+              ],
+              "digest": "de04dff9bd0c62ac23014be06b16cf312f266fba446e7645c0dd917c7382eb05",
+              "format": "sarga-plan-archive",
+              "formatVersion": 1,
+              "launch": {
+                "abi": "aarch64",
+                "buildFingerprint": "5646f6936e48fa38f03b7cd6329c65dbb8f158c14ff18a951d8ef2de05055ab4",
+                "destinationClasses": [
+                  "desktop"
+                ],
+                "digest": "de04dff9bd0c62ac23014be06b16cf312f266fba446e7645c0dd917c7382eb05",
+                "entryIds": [
+                  ":course-play"
+                ],
+                "format": "sarga-plan-archive",
+                "platform": "macos",
+                "receiptId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd.package",
+                "roleIds": [
+                  "main"
+                ],
+                "variantId": "jvm"
+              },
+              "operationId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd",
+              "producedOrReused": "produced",
+              "producerId": "sarga.compilation.installed",
+              "profileId": "local-jvm",
+              "receiptId": "a28c543e-c099-4a61-9eca-a8f5a93bb7cd.package",
+              "sourceRefs": [],
+              "stageId": "package",
+              "targetId": ":course",
+              "toolchainId": "jvm",
+              "uri": "file:///observed-course/plan.jar",
+              "variantId": "jvm"
+            }
+          ],
+          "stageId": "package",
+          "state": "completed"
+        }
+      ]
+    },
+    "schemaVersion": 1,
+    "status": "ok",
+    "type": "terminal"
+  }
+]

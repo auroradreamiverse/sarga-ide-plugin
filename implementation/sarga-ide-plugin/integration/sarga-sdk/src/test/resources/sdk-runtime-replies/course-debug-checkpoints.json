@@ -1,0 +1,49 @@
+[
+  {
+    "boundary": "execution",
+    "diagnostics": [],
+    "kind": "configuration",
+    "requestId": "debug-page-paused",
+    "runId": "b8eff9fa-92c5-4150-a334-46f96befca85",
+    "schemaVersion": 1,
+    "sequence": 1,
+    "sessionId": "c4f3289e-676b-4226-b81b-812acd9740f3",
+    "snapshot": {
+      "boundary": "native",
+      "reason": "exception",
+      "stopRevision": 1,
+      "stoppedThreadId": "1379947"
+    },
+    "type": "event"
+  },
+  {
+    "boundary": "native",
+    "diagnostics": [],
+    "kind": "continued",
+    "processRef": "90426",
+    "requestId": "debug-page-paused",
+    "runId": "b8eff9fa-92c5-4150-a334-46f96befca85",
+    "schemaVersion": 1,
+    "sequence": 2,
+    "sessionId": "c4f3289e-676b-4226-b81b-812acd9740f3",
+    "type": "event"
+  },
+  {
+    "boundary": "native",
+    "diagnostics": [],
+    "kind": "stopped",
+    "processRef": "90426",
+    "requestId": "debug-page-paused",
+    "runId": "b8eff9fa-92c5-4150-a334-46f96befca85",
+    "schemaVersion": 1,
+    "sequence": 3,
+    "sessionId": "c4f3289e-676b-4226-b81b-812acd9740f3",
+    "snapshot": {
+      "boundary": "native",
+      "reason": "exception",
+      "stopRevision": 2,
+      "stoppedThreadId": "1379947"
+    },
+    "type": "event"
+  }
+]

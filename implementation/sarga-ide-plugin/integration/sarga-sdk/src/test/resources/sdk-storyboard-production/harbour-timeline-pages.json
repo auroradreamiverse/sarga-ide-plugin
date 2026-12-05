@@ -1,0 +1,77 @@
+[
+  {
+    "clock": {
+      "originTick": 0,
+      "secondsPerTick": {
+        "denominator": "4",
+        "numerator": "1"
+      }
+    },
+    "items": [
+      {
+        "entryId": "arrival",
+        "kind": "entry",
+        "range": {
+          "endExclusive": 44,
+          "start": 40
+        }
+      },
+      {
+        "entryId": "reaction",
+        "kind": "entry",
+        "range": {
+          "endExclusive": 48,
+          "start": 44
+        }
+      }
+    ],
+    "nextCursor": "71958af641d04caf0014a8227a1e1a65020bb288918b4c85bff8b89ed08609e2.2",
+    "revision": "6c3ae5bd079bd21e208e0e4a9f218087218135e778f25388054affc526190951",
+    "selection": {
+      "boardId": "storyboard:harbour-review@1.0.0:4bb0162c708e14482e89f3b1dde7c90c99074758c13ba236d3a631d181540db5",
+      "boardRevision": "48c24a2605243906e88aa50d996add3e022376928c25d94095b971e6f89b44f0",
+      "profileDigest": "0c9899015a332fb23c6cb232ca9c6ff81e7f73669f0d7f0a8967f83d5b64ad12",
+      "profileId": "review-playback",
+      "profileRevision": "5b153b746fa4db6318127bb95350cad9a2245357c7e0893d65532194e7b07af1",
+      "sourceDigest": "43fdbb424ee92c653f614f998065f9d8bc90a0493b3a2fbb6125ab606722bb91",
+      "timelineDigest": "01fc51a5fb5cb0be4a16c834bacb7cb84422dbad9b4c41a618be41241007fcc9"
+    }
+  },
+  {
+    "clock": {
+      "originTick": 0,
+      "secondsPerTick": {
+        "denominator": "4",
+        "numerator": "1"
+      }
+    },
+    "items": [
+      {
+        "cueId": "voice",
+        "durationTicks": 4,
+        "entryId": "reaction",
+        "kind": "cue",
+        "tick": 45,
+        "trackId": "reading"
+      },
+      {
+        "entryId": "return",
+        "kind": "entry",
+        "range": {
+          "endExclusive": 52,
+          "start": 48
+        }
+      }
+    ],
+    "revision": "6c3ae5bd079bd21e208e0e4a9f218087218135e778f25388054affc526190951",
+    "selection": {
+      "boardId": "storyboard:harbour-review@1.0.0:4bb0162c708e14482e89f3b1dde7c90c99074758c13ba236d3a631d181540db5",
+      "boardRevision": "48c24a2605243906e88aa50d996add3e022376928c25d94095b971e6f89b44f0",
+      "profileDigest": "0c9899015a332fb23c6cb232ca9c6ff81e7f73669f0d7f0a8967f83d5b64ad12",
+      "profileId": "review-playback",
+      "profileRevision": "5b153b746fa4db6318127bb95350cad9a2245357c7e0893d65532194e7b07af1",
+      "sourceDigest": "43fdbb424ee92c653f614f998065f9d8bc90a0493b3a2fbb6125ab606722bb91",
+      "timelineDigest": "01fc51a5fb5cb0be4a16c834bacb7cb84422dbad9b4c41a618be41241007fcc9"
+    }
+  }
+]

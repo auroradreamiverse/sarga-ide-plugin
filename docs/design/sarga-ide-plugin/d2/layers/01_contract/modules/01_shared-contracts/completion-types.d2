@@ -6,6 +6,7 @@ direction: down
 CompletionPort: "«interface»\nCompletionPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ catalogueModules(dialect) → Map<String, String>": ""
   "+ complete(context) → Result<CompletionResult>": ""
   "+ resolve(context, id) → Result<CompletionItem>": ""
 }
@@ -31,6 +32,8 @@ SemanticContext: "«record»\nSemanticContext" {
   "+ symbols: List<CompletionItem>": ""
   "+ accessibleExports: Set<String>": ""
   "+ moduleFingerprints: Map<String, String>": ""
+  "+ catalogueDiagnostics: List<Diagnostic>": ""
+  "+ catalogueResultTypes: Map<String, String>": ""
 }
 
 CompletionItem: "«record»\nCompletionItem" {

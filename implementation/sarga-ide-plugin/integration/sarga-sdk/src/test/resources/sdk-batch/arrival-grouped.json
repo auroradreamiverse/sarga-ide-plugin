@@ -1,0 +1,154 @@
+{
+  "source": "{\n  \"schemaVersion\": 2,\n  \"id\": \"neutral-unreal-sequence\",\n  \"revision\": \"1\",\n  \"kind\": \"storyboard\",\n  \"context\": {\n    \"type\": {\n      \"id\": \"sarga.storyboard.narrative-sequence\",\n      \"version\": 1\n    },\n    \"subject\": {\n      \"namespace\": \"beaconrun.replay\",\n      \"id\": \"neutral-stage\",\n      \"version\": \"1\"\n    },\n    \"aspect\": \"production\",\n    \"spec\": {\n      \"type\": \"sarga.storyboard.narrative-sequence-spec@1\",\n      \"value\": {\n        \"views\": [\n          {\n            \"id\": \"overhead\",\n            \"entryId\": \"arrival\",\n            \"role\": \"plan\",\n            \"partId\": null,\n            \"variantId\": null\n          }\n        ],\n        \"requiredViews\": [\n          \"plan\"\n        ],\n        \"shotLinks\": [],\n        \"continuityLinks\": [],\n        \"directionRefs\": []\n      }\n    },\n    \"relations\": []\n  },\n  \"metadata\": {\n    \"title\": \"Arrival\",\n    \"description\": \"First shot of the neutral Unreal sequence\",\n    \"revision\": \"1\"\n  },\n  \"images\": [\n    {\n      \"id\": \"course\",\n      \"resource\": {\n        \"rootId\": \"main\",\n        \"path\": \"course.png\"\n      }\n    }\n  ],\n  \"panels\": [\n    {\n      \"tag\": \"image\",\n      \"id\": \"course-panel\",\n      \"image\": \"course\",\n      \"hold\": {\n        \"tag\": \"unspecified\"\n      },\n      \"notes\": {\n        \"action\": \"Hold on a lit cube.\",\n        \"camera\": \"Fixed camera\",\n        \"caption\": \"Arrival\",\n        \"framing\": \"Wide\"\n      },\n      \"annotations\": [],\n      \"directions\": [],\n      \"dialogueLinks\": [],\n      \"audioCues\": []\n    }\n  ],\n  \"entries\": [\n    {\n      \"id\": \"arrival\",\n      \"panel\": \"course-panel\",\n      \"placement\": null,\n      \"directions\": []\n    },\n    {\n      \"id\": \"arrival-pickup\",\n      \"panel\": \"course-panel\",\n      \"placement\": null,\n      \"directions\": []\n    }\n  ],\n  \"order\": [\n    \"arrival\",\n    \"arrival-pickup\"\n  ],\n  \"groups\": [\n    {\n      \"id\": \"arrival-sequence\",\n      \"title\": \"Arrival sequence\",\n      \"parent\": null,\n      \"members\": [\n        \"arrival\"\n      ],\n      \"description\": \"Storyboard shots for the Course introduction.\"\n    },\n    {\n      \"id\": \"arrival-pickups\",\n      \"title\": \"Pickup shots\",\n      \"parent\": \"arrival-sequence\",\n      \"members\": [\n        \"arrival-pickup\"\n      ],\n      \"description\": \"Alternate framing of the Arrival shot.\"\n    }\n  ],\n  \"directions\": [],\n  \"playback\": {\n    \"holdOverrides\": [],\n    \"cueOverrides\": [],\n    \"tag\": \"static\"\n  },\n  \"timeline\": null\n}\n",
+  "items": [
+    {
+      "boardId": "storyboard:neutral-unreal-sequence@1:87e12e56721530ec6f5791bb9f664b43f81a9fcdf8d5d4ecc6c1851c1f2ce865",
+      "boardRevision": "da249e56df9f74006ea0f85b1ab1ecfcb6ef100009d5fa00e19c475a25c5f7b6",
+      "boardType": "sarga.storyboard.narrative-sequence",
+      "childCount": 2,
+      "declared": {
+        "sourceKind": "authored"
+      },
+      "entryId": "storyboard:neutral-unreal-sequence@1:87e12e56721530ec6f5791bb9f664b43f81a9fcdf8d5d4ecc6c1851c1f2ce865",
+      "entryRevision": "401b30ea68626194dbbee529316235def4b835a5f9489c87ba947ed49736974b",
+      "kind": "board",
+      "libraryId": "qualification.boards",
+      "mediaReceipts": [],
+      "orderedChildren": [
+        "arrival-sequence"
+      ],
+      "savedPreview": {
+        "path": "course.png",
+        "root": "src/main/resources",
+        "type": "image/png"
+      },
+      "source": {
+        "digest": "da249e56df9f74006ea0f85b1ab1ecfcb6ef100009d5fa00e19c475a25c5f7b6",
+        "kind": "authored",
+        "path": "src/main/storyboards/route.json",
+        "targetId": ":boards"
+      },
+      "subject": "beaconrun.replay:neutral-stage@1",
+      "title": "Arrival"
+    },
+    {
+      "boardId": "storyboard:neutral-unreal-sequence@1:87e12e56721530ec6f5791bb9f664b43f81a9fcdf8d5d4ecc6c1851c1f2ce865",
+      "boardRevision": "da249e56df9f74006ea0f85b1ab1ecfcb6ef100009d5fa00e19c475a25c5f7b6",
+      "boardType": "sarga.storyboard.narrative-sequence",
+      "childCount": 2,
+      "declared": {
+        "id": "arrival-sequence",
+        "parent": null,
+        "title": "Arrival sequence"
+      },
+      "entryId": "arrival-sequence",
+      "entryRevision": "386a9b148aa13cfda6e9533a1c768299fd47ec8cac1a0871932ae1e193ee7486",
+      "kind": "group",
+      "libraryId": "qualification.boards",
+      "mediaReceipts": [],
+      "orderedChildren": [
+        "arrival-pickups",
+        "arrival"
+      ],
+      "source": {
+        "digest": "da249e56df9f74006ea0f85b1ab1ecfcb6ef100009d5fa00e19c475a25c5f7b6",
+        "kind": "authored",
+        "path": "src/main/storyboards/route.json",
+        "targetId": ":boards"
+      },
+      "subject": "beaconrun.replay:neutral-stage@1",
+      "title": "Arrival sequence"
+    },
+    {
+      "boardId": "storyboard:neutral-unreal-sequence@1:87e12e56721530ec6f5791bb9f664b43f81a9fcdf8d5d4ecc6c1851c1f2ce865",
+      "boardRevision": "da249e56df9f74006ea0f85b1ab1ecfcb6ef100009d5fa00e19c475a25c5f7b6",
+      "boardType": "sarga.storyboard.narrative-sequence",
+      "childCount": 1,
+      "declared": {
+        "id": "arrival-pickups",
+        "parent": "arrival-sequence",
+        "title": "Pickup shots"
+      },
+      "entryId": "arrival-pickups",
+      "entryRevision": "0ca96a15b63f559eee72be220e737f6a1150ce0af80c6fe827ab847738d1c53d",
+      "kind": "group",
+      "libraryId": "qualification.boards",
+      "mediaReceipts": [],
+      "orderedChildren": [
+        "arrival-pickup"
+      ],
+      "source": {
+        "digest": "da249e56df9f74006ea0f85b1ab1ecfcb6ef100009d5fa00e19c475a25c5f7b6",
+        "kind": "authored",
+        "path": "src/main/storyboards/route.json",
+        "targetId": ":boards"
+      },
+      "subject": "beaconrun.replay:neutral-stage@1",
+      "title": "Pickup shots"
+    },
+    {
+      "boardId": "storyboard:neutral-unreal-sequence@1:87e12e56721530ec6f5791bb9f664b43f81a9fcdf8d5d4ecc6c1851c1f2ce865",
+      "boardRevision": "da249e56df9f74006ea0f85b1ab1ecfcb6ef100009d5fa00e19c475a25c5f7b6",
+      "boardType": "sarga.storyboard.narrative-sequence",
+      "childCount": 0,
+      "declared": {
+        "cues": [],
+        "directionDigests": [],
+        "hold": {
+          "tag": "unspecified"
+        }
+      },
+      "entryId": "arrival",
+      "entryRevision": "c4beade3047c1b2e7ff6970d1a7041b7f42131a53f63f727251856a37cb94166",
+      "kind": "panel",
+      "libraryId": "qualification.boards",
+      "mediaReceipts": [],
+      "orderedChildren": [],
+      "savedPreview": {
+        "path": "course.png",
+        "root": "src/main/resources",
+        "type": "image/png"
+      },
+      "source": {
+        "digest": "da249e56df9f74006ea0f85b1ab1ecfcb6ef100009d5fa00e19c475a25c5f7b6",
+        "kind": "authored",
+        "path": "src/main/storyboards/route.json",
+        "targetId": ":boards"
+      },
+      "subject": "beaconrun.replay:neutral-stage@1",
+      "title": "Arrival"
+    },
+    {
+      "boardId": "storyboard:neutral-unreal-sequence@1:87e12e56721530ec6f5791bb9f664b43f81a9fcdf8d5d4ecc6c1851c1f2ce865",
+      "boardRevision": "da249e56df9f74006ea0f85b1ab1ecfcb6ef100009d5fa00e19c475a25c5f7b6",
+      "boardType": "sarga.storyboard.narrative-sequence",
+      "childCount": 0,
+      "declared": {
+        "cues": [],
+        "directionDigests": [],
+        "hold": {
+          "tag": "unspecified"
+        }
+      },
+      "entryId": "arrival-pickup",
+      "entryRevision": "e12de495784251a519d4b9cb3b0f7fcbf459257e539337470dd2d366dfd2caa9",
+      "kind": "panel",
+      "libraryId": "qualification.boards",
+      "mediaReceipts": [],
+      "orderedChildren": [],
+      "savedPreview": {
+        "path": "course.png",
+        "root": "src/main/resources",
+        "type": "image/png"
+      },
+      "source": {
+        "digest": "da249e56df9f74006ea0f85b1ab1ecfcb6ef100009d5fa00e19c475a25c5f7b6",
+        "kind": "authored",
+        "path": "src/main/storyboards/route.json",
+        "targetId": ":boards"
+      },
+      "subject": "beaconrun.replay:neutral-stage@1",
+      "title": "Arrival"
+    }
+  ]
+}

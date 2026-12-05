@@ -1,0 +1,20 @@
+{
+  "status": "rejected",
+  "diagnostics": [
+    {
+      "category": "missingPrerequisite",
+      "code": "PROJECT_DECLARATIONS_REQUIRED",
+      "message": "Publish an authored project declaration using project.plan (publishDeclarations) and reviewed project.apply.",
+      "resolution": {
+        "actionId": "project.declarations.publish",
+        "ownerId": "sarga.project-initializer",
+        "requiredSelection": {
+          "expectedDigest": "<SHA-256 of the declaration file>",
+          "kind": "publishDeclarations",
+          "sourcePath": "<workspace-relative declaration file>"
+        },
+        "sdkOperation": "project.plan"
+      }
+    }
+  ]
+}

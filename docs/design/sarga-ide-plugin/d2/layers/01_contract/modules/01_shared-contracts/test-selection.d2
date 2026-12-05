@@ -20,6 +20,8 @@ TestCaseRef: "«record»\nTestCaseRef" {
   "+ target: TargetRef": ""
   "+ roles: List<String>": ""
   "+ source: SourceSpan?": ""
+  "+ gradleTask: String?": ""
+  "+ native: NativeTestCase?": ""
 }
 
 TestRunRequest: "«record»\nTestRunRequest" {
@@ -29,6 +31,9 @@ TestRunRequest: "«record»\nTestRunRequest" {
   "+ build: ArtefactRef?": ""
   "+ destinations: List<RunDestination>": ""
   "+ grant: ActionGrant": ""
+  "+ mode: String?": ""
+  "+ roleIds: List<String>": ""
+  "+ choiceIds: List<String>": ""
 }
 
 TestCaseResult: "«record»\nTestCaseResult" {
@@ -41,6 +46,9 @@ TestCaseResult: "«record»\nTestCaseResult" {
   "+ duration: Duration?": ""
   "+ diagnostics: List<Diagnostic>": ""
   "+ evidence: List<ArtefactRef>": ""
+  "+ taskPhase: OperationPhase?": ""
+  "+ build: ArtefactRef?": ""
+  "+ native: NativeTestCell?": ""
 }
 
 TestRunResult: "«record»\nTestRunResult" {
@@ -57,3 +65,77 @@ TestRunRequest -> TestCaseRef: "uses" {style.stroke-width: 2}
 TestCaseResult -> TestCaseRef: "uses" {style.stroke-width: 2}
 TestRunResult -> TestRunRequest: "uses" {style.stroke-width: 2}
 TestRunResult -> TestCaseResult: "uses" {style.stroke-width: 2}
+
+NativeTestCase: "NativeTestCase" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ catalogueRevision: String": ""
+  "+ modes: List<String>": ""
+  "+ destinationIds: List<String>": ""
+  "+ eligibleBuildIds: List<String>": ""
+  "+ source: Uri?": ""
+  "+ cellChoices: List<NativeTestChoice>": ""
+  "+ destinations: List<RunDestination>": ""
+}
+
+NativeTestCell: "NativeTestCell" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ matrixId, cellId, selectionRevision": ""
+  "+ roleId, mode, retryOf": ""
+  "+ assertions: List<NativeTestAssertion>": ""
+  "+ logs: List<Uri>": ""
+  "+ matrixReceipt: ArtefactRef?": ""
+  "+ choice: NativeTestChoice?": ""
+}
+
+NativeTestAssertion: "NativeTestAssertion" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ passed: Boolean": ""
+  "+ message: String?": ""
+}
+
+TestCaseRef -> NativeTestCase: "published catalogue"
+TestCaseResult -> NativeTestCell: "native result"
+NativeTestCell -> NativeTestAssertion: "observed assertions"
+
+NativeTestChoice: "NativeTestChoice" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ choiceId: String": ""
+  "+ suiteId: String": ""
+  "+ caseId: String": ""
+  "+ toolchainId: String": ""
+  "+ toolchainRevision: String": ""
+  "+ roleIds: List<String>": ""
+  "+ destinationId: String": ""
+  "+ destinationKind: String": ""
+  "+ evidenceMode: String": ""
+  "+ platform: String": ""
+  "+ abi: String": ""
+  "+ build: NativeTestChoiceBuild": ""
+  "+ availability: String": ""
+  "+ prerequisites: List<Diagnostic>": ""
+}
+
+NativeTestChoiceBuild: "NativeTestChoiceBuild" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ format: String": ""
+  "+ receiptId: String?": ""
+  "+ digest: String?": ""
+}
+NativeTestCase -> NativeTestChoice: "available cells"
+NativeTestChoice -> NativeTestChoiceBuild: "required build"
+
+TestBuildSelection: "TestBuildSelection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ target: TargetRef": ""
+  "+ build: ArtefactRef": ""
+}
+
+TestBuildSelection -> NativeTestCase: "discovers choices for retained build"
+NativeTestCell -> NativeTestChoice: "records selected cell"

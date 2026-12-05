@@ -8,6 +8,8 @@ SdkStoryboardAccess: "«interface»\nSdkStoryboardAccess" {
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
   "+ openBoard(board) → Result<StoryboardView>": ""
+  "+ actions(selection)": ""
+  "+ produce(request)": ""
   "+ run(board, grant) → Operation<List<ArtefactRef>>": ""
 }
 
@@ -25,6 +27,7 @@ SdkTestAccess: "«interface»\nSdkTestAccess" {
   "+ discover(target) → Result<List<TestCaseRef>>": ""
   "+ run(request) → Operation<TestRunResult>": ""
   "+ compare(request) → Result<ComparisonView>": ""
+  "+ retry(request, previous) → Operation<TestRunResult>": ""
 }
 
 SdkDeliveryAccess: "«interface»\nSdkDeliveryAccess" {
@@ -33,4 +36,5 @@ SdkDeliveryAccess: "«interface»\nSdkDeliveryAccess" {
   "+ channels(target) → Result<List<DeliveryChannel>>": ""
   "+ prepare(request) → Result<DeliveryPlan>": ""
   "+ submit(plan, grant) → Operation<DeliveryReceipt>": ""
+  "+ status(receipt) → Result<DeliveryReceipt>": ""
 }

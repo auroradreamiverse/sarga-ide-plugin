@@ -1,0 +1,251 @@
+package aurora.dreamiverse.sarga.ide.adapter.languageserver
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryReceipt
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditorActionSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import com.google.gson.JsonObject
+import org.eclipse.lsp4j.CodeActionContext
+import org.eclipse.lsp4j.CodeActionKind
+import org.eclipse.lsp4j.CodeActionParams
+import org.eclipse.lsp4j.DidCloseTextDocumentParams
+import org.eclipse.lsp4j.DidOpenTextDocumentParams
+import org.eclipse.lsp4j.InitializedParams
+import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.TextDocumentIdentifier
+import org.eclipse.lsp4j.TextDocumentItem
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range as SourceRange
+
+class CourseDeliveryLanguageServerIntegrationTest {
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_LSP_COURSE_PROJECT", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
+    fun reopensTheReviewedCourseDeliveryOnANewLanguageServerConnection() {
+        val course = Path.of(checkNotNull(System.getenv("SARGA_LSP_COURSE_PROJECT"))).toRealPath()
+        lateinit var retained: DeliveryReceipt
+        session { server, editor ->
+            val target = importCourse(server, editor, course)
+            assertCourseQuickFix(server, editor, course, target)
+            val output = buildCoursePlan(server, editor, target)
+            assertCoursePlanProjection(server, output)
+            retained = exportCoursePlan(server, target, output)
+        }
+        session { server, editor ->
+            val target = importCourse(server, editor, course)
+            assertNotEquals(retained.plan.request.target.workspace.id, target.workspace.id)
+            val selection = DeliveryStatusSelection(target, retained)
+            val restored = server.deliveryStatus(selection).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            assertEquals(retained, restored.value)
+            assertNull(restored.operationId)
+            val changed = selection.copy(target = target.copy(graphFingerprint = "previous-course"))
+            val stale = server.deliveryStatus(changed).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            assertNull(stale.value)
+            assertEquals("workspace.target", stale.diagnostics.single().code)
+            val foreign = target.workspace.copy(root = course.resolveSibling("another-course").toUri())
+            val wrongSelections = listOf(target.copy(workspace = foreign), target.copy(target = "editor-preview"))
+            for (wrong in wrongSelections) {
+                val unrelated =
+                    server
+                        .deliveryStatus(selection.copy(target = wrong))
+                        .get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                assertNull(unrelated.value)
+                assertEquals("delivery.target", unrelated.diagnostics.single().code)
+            }
+        }
+    }
+
+    private fun importCourse(
+        server: TestServer,
+        editor: Editor,
+        course: Path,
+    ): TargetRef {
+        val params = initialize(course).apply { capabilities = authoringCapabilities(supportsVersionedEdits = true) }
+        server.initialize(params).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        server.initialized(InitializedParams())
+        val workspace = checkNotNull(editor.changes.next().project).workspace
+        val grant = ActionGrant(workspace, "gradle.import", true, "", "Import Course")
+        val graph = value(server.refresh(WorkflowRequest(grant)).get(COURSE_IMPORT_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        return graph.targets.single { it.ref.target == "course" }.ref
+    }
+
+    private fun assertCourseQuickFix(
+        server: TestServer,
+        editor: Editor,
+        course: Path,
+        target: TargetRef,
+    ) {
+        value(server.selectTarget(target).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        val file = course.resolve("src/main/sarga/example/Course.sarga")
+        val saved = Files.readString(file)
+        val missing = "UnrealTargetSpec"
+        val use = "fun selectTarget(): $missing? = null"
+        val source = "package example\n\n$use\nfun openProject(): UnrealProjectApi? = null\n"
+        val uri = file.toUri().toString()
+        val documents = server.textDocumentService
+        val version = 31
+        documents.didOpen(DidOpenTextDocumentParams(TextDocumentItem(uri, "sarga-kotlin", version, source)))
+        try {
+            assertEquals(version, editor.diagnostics.next().version)
+            verifyUnrealImport(server, uri, version, source, use.indexOf(missing), missing)
+            assertEquals(saved, Files.readString(file))
+        } finally {
+            documents.didClose(DidCloseTextDocumentParams(TextDocumentIdentifier(uri)))
+        }
+    }
+
+    private fun verifyUnrealImport(
+        server: TestServer,
+        uri: String,
+        version: Int,
+        source: String,
+        column: Int,
+        name: String,
+    ) {
+        val offset = source.indexOf(name)
+        val scope = AuthoringEditContextRequest(uri, version, SourceRange(offset, offset + name.length))
+        val analysis = value(server.authoringEditContext(scope).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        val diagnostic = analysis.diagnostics.single { it.code == "UNRESOLVED_REFERENCE" && it.fixIds.isNotEmpty() }
+        val selection =
+            EditorActionSelection(
+                diagnosticId = checkNotNull(diagnostic.diagnosticId),
+                fixId = diagnostic.fixIds.single(),
+            )
+        val range = checkNotNull(diagnostic.authored).range
+        val request = AuthoringEditRequest(uri, version, "quickFix", range, selection)
+        val reviewed = value(server.authoringEditPreview(request).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        val edit =
+            reviewed.edit.documentChanges
+                .single()
+                .left
+        assertEquals(version, edit.textDocument.version)
+        assertTrue(edit.edits.any { "import aurora.dreamiverse.sarga.authoring.unreal.core.$name" in it.left.newText })
+        val location = Range(Position(2, column), Position(2, column + name.length))
+        val params = CodeActionParams(TextDocumentIdentifier(uri), location, CodeActionContext(emptyList()))
+        val service = server.textDocumentService
+        val actions = service.codeAction(params).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        val refactors = CodeActionContext(emptyList(), listOf(CodeActionKind.Refactor))
+        val restricted = CodeActionParams(params.textDocument, location, refactors)
+        assertTrue(service.codeAction(restricted).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS).isEmpty())
+        assertEquals(
+            reviewed.edit,
+            actions.single { it.isRight && it.right.kind == CodeActionKind.QuickFix }.right.edit,
+        )
+    }
+
+    private fun buildCoursePlan(
+        server: TestServer,
+        editor: Editor,
+        target: TargetRef,
+    ): ArtefactRef {
+        val actions = value(server.buildActions(target).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        val action = actions.single { it.id == "plan-archive" }
+        val grant =
+            ActionGrant(target.workspace, action.id, true, action.selectionFingerprint, "Build Course plan archive")
+        val build =
+            BuildRequest(
+                target,
+                action.variant,
+                action.roles.single(),
+                action.platform,
+                action.architecture,
+                action.profile,
+                action.id,
+                grant,
+                action,
+            )
+        val changed = build.copy(target = target.copy(graphFingerprint = "previous-course"))
+        val stale = server.build(WorkflowRequest(changed)).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        assertNull(stale.value)
+        assertEquals("workspace.target", stale.diagnostics.single().code)
+        val completed =
+            server
+                .build(
+                    WorkflowRequest(build, "course-plan"),
+                ).get(COURSE_BUILD_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        assertEquals(OperationPhase.COMPLETED, completed.phase)
+        val event = editor.untilToken("course-plan").value.right as JsonObject
+        assertEquals(completed.operationId, event.get("operationId").asString)
+        val output = value(completed)
+        return (listOfNotNull(output.primary) + output.produced).distinct().single { it.format == "sarga-plan-archive" }
+    }
+
+    private fun assertCoursePlanProjection(
+        server: TestServer,
+        receipt: ArtefactRef,
+    ) {
+        val query = ArtefactProjectionQuery(receipt, "planDeclarations", limit = 50)
+        val current = value(server.projectArtefact(query).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        assertEquals(receipt, current.ref)
+        val projection = checkNotNull(current.projection)
+        assertEquals("planDeclarations", projection.kind)
+        assertTrue(projection.items.any { it.kind == "plan" && it.id.startsWith(":course") })
+
+        val stale = receipt.copy(target = checkNotNull(receipt.target).copy(graphFingerprint = "older-course-graph"))
+        val refused = server.projectArtefact(query.copy(ref = stale)).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        assertNull(refused.value)
+        assertEquals("workspace.target", refused.diagnostics.single().code)
+    }
+
+    private fun exportCoursePlan(
+        server: TestServer,
+        target: TargetRef,
+        receipt: ArtefactRef,
+    ): DeliveryReceipt {
+        val channel =
+            value(server.channels(target).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)).single {
+                "submit" in
+                    it.capabilities.available
+            }
+        val plan =
+            value(
+                server
+                    .prepareDelivery(
+                        DeliveryRequest(target, channel.id, listOf(receipt), "export"),
+                    ).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS),
+            )
+        val authorization =
+            ActionGrant(
+                target.workspace,
+                "delivery.submit",
+                true,
+                plan.approvalFingerprint,
+                "Export Course plan archive",
+            )
+        val submitted = server.submitDelivery(WorkflowRequest(Confirmed(plan, authorization))).get(60, TimeUnit.SECONDS)
+        return value(submitted).also { delivered ->
+            assertEquals("published", delivered.status)
+            assertEquals(
+                receipt.receiptId,
+                delivered.plan.request.outputs
+                    .single()
+                    .receiptId,
+            )
+        }
+    }
+
+    private fun <T> value(reply: WorkflowReply<T>): T =
+        checkNotNull(reply.value) {
+            reply.diagnostics.joinToString { it.message }
+        }
+
+    private companion object {
+        const val PROTOCOL_TIMEOUT_SECONDS = 30L
+        const val COURSE_IMPORT_TIMEOUT_SECONDS = 120L
+        const val COURSE_BUILD_TIMEOUT_SECONDS = 120L
+    }
+}

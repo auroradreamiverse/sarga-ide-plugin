@@ -1,0 +1,47 @@
+{
+  "availability": "current",
+  "contentUri": "file:///recorded/course/.sarga-local/runtime-captures/c6d71dea-ad55-4b4d-b686-67752c9cdc34.utrace",
+  "receipt": {
+    "dependencyReceiptIds": [
+      "35c97b87-ecfa-4b64-a00f-5d3f047b37a6.package"
+    ],
+    "digest": "35293383450d32583bdf0393a053dbbafee8632f9cd730b7c6ed391c834e1570",
+    "format": "sarga-unreal-insights",
+    "formatVersion": 1,
+    "operationId": "c6d71dea-ad55-4b4d-b686-67752c9cdc34",
+    "producedOrReused": "produced",
+    "producerId": "sarga.execution.installed",
+    "profileId": "local-jvm",
+    "receiptId": "c6d71dea-ad55-4b4d-b686-67752c9cdc34.unreal-insights",
+    "runtimeCapture": {
+      "effectiveSettings": {
+        "buildDigest": "541fe6a9afbe815222e0daae3030525da1fd577fabc488adc0909ab3890cc5f1",
+        "destinationId": "desktop-standalone",
+        "profileId": "local-jvm",
+        "runtimeEventTimebase": "native-log-byte-offset",
+        "unrealEngine": "unreal-5.8.4-58902052",
+        "unrealTraceChannels": "bookmark,frame,log,screenshot",
+        "variantId": "jvm"
+      },
+      "kind": "unreal-insights",
+      "observation": {
+        "binding": {
+          "buildFingerprint": "60af02a983e632d7bc1519dba25b5e153bfbf12701225e6ea70934dd01fdac31",
+          "destinationId": "desktop-standalone",
+          "processRef": "89126",
+          "roleId": "game",
+          "runId": "95195c79-7440-4967-a3c2-12f61f1fa6b6",
+          "worldId": "/Game/Course"
+        },
+        "ownerGeneration": "9af44f24-9675-4633-ba1a-6ef0cf868d3f",
+        "profileId": "local-jvm",
+        "revision": "275ac3467378784a6073bec63976a1c4f9bcb1b277d0b7ff63d679d18089cda6",
+        "sequence": 5
+      }
+    },
+    "sourceRefs": [],
+    "stageId": "unreal-insights",
+    "targetId": ":course",
+    "uri": "file:///recorded/course/.sarga-local/runtime-captures/c6d71dea-ad55-4b4d-b686-67752c9cdc34.utrace"
+  }
+}

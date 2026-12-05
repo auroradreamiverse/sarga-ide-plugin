@@ -1,22 +1,93 @@
-# Run, debugger, tests and creative tool windows
+# Creative workflows and themed evidence
 vars: {d2-config: {layout-engine: elk; pad: 26}}
 style.fill: "#f8faff"
 direction: down
 
-IntellijRunDebugViews: "IntellijRunDebugViews" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ bind(host) → List<HostBinding>": ""
-  "+ observe(run) → HostBinding": ""
-  "+ debug(session) → HostBinding": ""
-  "+ tests(result) → HostBinding": ""
-}
-
 IntellijCreativeViews: "IntellijCreativeViews" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ bind(host) → List<HostBinding>": ""
-  "+ present(view) → Unit": ""
-  "+ play(view) → Unit": ""
-  "+ review(plan) → Result<ActionGrant>": ""
+  "+ artefact(file)": ""
+  "+ pipeline(file, run)": ""
+  "- selectPipeline(target) → PipelineRequest?": ""
+  "+ asset(file, convert)": ""
+  "+ storyboard(file, run)": ""
+  "+ media(file, render)": ""
 }
+
+IntellijEvidenceViews: "IntellijEvidenceViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ show(title, text)": ""
+  "+ console(title)": ""
+  "+ location(console, uri)": ""
+}
+
+SargaToolWindow: "SargaToolWindow" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ createToolWindowContent(project, toolWindow)": ""
+}
+
+IntellijCreativeViews -> IntellijEvidenceViews: "shows evidence"
+IntellijEvidenceViews -> SargaToolWindow: "opens tab"
+
+IntellijMediaViews: "IntellijMediaViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ preview(base)": ""
+  "+ render(base)": ""
+  "- reviewedMediaRange(base) → MediaRequest?": ""
+  "+ openNative(request)": ""
+}
+
+IntellijCreativeViews -> IntellijMediaViews: "renders selected frames"
+IntellijMediaViews -> IntellijEvidenceViews: "shows frame outcomes"
+
+IntellijDelivery: "IntellijDelivery" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ open(file)": ""
+  "+ status(file)": ""
+  "- remember(receipt)": ""
+  "- review(target, channel)": "selects saved files by package name"
+  "- deliveryDetails(plan) → String": ""
+  "- submitDelivery(plan, details)": ""
+}
+
+DeliveryStatusSelection: "«record»\nDeliveryStatusSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ receipt: DeliveryReceipt": ""
+}
+
+IntellijDelivery -> DeliveryStatusSelection: "retained status"
+IntellijDelivery -> IntellijEvidenceViews: "shows provider evidence"
+
+
+IntellijArtefactProjection: "IntellijArtefactProjection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ open(artefact, inventory)": ""
+  "+ openPipelineReceipt(lineage)": ""
+}
+
+IntellijCreativeViews -> IntellijArtefactProjection: "opens the selected receipt projection"
+IntellijArtefactProjection -> IntellijEvidenceViews: "shows paged SDK evidence"
+
+IntellijAssetPipeline: "IntellijAssetPipeline" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ linkedUnrealAssetPipeline(asset)": ""
+  "+ nativeAssetStages(asset, graph)": ""
+}
+
+IntellijCreativeViews -> IntellijAssetPipeline: "selects a declared stage for the exact saved asset"
+
+StageChoice: "IntellijAssetPipeline.StageChoice" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ stageId, label, anchorSlot": ""
+}
+
+IntellijAssetPipeline -> StageChoice: "preserves the original asset slot"

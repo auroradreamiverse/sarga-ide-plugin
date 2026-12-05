@@ -1,0 +1,81 @@
+import { execFile } from "node:child_process";
+import { copyFile, cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { promisify } from "node:util";
+
+const execute = promisify(execFile);
+
+// VS Code's extension test mode suppresses modal prompts. Launch this project with real editor prompts.
+export async function verifyAuthoringHost(
+    profile: string, executable: string, extension: string, sdk: string,
+): Promise<void> {
+    const project = join(profile, "SDK Authoring");
+    await execute(sdk, ["init", project], { timeout: 60_000 });
+    const main = join(project, "src", "main", "sarga", "example", "Main.sarga");
+    const source = (await readFile(main, "utf8"))
+        .replaceAll("aurora.dreamiverse.sarga.creative.foundation.", "aurora.dreamiverse.sarga.libraries.foundation.");
+    await writeFile(main, source + "\nfun shadeValue() = 1\nfun studioShade() = shadeValue()\n");
+    const workspace = await authoringWorkspace(profile, project);
+    const companion = join(profile, "authoring-test");
+    const user = join(profile, "ui");
+    const settings = join(user, "User");
+    await Promise.all([mkdir(companion), mkdir(settings, { recursive: true })]);
+    await Promise.all([
+        writeFile(join(companion, "package.json"), JSON.stringify({
+            name: "sarga-authoring-test",
+            publisher: "sarga-test",
+            version: "1.0.0",
+            engines: { vscode: "^1.95.0" },
+            main: "./AuthoringHostEntry.js",
+            activationEvents: ["onStartupFinished"],
+        })),
+        writeFile(join(settings, "settings.json"), JSON.stringify({
+            "chat.disableAIFeatures": true,
+            "workbench.startupEditor": "none",
+            "window.dialogStyle": "custom",
+            "editor.wordBasedSuggestions": "off",
+        })),
+        ...["AuthoringHostEntry.js", "WorkbenchSelection.js", "verifyCreativeWorkflow.js", "verifyBlenderRun.js",
+            "verifyDeliveryRoundTrip.js"].map(file =>
+            copyFile(join(__dirname, file), join(companion, file)),
+        ),
+    ]);
+    const result = join(profile, "authoring-result.json");
+    await execute(executable, [
+        workspace,
+        "--user-data-dir", user,
+        "--extensions-dir", join(profile, "authoring-extensions"),
+        "--skip-welcome", "--skip-release-notes", "--disable-updates", "--disable-workspace-trust",
+        "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
+        `--extensionDevelopmentPath=${extension}`, `--extensionDevelopmentPath=${companion}`,
+    ], {
+        env: {
+            ...process.env,
+            SARGA_TEST_AUTHORED_SOURCE: main,
+            SARGA_TEST_EDITOR_PORT_FILE: join(user, "DevToolsActivePort"),
+            SARGA_TEST_AUTHORING_RESULT: result,
+        },
+        maxBuffer: 2 * 1024 * 1024,
+        timeout: 240_000,
+    });
+    const outcome = JSON.parse(await readFile(result, "utf8")) as { passed: boolean; creative?: boolean; details?: string };
+    if (!outcome.passed) throw new Error(outcome.details ?? "SDK authoring verification failed.");
+    console.log("Verified real Sarga import approval, completion, navigation, hover, semantic tokens, and unsaved diagnostics in VS Code.");
+    if (outcome.creative) console.log("Verified the LotusRing pipeline, storyboard, saved Blender run, and reviewed local delivery in VS Code.");
+    else if (process.env.SARGA_VSCODE_LOTUS_PROJECT) throw new Error("The LotusRing editor checks were not run.");
+}
+
+
+async function authoringWorkspace(profile: string, project: string): Promise<string> {
+    const source = process.env.SARGA_VSCODE_LOTUS_PROJECT;
+    if (!source) return project;
+    const lotus = join(profile, "LotusRing");
+    const ignored = new Set([".git", ".gradle", "build"]);
+    await cp(source, lotus, {
+        recursive: true,
+        filter: file => !ignored.has(basename(file)),
+    });
+    const workspace = join(profile, "authoring.code-workspace");
+    await writeFile(workspace, JSON.stringify({ folders: [{ path: project }, { path: lotus }] }));
+    return workspace;
+}

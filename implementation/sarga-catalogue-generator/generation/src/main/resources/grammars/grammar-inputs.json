@@ -1,0 +1,16 @@
+{
+  "kotlin": {
+    "resource": "kotlin.tmLanguage.json",
+    "scope": "source.kotlin",
+    "origin": "https://github.com/Kotlin/kotlin-lsp/blob/133997b4cd8991f11468d5eae721aabdc717e253/kotlin-vscode/syntaxes/kotlin.tmLanguage.json",
+    "sha256": "1e6ca14a452570d319b39700f60462b90f9710381520ddc37c0fc1998d18eb18",
+    "licenses": ["LICENSE-kotlin.txt"]
+  },
+  "java": {
+    "resource": "java.tmLanguage.json",
+    "scope": "source.java",
+    "origin": "https://github.com/microsoft/vscode/blob/df53daabb18cd157bdb08c7f01c34df936cf12f4/extensions/java/syntaxes/java.tmLanguage.json",
+    "sha256": "7152b50446fc97b2abf78755958ed8d27729b53365465ed89b6edebc1a6e9ba3",
+    "licenses": ["LICENSE-java-vscode.txt", "LICENSE-java-upstream.txt"]
+  }
+}

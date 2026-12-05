@@ -1,0 +1,154 @@
+# Versioned workspace IDE requests
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkProjectProvider: "SdkProjectProvider" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ capabilities(target) → Result<CapabilitySet>": ""
+  "+ analyse(source, editDocuments) → Result<AnalysisResult>": ""
+  "+ symbols(source, offset, catalogueModules) → Result<SemanticContext>": ""
+  "+ navigate(query) → Result<Page<SourceMatch>>": ""
+  "+ edit(query) → Result<EditPlan>": ""
+}
+
+Editor: "Source tools" {
+  grid-columns: 2
+  style: {fill: "#eef3fc"; stroke: "#9bb0c8"}
+  SdkEditorAnalysis: "SdkEditorAnalysis" {
+    shape: class
+    style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+    "+ analyse(source, editDocuments) → Result<AnalysisResult>": ""
+    "- project(source, reply) → Result<AnalysisResult>": ""
+  }
+
+  SdkEditorCompletion: "SdkEditorCompletion" {
+    shape: class
+    style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+    "+ symbols(source, offset, catalogueModules) → Result<SemanticContext>": ""
+    "- context(source, offset, document, completion) → SemanticContext": ""
+    "- sourceEdit(document, edit) → SourceEdit": ""
+  }
+
+  SdkEditorNavigation: "SdkEditorNavigation" {
+    shape: class
+    style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+    "+ navigate(query) → Result<Page<SourceMatch>>": ""
+    "- search(query, primary, documents)": ""
+    "- describe(query, kind, source, documents)": ""
+  }
+
+  SdkEditorEdits: "SdkEditorEdits" {
+    shape: class
+    style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+    "+ preview(query) → Result<EditPlan>": ""
+    "- selectedFields(query, documents)": ""
+    "- changes(reply, documents) → List<SourceEdit>": ""
+  }
+}
+
+SdkEditorDocument: "SdkEditorDocument" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- uri, revision, text, version": ""
+  "+ payload() → Map<String, String>": ""
+  "+ wireRange(range)": ""
+  "+ owns(record) → Boolean": ""
+  "+ verifyDocument(record) → Unit": ""
+  "+ span(record) → SourceSpan": ""
+}
+
+SdkIdeSession: "SdkIdeSession" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- host: Host?": ""
+  "+ editor(target, operation, request) → Result<T>": ""
+  "+ capabilities(target, operations, requireTarget) → Result<CapabilitySet>": ""
+  "+ projectRequests(target, includeTarget) → SdkIdeRequests": ""
+  "+ discoveryRequests(target, includeTarget) → SdkIdeRequests": ""
+  "- open() → Host": ""
+}
+
+Host: "SdkIdeSession.Host" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ name: String": ""
+  "+ revision: String": ""
+  "+ workspace: URI": ""
+  "+ generation: String": ""
+  "+ process: Process": ""
+}
+
+SdkConnection: "SdkConnection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ editorRequest(target, operation, payload) → Result<JsonNode>": ""
+  "+ start(arguments, expectsInput) → Process": ""
+  "+ request(arguments, input, onRecord) → SdkReply": ""
+  "+ close() → Unit": ""
+}
+
+SdkProjectProvider -> Editor: "routes source requests"
+SdkTargetCapabilities: "SdkTargetCapabilities" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ describe(target) → Result<CapabilitySet>": ""
+  "- resolve(target) → Result<SdkBuildScope>": ""
+  "- readNative(scope) → Result<CapabilitySet>": ""
+  "- merge(result, features, available, gaps)": ""
+}
+
+SdkIdeRequests: "SdkIdeRequests" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ exportScope: (HostGeneration, Scope)": ""
+  "+ capabilities(operations) → Result<CapabilitySet>": ""
+}
+
+SdkCapabilityPage: "SdkCapabilityPage" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ decode(pages) → CapabilitySet": ""
+  "- readEditActions(record, available, unavailable)": ""
+  "- projectFacts(pages) → PublishedGameTarget?": ""
+  "- checkScope(record, revision)": ""
+}
+
+SdkProjectProvider -> SdkTargetCapabilities: "reports target capabilities"
+SdkTargetCapabilities -> SdkIdeSession: "queries source and target operations separately"
+SdkIdeSession -> SdkIdeRequests: "uses the announced scope"
+SdkIdeRequests -> SdkCapabilityPage: "checks coverage and scope of the SDK reply"
+Editor -> SdkEditorDocument: "checks positions and document revisions"
+Editor -> SdkConnection: "routes through the project owning the target"
+SdkConnection -> SdkIdeSession: "selects its native IDE session"
+SdkIdeSession -> Host: "stores the native readiness identity"
+SdkIdeSession -> SdkConnection: "starts and calls the selected CLI"
+
+SdkEditorExports: "SdkEditorExports" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ visible(requests, expected) → SdkExportVisibility": ""
+}
+
+ExportPages: "ExportPages" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ collect(cancelled) → SdkExportVisibility": ""
+  "- accept(page) → String?": ""
+  "- record(item) → String?": ""
+}
+
+SdkExportVisibility: "SdkExportVisibility" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ visibleIds: Set<String>?": ""
+  "+ fingerprints: Map<String, String>": ""
+  "+ receivers, resultTypes: Map<String, String>": ""
+  "+ diagnostics: List<Diagnostic>": ""
+  "+ loading: Boolean": ""
+}
+SdkIdeSession -> SdkEditorExports: "caches target and dialect visibility"
+SdkEditorExports -> ExportPages: "loads the captured scope in the background"
+ExportPages -> SdkExportVisibility: "returns verified public exports"
+ExportPages -> SdkIdeRequests: "queries editor.exports.list"

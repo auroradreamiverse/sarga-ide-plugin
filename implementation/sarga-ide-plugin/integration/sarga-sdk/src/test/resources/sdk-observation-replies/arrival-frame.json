@@ -1,0 +1,27 @@
+{
+  "bundle": {
+    "digest": "189b8793b86bbd7a85c7892803dd959a267e9fe102ca65957595142883025cad",
+    "receiptId": "fc075490-cd4b-4ad1-a0a4-9f38528cc8b0.stage.05c8aea2fda6bffb60c57985168220a0faef1a3311113e14a81f1af4c9a0dbcc.1"
+  },
+  "content": {
+    "digest": "89c00e1b52332758ed4ccbf1c64b83607377ed6edaf3fd19e29e5b9bab9eb576",
+    "kind": "content",
+    "uri": "file:///course/arrival/frame.png"
+  },
+  "format": "png",
+  "ordinal": 0,
+  "passId": "main",
+  "productId": "main",
+  "profileId": "production",
+  "sourceFrame": 8,
+  "timelinePosition": {
+    "clock": {
+      "denominator": 24,
+      "numerator": 1,
+      "timelineId": "f2c60ae59788a31a2107b23ee6db23754da45f341395fb829cf29efdb777cc1f",
+      "unit": "frames"
+    },
+    "nativeFrame": 8,
+    "tick": 8
+  }
+}

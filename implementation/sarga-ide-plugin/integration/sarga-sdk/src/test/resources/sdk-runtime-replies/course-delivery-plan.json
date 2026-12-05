@@ -1,0 +1,29 @@
+{
+  "actionId": "export",
+  "channel": {
+    "actions": [
+      "export"
+    ],
+    "channelId": "course-local",
+    "channelRevision": "9552138bff514a1a25f160261048a643ad9c43bbe164dc3f8a698969d2c89215",
+    "destination": "file:///course/local-export/",
+    "formats": [
+      "sarga-plan-archive"
+    ],
+    "prerequisites": [],
+    "providerId": "local",
+    "requirementsRevision": "6cb763d3341a8ae7fac15cd8a6da5c5b15306a90fc23893bea0dee83f863402a"
+  },
+  "packages": [
+    {
+      "artifactName": "plan.jar",
+      "digest": "cfc7a8a05f3b368048463c87fc9401c760018145d6e27687e4d836827664ddd4",
+      "format": "sarga-plan-archive",
+      "receiptId": "6ebcadaa-c5cc-4c22-b526-427e4ab87e29.package"
+    }
+  ],
+  "planId": "2054f6782d56629e87bfceb3fc091a673eca45f91e6aefef654e07115e95339a",
+  "planRevision": "c04a297842372a1e7b5fa99820f2eb0b1ea702bc57c051df275e17954c670304",
+  "prerequisites": [],
+  "variantId": "jvm"
+}

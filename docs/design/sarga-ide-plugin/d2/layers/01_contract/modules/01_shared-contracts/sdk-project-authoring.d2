@@ -6,16 +6,17 @@ direction: down
 SdkProjectAccess: "«interface»\nSdkProjectAccess" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ nativeScaffolding: SdkScaffoldAccess": ""
   "+ capabilities(target) → Result<CapabilitySet>": ""
-  "+ prepareScaffold(request) → Result<ScaffoldPlan>": ""
+  "+ close(workspace) → Unit": ""
+  "+ prepareScaffold(request) → Result<List<StarterFile>>": ""
 }
 
 SdkLanguageAccess: "«interface»\nSdkLanguageAccess" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ analyse(source) → Result<AnalysisResult>": ""
-  "+ symbols(source, offset) → Result<SemanticContext>": ""
+  "+ analyse(source, editDocuments) → Result<AnalysisResult>": ""
+  "+ symbols(source, offset, catalogueModules) → Result<SemanticContext>": ""
   "+ navigate(query) → Result<Page<SourceMatch>>": ""
   "+ edit(query) → Result<EditPlan>": ""
-  "+ docs(query) → Result<Page<DocumentationEntry>>": ""
 }

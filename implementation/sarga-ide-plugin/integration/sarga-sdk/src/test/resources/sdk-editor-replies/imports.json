@@ -1,0 +1,27 @@
+{
+  "diagnostics": [],
+  "files": [
+    {
+      "edits": [
+        {
+          "range": {
+            "end": {
+              "character": 15,
+              "line": 0
+            },
+            "revision": "31",
+            "start": {
+              "character": 15,
+              "line": 0
+            },
+            "uri": "file:///recorded/material-project/src/main/sarga/example/Materials.sarga"
+          },
+          "replacement": "\nimport aurora.dreamiverse.sarga.authoring.unreal.core.UnrealProjectApi\nimport aurora.dreamiverse.sarga.authoring.unreal.core.UnrealTargetSpec"
+        }
+      ],
+      "originalRevision": "31",
+      "uri": "file:///recorded/material-project/src/main/sarga/example/Materials.sarga"
+    }
+  ],
+  "previewRevision": "cc91339c153ec6ac5131fe0aadc69daf0ef239cfa29327b7378e70cdcb3b168a"
+}

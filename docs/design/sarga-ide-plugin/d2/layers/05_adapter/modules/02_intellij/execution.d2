@@ -1,0 +1,231 @@
+# Project actions, run configurations and test results
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+IntellijRequests: "IntellijRequests" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(send)": ""
+  "+ query(input, send)": ""
+}
+
+SargaWorkflowServer: "SargaWorkflowServer" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ openProject(request)": ""
+  "+ selectTarget(request)": ""
+}
+
+IntellijProjectActions: "IntellijProjectActions" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ currentProject(file)": ""
+  "+ activeTarget(file)": ""
+}
+
+IntellijScaffoldChoices: "IntellijScaffoldChoices" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ starter(query) → Choice?": ""
+  "- choices(starter, kind) → List<Choice>": ""
+  "+ parent(project, starter) → String?": ""
+  "+ detail(plan) → String": ""
+}
+
+ScaffoldChoice: "«record»\nIntellijScaffoldChoices.Choice" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ label: String": ""
+  "+ starter: ScaffoldStarter?": ""
+  "+ gameSelection: GameStarterSelection?": ""
+  "+ prerequisites: List<String>": ""
+}
+
+SargaProjectAction: "SargaProjectAction" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ actionPerformed(event)": ""
+  "+ perform(actions, file)": ""
+}
+
+SargaWorkflowAction: "SargaWorkflowAction" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ actionPerformed(event)": ""
+  "+ refresh(project, file, requests)": ""
+}
+
+IntellijRunDebugViews: "IntellijRunDebugViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ build(file)": ""
+  "+ buildAndRun(file, debug)": ""
+  "- startRunForDebugger(selection, role)": ""
+  "- attachDebugger(target, run, grant)": ""
+  "- chooseRun() → RunRef?": ""
+  "- runLabel(run) → String": ""
+  "- record installation receipt, application and device": ""
+}
+
+IntellijBuildChoices: "IntellijBuildChoices" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ choose(target, destination?, actionId?, fallback) → BuildRequest?": ""
+  "- review(target, action, destinationId?) → BuildRequest?": ""
+  "- buildInputs(target, action) → Map<String, ArtefactRef>?": ""
+}
+
+BuildChoice: "«record»\nIntellijBuildChoices.Choice" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ action: BuildAction?": ""
+}
+
+SargaRunConfigurationType: "SargaRunConfigurationType" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ createTemplateConfiguration(project)": ""
+}
+
+SargaRunConfiguration: "SargaRunConfiguration" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ getOptions()": ""
+  "+ getConfigurationEditor()": ""
+}
+
+SargaRunOptions: "SargaRunOptions" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ module": ""
+  "+ target": ""
+  "+ destination": ""
+  "+ role": ""
+  "+ entry": ""
+  "+ buildAction": ""
+}
+
+ConfiguredRun: "«record»\nConfiguredRun" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ module, target, destination": ""
+  "+ role, action, entry": ""
+}
+
+SargaRunSettingsEditor: "SargaRunSettingsEditor" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ createEditor()": ""
+  "+ resetEditorFrom(configuration)": ""
+}
+
+SargaProgramRunner: "SargaProgramRunner" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ getRunnerId()": ""
+  "+ canRun(executorId, profile)": ""
+}
+
+SargaRunState: "SargaRunState" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ execute(executor, runner)": ""
+}
+
+SargaOperationProcess: "SargaOperationProcess" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ retain(operation)": ""
+  "+ finished(exit)": ""
+}
+
+IntellijTesting: "IntellijTesting" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ run(file)": ""
+  "+ show(test, destinations, result)": ""
+  "+ retry(file)": ""
+}
+
+SargaProjectAction -> IntellijProjectActions: "selects context"
+SargaWorkflowAction -> IntellijRunDebugViews: "runs workflow"
+SargaWorkflowAction -> IntellijTesting: "presents test outcomes"
+IntellijProjectActions -> IntellijRequests: "previews and applies"
+IntellijProjectActions -> IntellijScaffoldChoices: "presents starter, toolchain and file review"
+IntellijScaffoldChoices -> ScaffoldChoice: "presents choices"
+IntellijRequests -> SargaWorkflowServer: "sends typed requests"
+IntellijRunDebugViews -> IntellijRequests: "builds and runs"
+IntellijRunDebugViews -> IntellijBuildChoices: "selects reviewed builds"
+IntellijBuildChoices -> BuildChoice: "offers SDK actions"
+IntellijTesting -> IntellijRequests: "gets outcomes"
+SargaRunConfigurationType -> SargaRunConfiguration: "creates"
+SargaProgramRunner -> SargaRunConfiguration: "accepts"
+SargaRunConfiguration -> SargaRunOptions: "stores"
+SargaRunConfiguration -> SargaRunSettingsEditor: "edits"
+SargaRunConfiguration -> SargaRunState: "starts"
+SargaRunState -> IntellijRunDebugViews: "runs selection"
+SargaRunState -> SargaOperationProcess: "reports lifetime"
+
+
+IntellijRunSelection: "IntellijRunSelection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ destination(target, id, build, managedOnly, entry, role) → RunDestination?": ""
+  "+ launchInputs(ref, selectedRole, action, selectedEntry) → LaunchInputs?": ""
+  "+ buildRequest(target, destination, action) → BuildRequest?": ""
+  "+ launch(target, destination, …) → LaunchRequest?": ""
+  "+ buildAndLaunch(target, configured?, managedOnly)": ""
+  "+ buildForDebug(target, execute)": ""
+}
+
+LaunchInputs: "«record»\nLaunchInputs" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ role: String": ""
+  "+ entry: String?": ""
+}
+
+
+IntellijRunDebugViews -> IntellijRunSelection: "reviews launch inputs"
+IntellijRunSelection -> LaunchInputs: "selects"
+IntellijRunSelection -> SargaWorkflowServer: "queries SDK destinations"
+IntellijBuildChoices -> SargaWorkflowServer: "queries destination-bound build actions"
+
+IntellijRuntimeInspection: "IntellijRuntimeInspection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ show(run, target, capture)": ""
+  "- inspect(run, savedReceipt)": ""
+  "- openCapture(ref)": ""
+  "- compare(captures)": ""
+  "- capture(run, target)": ""
+  "- offerInsights(ref)": ""
+}
+
+SargaRuntimeServer: "«interface»\nSargaRuntimeServer" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ compareCaptures(request)": ""
+}
+
+IntellijRunDebugViews -> IntellijRuntimeInspection: "opens runtime evidence"
+IntellijRuntimeInspection -> SargaRuntimeServer: "compares selected captures"
+
+
+SargaRunOptions -> ConfiguredRun: "exact run fields"
+
+IntellijTestSelection: "IntellijTestSelection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ select(target) → IntellijReviewedTest?": ""
+}
+
+IntellijReviewedTest: "IntellijReviewedTest" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ test, build, destinations, choice": ""
+}
+
+IntellijTesting -> IntellijTestSelection: "selects reviewed build and cell"
+IntellijTestSelection -> IntellijReviewedTest: "passes exact selection"

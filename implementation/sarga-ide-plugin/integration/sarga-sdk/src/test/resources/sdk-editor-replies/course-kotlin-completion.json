@@ -1,0 +1,56 @@
+{
+  "source": "package example\n\nimport aurora.dreamiverse.sarga.authoring.contracts.InvocationRecorder\nimport aurora.dreamiverse.sarga.authoring.contracts.RecordedInvocation\nimport aurora.dreamiverse.sarga.authoring.unreal.contracts.UnrealBindingScope\nimport aurora.dreamiverse.sarga.authoring.unreal.core.*\nimport aurora.dreamiverse.sarga.contracts.core.*\nimport aurora.dreamiverse.sarga.contracts.core.target.model.BuildTargetId\n\nclass CoursePlan : PlanEntry {\n    override fun record(request: PlanRecordingRequest): SargaResult<PlanRecordingResult> {\n        val invocations = mutableListOf<PlanInvocation>()\n        val inventory = UnrealApiInventory.installed\n        val recorder = InvocationRecorder { call ->\n            RecordedInvocation(PlanInvocation(\"course-\" + invocations.size, call.binding.libraryId,\n                call.binding.operationId, call.binding.contractVersion, call.arguments, call.inputs,\n                call.outputs, call.after, call.source).also(invocations::add))\n        }\n        val plugins = setOf(\"PythonScriptPlugin\")\n        val calls = UnrealAuthoringCalls(recorder, inventory,\n            UnrealBindingScope(inventory.baseline, plugins, SourceDialect.KOTLIN, BuildTargetId.parse(\":course\")))\n        val source = SourceLocation(\"src/main/sarga/example/Course.sarga\", 22, 9)\n        val run = UnrealToolApi(calls).launch(UnrealLaunchSelection(\n            \":course\", PlanReference.Input(\"role\"), PlanReference.Input(\"destination\"),\n            project = PlanReference.Input(\"project\"), map = \"/Game/Course\",\n            arguments = listOf(\"-nullrhi\", \"-unattended\", \"-nosound\"), nativeTarget = \"Course\",\n        ), source)\n        fun input(id: String, type: String, value: String) =\n            PlanInput(id, ValueTypeRef(type, 1), PlanValue.Text(value))\n        val inputs = listOf(\n            input(\"role\", \"unreal.runtime.role\", \"game\"),\n            input(\"destination\", \"unreal.runtime.destination\", \"desktop-standalone\"),\n            input(\"project\", \"sarga.artifact.uri\", \"file:///recorded/native/Course.uproject\"),\n        )\n        val outputs = listOf(PlanOutput(\"run\", ArtifactKind.TOOL_OUTPUT, \"course-run.json\", run.output))\n        return SargaResult.Success(PlanRecordingResult(SargaPlan(1, request.entryId, inputs, outputs,\n            invocations, emptyList()), emptyMap()))\n    }\n}\n",
+  "completion": {
+    "items": [
+      {
+        "declarationId": "aurora.dreamiverse.sarga.authoring.unreal.core.UnrealToolApi.launch",
+        "edit": {
+          "range": {
+            "end": {
+              "character": 45,
+              "line": 22
+            },
+            "revision": "23",
+            "start": {
+              "character": 39,
+              "line": 22
+            },
+            "uri": "file:///recorded/course/src/main/sarga/example/Course.sarga"
+          },
+          "replacement": "launch"
+        },
+        "exportId": "kotlin::authoring.unreal.core:function:aurora.dreamiverse.sarga.authoring.unreal.core.UnrealToolApi.launch:aurora.dreamiverse.sarga.authoring.unreal.core.UnrealToolApi(UnrealLaunchSelection,SourceLocation)",
+        "importEdits": [],
+        "moduleFingerprint": "06c4bfa2538ced30ad1143ab8125c5d306edb7c0fc5a8957a23f2306f29fbb62",
+        "moduleId": ":authoring.unreal.core",
+        "name": "launch",
+        "receiver": "UnrealToolApi",
+        "signature": "launch(selection: UnrealLaunchSelection, source: SourceLocation): UnrealPlanned",
+        "symbolId": "6a2bd44a5e968efd3121f5376d9d21d26f7557811612f3e01fe36329a218114d"
+      }
+    ],
+    "revision": "994dce0ffd96266fbea1e1fdc07801ee304a0bdaec04ee461fe66489c2e81e94"
+  },
+  "exports": {
+    "revision": "c237b6232973696b2686bf1ff35dff2e3c236eaf65f88d2f07ab9a5ee344525a",
+    "items": [
+      {
+        "applicability": [
+          {
+            "dialect": "kotlin",
+            "engineBaseline": "unreal-5.8.3-58210709",
+            "requiredPluginIds": []
+          }
+        ],
+        "exportId": "kotlin::authoring.unreal.core:function:aurora.dreamiverse.sarga.authoring.unreal.core.UnrealToolApi.launch:aurora.dreamiverse.sarga.authoring.unreal.core.UnrealToolApi(UnrealLaunchSelection,SourceLocation)",
+        "moduleFingerprint": "06c4bfa2538ced30ad1143ab8125c5d306edb7c0fc5a8957a23f2306f29fbb62",
+        "moduleId": ":authoring.unreal.core",
+        "name": "launch",
+        "receiverType": "aurora.dreamiverse.sarga.authoring.unreal.core.UnrealToolApi",
+        "resultType": "UnrealPlanned",
+        "signature": "launch(selection: UnrealLaunchSelection, source: SourceLocation): UnrealPlanned",
+        "state": "available"
+      }
+    ]
+  }
+}

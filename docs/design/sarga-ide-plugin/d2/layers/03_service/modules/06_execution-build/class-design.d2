@@ -9,6 +9,7 @@ BuildService: "BuildService" {
   "- gradle: GradleAccess": ""
   "- sdk: SdkBuildAccess": ""
   "- route: BuildRoute": ""
+  "+ actions(target) → Result<List<BuildAction>>": ""
   "+ validate(request) → Result<List<Diagnostic>>": ""
   "+ build(request) → Operation<BuildOutput>": ""
 }
@@ -17,9 +18,19 @@ BuildRoute: "BuildRoute" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ gradleRequest(request) → Result<GradleTaskRequest?>": ""
-  "+ validateOutput(request, result) → Result<BuildOutput>": ""
+  "+ validateOutput(request, operationId, result) → Result<BuildOutput>": ""
 }
 
+BuildOperation: "BuildOperation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ events() → Stream<OperationEvent<BuildOutput>>": ""
+  "+ cancel() → Result<Unit>": ""
+}
+
+BuildService -> BuildOperation: "forwards native build"
+BuildOperation -> BuildRoute: "verifies outputs"
 BuildPort: "«interface»\nBuildPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
@@ -28,4 +39,4 @@ BuildPort: "«interface»\nBuildPort" {
 }
 
 BuildService -> BuildPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
-BuildService -> BuildRoute: "uses" {style.stroke-width: 2}
+BuildService -> BuildRoute: "validates the action and receipt selection" {style.stroke-width: 2}

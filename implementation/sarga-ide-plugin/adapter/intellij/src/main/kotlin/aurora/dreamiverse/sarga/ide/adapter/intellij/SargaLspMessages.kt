@@ -1,0 +1,214 @@
+package aurora.dreamiverse.sarga.ide.adapter.intellij
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DestinationBuildQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.intellij.platform.lsp.api.Lsp4jClient
+import com.intellij.platform.lsp.api.Lsp4jServer
+import com.intellij.platform.lsp.api.LspServerNotificationsHandler
+import org.eclipse.lsp4j.ProgressParams
+import org.eclipse.lsp4j.jsonrpc.services.JsonNotification
+import org.eclipse.lsp4j.jsonrpc.services.JsonRequest
+import java.net.URI
+import java.time.Duration
+import java.util.concurrent.CompletableFuture
+
+internal data class ProjectChange(val root: URI, val project: ProjectSnapshot?, val needsImport: Boolean)
+internal data class OpenProject(val root: URI)
+internal data class Confirmed<T>(val selection: T, val grant: ActionGrant)
+internal data class WorkflowInput<T>(val input: T, val progressToken: String)
+internal data class RuntimeTool(val run: RunRef, val tool: String, val grant: ActionGrant)
+internal data class BoardList(val target: TargetRef, val cursor: String?)
+internal data class ShotPreview(val board: ArtefactRef, val id: String, val time: Duration, val media: ArtefactRef?)
+
+internal data class SargaReply<T>(
+    val value: T?,
+    val diagnostics: List<Diagnostic>,
+    val phase: OperationPhase? = null,
+)
+
+internal class SargaLspClient(
+    handler: LspServerNotificationsHandler,
+    private val adapter: IntellijAdapter,
+    requests: IntellijRequests,
+) : Lsp4jClient(object : LspServerNotificationsHandler by handler {
+    override fun notifyProgress(params: ProgressParams) {
+        if (!params.token.isLeft || !params.value.isRight || !requests.progress(params.token.left, params.value.right)) {
+            handler.notifyProgress(params)
+        }
+    }
+}) {
+    @JsonNotification("sarga/projectChanged")
+    fun projectChanged(change: ProjectChange) = adapter.projectChanged(change)
+}
+
+internal interface SargaRuntimeServer : SargaWorkflowServer {
+    @JsonRequest("sarga/runtime/compare")
+    fun compareCaptures(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/runtime/openSavedInsights")
+    fun openSavedInsights(request: JsonElement): CompletableFuture<JsonObject>
+}
+
+@Suppress("TooManyFunctions")
+internal // LSP4J declares each editor workflow request on this service.
+interface SargaWorkflowServer : Lsp4jServer {
+    @JsonRequest("sarga/project/open")
+    fun openProject(request: OpenProject): CompletableFuture<SargaReply<ProjectSnapshot>>
+
+    @JsonRequest("sarga/project/select")
+    fun selectTarget(request: TargetRef): CompletableFuture<SargaReply<TargetModel>>
+
+    @JsonRequest("sarga/project/starters")
+    fun projectStarters(query: ScaffoldStarterQuery): CompletableFuture<SargaReply<List<ScaffoldStarter>>>
+
+    @JsonRequest("sarga/project/preview")
+    fun previewProject(request: ScaffoldRequest): CompletableFuture<SargaReply<ScaffoldPlan>>
+
+    @JsonRequest("sarga/project/create")
+    fun createProject(request: Confirmed<ScaffoldPlan>): CompletableFuture<SargaReply<URI>>
+
+    @JsonRequest("sarga/project/refresh")
+    fun refreshProject(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/build/actions")
+    fun buildActions(target: TargetRef): CompletableFuture<SargaReply<List<BuildAction>>>
+
+    @JsonRequest("sarga/build/destinationActions")
+    fun destinationBuildActions(query: DestinationBuildQuery): CompletableFuture<SargaReply<List<BuildAction>>>
+
+    @JsonRequest("sarga/build/start")
+    fun build(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/run/destinationOptions")
+    fun destinationOptions(query: RunDestinationQuery): CompletableFuture<SargaReply<List<RunDestination>>>
+
+    @JsonRequest("sarga/run/buildAndRun")
+    fun buildAndRun(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/run/existing")
+    fun runExisting(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/run/rerun")
+    fun rerun(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/run/stop")
+    fun stop(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/debug/launch")
+    fun launchDebug(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/runtime/inspect")
+    fun inspect(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/runtime/capture")
+    fun capture(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/runtime/openNative")
+    fun runtimeTool(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/artefacts/list")
+    fun artefacts(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/artefacts/open")
+    fun artefact(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/artefacts/project")
+    fun projectArtefact(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/pipelines/discover")
+    fun pipelines(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/pipelines/graph")
+    fun pipelineGraph(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/pipelines/run")
+    fun runPipeline(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/assets/search")
+    fun assets(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/assets/inspect")
+    fun asset(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/assets/convert")
+    fun convert(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/storyboards/list")
+    fun storyboards(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/storyboards/open")
+    fun storyboard(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/storyboards/shotPreview")
+    fun shotPreview(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/storyboards/actions")
+    fun storyboardActions(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/storyboards/produce")
+    fun produceBoard(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/storyboards/run")
+    fun runBoard(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/media/preview")
+    fun preview(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/media/renderOptions")
+    fun renderOptions(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/media/handoffPlan")
+    fun mediaHandoff(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/media/handoffOpen")
+    fun openMedia(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/media/render")
+    fun render(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/creative/openNative")
+    fun openNative(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/tests/discover")
+    fun tests(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/tests/discoverBuild")
+    fun testsForBuild(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/tests/retained")
+    fun retainedTests(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/tests/run")
+    fun runTests(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/tests/rerun")
+    fun rerunTest(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/delivery/channels")
+    fun channels(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/delivery/prepare")
+    fun prepareDelivery(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/delivery/submit")
+    fun submitDelivery(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/delivery/status")
+    fun deliveryStatus(request: JsonElement): CompletableFuture<JsonObject>
+}

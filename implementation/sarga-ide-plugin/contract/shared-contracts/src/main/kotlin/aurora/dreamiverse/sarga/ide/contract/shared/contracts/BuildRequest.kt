@@ -1,0 +1,44 @@
+package aurora.dreamiverse.sarga.ide.contract.shared.contracts
+
+import java.security.MessageDigest
+import java.util.HexFormat
+
+/**
+ * Selects the exact target and the requested validated build action.
+ *
+ * @property declaredAction The SDK catalogue selection approved for a native build.
+ * @property inputReceipts The exact saved outputs selected for each SDK-declared input slot.
+ * @property destinationId The SDK destination selected before reviewing a Run Game build.
+ */
+data class BuildRequest(
+    val target: TargetRef,
+    val variant: String,
+    val role: String,
+    val platform: String,
+    val architecture: String,
+    val profile: String?,
+    val action: String,
+    val grant: ActionGrant,
+    val declaredAction: BuildAction? = null,
+    val inputReceipts: Map<String, ArtefactRef>? = null,
+    val destinationId: String? = null,
+) {
+    /** The selection identity includes all saved receipt IDs and digests shown at approval. */
+    val approvalFingerprint: String
+        get() {
+            val action = declaredAction?.selectionFingerprint ?: target.graphFingerprint
+            val inputs = inputReceipts.orEmpty()
+            if (inputs.isEmpty()) return action
+            val digest = MessageDigest.getInstance("SHA-256")
+            digest.update(action.toByteArray(Charsets.UTF_8))
+            for ((slot, ref) in inputs.toSortedMap()) {
+                for (field in listOf(slot, ref.receiptId.orEmpty(), ref.identity)) {
+                    val bytes = field.toByteArray(Charsets.UTF_8)
+                    digest.update(bytes.size.toString().toByteArray(Charsets.US_ASCII))
+                    digest.update(':'.code.toByte())
+                    digest.update(bytes)
+                }
+            }
+            return HexFormat.of().formatHex(digest.digest())
+        }
+}

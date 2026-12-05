@@ -8,6 +8,7 @@ CompletionService: "CompletionService" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- loader: CatalogueReader": ""
   "- filter: TemplateFilter": ""
+  "+ catalogueModules(dialect) → Map<String, String>": ""
   "+ complete(context) → Result<CompletionResult>": ""
   "+ resolve(context, id) → Result<CompletionItem>": ""
 }
@@ -15,9 +16,17 @@ CompletionService: "CompletionService" {
 CatalogueReader: "CatalogueReader" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- cache: Map<CatalogueRef, List<TemplateEntry>>": ""
+  "- cache: Map<SourceDialect, Result<LoadedCatalogue>>": ""
   "+ bundled(dialect) → Result<CatalogueRef>": ""
-  "+ read(ref) → Result<List<TemplateEntry>>": ""
+  "+ read(ref) → Result<Map<String, TemplateEntry>>": ""
+}
+
+CatalogueTable: "CatalogueTable" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ fingerprints() → Map<String, String>": ""
+  "- column(name) → JsonNode": ""
+  "+ entries() → Map<String, TemplateEntry>": ""
 }
 
 TemplateEntry: "«record»\nTemplateEntry" {
@@ -27,6 +36,7 @@ TemplateEntry: "«record»\nTemplateEntry" {
   "+ moduleId: String": ""
   "+ exportId: String": ""
   "+ dialect: SourceDialect": ""
+  "+ owner: String?": ""
   "+ receiver: String?": ""
   "+ requiredType: String?": ""
   "+ insertion: CompletionItem": ""
@@ -41,6 +51,7 @@ TemplateFilter: "TemplateFilter" {
 CompletionPort: "«interface»\nCompletionPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ catalogueModules(dialect) → Map<String, String>": ""
   "+ complete(context) → Result<CompletionResult>": ""
   "+ resolve(context, id) → Result<CompletionItem>": ""
 }
@@ -48,5 +59,6 @@ CompletionPort: "«interface»\nCompletionPort" {
 CompletionService -> CompletionPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
 CompletionService -> CatalogueReader: "uses" {style.stroke-width: 2}
 CompletionService -> TemplateFilter: "uses" {style.stroke-width: 2}
-CatalogueReader -> TemplateEntry: "uses" {style.stroke-width: 2}
+CatalogueReader -> CatalogueTable: "decodes" {style.stroke-width: 2}
+CatalogueTable -> TemplateEntry: "produces" {style.stroke-width: 2}
 TemplateFilter -> TemplateEntry: "uses" {style.stroke-width: 2}

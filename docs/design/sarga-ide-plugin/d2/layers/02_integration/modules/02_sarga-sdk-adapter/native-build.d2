@@ -1,0 +1,121 @@
+# Declared build actions and native operation receipts
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkExecutionProvider: "SdkExecutionProvider" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ check(request) → Result<List<Diagnostic>>": ""
+  "+ actions(target) → Result<List<BuildAction>>": ""
+  "+ build(request) → Operation<BuildOutput>": ""
+}
+
+SdkNativeBuild: "SdkNativeBuild" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ supports(request) → Boolean": ""
+  "+ check(request) → Result<List<Diagnostic>>": ""
+  "+ run(request, operation) → Result<BuildOutput>": ""
+  "- action(requests, request) → Result<BuildAction>": ""
+}
+
+SdkBuildCatalogue: "SdkBuildCatalogue" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ list(requests, target, projectRoot, variant) → Result<List<BuildAction>>": ""
+  "- fingerprint(target, projectRoot, action) → String": ""
+}
+
+SdkBuildScope: "«record»\nSdkBuildScope" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ root: Path": ""
+  "+ target: TargetRef": ""
+  "+ resolve(target) → SdkBuildScope": ""
+  "+ declaresTarget() → Boolean": ""
+}
+
+SdkIdeRequests: "SdkIdeRequests" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- scope, session, generation": ""
+  "+ query(operation, payload) → Result<JsonNode>": ""
+  "+ start(operation, payload) → Result<SdkIdeOperation>": ""
+  "+ observe(payload, onRecord) → SdkReply": ""
+}
+
+SdkIdeOperation: "SdkIdeOperation" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "- payload: Map": ""
+  "+ observe(onEvent) → JsonNode": ""
+  "+ cancel() → Result<Unit>": ""
+}
+
+SdkOperation: "SdkOperation<BuildOutput>" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ publish(name, phase, outputs, diagnostics, progress)": ""
+  "+ finishNative(phase, result, outputs, diagnostics)": ""
+  "+ cancelThrough(request)": ""
+}
+
+SdkBuildProgress: "SdkBuildProgress" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- reported: Map<String, OperationPhase>": ""
+  "+ publish(event)": ""
+  "+ reconcile(build)": ""
+}
+
+SdkBuildReceipts: "SdkBuildReceipts" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ outputs: List<ArtefactRef>": ""
+  "+ record(event) → List<ArtefactRef>": ""
+  "+ stages(build) → List<JsonNode>": ""
+  "+ result(build, diagnostics) → BuildOutput": ""
+}
+
+Receipt: "SdkBuildReceipts.Receipt" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ ref: ArtefactRef": ""
+  "+ reused: Boolean": ""
+}
+
+SdkExecutionProvider -> SdkNativeBuild: "routes declared builds"
+SdkNativeBuild -> SdkBuildCatalogue: "reads and rechecks the approved catalogue action"
+SdkNativeBuild -> SdkBuildScope: "pins the project that declares the target"
+SdkBuildCatalogue -> SdkIdeRequests: "lists the selected target's actions"
+SdkNativeBuild -> SdkIdeRequests: "starts the exact selection"
+SdkNativeBuild -> SdkOperation: "finishes the operation"
+SdkNativeBuild -> SdkBuildProgress: "forwards stream and terminal stages"
+SdkBuildProgress -> SdkOperation: "publishes stage states"
+SdkBuildProgress -> SdkBuildReceipts: "retains stage outputs"
+SdkNativeBuild -> SdkBuildReceipts: "retains published outputs"
+SdkIdeRequests -> SdkIdeOperation: "returns admission"
+SdkIdeOperation -> SdkIdeRequests: "observes and cancels in the pinned host"
+SdkBuildReceipts -> SdkBuildScope: "checks native target attribution"
+SdkOperation -> SdkIdeOperation: "requests cancellation"
+SdkBuildReceipts -> Receipt: "records and validates"
+
+SdkNativeBuildReview: "SdkNativeBuildReview" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ fields(request, action, scope) → Result<Map<String, Any>>": ""
+  "- pins(scope, slots)": ""
+  "- revision(action, inputs)": ""
+}
+
+SdkNativeBuildReport: "SdkNativeBuildReport" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(file, expectedDigest) → NativeBuildReport?": ""
+  "- verifiedJson(file, expectedDigest)": ""
+  "- report(record)": ""
+}
+SdkNativeBuild -> SdkNativeBuildReview: "verifies inputs and binds the SDK review"
+SdkBuildReceipts -> SdkNativeBuildReport: "checks and decodes the published report"

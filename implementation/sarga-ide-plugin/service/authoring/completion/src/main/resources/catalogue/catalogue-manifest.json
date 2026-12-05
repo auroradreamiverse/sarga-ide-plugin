@@ -1,0 +1,31 @@
+{
+  "contentDigest" : "99301baa9d52b633115652d9c33ec6777718997ef6f4bd62511ae0a0c10a39fc",
+  "dialects" : {
+    "java" : {
+      "authoringAvailable" : true,
+      "file" : "catalogue-java.json",
+      "grammarInput" : {
+        "origin" : "https://github.com/microsoft/vscode/blob/df53daabb18cd157bdb08c7f01c34df936cf12f4/extensions/java/syntaxes/java.tmLanguage.json",
+        "sha256" : "7152b50446fc97b2abf78755958ed8d27729b53365465ed89b6edebc1a6e9ba3"
+      },
+      "sha256" : "77f06c6017d82efadb6e4b5d794f403b91511d9182aebc08b7aee96f6ed28952"
+    },
+    "kotlin" : {
+      "authoringAvailable" : true,
+      "file" : "catalogue-kotlin.json",
+      "grammarInput" : {
+        "origin" : "https://github.com/Kotlin/kotlin-lsp/blob/133997b4cd8991f11468d5eae721aabdc717e253/kotlin-vscode/syntaxes/kotlin.tmLanguage.json",
+        "sha256" : "1e6ca14a452570d319b39700f60462b90f9710381520ddc37c0fc1998d18eb18"
+      },
+      "sha256" : "09e49e5e174e075222c7d0d84eb7a4c0d9f063d204fb58e3797fb3bfc4adf3e6"
+    }
+  },
+  "generatorVersion" : "1.0.0",
+  "inputDigests" : {
+    "completionTemplates" : "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "productModules" : "513412deda831cfc2c856c18f8aca9c5c335c6ba9eb0673aa5e411fcf86d31d0",
+    "publicAuthoring" : "ed24fc49e8eadaefc4b61b5d7e4f63675eb1288d8af9e6436882e76f017d93ca"
+  },
+  "schemaVersion" : 2,
+  "sourceRevision" : "def438107864b511867c2d4134bf5edca46ae7bf"
+}

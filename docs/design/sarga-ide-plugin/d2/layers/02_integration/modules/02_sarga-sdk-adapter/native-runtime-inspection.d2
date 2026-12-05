@@ -1,0 +1,75 @@
+# SDK runtime observations and capture receipts
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkNativeInspection: "SdkNativeInspection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ inspect(query) → Result<RuntimeObservation>": ""
+  "+ capture(request) → Operation<RuntimeCapture>": ""
+}
+
+SdkRunBinding: "SdkRunBinding" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ scope: SdkBuildScope": ""
+  "+ requests: SdkIdeRequests": ""
+  "+ binding() → Map<String, String>": ""
+  "+ observationReference(sequence, profileId, revision) → Map": ""
+}
+
+SdkRuntimeObservation: "SdkRuntimeObservation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(query) → Result<RuntimeObservation>": ""
+  "- captureReviews(native, mode, sequence, profile, revision) → Map?": ""
+}
+
+SdkRuntimeCapture: "SdkRuntimeCapture" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ capture(reviewed, kind, operation) → Result<RuntimeCapture>": ""
+  "- captureSelection(reviewed, kind) → Map": ""
+}
+
+RuntimeObservation: "RuntimeObservation" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ sequence, revision, profile": ""
+  "+ values, sources, settings": ""
+  "+ world, captureKinds": ""
+  "+ availability, captureReviewRevisions": ""
+}
+
+RuntimeCapture: "RuntimeCapture" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ artefact: ArtefactRef": ""
+  "+ observationSequence, observationRevision": ""
+  "+ profile, settings": ""
+}
+
+SdkNativeInspection -> SdkRunBinding: "binds the reviewed run"
+SdkNativeInspection -> SdkRuntimeObservation: "reads live or saved"
+SdkNativeInspection -> SdkRuntimeCapture: "saves the reviewed capture kind"
+SdkRuntimeObservation -> RuntimeObservation: "projects SDK evidence"
+SdkRuntimeCapture -> RuntimeCapture: "returns verified receipt"
+SdkRuntimeCapture -> RuntimeObservation: "pins approved checkpoint"
+
+SdkRuntimeRecords: "SdkRuntimeRecords" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ game(query, observation)": ""
+  "+ options(observation, frame)": ""
+}
+
+SdkRuntimeInsights: "SdkRuntimeInsights" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ open() → Result<Uri>": ""
+  "- review(receiptView)": ""
+  "- admit(saved, observation)": ""
+}
+SdkRuntimeObservation -> SdkRuntimeRecords: "projects SDK records and choices"
+SdkNativeInspection -> SdkRuntimeInsights: "reopens a pinned Insights receipt"

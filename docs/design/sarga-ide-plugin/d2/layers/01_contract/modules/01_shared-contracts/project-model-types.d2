@@ -9,6 +9,7 @@ ProjectModelPort: "«interface»\nProjectModelPort" {
   "+ open(root) → Result<ProjectSnapshot>": ""
   "+ refresh(workspace, grant) → Operation<ProjectSnapshot>": ""
   "+ select(target) → Result<TargetModel>": ""
+  "+ forSource(workspace, uri) → Result<List<TargetModel>>": ""
   "+ current(workspace) → Result<ProjectSnapshot>": ""
   "+ close(workspace) → Unit": ""
 }
@@ -32,6 +33,11 @@ TargetModel: "«record»\nTargetModel" {
   "+ dependencies: List<DependencyView>": ""
   "+ profileIds: List<String>": ""
   "+ capabilities: CapabilitySet": ""
+  "+ kind: String?": ""
+  "+ resourceOnly: Boolean?": ""
+  "+ buildActions: List<BuildAction>": ""
+  "+ buildActionDiagnostics: List<Diagnostic>": ""
+  "+ gameTarget: PublishedGameTarget?": ""
 }
 
 DependencyView: "«record»\nDependencyView" {
@@ -41,8 +47,30 @@ DependencyView: "«record»\nDependencyView" {
   "+ kind: String": ""
   "+ sources: Uri?": ""
   "+ binary: ArtefactRef?": ""
+  "+ scope: String?": ""
 }
 
 ProjectModelPort -> ProjectSnapshot: "uses" {style.stroke-width: 2}
 ProjectSnapshot -> TargetModel: "uses" {style.stroke-width: 2}
 TargetModel -> DependencyView: "uses" {style.stroke-width: 2}
+
+PublishedGameTarget: "PublishedGameTarget" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ engine: String": ""
+  "+ engineBaseline: String": ""
+  "+ target: GameTarget": ""
+}
+
+GameTarget: "GameTarget" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ targetId: String": ""
+  "+ role: String": ""
+  "+ platform: String": ""
+  "+ abi: String": ""
+  "+ toolProfileId: String": ""
+  "+ toolProfileRevision: String": ""
+}
+TargetModel -> PublishedGameTarget: "native facts"
+PublishedGameTarget -> GameTarget: "declared target"

@@ -1,0 +1,13 @@
+{
+  "diagnostics": [],
+  "operationId": "6ede9589-1141-402a-89c3-3aff65533a75",
+  "receipts": [],
+  "requestId": "2efc58cdb4f54346b8a84b02e1ea8acb",
+  "result": {
+    "admittedRevision": "5dcf70f053aed7cbabdb48f02362e44b3f7933ba0c7e7a943eab7864fce9340b",
+    "hostGeneration": "1490c6bf-8852-4f99-8cae-c80e6f1976df",
+    "operationId": "6ede9589-1141-402a-89c3-3aff65533a75"
+  },
+  "schemaVersion": 1,
+  "status": "accepted"
+}

@@ -1,0 +1,238 @@
+[
+  {
+    "diagnostics": [],
+    "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+    "logRefs": [],
+    "operationId": "bdaf485f-e445-4997-96f2-d6a6057b1ad9",
+    "receiptIds": [],
+    "receipts": [],
+    "result": {
+      "diagnostics": [],
+      "receipts": [
+        {
+          "dependencyReceiptIds": [],
+          "digest": "163913a4b7c7654531caf7c37c690e9caca1dcb2e2d36fb66668e3127a983549",
+          "format": "sarga.blender.native-asset-bundle",
+          "formatVersion": 1,
+          "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "profileId": "sarga.blender.tool",
+          "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.2",
+          "sourceRefs": [],
+          "stageId": "build-camera/materialize",
+          "targetId": ":main",
+          "uri": "file:///course-review/build/sarga/executions/pl-5fbbf22ef6c300754f1f2482f3cb85095d56dcaa53db73ed2f8d2d313b56/accepted/artifacts/bundle/content/",
+          "workflow": {
+            "directory": true,
+            "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+            "outputId": "bundle",
+            "pipelineRef": ":review-frame",
+            "producerReceiptSha256": "f9afe6854ce5feefcf1a05edaa4b259a6906c1fc4c835abb5c8e1b926fd6646c"
+          }
+        }
+      ],
+      "stageId": "build-camera/materialize",
+      "state": "reused"
+    },
+    "schemaVersion": 1,
+    "sequence": 1,
+    "stageId": "build-camera/materialize",
+    "state": "reused",
+    "type": "event"
+  },
+  {
+    "diagnostics": [],
+    "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+    "logRefs": [],
+    "operationId": "bdaf485f-e445-4997-96f2-d6a6057b1ad9",
+    "receiptIds": [],
+    "receipts": [],
+    "result": {
+      "diagnostics": [],
+      "receipts": [
+        {
+          "dependencyReceiptIds": [],
+          "digest": "52dda658de539e688d326db6fdb2417c7043b89f0ac5ba5584bd0209b45baaae",
+          "format": "sarga.blender.native-asset-bundle",
+          "formatVersion": 1,
+          "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+          "producedOrReused": "produced",
+          "producerId": "orchestration.installed",
+          "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.1",
+          "sourceRefs": [],
+          "stageId": "capture-scene-settings/materialize",
+          "targetId": ":main",
+          "uri": "file:///course-review/build/sarga/executions/pl-8c66bd5600abb7bc5a8d5dc5edde7314becfbb4f352f3ec2e8e20a9614d5/accepted/artifacts/bundle/content/",
+          "workflow": {
+            "directory": true,
+            "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+            "outputId": "bundle",
+            "pipelineRef": ":review-frame",
+            "producerReceiptSha256": "f00885d52a8a2cc819f94966b42d478375eab842acb7cdde5b23015cae3ddf1b"
+          }
+        }
+      ],
+      "stageId": "capture-scene-settings/materialize",
+      "state": "reused"
+    },
+    "schemaVersion": 1,
+    "sequence": 2,
+    "stageId": "capture-scene-settings/materialize",
+    "state": "reused",
+    "type": "event"
+  },
+  {
+    "diagnostics": [],
+    "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+    "logRefs": [],
+    "operationId": "bdaf485f-e445-4997-96f2-d6a6057b1ad9",
+    "receiptIds": [],
+    "receipts": [],
+    "result": {
+      "diagnostics": [],
+      "receipts": [],
+      "stageId": "build-scene/materialize",
+      "state": "running"
+    },
+    "schemaVersion": 1,
+    "sequence": 3,
+    "stageId": "build-scene/materialize",
+    "state": "running",
+    "type": "event"
+  },
+  {
+    "diagnostics": [
+      {
+        "category": "providerFailure",
+        "code": "CONTRACT_MISMATCH",
+        "invocationId": "bc675ad4-f3bf-4ad9-9011-1f604bba7299",
+        "logRef": "/course-review/build/sarga/executions/pl-12a3e7c4b7c916725c8c2cbf9138987e4d6475735501f91dd74cd3255a22/diagnostics/bc675ad4-f3bf-4ad9-9011-1f604bba7299",
+        "message": "sarga.blender.native@0.1.0-SNAPSHOT/native-scene.materialize@1: The operation rejected data outside its declared contract",
+        "stageId": "build-scene/materialize"
+      }
+    ],
+    "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+    "logRefs": [],
+    "operationId": "bdaf485f-e445-4997-96f2-d6a6057b1ad9",
+    "receiptIds": [],
+    "receipts": [],
+    "result": {
+      "diagnostics": [
+        {
+          "category": "providerFailure",
+          "code": "CONTRACT_MISMATCH",
+          "invocationId": "bc675ad4-f3bf-4ad9-9011-1f604bba7299",
+          "logRef": "/course-review/build/sarga/executions/pl-12a3e7c4b7c916725c8c2cbf9138987e4d6475735501f91dd74cd3255a22/diagnostics/bc675ad4-f3bf-4ad9-9011-1f604bba7299",
+          "message": "sarga.blender.native@0.1.0-SNAPSHOT/native-scene.materialize@1: The operation rejected data outside its declared contract",
+          "stageId": "build-scene/materialize"
+        }
+      ],
+      "receipts": [],
+      "stageId": "build-scene/materialize",
+      "state": "failed"
+    },
+    "schemaVersion": 1,
+    "sequence": 4,
+    "stageId": "build-scene/materialize",
+    "state": "failed",
+    "type": "event"
+  },
+  {
+    "diagnostics": [
+      {
+        "category": "providerFailure",
+        "code": "CONTRACT_MISMATCH",
+        "invocationId": "bc675ad4-f3bf-4ad9-9011-1f604bba7299",
+        "logRef": "/course-review/build/sarga/executions/pl-12a3e7c4b7c916725c8c2cbf9138987e4d6475735501f91dd74cd3255a22/diagnostics/bc675ad4-f3bf-4ad9-9011-1f604bba7299",
+        "message": "sarga.blender.native@0.1.0-SNAPSHOT/native-scene.materialize@1: The operation rejected data outside its declared contract",
+        "stageId": "build-scene/materialize"
+      }
+    ],
+    "operationId": "bdaf485f-e445-4997-96f2-d6a6057b1ad9",
+    "receiptIds": [],
+    "receipts": [],
+    "result": {
+      "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+      "pipelineRef": ":review-frame",
+      "runId": "bdaf485f-e445-4997-96f2-d6a6057b1ad9",
+      "stages": [
+        {
+          "diagnostics": [
+            {
+              "category": "providerFailure",
+              "code": "CONTRACT_MISMATCH",
+              "invocationId": "bc675ad4-f3bf-4ad9-9011-1f604bba7299",
+              "logRef": "/course-review/build/sarga/executions/pl-12a3e7c4b7c916725c8c2cbf9138987e4d6475735501f91dd74cd3255a22/diagnostics/bc675ad4-f3bf-4ad9-9011-1f604bba7299",
+              "message": "sarga.blender.native@0.1.0-SNAPSHOT/native-scene.materialize@1: The operation rejected data outside its declared contract",
+              "stageId": "build-scene/materialize"
+            }
+          ],
+          "receipts": [],
+          "stageId": "build-scene/materialize",
+          "state": "failed"
+        },
+        {
+          "diagnostics": [],
+          "receipts": [
+            {
+              "dependencyReceiptIds": [],
+              "digest": "163913a4b7c7654531caf7c37c690e9caca1dcb2e2d36fb66668e3127a983549",
+              "format": "sarga.blender.native-asset-bundle",
+              "formatVersion": 1,
+              "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+              "producedOrReused": "produced",
+              "producerId": "orchestration.installed",
+              "profileId": "sarga.blender.tool",
+              "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.2",
+              "sourceRefs": [],
+              "stageId": "build-camera/materialize",
+              "targetId": ":main",
+              "uri": "file:///course-review/build/sarga/executions/pl-5fbbf22ef6c300754f1f2482f3cb85095d56dcaa53db73ed2f8d2d313b56/accepted/artifacts/bundle/content/",
+              "workflow": {
+                "directory": true,
+                "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+                "outputId": "bundle",
+                "pipelineRef": ":review-frame",
+                "producerReceiptSha256": "f9afe6854ce5feefcf1a05edaa4b259a6906c1fc4c835abb5c8e1b926fd6646c"
+              }
+            }
+          ],
+          "stageId": "build-camera/materialize",
+          "state": "reused"
+        },
+        {
+          "diagnostics": [],
+          "receipts": [
+            {
+              "dependencyReceiptIds": [],
+              "digest": "52dda658de539e688d326db6fdb2417c7043b89f0ac5ba5584bd0209b45baaae",
+              "format": "sarga.blender.native-asset-bundle",
+              "formatVersion": 1,
+              "operationId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8",
+              "producedOrReused": "produced",
+              "producerId": "orchestration.installed",
+              "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.1",
+              "sourceRefs": [],
+              "stageId": "capture-scene-settings/materialize",
+              "targetId": ":main",
+              "uri": "file:///course-review/build/sarga/executions/pl-8c66bd5600abb7bc5a8d5dc5edde7314becfbb4f352f3ec2e8e20a9614d5/accepted/artifacts/bundle/content/",
+              "workflow": {
+                "directory": true,
+                "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+                "outputId": "bundle",
+                "pipelineRef": ":review-frame",
+                "producerReceiptSha256": "f00885d52a8a2cc819f94966b42d478375eab842acb7cdde5b23015cae3ddf1b"
+              }
+            }
+          ],
+          "stageId": "capture-scene-settings/materialize",
+          "state": "reused"
+        }
+      ]
+    },
+    "schemaVersion": 1,
+    "status": "failed",
+    "type": "terminal"
+  }
+]

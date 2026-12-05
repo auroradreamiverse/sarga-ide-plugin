@@ -1,0 +1,20 @@
+config:
+  validation: true
+  warningsAsErrors: true
+
+comments:
+  UndocumentedPublicClass:
+    active: true
+    excludes: &test_sources ['**/src/test*/**', '**/src/*Test/**']
+    ignoreDefaultCompanionObject: true
+  UndocumentedPublicFunction:
+    active: true
+    excludes: *test_sources
+  UndocumentedPublicProperty:
+    active: true
+    excludes: *test_sources
+    ignoreEnumEntries: true
+  OutdatedDocumentation:
+    active: true
+    excludes: *test_sources
+    exhaustive: false

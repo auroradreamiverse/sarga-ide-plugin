@@ -1,0 +1,55 @@
+{
+  "diagnostics": [],
+  "receipts": [],
+  "requestId": "1ecce997cca0477b92c8cd4e41961846",
+  "result": {
+    "availability": "current",
+    "contentUri": "file:///recorded/native-package/build/sarga/run/execution-11427419031008694554/course-package.json",
+    "receipt": {
+      "dependencyReceiptIds": [],
+      "digest": "2b4e596b882b93937abb2f2a4e5e52f457cabb7675c73be16f65f04021c7ecb2",
+      "format": "sarga.artifact.uri",
+      "formatVersion": 1,
+      "launch": {
+        "abi": "aarch64",
+        "buildFingerprint": "ed362b5d0d091c59645d2e58dc739f7c7ea49f75afbef9928132577cd120a4e7",
+        "destinationClasses": [
+          "desktop"
+        ],
+        "digest": "2b4e596b882b93937abb2f2a4e5e52f457cabb7675c73be16f65f04021c7ecb2",
+        "entryIds": [
+          ":course-play"
+        ],
+        "format": "sarga.artifact.uri",
+        "platform": "macos",
+        "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.1",
+        "roleIds": [
+          "client"
+        ],
+        "variantId": "development"
+      },
+      "operationId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+      "producedOrReused": "produced",
+      "producerId": "orchestration.installed",
+      "profileId": "unreal-packaged",
+      "receiptId": "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.1",
+      "sourceRefs": [
+        "file:///recorded/native-package/src/main/sarga/example/Course.sarga",
+        "file:///recorded/native-package/course-package-preview.yaml"
+      ],
+      "stageId": "package",
+      "targetId": ":course",
+      "toolchainId": "unreal",
+      "uri": "file:///recorded/native-package/build/sarga/run/execution-11427419031008694554/course-package.json",
+      "variantId": "development",
+      "workflow": {
+        "directory": false,
+        "graphRevision": "388b2cc236bf227b7c8303be1c17c6dc1236638910a8d2e40018adcf460b3e49",
+        "outputId": "package",
+        "pipelineRef": ":course-package-preview"
+      }
+    }
+  },
+  "schemaVersion": 1,
+  "status": "ok"
+}

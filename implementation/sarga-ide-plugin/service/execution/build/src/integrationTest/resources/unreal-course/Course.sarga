@@ -1,0 +1,47 @@
+package example
+
+import aurora.dreamiverse.sarga.authoring.contracts.InvocationRecorder
+import aurora.dreamiverse.sarga.authoring.contracts.RecordedInvocation
+import aurora.dreamiverse.sarga.authoring.unreal.contracts.UnrealBindingScope
+import aurora.dreamiverse.sarga.authoring.unreal.core.*
+import aurora.dreamiverse.sarga.contracts.core.*
+import aurora.dreamiverse.sarga.contracts.core.target.model.BuildTargetId
+
+class CoursePlan : PlanEntry {
+    override fun record(request: PlanRecordingRequest): SargaResult<PlanRecordingResult> {
+        val invocations = mutableListOf<PlanInvocation>()
+        val inventory = UnrealApiInventory.installed
+        val recorder = InvocationRecorder { call ->
+            RecordedInvocation(PlanInvocation("course-" + invocations.size, call.binding.libraryId,
+                call.binding.operationId, call.binding.contractVersion, call.arguments, call.inputs,
+                call.outputs, call.after, call.source).also(invocations::add))
+        }
+        val plugins = setOf("PythonScriptPlugin")
+        val calls = UnrealAuthoringCalls(recorder, inventory,
+            UnrealBindingScope(inventory.baseline, plugins, SourceDialect.KOTLIN, BuildTargetId.parse(":course")))
+        val source = SourceLocation("src/main/sarga/example/Course.sarga", 22, 9)
+        val projects = UnrealProjectApi(calls)
+        val project = projects.project(UnrealProjectSpec("Course", "5.8", plugins), source)
+        projects.module(project, UnrealModuleSpec("Course", UnrealModuleSpec.Kind.RUNTIME,
+            listOf("Core", "CoreUObject", "Engine")), source)
+        projects.target(project, UnrealTargetSpec("Course", UnrealTargetSpec.Kind.GAME, listOf("Course")), source)
+        projects.target(project, UnrealTargetSpec("CourseEditor", UnrealTargetSpec.Kind.EDITOR, listOf("Course")), source)
+        val tools = UnrealToolApi(calls)
+        val editor = tools.tool(UnrealEngineTool.BUILD,
+            UnrealToolInput.Build(project.plan.output, "CourseEditor", "Mac", UnrealBuildConfiguration.DEVELOPMENT), source)
+        val map = UnrealWorldApi(calls).createMap(UnrealMapSpec("/Game/Course"), source, after = listOf(editor))
+        val selection = UnrealToolInput.Build(project.plan.output, "Course", "Mac", UnrealBuildConfiguration.DEVELOPMENT)
+        val packageStages = setOf(UnrealToolInput.Package.Stage.BUILD, UnrealToolInput.Package.Stage.COOK,
+            UnrealToolInput.Package.Stage.STAGE, UnrealToolInput.Package.Stage.PACKAGE)
+        val archive = tools.tool(UnrealEngineTool.BUILD_COOK_RUN,
+            UnrealToolInput.Package(selection, packageStages, mapsToCook = listOf(map.packagePath)),
+            source, after = listOf(map.latestAction))
+        val outputs = listOf(
+            PlanOutput("project", ArtifactKind.TOOL_OUTPUT, "Unreal/Course.uproject", project.plan.output),
+            PlanOutput("map", ArtifactKind.TOOL_OUTPUT, "Unreal/Content/Course.umap", map.latestAction.output),
+            PlanOutput("package", ArtifactKind.TOOL_OUTPUT, "course-package.json", archive.output),
+        )
+        return SargaResult.Success(PlanRecordingResult(SargaPlan(1, request.entryId, emptyList(), outputs,
+            invocations, emptyList()), emptyMap()))
+    }
+}

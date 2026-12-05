@@ -1,0 +1,273 @@
+package aurora.dreamiverse.sarga.ide.adapter.languageserver
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AnalysisResult
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoringClientApi
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceEdit
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import org.eclipse.lsp4j.CodeActionContext
+import org.eclipse.lsp4j.CodeActionParams
+import org.eclipse.lsp4j.CompletionParams
+import org.eclipse.lsp4j.DidChangeTextDocumentParams
+import org.eclipse.lsp4j.DidOpenTextDocumentParams
+import org.eclipse.lsp4j.DocumentFormattingParams
+import org.eclipse.lsp4j.DocumentHighlightParams
+import org.eclipse.lsp4j.DocumentRangeFormattingParams
+import org.eclipse.lsp4j.DocumentSymbolParams
+import org.eclipse.lsp4j.FoldingRangeRequestParams
+import org.eclipse.lsp4j.FormattingOptions
+import org.eclipse.lsp4j.InlayHintParams
+import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.RenameParams
+import org.eclipse.lsp4j.SymbolKind
+import org.eclipse.lsp4j.TextDocumentContentChangeEvent
+import org.eclipse.lsp4j.TextDocumentIdentifier
+import org.eclipse.lsp4j.TextDocumentItem
+import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range as SourceRange
+
+@EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
+@Timeout(AUTHORING_EVIDENCE_TIMEOUT_SECONDS)
+class InvalidSdkEvidenceLanguageServerIntegrationTest {
+    @TempDir
+    lateinit var sandbox: Path
+
+    @Test
+    fun filtersStaleAnnotationsAndDeclinesTheEntireUnreviewableEdit() {
+        val project = scaffoldAuthoringProject(sandbox).toRealPath()
+        val path = project.resolve("src/main/sarga/example/Main.sarga")
+        val saved = Files.readString(path)
+        val source = saved + "\nfun ratedExposure(): Int {\n    val power = 2\n    return power\n}\n"
+        val document = TextDocumentIdentifier(path.toUri().toString())
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project) {}.use { workspaces ->
+                selectProject(project, clients, workspaces)
+                val editor = Editor()
+                val authoring = StaleSdkEvidence(clients.authoring)
+                SargaTextDocumentService(authoring, workspaces, Runnable::run) { editor }.use { service ->
+                    service.versionedEdits = true
+                    service.didOpen(
+                        DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", 1, source)),
+                    )
+                    assertTrue(
+                        editor.diagnostics
+                            .next()
+                            .diagnostics
+                            .isEmpty(),
+                    )
+                    assertReviewedAnnotations(service, document, source)
+                    assertRejectedEdits(service, document, source)
+                }
+            }
+        }
+        assertTrue(Files.readString(path) == saved)
+    }
+
+    @Test
+    fun discardsTheActualSdkCompletionWhenAnEditArrivesBeforeDelivery() {
+        val project = scaffoldAuthoringProject(sandbox).toRealPath()
+        val path = project.resolve("src/main/sarga/example/Main.sarga")
+        val source = Files.readString(path) + "\nfun sceneExposure() = 2\nfun reviewExposure() = sceneExposure()\n"
+        val item = TextDocumentItem(path.toUri().toString(), "sarga-kotlin", 1, source)
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project) {}.use { workspaces ->
+                selectProject(project, clients, workspaces)
+                val editor = Editor()
+                val delivery = HeldCompletion(clients.authoring)
+                Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+                    SargaTextDocumentService(delivery, workspaces, executor) { editor }.use { service ->
+                        assertCompletionRace(item, service, editor, delivery)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun assertCompletionRace(
+        item: TextDocumentItem,
+        service: SargaTextDocumentService,
+        editor: Editor,
+        delivery: HeldCompletion,
+    ) {
+        val document = TextDocumentIdentifier(item.uri)
+        service.didOpen(DidOpenTextDocumentParams(item))
+        assertEquals(1, editor.diagnostics.next().version)
+        val call = item.text.lineSequence().first { it.contains("reviewExposure") }
+        val line = item.text.substringBefore(call).count { it == '\n' }
+        val position = Position(line, call.indexOf("sceneExposure") + 1)
+        val pending = service.completion(CompletionParams(document, position))
+        try {
+            assertTrue(delivery.ready.await(RESPONSE_SECONDS, TimeUnit.SECONDS))
+            assertTrue(delivery.receivedSdkSymbol)
+            val next = VersionedTextDocumentIdentifier(document.uri, item.version + 1)
+            service.didChange(
+                DidChangeTextDocumentParams(next, listOf(TextDocumentContentChangeEvent(item.text + "\n"))),
+            )
+            assertEquals(next.version, editor.diagnostics.next().version)
+        } finally {
+            delivery.release.countDown()
+        }
+        val failed = assertThrows(ExecutionException::class.java) { pending.get(RESPONSE_SECONDS, TimeUnit.SECONDS) }
+        val protocol = assertInstanceOf(ResponseErrorException::class.java, failed.cause)
+        assertEquals(ResponseErrorCode.ContentModified.value, protocol.responseError.code)
+    }
+
+    private fun selectProject(
+        project: Path,
+        clients: SargaClientComposition,
+        workspaces: SargaWorkspaceService,
+    ) {
+        val workspace = value(workspaces.open(project.toUri())).workspace
+        val grant = ActionGrant(workspace, "gradle.import", true, "", "Review the studio authoring project")
+        val operation = clients.project.refresh(workspace, grant)
+        val imported = operation.events().use { value(checkNotNull(it.toList().last().terminal)) }
+        workspaces.accept(imported)
+        val target = imported.targets.single { it.ref.target == "main" }.ref
+        assertTrue("source analysis" in value(workspaces.select(target)).capabilities.available)
+    }
+
+    private fun assertReviewedAnnotations(
+        service: SargaTextDocumentService,
+        document: TextDocumentIdentifier,
+        source: String,
+    ) {
+        val symbols = service.documentSymbol(DocumentSymbolParams(document)).get(RESPONSE_SECONDS, TimeUnit.SECONDS)
+        assertTrue(symbols.any { it.right?.name == "ratedExposure" })
+        assertFalse(symbols.any { it.right?.name == STALE_MARKER })
+        assertEquals(SymbolKind.Object, symbols.single { it.right?.name == PROVIDER_MARKER }.right.kind)
+        val usage = source.lineSequence().indexOfFirst { it.contains("return power") }
+        val position = Position(usage, source.lineSequence().elementAt(usage).indexOf("power") + 1)
+        val highlights = service.documentHighlight(DocumentHighlightParams(document, position))
+        val retained = highlights.get(RESPONSE_SECONDS, TimeUnit.SECONDS).single()
+        assertEquals(usage, retained.range.start.line)
+        val folds = service.foldingRange(FoldingRangeRequestParams(document)).get(RESPONSE_SECONDS, TimeUnit.SECONDS)
+        assertTrue(folds.isNotEmpty())
+        val bound = Range(Position(0, 0), Position(source.count { it == '\n' }, 0))
+        val hints = service.inlayHint(InlayHintParams(document, bound)).get(RESPONSE_SECONDS, TimeUnit.SECONDS)
+        assertTrue(hints.any { it.label.left.contains("Int") })
+        assertFalse(hints.any { it.label.left == STALE_MARKER })
+    }
+
+    private fun assertRejectedEdits(
+        service: SargaTextDocumentService,
+        document: TextDocumentIdentifier,
+        source: String,
+    ) {
+        val options = FormattingOptions(INDENT_SIZE, true)
+        val format =
+            service
+                .formatting(
+                    DocumentFormattingParams(document, options),
+                ).get(RESPONSE_SECONDS, TimeUnit.SECONDS)
+        assertTrue(format.isEmpty())
+        val range = Range(Position(0, 0), Position(source.count { it == '\n' }, 0))
+        val rangeFormat = service.rangeFormatting(DocumentRangeFormattingParams(document, options, range))
+        assertTrue(rangeFormat.get(RESPONSE_SECONDS, TimeUnit.SECONDS).isEmpty())
+        val rename = service.rename(RenameParams(document, Position(0, 0), "studioExposure"))
+        assertNull(rename.get(RESPONSE_SECONDS, TimeUnit.SECONDS))
+        val action = CodeActionParams(document, range, CodeActionContext(emptyList()))
+        assertTrue(service.codeAction(action).get(RESPONSE_SECONDS, TimeUnit.SECONDS).isEmpty())
+    }
+
+    private fun <T> value(result: Result<T>): T =
+        when (result) {
+            is Result.Success -> result.value
+            is Result.Failure -> error(result.diagnostics.joinToString { "${it.code}: ${it.message}" })
+        }
+}
+
+// The SDK normally validates this metadata before projecting it into adapter contracts.
+private class StaleSdkEvidence(
+    private val authoring: AuthoringClientApi,
+) : AuthoringClientApi by authoring {
+    override fun update(source: SourceSnapshot): Result<AnalysisResult> =
+        when (val result = authoring.update(source)) {
+            is Result.Failure -> result
+            is Result.Success -> Result.success(withStaleAnnotations(result.value))
+        }
+
+    override fun navigate(query: SourceQuery): Result<Page<SourceMatch>> {
+        val native = authoring.navigate(query)
+        if (native !is Result.Success || query.action != "documentHighlight") return native
+        val match = native.value.items.single()
+        val expired = match.copy(source = match.source.copy(revision = query.source.version - 1))
+        val otherFile = match.copy(source = match.source.copy(uri = match.source.uri.resolve("AnotherShot.sarga")))
+        return Result.success(native.value.copy(items = native.value.items + listOf(expired, otherFile)))
+    }
+
+    override fun edit(query: SourceQuery): Result<EditPlan> {
+        val source = query.source
+        val original = SourceSpan(source.uri, source.version, SourceRange(0, 0))
+        val expired = original.copy(revision = source.version - 1)
+        val edits = listOf(SourceEdit(original, "// reviewed\\n"), SourceEdit(expired, "// expired\\n"))
+        return Result.success(EditPlan(source.target, edits, emptyList()))
+    }
+
+    private fun withStaleAnnotations(analysis: AnalysisResult): AnalysisResult {
+        val source = analysis.source
+        val original = SourceSpan(source.uri, source.version, SourceRange(0, 0))
+        val older = original.copy(revision = source.version - 1)
+        val beyondEnd = SourceRange(source.text.length, source.text.length + 1)
+        val wrongFile = original.copy(uri = source.uri.resolve("AnotherShot.sarga"))
+        val rejected =
+            listOf(older, original.copy(range = beyondEnd), wrongFile)
+                .map { SourceMatch(STALE_MARKER, "function", it, null) }
+        return analysis.copy(
+            outline = analysis.outline + rejected + SourceMatch(PROVIDER_MARKER, "providerType", original, null),
+            hints = analysis.hints + rejected,
+            folds = analysis.folds + listOf(beyondEnd, original.range),
+        )
+    }
+}
+
+private class HeldCompletion(
+    private val authoring: AuthoringClientApi,
+) : AuthoringClientApi by authoring {
+    val ready = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    var receivedSdkSymbol = false
+        private set
+
+    override fun complete(
+        source: SourceSnapshot,
+        offset: Int,
+    ) = authoring.complete(source, offset).also { result ->
+        receivedSdkSymbol = result is Result.Success && result.value.items.any { it.label == "sceneExposure" }
+        ready.countDown()
+        check(
+            release.await(RESPONSE_SECONDS, TimeUnit.SECONDS),
+        ) { "The editor did not release its pending completion." }
+    }
+}
+
+private const val PROVIDER_MARKER = "specialized studio role"
+private const val STALE_MARKER = "prior shot"
+private const val AUTHORING_EVIDENCE_TIMEOUT_SECONDS = 120L
+private const val RESPONSE_SECONDS = 30L
+private const val INDENT_SIZE = 4

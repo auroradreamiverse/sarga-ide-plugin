@@ -1,0 +1,244 @@
+{
+  "items": [
+    {
+      "availability": "available",
+      "availableRanges": [
+        {
+          "endExclusive": 9,
+          "start": 8,
+          "unit": "frames"
+        }
+      ],
+      "controls": [
+        "openSaved"
+      ],
+      "effectiveSettings": {
+        "actionRevision": "bca8e3172b68c1a710fc904afb8b917a5317cb75c1b1d2c7ac06a88ea696b3f2",
+        "entry/arrival": "ad7150f2eecd751ccfcaf8e04ecae371fa899452f294448bc68d104078e76812",
+        "kind": "cutscene",
+        "mapObject": "/Game/Stage.Stage",
+        "mediaFormat": "png-sequence",
+        "mediaFormatVersion": "1",
+        "preset": "/Game/Production.Production",
+        "profileRevision": "5d666b39b5b98a9f1c320a0a3b6ba425e0fc4533dae53f6f45108e81aa51b5b4",
+        "projectId": "Board",
+        "projectReceipt": "dad55f85cb1399a51ee456ab4b3a9966a37b325c3f3bcc8f27f6d729062ed3b9",
+        "projectRevision": "554477f9f99d90c155cecac1074fe066f8ae4f82c19730d51d0f3f017536f642",
+        "sequenceClockOrigin": "0",
+        "sequenceClockRate": "24000",
+        "sequenceEndTickExclusive": "9000",
+        "sequenceId": "arrival",
+        "sequenceObject": "/Game/Arrival.Arrival",
+        "sequenceRevision": "7fb733f576b4cff5e80b50efdc833c5e7f2d41e1bbaf14cf16e0e8f2c5897775",
+        "sequenceStartTick": "8000",
+        "stageKind": "sarga.unreal.cutscene@1"
+      },
+      "passId": "main",
+      "previewReceipt": {
+        "board": {
+          "actionId": "unreal.game.cutscene",
+          "boardId": "storyboard:neutral-unreal-sequence@1:87e12e56721530ec6f5791bb9f664b43f81a9fcdf8d5d4ecc6c1851c1f2ce865",
+          "boardRevision": "e687a3f4d73a2eba0820d5a08cecbff5fe9016989eb0ee2eae66f609fe219945",
+          "preview": {
+            "actionRevision": "bca8e3172b68c1a710fc904afb8b917a5317cb75c1b1d2c7ac06a88ea696b3f2",
+            "effectiveSettings": {
+              "actionRevision": "bca8e3172b68c1a710fc904afb8b917a5317cb75c1b1d2c7ac06a88ea696b3f2",
+              "entry/arrival": "ad7150f2eecd751ccfcaf8e04ecae371fa899452f294448bc68d104078e76812",
+              "kind": "cutscene",
+              "mapObject": "/Game/Stage.Stage",
+              "mediaFormat": "png-sequence",
+              "mediaFormatVersion": "1",
+              "operationId": "sarga.unreal.cutscene",
+              "outputFormat": "unreal.storyboard.media",
+              "outputFormatVersion": "1",
+              "preset": "/Game/Production.Production",
+              "profileRevision": "5d666b39b5b98a9f1c320a0a3b6ba425e0fc4533dae53f6f45108e81aa51b5b4",
+              "projectId": "Board",
+              "projectReceipt": "dad55f85cb1399a51ee456ab4b3a9966a37b325c3f3bcc8f27f6d729062ed3b9",
+              "projectRevision": "554477f9f99d90c155cecac1074fe066f8ae4f82c19730d51d0f3f017536f642",
+              "sequenceClockOrigin": "0",
+              "sequenceClockRate": "24000",
+              "sequenceEndTickExclusive": "9000",
+              "sequenceId": "arrival",
+              "sequenceObject": "/Game/Arrival.Arrival",
+              "sequenceRevision": "7fb733f576b4cff5e80b50efdc833c5e7f2d41e1bbaf14cf16e0e8f2c5897775",
+              "sequenceStartTick": "8000",
+              "stageKind": "sarga.unreal.cutscene@1"
+            },
+            "profileId": "production",
+            "profileRevision": "81f2e633e726213cffa38c1c59fa0d4923d291e3b7d493f014c5b1a2e8b421dd"
+          },
+          "shotId": "arrival"
+        },
+        "dependencyReceiptIds": [
+          "dad55f85cb1399a51ee456ab4b3a9966a37b325c3f3bcc8f27f6d729062ed3b9"
+        ],
+        "digest": "189b8793b86bbd7a85c7892803dd959a267e9fe102ca65957595142883025cad",
+        "format": "unreal.storyboard.media",
+        "formatVersion": 1,
+        "media": {
+          "effectiveSettings": {
+            "actionRevision": "bca8e3172b68c1a710fc904afb8b917a5317cb75c1b1d2c7ac06a88ea696b3f2",
+            "entry/arrival": "ad7150f2eecd751ccfcaf8e04ecae371fa899452f294448bc68d104078e76812",
+            "kind": "cutscene",
+            "mapObject": "/Game/Stage.Stage",
+            "mediaFormat": "png-sequence",
+            "mediaFormatVersion": "1",
+            "preset": "/Game/Production.Production",
+            "profileRevision": "5d666b39b5b98a9f1c320a0a3b6ba425e0fc4533dae53f6f45108e81aa51b5b4",
+            "projectId": "Board",
+            "projectReceipt": "dad55f85cb1399a51ee456ab4b3a9966a37b325c3f3bcc8f27f6d729062ed3b9",
+            "projectRevision": "554477f9f99d90c155cecac1074fe066f8ae4f82c19730d51d0f3f017536f642",
+            "sequenceClockOrigin": "0",
+            "sequenceClockRate": "24000",
+            "sequenceEndTickExclusive": "9000",
+            "sequenceId": "arrival",
+            "sequenceObject": "/Game/Arrival.Arrival",
+            "sequenceRevision": "7fb733f576b4cff5e80b50efdc833c5e7f2d41e1bbaf14cf16e0e8f2c5897775",
+            "sequenceStartTick": "8000",
+            "stageKind": "sarga.unreal.cutscene@1"
+          },
+          "passId": "main",
+          "ranges": [
+            {
+              "endExclusive": 9,
+              "start": 8,
+              "unit": "frames"
+            }
+          ],
+          "timebase": {
+            "denominator": 24,
+            "numerator": 1,
+            "timelineId": "f2c60ae59788a31a2107b23ee6db23754da45f341395fb829cf29efdb777cc1f",
+            "unit": "frames"
+          }
+        },
+        "operationId": "fc075490-cd4b-4ad1-a0a4-9f38528cc8b0",
+        "producedOrReused": "produced",
+        "producerId": "orchestration.installed",
+        "profileId": "production",
+        "receiptId": "fc075490-cd4b-4ad1-a0a4-9f38528cc8b0.stage.05c8aea2fda6bffb60c57985168220a0faef1a3311113e14a81f1af4c9a0dbcc.1",
+        "sourceRefs": [
+          "file:///course/src/main/storyboards/route.json"
+        ],
+        "stageId": "cutscene",
+        "targetId": ":boards",
+        "toolchainId": "unreal-5.8.4-58902052",
+        "uri": "file:///course/arrival/",
+        "workflow": {
+          "directory": true,
+          "graphRevision": "6d99747015bea0888ada8d2d7536c4c2759b12a4b0f079f08520a98f46d91acc",
+          "outputId": "media",
+          "pipelineRef": ":unreal"
+        }
+      },
+      "profileId": "production",
+      "sourceAvailability": "current",
+      "sourceReceipt": {
+        "board": {
+          "actionId": "unreal.game.cutscene",
+          "boardId": "storyboard:neutral-unreal-sequence@1:87e12e56721530ec6f5791bb9f664b43f81a9fcdf8d5d4ecc6c1851c1f2ce865",
+          "boardRevision": "e687a3f4d73a2eba0820d5a08cecbff5fe9016989eb0ee2eae66f609fe219945",
+          "preview": {
+            "actionRevision": "bca8e3172b68c1a710fc904afb8b917a5317cb75c1b1d2c7ac06a88ea696b3f2",
+            "effectiveSettings": {
+              "actionRevision": "bca8e3172b68c1a710fc904afb8b917a5317cb75c1b1d2c7ac06a88ea696b3f2",
+              "entry/arrival": "ad7150f2eecd751ccfcaf8e04ecae371fa899452f294448bc68d104078e76812",
+              "kind": "cutscene",
+              "mapObject": "/Game/Stage.Stage",
+              "mediaFormat": "png-sequence",
+              "mediaFormatVersion": "1",
+              "operationId": "sarga.unreal.cutscene",
+              "outputFormat": "unreal.storyboard.media",
+              "outputFormatVersion": "1",
+              "preset": "/Game/Production.Production",
+              "profileRevision": "5d666b39b5b98a9f1c320a0a3b6ba425e0fc4533dae53f6f45108e81aa51b5b4",
+              "projectId": "Board",
+              "projectReceipt": "dad55f85cb1399a51ee456ab4b3a9966a37b325c3f3bcc8f27f6d729062ed3b9",
+              "projectRevision": "554477f9f99d90c155cecac1074fe066f8ae4f82c19730d51d0f3f017536f642",
+              "sequenceClockOrigin": "0",
+              "sequenceClockRate": "24000",
+              "sequenceEndTickExclusive": "9000",
+              "sequenceId": "arrival",
+              "sequenceObject": "/Game/Arrival.Arrival",
+              "sequenceRevision": "7fb733f576b4cff5e80b50efdc833c5e7f2d41e1bbaf14cf16e0e8f2c5897775",
+              "sequenceStartTick": "8000",
+              "stageKind": "sarga.unreal.cutscene@1"
+            },
+            "profileId": "production",
+            "profileRevision": "81f2e633e726213cffa38c1c59fa0d4923d291e3b7d493f014c5b1a2e8b421dd"
+          },
+          "shotId": "arrival"
+        },
+        "dependencyReceiptIds": [
+          "dad55f85cb1399a51ee456ab4b3a9966a37b325c3f3bcc8f27f6d729062ed3b9"
+        ],
+        "digest": "189b8793b86bbd7a85c7892803dd959a267e9fe102ca65957595142883025cad",
+        "format": "unreal.storyboard.media",
+        "formatVersion": 1,
+        "media": {
+          "effectiveSettings": {
+            "actionRevision": "bca8e3172b68c1a710fc904afb8b917a5317cb75c1b1d2c7ac06a88ea696b3f2",
+            "entry/arrival": "ad7150f2eecd751ccfcaf8e04ecae371fa899452f294448bc68d104078e76812",
+            "kind": "cutscene",
+            "mapObject": "/Game/Stage.Stage",
+            "mediaFormat": "png-sequence",
+            "mediaFormatVersion": "1",
+            "preset": "/Game/Production.Production",
+            "profileRevision": "5d666b39b5b98a9f1c320a0a3b6ba425e0fc4533dae53f6f45108e81aa51b5b4",
+            "projectId": "Board",
+            "projectReceipt": "dad55f85cb1399a51ee456ab4b3a9966a37b325c3f3bcc8f27f6d729062ed3b9",
+            "projectRevision": "554477f9f99d90c155cecac1074fe066f8ae4f82c19730d51d0f3f017536f642",
+            "sequenceClockOrigin": "0",
+            "sequenceClockRate": "24000",
+            "sequenceEndTickExclusive": "9000",
+            "sequenceId": "arrival",
+            "sequenceObject": "/Game/Arrival.Arrival",
+            "sequenceRevision": "7fb733f576b4cff5e80b50efdc833c5e7f2d41e1bbaf14cf16e0e8f2c5897775",
+            "sequenceStartTick": "8000",
+            "stageKind": "sarga.unreal.cutscene@1"
+          },
+          "passId": "main",
+          "ranges": [
+            {
+              "endExclusive": 9,
+              "start": 8,
+              "unit": "frames"
+            }
+          ],
+          "timebase": {
+            "denominator": 24,
+            "numerator": 1,
+            "timelineId": "f2c60ae59788a31a2107b23ee6db23754da45f341395fb829cf29efdb777cc1f",
+            "unit": "frames"
+          }
+        },
+        "operationId": "fc075490-cd4b-4ad1-a0a4-9f38528cc8b0",
+        "producedOrReused": "produced",
+        "producerId": "orchestration.installed",
+        "profileId": "production",
+        "receiptId": "fc075490-cd4b-4ad1-a0a4-9f38528cc8b0.stage.05c8aea2fda6bffb60c57985168220a0faef1a3311113e14a81f1af4c9a0dbcc.1",
+        "sourceRefs": [
+          "file:///course/src/main/storyboards/route.json"
+        ],
+        "stageId": "cutscene",
+        "targetId": ":boards",
+        "toolchainId": "unreal-5.8.4-58902052",
+        "uri": "file:///course/arrival/",
+        "workflow": {
+          "directory": true,
+          "graphRevision": "6d99747015bea0888ada8d2d7536c4c2759b12a4b0f079f08520a98f46d91acc",
+          "outputId": "media",
+          "pipelineRef": ":unreal"
+        }
+      },
+      "timebase": {
+        "denominator": 24,
+        "numerator": 1,
+        "timelineId": "f2c60ae59788a31a2107b23ee6db23754da45f341395fb829cf29efdb777cc1f",
+        "unit": "frames"
+      }
+    }
+  ],
+  "revision": "546eb33dedc140059754748dc7bef60dc9209f5310a5dc10dd75b93445057ba3"
+}

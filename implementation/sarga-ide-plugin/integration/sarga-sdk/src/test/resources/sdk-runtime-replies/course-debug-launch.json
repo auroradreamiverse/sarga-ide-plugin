@@ -1,0 +1,242 @@
+{
+  "archive": {
+    "availability": "current",
+    "contentUri": "file:///recorded/course-debug/.sarga/ide-builds/0509ad4d-aa1e-403b-aa0e-b323f6edfd40/plan.jar",
+    "receipt": {
+      "dependencyReceiptIds": [
+        "0509ad4d-aa1e-403b-aa0e-b323f6edfd40.compile"
+      ],
+      "digest": "de04dff9bd0c62ac23014be06b16cf312f266fba446e7645c0dd917c7382eb05",
+      "format": "sarga-plan-archive",
+      "formatVersion": 1,
+      "launch": {
+        "abi": "aarch64",
+        "buildFingerprint": "5646f6936e48fa38f03b7cd6329c65dbb8f158c14ff18a951d8ef2de05055ab4",
+        "destinationClasses": [
+          "desktop"
+        ],
+        "digest": "de04dff9bd0c62ac23014be06b16cf312f266fba446e7645c0dd917c7382eb05",
+        "entryIds": [
+          ":course-play"
+        ],
+        "format": "sarga-plan-archive",
+        "platform": "macos",
+        "receiptId": "0509ad4d-aa1e-403b-aa0e-b323f6edfd40.package",
+        "roleIds": [
+          "main"
+        ],
+        "variantId": "jvm"
+      },
+      "operationId": "0509ad4d-aa1e-403b-aa0e-b323f6edfd40",
+      "producedOrReused": "produced",
+      "producerId": "sarga.compilation.installed",
+      "profileId": "local-jvm",
+      "receiptId": "0509ad4d-aa1e-403b-aa0e-b323f6edfd40.package",
+      "sourceRefs": [],
+      "stageId": "package",
+      "targetId": ":course",
+      "toolchainId": "jvm",
+      "uri": "file:///recorded/course-debug/.sarga/ide-builds/0509ad4d-aa1e-403b-aa0e-b323f6edfd40/plan.jar",
+      "variantId": "jvm"
+    }
+  },
+  "review": {
+    "destination": {
+      "abi": "aarch64",
+      "acceptsArguments": true,
+      "destinationId": "desktop-standalone",
+      "kind": "desktop",
+      "launchFormats": [
+        "sarga-plan-archive"
+      ],
+      "platform": "macos",
+      "prerequisites": [],
+      "readiness": [
+        "process",
+        "world",
+        "native-log"
+      ],
+      "sdkVersion": "5.8.4"
+    },
+    "installRequired": false,
+    "launchReceipt": {
+      "abi": "aarch64",
+      "buildFingerprint": "5646f6936e48fa38f03b7cd6329c65dbb8f158c14ff18a951d8ef2de05055ab4",
+      "destinationClasses": [
+        "desktop"
+      ],
+      "digest": "de04dff9bd0c62ac23014be06b16cf312f266fba446e7645c0dd917c7382eb05",
+      "entryIds": [
+        ":course-play"
+      ],
+      "format": "sarga-plan-archive",
+      "platform": "macos",
+      "receiptId": "0509ad4d-aa1e-403b-aa0e-b323f6edfd40.package",
+      "roleIds": [
+        "main"
+      ],
+      "variantId": "jvm"
+    },
+    "planId": "3897543a-7e9b-42ba-9a6f-2adb8c02c5ff",
+    "planRevision": "226de61a2173882e083c4af2f760abd17342ff78acbb79b4ab29795c90ded151",
+    "prerequisites": [],
+    "selection": {
+      "arguments": [],
+      "buildReceiptId": "0509ad4d-aa1e-403b-aa0e-b323f6edfd40.package",
+      "debugMode": "interactive",
+      "destinationId": "desktop-standalone",
+      "digest": "de04dff9bd0c62ac23014be06b16cf312f266fba446e7645c0dd917c7382eb05",
+      "entryId": ":course-play",
+      "profileId": "local-jvm",
+      "roleId": "main",
+      "variantId": "jvm"
+    }
+  },
+  "admission": {
+    "diagnostics": [],
+    "operationId": "1ff7e949-0f8b-4b11-8d83-2897d8935d04",
+    "receipts": [],
+    "requestId": "1622583e2cf74c469fb0e1a25784f4fa",
+    "result": {
+      "admittedRevision": "14bb7f463c8a766578c64e654496e508574d16bb2d25df4e47fa0042de2e5e0a",
+      "hostGeneration": "f487b70c-fd77-4ceb-ace7-8f95f7a641f6",
+      "operationId": "1ff7e949-0f8b-4b11-8d83-2897d8935d04"
+    },
+    "schemaVersion": 1,
+    "status": "accepted"
+  },
+  "configurationStop": {
+    "diagnostics": [],
+    "operationId": "1ff7e949-0f8b-4b11-8d83-2897d8935d04",
+    "receiptIds": [],
+    "receipts": [],
+    "requestId": "a5bdce80e7874e0dbadf314298685432",
+    "result": {
+      "binding": {
+        "buildFingerprint": "60af02a983e632d7bc1519dba25b5e153bfbf12701225e6ea70934dd01fdac31",
+        "destinationId": "desktop-standalone",
+        "processRef": "141",
+        "roleId": "game",
+        "runId": "f3e4e773-c8cc-4489-ae4f-6e02e9453867"
+      },
+      "capabilities": {
+        "configurationStop": true,
+        "controls": [
+          "detach",
+          "evaluate",
+          "pause",
+          "replaceBreakpoints",
+          "resume",
+          "scopes",
+          "stack",
+          "stepIn",
+          "stepOut",
+          "stepOver",
+          "threads",
+          "variables"
+        ],
+        "observation": true
+      },
+      "mode": "interactive",
+      "ownerGeneration": "f487b70c-fd77-4ceb-ace7-8f95f7a641f6",
+      "sessionId": "0a812d91-0cac-47fb-9518-c6c448256ebd",
+      "snapshot": {
+        "boundary": "native",
+        "reason": "exception",
+        "stopRevision": 1,
+        "stoppedThreadId": "6024652"
+      }
+    },
+    "schemaVersion": 1,
+    "status": "ok",
+    "type": "terminal"
+  },
+  "stop": {
+    "buildReceiptId": "0509ad4d-aa1e-403b-aa0e-b323f6edfd40.package",
+    "debugBinding": {
+      "buildFingerprint": "60af02a983e632d7bc1519dba25b5e153bfbf12701225e6ea70934dd01fdac31",
+      "destinationId": "desktop-standalone",
+      "processRef": "141",
+      "roleId": "game",
+      "runId": "f3e4e773-c8cc-4489-ae4f-6e02e9453867"
+    },
+    "destinationId": "desktop-standalone",
+    "diagnostics": [],
+    "entryId": ":course-play",
+    "inputDigest": "de04dff9bd0c62ac23014be06b16cf312f266fba446e7645c0dd917c7382eb05",
+    "logReferences": [],
+    "processRef": "141",
+    "readiness": "pending",
+    "receipts": [],
+    "roleId": "main",
+    "runId": "f3e4e773-c8cc-4489-ae4f-6e02e9453867",
+    "state": "stopping"
+  },
+  "attachCapability": {
+    "items": [
+      {
+        "contractVersion": 1,
+        "effectiveScope": {
+          "dialect": "kotlin",
+          "graphRevision": "14bb7f463c8a766578c64e654496e508574d16bb2d25df4e47fa0042de2e5e0a",
+          "moduleId": ":",
+          "revision": "14bb7f463c8a766578c64e654496e508574d16bb2d25df4e47fa0042de2e5e0a",
+          "sdkRevision": "eaa2383971fcb42b5c8ff8ee0462292b6e6bd694",
+          "targetId": ":course",
+          "workspaceUri": "file:///recorded/course-debug/"
+        },
+        "features": {
+          "modes": [
+            {
+              "mode": "observe",
+              "supported": true
+            },
+            {
+              "mode": "interactive",
+              "supported": true
+            }
+          ],
+          "reviewPlan": {
+            "kind": "debugAttach",
+            "operation": "run.plan",
+            "version": 1
+          }
+        },
+        "operationId": "debug.attach",
+        "prerequisites": [],
+        "state": "supported"
+      }
+    ],
+    "projectFacts": {
+      "compileLibraries": [],
+      "graphRevision": "14bb7f463c8a766578c64e654496e508574d16bb2d25df4e47fa0042de2e5e0a",
+      "moduleId": ":",
+      "profiles": [],
+      "runtimeLibraries": [],
+      "sourceSets": [
+        {
+          "id": "course",
+          "kotlinRoot": "src/main/kotlin",
+          "sargaRoot": "src/main/sarga"
+        }
+      ],
+      "targetId": ":course",
+      "targetKind": "model",
+      "validationTargetIds": []
+    },
+    "revision": "14bb7f463c8a766578c64e654496e508574d16bb2d25df4e47fa0042de2e5e0a"
+  },
+  "unsupportedInstall": {
+    "diagnostics": [
+      {
+        "category": "unsupportedOperation",
+        "code": "INSTALL_UNAVAILABLE",
+        "message": "The reviewed launch recipe handles installation as part of running the archive."
+      }
+    ],
+    "receipts": [],
+    "requestId": "ca31e456387f4aacb7475091f447889a",
+    "schemaVersion": 1,
+    "status": "rejected"
+  }
+}

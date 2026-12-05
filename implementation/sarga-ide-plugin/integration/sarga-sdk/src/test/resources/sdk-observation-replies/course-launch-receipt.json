@@ -1,0 +1,41 @@
+{
+  "availability": "current",
+  "contentUri": "file:///recorded/course/.sarga/ide-builds/3be1903e-cfad-4377-a0cf-3d9296956b3a/plan.jar",
+  "receipt": {
+    "dependencyReceiptIds": [
+      "3be1903e-cfad-4377-a0cf-3d9296956b3a.compile"
+    ],
+    "digest": "028510a5f7993ce25ec9b1291ef0a4b3483532eb7a46b6df787e1da839eef30a",
+    "format": "sarga-plan-archive",
+    "formatVersion": 1,
+    "launch": {
+      "abi": "aarch64",
+      "buildFingerprint": "1a7445c4e58885edd3a21d1ec4010114ae4cc2023c8435a880af5258bfc24332",
+      "destinationClasses": [
+        "desktop"
+      ],
+      "digest": "028510a5f7993ce25ec9b1291ef0a4b3483532eb7a46b6df787e1da839eef30a",
+      "entryIds": [
+        ":course-play"
+      ],
+      "format": "sarga-plan-archive",
+      "platform": "macos",
+      "receiptId": "3be1903e-cfad-4377-a0cf-3d9296956b3a.package",
+      "roleIds": [
+        "main"
+      ],
+      "variantId": "jvm"
+    },
+    "operationId": "3be1903e-cfad-4377-a0cf-3d9296956b3a",
+    "producedOrReused": "produced",
+    "producerId": "sarga.compilation.installed",
+    "profileId": "local-jvm",
+    "receiptId": "3be1903e-cfad-4377-a0cf-3d9296956b3a.package",
+    "sourceRefs": [],
+    "stageId": "package",
+    "targetId": ":course",
+    "toolchainId": "jvm",
+    "uri": "file:///recorded/course/.sarga/ide-builds/3be1903e-cfad-4377-a0cf-3d9296956b3a/plan.jar",
+    "variantId": "jvm"
+  }
+}

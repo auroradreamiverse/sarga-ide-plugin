@@ -1,0 +1,83 @@
+# Reviewed native launches and role controls
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkRunProvider: "SdkRunProvider" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ destinationOptions(query) → Result<List<RunDestination>>": ""
+  "+ resolve(request) → Result<LaunchPlan>": ""
+}
+
+SdkNativeRuns: "SdkNativeRuns" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ destinations(query) → Result<List<RunDestination>>": ""
+  "+ launch(plan, grant) → Operation<RunSession>": ""
+  "+ stop(run) → Result<Unit>": ""
+  "+ inputs(run) → Result<LaunchRequest>": ""
+}
+
+SdkRunPlanning: "SdkRunPlanning" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ destinations(query) → Result<List<RunDestination>>": ""
+  "+ preview(request) → Result<SdkReviewedRun>": ""
+  "+ recheckDestination(retained) → Result<Unit>": ""
+  "- currentReceipt(requests, scope, build) → Result<JsonNode>": ""
+}
+
+SdkReviewedRun: "SdkReviewedRun" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ plan: LaunchPlan": ""
+  "+ scope: SdkBuildScope": ""
+  "+ planId, revision, entry, role": ""
+}
+
+SdkRunEvents: "SdkRunEvents" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ observe(onRun) → Result<RunSession>": ""
+  "- installReceiptId: String?": ""
+  "- installation: InstallReceipt?": ""
+  "- rememberInstallation(record)": ""
+  "- retainRole(record, process, readiness, onRun)": ""
+  "- canPublishReadyBinding(current) → Boolean": ""
+  "- nativeBinding(record, runId, process) → SdkRuntimeBinding": ""
+}
+
+SdkIdeRequests: "SdkIdeRequests" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ query(operation, payload) → Result<JsonNode>": ""
+  "+ start(operation, payload) → Result<SdkIdeOperation>": ""
+  "+ bindOperation(record) → SdkIdeOperation": ""
+}
+
+SdkIdeOperation: "SdkIdeOperation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ observe(onEvent) → JsonNode": ""
+}
+
+SdkRunProvider -> SdkNativeRuns: "routes SDK receipts"
+SdkNativeRuns -> SdkRunPlanning: "reviews"
+SdkRunPlanning -> SdkReviewedRun
+SdkNativeRuns -> SdkRunEvents: "observes admitted operation"
+SdkNativeRuns -> SdkIdeRequests: "launches, stops and restarts"
+SdkNativeRuns -> SdkIdeOperation: "awaits verified editor shutdown"
+SdkRunEvents -> SdkReviewedRun
+
+SdkRunInstallation: "SdkRunInstallation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ prepare(review, operation) → Result<InstallReceipt?>": ""
+  "- observe(reference, operation) → Result<InstallReceipt>": ""
+  "+ decode(record) → InstallReceipt": ""
+}
+
+SdkNativeRuns -> SdkRunInstallation: "installs when the reviewed plan requires it"
+SdkRunEvents -> SdkRunInstallation: "verifies inline install evidence"

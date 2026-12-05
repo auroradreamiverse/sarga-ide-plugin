@@ -10,8 +10,9 @@ AnalysisService: "AnalysisService" {
   "- snapshots: DocumentSnapshots": ""
   "- edits: EditValidator": ""
   "+ update(source) → Result<AnalysisResult>": ""
-  "+ symbols(source, offset) → Result<SemanticContext>": ""
+  "+ symbols(source, offset, catalogueModules) → Result<SemanticContext>": ""
   "+ navigate(query) → Result<Page<SourceMatch>>": ""
+  "+ editContext(query) → Result<AnalysisResult>": ""
   "+ edit(query) → Result<EditPlan>": ""
   "+ close(source) → Unit": ""
 }
@@ -19,9 +20,12 @@ AnalysisService: "AnalysisService" {
 DocumentSnapshots: "DocumentSnapshots" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- current: Map<Uri, SourceSnapshot>": ""
+  "- current: Map<Pair<WorkspaceRef, Uri>, SourceSnapshot>": ""
   "+ replace(source) → Result<Unit>": ""
   "+ accepts(source) → Boolean": ""
+  "+ read(workspace, uri) → SourceSnapshot?": ""
+  "+ relatedTo(source) → same-target snapshots": ""
+  "+ matches(workspace, span) → Boolean": ""
   "+ remove(source) → Unit": ""
 }
 
@@ -35,8 +39,9 @@ AnalysisPort: "«interface»\nAnalysisPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ update(source) → Result<AnalysisResult>": ""
-  "+ symbols(source, offset) → Result<SemanticContext>": ""
+  "+ symbols(source, offset, catalogueModules) → Result<SemanticContext>": ""
   "+ navigate(query) → Result<Page<SourceMatch>>": ""
+  "+ editContext(query) → Result<AnalysisResult>": ""
   "+ edit(query) → Result<EditPlan>": ""
   "+ close(source) → Unit": ""
 }

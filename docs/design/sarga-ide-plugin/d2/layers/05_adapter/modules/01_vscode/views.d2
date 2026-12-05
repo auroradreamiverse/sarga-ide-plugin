@@ -5,18 +5,117 @@ direction: down
 
 VsCodeRunDebugViews: "VsCodeRunDebugViews" {
   shape: class
+  "- chooseBuild(target, destination) → BuildRequest?": ""
+  "- buildInputs(target, action) → Map<String, ArtefactRef>?": ""
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ bind(host) → List<HostBinding>": ""
-  "+ observe(run) → HostBinding": ""
-  "+ debug(session) → HostBinding": ""
-  "+ tests(result) → HostBinding": ""
+  "+ bind()": ""
+  "- buildAndRun(location, debug)": ""
+  "- buildForDebug(target)": ""
+  "- startDebugger(target, selection, request, name)": ""
+  "- startRunForDebugger(request, role)": ""
+  "- debug(run, target, grant)": ""
+  "- launchSaved(target)": ""
+  "- launchInputs(build, action) → LaunchInputs?": ""
+  "- destination(target, build, managedOnly, inputs)": ""
+  "- attach()": ""
+  "- pickRun() → RunRef?": ""
+  "- runtime(capture)": ""
+  "- record installation receipt, application and device": ""
+}
+
+LaunchInputs: "«record»\nLaunchInputs" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ role: string": ""
+  "+ entry?: string": ""
+}
+
+VsCodeTesting: "VsCodeTesting" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ dispose()": ""
+  "- discover(location, selectSource)": ""
+  "- testSelection(test)": ""
+  "- pickRetainedMatrix(target)": ""
+  "- run(request, cancellation, retry)": ""
+  "- report(run, item, outcomes)": ""
+  "- retrySelection(item, test)": ""
+  "- testSelection(test)": ""
 }
 
 VsCodeCreativeViews: "VsCodeCreativeViews" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ bind(host) → List<HostBinding>": ""
-  "+ present(view) → Unit": ""
-  "+ play(view) → Unit": ""
-  "+ review(plan) → Result<ActionGrant>": ""
+  "+ bind()": ""
+  "- pipeline(location, run)": ""
+  "- pipelineInputs(target, pipeline, graph, stageId)": ""
+  "- asset(location, convert)": ""
+  "- presentAsset(title, view)": ""
+  "- storyboard(location, run)": ""
+  "- produceStoryboard(target, board)": ""
+  "- media(location, render)": ""
+  "- openNativeMedia(target, source)": ""
+  "- chooseSavedFrame(view)": ""
+  "- play(title, view)": ""
 }
+
+VsCodeDeliveryViews: "VsCodeDeliveryViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- storage: Memento": ""
+  "+ bind()": ""
+  "- review(location)": "selects saved files by package name"
+  "- status(location)": ""
+  "- remember(receipt)": ""
+  "- show(receipt)": ""
+}
+
+ReadOnlyViews: "ReadOnlyViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ open(title, value)": ""
+  "+ panel(title, content, resource)": ""
+  "+ dispose()": ""
+}
+
+SargaRequests: "SargaRequests" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(method, selection)": ""
+  "+ run(method, selection, title, observe, external)": ""
+}
+
+VsCodeRunDebugViews -> VsCodeTesting: "registers Testing"
+VsCodeRunDebugViews -> ReadOnlyViews: "shows receipts and inspection"
+VsCodeCreativeViews -> ReadOnlyViews: "graphs and previews"
+VsCodeDeliveryViews -> ReadOnlyViews: "provider receipts"
+VsCodeTesting -> SargaRequests: "discovers and runs tests"
+VsCodeRunDebugViews -> SargaRequests: "routes execution and inspection"
+VsCodeCreativeViews -> SargaRequests: "creative workflows"
+VsCodeDeliveryViews -> SargaRequests: "review and status"
+
+VsCodeRuntimeInspection: "VsCodeRuntimeInspection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ show(run, target, capture)": ""
+  "- inspect(run, savedReceipt)": ""
+  "- openCapture(ref)": ""
+  "- compare(captures)": ""
+  "- capture(run, target)": ""
+  "- offerInsights(ref)": ""
+}
+
+VsCodeRunDebugViews -> VsCodeRuntimeInspection: "opens runtime evidence"
+
+VsCodeRunDebugViews -> LaunchInputs: "selects entry and role"
+
+AssetPipeline: "AssetPipeline" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ linkedUnrealAssetPipeline(asset)": ""
+  "+ nativeAssetStages(asset, graph)": ""
+}
+
+VsCodeCreativeViews -> AssetPipeline: "selects a declared stage for the exact saved asset"
+
+VsCodeDeliveryViews -> ReadOnlyViews: "shows reviewed manifest details"

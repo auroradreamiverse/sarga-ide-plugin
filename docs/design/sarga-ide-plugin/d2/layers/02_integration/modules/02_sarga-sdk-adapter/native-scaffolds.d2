@@ -1,0 +1,60 @@
+# SDK starter discovery and reviewed creation
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: right
+
+SdkScaffoldAccess: "«interface»\nSdkScaffoldAccess" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ starters(query) → Result<List<ScaffoldStarter>>": ""
+  "+ preview(request) → Result<ScaffoldPlan>": ""
+  "+ apply(plan, grant) → Result<Uri>": ""
+}
+
+SdkNativeScaffolds: "SdkNativeScaffolds" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ starters(query)": ""
+  "+ preview(request)": ""
+  "+ apply(plan, grant)": ""
+  "- retain(plan), consume(plan)": ""
+}
+
+Catalogue: "SdkStarterCatalogue" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ list(requests, query) → Result<List<ScaffoldStarter>>": ""
+  "+ available(requests, query, selected, game) → Result<Unit>": ""
+  "- matches(current, selected) → Boolean": ""
+  "- decode(starter, query, catalogueRevision, targetFilter)": ""
+  "- decodeCombination(record) → StarterGameCombination": ""
+  "- decodeToolchain(record) → ScaffoldToolchain": ""
+}
+
+Manifest: "SdkProjectManifest" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(response, filesField) → ScaffoldReview": ""
+  "+ destination(review, name) → Path": ""
+  "+ verifyWritten(review)": ""
+}
+
+Pending: "SdkNativeScaffolds.Pending" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id, revision, kind, root": ""
+  "+ requests: SdkIdeRequests": ""
+  "+ plan: ScaffoldPlan": ""
+}
+
+SdkIdeSession: "SdkIdeSession" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ workspaceRequests(dialect) → SdkIdeRequests": ""
+}
+
+SdkNativeScaffolds -> SdkScaffoldAccess: "implements"
+SdkNativeScaffolds -> Catalogue: "lists and rechecks the offered starter"
+SdkNativeScaffolds -> Manifest: "validates files and native registrations"
+SdkNativeScaffolds -> Pending: "pins plan and verified starter selection"
+SdkNativeScaffolds -> SdkIdeSession: "pins plan, apply and observation"

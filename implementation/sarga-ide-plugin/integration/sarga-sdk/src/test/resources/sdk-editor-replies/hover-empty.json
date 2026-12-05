@@ -1,0 +1,16 @@
+{
+  "kind": "hover",
+  "overloads": [],
+  "range": {
+    "end": {
+      "character": 0,
+      "line": 1
+    },
+    "revision": "17",
+    "start": {
+      "character": 0,
+      "line": 1
+    },
+    "uri": "file:///recorded/material-project/src/main/sarga/example/Materials.sarga"
+  }
+}

@@ -1,0 +1,192 @@
+package aurora.dreamiverse.sarga.ide.adapter.languageserver
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
+import com.google.gson.GsonBuilder
+import com.google.gson.JsonObject
+import org.eclipse.lsp4j.InitializedParams
+import org.eclipse.lsp4j.jsonrpc.json.adapters.EnumTypeAdapter
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+
+@EnabledIfEnvironmentVariable(named = "SARGA_LSP_DISTANCE_PROJECT", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
+@Timeout(DISTANCE_WORKFLOW_TIMEOUT_SECONDS)
+class DistanceVerificationLanguageServerIntegrationTest {
+    private val wire =
+        GsonBuilder()
+            .registerTypeAdapterFactory(EnumTypeAdapter.Factory())
+            .also(::configureSargaJson)
+            .create()
+
+    @Test
+    fun keepsNativeFailedCellEvidenceAndComparesTheRetriedReceiptOverLsp() {
+        val root = Path.of(checkNotNull(System.getenv("SARGA_LSP_DISTANCE_PROJECT"))).toRealPath()
+        session { server, editor ->
+            val target = importDistanceAssertions(server, editor, root)
+            val request = reviewedMatrix(server, target)
+            verifyMatrix(server, editor, request)
+        }
+    }
+
+    private fun importDistanceAssertions(
+        server: TestServer,
+        editor: Editor,
+        root: Path,
+    ): TargetRef {
+        await(server.initialize(initialize(root)))
+        server.initialized(InitializedParams())
+        val workspace = checkNotNull(editor.changes.next().project).workspace
+        val grant = ActionGrant(workspace, "gradle.import", true, "", "Review distance assertion build")
+        val project = value(await(server.refresh(WorkflowRequest(grant))))
+        return project.targets.single { it.ref.target == "smoke" }.ref
+    }
+
+    private fun reviewedMatrix(
+        server: TestServer,
+        target: TargetRef,
+    ): TestRunRequest {
+        val artifact = compileDistanceAssertions(server, target)
+        val declared = value(await(server.tests(target))).filter { it.suite == "units" }
+        assertEquals(setOf("correct-distance", "incorrect-distance"), declared.map { it.id }.toSet())
+        val selection = TestBuildSelection(target, artifact)
+        val stale = await(server.testBuildChoices(selection.copy(target = target.copy(graphFingerprint = "old-graph"))))
+        assertNull(stale.value)
+        assertEquals("workspace.target", stale.diagnostics.single().code)
+        val cases = value(await(server.testBuildChoices(selection))).filter { it.suite == "units" }
+        assertEquals(setOf("correct-distance", "incorrect-distance"), cases.map { it.id }.toSet())
+        val destination = checkNotNull(cases.first().native).destinations.single { it.id == "local-desktop" }
+        val choices =
+            cases.map {
+                checkNotNull(it.native).cellChoices.single { choice ->
+                    choice.evidenceMode ==
+                        "local-jvm"
+                }
+            }
+        val grant =
+            ActionGrant(target.workspace, "testing.run", true, target.graphFingerprint, "Review both distance cases")
+        val request =
+            TestRunRequest(
+                cases,
+                artifact,
+                listOf(destination),
+                grant,
+                "local-jvm",
+                listOf("main"),
+                choices.map { it.choiceId },
+            )
+        val empty = await(server.runTests(WorkflowRequest(request.copy(cases = emptyList()))))
+        assertNull(empty.value)
+        assertEquals("workspace.target", empty.diagnostics.single().code)
+        return request
+    }
+
+    private fun compileDistanceAssertions(
+        server: TestServer,
+        target: TargetRef,
+    ): ArtefactRef {
+        val action = value(await(server.buildActions(target))).single { it.id == "compile" }
+        val grant =
+            ActionGrant(target.workspace, action.id, true, action.selectionFingerprint, "Compile distance cases")
+        val build =
+            BuildRequest(
+                target,
+                action.variant,
+                action.roles.single(),
+                action.platform,
+                action.architecture,
+                action.profile,
+                action.id,
+                grant,
+                action,
+            )
+        val output = value(await(server.build(WorkflowRequest(build))))
+        return (listOfNotNull(output.primary) + output.produced).distinct().single { it.format == "jvm-class-archive" }
+    }
+
+    private fun verifyMatrix(
+        server: TestServer,
+        editor: Editor,
+        request: TestRunRequest,
+    ) {
+        val token = "distance-cases"
+        val first = await(server.runTests(WorkflowRequest(request, token)))
+        val initial = failedSnapshot(first, editor, token)
+        assertEquals(request, initial.request)
+        assertEquals("passed", initial.cases.single { it.test.id == "correct-distance" }.status)
+        val failed = initial.cases.single { it.test.id == "incorrect-distance" }
+        val native = checkNotNull(failed.native)
+        assertFalse(native.assertions.single().passed)
+        assertTrue(native.logs.any { Files.readString(Path.of(it)).contains("actual 2.5 m, expected 25.0 m") })
+
+        val matrix = checkNotNull(native.matrixReceipt)
+        val missing = await(server.retainedTests(matrix.copy(target = null)))
+        assertNull(missing.value)
+        assertEquals("workspace.target", missing.diagnostics.single().code)
+        val priorGraph = checkNotNull(matrix.target).copy(graphFingerprint = "earlier-distance-graph")
+        val stale = await(server.retainedTests(matrix.copy(target = priorGraph)))
+        assertNull(stale.value)
+        assertEquals("workspace.target", stale.diagnostics.single().code)
+        val retained = value(await(server.retainedTests(matrix))).single()
+        assertEquals(native.cellId, retained.native?.cellId)
+        assertEquals(native.choice, retained.native?.choice)
+        assertEquals(native.assertions, retained.native?.assertions)
+        val retryToken = "distance-retry"
+        val retry = await(server.rerunTest(WorkflowRequest(Confirmed(retained, request.grant), retryToken)))
+        val repeated = failedSnapshot(retry, editor, retryToken).cases.single()
+        assertEquals(failed.test, repeated.test)
+        assertEquals(failed.destination, repeated.destination)
+        assertEquals(native.cellId, repeated.native?.cellId)
+        assertEquals(native.matrixId, repeated.native?.retryOf)
+        val before = failed.evidence.single()
+        val after = repeated.evidence.single()
+        assertNotEquals(before.receiptId, after.receiptId)
+        val compared = value(await(server.compareTests(ResultComparison(before, after, "test"))))
+        assertEquals(before, compared.before)
+        assertEquals(after, compared.after)
+        assertTrue("test-cell-elapsed" in compared.differences)
+    }
+
+    private fun failedSnapshot(
+        reply: WorkflowReply<TestRunResult>,
+        editor: Editor,
+        token: String,
+    ): TestRunResult {
+        assertEquals(OperationPhase.FAILED, reply.phase)
+        assertNull(reply.value)
+        val id = checkNotNull(reply.operationId)
+        var event: JsonObject
+        do {
+            event = editor.untilToken(token).value.right as JsonObject
+            assertEquals(id, event.get("operationId").asString)
+        } while (event.get("stage").asString != "testing.evidence")
+        val selected = checkNotNull(event.getAsJsonObject("snapshot"))
+        return wire.fromJson(selected, TestRunResult::class.java)
+    }
+
+    private fun <T> await(reply: CompletableFuture<T>): T =
+        reply.get(DISTANCE_RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+
+    private fun <T> value(reply: WorkflowReply<T>): T =
+        checkNotNull(reply.value) { reply.diagnostics.joinToString { "${it.code}: ${it.message}" } }
+}
+
+private const val DISTANCE_RESPONSE_TIMEOUT_SECONDS = 120L
+private const val DISTANCE_WORKFLOW_TIMEOUT_SECONDS = 240L

@@ -1,0 +1,39 @@
+{
+  "items": [
+    {
+      "action": "import",
+      "destinationId": "local-project",
+      "inputs": [
+        {
+          "id": "source",
+          "producer": {
+            "identity": "verify/verify",
+            "kind": "stage",
+            "outputId": "bundle"
+          },
+          "shape": "directory",
+          "typeId": "sarga.rendering.image-files",
+          "version": 1
+        }
+      ],
+      "outputs": [
+        {
+          "id": "bundle",
+          "shape": "directory",
+          "typeId": "sarga.rendering.image-files",
+          "version": 1
+        }
+      ],
+      "prerequisites": [],
+      "profileId": "installed",
+      "recipeId": ":picture/import/import",
+      "recipeRevision": "9823a732e9f0bb6394e35719465c644fc34e558d29f657cb48fe873c25b79005",
+      "settings": {
+        "executorId": "sarga.rendering.media",
+        "operationId": "image.import",
+        "operationVersion": "1"
+      }
+    }
+  ],
+  "revision": "5384906a890b5e47194118d54a3c410728d9cd9bbb487b91630f43bf98b6f7e7"
+}

@@ -1,4 +1,4 @@
-# Build-only runs end at build. Eligible main commits start a separate release workflow after CI passes.
+# Each main commit runs the same CI gates. Its landed footer selects the next workflow.
 vars: {d2-config: {layout-engine: tala; data: {tala-seeds: [1]}; pad: 28}}
 direction: down
 style.fill: "#f5f7fb"
@@ -40,7 +40,7 @@ commit: "check-commit" {
     width: 531
     height: 117
     title: "release-version" {class: heading}
-    details: "Decide eligibility and calculate\npatch, minor or major." {class: details}
+    details: "Check the plugin’s published stable baseline.\nPlan a private candidate, a stable release, or CI only." {class: details}
   }
 }
 
@@ -63,18 +63,26 @@ tests: "tests" {
 
   unit: "" {
     class: [card; process]
-    width: 531
+    width: 350
     height: 117
     title: "unit" {class: heading}
-    details: "Assert behavior of owned code.\nEmit unit JaCoCo coverage." {class: details}
+    details: "Assert behavior of owned code.\nRetain JUnit and JaCoCo data." {class: details}
   }
 
   integration: "" {
     class: [card; process]
-    width: 531
+    width: 350
     height: 117
     title: "integration" {class: heading}
-    details: "Use real checkouts, SDKs and hosts.\nEmit integration JaCoCo coverage." {class: details}
+    details: "Use real checkouts, SDKs and hosts.\nRetain JUnit and JaCoCo data." {class: details}
+  }
+
+  coverage: "" {
+    class: [card; process]
+    width: 350
+    height: 117
+    title: "combined coverage" {class: heading}
+    details: "Check exact class inputs from both suites.\nRequire at least 90% in each applicable metric." {class: details}
   }
 }
 
@@ -85,7 +93,7 @@ quality: "" {
   width: 1140
   height: 109
   title: "quality" {class: heading}
-  details: "Run ktlint, Detekt and Konsist on Kotlin. Use ArchUnit to check JVM layer boundaries." {class: details}
+  details: "Reject new ktlint and Detekt findings. Check source ownership with Konsist and JVM boundaries with ArchUnit." {class: details}
 }
 
 security: "security" {
@@ -100,7 +108,7 @@ security: "security" {
     width: 253
     height: 117
     title: "secrets" {class: heading}
-    details: "Gitleaks" {class: details}
+    details: "Gitleaks history scan\nwith redacted evidence" {class: details}
   }
 
   sast: "" {
@@ -108,7 +116,7 @@ security: "security" {
     width: 253
     height: 117
     title: "sast" {class: heading}
-    details: "SpotBugs and\nFind Security Bugs" {class: details}
+    details: "SpotBugs, Find Security Bugs,\nBandit and ShellCheck" {class: details}
   }
 
   dependencies: "" {
@@ -116,7 +124,7 @@ security: "security" {
     width: 253
     height: 117
     title: "dependencies" {class: heading}
-    details: "Trivy and\nCycloneDX inventory" {class: details}
+    details: "CycloneDX inventory\nand Trivy vulnerability scan" {class: details}
   }
 
   supply: "" {
@@ -124,7 +132,7 @@ security: "security" {
     width: 253
     height: 117
     title: "supply-chain" {class: heading}
-    details: "Verify locks, hashes\nand workflow policy" {class: details}
+    details: "Verify locked versions, SHA-256\nand pinned workflow inputs" {class: details}
   }
 }
 
@@ -135,7 +143,37 @@ build: "" {
   width: 1140
   height: 109
   title: "build" {class: heading}
-  details: "Build the CI packages from the checked commit. Record a successful build-only result when release is deferred." {class: details}
+  details: "Build the checked commit and retain ordinary editor packages where applicable.\nForward the precise CI run and attempt to the selected workflow." {class: details}
+}
+
+ordinary: "" {
+  class: [card; output]
+  left: 40
+  top: 1442
+  width: 360
+  height: 126
+  title: "Ordinary CI" {class: heading}
+  details: "Release: no-release\nEnds at build." {class: details}
+}
+
+candidate: "" {
+  class: [card; output]
+  left: 430
+  top: 1442
+  width: 360
+  height: 126
+  title: "Private qualification" {class: heading}
+  details: "Release: release-candidate\nStage X.Y.Z-rc.N in private GHCR." {class: details}
+}
+
+stable: "" {
+  class: [card; output]
+  left: 820
+  top: 1442
+  width: 360
+  height: 126
+  title: "Stable release" {class: heading}
+  details: "Eligible Conventional Commit\nContinue to tag and GitHub Release." {class: details}
 }
 
 commit.message -> commit.version {class: flow}
@@ -144,3 +182,6 @@ compile -> tests: "Compiled artefacts" {class: flow}
 tests -> quality: "Coverage gate passed" {class: flow}
 quality -> security {class: flow}
 security -> build: "Required evidence" {class: flow}
+build -> ordinary {class: flow}
+build -> candidate {class: flow}
+build -> stable {class: flow}

@@ -1,0 +1,36 @@
+{
+  "diagnostics": [],
+  "receipts": [],
+  "requestId": "7ad1e2868ffd43e0adb64f9654af9564",
+  "result": {
+    "items": [
+      {
+        "availability": "unavailable",
+        "availableRanges": [],
+        "controls": [],
+        "effectiveSettings": {},
+        "sourceAvailability": "current",
+        "sourceReceipt": {
+          "dependencyReceiptIds": [
+            "9b731825-6ccc-4028-a406-d559bba52bd0.package"
+          ],
+          "digest": "f71a35752ae71cab2ef3b9cff38146d2e1df195370d69121117e5df4c2792175",
+          "format": "sarga-unreal-frame",
+          "formatVersion": 1,
+          "operationId": "71659c21-c478-4138-a5cf-f857a5871606",
+          "producedOrReused": "produced",
+          "producerId": "sarga.execution.installed",
+          "profileId": "local-jvm",
+          "receiptId": "71659c21-c478-4138-a5cf-f857a5871606.unreal-frame",
+          "sourceRefs": [],
+          "stageId": "unreal-frame",
+          "targetId": ":course",
+          "uri": "file:///recorded/course-frames/.sarga-local/runtime-captures/71659c21-c478-4138-a5cf-f857a5871606.png"
+        }
+      }
+    ],
+    "revision": "efc2492ffeb62b0566dcc36190f60bfae8e3ba00e72e8e1514a38d3adc5fd9e3"
+  },
+  "schemaVersion": 1,
+  "status": "ok"
+}

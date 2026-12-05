@@ -9,6 +9,9 @@ MediaPort: "«interface»\nMediaPort" {
   "+ preview(request) → Result<MediaView>": ""
   "+ seek(view, time) → Result<MediaView>": ""
   "+ compare(before, after) → Result<ComparisonView>": ""
+  "+ renderOptions(request) → Result<List<MediaRenderChoice>>": ""
+  "+ mediaHandoff(selection) → Result<MediaHandoffPlan>": ""
+  "+ openMedia(reviewed) → Result<Uri>": ""
   "+ render(request) → Operation<RenderResult>": ""
   "+ openNative(asset, grant) → Result<Uri>": ""
 }
@@ -21,8 +24,11 @@ MediaRequest: "«record»\nMediaRequest" {
   "+ variant: String?": ""
   "+ firstFrame: Long?": ""
   "+ lastFrame: Long?": ""
+  "+ renderChoice: MediaRenderChoice?": ""
+  "+ savedFrame: SavedMediaFrame?": ""
   "+ time: Duration?": ""
   "+ grant: ActionGrant?": ""
+  "+ profile: String?": ""
 }
 
 MediaView: "«record»\nMediaView" {
@@ -36,6 +42,14 @@ MediaView: "«record»\nMediaView" {
   "+ frameRate: String?": ""
   "+ variants: List<ArtefactRef>": ""
   "+ diagnostics: List<Diagnostic>": ""
+  "+ position: Duration?": ""
+  "+ variant: String?": ""
+  "+ metadata: Map<String, String>": ""
+  "+ settings: Map<String, String>": ""
+  "+ preview: ArtefactRef?": ""
+  "+ timebase: MediaTimebase?": ""
+  "+ availableRanges: List<MediaRange>": ""
+  "+ profile: String?": ""
 }
 
 RenderResult: "«record»\nRenderResult" {
@@ -44,9 +58,95 @@ RenderResult: "«record»\nRenderResult" {
   "+ request: MediaRequest": ""
   "+ outputs: List<ArtefactRef>": ""
   "+ missingFrames: List<Long>": ""
+  "+ frameOutcomes: List<MediaFrameOutcome>": ""
   "+ diagnostics: List<Diagnostic>": ""
 }
 
 MediaPort -> MediaView: "uses" {style.stroke-width: 2}
 MediaPort -> RenderResult: "uses" {style.stroke-width: 2}
 RenderResult -> MediaRequest: "uses" {style.stroke-width: 2}
+
+MediaTimebase: "MediaTimebase" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ timelineId: String": ""
+  "+ unit: String": ""
+  "+ numerator: Long": ""
+  "+ denominator: Long": ""
+}
+
+MediaRange: "MediaRange" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ unit: String": ""
+  "+ start: Long": ""
+  "+ endExclusive: Long": ""
+}
+
+MediaFrameOutcome: "MediaFrameOutcome" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ range: MediaRange": ""
+  "+ state: String": ""
+  "+ receipt: ArtefactRef?": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+
+MediaView -> MediaTimebase: "describes timing"
+MediaView -> MediaRange: "reports saved intervals"
+RenderResult -> MediaFrameOutcome: "reports outcomes"
+MediaFrameOutcome -> MediaRange: "bounds frames"
+
+MediaReview: "MediaReview" {
+  shape: class
+  style: {fill: "#c9e6f4"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ planId": ""
+  "+ planRevision": ""
+}
+
+MediaRenderChoice: "MediaRenderChoice" {
+  shape: class
+  style: {fill: "#c9e6f4"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ id, revision, graphRevision, inputRevision": ""
+  "+ pass, product, planes, profile, profileRevision": ""
+  "+ clock, ranges, formats": ""
+  "+ prerequisites, review": ""
+}
+
+SavedMediaFrame: "SavedMediaFrame" {
+  shape: class
+  style: {fill: "#c9e6f4"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ pass, profile, ordinal, product": ""
+}
+
+MediaHandoffSelection: "MediaHandoffSelection" {
+  shape: class
+  style: {fill: "#c9e6f4"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ source, frame": ""
+}
+
+MediaHandoffTool: "MediaHandoffTool" {
+  shape: class
+  style: {fill: "#c9e6f4"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ id, profile, revision": ""
+}
+
+MediaHandoffPlan: "MediaHandoffPlan" {
+  shape: class
+  style: {fill: "#c9e6f4"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ selection, format, tools, prerequisites, review": ""
+}
+
+ReviewedMediaHandoff: "ReviewedMediaHandoff" {
+  shape: class
+  style: {fill: "#c9e6f4"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ plan, grant": ""
+}
+
+MediaRequest -> MediaRenderChoice: "selects reviewed interval"
+MediaRenderChoice -> MediaReview: "carries range review"
+MediaHandoffPlan -> MediaHandoffSelection: "pins content"
+MediaHandoffPlan -> MediaHandoffTool: "pins native tool"
+MediaHandoffPlan -> MediaReview: "carries native review"
+ReviewedMediaHandoff -> MediaHandoffPlan: "approves reviewed plan"
+MediaHandoffSelection -> SavedMediaFrame: "selects frame when needed"

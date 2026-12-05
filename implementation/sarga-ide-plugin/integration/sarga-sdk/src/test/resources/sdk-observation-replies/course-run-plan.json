@@ -1,0 +1,47 @@
+{
+  "destination": {
+    "abi": "aarch64",
+    "acceptsArguments": false,
+    "destinationId": "local-desktop",
+    "kind": "desktop",
+    "launchFormats": [
+      "sarga-plan-archive"
+    ],
+    "platform": "macos",
+    "prerequisites": [],
+    "readiness": [],
+    "sdkVersion": "0.1.0-SNAPSHOT"
+  },
+  "installRequired": false,
+  "launchReceipt": {
+    "abi": "aarch64",
+    "buildFingerprint": "1a7445c4e58885edd3a21d1ec4010114ae4cc2023c8435a880af5258bfc24332",
+    "destinationClasses": [
+      "desktop"
+    ],
+    "digest": "028510a5f7993ce25ec9b1291ef0a4b3483532eb7a46b6df787e1da839eef30a",
+    "entryIds": [
+      ":course-play"
+    ],
+    "format": "sarga-plan-archive",
+    "platform": "macos",
+    "receiptId": "3be1903e-cfad-4377-a0cf-3d9296956b3a.package",
+    "roleIds": [
+      "main"
+    ],
+    "variantId": "jvm"
+  },
+  "planId": "843273a1-df24-45c1-8da4-9abe6df73a45",
+  "planRevision": "9805b7fc71135d032761a23f4abca4adb4fdcd980604a2f1cf2238c05c510dfc",
+  "prerequisites": [],
+  "selection": {
+    "arguments": [],
+    "buildReceiptId": "3be1903e-cfad-4377-a0cf-3d9296956b3a.package",
+    "destinationId": "local-desktop",
+    "digest": "028510a5f7993ce25ec9b1291ef0a4b3483532eb7a46b6df787e1da839eef30a",
+    "entryId": ":course-play",
+    "profileId": "local-jvm",
+    "roleId": "main",
+    "variantId": "jvm"
+  }
+}

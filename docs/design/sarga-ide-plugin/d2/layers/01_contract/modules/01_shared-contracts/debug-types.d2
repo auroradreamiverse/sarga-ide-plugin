@@ -6,9 +6,12 @@ direction: down
 DebuggerPort: "«interface»\nDebuggerPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ launch(request) → Operation<DebugSnapshot>": ""
   "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ observe(session) → Operation<DebugSnapshot>": ""
   "+ command(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
+  "+ checkManagedAttach(target, destinationId) → Result<Unit>": ""
 }
 
 DebugRequest: "«record»\nDebugRequest" {
@@ -29,6 +32,12 @@ DebugCommand: "«record»\nDebugCommand" {
   "+ breakpoint: BreakpointSpec?": ""
   "+ expression: String?": ""
   "+ scopeRevision: Long?": ""
+  "+ sessionId: String": ""
+  "+ threadId: String?": ""
+  "+ singleThread: Boolean?": ""
+  "+ breakpointUpdate: BreakpointUpdate?": ""
+  "+ steppingGranularity: String?": ""
+  "+ variablesReference: String?": ""
 }
 
 BreakpointSpec: "«record»\nBreakpointSpec" {
@@ -52,6 +61,16 @@ DebugSnapshot: "«record»\nDebugSnapshot" {
   "+ bindings: List<BreakpointBinding>": ""
   "+ events: List<GameplayEvent>": ""
   "+ diagnostics: List<Diagnostic>": ""
+  "+ sessionId: String": ""
+  "+ world: String?": ""
+  "+ threads: List<DebugThread>": ""
+  "+ evaluation: InspectionValue?": ""
+  "+ stoppedThreadId: String?": ""
+  "+ stopReason: String?": ""
+  "+ allThreadsStopped: Boolean?": ""
+  "+ exitCode: Int?": ""
+  "+ scopes: List<DebugScope>": ""
+  "+ variables: List<InspectionValue>": ""
 }
 
 DebugFrame: "«record»\nDebugFrame" {
@@ -63,6 +82,8 @@ DebugFrame: "«record»\nDebugFrame" {
   "+ native: SourceSpan?": ""
   "+ authored: SourceSpan?": ""
   "+ values: List<InspectionValue>": ""
+  "+ sourceEvidence: DebugSourceEvidence?": ""
+  "+ mapping: DebugSourceMapping?": ""
 }
 
 BreakpointBinding: "«record»\nBreakpointBinding" {
@@ -72,6 +93,9 @@ BreakpointBinding: "«record»\nBreakpointBinding" {
   "+ state: String": ""
   "+ native: SourceSpan?": ""
   "+ diagnostic: Diagnostic?": ""
+  "+ authored: SourceSpan?": ""
+  "+ sourceEvidence: DebugSourceEvidence?": ""
+  "+ mapping: DebugSourceMapping?": ""
 }
 
 DebuggerPort -> DebugRequest: "uses" {style.stroke-width: 2}
@@ -81,3 +105,72 @@ DebugCommand -> BreakpointSpec: "uses" {style.stroke-width: 2}
 DebugSnapshot -> DebugFrame: "uses" {style.stroke-width: 2}
 DebugSnapshot -> BreakpointBinding: "uses" {style.stroke-width: 2}
 BreakpointBinding -> BreakpointSpec: "uses" {style.stroke-width: 2}
+
+DebugSourceMapping: "DebugSourceMapping" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ buildIdentity: String": ""
+  "+ native: SourceSpan": ""
+  "+ authored: SourceSpan": ""
+}
+DebugFrame -> DebugSourceMapping: "has evidence"
+BreakpointBinding -> DebugSourceMapping: "has evidence"
+
+DebugSessionRef: "DebugSessionRef" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ run, sessionId": ""
+}
+BreakpointUpdate: "BreakpointUpdate" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ source, sourceFingerprint, breakpoints": ""
+}
+DebugThread: "DebugThread" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id, name": ""
+}
+DebuggerPort -> DebugSessionRef: "observes"
+DebugCommand -> BreakpointUpdate: "replaces"
+DebugSnapshot -> DebugThread: "reports"
+
+DebugScope: "DebugScope" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ frameId, name, category, reference": ""
+}
+
+InspectionValue: "InspectionValue" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ name, type, display, source": ""
+  "+ childReference: String?": ""
+}
+DebugSnapshot -> DebugScope: "reports native scopes"
+DebugSnapshot -> InspectionValue: "reports expandable values"
+
+DebugLaunchRequest: "DebugLaunchRequest" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ launch: LaunchRequest": ""
+  "+ grant: ActionGrant": ""
+}
+DebuggerPort -> DebugLaunchRequest: "starts the approved configuration stop"
+
+DebugSessionAdoption: "«record»\nDebugSessionAdoption" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ snapshot: DebugSnapshot": ""
+  "+ grant: ActionGrant": ""
+}
+
+DebugSessionAccess: "«interface»\nDebugSessionAccess" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ adopt(request) → Operation<DebugSnapshot>": ""
+}
+
+DebuggerPort -> DebugSessionAccess: "extends"
+DebugSessionAccess -> DebugSessionAdoption: "verifies and adopts"
+DebugSessionAdoption -> DebugSnapshot: "carries the native configuration stop"

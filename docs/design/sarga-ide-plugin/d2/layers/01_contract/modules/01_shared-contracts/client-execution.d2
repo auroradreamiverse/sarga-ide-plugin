@@ -5,6 +5,7 @@ direction: down
 
 ExecutionClientApi: "«interface»\nExecutionClientApi" {
   shape: class
+  "+ buildCatalogue: BuildActionAccess": ""
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ validate(request) → Result<List<Diagnostic>>": ""
   "+ build(request) → Operation<BuildOutput>": ""
@@ -15,6 +16,7 @@ ExecutionClientApi: "«interface»\nExecutionClientApi" {
   "+ stop(run) → Result<Unit>": ""
   "+ debugGame(request, role) → Operation<DebugSnapshot>": ""
   "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ observeDebug(session) → Operation<DebugSnapshot>": ""
   "+ debug(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
   "+ inspect(query) → Result<RuntimeObservation>": ""

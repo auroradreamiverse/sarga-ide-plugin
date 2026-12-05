@@ -1,0 +1,211 @@
+[
+  {
+    "items": [
+      {
+        "contractVersion": 1,
+        "effectiveScope": {
+          "dialect": "kotlin",
+          "graphRevision": "7c56827ac93cb3f442c781eedd5f69b503960cf4f1413bef023e05f003dba413",
+          "moduleId": ":",
+          "revision": "7c56827ac93cb3f442c781eedd5f69b503960cf4f1413bef023e05f003dba413",
+          "sdkRevision": "eaa2383971fcb42b5c8ff8ee0462292b6e6bd694",
+          "targetId": ":course",
+          "workspaceUri": "file:///recorded/course-capabilities/"
+        },
+        "features": {
+          "actions": [
+            {
+              "kind": "rename",
+              "prerequisites": [],
+              "state": "supported"
+            },
+            {
+              "kind": "format",
+              "prerequisites": [],
+              "state": "supported"
+            },
+            {
+              "kind": "addImport",
+              "prerequisites": [],
+              "state": "supported"
+            },
+            {
+              "kind": "quickFix",
+              "prerequisites": [],
+              "state": "supported"
+            },
+            {
+              "kind": "extract",
+              "prerequisites": [],
+              "state": "supported"
+            },
+            {
+              "kind": "inline",
+              "prerequisites": [],
+              "state": "supported"
+            },
+            {
+              "kind": "move",
+              "prerequisites": [],
+              "state": "supported"
+            },
+            {
+              "kind": "generateMembers",
+              "prerequisites": [],
+              "state": "supported"
+            },
+            {
+              "kind": "addImports",
+              "prerequisites": [],
+              "state": "supported"
+            }
+          ]
+        },
+        "operationId": "editor.edits.preview",
+        "prerequisites": [],
+        "state": "supported"
+      }
+    ],
+    "nextCursor": "baaace60d621191413fe2dcc544de8e805810851cc71bc0b5832e8040024ef5f:1",
+    "projectFacts": {
+      "compileLibraries": [],
+      "gameTarget": {
+        "abi": "arm64",
+        "engine": "unreal",
+        "engineBaseline": "unreal-5.8.4-58902052",
+        "platform": "Mac",
+        "role": "client",
+        "targetId": ":course",
+        "toolProfileId": "unreal-packaged",
+        "toolProfileRevision": "course-macos-arm64"
+      },
+      "graphRevision": "7c56827ac93cb3f442c781eedd5f69b503960cf4f1413bef023e05f003dba413",
+      "moduleId": ":",
+      "profiles": [],
+      "runtimeLibraries": [],
+      "sourceSets": [
+        {
+          "id": "course",
+          "kotlinRoot": "src/main/kotlin",
+          "sargaRoot": "src/main/sarga"
+        }
+      ],
+      "targetId": ":course",
+      "targetKind": "model",
+      "validationTargetIds": []
+    },
+    "revision": "7c56827ac93cb3f442c781eedd5f69b503960cf4f1413bef023e05f003dba413"
+  },
+  {
+    "items": [
+      {
+        "contractVersion": 1,
+        "effectiveScope": {
+          "dialect": "kotlin",
+          "graphRevision": "7c56827ac93cb3f442c781eedd5f69b503960cf4f1413bef023e05f003dba413",
+          "moduleId": ":",
+          "revision": "7c56827ac93cb3f442c781eedd5f69b503960cf4f1413bef023e05f003dba413",
+          "sdkRevision": "eaa2383971fcb42b5c8ff8ee0462292b6e6bd694",
+          "targetId": ":course",
+          "workspaceUri": "file:///recorded/course-capabilities/"
+        },
+        "features": {
+          "modes": [
+            {
+              "mode": "observe",
+              "supported": true
+            },
+            {
+              "mode": "interactive",
+              "supported": true
+            }
+          ],
+          "reviewPlan": {
+            "kind": "debugAttach",
+            "operation": "run.plan",
+            "version": 1
+          }
+        },
+        "operationId": "debug.attach",
+        "prerequisites": [],
+        "state": "supported"
+      }
+    ],
+    "nextCursor": "baaace60d621191413fe2dcc544de8e805810851cc71bc0b5832e8040024ef5f:2",
+    "projectFacts": {
+      "compileLibraries": [],
+      "gameTarget": {
+        "abi": "arm64",
+        "engine": "unreal",
+        "engineBaseline": "unreal-5.8.4-58902052",
+        "platform": "Mac",
+        "role": "client",
+        "targetId": ":course",
+        "toolProfileId": "unreal-packaged",
+        "toolProfileRevision": "course-macos-arm64"
+      },
+      "graphRevision": "7c56827ac93cb3f442c781eedd5f69b503960cf4f1413bef023e05f003dba413",
+      "moduleId": ":",
+      "profiles": [],
+      "runtimeLibraries": [],
+      "sourceSets": [
+        {
+          "id": "course",
+          "kotlinRoot": "src/main/kotlin",
+          "sargaRoot": "src/main/sarga"
+        }
+      ],
+      "targetId": ":course",
+      "targetKind": "model",
+      "validationTargetIds": []
+    },
+    "revision": "7c56827ac93cb3f442c781eedd5f69b503960cf4f1413bef023e05f003dba413"
+  },
+  {
+    "items": [
+      {
+        "contractVersion": 1,
+        "effectiveScope": {
+          "dialect": "kotlin",
+          "graphRevision": "7c56827ac93cb3f442c781eedd5f69b503960cf4f1413bef023e05f003dba413",
+          "moduleId": ":",
+          "revision": "7c56827ac93cb3f442c781eedd5f69b503960cf4f1413bef023e05f003dba413",
+          "sdkRevision": "eaa2383971fcb42b5c8ff8ee0462292b6e6bd694",
+          "targetId": ":course",
+          "workspaceUri": "file:///recorded/course-capabilities/"
+        },
+        "operationId": "media.render.options",
+        "prerequisites": [],
+        "state": "supported"
+      }
+    ],
+    "projectFacts": {
+      "compileLibraries": [],
+      "gameTarget": {
+        "abi": "arm64",
+        "engine": "unreal",
+        "engineBaseline": "unreal-5.8.4-58902052",
+        "platform": "Mac",
+        "role": "client",
+        "targetId": ":course",
+        "toolProfileId": "unreal-packaged",
+        "toolProfileRevision": "course-macos-arm64"
+      },
+      "graphRevision": "7c56827ac93cb3f442c781eedd5f69b503960cf4f1413bef023e05f003dba413",
+      "moduleId": ":",
+      "profiles": [],
+      "runtimeLibraries": [],
+      "sourceSets": [
+        {
+          "id": "course",
+          "kotlinRoot": "src/main/kotlin",
+          "sargaRoot": "src/main/sarga"
+        }
+      ],
+      "targetId": ":course",
+      "targetKind": "model",
+      "validationTargetIds": []
+    },
+    "revision": "7c56827ac93cb3f442c781eedd5f69b503960cf4f1413bef023e05f003dba413"
+  }
+]

@@ -1,0 +1,124 @@
+package aurora.dreamiverse.sarga.ide.adapter.languageserver
+
+import org.eclipse.lsp4j.ClientCapabilities
+import org.eclipse.lsp4j.DidChangeWatchedFilesRegistrationOptions
+import org.eclipse.lsp4j.DocumentFilter
+import org.eclipse.lsp4j.FileSystemWatcher
+import org.eclipse.lsp4j.Registration
+import org.eclipse.lsp4j.RegistrationParams
+import org.eclipse.lsp4j.SemanticTokensLegend
+import org.eclipse.lsp4j.SemanticTokensWithRegistrationOptions
+import org.eclipse.lsp4j.Unregistration
+import org.eclipse.lsp4j.UnregistrationParams
+import org.eclipse.lsp4j.jsonrpc.messages.Either
+import org.eclipse.lsp4j.services.LanguageClient
+
+/** Registers only editor-supported LSP methods whose data the current SDK advertises. */
+internal class LspCapabilities(
+    private val workspaces: SargaWorkspaceService,
+    private val client: () -> LanguageClient?,
+) {
+    private val registered = mutableMapOf<String, Registration>()
+    private var capabilities: ClientCapabilities? = null
+
+    @Synchronized
+    fun editor(capabilities: ClientCapabilities?) {
+        this.capabilities = capabilities
+    }
+
+    @Synchronized
+    fun refresh() {
+        val remote = client() ?: return
+        val editor = capabilities ?: return
+        val desired = desired(editor).associateBy { it.method }
+        val add = desired.values.filter { it.method !in registered }
+        val remove = registered.values.filter { it.method !in desired }
+        for (registration in add) registered[registration.method] = registration
+        for (registration in remove) registered.remove(registration.method)
+        if (remove.isNotEmpty()) {
+            remote.unregisterCapability(UnregistrationParams(remove.map { Unregistration(it.id, it.method) }))
+        }
+        if (add.isNotEmpty()) {
+            remote.registerCapability(RegistrationParams(add)).whenComplete { _, failure ->
+                if (failure != null) {
+                    synchronized(this) {
+                        for (registration in add) registered.remove(registration.method, registration)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun desired(editor: ClientCapabilities): List<Registration> =
+        buildList {
+            if (editor.workspace?.didChangeWatchedFiles?.dynamicRegistration == true) {
+                add(workspaceFiles())
+            }
+            val doc = editor.textDocument ?: return@buildList
+            val selector = listOf(DocumentFilter(null, "file", Either.forLeft("**/*.sarga")))
+            if (doc.completion?.dynamicRegistration == true && workspaces.requires("editor.complete")) {
+                add(
+                    Registration(
+                        "sarga-completion",
+                        "textDocument/completion",
+                        mapOf("documentSelector" to selector, "resolveProvider" to true),
+                    ),
+                )
+            }
+            if (doc.semanticTokens?.dynamicRegistration == true && workspaces.requires("editor.analyze")) {
+                val legend = SemanticTokensLegend(SargaTextDocumentService.tokenTypes, emptyList())
+                add(
+                    Registration(
+                        "sarga-semantic-tokens",
+                        "textDocument/semanticTokens",
+                        SemanticTokensWithRegistrationOptions(legend, true).apply { documentSelector = selector },
+                    ),
+                )
+            }
+            val versioned = editor.workspace?.workspaceEdit?.documentChanges == true
+            val features =
+                mapOf(
+                    "signatureHelp" to (doc.signatureHelp?.dynamicRegistration to "editor.describe"),
+                    "hover" to (doc.hover?.dynamicRegistration to "editor.describe"),
+                    "declaration" to (doc.declaration?.dynamicRegistration to "editor.navigate"),
+                    "definition" to (doc.definition?.dynamicRegistration to "editor.navigate"),
+                    "typeDefinition" to (doc.typeDefinition?.dynamicRegistration to "editor.navigate"),
+                    "implementation" to (doc.implementation?.dynamicRegistration to "editor.navigate"),
+                    "references" to (doc.references?.dynamicRegistration to "editor.navigate"),
+                    "documentHighlight" to (doc.documentHighlight?.dynamicRegistration to "editor.navigate"),
+                    "documentSymbol" to (doc.documentSymbol?.dynamicRegistration to "editor.analyze"),
+                    "foldingRange" to (doc.foldingRange?.dynamicRegistration to "editor.analyze"),
+                    "inlayHint" to (doc.inlayHint?.dynamicRegistration to "editor.analyze"),
+                    "formatting" to (doc.formatting?.dynamicRegistration to "editor.edits.preview"),
+                    "rangeFormatting" to (doc.rangeFormatting?.dynamicRegistration to "editor.edits.preview"),
+                    "rename" to ((versioned && doc.rename?.dynamicRegistration == true) to "editor.edits.preview"),
+                    "codeAction" to
+                        ((versioned && doc.codeAction?.dynamicRegistration == true) to "editor.edits.preview"),
+                )
+            for ((name, feature) in features) {
+                val (supported, sdkOperation) = feature
+                val method = "textDocument/$name"
+                if (supported == true && workspaces.requires(sdkOperation)) {
+                    add(Registration("sarga-$name", method, mapOf("documentSelector" to selector)))
+                }
+            }
+        }
+
+    private fun workspaceFiles(): Registration {
+        val paths =
+            listOf(
+                "gradle.properties",
+                "build.gradle",
+                "build.gradle.kts",
+                "settings.gradle",
+                "settings.gradle.kts",
+                "sarga.project.json",
+            )
+        val watches = paths.map { FileSystemWatcher(Either.forLeft("**/$it")) }
+        return Registration(
+            "sarga-workspace-files",
+            "workspace/didChangeWatchedFiles",
+            DidChangeWatchedFilesRegistrationOptions(watches),
+        )
+    }
+}

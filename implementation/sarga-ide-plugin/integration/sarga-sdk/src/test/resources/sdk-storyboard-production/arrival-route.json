@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 2,
+  "id": "neutral-unreal-sequence",
+  "revision": "1",
+  "kind": "storyboard",
+  "context": {
+    "type": {
+      "id": "sarga.storyboard.narrative-sequence",
+      "version": 1
+    },
+    "subject": {
+      "namespace": "beaconrun.replay",
+      "id": "neutral-stage",
+      "version": "1"
+    },
+    "aspect": "production",
+    "spec": {
+      "type": "sarga.storyboard.narrative-sequence-spec@1",
+      "value": {
+        "views": [
+          {
+            "id": "overhead",
+            "entryId": "arrival",
+            "role": "plan",
+            "partId": null,
+            "variantId": null
+          }
+        ],
+        "requiredViews": [
+          "plan"
+        ],
+        "shotLinks": [],
+        "continuityLinks": [],
+        "directionRefs": []
+      }
+    },
+    "relations": []
+  },
+  "metadata": {
+    "title": "Arrival",
+    "description": "First shot of the neutral Unreal sequence",
+    "revision": "1"
+  },
+  "images": [
+    {
+      "id": "course",
+      "resource": {
+        "rootId": "main",
+        "path": "course.png"
+      }
+    }
+  ],
+  "panels": [
+    {
+      "tag": "image",
+      "id": "course-panel",
+      "image": "course",
+      "hold": {
+        "tag": "unspecified"
+      },
+      "notes": {
+        "action": "Hold on a lit cube.",
+        "camera": "Fixed camera",
+        "caption": "Arrival",
+        "framing": "Wide"
+      },
+      "annotations": [],
+      "directions": [],
+      "dialogueLinks": [],
+      "audioCues": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "arrival",
+      "panel": "course-panel",
+      "placement": null,
+      "directions": []
+    }
+  ],
+  "order": [
+    "arrival"
+  ],
+  "groups": [],
+  "directions": [],
+  "playback": {
+    "holdOverrides": [],
+    "cueOverrides": [],
+    "tag": "static"
+  },
+  "timeline": null
+}

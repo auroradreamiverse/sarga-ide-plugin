@@ -1,0 +1,105 @@
+{
+  "diagnosticSource": "package example\nfun readAsset(): UnrealTargetSpec? = null\n",
+  "diagnostics": {
+    "classifications": [],
+    "diagnostics": [
+      {
+        "category": "providerFailure",
+        "code": "UNRESOLVED_REFERENCE",
+        "diagnosticId": "21c1cad3ae02cb5d6cd5a2e7f0a6ce461714ab3f209f6472a898620fe3053a59",
+        "fixIds": [
+          "b6bcbea9c4ea3e6709c8db95d44cd983402c7aa8a27125dce2545bac35618a5b"
+        ],
+        "message": "[UNRESOLVED_REFERENCE] Unresolved reference 'UnrealTargetSpec'.",
+        "range": {
+          "end": {
+            "character": 33,
+            "line": 1
+          },
+          "revision": "31",
+          "start": {
+            "character": 17,
+            "line": 1
+          },
+          "uri": "file:///recorded/material-project/src/main/sarga/example/Materials.sarga"
+        },
+        "severity": "error",
+        "source": {
+          "column": 18,
+          "file": "/recorded/material-project/src/main/sarga/example/Materials.sarga",
+          "line": 2
+        }
+      }
+    ],
+    "documents": [
+      {
+        "revision": "31",
+        "uri": "file:///recorded/material-project/src/main/sarga/example/Materials.sarga"
+      }
+    ],
+    "folds": [],
+    "hints": [],
+    "outline": []
+  },
+  "edits": {
+    "classifications": [],
+    "diagnostics": [],
+    "documents": [
+      {
+        "revision": "23",
+        "uri": "file:///recorded/material-project/src/main/sarga/example/MaterialDefaults.sarga"
+      },
+      {
+        "revision": "17",
+        "uri": "file:///recorded/material-project/src/main/sarga/example/Materials.sarga"
+      }
+    ],
+    "editCandidates": [
+      {
+        "id": "405983a2e401c76d2372d91f99b83966c002a48ddd13d41ef71bd5ed044957d2",
+        "kind": "generateMembers",
+        "label": "label",
+        "range": {
+          "end": {
+            "character": 31,
+            "line": 3
+          },
+          "revision": "17",
+          "start": {
+            "character": 15,
+            "line": 3
+          },
+          "uri": "file:///recorded/material-project/src/main/sarga/example/Materials.sarga"
+        },
+        "symbolId": "cae819f060dac8149bae7ccddb2dfd81e1e45a9d3db24370c810170059f80b84"
+      }
+    ],
+    "folds": [],
+    "hints": [],
+    "outline": []
+  },
+  "references": {
+    "items": [
+      {
+        "kind": "callable",
+        "name": "materialPreview",
+        "range": {
+          "end": {
+            "character": 48,
+            "line": 1
+          },
+          "revision": "23",
+          "start": {
+            "character": 33,
+            "line": 1
+          },
+          "uri": "file:///recorded/material-project/src/main/sarga/example/MaterialDefaults.sarga"
+        },
+        "relationship": "reference",
+        "symbolId": "edcf92d779a2461a351c89229cc6d860e27fe46afee3f1f29135d21c9bc7e562"
+      }
+    ],
+    "revision": "40dc247b50548a77bca8b26b01986c3560f4e95a13305a093af9e3bce5b0c130"
+  },
+  "referencePeer": "package example\nfun selectedMaterial(): String = materialPreview()\n"
+}

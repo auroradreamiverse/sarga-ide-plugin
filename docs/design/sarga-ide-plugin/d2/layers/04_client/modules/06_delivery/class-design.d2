@@ -10,6 +10,7 @@ DeliveryClient: "DeliveryClient" {
   "+ channels(target) → Result<List<DeliveryChannel>>": ""
   "+ prepare(request) → Result<DeliveryPlan>": ""
   "+ submit(plan, grant) → Operation<DeliveryReceipt>": ""
+  "+ status(receipt) → Result<DeliveryReceipt>": ""
 }
 
 DeliveryClientApi: "«interface»\nDeliveryClientApi" {
@@ -18,6 +19,7 @@ DeliveryClientApi: "«interface»\nDeliveryClientApi" {
   "+ channels(target) → Result<List<DeliveryChannel>>": ""
   "+ prepare(request) → Result<DeliveryPlan>": ""
   "+ submit(plan, grant) → Operation<DeliveryReceipt>": ""
+  "+ status(receipt) → Result<DeliveryReceipt>": ""
 }
 
 DeliveryClient -> DeliveryClientApi: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}

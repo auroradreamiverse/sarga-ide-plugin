@@ -18,12 +18,29 @@ RunService: "RunService" {
 RunSessions: "RunSessions" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- sessions: Map<String, RunSession>": ""
-  "+ update(event) → Result<Unit>": ""
+  "- sessions: Map<String, RecordedRun>": ""
+  "+ update(event, plan) → Result<Unit>": ""
+  "- validRoles(session, plan) → Boolean": ""
   "+ read(run) → Result<RunSession>": ""
-  "+ matches(run) → Boolean": ""
 }
 
+RecordedRun: "RecordedRun" {
+  shape: class
+  style: {fill: "#f4e3fc"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ sequence: Long": ""
+  "+ session: RunSession": ""
+}
+
+RunOperation: "RunOperation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ events() → Stream<OperationEvent<RunSession>>": ""
+  "+ cancel() → Result<Unit>": ""
+}
+
+RunService -> RunOperation: "tracks launch"
+RunOperation -> RunSessions: "records roles"
+RunSessions -> RecordedRun: "retains"
 RunPort: "«interface»\nRunPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
@@ -36,3 +53,13 @@ RunPort: "«interface»\nRunPort" {
 
 RunService -> RunPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
 RunService -> RunSessions: "uses" {style.stroke-width: 2}
+
+RunSessions -> InstallReceipt: "validates the installed build and destination"
+
+InstallReceipt: "InstallReceipt" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ receiptId, buildReceiptId, inputDigest": ""
+  "+ entryId, roleId, destinationId": ""
+  "+ applicationId, nativeDeviceId": ""
+}

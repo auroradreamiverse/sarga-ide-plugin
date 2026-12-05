@@ -1,0 +1,138 @@
+{
+  "items": [
+    {
+      "actionId": "unreal.game.cutscene",
+      "actionRevision": "bca8e3172b68c1a710fc904afb8b917a5317cb75c1b1d2c7ac06a88ea696b3f2",
+      "boardId": "storyboard:neutral-unreal-sequence@1:87e12e56721530ec6f5791bb9f664b43f81a9fcdf8d5d4ecc6c1851c1f2ce865",
+      "boardRevision": "e687a3f4d73a2eba0820d5a08cecbff5fe9016989eb0ee2eae66f609fe219945",
+      "prerequisites": [],
+      "producingTarget": ":unreal",
+      "profileId": "production",
+      "reviewPlan": {
+        "planId": "board-action.c174d1c566d2f760d0fb2932ad044d5e8474e5fb991258e715567764e1627e5b",
+        "planRevision": "bca8e3172b68c1a710fc904afb8b917a5317cb75c1b1d2c7ac06a88ea696b3f2"
+      },
+      "selection": {
+        "boardId": "storyboard:neutral-unreal-sequence@1:87e12e56721530ec6f5791bb9f664b43f81a9fcdf8d5d4ecc6c1851c1f2ce865",
+        "boardRevision": "e687a3f4d73a2eba0820d5a08cecbff5fe9016989eb0ee2eae66f609fe219945",
+        "entryIds": [
+          "arrival"
+        ],
+        "graphRevision": "6d99747015bea0888ada8d2d7536c4c2759b12a4b0f079f08520a98f46d91acc",
+        "inputRevision": "7be61918ead5c114e8414879d8909946ff547c1ccc8beaffb16ef73f4e6330e6",
+        "nativeSequence": {
+          "engineRevision": "unreal-5.8.4-58902052",
+          "parameters": {
+            "boardId": "storyboard:neutral-unreal-sequence@1:87e12e56721530ec6f5791bb9f664b43f81a9fcdf8d5d4ecc6c1851c1f2ce865",
+            "boardRevision": "e687a3f4d73a2eba0820d5a08cecbff5fe9016989eb0ee2eae66f609fe219945",
+            "clock": {
+              "originTick": 0,
+              "ticksPerSecond": 24000
+            },
+            "entryRevisions": {
+              "arrival": "ad7150f2eecd751ccfcaf8e04ecae371fa899452f294448bc68d104078e76812"
+            },
+            "mapRef": "/Game/Stage.Stage",
+            "objectRef": "/Game/Arrival.Arrival",
+            "outputFormat": "png-sequence",
+            "outputFormatVersion": 1,
+            "presetRef": "/Game/Production.Production",
+            "profileId": "production",
+            "profileRevision": "5d666b39b5b98a9f1c320a0a3b6ba425e0fc4533dae53f6f45108e81aa51b5b4",
+            "projectId": "Board",
+            "sequenceId": "arrival",
+            "sequenceRange": {
+              "endExclusive": 9000,
+              "start": 8000
+            },
+            "sequenceRevision": "7fb733f576b4cff5e80b50efdc833c5e7f2d41e1bbaf14cf16e0e8f2c5897775",
+            "shotRevisions": {}
+          },
+          "projectReceiptId": "dad55f85cb1399a51ee456ab4b3a9966a37b325c3f3bcc8f27f6d729062ed3b9",
+          "projectRevision": "554477f9f99d90c155cecac1074fe066f8ae4f82c19730d51d0f3f017536f642",
+          "stageKind": "sarga.unreal.cutscene@1"
+        },
+        "producerBindings": {
+          "cutscene/board": "literal/cutscene/board",
+          "cutscene/plan": "literal/cutscene/plan",
+          "cutscene/project": "literal/cutscene/project",
+          "cutscene/sequence": "literal/cutscene/sequence",
+          "cutscene/settings": "literal/cutscene/settings"
+        },
+        "profileId": "production",
+        "profileRevision": "81f2e633e726213cffa38c1c59fa0d4923d291e3b7d493f014c5b1a2e8b421dd",
+        "shotIds": [],
+        "targetId": ":boards",
+        "workflowRef": ":unreal"
+      },
+      "shotId": "arrival"
+    },
+    {
+      "actionId": "unreal.game.animatic",
+      "actionRevision": "7a181156a7ef100a116752f0c3cf06f2d134396298bc5ab9fc2c60bc0ffe78b2",
+      "boardId": "storyboard:neutral-unreal-sequence@1:87e12e56721530ec6f5791bb9f664b43f81a9fcdf8d5d4ecc6c1851c1f2ce865",
+      "boardRevision": "e687a3f4d73a2eba0820d5a08cecbff5fe9016989eb0ee2eae66f609fe219945",
+      "prerequisites": [],
+      "producingTarget": ":unreal",
+      "profileId": "preview",
+      "reviewPlan": {
+        "planId": "board-action.7ac756750216643a4cf29074d2025d1c9a73978fa8f88307d610c48d34b00705",
+        "planRevision": "7a181156a7ef100a116752f0c3cf06f2d134396298bc5ab9fc2c60bc0ffe78b2"
+      },
+      "selection": {
+        "boardId": "storyboard:neutral-unreal-sequence@1:87e12e56721530ec6f5791bb9f664b43f81a9fcdf8d5d4ecc6c1851c1f2ce865",
+        "boardRevision": "e687a3f4d73a2eba0820d5a08cecbff5fe9016989eb0ee2eae66f609fe219945",
+        "entryIds": [
+          "arrival"
+        ],
+        "graphRevision": "6d99747015bea0888ada8d2d7536c4c2759b12a4b0f079f08520a98f46d91acc",
+        "inputRevision": "7be61918ead5c114e8414879d8909946ff547c1ccc8beaffb16ef73f4e6330e6",
+        "nativeSequence": {
+          "engineRevision": "unreal-5.8.4-58902052",
+          "parameters": {
+            "boardId": "storyboard:neutral-unreal-sequence@1:87e12e56721530ec6f5791bb9f664b43f81a9fcdf8d5d4ecc6c1851c1f2ce865",
+            "boardRevision": "e687a3f4d73a2eba0820d5a08cecbff5fe9016989eb0ee2eae66f609fe219945",
+            "clock": {
+              "originTick": 0,
+              "ticksPerSecond": 24000
+            },
+            "entryRevisions": {
+              "arrival": "ad7150f2eecd751ccfcaf8e04ecae371fa899452f294448bc68d104078e76812"
+            },
+            "mapRef": "/Game/Stage.Stage",
+            "objectRef": "/Game/Arrival.Arrival",
+            "outputFormat": "png-sequence",
+            "outputFormatVersion": 1,
+            "presetRef": "/Game/Preview.Preview",
+            "profileId": "preview",
+            "profileRevision": "ff8359e298938a8f0d9342f6bc8279e81d5c69f7c6dbd265e46158c1a086e9a8",
+            "projectId": "Board",
+            "sequenceId": "arrival",
+            "sequenceRange": {
+              "endExclusive": 9000,
+              "start": 8000
+            },
+            "sequenceRevision": "7fb733f576b4cff5e80b50efdc833c5e7f2d41e1bbaf14cf16e0e8f2c5897775",
+            "shotRevisions": {}
+          },
+          "projectReceiptId": "dad55f85cb1399a51ee456ab4b3a9966a37b325c3f3bcc8f27f6d729062ed3b9",
+          "projectRevision": "554477f9f99d90c155cecac1074fe066f8ae4f82c19730d51d0f3f017536f642",
+          "stageKind": "sarga.unreal.animatic@1"
+        },
+        "producerBindings": {
+          "animatic/board": "literal/animatic/board",
+          "animatic/plan": "literal/animatic/plan",
+          "animatic/project": "literal/animatic/project",
+          "animatic/sequence": "literal/animatic/sequence",
+          "animatic/settings": "literal/animatic/settings"
+        },
+        "profileId": "preview",
+        "profileRevision": "df1735bdb3268831f0739834590e04518ef471c9cdc96d636521d8b7950c82dd",
+        "shotIds": [],
+        "targetId": ":boards",
+        "workflowRef": ":unreal"
+      },
+      "shotId": "arrival"
+    }
+  ]
+}

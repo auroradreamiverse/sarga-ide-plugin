@@ -1,0 +1,51 @@
+package example
+
+import aurora.dreamiverse.sarga.authoring.contracts.InvocationRecorder
+import aurora.dreamiverse.sarga.authoring.contracts.RecordedInvocation
+import aurora.dreamiverse.sarga.authoring.unreal.contracts.UnrealBindingScope
+import aurora.dreamiverse.sarga.authoring.unreal.core.*
+import aurora.dreamiverse.sarga.contracts.core.*
+import aurora.dreamiverse.sarga.contracts.core.target.model.BuildTargetId
+import aurora.dreamiverse.sarga.libraries.foundation.plan.SourcePlan
+
+private val plugins = setOf("PythonScriptPlugin")
+
+private fun courseCalls(invocations: MutableList<PlanInvocation>): UnrealAuthoringCalls {
+    val inventory = UnrealApiInventory.installed
+    val scope = UnrealBindingScope(inventory.baseline, plugins, SourceDialect.KOTLIN, BuildTargetId.parse(":course"))
+    val recorder = InvocationRecorder { call ->
+        RecordedInvocation(PlanInvocation("course-" + invocations.size, call.binding.libraryId,
+            call.binding.operationId, call.binding.contractVersion, call.arguments, call.inputs,
+            call.outputs, call.after, call.source).also(invocations::add))
+    }
+    return UnrealAuthoringCalls(recorder, inventory, scope)
+}
+
+@SourcePlan(id = "course-descriptor", outputs = ["project"])
+class CoursePlan : PlanEntry {
+    override fun record(request: PlanRecordingRequest): SargaResult<PlanRecordingResult> {
+        val invocations = mutableListOf<PlanInvocation>()
+        val project = UnrealProjectApi(courseCalls(invocations)).project(
+            UnrealProjectSpec("Course", "5.8", plugins), SourceLocation("src/main/sarga/example/Course.sarga", 27, 23),
+        )
+        val output = PlanOutput("project", ArtifactKind.TOOL_OUTPUT, "Course.uproject", project.plan.output)
+        return SargaResult.Success(PlanRecordingResult(
+            SargaPlan(1, request.entryId, emptyList(), listOf(output), invocations, emptyList()), emptyMap(),
+        ))
+    }
+}
+
+@SourcePlan(id = "course-map", outputs = ["content"])
+class CourseMap : PlanEntry {
+    override fun record(request: PlanRecordingRequest): SargaResult<PlanRecordingResult> {
+        val invocations = mutableListOf<PlanInvocation>()
+        val map = UnrealWorldApi(courseCalls(invocations)).createMap(
+            UnrealMapSpec("/Game/Maps/ReceiptCourse"), SourceLocation("src/main/sarga/example/Course.sarga", 42, 19),
+        )
+        val project = PlanInput("project", ValueTypeRef("sarga.artifact.uri", 1), null)
+        val output = PlanOutput("content", ArtifactKind.TOOL_OUTPUT, "ReceiptCourse.umap", map.latestAction.output)
+        return SargaResult.Success(PlanRecordingResult(
+            SargaPlan(1, request.entryId, listOf(project), listOf(output), invocations, emptyList()), emptyMap(),
+        ))
+    }
+}

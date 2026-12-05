@@ -1,0 +1,65 @@
+{
+  "items": [
+    {
+      "boardId": "storyboard:neutral-unreal-sequence@1:87e12e56721530ec6f5791bb9f664b43f81a9fcdf8d5d4ecc6c1851c1f2ce865",
+      "boardRevision": "e687a3f4d73a2eba0820d5a08cecbff5fe9016989eb0ee2eae66f609fe219945",
+      "boardType": "sarga.storyboard.narrative-sequence",
+      "childCount": 1,
+      "declared": {
+        "sourceKind": "authored"
+      },
+      "entryId": "storyboard:neutral-unreal-sequence@1:87e12e56721530ec6f5791bb9f664b43f81a9fcdf8d5d4ecc6c1851c1f2ce865",
+      "entryRevision": "c6bc373632090b350c6bd8e2eccacc4dbed6f99b85a30e15105154150bf7ff35",
+      "kind": "board",
+      "libraryId": "qualification.boards",
+      "mediaReceipts": [],
+      "orderedChildren": [],
+      "savedPreview": {
+        "path": "course.png",
+        "root": "src/main/resources",
+        "type": "image/png"
+      },
+      "source": {
+        "digest": "e687a3f4d73a2eba0820d5a08cecbff5fe9016989eb0ee2eae66f609fe219945",
+        "kind": "authored",
+        "path": "src/main/storyboards/route.json",
+        "targetId": ":boards"
+      },
+      "subject": "beaconrun.replay:neutral-stage@1",
+      "title": "Arrival"
+    },
+    {
+      "boardId": "storyboard:neutral-unreal-sequence@1:87e12e56721530ec6f5791bb9f664b43f81a9fcdf8d5d4ecc6c1851c1f2ce865",
+      "boardRevision": "e687a3f4d73a2eba0820d5a08cecbff5fe9016989eb0ee2eae66f609fe219945",
+      "boardType": "sarga.storyboard.narrative-sequence",
+      "childCount": 0,
+      "declared": {
+        "cues": [],
+        "directionDigests": [],
+        "hold": {
+          "tag": "unspecified"
+        }
+      },
+      "entryId": "arrival",
+      "entryRevision": "ad7150f2eecd751ccfcaf8e04ecae371fa899452f294448bc68d104078e76812",
+      "kind": "panel",
+      "libraryId": "qualification.boards",
+      "mediaReceipts": [],
+      "orderedChildren": [],
+      "savedPreview": {
+        "path": "course.png",
+        "root": "src/main/resources",
+        "type": "image/png"
+      },
+      "source": {
+        "digest": "e687a3f4d73a2eba0820d5a08cecbff5fe9016989eb0ee2eae66f609fe219945",
+        "kind": "authored",
+        "path": "src/main/storyboards/route.json",
+        "targetId": ":boards"
+      },
+      "subject": "beaconrun.replay:neutral-stage@1",
+      "title": "Arrival"
+    }
+  ],
+  "revision": "1b065459baca8428360572c515e7649cd0caefbb8a868beadfea36aa145c52ca"
+}

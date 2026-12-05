@@ -1,0 +1,61 @@
+# SDK delivery plan and provider reconciliation
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SdkResultProvider: "SdkResultProvider" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ channels(target)": ""
+  "+ prepare(request)": ""
+  "+ submit(plan, grant)": ""
+  "+ status(receipt) → Result<DeliveryReceipt>": ""
+}
+
+SdkDeliveryPlanning: "SdkDeliveryPlanning" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ channels(target) → Result<List<DeliveryChannel>>": ""
+  "+ prepare(request) → Result<DeliveryPlan>": ""
+  "- readChannels(scope, target, requests, variant?)": ""
+  "- readPackageVariant(scope, request)": ""
+  "- requestPlan(scope, request, requests, variant, channel)": ""
+  "- decodePlan(scope, request, channel, action, variant, record)": ""
+}
+
+SdkDeliverySubmission: "SdkDeliverySubmission" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ submit(plan, grant) → Operation<DeliveryReceipt>": ""
+  "+ status(receipt) → Result<DeliveryReceipt>": ""
+  "- observe(operation, plan, key, requests, native)": ""
+  "- status(requests, receipt, pin) → Result<DeliveryReceipt>": ""
+}
+
+SdkSavedReceipts: "SdkSavedReceipts" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ open(scope, ref) → Result<ArtefactView>": ""
+}
+
+SdkIdeRequests: "SdkIdeRequests" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ query(operation, payload)": ""
+  "+ start(operation, payload)": ""
+}
+
+SdkResultProvider -> SdkDeliveryPlanning: "planning"
+SdkResultProvider -> SdkDeliverySubmission: "submission and status"
+SdkDeliveryPlanning -> SdkSavedReceipts: "exact package digests and variant"
+SdkDeliveryPlanning -> SdkIdeRequests: "channels and plan"
+SdkDeliverySubmission -> SdkIdeRequests: "submit and status"
+
+DeliveryPackageManifest: "DeliveryPackageManifest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ receiptId, digest, kind, targetId: String": ""
+  "+ identity, base, content": ""
+}
+
+SdkDeliveryPlanning -> DeliveryPackageManifest: "deliveryManifests(targetId, packages)"

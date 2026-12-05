@@ -1,3 +1,5 @@
+import org.jetbrains.intellij.platform.gradle.extensions.intellijPlatform
+
 pluginManagement {
     includeBuild("build-logic")
     repositories {
@@ -6,10 +8,43 @@ pluginManagement {
     }
 }
 
+plugins {
+    id("org.jetbrains.intellij.platform.settings") version "2.20.1"
+}
+
+// The IDE supplies Kotlin for its plugin. Standalone tools still need their own standard library.
+gradle.lifecycle.beforeProject {
+    if (path != ":sarga-ide-plugin:adapter.intellij") {
+        extensions.extraProperties.set("kotlin.stdlib.default.dependency", "true")
+    }
+}
+
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         mavenCentral()
+        intellijPlatform { defaultRepositories() }
+        exclusiveContent {
+            forRepository {
+                maven("https://repo.gradle.org/gradle/libs-releases") {
+                    name = "gradleToolingReleases"
+                }
+            }
+            filter { includeModule("org.gradle", "gradle-tooling-api") }
+        }
+        exclusiveContent {
+            forRepository {
+                ivy {
+                    name = "eclipseTm4eRelease"
+                    url = uri("https://download.eclipse.org/releases/2026-09/202609091000/plugins/")
+                    patternLayout {
+                        artifact("[artifact]_[revision].[ext]")
+                    }
+                    metadataSources { artifact() }
+                }
+            }
+            filter { includeModule("org.eclipse", "org.eclipse.tm4e.core") }
+        }
     }
 }
 
@@ -25,7 +60,6 @@ val ideModules = mapOf(
     "project.scaffolding" to "service/project/scaffolding",
     "authoring.analysis" to "service/authoring/analysis",
     "authoring.completion" to "service/authoring/completion",
-    "authoring.documentation" to "service/authoring/documentation",
     "execution.build" to "service/execution/build",
     "execution.run" to "service/execution/run",
     "execution.debugger" to "service/execution/debugger",
@@ -43,6 +77,8 @@ val ideModules = mapOf(
     "client.creative" to "client/creative",
     "client.verification" to "client/verification",
     "client.delivery" to "client/delivery",
+    "adapter.language-server" to "adapter/language-server",
+    "adapter.debug-protocol" to "adapter/debug-protocol",
     "adapter.vscode" to "adapter/vscode",
     "adapter.intellij" to "adapter/intellij",
 )

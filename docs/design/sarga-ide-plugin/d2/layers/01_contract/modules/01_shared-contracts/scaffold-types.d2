@@ -6,6 +6,7 @@ direction: down
 ScaffoldingPort: "«interface»\nScaffoldingPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ starters(query) → Result<List<ScaffoldStarter>>": ""
   "+ preview(request) → Result<ScaffoldPlan>": ""
   "+ create(plan, grant) → Result<Uri>": ""
 }
@@ -24,6 +25,9 @@ ScaffoldRequest: "«record»\nScaffoldRequest" {
   "+ capabilities: Set<String>": ""
   "+ targets: List<String>": ""
   "+ wrapper: Boolean": ""
+  "+ parentModule: String?": ""
+  "+ selectedStarter: ScaffoldStarter?": ""
+  "+ gameSelection: GameStarterSelection?": ""
 }
 
 ScaffoldPlan: "«record»\nScaffoldPlan" {
@@ -34,14 +38,74 @@ ScaffoldPlan: "«record»\nScaffoldPlan" {
   "+ fingerprint: String": ""
   "+ changes: List<FileChange>": ""
   "+ diagnostics: List<Diagnostic>": ""
+  "+ review: ScaffoldReview?": ""
 }
 
+ScaffoldStarterQuery: "«record»\nScaffoldStarterQuery" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ workspace, parent, kind": ""
+  "+ sdk, dialect": ""
+  "+ targetIds: List<String>?": ""
+}
+
+ScaffoldStarter: "«record»\nScaffoldStarter" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id, revision, toolchainId, wrapperMode": ""
+  "+ parentModuleIds, targetIds, prerequisites": ""
+  "+ catalogueRevision: String?": ""
+  "+ toolchain: ScaffoldToolchain?": ""
+  "+ targetFilter: List<String>?": ""
+  "+ gameCombinations: List<StarterGameCombination>": ""
+}
+
+ScaffoldToolchain: "«record»\nScaffoldToolchain" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ sdkRevision, releaseDigest": ""
+  "+ gradleVersion, compilerVersion": ""
+  "+ jvmTarget: Int": ""
+}
+
+ScaffoldReview: "«record»\nScaffoldReview" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ files: List<ScaffoldFileReview>": ""
+  "+ registrations: List<ScaffoldRegistration>": ""
+  "+ selection: ScaffoldSelection?": ""
+}
+
+ScaffoldFileReview: "«record»\nScaffoldFileReview" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ path: Uri": ""
+  "+ before: FileHash?": ""
+  "+ after: FileHash": ""
+}
+
+ScaffoldRegistration: "«record»\nScaffoldRegistration" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ moduleId: String": ""
+  "+ targetIds: List<String>": ""
+  "+ gameTargets: List<PublishedGameTarget>": ""
+}
+
+StarterFile: "StarterFile" {
+  shape: class
+  style: {fill: "#f4e3fc"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ relativePath: String": ""
+  "+ content: Bytes": ""
+  "+ executable: Boolean": ""
+}
 FileChange: "«record»\nFileChange" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ path: Uri": ""
   "+ before: FileHash?": ""
   "+ after: Bytes": ""
+  "+ executable: Boolean": ""
 }
 
 FileHash: "«record»\nFileHash" {
@@ -55,3 +119,45 @@ ScaffoldingPort -> ScaffoldRequest: "uses" {style.stroke-width: 2}
 ScaffoldingPort -> ScaffoldPlan: "uses" {style.stroke-width: 2}
 ScaffoldPlan -> FileChange: "uses" {style.stroke-width: 2}
 FileChange -> FileHash: "uses" {style.stroke-width: 2}
+ScaffoldingPort -> ScaffoldStarterQuery: "lists starters"
+ScaffoldRequest -> ScaffoldStarter: "selects"
+ScaffoldStarter -> ScaffoldToolchain: "carries SDK toolchain provenance"
+ScaffoldPlan -> ScaffoldReview: "carries SDK review"
+ScaffoldReview -> ScaffoldFileReview: "lists files"
+ScaffoldReview -> ScaffoldRegistration: "lists registrations"
+ScaffoldFileReview -> FileHash: "pins bytes"
+
+
+ScaffoldSelection: "«record»\nScaffoldSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ kind: String": ""
+  "+ dialect: SourceDialect": ""
+  "+ starter: ScaffoldStarter": ""
+  "+ parentModuleId: String?": ""
+  "+ gameSelection: GameStarterSelection?": ""
+}
+
+ScaffoldReview -> ScaffoldSelection: "retains reviewed choice"
+ScaffoldSelection -> ScaffoldStarter: "pins SDK starter and toolchain"
+
+StarterGameCombination: "StarterGameCombination" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ selection: GameStarterSelection": ""
+  "+ dialects: List<SourceDialect>": ""
+  "+ prerequisites: List<Diagnostic>": ""
+}
+
+GameStarterSelection: "GameStarterSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ combinationId: String": ""
+  "+ engine: String": ""
+  "+ engineBaseline: String": ""
+  "+ moduleIds: List<String>": ""
+  "+ targets: List<GameTarget>": ""
+}
+ScaffoldStarter -> StarterGameCombination: "advertises"
+StarterGameCombination -> GameStarterSelection: "advertised selection"
+ScaffoldSelection -> GameStarterSelection: "reviewed selection"

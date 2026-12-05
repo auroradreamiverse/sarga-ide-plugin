@@ -6,7 +6,11 @@ direction: down
 GradleAccess: "«interface»\nGradleAccess" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ dialect(root) → Result<SourceDialect>": ""
+  "+ close(workspace) → Unit": ""
   "+ readModel(workspace, grant) → Operation<GradleBuildModel>": ""
+  "+ taskPaths(target) → Result<List<String>>": ""
+  "+ validateTask(request) → Result<Unit>": ""
   "+ invoke(request) → Operation<BuildOutput>": ""
 }
 
@@ -17,6 +21,7 @@ GradleTaskRequest: "«record»\nGradleTaskRequest" {
   "+ taskPath: String": ""
   "+ arguments: List<String>": ""
   "+ grant: ActionGrant": ""
+  "+ build: BuildRequest?": ""
 }
 
 GradleBuildModel: "«record»\nGradleBuildModel" {
@@ -25,6 +30,7 @@ GradleBuildModel: "«record»\nGradleBuildModel" {
   "+ project: ProjectSnapshot": ""
   "+ taskPaths: List<String>": ""
   "+ outputRoots: List<Uri>": ""
+  "+ outputsByTask: Map<String, List<Uri>>": ""
 }
 
 GradleAccess -> GradleBuildModel: "uses" {style.stroke-width: 2}

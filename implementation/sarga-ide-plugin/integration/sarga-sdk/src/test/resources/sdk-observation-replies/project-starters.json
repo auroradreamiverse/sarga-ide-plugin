@@ -1,0 +1,187 @@
+{
+  "items": [
+    {
+      "dialects": [
+        "kotlin"
+      ],
+      "id": "model-test",
+      "prerequisites": [],
+      "revision": 1,
+      "selections": [
+        {
+          "kind": "project",
+          "parentModuleIds": [],
+          "prerequisites": [],
+          "targetIds": [
+            ":main",
+            ":smoke"
+          ],
+          "wrapperModes": [
+            "verified"
+          ]
+        }
+      ],
+      "toolchains": [
+        {
+          "compilerVersion": "2.4.21",
+          "gradleVersion": "9.7.0",
+          "id": "macos-arm64",
+          "jvmTarget": 21,
+          "releaseDigest": "7cda15ef0c052f063eb040d782c98e5f533b65fdc429ab05cb99c18ac5ea5329",
+          "sdkRevision": "eaa2383971fcb42b5c8ff8ee0462292b6e6bd694"
+        }
+      ]
+    },
+    {
+      "dialects": [
+        "kotlin",
+        "java"
+      ],
+      "gameCombinations": [
+        {
+          "dialects": [
+            "kotlin",
+            "java"
+          ],
+          "prerequisites": [],
+          "selection": {
+            "combinationId": "desktop",
+            "engine": "unreal",
+            "engineBaseline": "unreal-5.8.3-58210709",
+            "moduleIds": [
+              ":gameplay"
+            ],
+            "targets": [
+              {
+                "abi": "arm64",
+                "platform": "Mac",
+                "role": "editor",
+                "targetId": ":editor",
+                "toolProfileId": "unreal-editor",
+                "toolProfileRevision": "unreal-5.8.3-58210709/1"
+              },
+              {
+                "abi": "arm64",
+                "platform": "Mac",
+                "role": "client",
+                "targetId": ":client",
+                "toolProfileId": "unreal-desktop",
+                "toolProfileRevision": "unreal-5.8.3-58210709/1"
+              },
+              {
+                "abi": "arm64",
+                "platform": "Mac",
+                "role": "dedicatedServer",
+                "targetId": ":server",
+                "toolProfileId": "unreal-desktop",
+                "toolProfileRevision": "unreal-5.8.3-58210709/1"
+              },
+              {
+                "abi": "arm64",
+                "platform": "Mac",
+                "role": "content",
+                "targetId": ":content",
+                "toolProfileId": "unreal-editor",
+                "toolProfileRevision": "unreal-5.8.3-58210709/1"
+              }
+            ]
+          }
+        },
+        {
+          "dialects": [
+            "kotlin",
+            "java"
+          ],
+          "prerequisites": [
+            {
+              "category": "missingPrerequisite",
+              "code": "UNREAL_ANDROID_TOOLCHAIN_REQUIRED",
+              "message": "Select an Android SDK with Build Tools, platforms and an NDK for the Android target."
+            }
+          ],
+          "selection": {
+            "combinationId": "desktop-android",
+            "engine": "unreal",
+            "engineBaseline": "unreal-5.8.3-58210709",
+            "moduleIds": [
+              ":gameplay"
+            ],
+            "targets": [
+              {
+                "abi": "arm64",
+                "platform": "Mac",
+                "role": "editor",
+                "targetId": ":editor",
+                "toolProfileId": "unreal-editor",
+                "toolProfileRevision": "unreal-5.8.3-58210709/1"
+              },
+              {
+                "abi": "arm64",
+                "platform": "Mac",
+                "role": "client",
+                "targetId": ":client",
+                "toolProfileId": "unreal-desktop",
+                "toolProfileRevision": "unreal-5.8.3-58210709/1"
+              },
+              {
+                "abi": "arm64",
+                "platform": "Mac",
+                "role": "dedicatedServer",
+                "targetId": ":server",
+                "toolProfileId": "unreal-desktop",
+                "toolProfileRevision": "unreal-5.8.3-58210709/1"
+              },
+              {
+                "abi": "arm64",
+                "platform": "Mac",
+                "role": "content",
+                "targetId": ":content",
+                "toolProfileId": "unreal-editor",
+                "toolProfileRevision": "unreal-5.8.3-58210709/1"
+              },
+              {
+                "abi": "arm64-v8a",
+                "platform": "Android",
+                "role": "client",
+                "targetId": ":tablet",
+                "toolProfileId": "unreal-android",
+                "toolProfileRevision": "unreal-5.8.3-58210709/1"
+              }
+            ]
+          }
+        }
+      ],
+      "id": "unreal-game",
+      "prerequisites": [],
+      "revision": 1,
+      "selections": [
+        {
+          "kind": "project",
+          "parentModuleIds": [],
+          "prerequisites": [],
+          "targetIds": [
+            ":editor",
+            ":client",
+            ":server",
+            ":content",
+            ":tablet"
+          ],
+          "wrapperModes": [
+            "verified"
+          ]
+        }
+      ],
+      "toolchains": [
+        {
+          "compilerVersion": "2.4.21",
+          "gradleVersion": "9.7.0",
+          "id": "macos-arm64",
+          "jvmTarget": 21,
+          "releaseDigest": "7cda15ef0c052f063eb040d782c98e5f533b65fdc429ab05cb99c18ac5ea5329",
+          "sdkRevision": "eaa2383971fcb42b5c8ff8ee0462292b6e6bd694"
+        }
+      ]
+    }
+  ],
+  "revision": "763005e78266f7e701b46cb9436fe09e8c8c57d7579ed013af9fab5b3e663b6d"
+}

@@ -1,0 +1,184 @@
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+import { linkedUnrealAssetPipeline, nativeAssetStages } from "../src/AssetPipeline";
+import type { AssetRecipe, AssetView, PipelineGraph, PipelineSlot } from "../src/CreativeProtocol";
+import { OperationPhase } from "../src/SargaProtocol";
+import type { ArtefactSummary, Page, TargetRef, TestCaseResult } from "../src/SargaProtocol";
+import { readSavedArtefacts } from "../src/SavedArtefacts";
+import { testOutcome } from "../src/TestOutcome";
+
+const target: TargetRef = {
+    workspace: { id: "course", root: "file:///workspace/Course", revision: 3 },
+    module: ":", target: "course", sdk: "sarga", graphFingerprint: "beacon-graph-3", dialect: "KOTLIN",
+};
+const beacon: AssetView = {
+    asset: {
+        target, receiptId: "beacon-content", uri: "file:///workspace/Course/Beacon.unreal-content",
+        identity: "/Game/Props/Beacon/StaticMeshes/Beacon", format: "sarga.unreal.content",
+    },
+    metadata: {
+        availability: "current", workflowGraphRevision: "beacon-graph-3", workflowOutputId: "content",
+        stageId: "import-beacon", nativeAsset: "true", formatVersion: "1", pipelineRef: ":beacon-content",
+    },
+    dependencies: [], usedBy: [], variants: [], previews: [], settings: {}, diagnostics: [],
+};
+const directReimport: AssetRecipe = {
+    id: "reimport-beacon", revision: "beacon-graph-3", action: "reimport", profile: "unreal-editor",
+    destination: "desktop-editor-play", inputs: [], outputs: [], settings: {}, prerequisites: [],
+    native: {
+        source: { receiptId: "beacon-mesh", digest: "source-digest" },
+        project: { receiptId: "course-project", digest: "project-digest" },
+        prior: { receiptId: "beacon-content", digest: "prior-digest" },
+        packagePath: beacon.asset.identity, settingsSchema: "sarga.unreal.asset-import",
+    },
+};
+
+test("uses a pipeline fallback only for a current native receipt without a direct import recipe", () => {
+    assert.equal(linkedUnrealAssetPipeline(beacon), ":beacon-content");
+    const authoredAsset = {
+        ...beacon, metadata: { ...beacon.metadata, workflowOutputId: "asset", nativeAsset: "" },
+    };
+    assert.equal(linkedUnrealAssetPipeline(authoredAsset), ":beacon-content");
+    const invalidMetadata: readonly Readonly<Record<string, string>>[] = [
+        { workflowOutputId: "texture" }, { nativeAsset: "" }, { availability: "stale" }, { workflowGraphRevision: "" },
+    ];
+    for (const metadata of invalidMetadata) {
+        assert.equal(linkedUnrealAssetPipeline({ ...beacon, metadata: { ...beacon.metadata, ...metadata } }), undefined);
+    }
+    assert.equal(linkedUnrealAssetPipeline({ ...beacon, recipes: [directReimport] }), undefined);
+    assert.equal(linkedUnrealAssetPipeline({ ...beacon, asset: { ...beacon.asset, receiptId: undefined } }), undefined);
+});
+
+test("offers only native import stages that consume the exact retained output", () => {
+    const producer = { kind: "stage", identity: beacon.metadata.stageId, outputId: "content" };
+    const prior: PipelineSlot = { id: "prior", type: beacon.asset.format, version: 1, shape: "one", producer };
+    const importStage = stage("import-alternate", "Import Beacon", "sarga.unreal.asset-import", { ...prior, id: "asset" });
+    const reimportStage = stage("reimport-beacon", "Update Beacon", "sarga.unreal.asset-reimport", prior);
+    const decoys: PipelineSlot[] = [
+        { ...prior, id: "project" },
+        { ...prior, producer: undefined },
+        { ...prior, producer: { ...producer, kind: "external" } },
+        { ...prior, producer: { ...producer, identity: "import-column" } },
+        { ...prior, producer: { ...producer, outputId: "metadata" } },
+        { ...prior, type: "sarga.unreal.project" },
+        { ...prior, version: 2 },
+    ];
+    const graph: PipelineGraph = {
+        revision: "beacon-graph-3", inputRevision: "beacon-input-3", resolved: true, handoffs: [],
+        dependencies: {}, diagnostics: [],
+        nodes: [
+            { id: "setup", label: "Setup", inputTypes: {}, outputTypes: {} },
+            importStage,
+            stage("package", "Package Course", "sarga.unreal.package", prior),
+            ...decoys.map((input, index) => stage(`other-${index}`, "Different asset", "sarga.unreal.asset-reimport", input)),
+            reimportStage,
+        ],
+    };
+    assert.deepEqual(nativeAssetStages(beacon, graph), [
+        { label: "Import · Import Beacon", stageId: "import-alternate", anchorSlot: "asset" },
+        { label: "Reimport · Update Beacon", stageId: "reimport-beacon", anchorSlot: "prior" },
+    ]);
+    assert.deepEqual(nativeAssetStages(beacon, { ...graph, revision: "beacon-graph-4" }), []);
+    assert.deepEqual(nativeAssetStages(beacon, { ...graph, inputRevision: undefined }), []);
+});
+
+function stage(id: string, label: string, operation: string, input: PipelineSlot): PipelineGraph["nodes"][number] {
+    return {
+        id, label, inputTypes: { [input.id]: input.type }, outputTypes: {},
+        sdkStage: { operation, operationVersion: 1, executor: "unreal-editor", inputs: [input], outputs: [] },
+    };
+}
+
+test("reads successive pages for the exact target and format in SDK receipt order", async () => {
+    const current = { ref: beacon.asset, metadata: beacon.metadata };
+    const older = { ...current, ref: { ...current.ref, receiptId: "prior-beacon-content" } };
+    const reader = receiptPages([
+        { revision: "receipt-list-4", items: [current], next: "next-page" },
+        { revision: "receipt-list-4", items: [older] },
+    ]);
+    assert.deepEqual(await readSavedArtefacts(reader, target, beacon.asset.format), [current, older]);
+    assert.deepEqual(reader.selections, [undefined, "next-page"].map(cursor => ({ target, format: beacon.asset.format, cursor })));
+});
+
+test("rejects a changed inventory or a repeated cursor reported by the SDK", async () => {
+    const first = { revision: "receipt-list-4", items: [], next: "next-page" };
+    await assert.rejects(readSavedArtefacts(receiptPages([first, { ...first, revision: "receipt-list-5" }]), target),
+        /receipt inventory changed/u);
+    const repeated = receiptPages([first, first]);
+    await assert.rejects(readSavedArtefacts(repeated, target), /same artefact page twice/u);
+    assert.equal(repeated.selections.length, 2);
+});
+
+function receiptPages(responses: readonly Page<ArtefactSummary>[]) {
+    const selections: unknown[] = [];
+    return {
+        selections,
+        // A live SDK cannot deliberately repeat a cursor or change a pinned inventory to test the adapter's rejection.
+        async read<T>(method: string, selection: unknown): Promise<T> {
+            assert.equal(method, "sarga/artefacts/list");
+            const page = responses[selections.length];
+            assert.ok(page, "Expected one read per returned cursor.");
+            selections.push(selection);
+            return page as T;
+        },
+    };
+}
+
+const distance: TestCaseResult = {
+    test: { id: "incorrect-distance", suite: "units", target: { ...target, target: "smoke" }, roles: ["main"] },
+    destination: {
+        id: "local-desktop", kind: "local-desktop", platform: "linux", version: "21", architecture: "x64",
+        capabilities: { available: [], unavailable: {}, revision: "local-jvm-21" },
+        launchFormats: ["jvm-class-archive"], readiness: [], acceptsArguments: true, prerequisites: [],
+    },
+    status: "failed", duration: "PT0.03S", evidence: [], diagnostics: [],
+};
+
+test("reports the exact failed test cell, evidence, assertion and retry origin", () => {
+    const receipt = {
+        uri: "file:///workspace/Distance/results/matrix.json", identity: "distance-matrix", format: "sarga-test-matrix",
+    };
+    const diagnostic = { code: "ASSERTION_FAILED", severity: "error", message: "Expected 2.5m, observed 25m." };
+    const cell = {
+        ...distance,
+        evidence: [receipt],
+        diagnostics: [diagnostic],
+        native: {
+            matrixId: "distance-matrix", cellId: "distance-main-retry", roleId: "main", mode: "sarga-assertions",
+            retryOf: "distance-main",
+            assertions: [
+                { id: "distance-is-finite", passed: true },
+                { id: "distance-is-correct", passed: false, message: diagnostic.message },
+            ],
+            logs: ["file:///workspace/Distance/results/stdout.log"],
+        },
+    };
+    assert.deepEqual(testOutcome([cell]), {
+        kind: "failed", messages: [diagnostic.message], output: [
+            "local-desktop · main · failed · PT0.03S · distance-main",
+            "sarga-test-matrix · file:///workspace/Distance/results/matrix.json",
+            "Passed · distance-is-finite ",
+            "Failed · distance-is-correct Expected 2.5m, observed 25m.",
+            "Log · file:///workspace/Distance/results/stdout.log",
+            "ASSERTION_FAILED: Expected 2.5m, observed 25m.",
+        ],
+    });
+});
+
+test("keeps measured failures distinct from task errors and passed or cancelled cells", () => {
+    const passed = { ...distance, status: "passed", duration: undefined };
+    const cancelled = { ...distance, status: "cancelled", duration: undefined, taskPhase: OperationPhase.Cancelled };
+    const taskFailed = { ...distance, status: "skipped", duration: undefined, taskPhase: OperationPhase.Failed };
+    assert.deepEqual(testOutcome([passed]), { kind: "passed", output: ["local-desktop · passed"] });
+    assert.deepEqual(testOutcome([passed, taskFailed]), {
+        kind: "errored", message: "The test task failed before reporting an assertion result.",
+        output: ["local-desktop · passed", "local-desktop · skipped"],
+    });
+    assert.deepEqual(testOutcome([passed, cancelled]), {
+        kind: "skipped", output: ["local-desktop · passed", "local-desktop · cancelled"],
+    });
+    assert.deepEqual(testOutcome([]), { kind: "skipped", output: [] });
+    const failed = testOutcome([taskFailed, distance]);
+    assert.equal(failed.kind, "failed");
+    assert.deepEqual(failed.messages, ["Failed on local-desktop"]);
+});

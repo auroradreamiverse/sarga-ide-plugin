@@ -7,23 +7,108 @@ DebugAdapterMain: "DebugAdapterMain" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ main(args)": ""
+  "+ create(configuration, sdk, gradle, executor)": ""
+  "+ launch(server, input, output, executor)": ""
 }
 
 SargaDebugServer: "SargaDebugServer" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ initialize(params)": ""
-  "+ launch(params)": ""
+  "+ launch(params)": "reviewed SDK configuration stop"
   "+ attach(params)": ""
+  "+ configurationDone(params)": ""
+  "+ cancel(params)": ""
   "+ setBreakpoints(params)": ""
   "+ stackTrace(params)": ""
+  "+ threads()": ""
   "+ scopes(params)": ""
   "+ variables(params)": ""
+  "+ evaluate(params)": ""
+  "+ pause(params)": ""
   "+ continue_(params)": ""
   "+ next(params)": ""
   "+ stepIn(params)": ""
   "+ stepOut(params)": ""
   "+ disconnect(params)": ""
+  "+ terminate(params)": "stops the explicitly selected run"
+  "+ close()": "detaches from editor-owned launches"
+  "- finish(terminate, notify)": ""
+}
+
+DapConfiguration: "DapConfiguration" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ fromArgs(args), launch(arguments), attach(arguments)": ""
+}
+DapLaunchSelection: "DapLaunchSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ request, role": ""
+}
+DapHandles: "DapHandles" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ update(snapshot), clear()": ""
+  "+ nativeThread(id), nativeFrame(id), scopeReference(id)": ""
+  "+ scope(source) → Int": ""
+}
+DapBreakpoints: "DapBreakpoints" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ apply(request, capabilities, replace)": ""
+}
+DapSourceFiles: "DapSourceFiles" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ breakpointSource(source), coordinates(span)": ""
+}
+DapSavedSource: "DapSavedSource" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ uri, fingerprint": ""
+  "+ span(line, column), position(offset)": ""
+}
+DapSourceCoordinates: "DapSourceCoordinates" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ source, from, to": ""
+}
+DapPosition: "DapPosition" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ line, column": ""
 }
 
 DebugAdapterMain -> SargaDebugServer: "launch" {style.stroke-width: 2}
+SargaDebugServer -> DapConfiguration: "verify selection"
+DebugProtocolClient: "«interface»\nIDebugProtocolClient" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ process(args)": ""
+  "+ initialized()": ""
+}
+SargaDebugServer -> DebugProtocolClient: "reports native role and process ID"
+DapConfiguration -> DapLaunchSelection: "decodes"
+SargaDebugServer -> DapHandles: "track revision handles"
+SargaDebugServer -> DapBreakpoints: "replace source set"
+DapBreakpoints -> DapSourceFiles: "pin saved source"
+DapSourceFiles -> DapSavedSource: "read"
+DapSourceFiles -> DapSourceCoordinates: "translate"
+DapSourceCoordinates -> DapPosition: "bounds"
+
+CheckpointOutput: "CheckpointOutput" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ publish(client, prior, next)": ""
+}
+
+SargaDebugServer -> CheckpointOutput: "presents SDK checkpoints"
+
+DapVariableSource: "DapVariableSource" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ reference: String": ""
+  "+ native: Boolean": ""
+}
+DapHandles -> DapVariableSource: "pins DAP variables to a native stop"

@@ -3,6 +3,22 @@ vars: {d2-config: {layout-engine: elk; pad: 26}}
 style.fill: "#f8faff"
 direction: down
 
+BuildActionAccess: "«interface»\nBuildActionAccess" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ actions(target) → Result<List<BuildAction>>": ""
+}
+
+BuildAction: "«record»\nBuildAction" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id, variant, roles, platform, architecture": ""
+  "+ profile, toolchain, inputRevision": ""
+  "+ stages, prerequisites, selectionFingerprint": ""
+  "+ native: NativeBuildAction?": ""
+  "+ matches(request) → Boolean": ""
+}
+
 BuildPort: "«interface»\nBuildPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
@@ -21,6 +37,9 @@ BuildRequest: "«record»\nBuildRequest" {
   "+ profile: String?": ""
   "+ action: String": ""
   "+ grant: ActionGrant": ""
+  "+ declaredAction: BuildAction?": ""
+  "+ inputReceipts: Map<String, ArtefactRef>?": ""
+  "+ approvalFingerprint: String": ""
 }
 
 BuildOutput: "«record»\nBuildOutput" {
@@ -35,3 +54,14 @@ BuildOutput: "«record»\nBuildOutput" {
 
 BuildPort -> BuildOutput: "uses" {style.stroke-width: 2}
 BuildOutput -> BuildRequest: "uses" {style.stroke-width: 2}
+BuildPort -> BuildActionAccess: "extends"
+BuildActionAccess -> BuildAction: "lists"
+BuildRequest -> BuildAction: "binds the reviewed action"
+
+NativeBuildAction: "NativeBuildAction" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ engine, engineBaseline, role, toolchainRevision": ""
+  "+ entryIds, inputIds: List<String>": ""
+}
+BuildAction -> NativeBuildAction: "binds the SDK toolchain and input slots"

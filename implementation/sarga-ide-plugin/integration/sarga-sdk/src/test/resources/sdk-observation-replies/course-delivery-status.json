@@ -1,0 +1,19 @@
+{
+  "destination": "file:///course/export/delivery.a2779bcccb6315f6fe8113a1b49a329df77d232a209e85461eeacd7cc9e2ba8f/",
+  "diagnostics": [],
+  "idempotencyKey": "vinyasa-delivery-896774990dcc",
+  "packages": [
+    {
+      "artifactName": "plan.jar",
+      "digest": "cfc7a8a05f3b368048463c87fc9401c760018145d6e27687e4d836827664ddd4",
+      "format": "sarga-plan-archive",
+      "receiptId": "6ebcadaa-c5cc-4c22-b526-427e4ab87e29.package"
+    }
+  ],
+  "planId": "2054f6782d56629e87bfceb3fc091a673eca45f91e6aefef654e07115e95339a",
+  "planRevision": "c04a297842372a1e7b5fa99820f2eb0b1ea702bc57c051df275e17954c670304",
+  "providerId": "local",
+  "providerReceiptId": "3490aefe9d12462b0aec16b92160a6969392408f42eb0c16cd4f1c830321cb30",
+  "receiptId": "delivery.a2779bcccb6315f6fe8113a1b49a329df77d232a209e85461eeacd7cc9e2ba8f",
+  "status": "published"
+}

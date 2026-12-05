@@ -9,6 +9,7 @@ DistributionPort: "«interface»\nDistributionPort" {
   "+ channels(target) → Result<List<DeliveryChannel>>": ""
   "+ prepare(request) → Result<DeliveryPlan>": ""
   "+ submit(plan, grant) → Operation<DeliveryReceipt>": ""
+  "+ status(receipt) → Result<DeliveryReceipt>": ""
 }
 
 DeliveryChannel: "«record»\nDeliveryChannel" {
@@ -19,6 +20,12 @@ DeliveryChannel: "«record»\nDeliveryChannel" {
   "+ label: String": ""
   "+ target: TargetRef": ""
   "+ capabilities: CapabilitySet": ""
+  "+ formats: Set<String>": ""
+  "+ destination: Uri?": ""
+  "+ actions: List<String>": ""
+  "+ prerequisites: List<Diagnostic>": ""
+  "+ variantId: String?": ""
+  "+ requirementsRevision: String?": ""
 }
 
 DeliveryRequest: "«record»\nDeliveryRequest" {
@@ -27,6 +34,7 @@ DeliveryRequest: "«record»\nDeliveryRequest" {
   "+ target: TargetRef": ""
   "+ channelId: String": ""
   "+ outputs: List<ArtefactRef>": ""
+  "+ actionId: String?": ""
 }
 
 DeliveryPlan: "«record»\nDeliveryPlan" {
@@ -35,7 +43,9 @@ DeliveryPlan: "«record»\nDeliveryPlan" {
   "+ request: DeliveryRequest": ""
   "+ channel: DeliveryChannel": ""
   "+ fingerprint: String": ""
+  "+ approvalFingerprint: String": ""
   "+ diagnostics: List<Diagnostic>": ""
+  "+ native: NativeDeliveryPlan?": ""
 }
 
 DeliveryReceipt: "«record»\nDeliveryReceipt" {
@@ -46,9 +56,85 @@ DeliveryReceipt: "«record»\nDeliveryReceipt" {
   "+ receipt: ArtefactRef?": ""
   "+ evidence: List<ArtefactRef>": ""
   "+ diagnostics: List<Diagnostic>": ""
+  "+ native: NativeDeliveryReceipt?": ""
 }
 
 DistributionPort -> DeliveryReceipt: "uses" {style.stroke-width: 2}
 DeliveryPlan -> DeliveryRequest: "uses" {style.stroke-width: 2}
 DeliveryPlan -> DeliveryChannel: "uses" {style.stroke-width: 2}
 DeliveryReceipt -> DeliveryPlan: "uses" {style.stroke-width: 2}
+
+NativeDeliveryPlan: "«record»\nNativeDeliveryPlan" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ actionId: String": ""
+  "+ variantId: String": ""
+  "+ packages: List<DeliveryPackage>": ""
+  "+ packageManifests: List<DeliveryPackageManifest>": ""
+}
+
+DeliveryPackage: "«record»\nDeliveryPackage" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ receiptId: String": ""
+  "+ digest: String": ""
+  "+ format: String": ""
+  "+ artifactName: String": ""
+}
+
+NativeDeliveryReceipt: "«record»\nNativeDeliveryReceipt" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ idempotencyKey: String": ""
+  "+ providerReceiptId: String?": ""
+  "+ destination: Uri?": ""
+}
+
+DeliveryPlan -> NativeDeliveryPlan: "SDK review"
+NativeDeliveryPlan -> DeliveryPackage: "exact inputs"
+DeliveryReceipt -> NativeDeliveryReceipt: "journal and provider IDs"
+
+DeliveryPackageManifest: "DeliveryPackageManifest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ schemaVersion: Int": ""
+  "+ receiptId: String": ""
+  "+ digest: String": ""
+  "+ kind: String": ""
+  "+ targetId: String": ""
+  "+ identity: DeliveryBuildIdentity": ""
+  "+ base: DeliveryBaseBuild?": ""
+  "+ content: List<DeliveryContentEntry>": ""
+  "+ baseDigest: String?": ""
+}
+
+DeliveryBuildIdentity: "DeliveryBuildIdentity" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ clientId: String": ""
+  "+ buildId: String": ""
+  "+ version: String": ""
+}
+
+DeliveryBaseBuild: "DeliveryBaseBuild" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ receiptId: String": ""
+  "+ identity: DeliveryBuildIdentity": ""
+}
+
+DeliveryContentEntry: "DeliveryContentEntry" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ chunkId: String": ""
+  "+ receiptId: String": ""
+  "+ digest: String": ""
+  "+ byteSize: Long": ""
+  "+ dependencies: List<String>": ""
+}
+NativeDeliveryPlan -> DeliveryPackageManifest: "reviewed evidence"
+DeliveryPackageManifest -> DeliveryBuildIdentity: "build identity"
+DeliveryPackageManifest -> DeliveryBaseBuild: "base compatibility"
+DeliveryPackageManifest -> DeliveryContentEntry: "content chunks"

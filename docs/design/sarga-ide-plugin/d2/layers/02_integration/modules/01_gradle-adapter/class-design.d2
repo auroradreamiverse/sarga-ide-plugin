@@ -7,8 +7,11 @@ GradleAdapter: "GradleAdapter" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- connections: GradleConnections": ""
-  "- results: GradleResultMapper": ""
+  "+ dialect(root) → Result<SourceDialect>": ""
+  "+ close(workspace) → Unit": ""
   "+ readModel(workspace, grant) → Operation<GradleBuildModel>": ""
+  "+ taskPaths(target) → Result<List<String>>": ""
+  "+ validateTask(request) → Result<Unit>": ""
   "+ invoke(request) → Operation<BuildOutput>": ""
 }
 
@@ -24,6 +27,8 @@ GradleConnection: "«interface»\nGradleConnection" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ model(workspace) → Operation<GradleBuildModel>": ""
+  "+ taskPaths(target) → Result<List<String>>": ""
+  "+ validate(request) → Result<Unit>": ""
   "+ invoke(request) → Operation<BuildOutput>": ""
   "+ close() → Unit": ""
 }
@@ -31,19 +36,86 @@ GradleConnection: "«interface»\nGradleConnection" {
 GradleResultMapper: "GradleResultMapper" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ model(report) → Result<GradleBuildModel>": ""
-  "+ build(report, target) → Result<BuildOutput>": ""
-  "+ diagnostic(report) → Diagnostic": ""
+  "- sdkHome: String?": ""
+  "+ model(workspace, root, build, inspection) → GradleBuildModel": ""
+  "+ artefacts(paths, request, operationId) → List<ArtefactRef>": ""
+  "+ build(request, primary, outputs, reused) → BuildOutput": ""
 }
+
+GradleTargetInspection: "GradleTargetInspection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(task, directory, module, target) → GradleTargetDetails": ""
+}
+
+GradleTargetDetails: "GradleTargetDetails" {
+  shape: class
+  style: {fill: "#f4e3fc"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ sources: List<Uri>": ""
+  "+ dependencies: List<DependencyView>": ""
+  "+ profileIds: List<String>": ""
+  "+ kind: String": ""
+  "+ resourceOnly: Boolean?": ""
+}
+
+GradleResultMapper -> GradleTargetInspection: "reads declared data" {style.stroke-width: 2}
+GradleTargetInspection -> GradleTargetDetails: "projects" {style.stroke-width: 2}
 
 GradleAccess: "«interface»\nGradleAccess" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ dialect(root) → Result<SourceDialect>": ""
+  "+ close(workspace) → Unit": ""
   "+ readModel(workspace, grant) → Operation<GradleBuildModel>": ""
+  "+ taskPaths(target) → Result<List<String>>": ""
+  "+ validateTask(request) → Result<Unit>": ""
   "+ invoke(request) → Operation<BuildOutput>": ""
 }
 
 GradleAdapter -> GradleAccess: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
 GradleAdapter -> GradleConnections: "uses" {style.stroke-width: 2}
-GradleAdapter -> GradleResultMapper: "uses" {style.stroke-width: 2}
 GradleConnections -> GradleConnection: "uses" {style.stroke-width: 2}
+
+ToolingGradleConnection: {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ model(workspace)": ""
+  "+ taskPaths(target) → Result<List<String>>": ""
+  "+ validate(request)": ""
+  "+ invoke(request)": ""
+  "+ close()": ""
+}
+
+GradleOperation: "GradleOperation<T>" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ events()": ""
+  "+ cancel()": ""
+}
+
+ToolingGradleConnection -> GradleConnection: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
+ToolingGradleConnection -> GradleResultMapper: "projects model and outputs"
+ToolingGradleConnection -> GradleOperation: "emits progress"
+
+GradleTaskProgress: "GradleTaskProgress" {
+  shape: class
+  style: {fill: "#f4e3fc"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ taskPath: String": ""
+  "+ phase: OperationPhase": ""
+  "+ outputsReady: Boolean": ""
+  "+ elapsed: Duration?": ""
+  "+ diagnostics: List<Diagnostic>": ""
+  "+ dispatch(event, publish)": ""
+}
+
+ToolingGradleConnection -> GradleTaskProgress: "projects task events"
+
+GradleTestLogs: "GradleTestLogs" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ files: List<Path>": ""
+  "+ capture(launcher)": ""
+  "+ errorTail() → String": ""
+}
+
+ToolingGradleConnection -> GradleTestLogs: "captures test output"

@@ -1,0 +1,84 @@
+{
+  "discovery": {
+    "items": [
+      {
+        "allowedRanges": [
+          {
+            "endExclusive": 1,
+            "start": 0,
+            "unit": "frames"
+          }
+        ],
+        "clock": {
+          "denominator": 24,
+          "numerator": 1,
+          "timelineId": "render-shot",
+          "unit": "frames"
+        },
+        "formats": [
+          "png"
+        ],
+        "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+        "inputRevision": "9759c2aee6865418b291b476f48d67ff9a81d23d599b80a2deb4e404797c8485",
+        "optionId": "66a4d4bc79dbdbaa0f88c541e1e0e027b04b1edb4f6081b02f7488799bf71fe1",
+        "optionRevision": "cc36c72ea2cffaf4de8a822a6965d9862824db6b76d99be278cdeeff86bf67d2",
+        "passId": "main",
+        "planes": [
+          "beauty"
+        ],
+        "prerequisites": [],
+        "productId": "main",
+        "profileId": "sarga.blender.render-tool",
+        "profileRevision": "f9f0997581f9f118a62df7cd0d2b4e119af94c3f11967e12571ba946f9128e3b",
+        "sourceReceipt": {
+          "digest": "5bc0ccb987e74f54c52a998ec0439a9f72c27aa9cadf12814506b348dad02f35",
+          "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.3"
+        }
+      }
+    ],
+    "revision": "cc36c72ea2cffaf4de8a822a6965d9862824db6b76d99be278cdeeff86bf67d2"
+  },
+  "review": {
+    "items": [
+      {
+        "allowedRanges": [
+          {
+            "endExclusive": 1,
+            "start": 0,
+            "unit": "frames"
+          }
+        ],
+        "clock": {
+          "denominator": 24,
+          "numerator": 1,
+          "timelineId": "render-shot",
+          "unit": "frames"
+        },
+        "formats": [
+          "png"
+        ],
+        "graphRevision": "d7fea7c2840841b93c006c87bb75e844742428092c315af13af39cf331958364",
+        "inputRevision": "9759c2aee6865418b291b476f48d67ff9a81d23d599b80a2deb4e404797c8485",
+        "optionId": "66a4d4bc79dbdbaa0f88c541e1e0e027b04b1edb4f6081b02f7488799bf71fe1",
+        "optionRevision": "cc36c72ea2cffaf4de8a822a6965d9862824db6b76d99be278cdeeff86bf67d2",
+        "passId": "main",
+        "planes": [
+          "beauty"
+        ],
+        "prerequisites": [],
+        "productId": "main",
+        "profileId": "sarga.blender.render-tool",
+        "profileRevision": "f9f0997581f9f118a62df7cd0d2b4e119af94c3f11967e12571ba946f9128e3b",
+        "reviewPlan": {
+          "planId": "render.66a4d4bc79dbdbaa0f88c541e1e0e027b04b1edb4f6081b02f7488799bf71fe1",
+          "planRevision": "07a77fd37d3f2bff64837fc440a5e5de4e71316c90c619f264af58f094e9951c"
+        },
+        "sourceReceipt": {
+          "digest": "5bc0ccb987e74f54c52a998ec0439a9f72c27aa9cadf12814506b348dad02f35",
+          "receiptId": "e429e66a-45cf-4bd3-9510-c4b6a5e3f5f8.stage.3"
+        }
+      }
+    ],
+    "revision": "07a77fd37d3f2bff64837fc440a5e5de4e71316c90c619f264af58f094e9951c"
+  }
+}

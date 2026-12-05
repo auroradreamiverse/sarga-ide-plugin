@@ -1,0 +1,55 @@
+# Debugger connection, frames and breakpoints
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SargaDebugProcess: "SargaDebugProcess" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ start(project, target, selection)": ""
+  "+ launch(project, target, request, role)": ""
+  "+ sessionInitialized()": ""
+  "+ initialized()": ""
+  "+ stop()": ""
+}
+
+SargaBreakpointType: "SargaBreakpointType" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ canPutAt(file, line, project)": ""
+  "+ createBreakpointProperties(file, line)": ""
+}
+
+SargaBreakpointProperties: "SargaBreakpointProperties" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ getState()": ""
+  "+ loadState(state)": ""
+}
+
+SargaExecutionStack: "SargaExecutionStack" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ loadTopFrame()": ""
+  "+ computeStackFrames(firstFrameIndex, container)": ""
+}
+
+SargaStackFrame: "SargaStackFrame" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ getSourcePosition()": ""
+  "+ computeChildren(node)": ""
+}
+
+SargaDebugValue: "SargaDebugValue" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ computePresentation(node, place)": ""
+  "+ computeChildren(node)": ""
+}
+
+SargaDebugProcess -> SargaBreakpointType: "binds"
+SargaBreakpointType -> SargaBreakpointProperties: "owns"
+SargaDebugProcess -> SargaExecutionStack: "presents"
+SargaExecutionStack -> SargaStackFrame: "loads"
+SargaStackFrame -> SargaDebugValue: "explores"

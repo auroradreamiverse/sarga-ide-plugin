@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "projects": [
+    {
+      "projectPath": ":",
+      "directory": ""
+    }
+  ],
+  "targets": [
+    {
+      "id": ":course",
+      "kind": "MODEL",
+      "providerClass": "example.CoursePlan",
+      "sourceRoots": [
+        {
+          "id": "course",
+          "sargaRoot": "src/main/sarga",
+          "kotlinRoot": "src/main/kotlin"
+        }
+      ]
+    }
+  ]
+}

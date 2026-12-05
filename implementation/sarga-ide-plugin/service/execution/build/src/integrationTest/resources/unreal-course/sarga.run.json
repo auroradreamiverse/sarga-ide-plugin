@@ -1,0 +1,68 @@
+{
+  "operations": [
+    {
+      "role": "operation",
+      "planEntry": "example.CoursePlan",
+      "declaration": {
+        "task": {
+          "projectPath": ":",
+          "localId": "course-package"
+        },
+        "modelTarget": {
+          "projectPath": ":",
+          "localId": "course"
+        },
+        "instance": {
+          "modelId": "course",
+          "instanceId": "course-workspace"
+        },
+        "operation": {
+          "executorId": "execution.unreal.core",
+          "executorVersion": "1",
+          "operationId": "unreal.game.build",
+          "operationVersion": 1
+        },
+        "contributors": [],
+        "optionsDefinition": null,
+        "toolProfile": null,
+        "inputs": [],
+        "outputs": [
+          {
+            "outputKey": "project",
+            "contract": {
+              "id": "unreal.project",
+              "version": 1,
+              "shape": "FILE"
+            }
+          },
+          {
+            "outputKey": "map",
+            "contract": {
+              "id": "unreal.map",
+              "version": 1,
+              "shape": "FILE"
+            }
+          },
+          {
+            "outputKey": "package",
+            "contract": {
+              "id": "unreal.package",
+              "version": 1,
+              "shape": "FILE"
+            }
+          }
+        ],
+        "limits": {
+          "maxFileBytes": "8589934592",
+          "maxInputBytes": "17179869184",
+          "maxOutputBytes": "17179869184",
+          "maxWorkspaceBytes": "68719476736",
+          "maxArtifactFiles": "100000",
+          "maxRealizedMembers": "100000",
+          "maxInputs": "256",
+          "maxOutputs": "256"
+        }
+      }
+    }
+  ]
+}

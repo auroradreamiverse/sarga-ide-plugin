@@ -63,6 +63,12 @@ Push the requested branch when the user has authorized the push. Review the fina
 
 Keep normal CI enabled on `main`. Implementation-branch pushes and pull requests stay outside the CI triggers. `Release: no-release` defers release and allows CI on `main` to finish at `build`. Never use `[skip ci]`, `skip-checks`, or changes to workflow triggers to defer a release. Review the CI result for the actual revision when the task includes confirming the run.
 
-## 5. Release only with explicit authorization
+## 5. Release and qualify candidates only with explicit authorization
 
 A request to commit, push, merge, or run CI does not authorize a release. Wait for the user to explicitly authorize release before omitting the trailer for a release-triggering commit, dispatching release, creating a release tag, or publishing release artefacts. Apply that authorization to the specified release. Keep earlier commits and their trailers intact and use the repository's release flow for the approved release.
+
+Use `Release: release-candidate` only when the user explicitly authorizes private
+qualification for that landed main commit. A Sarga candidate dependency also
+requires the immutable `Sarga-SDK-Digest` commit footer. Authorization to qualify
+a candidate applies to that candidate only. Stable publication requires separate
+authorization.

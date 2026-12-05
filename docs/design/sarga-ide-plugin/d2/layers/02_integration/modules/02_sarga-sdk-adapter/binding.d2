@@ -9,13 +9,27 @@ SargaSdkAdapter: "SargaSdkAdapter" {
   "- sessions: SdkBindings": ""
   "- reports: SdkResultMapper": ""
   "+ bind(target) → Result<SdkProviders>": ""
+  "+ capabilities(target) → Result<CapabilitySet>": ""
+  "+ analyse(source) → Result<AnalysisResult>": ""
+  "+ symbols(source, offset) → Result<SemanticContext>": ""
+  "+ navigate(query) → Result<Page<SourceMatch>>": ""
+  "+ edit(query) → Result<EditPlan>": ""
+  "+ check(request) → Result<List<Diagnostic>>": ""
+  "+ build(request) → Operation<BuildOutput>": ""
+  "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ command(command) → Result<DebugSnapshot>": ""
+  "+ detach(run) → Result<Unit>": ""
+  "+ inspect(query) → Result<RuntimeObservation>": ""
+  "+ capture(request) → Operation<RuntimeCapture>": ""
+  "+ openNative(run, tool, grant) → Result<Uri>": ""
+  "+ prepareScaffold(request) → Result<List<StarterFile>>": ""
   "+ close(workspace) → Unit": ""
 }
 
 SdkBindings: "SdkBindings" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- pinnedSdk: Map<WorkspaceRef, String>": ""
+  "- pinnedSdk: Map<Pair<WorkspaceRef, String>, String>": ""
   "+ open(target) → Result<SdkConnection>": ""
   "+ release(workspace) → Unit": ""
 }
@@ -26,6 +40,7 @@ SdkConnection: "SdkConnection" {
   "- handle: String": ""
   "+ workspace: WorkspaceRef": ""
   "+ revision: String": ""
+  "+ outputDirectory(relative) → Path": ""
   "+ close() → Unit": ""
 }
 
@@ -51,10 +66,27 @@ SdkResultMapper: "SdkResultMapper" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ diagnostic(nativeRecord, target) → Diagnostic": ""
-  "+ event(operationId, nativeRecord) → Result<OperationEvent<T>>": ""
 }
 
+SdkProjectStarter: "SdkProjectStarter" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ prepare(name, initialize) → Result<List<StarterFile>>": ""
+}
+SargaSdkAdapter -> SdkProjectStarter: "initializes temporary starter" {style.stroke-width: 2}
 SargaSdkAdapter -> SdkBindings: "uses" {style.stroke-width: 2}
 SargaSdkAdapter -> SdkResultMapper: "uses" {style.stroke-width: 2}
 SargaSdkAdapter -> SdkProviders: "uses" {style.stroke-width: 2}
 SdkBindings -> SdkConnection: "uses" {style.stroke-width: 2}
+
+SdkOperation: "SdkOperation<T>" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ events()": ""
+  "+ cancel()": ""
+  "+ cancelThrough(request)": ""
+  "+ finishNative(phase, result, outputs, diagnostics)": ""
+  "+ observeNativeExit(exitCode)": ""
+}
+
+SdkOperation -> SdkConnection: "executes the selected CLI"

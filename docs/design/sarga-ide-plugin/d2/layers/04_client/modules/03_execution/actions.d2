@@ -5,6 +5,7 @@ direction: down
 
 ExecutionClient: "ExecutionClient" {
   shape: class
+  "+ buildCatalogue: BuildActionAccess": ""
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- buildService: BuildPort": ""
   "- runs: RunPort": ""
@@ -20,6 +21,7 @@ ExecutionClient: "ExecutionClient" {
   "+ stop(run) → Result<Unit>": ""
   "+ debugGame(request, role) → Operation<DebugSnapshot>": ""
   "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ observeDebug(session) → Operation<DebugSnapshot>": ""
   "+ debug(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
   "+ inspect(query) → Result<RuntimeObservation>": ""
@@ -35,8 +37,10 @@ GameLaunchFlow: "GameLaunchFlow" {
   "- build: BuildPort": ""
   "- run: RunPort": ""
   "+ buildAndRun(request) → Operation<RunSession>": ""
+  "+ buildAndDebug(request, start) → Operation<DebugSnapshot>": ""
   "+ exact(request) → Operation<RunSession>": ""
   "+ rerun(run, grant) → Operation<RunSession>": ""
+  "- runExact(request, expectedDestination?)": ""
 }
 
 DebugAttachFlow: "DebugAttachFlow" {
@@ -45,9 +49,13 @@ DebugAttachFlow: "DebugAttachFlow" {
   "- launch: GameLaunchFlow": ""
   "- debugger: DebuggerPort": ""
   "+ start(request, role) → Operation<DebugSnapshot>": ""
+  "+ runForAttach(request) → Operation<RunSession>": ""
+  "- approveLaunch(request, role) → ActionGrant": ""
   "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ observe(session) → Operation<DebugSnapshot>": ""
   "+ command(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
+  "- managedRole(session, selectedRole) → RunRef?": ""
 }
 
 ExecutionClientApi: "«interface»\nExecutionClientApi" {
@@ -62,6 +70,7 @@ ExecutionClientApi: "«interface»\nExecutionClientApi" {
   "+ stop(run) → Result<Unit>": ""
   "+ debugGame(request, role) → Operation<DebugSnapshot>": ""
   "+ attach(request) → Operation<DebugSnapshot>": ""
+  "+ observeDebug(session) → Operation<DebugSnapshot>": ""
   "+ debug(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
   "+ inspect(query) → Result<RuntimeObservation>": ""
@@ -70,6 +79,31 @@ ExecutionClientApi: "«interface»\nExecutionClientApi" {
   "+ openNative(run, tool, grant) → Result<Uri>": ""
 }
 
+ExecutionOperation: "ExecutionOperation<T>" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- child: Operation<*>?": ""
+  "- events: List<OperationEvent<T>>": ""
+  "- cancelled: Boolean": ""
+  "+ startChild(start) → Operation<R>": ""
+  "+ await(operation, ready) → R": ""
+  "+ finishWith(operation) → Boolean": ""
+  "+ events() → Stream<OperationEvent<T>>": ""
+  "+ cancel() → Result<Unit>": ""
+}
+
+BuildRunRequest: "BuildRunRequest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ build: BuildRequest": ""
+  "+ launch: LaunchRequest": ""
+  "+ debugGrant: ActionGrant?": ""
+}
+
 ExecutionClient -> ExecutionClientApi: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
 ExecutionClient -> DebugAttachFlow: "uses" {style.stroke-width: 2}
+ExecutionClient -> GameLaunchFlow: "uses" {style.stroke-width: 2}
 DebugAttachFlow -> GameLaunchFlow: "uses" {style.stroke-width: 2}
+DebugAttachFlow -> BuildRunRequest: "checks attach grant"
+DebugAttachFlow -> ExecutionOperation: "chains launch and attach"
+GameLaunchFlow -> ExecutionOperation: "chains build and run"

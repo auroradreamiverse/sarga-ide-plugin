@@ -7,8 +7,9 @@ AnalysisPort: "«interface»\nAnalysisPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ update(source) → Result<AnalysisResult>": ""
-  "+ symbols(source, offset) → Result<SemanticContext>": ""
+  "+ symbols(source, offset, catalogueModules) → Result<SemanticContext>": ""
   "+ navigate(query) → Result<Page<SourceMatch>>": ""
+  "+ editContext(query) → Result<AnalysisResult>": ""
   "+ edit(query) → Result<EditPlan>": ""
   "+ close(source) → Unit": ""
 }
@@ -22,6 +23,7 @@ AnalysisResult: "«record»\nAnalysisResult" {
   "+ folds: List<Range>": ""
   "+ outline: List<SourceMatch>": ""
   "+ hints: List<SourceMatch>": ""
+  "+ editCandidates: List<EditorEditCandidate>": ""
 }
 
 SourceQuery: "«record»\nSourceQuery" {
@@ -33,6 +35,7 @@ SourceQuery: "«record»\nSourceQuery" {
   "+ selection: Range?": ""
   "+ text: String?": ""
   "+ cursor: String?": ""
+  "+ actionSelection: EditorActionSelection?": ""
 }
 
 SourceMatch: "«record»\nSourceMatch" {
@@ -42,6 +45,7 @@ SourceMatch: "«record»\nSourceMatch" {
   "+ kind: String": ""
   "+ source: SourceSpan": ""
   "+ detail: String?": ""
+  "+ symbolId: String?": ""
 }
 
 EditPlan: "«record»\nEditPlan" {
@@ -50,6 +54,7 @@ EditPlan: "«record»\nEditPlan" {
   "+ target: TargetRef": ""
   "+ changes: List<SourceEdit>": ""
   "+ diagnostics: List<Diagnostic>": ""
+  "+ previewRevision: String?": ""
 }
 
 SourceEdit: "«record»\nSourceEdit" {
@@ -64,3 +69,31 @@ AnalysisPort -> SourceQuery: "uses" {style.stroke-width: 2}
 AnalysisPort -> EditPlan: "uses" {style.stroke-width: 2}
 AnalysisResult -> SourceMatch: "uses" {style.stroke-width: 2}
 EditPlan -> SourceEdit: "uses" {style.stroke-width: 2}
+
+EditorActionSelection: "EditorActionSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ fixId: String?": ""
+  "+ diagnosticId: String?": ""
+  "+ declarationKind: String?": ""
+  "+ name: String?": ""
+  "+ symbolId: String?": ""
+  "+ usage: String?": ""
+  "+ destination: SourceSpan?": ""
+  "+ typeSymbolId: String?": ""
+  "+ memberIds: List<String>": ""
+  "+ exportIds: List<String>": ""
+  "+ reviewedPreviewRevision: String?": ""
+}
+SourceQuery -> EditorActionSelection: "selects"
+
+EditorEditCandidate: "EditorEditCandidate" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ kind: String": ""
+  "+ id: String": ""
+  "+ label: String": ""
+  "+ source: SourceSpan": ""
+  "+ symbolId: String": ""
+}
+AnalysisResult -> EditorEditCandidate: "offers edits for the exact source"

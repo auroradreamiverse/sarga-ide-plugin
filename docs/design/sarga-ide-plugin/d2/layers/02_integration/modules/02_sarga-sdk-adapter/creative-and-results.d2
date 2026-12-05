@@ -3,33 +3,160 @@ vars: {d2-config: {layout-engine: elk; pad: 26}}
 style.fill: "#f8faff"
 direction: down
 
+SdkArtefactProvider: "SdkArtefactProvider" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- workspace: WorkspaceRef": ""
+  "+ record(ref: ArtefactRef)": ""
+  "+ browse(query) → Result<Page<ArtefactView>>": ""
+  "+ open(ref) → Result<ArtefactView>": ""
+}
+
 SdkCreativeProvider: "SdkCreativeProvider" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- channel: SdkConnection": ""
-  "+ browse(query) → Result<Page<ArtefactView>>": ""
-  "+ open(ref) → Result<ArtefactView>": ""
-  "+ graph(request) → Result<PipelineGraph>": ""
-  "+ run(request) → Operation<PipelineRun>": ""
-  "+ search(query) → Result<Page<AssetView>>": ""
-  "+ inspect(asset) → Result<AssetView>": ""
-  "+ convert(request) → Operation<AssetView>": ""
-  "+ openNative(asset, grant) → Result<Uri>": ""
   "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
   "+ openBoard(board) → Result<StoryboardView>": ""
+  "+ actions(selection) → Result<List<StoryboardAction>>": ""
+  "+ produce(request) → Operation<List<ArtefactRef>>": ""
   "+ run(board, grant) → Operation<List<ArtefactRef>>": ""
   "+ preview(request) → Result<MediaView>": ""
   "+ render(request) → Operation<RenderResult>": ""
 }
 
+SdkAssets: "SdkAssets" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ search(query) → Result<Page<AssetView>>": ""
+  "+ inspect(asset) → Result<AssetView>": ""
+  "+ convert(request) → Operation<AssetView>": ""
+  "+ openNative(asset, grant) → Result<Uri>": ""
+  "- editorHandoff(scope, asset) → Result<Uri>": ""
+}
+
+SdkAssetRecords: "SdkAssetRecords" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ asset(row, selected) → AssetView": ""
+  "+ receipt(record, availability, known) → ArtefactView": ""
+}
+
+SdkAssetApplication: "SdkAssetApplication" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ execute(operation) → Result<AssetView>": ""
+}
+
 SdkResultProvider: "SdkResultProvider" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- channel: SdkConnection": ""
+  "- tests: SdkTesting": ""
+  "- evidence: SdkTestEvidence": ""
+  "- deliveryPlanning: SdkDeliveryPlanning": ""
+  "- deliverySubmission: SdkDeliverySubmission": ""
   "+ discover(target) → Result<List<TestCaseRef>>": ""
   "+ run(request) → Operation<TestRunResult>": ""
+  "+ retry(request, previous) → Operation<TestRunResult>": ""
   "+ compare(request) → Result<ComparisonView>": ""
   "+ channels(target) → Result<List<DeliveryChannel>>": ""
   "+ prepare(request) → Result<DeliveryPlan>": ""
   "+ submit(plan, grant) → Operation<DeliveryReceipt>": ""
+  "+ status(receipt) → Result<DeliveryReceipt>": ""
 }
+
+SdkCreativeProvider -> SdkAssets: "delegates asset workflows"
+SdkAssets -> SdkAssetRecords: "maps exact asset receipts"
+SdkAssets -> SdkAssetApplication: "starts a reviewed recipe"
+SdkAssetApplication -> SdkAssetRecords: "retains stage outputs"
+
+SdkStoryboards: "SdkStoryboards" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ boards(target, cursor)": ""
+  "+ openBoard(board)": ""
+  "+ actions(selection)": ""
+  "+ produce(request)": ""
+  "- review(row) → StoryboardActionReview?": ""
+}
+
+SdkStoryboardRecords: "SdkStoryboardRecords" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ board(header, entries?) → StoryboardView": ""
+}
+
+SdkStoryboardProduction: "SdkStoryboardProduction" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ execute(operation, id) → Result<List<ArtefactRef>>": ""
+  "- productionSelection(id) → Map": ""
+}
+
+SdkCreativeProvider -> SdkStoryboards: "delegates board workflows"
+SdkStoryboards -> SdkStoryboardRecords: "maps exact catalogue rows"
+SdkStoryboards -> SdkStoryboardProduction: "runs reviewed actions"
+
+SdkMedia: "SdkMedia" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ preview(request) → Result<MediaView>": ""
+  "+ renderOptions(request) → Result<List<MediaRenderChoice>>": ""
+  "+ mediaHandoff(selection) → Result<MediaHandoffPlan>": ""
+  "+ openMedia(reviewed) → Result<Uri>": ""
+  "+ render(request) → Operation<RenderResult>": ""
+  "+ openNative(asset, grant) → Result<Uri>": ""
+}
+
+SdkMediaPresentation: "SdkMediaPresentation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ preview(request, current, range) → Result<MediaView>": ""
+  "- openStoryboardFrame(bundle, item, frame) → Result<ArtefactRef>": ""
+}
+
+SdkMediaRender: "SdkMediaRender" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ run(operation, source) → Result<RenderResult>": ""
+}
+
+SdkCreativeProvider -> SdkMedia: "delegates media workflows"
+SdkMedia -> SdkMediaPresentation: "queries media"
+SdkMedia -> SdkMediaRender: "renders ranges"
+
+SdkStoryboardTimeline: "SdkStoryboardTimeline" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(view) → Result<StoryboardView>": ""
+  "- project(view, timing, rows)": ""
+}
+
+SdkStoryboardPreviews: "SdkStoryboardPreviews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(row, board, media)": ""
+  "- readPreview(row, board, entry, media)": ""
+}
+
+SdkStoryboards -> SdkStoryboardTimeline: "resolves the selected clock and cues"
+SdkStoryboardRecords -> SdkStoryboardPreviews: "projects retained preview evidence"
+
+SdkMediaOptions: "SdkMediaOptions" {
+  shape: class
+  style: {fill: "#c9e6f4"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ read(request, source) → Result<List<MediaRenderChoice>>": ""
+}
+
+SdkMediaHandoff: "SdkMediaHandoff" {
+  shape: class
+  style: {fill: "#c9e6f4"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ plan(profile) → Result<MediaHandoffPlan>": ""
+  "+ open(approved) → Result<Uri>": ""
+  "+ framePreview() → Result<ArtefactRef>": ""
+}
+
+SdkMedia -> SdkMediaOptions: "reads and reviews render choices"
+SdkMedia -> SdkMediaHandoff: "reviews and opens native media"
+
+SdkMediaPresentation -> SdkMediaHandoff: "reads exact saved frame"

@@ -1,0 +1,38 @@
+{
+  "items": [
+    {
+      "abi": "aarch64",
+      "actionId": "compile",
+      "inputRevision": "c78b9c87c0212f58a2b0dd0a422023386cb3f93726516e69a71121056f568964",
+      "platform": "macos",
+      "prerequisites": [],
+      "profileId": "local-jvm",
+      "roleIds": [
+        "main"
+      ],
+      "stages": [
+        "compile"
+      ],
+      "toolchainId": "jvm",
+      "variantId": "jvm"
+    },
+    {
+      "abi": "aarch64",
+      "actionId": "plan-archive",
+      "inputRevision": "5646f6936e48fa38f03b7cd6329c65dbb8f158c14ff18a951d8ef2de05055ab4",
+      "platform": "macos",
+      "prerequisites": [],
+      "profileId": "local-jvm",
+      "roleIds": [
+        "main"
+      ],
+      "stages": [
+        "compile",
+        "package"
+      ],
+      "toolchainId": "jvm",
+      "variantId": "jvm"
+    }
+  ],
+  "revision": "0206a0a30c77a6f7b585164c49bb799766529e90ac6589fc49a024c784d8e1d2"
+}

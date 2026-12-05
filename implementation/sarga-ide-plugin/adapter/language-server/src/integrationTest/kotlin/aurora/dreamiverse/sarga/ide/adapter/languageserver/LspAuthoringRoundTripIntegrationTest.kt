@@ -1,0 +1,724 @@
+package aurora.dreamiverse.sarga.ide.adapter.languageserver
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditorActionSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import com.google.gson.Gson
+import org.eclipse.lsp4j.ClientCapabilities
+import org.eclipse.lsp4j.CodeAction
+import org.eclipse.lsp4j.CodeActionContext
+import org.eclipse.lsp4j.CodeActionKind
+import org.eclipse.lsp4j.CodeActionParams
+import org.eclipse.lsp4j.CompletionItem
+import org.eclipse.lsp4j.CompletionParams
+import org.eclipse.lsp4j.DeclarationParams
+import org.eclipse.lsp4j.DefinitionParams
+import org.eclipse.lsp4j.DiagnosticSeverity
+import org.eclipse.lsp4j.DidChangeTextDocumentParams
+import org.eclipse.lsp4j.DidChangeWatchedFilesParams
+import org.eclipse.lsp4j.DidCloseTextDocumentParams
+import org.eclipse.lsp4j.DidOpenTextDocumentParams
+import org.eclipse.lsp4j.DidSaveTextDocumentParams
+import org.eclipse.lsp4j.DocumentFormattingParams
+import org.eclipse.lsp4j.DocumentHighlightParams
+import org.eclipse.lsp4j.DocumentRangeFormattingParams
+import org.eclipse.lsp4j.DocumentSymbolParams
+import org.eclipse.lsp4j.FileChangeType
+import org.eclipse.lsp4j.FileEvent
+import org.eclipse.lsp4j.FoldingRangeRequestParams
+import org.eclipse.lsp4j.FormattingOptions
+import org.eclipse.lsp4j.HoverParams
+import org.eclipse.lsp4j.ImplementationParams
+import org.eclipse.lsp4j.InitializedParams
+import org.eclipse.lsp4j.InlayHintParams
+import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.ReferenceContext
+import org.eclipse.lsp4j.ReferenceParams
+import org.eclipse.lsp4j.RenameParams
+import org.eclipse.lsp4j.SemanticTokensParams
+import org.eclipse.lsp4j.SignatureHelpParams
+import org.eclipse.lsp4j.TextDocumentContentChangeEvent
+import org.eclipse.lsp4j.TextDocumentIdentifier
+import org.eclipse.lsp4j.TextDocumentItem
+import org.eclipse.lsp4j.TypeDefinitionParams
+import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
+import org.eclipse.lsp4j.services.TextDocumentService
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Nested
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range as SourceRange
+
+@EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
+@Timeout(AUTHORING_TIMEOUT_SECONDS)
+class LspAuthoringRoundTripIntegrationTest {
+    @TempDir
+    lateinit var sandbox: Path
+
+    @Test
+    fun usesOneUnsavedSourceRevisionForSdkAnalysisCompletionNavigationAndRename() {
+        val project =
+            Files.createSymbolicLink(
+                sandbox.resolve("linked-studio"),
+                scaffoldAuthoringProject(sandbox).toRealPath(),
+            )
+        val path = project.resolve("src/main/sarga/example/Main.sarga")
+        val saved = Files.readString(path)
+        val source = saved + BAND_AUTHORING_SOURCE
+        val document = TextDocumentIdentifier(path.toUri().toString())
+        session { server, editor ->
+            val target = selectProject(server, editor, project)
+            val features = registeredAuthoringFeatures(editor)
+            val use = position(source, source.lastIndexOf("shadeValue") + 1)
+            val service = server.textDocumentService
+            val completed = assertUnsavedAuthoring(service, editor, document, source, use)
+            assertReferences(service, document, source, use)
+            assertTypedNavigation(service, document, source, use)
+            assertInvalidPositionIsRejected(service, document, source)
+            assertFormatAndFold(service, editor, document, source)
+            assertRevisionChange(service, editor, document, source, completed)
+            assertEquals(saved, Files.readString(path))
+            assertGraphInvalidation(server, editor, project, target, features)
+            service.didOpen(
+                DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, source)),
+            )
+            assertEquals(SOURCE_VERSION, editor.diagnostics.next().version)
+            assertContentModified(service, completed)
+            service.didClose(DidCloseTextDocumentParams(document))
+            assertDetachedAliasIsIgnored(service, editor, document, project, source)
+        }
+    }
+
+    @Test
+    fun refusesRenameForAnEditorWithoutVersionedWorkspaceEdits() {
+        val project = scaffoldAuthoringProject(sandbox).toRealPath()
+        val path = project.resolve("src/main/sarga/example/Main.sarga")
+        val saved = Files.readString(path)
+        val source = saved + BAND_AUTHORING_SOURCE
+        val document = TextDocumentIdentifier(path.toUri().toString())
+        session { server, editor ->
+            selectProject(server, editor, project, authoringCapabilities(supportsVersionedEdits = false))
+            registeredAuthoringFeatures(editor, AUTHORING_FEATURES - setOf("rename", "codeAction"))
+            val service = server.textDocumentService
+            service.didOpen(
+                DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, source)),
+            )
+            assertEquals(SOURCE_VERSION, editor.diagnostics.next().version)
+            val use = position(source, source.lastIndexOf("shadeValue") + 1)
+            assertNull(await(service.rename(RenameParams(document, use, "keyLightShade"))))
+            val selection = Range(Position(0, 0), position(source, source.length))
+            val action = CodeActionParams(document, selection, CodeActionContext(emptyList()))
+            assertTrue(await(service.codeAction(action)).isEmpty())
+            val request =
+                AuthoringEditRequest(
+                    document.uri,
+                    SOURCE_VERSION,
+                    "quickFix",
+                    SourceRange(0, source.length),
+                    EditorActionSelection(),
+                )
+            val preview = await(server.authoringEditPreview(request))
+            assertNull(preview.value)
+            assertEquals("authoring.edit-stale", preview.diagnostics.single().code)
+            assertEquals(saved, Files.readString(path))
+        }
+    }
+
+    @Nested
+    inner class NativeCodeActions {
+        @Test
+        fun returnsVersionedGeneratedMemberThroughStandardCodeAction() {
+            val project = scaffoldAuthoringProject(sandbox).toRealPath()
+            val path = project.resolve("src/main/sarga/example/Main.sarga")
+            val saved = Files.readString(path)
+            val source =
+                saved + "\ninterface BandTitle { fun title(): String }\nclass BandShot : BandTitle { }\n" +
+                    "interface BandLength { fun millimetres(): Int }\nclass BandDimensions : BandLength { }\n"
+            val document = TextDocumentIdentifier(path.toUri().toString())
+            session { server, editor ->
+                selectProject(server, editor, project)
+                registeredAuthoringFeatures(editor)
+                val service = server.textDocumentService
+                service.didOpen(
+                    DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, source)),
+                )
+                assertEquals(SOURCE_VERSION, editor.diagnostics.next().version)
+                val start = source.lastIndexOf("BandShot")
+                val selection = Range(position(source, start), position(source, start + "BandShot".length))
+                val requested =
+                    CodeActionParams(document, selection, CodeActionContext(emptyList(), listOf("refactor")))
+                val action = await(service.codeAction(requested)).single().right
+                assertEquals("Generate title", action.title)
+                val match = CodeActionContext(emptyList(), listOf(CodeActionKind.RefactorRewrite))
+                val exact = CodeActionParams(document, selection, match)
+                assertEquals(action, await(service.codeAction(exact)).single().right)
+                val edit =
+                    action.edit.documentChanges
+                        .single()
+                        .left
+                assertEquals(SOURCE_VERSION, edit.textDocument.version)
+                assertTrue(edit.edits.any { "override fun title(): String" in it.left.newText })
+                val offsets = SourceRange(start, start + "BandShot".length)
+                assertReviewedMember(server, document, offsets, action)
+                assertEquals(saved, Files.readString(path))
+            }
+        }
+
+        private fun assertReviewedMember(
+            server: TestServer,
+            document: TextDocumentIdentifier,
+            offsets: SourceRange,
+            action: CodeAction,
+        ) {
+            val scope = AuthoringEditContextRequest(document.uri, SOURCE_VERSION, offsets)
+            val context = checkNotNull(await(server.authoringEditContext(scope)).value)
+            val candidate = context.candidates.single { it.kind == "generateMembers" && it.label == "title" }
+            assertEquals(document.uri, candidate.source.uri.toString())
+            assertTrue(context.diagnostics.all { it.authored?.uri.toString() == document.uri })
+            context.symbol?.let { assertEquals(document.uri, it.source.uri.toString()) }
+            val request =
+                AuthoringEditRequest(
+                    document.uri,
+                    SOURCE_VERSION,
+                    candidate.kind,
+                    candidate.source.range,
+                    EditorActionSelection(typeSymbolId = candidate.symbolId, memberIds = listOf(candidate.id)),
+                )
+            val preview = checkNotNull(await(server.authoringEditPreview(request)).value)
+            assertEquals(action.edit, preview.edit)
+            assertTrue(preview.revision?.isNotEmpty() == true)
+            assertTrue(preview.diagnostics.none { it.severity == "error" })
+            val staleContext = await(server.authoringEditContext(scope.copy(version = SOURCE_VERSION - 1)))
+            assertNull(staleContext.value)
+            assertEquals("authoring.edit-stale", staleContext.diagnostics.single().code)
+            val stalePreview = await(server.authoringEditPreview(request.copy(version = SOURCE_VERSION - 1)))
+            assertNull(stalePreview.value)
+            assertEquals("authoring.edit-stale", stalePreview.diagnostics.single().code)
+            val missing = await(server.authoringEditPreview(request.copy(selection = EditorActionSelection())))
+            assertNull(missing.value)
+            assertTrue(missing.diagnostics.isNotEmpty())
+        }
+    }
+
+    @Test
+    fun registersOnlyTheFeatureTheEditorSupports() {
+        val project = scaffoldAuthoringProject(sandbox).toRealPath()
+        val options =
+            Gson().fromJson(
+                """{"workspace":{"didChangeWatchedFiles":{"dynamicRegistration":true},"workspaceEdit":{"documentChanges":true}},
+                "textDocument":{"hover":{"dynamicRegistration":true},"completion":{"dynamicRegistration":false},
+                "semanticTokens":{"dynamicRegistration":false},"rename":{"dynamicRegistration":false}}}""",
+                ClientCapabilities::class.java,
+            )
+        session { server, editor ->
+            selectProject(server, editor, project, options)
+            registeredAuthoringFeatures(editor, setOf("hover"))
+        }
+    }
+
+    @Test
+    fun withdrawsDiagnosticsFromAnOpenBufferWhenItsBuildGraphChanges() {
+        val real = scaffoldAuthoringProject(sandbox).toRealPath()
+        val project = Files.createSymbolicLink(sandbox.resolve("studio-graph"), real)
+        val authored = project.resolve("src/main/sarga/example/Main.sarga")
+        val saved = Files.readString(authored)
+        val invalid = saved + "\nval cameraExposure: Int = \"bright\"\n"
+        val document = TextDocumentIdentifier(authored.toUri().toString())
+        session { server, editor ->
+            selectProject(server, editor, project)
+            val features = registeredAuthoringFeatures(editor)
+            val service = server.textDocumentService
+            service.didOpen(
+                DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, invalid)),
+            )
+            val current = editor.diagnostics.next()
+            assertTrue(current.diagnostics.any { it.severity == DiagnosticSeverity.Error })
+            val settings = project.resolve("build.gradle.kts")
+            Files.writeString(settings, "\n// Graph configuration changed.\n", StandardOpenOption.APPEND)
+            val event = FileEvent(settings.toUri().toString(), FileChangeType.Changed)
+            server.workspaceService.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(event)))
+            val revoked =
+                editor.unregistrations
+                    .next()
+                    .unregisterations
+                    .map { it.method }
+                    .toSet()
+            assertEquals(features, revoked)
+            val cleared = editor.diagnostics.next()
+            assertEquals(document.uri, cleared.uri)
+            assertEquals(SOURCE_VERSION, cleared.version)
+            assertTrue(cleared.diagnostics.isEmpty())
+            val unbound = await(service.completion(CompletionParams(document, Position(0, 0))))
+            assertTrue(unbound.left.isEmpty())
+            assertEquals(saved, Files.readString(authored))
+        }
+    }
+
+    private fun assertDetachedAliasIsIgnored(
+        service: TextDocumentService,
+        editor: Editor,
+        document: TextDocumentIdentifier,
+        link: Path,
+        source: String,
+    ) {
+        assertTrue(
+            editor.diagnostics
+                .next()
+                .diagnostics
+                .isEmpty(),
+        )
+        val unrelated = Files.createDirectory(sandbox.resolve("other-studio"))
+        Files.delete(link)
+        Files.createSymbolicLink(link, unrelated)
+        service.didOpen(
+            DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, source)),
+        )
+        val unbound = editor.diagnostics.next()
+        assertEquals(document.uri, unbound.uri)
+        assertTrue(unbound.diagnostics.isEmpty())
+        val completion = await(service.completion(CompletionParams(document, Position(0, 0))))
+        assertTrue(completion.left.isEmpty())
+    }
+
+    private fun selectProject(
+        server: TestServer,
+        editor: Editor,
+        project: Path,
+        editorCapabilities: ClientCapabilities = authoringCapabilities(supportsVersionedEdits = true),
+    ): TargetRef {
+        val params = initialize(sandbox, project).apply { capabilities = editorCapabilities }
+        await(server.initialize(params))
+        server.initialized(InitializedParams())
+        val actual = project.toRealPath().toUri()
+        val projects = List(params.workspaceFolders.size) { checkNotNull(editor.changes.next().project) }
+        val workspace = projects.single { it.workspace.root == actual }.workspace
+        val grant = ActionGrant(workspace, "gradle.import", true, "", "reviewed authoring project")
+        val response = await(server.refresh(WorkflowRequest(grant)))
+        val imported = checkNotNull(response.value) { response.diagnostics.joinToString { it.message } }
+        val target = imported.targets.single { it.ref.target == "main" }.ref
+        val selection = await(server.selectTarget(target))
+        val active = checkNotNull(selection.value) { selection.diagnostics.joinToString { it.message } }
+        assertTrue("editor.complete" in active.capabilities.available)
+        return target
+    }
+
+    private fun registeredAuthoringFeatures(
+        editor: Editor,
+        advertised: Set<String> = AUTHORING_FEATURES,
+    ): Set<String> {
+        val watched =
+            editor.registrations
+                .next()
+                .registrations
+                .single()
+        assertEquals("workspace/didChangeWatchedFiles", watched.method)
+        val features =
+            editor.registrations
+                .next()
+                .registrations
+                .map { it.method }
+                .toSet()
+        assertEquals(advertised.map { "textDocument/$it" }.toSet(), features)
+        return features
+    }
+
+    private fun assertUnsavedAuthoring(
+        service: TextDocumentService,
+        editor: Editor,
+        document: TextDocumentIdentifier,
+        source: String,
+        use: Position,
+    ): CompletionItem {
+        sendUnsupportedDocumentNotifications(service, document)
+        service.didOpen(
+            DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, source)),
+        )
+        val diagnostic = editor.diagnostics.next()
+        assertEquals(document.uri, diagnostic.uri)
+        assertEquals(SOURCE_VERSION, diagnostic.version)
+        assertFalse(diagnostic.diagnostics.any { it.severity == DiagnosticSeverity.Error })
+
+        val completions = await(service.completion(CompletionParams(document, use)))
+        val completed = completions.right.items.single { it.label == "shadeValue" }
+        val local = CompletionItem("editor suggestion")
+        assertEquals(local, await(service.resolveCompletionItem(local)))
+        val resolved = await(service.resolveCompletionItem(completed))
+        assertEquals(completed.label, resolved.label)
+        assertEquals("shadeValue", resolved.textEdit.left.newText)
+        assertUnavailableCompletionIsPreserved(service, completed)
+        val declaration = await(service.definition(DefinitionParams(document, use))).left.single()
+        assertEquals(document.uri, declaration.uri)
+        assertEquals(position(source, source.indexOf("shadeValue")), declaration.range.start)
+        assertTrue(await(service.documentSymbol(DocumentSymbolParams(document))).any { it.right?.name == "shadeValue" })
+        assertTrue(await(service.semanticTokensFull(SemanticTokensParams(document))).data.isNotEmpty())
+        val hover = checkNotNull(await(service.hover(HoverParams(document, use))))
+        assertTrue(
+            hover.contents.right.value
+                .contains("shadeValue"),
+        )
+        assertRename(service, document, use)
+        return completed
+    }
+
+    private fun assertRevisionChange(
+        service: TextDocumentService,
+        editor: Editor,
+        document: TextDocumentIdentifier,
+        source: String,
+        completed: CompletionItem,
+    ) {
+        val nextVersion = SOURCE_VERSION + 1
+        val invalid = source + "val previewExposure: Int = \"bright\"\n"
+        service.didChange(
+            DidChangeTextDocumentParams(
+                VersionedTextDocumentIdentifier(document.uri, nextVersion),
+                listOf(TextDocumentContentChangeEvent(invalid)),
+            ),
+        )
+        val diagnostic = editor.diagnostics.next()
+        assertEquals(document.uri, diagnostic.uri)
+        assertEquals(nextVersion, diagnostic.version)
+        val line = position(invalid, invalid.indexOf("previewExposure")).line
+        assertTrue(
+            diagnostic.diagnostics.any { it.severity == DiagnosticSeverity.Error && it.range.start.line == line },
+        )
+        assertContentModified(service, completed)
+        val restored = nextVersion + 1
+        service.didChange(
+            DidChangeTextDocumentParams(
+                VersionedTextDocumentIdentifier(document.uri, restored),
+                listOf(TextDocumentContentChangeEvent(source)),
+            ),
+        )
+        val saved = editor.diagnostics.next()
+        assertEquals(restored, saved.version)
+        assertFalse(saved.diagnostics.any { it.severity == DiagnosticSeverity.Error })
+        service.didClose(DidCloseTextDocumentParams(document))
+        val lookup = await(service.completion(CompletionParams(document, Position(0, 0))))
+        assertTrue(lookup.left.isEmpty())
+        assertTrue(
+            editor.diagnostics
+                .next()
+                .diagnostics
+                .isEmpty(),
+        )
+    }
+
+    private fun assertGraphInvalidation(
+        server: TestServer,
+        editor: Editor,
+        project: Path,
+        target: TargetRef,
+        features: Set<String>,
+    ) {
+        val script = project.resolve("build.gradle.kts")
+        Files.writeString(script, "\n// Reviewed build settings changed.\n", StandardOpenOption.APPEND)
+        val event = FileEvent(script.toUri().toString(), FileChangeType.Changed)
+        server.workspaceService.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(event)))
+        val unregistered =
+            editor.unregistrations
+                .next()
+                .unregisterations
+                .map { it.method }
+                .toSet()
+        assertEquals(features, unregistered)
+        val invalidated = await(server.buildActions(target))
+        assertEquals("workspace.graph-changed", invalidated.diagnostics.single().code)
+        assertNull(invalidated.value)
+
+        val grant = ActionGrant(target.workspace, "gradle.import", true, "", "Reimport the changed build")
+        val response = await(server.refresh(WorkflowRequest(grant)))
+        val imported = checkNotNull(response.value) { response.diagnostics.joinToString { it.message } }
+        val refreshed = imported.targets.single { it.ref.target == target.target }.ref
+        assertEquals(target.workspace.revision + 1, refreshed.workspace.revision)
+        assertEquals("workspace.revision", await(server.buildActions(target)).diagnostics.single().code)
+        assertEquals(refreshed, await(server.selectTarget(refreshed)).value?.ref)
+        val restored =
+            editor.registrations
+                .next()
+                .registrations
+                .map { it.method }
+                .toSet()
+        assertEquals(features, restored)
+    }
+
+    private fun assertRename(
+        service: TextDocumentService,
+        document: TextDocumentIdentifier,
+        use: Position,
+    ) {
+        val preview = checkNotNull(await(service.rename(RenameParams(document, use, "keyLightShade"))))
+        val changes = preview.documentChanges.map { it.left }
+        assertTrue(changes.isNotEmpty())
+        for (change in changes) {
+            assertEquals(document.uri, change.textDocument.uri)
+            assertEquals(SOURCE_VERSION, change.textDocument.version)
+            assertTrue(change.edits.all { it.left.newText == "keyLightShade" })
+        }
+    }
+}
+
+internal fun authoringCapabilities(supportsVersionedEdits: Boolean): ClientCapabilities {
+    val textDocument =
+        AUTHORING_FEATURES.associateWith { feature ->
+            if (feature == "completion") {
+                mapOf("dynamicRegistration" to true, "completionItem" to mapOf("snippetSupport" to true))
+            } else {
+                mapOf("dynamicRegistration" to true)
+            }
+        }
+    val workspace =
+        mapOf(
+            "didChangeWatchedFiles" to mapOf("dynamicRegistration" to true),
+            "workspaceEdit" to mapOf("documentChanges" to supportsVersionedEdits),
+        )
+    val capabilities = mapOf("workspace" to workspace, "textDocument" to textDocument)
+    val json = Gson()
+    return json.fromJson(json.toJsonTree(capabilities), ClientCapabilities::class.java)
+}
+
+private fun assertUnavailableCompletionIsPreserved(
+    service: TextDocumentService,
+    completion: CompletionItem,
+) {
+    val cached = Gson().toJsonTree(completion.data).asJsonObject
+    cached.addProperty("id", "removed-camera-shading-suggestion")
+    val item = CompletionItem("Previously offered camera shading").apply { data = cached }
+    val unchanged = await(service.resolveCompletionItem(item))
+    assertEquals(item, unchanged)
+    assertNull(unchanged.textEdit)
+    val foreignIdentity = CompletionItem("Completion from another extension").apply { data = listOf("completion") }
+    val foreign = await(service.resolveCompletionItem(foreignIdentity))
+    assertEquals(foreignIdentity.label, foreign.label)
+    assertNull(foreign.textEdit)
+}
+
+private fun assertContentModified(
+    service: TextDocumentService,
+    completion: CompletionItem,
+) {
+    val failure = assertThrows(ExecutionException::class.java) { await(service.resolveCompletionItem(completion)) }
+    val error = assertInstanceOf(ResponseErrorException::class.java, failure.cause)
+    assertEquals(ResponseErrorCode.ContentModified.value, error.responseError.code)
+}
+
+private fun sendUnsupportedDocumentNotifications(
+    service: TextDocumentService,
+    valid: TextDocumentIdentifier,
+) {
+    val resources = listOf("untitled:NewSargaScene.sarga", "file:%", valid.uri.removeSuffix(".sarga") + ".md")
+    for (resource in resources) {
+        val ignored = TextDocumentIdentifier(resource)
+        service.didOpen(DidOpenTextDocumentParams(TextDocumentItem(resource, "sarga-kotlin", SOURCE_VERSION, "draft")))
+        service.didChange(
+            DidChangeTextDocumentParams(
+                VersionedTextDocumentIdentifier(resource, SOURCE_VERSION + 1),
+                listOf(TextDocumentContentChangeEvent("unused")),
+            ),
+        )
+        service.didSave(DidSaveTextDocumentParams(ignored))
+        service.didClose(DidCloseTextDocumentParams(ignored))
+    }
+    service.didOpen(DidOpenTextDocumentParams(TextDocumentItem(valid.uri, "sarga-kotlin", -1, "unversioned draft")))
+}
+
+private fun assertReferences(
+    service: TextDocumentService,
+    document: TextDocumentIdentifier,
+    source: String,
+    use: Position,
+) {
+    val expectedUse = position(source, source.lastIndexOf("shadeValue"))
+    val expectedDefinition = position(source, source.indexOf("shadeValue"))
+    val usages = await(service.references(ReferenceParams(document, use, ReferenceContext(false))))
+    assertEquals(document.uri, usages.single().uri)
+    assertEquals(expectedUse, usages.single().range.start)
+    val references = await(service.references(ReferenceParams(document, use, ReferenceContext(true))))
+    assertTrue(references.all { it.uri == document.uri })
+    assertEquals(setOf(expectedUse, expectedDefinition), references.map { it.range.start }.toSet())
+    val highlights = await(service.documentHighlight(DocumentHighlightParams(document, use)))
+    assertEquals(expectedUse, highlights.single().range.start)
+}
+
+private fun assertTypedNavigation(
+    service: TextDocumentService,
+    document: TextDocumentIdentifier,
+    source: String,
+    use: Position,
+) {
+    val declaration = await(service.declaration(DeclarationParams(document, use))).left.single()
+    assertEquals(document.uri, declaration.uri)
+    assertEquals(position(source, source.indexOf("shadeValue")), declaration.range.start)
+
+    val baseType = position(source, source.indexOf("LensCalibration") + 1)
+    val concrete = position(source, source.indexOf("StudioLens"))
+    val matches = await(service.implementation(ImplementationParams(document, baseType))).left
+    assertTrue(matches.any { it.uri == document.uri && it.range.start == concrete })
+    val returnedType = position(source, source.lastIndexOf("LensCalibration") + 1)
+    val definition = await(service.typeDefinition(TypeDefinitionParams(document, returnedType))).left.single()
+    assertEquals(position(source, source.indexOf("LensCalibration")), definition.range.start)
+
+    val call = position(source, source.lastIndexOf("focalPower(") + 1)
+    val signature = checkNotNull(await(service.signatureHelp(SignatureHelpParams(document, call))))
+    assertTrue(signature.signatures.any { it.label.contains("focalPower") && it.label.contains("Int") })
+
+    val outside = position(source, source.length)
+    assertNull(await(service.hover(HoverParams(document, outside))))
+    assertNull(await(service.signatureHelp(SignatureHelpParams(document, outside))))
+    val extensionName = "calibratedPower"
+    val extension = position(source, source.lastIndexOf(extensionName) + 1)
+    val description = checkNotNull(await(service.hover(HoverParams(document, extension))))
+    assertTrue(
+        description.contents.right.value
+            .contains(extensionName),
+        description.contents.right.value,
+    )
+
+    val hint =
+        await(service.inlayHint(InlayHintParams(document, Range(Position(0, 0), position(source, source.length)))))
+    assertTrue(hint.any { it.label.left.contains("Int") })
+}
+
+private fun assertInvalidPositionIsRejected(
+    service: TextDocumentService,
+    document: TextDocumentIdentifier,
+    source: String,
+) {
+    val last = position(source, source.length)
+    val invalid = Position(last.line + 1, 0)
+    val unseen = await(service.completion(CompletionParams(document, invalid)))
+    assertTrue(unseen.left.isEmpty())
+    assertTrue(await(service.definition(DefinitionParams(document, invalid))).left.isEmpty())
+    assertTrue(await(service.references(ReferenceParams(document, invalid, ReferenceContext(true)))).isEmpty())
+    assertTrue(await(service.documentHighlight(DocumentHighlightParams(document, invalid))).isEmpty())
+    assertNull(await(service.hover(HoverParams(document, invalid))))
+    assertNull(await(service.signatureHelp(SignatureHelpParams(document, invalid))))
+    assertNull(await(service.rename(RenameParams(document, invalid, "keyLightShade"))))
+    val beyondSource = Range(last, invalid)
+    val options = FormattingOptions(INDENT_SIZE, true)
+    assertTrue(await(service.rangeFormatting(DocumentRangeFormattingParams(document, options, beyondSource))).isEmpty())
+    val caret = Range(last, last)
+    assertTrue(await(service.rangeFormatting(DocumentRangeFormattingParams(document, options, caret))).isEmpty())
+    assertTrue(await(service.inlayHint(InlayHintParams(document, beyondSource))).isEmpty())
+    val context = CodeActionContext(emptyList())
+    assertTrue(await(service.codeAction(CodeActionParams(document, beyondSource, context))).isEmpty())
+    assertTrue(await(service.codeAction(CodeActionParams(document, Range(last, last), context))).isEmpty())
+}
+
+private fun assertFormatAndFold(
+    service: TextDocumentService,
+    editor: Editor,
+    document: TextDocumentIdentifier,
+    source: String,
+) {
+    val trailingSpaces = source.indexOf("   \n}")
+    val trailingStart = position(source, trailingSpaces)
+    val trailingEnd = position(source, source.indexOf('\n', trailingSpaces))
+    val options = FormattingOptions(INDENT_SIZE, true)
+    val format = await(service.formatting(DocumentFormattingParams(document, options)))
+    val selected = Range(trailingStart, trailingEnd)
+    val lineOfFunction = position(source, source.indexOf("fun frameShade")).line
+    val closingBrace = position(source, source.indexOf('}', trailingSpaces)).line
+    val editorRange = Range(Position(trailingStart.line, 0), Position(closingBrace, 0))
+    val rangeFormat = await(service.rangeFormatting(DocumentRangeFormattingParams(document, options, editorRange)))
+    assertTrue(format.any { it.range == selected && it.newText.isEmpty() })
+    assertEquals(selected, rangeFormat.single().range)
+    assertEquals("", rangeFormat.single().newText)
+    assertTrue(format.any { it.range.start.line < lineOfFunction && it.newText.isEmpty() })
+    val point = Range(trailingStart, trailingStart)
+    assertTrue(await(service.rangeFormatting(DocumentRangeFormattingParams(document, options, point))).isEmpty())
+    val folds = await(service.foldingRange(FoldingRangeRequestParams(document)))
+    assertTrue(folds.any { it.startLine == lineOfFunction && it.endLine == closingBrace })
+    service.didSave(DidSaveTextDocumentParams(document))
+    assertEquals(SOURCE_VERSION, editor.diagnostics.next().version)
+}
+
+private fun position(
+    source: String,
+    offset: Int,
+): Position {
+    val before = source.substring(0, offset)
+    return Position(before.count { it == '\n' }, before.substringAfterLast('\n').length)
+}
+
+private fun <T> await(reply: CompletableFuture<T>): T = reply.get(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+
+private const val AUTHORING_TIMEOUT_SECONDS = 180L
+private const val RESPONSE_TIMEOUT_SECONDS = 45L
+
+private const val SOURCE_VERSION = 7
+private const val INDENT_SIZE = 4
+
+private const val BAND_AUTHORING_SOURCE =
+    "\nfun shadeValue() = 1   \nfun frameShade(): Int {\n    return shadeValue()   \n}\n" +
+        "interface LensCalibration { fun focalPower(value: Int): Int }\n" +
+        "class StudioLens : LensCalibration { override fun focalPower(value: Int) = value }\n" +
+        "fun recordingLens(): LensCalibration {\n    val calibrated = StudioLens()\n" +
+        "    val reading = calibrated.focalPower(4)\n" +
+        "    check(reading > 0)\n    return calibrated\n}\n" +
+        "fun LensCalibration.calibratedPower(setting: Int) = focalPower(setting)\n" +
+        "fun verifyCalibration() = recordingLens().calibratedPower(1)\n"
+
+private val AUTHORING_FEATURES =
+    setOf(
+        "completion",
+        "semanticTokens",
+        "definition",
+        "hover",
+        "rename",
+        "codeAction",
+        "documentSymbol",
+        "rangeFormatting",
+        "signatureHelp",
+        "declaration",
+        "typeDefinition",
+        "implementation",
+        "references",
+        "documentHighlight",
+        "foldingRange",
+        "inlayHint",
+        "formatting",
+    )
+
+internal fun scaffoldAuthoringProject(sandbox: Path): Path {
+    val project = sandbox.resolve("preview-studio")
+    val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
+    val log = sandbox.resolve("init.log")
+    val init =
+        ProcessBuilder(sdk, "init", project.toString())
+            .directory(sandbox.toFile())
+            .redirectErrorStream(true)
+            .redirectOutput(log.toFile())
+            .start()
+    try {
+        assertTrue(init.waitFor(AUTHORING_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        assertEquals(0, init.exitValue(), Files.readString(log))
+    } finally {
+        if (init.isAlive) init.destroyForcibly()
+    }
+    val model = project.resolve("src/main/sarga/example/Main.sarga")
+    val typed =
+        Files.readString(model).replace(
+            "aurora.dreamiverse.sarga.creative.foundation.",
+            "aurora.dreamiverse.sarga.libraries.foundation.",
+        )
+    Files.writeString(model, typed)
+    return project
+}

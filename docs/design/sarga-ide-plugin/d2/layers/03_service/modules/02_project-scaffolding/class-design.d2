@@ -8,6 +8,8 @@ ScaffoldingService: "ScaffoldingService" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- sdk: SdkProjectAccess": ""
   "- validation: ScaffoldValidator": ""
+  "- planner: ScaffoldPlanner": ""
+  "+ starters(query) → Result<List<ScaffoldStarter>>": ""
   "- writer: ScaffoldWriter": ""
   "+ preview(request) → Result<ScaffoldPlan>": ""
   "+ create(plan, grant) → Result<Uri>": ""
@@ -16,19 +18,41 @@ ScaffoldingService: "ScaffoldingService" {
 ScaffoldValidator: "ScaffoldValidator" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ request(selection) → Result<Unit>": ""
-  "+ unchanged(plan) → Result<Unit>": ""
+  "+ request(selection) → ScaffoldLayout": ""
+  "+ nativeRequest(selection) → Unit": ""
+  "+ unchanged(plan) → Unit": ""
 }
 
 ScaffoldWriter: "ScaffoldWriter" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ apply(plan) → Result<Uri>": ""
-  "- restore(written) → Result<Unit>": ""
+  "+ apply(plan) → Uri": ""
+  "- restore(destination, stage, written) → Unit": ""
 }
+
+ScaffoldPlanner: "ScaffoldPlanner" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ prepare(request, layout, starter) → ScaffoldPlan": ""
+}
+
+ScaffoldLayout: "ScaffoldLayout" {
+  shape: class
+  style: {fill: "#f4e3fc"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ root: Path": ""
+  "+ destination: Path": ""
+  "+ module: String": ""
+  "+ settings: Path?": ""
+  "+ sample: Boolean": ""
+}
+
+ScaffoldingService -> ScaffoldPlanner: "previews" {style.stroke-width: 2}
+ScaffoldValidator -> ScaffoldLayout: "resolves" {style.stroke-width: 2}
+ScaffoldPlanner -> ScaffoldLayout: "uses" {style.stroke-width: 2}
 
 ScaffoldingPort: "«interface»\nScaffoldingPort" {
   shape: class
+  "+ starters(query) → Result<List<ScaffoldStarter>>": ""
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ preview(request) → Result<ScaffoldPlan>": ""
   "+ create(plan, grant) → Result<Uri>": ""

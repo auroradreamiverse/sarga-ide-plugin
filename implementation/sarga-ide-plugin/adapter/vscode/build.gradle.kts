@@ -1,3 +1,129 @@
 plugins {
     base
 }
+
+val npm = if (System.getProperty("os.name").startsWith("Windows")) "npm.cmd" else "npm"
+val adapterRoot = layout.projectDirectory
+val extensionDirectory = layout.buildDirectory.dir("extension")
+val syntaxDirectory = layout.buildDirectory.dir("syntaxes")
+val catalogueDirectory =
+    providers
+        .gradleProperty("sargaCatalogueDirectory")
+        .map { file(it) }
+        .orElse(
+            project(":sarga-ide-plugin:authoring.completion")
+                .layout.projectDirectory
+                .dir("src/main/resources/catalogue")
+                .asFile,
+        )
+val grammarInputs = project(":sarga-catalogue-generator:generation")
+    .layout.projectDirectory.dir("src/main/resources/grammars")
+val languageServer = project(":sarga-ide-plugin:adapter.language-server")
+val debugServer = project(":sarga-ide-plugin:adapter.debug-protocol")
+
+val npmCi = tasks.register<Exec>("npmCi") {
+    inputs.files("package.json", "package-lock.json")
+    outputs.dir("node_modules")
+    workingDir(adapterRoot)
+    commandLine(npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund")
+}
+
+val compileTypeScript = tasks.register<Exec>("compileTypeScript") {
+    dependsOn(npmCi)
+    inputs.files("package.json", "package-lock.json", "tsconfig.json")
+    inputs.dir("src")
+    inputs.files(fileTree("test"))
+    outputs.dir("out")
+    workingDir(adapterRoot)
+    commandLine(npm, "run", "compile")
+}
+
+val grammarExtractor = rootProject.layout.projectDirectory.file("build-logic/scripts/extract-grammars.mjs")
+val extractGrammars =
+    tasks.register<Exec>("extractGrammars") {
+        inputs.dir(catalogueDirectory)
+        inputs.file(grammarExtractor)
+        outputs.dir(syntaxDirectory)
+        commandLine("node", grammarExtractor.asFile)
+        argumentProviders.add {
+            listOf(catalogueDirectory.get().absolutePath, syntaxDirectory.get().asFile.absolutePath)
+        }
+    }
+
+val manifestScript = rootProject.layout.projectDirectory.file("build-logic/scripts/stage-vscode-manifests.mjs")
+val stagedManifestDirectory = layout.buildDirectory.dir("manifests")
+val extensionVersion =
+    providers.gradleProperty("sargaVsCodeVersion").orElse(providers.gradleProperty("sargaIdeVersion"))
+val stageManifests =
+    tasks.register<Exec>("stageManifests") {
+        inputs.files("package.json", "package-lock.json", manifestScript)
+        inputs.property("extensionVersion", extensionVersion)
+        outputs.dir(stagedManifestDirectory)
+        workingDir(adapterRoot)
+        commandLine("node", manifestScript.asFile, stagedManifestDirectory.get().asFile)
+        argumentProviders.add { listOf(extensionVersion.get()) }
+    }
+
+val stageExtension = tasks.register<Sync>("stageExtension") {
+    dependsOn(
+        compileTypeScript,
+        extractGrammars,
+        stageManifests,
+        "${languageServer.path}:installDist",
+        "${debugServer.path}:installDist",
+    )
+    into(extensionDirectory)
+    from(stagedManifestDirectory)
+    from("language-configuration.json", "README.md")
+    from("out/src") { into("out/src") }
+    from(syntaxDirectory) { into("syntaxes") }
+    from(grammarInputs) {
+        include("LICENSE-*.txt")
+        into("licenses")
+    }
+    for ((name, server) in listOf("language-server" to languageServer, "debug-protocol" to debugServer)) {
+        from(server.layout.buildDirectory.dir("install/${server.name}/lib")) { into("servers/$name/lib") }
+    }
+    preserve { include("node_modules/**") }
+}
+
+val installExtensionDependencies = tasks.register<Exec>("installExtensionDependencies") {
+    dependsOn(stageExtension)
+    inputs.files(
+        stagedManifestDirectory.map { it.file("package.json") },
+        stagedManifestDirectory.map { it.file("package-lock.json") },
+    )
+    outputs.dir(extensionDirectory.map { it.dir("node_modules") })
+    workingDir(extensionDirectory)
+    commandLine(npm, "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund")
+}
+
+tasks.register<Exec>("packageVsix") {
+    dependsOn(installExtensionDependencies)
+    val output = layout.buildDirectory.file("distributions/sarga-ide-plugin.vsix")
+    inputs.dir(extensionDirectory)
+    outputs.file(output)
+    workingDir(extensionDirectory)
+    doFirst { output.get().asFile.parentFile.mkdirs() }
+    commandLine("node", file("node_modules/@vscode/vsce/vsce"), "package", "--out", output.get().asFile)
+}
+
+tasks.assemble { dependsOn(stageExtension) }
+val test =
+    tasks.register<Exec>("test") {
+        group = "verification"
+        dependsOn(compileTypeScript)
+        workingDir(adapterRoot)
+        commandLine(npm, "run", "test:unit")
+    }
+tasks.check { dependsOn(test) }
+tasks.register<Exec>("integrationTest") {
+    if (providers.environmentVariable("SARGA_VSCODE_VSIX").isPresent) {
+        dependsOn(compileTypeScript)
+    } else {
+        dependsOn(installExtensionDependencies)
+    }
+    workingDir(adapterRoot)
+    commandLine(npm, "run", "test:host")
+}
+tasks.clean { delete("out") }

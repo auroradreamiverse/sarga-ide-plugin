@@ -13,7 +13,7 @@ classes: {
   flow: {style: {stroke: "#416488"; stroke-width: 2; font-size: 16}}
 }
 
-title: "Automatic plugin release" {
+title: "Stable release" {
   shape: text
   left: 40
   top: 0
@@ -27,7 +27,7 @@ catalogue: "" {
   width: 1140
   height: 109
   title: "update-catalogue" {class: heading}
-  details: "Check out Sarga. Generate and validate completion and highlighting for Kotlin and Java." {class: details}
+  details: "Pin Sarga and run its authoring fingerprint publisher when present.\nVerify both dialect bundles and record changes on the checked main base." {class: details}
 }
 
 build: "" {
@@ -47,7 +47,7 @@ verify: "" {
   width: 1140
   height: 109
   title: "verify" {class: heading}
-  details: "Require CI evidence for that commit. Validate both packages, catalogue digests and dependencies." {class: details}
+  details: "Require exact CI evidence. Verify package bytes and dependencies.\nRun the VS Code host and IntelliJ Platform checks." {class: details}
 }
 
 publish: "" {
@@ -57,7 +57,7 @@ publish: "" {
   width: 1140
   height: 109
   title: "publish" {class: heading}
-  details: "Stage the verified packages and checksums under immutable artefact identities." {class: details}
+  details: "Keep the verified archives, manifest and checksums\nin one immutable artifact for the release run." {class: details}
 }
 
 tag: "" {
@@ -67,7 +67,7 @@ tag: "" {
   width: 1140
   height: 109
   title: "tag" {class: heading}
-  details: "Tag the exact verified commit with the planned version." {class: details}
+  details: "Bind the planned Git tag to the exact verified commit.\nConfirm the target before reusing an existing tag." {class: details}
 }
 
 release: "" {
@@ -77,7 +77,7 @@ release: "" {
   width: 1140
   height: 109
   title: "release" {class: heading}
-  details: "Publish the staged packages to their configured destinations and record the release." {class: details}
+  details: "Reconcile the GitHub Release draft with the staged checksums.\nPublish after the tag and remote asset digests match." {class: details}
 }
 
 catalogue -> build: "Pinned release commit" {class: flow}
@@ -85,3 +85,65 @@ build -> verify: "Both editor packages" {class: flow}
 verify -> publish: "Verified packages" {class: flow}
 publish -> tag: "Staged digests" {class: flow}
 tag -> release: "Exact version and commit" {class: flow}
+
+candidate_title: "Private editor qualification" {
+  shape: text
+  left: 1310
+  top: 0
+  style: {font-size: 38; bold: true}
+}
+
+candidate_origin: "" {
+  class: [card; input]
+  left: 1310
+  top: 98
+  width: 920
+  height: 109
+  title: "Admit the originating CI attempt" {class: heading}
+  details: "Validate the candidate footer and exact commit.\nRequire successful CI jobs and record the attempt’s UTC start." {class: details}
+}
+
+candidate_catalogue: "" {
+  class: [card; process]
+  left: 1310
+  top: 276
+  width: 920
+  height: 109
+  title: "Pin the SDK and generate catalogues" {class: heading}
+  details: "Resolve Sarga by OCI digest and check out its exact revision.\nGenerate and verify both dialects in the job workspace." {class: details}
+}
+
+candidate_build: "" {
+  class: [card; process]
+  left: 1310
+  top: 454
+  width: 920
+  height: 109
+  title: "Build and verify both archives" {class: heading}
+  details: "Use the existing editor packaging and clean headless hosts.\nCheck VSIX numeric version, IntelliJ version and IDE range." {class: details}
+}
+
+candidate_stage: "" {
+  class: [card; output]
+  left: 1310
+  top: 632
+  width: 920
+  height: 109
+  title: "Stage privately and stop" {class: heading}
+  details: "Store the VSIX, IntelliJ ZIP and candidate.json in private GHCR.\nRetries verify the original receipt and reuse the exact bytes." {class: details}
+}
+
+candidate_tester: "" {
+  class: [card; output]
+  left: 1310
+  top: 810
+  width: 920
+  height: 109
+  title: "Tester download by OCI digest" {class: heading}
+  details: "Check the two SHA-256 digests, plugin commit, CI run and attempt,\nUTC start, Sarga revision and distribution digest, and catalogue digest." {class: details}
+}
+
+candidate_origin -> candidate_catalogue: "New candidate" {class: flow}
+candidate_catalogue -> candidate_build: "Pinned SDK and catalogue" {class: flow}
+candidate_build -> candidate_stage: "Verified X.Y.Z-rc.N packages" {class: flow}
+candidate_stage -> candidate_tester: "Immutable OCI reference" {class: flow}

@@ -8,9 +8,14 @@ TestingService: "TestingService" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- sdk: SdkTestAccess": ""
   "- reports: TestResults": ""
+  "- gradleTests: GradleTestRoute": ""
   "+ discover(target) → Result<List<TestCaseRef>>": ""
+  "+ discoverBuild(selection) → Result<List<TestCaseRef>>": ""
+  "+ retainedTests(matrix) → Result<List<TestCaseResult>>": ""
   "+ run(request) → Operation<TestRunResult>": ""
   "+ rerun(result, grant) → Operation<TestRunResult>": ""
+  "- approved(grant, target) → Boolean": ""
+  "- allowsFallback(failure, additionalCode?) → Boolean": ""
   "+ compare(request) → Result<ComparisonView>": ""
 }
 
@@ -19,12 +24,15 @@ TestResults: "TestResults" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ reconcile(request, result) → Result<TestRunResult>": ""
   "+ retry(result, grant) → Result<TestRunRequest>": ""
+  "+ compare(request) → Result<ComparisonView>": ""
 }
 
 TestingPort: "«interface»\nTestingPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ discover(target) → Result<List<TestCaseRef>>": ""
+  "+ discoverBuild(selection) → Result<List<TestCaseRef>>": ""
+  "+ retainedTests(matrix) → Result<List<TestCaseResult>>": ""
   "+ run(request) → Operation<TestRunResult>": ""
   "+ rerun(result, grant) → Operation<TestRunResult>": ""
   "+ compare(request) → Result<ComparisonView>": ""
@@ -32,3 +40,30 @@ TestingPort: "«interface»\nTestingPort" {
 
 TestingService -> TestingPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
 TestingService -> TestResults: "uses" {style.stroke-width: 2}
+
+TestOperation: "TestOperation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ events() → Stream<OperationEvent<TestRunResult>>": ""
+  "+ cancel() → Result<Unit>": ""
+}
+
+GradleTestOperation: "GradleTestOperation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ events() → Stream<OperationEvent<TestRunResult>>": ""
+  "+ cancel() → Result<Unit>": ""
+}
+
+GradleTestRoute: "GradleTestRoute" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ discover(target) → Result<List<TestCaseRef>>": ""
+  "+ run(request) → Operation<TestRunResult>": ""
+}
+
+TestingService -> GradleTestRoute: "runs declared tasks"
+TestingService -> TestOperation: "verifies native results"
+GradleTestRoute -> GradleTestOperation: "projects task evidence"

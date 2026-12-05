@@ -1,0 +1,182 @@
+name: Private editor candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Exact main commit requesting private qualification
+        required: true
+        type: string
+      version:
+        description: Planned private candidate version
+        required: true
+        type: string
+      ci-run:
+        description: Originating CI run
+        required: true
+        type: string
+      ci-attempt:
+        description: Originating CI attempt
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: sarga-ide-private-candidates
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PYTHONPATH: ${{ github.workspace }}/.github/workflows
+  PYTHONDONTWRITEBYTECODE: '1'
+  CANDIDATE_COMMIT: ${{ inputs.commit }}
+  CANDIDATE_VERSION: ${{ inputs.version }}
+  CI_RUN: ${{ inputs.ci-run }}
+  CI_ATTEMPT: ${{ inputs.ci-attempt }}
+
+jobs:
+  preflight:
+    if: github.actor == 'github-actions[bot]' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      runner-labels: ${{ steps.runner.outputs.labels }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14.7'
+      - name: Select the automatic candidate runner
+        id: runner
+        run: |
+          labels=$(python -m sarga_ci select-runner "Linux Docker (auto)" "$GITHUB_EVENT_NAME" "$GITHUB_REF")
+          echo "labels=$labels" >> "$GITHUB_OUTPUT"
+
+  qualification:
+    needs: preflight
+    runs-on: ${{ fromJSON(needs.preflight.outputs.runner-labels) }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14.7'
+      - name: Admit the CI attempt and recover any staged candidate
+        id: admit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SARGA_IDE_CANDIDATE_TOKEN: ${{ secrets.SARGA_IDE_CANDIDATE_TOKEN }}
+        run: >-
+          python -m sarga_ci candidate admit "$CANDIDATE_COMMIT" "$CANDIDATE_VERSION"
+          "$CI_RUN" "$CI_ATTEMPT" "$RUNNER_TEMP/ide-candidate"
+      - name: Resolve and extract the pinned SDK
+        if: steps.admit.outputs.reference == ''
+        id: sdk
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SARGA_READ_TOKEN: ${{ secrets.SARGA_READ_TOKEN }}
+        run: >-
+          python -m sarga_ci candidate sdk "$CANDIDATE_COMMIT" "$CANDIDATE_VERSION"
+          "$CI_RUN" "$CI_ATTEMPT" "$RUNNER_TEMP/ide-candidate"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: steps.admit.outputs.reference == ''
+        with:
+          repository: auroradreamiverse/sarga
+          ref: ${{ steps.sdk.outputs.source }}
+          path: .sarga-candidate-input
+          fetch-depth: 0
+          persist-credentials: false
+          token: ${{ secrets.SARGA_READ_TOKEN }}
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        if: steps.admit.outputs.reference == ''
+        with:
+          distribution: temurin
+          java-version: '21.0.13+9.0.LTS'
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6
+        if: steps.admit.outputs.reference == ''
+        with:
+          node-version: '24.15.0'
+          package-manager-cache: false
+      - uses: gradle/actions/wrapper-validation@0723195856401067f7a2779048b490ace7a47d7c # v5
+        if: steps.admit.outputs.reference == ''
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        if: steps.admit.outputs.reference == ''
+        with:
+          validate-wrappers: false
+      - name: Generate the SDK-pinned catalogue for this candidate
+        if: steps.admit.outputs.reference == ''
+        id: catalogue
+        working-directory: implementation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SARGA_SOURCE: ${{ steps.sdk.outputs.source }}
+          SARGA_DISTRIBUTION: ${{ steps.sdk.outputs.distribution }}
+        run: |
+          python -m sarga_ci verify-wrapper
+          checkout="$GITHUB_WORKSPACE/.sarga-candidate-input"
+          scratch="$RUNNER_TEMP/ide-candidate"
+          python -m sarga_ci verify-sarga-source "$SARGA_SOURCE" "$SARGA_DISTRIBUTION" "$checkout"
+          fingerprint_input=()
+          if git -C "$checkout" grep -q '"writePublicAuthoringFingerprints"' HEAD -- language/authoring/unreal/core/build.gradle.kts; then
+            fingerprint_build="$scratch/sarga-authoring-build"
+            ./gradlew --no-daemon --console=plain -p "$checkout" \
+              --project-cache-dir "$scratch/sarga-authoring-cache" \
+              -PsargaLocalBuildRoot="$fingerprint_build" :authoring.unreal.core:writePublicAuthoringFingerprints
+            fingerprint_input+=("-PsargaAuthoringFingerprints=$fingerprint_build/authoring.unreal.core/public-authoring/fingerprints.json")
+          fi
+          ./gradlew --no-daemon --console=plain :sarga-catalogue-generator:generation:generateCatalogue \
+            -PsargaCheckout="$checkout" -PsargaRevision="$SARGA_SOURCE" \
+            -PcatalogueOutput="$scratch/catalogue" "${fingerprint_input[@]}"
+          python -m sarga_ci candidate catalogue "$CANDIDATE_COMMIT" "$CANDIDATE_VERSION" "$CI_RUN" "$CI_ATTEMPT" "$scratch"
+      - name: Build and verify the editor archives
+        if: steps.admit.outputs.reference == ''
+        env:
+          SARGA_SOURCE: ${{ steps.sdk.outputs.source }}
+          CATALOGUE_DIGEST: ${{ steps.catalogue.outputs.digest }}
+        run: |
+          scratch="$RUNNER_TEMP/ide-candidate"
+          python -m sarga_ci editor-packages "$CANDIDATE_COMMIT" "$CANDIDATE_VERSION" "$scratch/packages" \
+            --sarga-source "$SARGA_SOURCE" --catalogue-digest "$CATALOGUE_DIGEST" --catalogue-directory "$scratch/catalogue"
+          python -m sarga_ci verify-editor-packages "$CANDIDATE_COMMIT" "$CANDIDATE_VERSION" \
+            "$CATALOGUE_DIGEST" "$SARGA_SOURCE" "$scratch/packages" "$scratch/verification" --catalogue-directory "$scratch/catalogue"
+      - name: Qualify both archives in clean editor profiles with the pinned SDK
+        if: steps.admit.outputs.reference == ''
+        working-directory: implementation
+        run: |
+          scratch="$RUNNER_TEMP/ide-candidate"
+          export SARGA_HOME="$scratch/sdk/opt/sarga"
+          export SARGA_SDK_EXECUTABLE="$SARGA_HOME/bin/Sarga"
+          export SARGA_VSCODE_VSIX="$scratch/packages/sarga-ide-plugin-$CANDIDATE_VERSION.vsix"
+          export SARGA_EDITOR_PACKAGE_VERSION="${CANDIDATE_VERSION%-rc.*}"
+          catalogue="-PsargaCatalogueDirectory=$scratch/catalogue"
+          ./gradlew --no-daemon --console=plain "$catalogue" :sarga-ide-plugin:adapter.vscode:integrationTest \
+            | tee "$scratch/verification/vscode-host.log"
+          ./gradlew --no-daemon --console=plain "$catalogue" \
+            "-PsargaIdeVersion=$CANDIDATE_VERSION" \
+            "-PsargaIntellijZip=$scratch/packages/sarga-ide-plugin-intellij-$CANDIDATE_VERSION.zip" \
+            "-PsargaIntellijVerificationReports=$scratch/verification/intellij-verifier" \
+            :sarga-ide-plugin:adapter.intellij:verifyPlugin \
+            :sarga-ide-plugin:adapter.intellij:test --tests '*IntellijEditorTest' \
+            :sarga-ide-plugin:adapter.intellij:integrationTest --tests '*IntellijAdapterIntegrationTest' \
+            | tee "$scratch/verification/intellij-host.log"
+      - name: Stage the verified candidate privately
+        if: steps.admit.outputs.reference == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SARGA_IDE_CANDIDATE_TOKEN: ${{ secrets.SARGA_IDE_CANDIDATE_TOKEN }}
+        run: >-
+          python -m sarga_ci candidate stage "$CANDIDATE_COMMIT" "$CANDIDATE_VERSION"
+          "$CI_RUN" "$CI_ATTEMPT" "$RUNNER_TEMP/ide-candidate"
