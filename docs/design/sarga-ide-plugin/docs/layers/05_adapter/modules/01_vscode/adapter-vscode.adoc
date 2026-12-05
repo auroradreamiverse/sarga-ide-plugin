@@ -178,4 +178,6 @@ The delivery picker shows the saved file name, format and receipt identity. The 
 
 `extractGrammars` checks the manifest digests and extracts the Kotlin and Java TextMate grammars. `stageExtension` adds the compiled host, grammar licenses and both Kotlin server distributions. `packageVsix` uses the lockfile's production dependencies. `serverCommand` launches Java with explicit arguments and resolves it from the `sarga.javaHome` machine setting, `JAVA_HOME` or the executable search path.
 
-The editor integration tests start VS Code with a temporary profile and separate Kotlin and Java project folders. They check activation, initial grammar selection and the scope of a dialect change.
+The adapter unit tests run under Node.js. They verify that import and reimport select the exact retained asset output and that receipt pagination rejects a changed inventory or repeated cursor.
+
+The editor integration tests start VS Code on an isolated Xvfb display with a temporary profile and separate Kotlin and Java project folders. They check activation, initial grammar selection and the scope of a dialect change.

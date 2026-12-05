@@ -1,8 +1,8 @@
-import { ArtefactSummary, Page, TargetRef } from "./SargaProtocol";
-import { SargaRequests } from "./SargaRequests";
+import type { ArtefactSummary, Page, TargetRef } from "./SargaProtocol";
+import type { SargaRequests } from "./SargaRequests";
 
 export async function readSavedArtefacts(
-    requests: SargaRequests, target: TargetRef, format?: string,
+    requests: Pick<SargaRequests, "read">, target: TargetRef, format?: string,
 ): Promise<ArtefactSummary[]> {
     const receipts: ArtefactSummary[] = [];
     const seen = new Set<string>();

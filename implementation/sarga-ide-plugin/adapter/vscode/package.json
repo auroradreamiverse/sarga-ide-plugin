@@ -99,6 +99,7 @@
   },
   "scripts": {
     "compile": "tsc -p tsconfig.json",
+    "test:unit": "node --test out/test/AdapterCoreUnitTest.js",
     "test:host": "env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET XDG_SESSION_TYPE=x11 xvfb-run -a node out/test/runHost.js"
   },
   "dependencies": {
