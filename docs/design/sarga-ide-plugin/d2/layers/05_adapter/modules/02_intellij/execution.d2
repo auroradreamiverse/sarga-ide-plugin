@@ -22,6 +22,7 @@ IntellijProjectActions: "IntellijProjectActions" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ currentProject(file)": ""
   "+ activeTarget(file)": ""
+  "+ actionContext(selection)": ""
 }
 
 IntellijScaffoldChoices: "IntellijScaffoldChoices" {
@@ -53,7 +54,7 @@ SargaWorkflowAction: "SargaWorkflowAction" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ actionPerformed(event)": ""
-  "+ refresh(project, file, requests)": ""
+  "+ update(event)": ""
 }
 
 IntellijRunDebugViews: "IntellijRunDebugViews" {
@@ -149,6 +150,7 @@ IntellijTesting: "IntellijTesting" {
 }
 
 SargaProjectAction -> IntellijProjectActions: "selects context"
+SargaWorkflowAction -> IntellijProjectActions: "resolves clicked resource or source entry"
 SargaWorkflowAction -> IntellijRunDebugViews: "runs workflow"
 SargaWorkflowAction -> IntellijTesting: "presents test outcomes"
 IntellijProjectActions -> IntellijRequests: "previews and applies"

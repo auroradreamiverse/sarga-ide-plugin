@@ -47,6 +47,7 @@ SargaTextDocumentService: "SargaTextDocumentService" {
 SargaWorkspaceService: "SargaWorkspaceService" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ discover(folder)": ""
   "+ didChangeWorkspaceFolders(params)": ""
   "+ didChangeConfiguration(params)": ""
   "+ didChangeWatchedFiles(params)": ""
@@ -59,6 +60,8 @@ SargaWorkflowRequests: "SargaWorkflowRequests" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ sarga/project/*": ""
+  "+ sarga/actions/context": ""
+  "+ sarga/storyboards/project, sarga/artefacts/projectResults": ""
   "+ storyboardActions(selection)": ""
   "+ produceBoard(request)": ""
   "+ projectStarters(query)": ""
@@ -108,6 +111,7 @@ SargaLanguageServer -> SargaWorkflowRequests: "custom requests" {style.stroke-wi
 SargaLanguageServer -> SargaClientComposition: "shared clients" {style.stroke-width: 2}
 SargaLanguageServer -> LspCapabilities: "negotiate" {style.stroke-width: 2}
 SargaWorkflowRequests -> WorkflowOperations: "dispatch and cancel" {style.stroke-width: 2}
+SargaWorkflowRequests -> SargaWorkspaceService: "resolves the current selection"
 SargaWorkflowRequests -> SargaClientComposition: "bind selected target" {style.stroke-width: 2}
 
 SargaLanguageServer -> SargaDeliveryRequests: "delivery requests" {style.stroke-width: 2}

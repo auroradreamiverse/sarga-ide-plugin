@@ -11,6 +11,8 @@ IntellijCreativeViews: "IntellijCreativeViews" {
   "- selectPipeline(target) → PipelineRequest?": ""
   "+ asset(file, convert)": ""
   "+ storyboard(file, run)": ""
+  "+ projectStoryboards(workspace)": ""
+  "+ results(selection)": ""
   "+ media(file, render)": ""
 }
 
@@ -28,7 +30,7 @@ SargaToolWindow: "SargaToolWindow" {
   "+ createToolWindowContent(project, toolWindow)": ""
 }
 
-IntellijCreativeViews -> IntellijEvidenceViews: "shows evidence"
+IntellijCreativeViews -> IntellijEvidenceViews: "shows receipts, storyboard and animatic player"
 IntellijEvidenceViews -> SargaToolWindow: "opens tab"
 
 IntellijMediaViews: "IntellijMediaViews" {
