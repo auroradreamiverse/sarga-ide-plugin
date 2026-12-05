@@ -359,7 +359,7 @@ The pipeline evidence view uses the same artefact viewer to reopen a selected st
 
 === Open and edit
 
-. Register com.intellij.modules.lsp for IntelliJ IDEA 2026.1.4. The Platform LSP client starts the packaged server over stdio in the IDE project lifecycle.
+. Register `com.intellij.modules.lsp` and declare IntelliJ IDEA 2026.1.4 (build `261.26222.65`) as the minimum. The plugin descriptor omits an upper build limit. Verify the archive on the minimum and the local installation build. The Platform LSP client starts the packaged server over stdio in the IDE project lifecycle.
 . Assign .sarga files native Sarga PSI. The platform handles source synchronization, navigation and edits. The server emits confirmed project settings. Pick the nearest project root, then apply the corresponding Kotlin or Java TextMate grammar through TM4E and the current editor color scheme.
 . When the dialect changes, refresh highlighting for the open files affected by that project root. Request handlers preserve the selected project, target, graph identity and diagnostics.
 

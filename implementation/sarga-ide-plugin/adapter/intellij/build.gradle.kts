@@ -32,7 +32,7 @@ intellijPlatform {
         version.set(providers.gradleProperty("sargaIdeVersion"))
         ideaVersion {
             sinceBuild.set("261.26222.65")
-            untilBuild.set("261.*")
+            untilBuild.set(provider { null })
         }
     }
 }
