@@ -93,13 +93,25 @@ internal class WorkspaceActionCatalogue(
             add(action("project.inspect", "Inspect Target", choices, targetsRequired))
             if (project?.let(::gradleProject) == true) {
                 val preparation =
-                    targets.map { candidate(it, requiresPreparation = "gradle" !in it.capabilities.available) }
+                    targets.map { candidate(it, requiresPreparation = execution.requiresPreparation(it, project)) }
                 add(ContextualAction("project.resolve-dependencies", "Resolve Dependencies", preparation))
             }
             for (choice in projectActions) {
                 add(capability(choice.id, choice.label, targets, choice.operation))
             }
+            add(action("test.run", "Run Tests", targets.map { testChoice(it, project) }, targetsRequired))
         }
+
+    private fun testChoice(
+        target: TargetModel,
+        project: ProjectSnapshot?,
+    ): ContextualActionCandidate {
+        val native = capabilityDiagnostic(target, "tests.discover")
+        val gradleTest = target.kind.equals("TEST", ignoreCase = true)
+        val prepare = gradleTest && native != null && execution.requiresPreparation(target, project)
+        val diagnostic = native.takeUnless { gradleTest && (prepare || "gradle" in target.capabilities.available) }
+        return candidate(target, diagnostic, requiresPreparation = prepare)
+    }
 
     private data class CapabilityAction(
         val id: String,
@@ -115,7 +127,6 @@ internal class WorkspaceActionCatalogue(
                 CapabilityAction("storyboard.gallery", "View Storyboards", "storyboards.query"),
                 CapabilityAction("results.project", "View Results", "receipts.list"),
                 CapabilityAction("asset.browse", "Browse Assets", "assets.search"),
-                CapabilityAction("test.run", "Run Tests", "tests.discover"),
             )
         val editingActions =
             listOf(

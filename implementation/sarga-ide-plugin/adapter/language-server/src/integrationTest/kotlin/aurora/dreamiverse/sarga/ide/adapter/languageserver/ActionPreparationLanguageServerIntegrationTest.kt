@@ -1,0 +1,187 @@
+package aurora.dreamiverse.sarga.ide.adapter.languageserver
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectClientApi
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import com.google.gson.JsonObject
+import org.eclipse.lsp4j.DidChangeWatchedFilesParams
+import org.eclipse.lsp4j.FileChangeType
+import org.eclipse.lsp4j.FileEvent
+import org.eclipse.lsp4j.InitializedParams
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption.APPEND
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+
+@Timeout(PREPARATION_TIMEOUT_SECONDS)
+@EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
+class ActionPreparationLanguageServerIntegrationTest {
+    @TempDir
+    lateinit var sandbox: Path
+
+    @Test
+    fun preparesTheClickedTargetAndPublishesTheExactMissingTargetDiagnostic() {
+        val root = scaffoldAuthoringProject(sandbox).toRealPath()
+        publishTargets(root)
+        session { server, editor ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            val opened = checkNotNull(editor.changes.next().project)
+            val main = opened.targets.single { it.ref.target == "main" }.ref
+            val smoke = opened.targets.single { it.ref.target == "smoke" }.ref
+            val unavailable = opened.targets.single { it.ref.target == "sdk-only" }.ref
+            value(await(server.selectTarget(smoke)))
+            assertEquals(
+                smoke,
+                editor.changes
+                    .next()
+                    .project
+                    ?.active,
+            )
+            val preparation = selection(server, main, "project.resolve-dependencies")
+            val missing = selection(server, unavailable, "project.resolve-dependencies")
+            val grant = approve(preparation)
+
+            assertEquals("project.unapproved", failure(server.prepareAction(work(missing, grant))))
+            assertEquals(
+                "project.unapproved",
+                failure(server.prepareAction(work(preparation, grant.copy(trusted = false)))),
+            )
+            val altered = preparation.copy(actionId = "project.inspect")
+            assertEquals("actions.preparation", failure(server.prepareAction(work(altered, grant))))
+            assertFalse(Files.exists(root.resolve(".gradle")))
+
+            val token = "prepare-missing-target"
+            val reply = await(server.prepareAction(work(missing, approve(missing), token)))
+            assertEquals(OperationPhase.COMPLETED, reply.phase)
+            val prepared = value(reply)
+            val progress = generateSequence { editor.progress.next() }.first { it.token.left == token }
+            assertEquals(reply.operationId, (progress.value.right as JsonObject).get("operationId").asString)
+            assertNull(prepared.target)
+            assertNull(prepared.context)
+            assertEquals("project.prepared-target", prepared.diagnostics.single().code)
+            assertEquals("smoke", prepared.project.active?.target)
+            assertEquals(opened.workspace.revision + 1, prepared.project.workspace.revision)
+            assertEquals(prepared.project, editor.changes.next().project)
+            assertEquals(prepared.project, value(await(server.currentProject(prepared.project.workspace))))
+            assertFalse(Files.exists(root.resolve("build/sarga/targets/main/compiled/code.jar")))
+        }
+    }
+
+    @Test
+    fun resolvesTheSameBuildOnThePreparedRevisionAndRequiresNewBuildReview() {
+        val root = scaffoldAuthoringProject(sandbox).toRealPath()
+        Files.deleteIfExists(root.resolve("sarga.project.json"))
+        session { server, editor ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            val opened = value(await(server.openProject(OpenProject(root.toUri()))))
+            val import =
+                ActionGrant(opened.workspace, ProjectClientApi.PREPARE_ACTION, true, "", "Inspect this fixture")
+            val before = value(await(server.refresh(WorkflowRequest(import))))
+            val target = before.targets.single { it.ref.target == "main" }.ref
+            val buildFile = root.resolve("build.gradle.kts")
+            Files.writeString(buildFile, "\n// Recheck the Gradle model before building.\n", APPEND)
+            val change = FileEvent(buildFile.toUri().toString(), FileChangeType.Changed)
+            server.workspaceService.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(change)))
+            val stale =
+                generateSequence { editor.changes.next() }
+                    .first { it.root == root.toUri() && it.needsImport }
+            val model = checkNotNull(stale.project)
+            val initiated = model.targets.single { it.ref.target == target.target }.ref
+            val preparation = selection(server, initiated, "build.target")
+            val grant = approve(preparation)
+            val prepared = value(await(server.prepareAction(work(preparation, grant))))
+            val returned = checkNotNull(prepared.target).ref
+            assertEquals(initiated.module, returned.module)
+            assertEquals(initiated.target, returned.target)
+            assertEquals(initiated.workspace.revision + 1, returned.workspace.revision)
+            assertNotEquals(ProjectClientApi.preparationFingerprint(returned), grant.selectionFingerprint)
+
+            val action = checkNotNull(prepared.context).actions.single()
+            assertEquals("build.target", action.id)
+            assertTrue(action.candidates.all { it.target == returned && !it.requiresGradlePreparation })
+            assertTrue(prepared.reviewRequired)
+            assertTrue(prepared.diagnostics.isEmpty())
+            assertEquals("workspace.revision", failure(server.prepareAction(work(preparation, grant))))
+            assertFalse(Files.exists(root.resolve("build/sarga/targets/main/compiled/code.jar")))
+        }
+    }
+
+    private fun selection(
+        server: TestServer,
+        target: TargetRef,
+        action: String,
+    ): ActionPreparationSelection {
+        val context = ActionContextSelection(ActionContextSubject(target = target), target.workspace)
+        val current = value(await(server.actionContext(context)))
+        val candidate =
+            current.actions
+                .single { it.id == action }
+                .candidates
+                .single { it.target == target }
+        assertTrue(candidate.requiresGradlePreparation)
+        return ActionPreparationSelection(context, action, candidate, current.scope.source)
+    }
+
+    private fun publishTargets(root: Path) {
+        Files.writeString(
+            root.resolve("sarga.project.json"),
+            """
+            {
+              "schemaVersion": 1,
+              "projects": [{"projectPath":":","directory":""}],
+              "targets": [
+                {"id":":main","kind":"MODEL","providerClass":"example.MainModel"},
+                {"id":":smoke","kind":"TEST","testMainClass":"example.SmokeKt"},
+                {"id":":sdk-only","kind":"MODEL","providerClass":"example.MainModel"}
+              ]
+            }
+            """.trimIndent(),
+        )
+    }
+
+    private fun approve(selection: ActionPreparationSelection): ActionGrant {
+        val target = checkNotNull(selection.candidate.target)
+        assertEquals(ProjectClientApi.preparationFingerprint(target), selection.candidate.preparationFingerprint)
+        return ActionGrant(
+            target.workspace,
+            ProjectClientApi.PREPARE_ACTION,
+            true,
+            checkNotNull(selection.candidate.preparationFingerprint),
+            "Prepare this target for the selected action",
+        )
+    }
+
+    private fun work(
+        selection: ActionPreparationSelection,
+        grant: ActionGrant,
+        token: String? = null,
+    ) = WorkflowRequest(Confirmed(selection, grant), token)
+
+    private fun failure(response: CompletableFuture<WorkflowReply<PreparedActionContext>>): String {
+        val reply = await(response)
+        assertNull(reply.value)
+        return reply.diagnostics.single().code
+    }
+
+    private fun <T> await(reply: CompletableFuture<T>): T = reply.get(PREPARATION_RPC_SECONDS, TimeUnit.SECONDS)
+
+    private fun <T> value(reply: WorkflowReply<T>): T =
+        checkNotNull(reply.value) { reply.diagnostics.joinToString { "${it.code}: ${it.message}" } }
+}
+
+private const val PREPARATION_TIMEOUT_SECONDS = 240L
+private const val PREPARATION_RPC_SECONDS = 120L

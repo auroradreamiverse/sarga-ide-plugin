@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import java.nio.file.Files
@@ -60,6 +61,7 @@ internal fun candidate(
         label = targetLabel(model),
         target = model.ref,
         requiresGradlePreparation = requiresPreparation,
+        preparationFingerprint = if (requiresPreparation) ProjectClientApi.preparationFingerprint(model.ref) else null,
         diagnostic = diagnostic,
     )
 

@@ -114,10 +114,16 @@ internal class SargaWorkspaceService(
         }
 
     @Synchronized
-    fun requireTarget(ref: TargetRef): Result<TargetModel> {
+    fun requireTarget(ref: TargetRef): Result<TargetModel> =
         if (ref.workspace.root in changedGraphs) {
-            return workspaceFailure("workspace.graph-changed", "Import the changed project before using its targets.")
+            workspaceFailure("workspace.graph-changed", "Prepare the changed project before using its targets.")
+        } else {
+            contextTarget(ref)
         }
+
+    /** Resolves a read-only menu selection, including a target that needs Gradle preparation. */
+    @Synchronized
+    fun contextTarget(ref: TargetRef): Result<TargetModel> {
         val current = current(ref.workspace)
         if (current is Result.Failure) return current
         val found = (current as Result.Success).value.targets.firstOrNull { it.ref == ref }
@@ -144,9 +150,12 @@ internal class SargaWorkspaceService(
     fun projectFor(uri: URI): ProjectSnapshot? = owner(uri)?.let(snapshots::get)
 
     @Synchronized
-    fun targetsFor(uri: URI): List<TargetModel> =
+    fun targetsFor(
+        uri: URI,
+        includeUnprepared: Boolean = false,
+    ): List<TargetModel> =
         projectFor(uri)
-            ?.takeUnless { it.workspace.root in changedGraphs }
+            ?.takeUnless { !includeUnprepared && it.workspace.root in changedGraphs }
             ?.let {
                 (projects.forSource(it.workspace, sourceUri(uri)) as? Result.Success)?.value
             }.orEmpty()

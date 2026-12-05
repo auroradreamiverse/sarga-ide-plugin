@@ -7,6 +7,7 @@ SargaWorkflowRequests: "SargaWorkflowRequests" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ sarga/actions/context(selection)": ""
+  "+ sarga/project/prepareAction(request)": ""
   "+ sarga/pipelines/sourceUses(query)": ""
 }
 WorkspaceActionContext: "WorkspaceActionContext" {
@@ -68,6 +69,19 @@ ExecutionActionChoices: "ExecutionActionChoices" {
   "- nativeEntries(targets, builds, operation)": ""
   "+ sourceActions(targets, builds, source)": ""
 }
+
+ActionPreparation: "ActionPreparation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ start(selection, grant)": ""
+  "- admit(selection, target)": ""
+  "- observe(operation, selection, fingerprint)": ""
+  "- finish(prepared, selection, fingerprint)": ""
+  "- resolveAgain(selection, target, fingerprint)": ""
+  "- scopedAction(selection, result, target)": ""
+}
+SargaWorkflowRequests -> ActionPreparation: "prepare the reviewed target"
+ActionPreparation -> WorkspaceActionContext: "validate and resolve again"
 
 SargaWorkflowRequests -> WorkspaceActionContext: "reads action context" {style.stroke-width: 2}
 WorkspaceActionContext -> LspActionSources

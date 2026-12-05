@@ -123,6 +123,7 @@ internal data class ContextualActionCandidate(
     val sourceEntry: SourceRunEntry? = null,
     val role: String? = null,
     val requiresGradlePreparation: Boolean = false,
+    val preparationFingerprint: String? = null,
     val diagnostic: Diagnostic? = null,
     val evidence: ContextualEvidenceChoice? = null,
     val workflow: ContextualWorkflowChoice? = null,

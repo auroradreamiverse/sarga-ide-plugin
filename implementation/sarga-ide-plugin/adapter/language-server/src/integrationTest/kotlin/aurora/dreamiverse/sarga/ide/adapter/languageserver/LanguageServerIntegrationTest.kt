@@ -542,6 +542,11 @@ internal interface TestProjectRequests {
     @JsonRequest("sarga/project/refresh")
     fun refresh(request: WorkflowRequest<ActionGrant>): CompletableFuture<WorkflowReply<ProjectSnapshot>>
 
+    @JsonRequest("sarga/project/prepareAction")
+    fun prepareAction(
+        request: WorkflowRequest<Confirmed<ActionPreparationSelection>>,
+    ): CompletableFuture<WorkflowReply<PreparedActionContext>>
+
     @JsonRequest("sarga/project/select")
     fun selectTarget(target: TargetRef): CompletableFuture<WorkflowReply<TargetModel>>
 

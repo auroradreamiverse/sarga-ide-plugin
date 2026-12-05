@@ -52,7 +52,7 @@ internal class WorkspaceActionContext(
     ): Result<ActionContextResult> {
         if (request.workspace != null && request.workspace != ref.workspace) return stale()
         val snapshot = workspaces.current(ref.workspace)
-        return when (val target = workspaces.requireTarget(ref)) {
+        return when (val target = workspaces.contextTarget(ref)) {
             is Result.Failure -> {
                 target
             }
@@ -169,13 +169,17 @@ internal class WorkspaceActionContext(
         path: Path,
         project: ProjectSnapshot?,
         module: String?,
-    ): List<TargetModel> =
-        when {
-            project == null -> emptyList()
-            path.fileName.toString().endsWith(".sarga", ignoreCase = true) -> workspaces.targetsFor(resource)
-            module == null || module == ":" -> project.targets
-            else -> project.targets.filter { it.ref.module == module || it.ref.module.startsWith("$module:") }
-        }.sortedWith(compareBy({ it.ref.module }, { it.ref.target }))
+    ): List<TargetModel> {
+        val sargaSource = path.fileName.toString().endsWith(".sarga", ignoreCase = true)
+        val eligible =
+            when {
+                project == null -> emptyList()
+                sargaSource -> workspaces.targetsFor(resource, includeUnprepared = true)
+                module == null || module == ":" -> project.targets
+                else -> project.targets.filter { it.ref.module == module || it.ref.module.startsWith("$module:") }
+            }
+        return eligible.sortedWith(compareBy({ it.ref.module }, { it.ref.target }))
+    }
 
     private fun owningModule(
         path: Path,

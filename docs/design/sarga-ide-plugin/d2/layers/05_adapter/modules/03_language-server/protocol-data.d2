@@ -233,11 +233,35 @@ ContextualActionCandidate: "ContextualActionCandidate" {
   "+ destination: RunDestination?": ""
   "+ entryId, role: String?": ""
   "+ requiresGradlePreparation: Boolean": ""
+  "+ preparationFingerprint: String?": ""
   "+ diagnostic: Diagnostic?": ""
   "+ evidence: ContextualEvidenceChoice?": ""
   "+ workflow: ContextualWorkflowChoice?": ""
   "+ sourceEntry: SourceRunEntry?": ""
 }
+ActionPreparationSelection: "ActionPreparationSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ context: ActionContextSelection": ""
+  "+ actionId: String": ""
+  "+ candidate: ContextualActionCandidate": ""
+  "+ source: SourceSpan?": ""
+  "+ matches(prepared)": ""
+}
+PreparedActionContext: "PreparedActionContext" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ project: ProjectSnapshot": ""
+  "+ target: TargetModel?": ""
+  "+ context: ActionContextResult?": ""
+  "+ diagnostics: List<Diagnostic>": ""
+  "+ reviewRequired: Boolean": ""
+}
+ActionPreparationSelection -> ActionContextSelection
+ActionPreparationSelection -> ContextualActionCandidate
+ActionPreparationSelection -> PreparedActionContext: "returns the refreshed action"
+PreparedActionContext -> ActionContextResult
+
 ContextualEvidenceChoice: "ContextualEvidenceChoice" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}

@@ -87,6 +87,13 @@ internal class ExecutionActionChoices(
             }
         }
 
+    fun requiresPreparation(
+        target: TargetModel,
+        project: ProjectSnapshot?,
+    ): Boolean =
+        project?.let(::gradleProject) == true &&
+            ("gradle" !in target.capabilities.available || workspaces.requireTarget(target.ref) is Result.Failure)
+
     fun sourceActions(
         targets: List<TargetModel>,
         builds: List<ContextualActionCandidate>,
@@ -130,7 +137,8 @@ internal class ExecutionActionChoices(
         target: TargetModel,
         source: ResolvedActionSource,
     ): List<Pair<TargetModel, SourceRunEntry>> {
-        if (capabilityDiagnostic(target, "editor.navigate") != null) return emptyList()
+        val unavailable = capabilityDiagnostic(target, "editor.navigate") != null
+        if (unavailable || workspaces.requireTarget(target.ref) is Result.Failure) return emptyList()
         return when (val found = clients.sourceRunEntries(source.snapshot(target.ref), source.selection)) {
             is Result.Failure -> emptyList()
             is Result.Success -> found.value.map { target to it.copy(declaration = source.pin(it.declaration)) }

@@ -54,6 +54,7 @@ internal class SargaWorkflowRequests(
     private val sourceLineage: SourceLineageReader,
 ) {
     private val projectViews = ProjectViewPages(workspaces, sourceLineage)
+    private val preparation = ActionPreparation(clients.project, workspaces, actionContext, sourceLineage)
 
     @JsonRequest("actions/context")
     fun actionContext(request: ActionContextSelection) = operations.read { actionContext.resolve(request) }
@@ -74,6 +75,17 @@ internal class SargaWorkflowRequests(
                 request.input.workspace,
             ) { Result.success(clients.project.refresh(request.input.workspace, request.input)) }
         }
+
+    @JsonRequest("project/prepareAction")
+    fun prepareAction(
+        request: WorkflowRequest<Confirmed<ActionPreparationSelection>>,
+    ): CompletableFuture<WorkflowReply<PreparedActionContext>> {
+        val selection = request.input.selection
+        val target = selection.candidate.target
+        return operations.run(request.progressToken, workspace = target?.workspace) {
+            preparation.start(selection, request.input.grant)
+        }
+    }
 
     @JsonRequest("project/select")
     fun selectTarget(request: TargetRef) = operations.read { workspaces.select(request) }
