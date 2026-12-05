@@ -14,6 +14,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
 import com.intellij.execution.executors.DefaultDebugExecutor
+import com.intellij.execution.impl.ConsoleViewImpl
 import com.intellij.execution.ui.RunContentManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.util.Disposer
@@ -38,7 +39,13 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 internal class IntellijManagedDebuggerTest : IntellijSdkPlatformTestCase() {
-    fun testAttachingThePackagedDebuggerKeepsTheExactBlenderRunAliveAfterDetach() {
+    fun testAttachingThePackagedDebuggerKeepsTheExactBlenderRunAliveAfterDetach() =
+        verifyManagedBlenderRun(detachBeforeExit = true)
+
+    fun testDebuggerDisplaysTheNativeTranslationAndClosesWhenBlenderExits() =
+        verifyManagedBlenderRun(detachBeforeExit = false)
+
+    private fun verifyManagedBlenderRun(detachBeforeExit: Boolean) {
         assumeTrue(
             "The installed Blender observation fixture requires macOS ARM64.",
             System.getProperty("os.name").startsWith("Mac") && System.getProperty("os.arch") == "aarch64",
@@ -50,9 +57,9 @@ internal class IntellijManagedDebuggerTest : IntellijSdkPlatformTestCase() {
         try {
             val workspace = Files.createDirectory(sandbox.resolve("lotus-ring"))
             val target = copyAuthoringInputs(source, workspace, sdk)
-            interact {
+            interact(120_000) {
                 withContext(Dispatchers.IO) {
-                    verifyDetach(target, workspace)
+                    verifyRun(target, workspace, detachBeforeExit)
                 }
             }
         } finally {
@@ -60,9 +67,10 @@ internal class IntellijManagedDebuggerTest : IntellijSdkPlatformTestCase() {
         }
     }
 
-    private suspend fun verifyDetach(
+    private suspend fun verifyRun(
         target: TargetRef,
         workspace: Path,
+        detachBeforeExit: Boolean,
     ) {
         SargaSdkAdapter().use { sdk ->
             val archive = buildArchive(sdk, target)
@@ -83,7 +91,7 @@ internal class IntellijManagedDebuggerTest : IntellijSdkPlatformTestCase() {
                 )
             val operation = sdk.launch(sdk.resolve(launch).value(), approval)
             try {
-                val run = observeRunningBlender(operation, target, workspace)
+                val run = observeRunningBlender(operation, target, workspace, detachBeforeExit)
                 val result = operation.completed()
                 assertEquals(run.id, result.roles.single().id)
                 assertTrue(
@@ -103,6 +111,7 @@ internal class IntellijManagedDebuggerTest : IntellijSdkPlatformTestCase() {
         operation: Operation<RunSession>,
         target: TargetRef,
         workspace: Path,
+        detachBeforeExit: Boolean,
     ): RunRef {
         val paused = AtomicReference<ProcessHandle>()
         try {
@@ -125,8 +134,12 @@ internal class IntellijManagedDebuggerTest : IntellijSdkPlatformTestCase() {
                 val run = checkNotNull(snapshot.snapshot).roles.single()
                 assertNotNull(run.sdkReview)
                 val child = owned.await()
-                detachDebugger(target, run, workspace)
-                assertTrue("Detaching IntelliJ must leave the reviewed Blender process alive.", child.isAlive)
+                inspectDebugger(target, run, workspace, child, detachBeforeExit)
+                if (detachBeforeExit) {
+                    assertTrue("Detaching IntelliJ must leave the reviewed Blender process alive.", child.isAlive)
+                } else {
+                    assertFalse("The original Blender process completed.", child.isAlive)
+                }
                 run
             }
         } finally {
@@ -155,10 +168,12 @@ internal class IntellijManagedDebuggerTest : IntellijSdkPlatformTestCase() {
                 .primary,
         )
 
-    private suspend fun detachDebugger(
+    private suspend fun inspectDebugger(
         target: TargetRef,
         run: RunRef,
         workspace: Path,
+        nativeProcess: ProcessHandle,
+        detachBeforeExit: Boolean,
     ) {
         val debugger = XDebuggerManager.getInstance(project)
         val content = RunContentManager.getInstance(project)
@@ -179,9 +194,11 @@ internal class IntellijManagedDebuggerTest : IntellijSdkPlatformTestCase() {
                 }
             }
             debuggerTab = withTimeout(10_000) { createdTab.await() }
-            withContext(Dispatchers.EDT) {
-                assertTrue(session.debugProcess is SargaDebugProcess)
-                session.stop()
+            assertTrue(withContext(Dispatchers.EDT) { session.debugProcess is SargaDebugProcess })
+            if (detachBeforeExit) {
+                withContext(Dispatchers.EDT) { session.stop() }
+            } else {
+                resumeAndObserveNativeOutput(session, nativeProcess)
             }
             withTimeout(25_000) {
                 while (child.isAlive) delay(25)
@@ -197,6 +214,28 @@ internal class IntellijManagedDebuggerTest : IntellijSdkPlatformTestCase() {
                         }
                     if (removed != true) Disposer.dispose(tab)
                 }
+            }
+        }
+    }
+
+    private suspend fun resumeAndObserveNativeOutput(
+        session: XDebugSessionImpl,
+        nativeProcess: ProcessHandle,
+    ) {
+        val console = withContext(Dispatchers.EDT) { session.consoleView as ConsoleViewImpl }
+        signal(nativeProcess, "-CONT")
+        withTimeout(25_000) {
+            while (true) {
+                val output =
+                    withContext(Dispatchers.EDT) {
+                        console.flushDeferredText()
+                        console.editor
+                            ?.document
+                            ?.text
+                            .orEmpty()
+                    }
+                if ("translation" in output && ".py" in output) break
+                delay(25)
             }
         }
     }
