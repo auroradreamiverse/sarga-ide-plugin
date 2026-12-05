@@ -51,7 +51,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACTQAAAkSCAIAAAB1OhHBAAAALWV
 |`ProjectClientApi`
 |Interface
 |`shared.contracts`
-|Exposes the open, import, target selection and creation interactions.
+|Exposes automatic project discovery, scoped preparation, target selection and creation.
 |`open(root: Uri) → Result<ProjectSnapshot>` +
 `refresh(workspace: WorkspaceRef, grant: ActionGrant) → Operation<ProjectSnapshot>` +
 `select(target: TargetRef) → Result<TargetModel>` +
@@ -68,8 +68,8 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACTQAAAkSCAIAAAB1OhHBAAAALWV
 
 === Open or create
 
-. Open the existing folder and read its configured dialect. Gradle import begins after the host supplies the workspace grant.
-. Forward the model import operation and its terminal snapshot to the host. Use the resulting workspace revision for queries and source-to-target mapping. Target selection resolves capabilities through the Project Model service and stores the selected target in its snapshot.
+. Open the existing folder and publish its declared targets and configured dialect through Project Model. Use this workspace revision for queries and source-to-target mapping. Preserve a matching target selection when the declarations refresh.
+. When a selected workflow requires Gradle model preparation, forward the trusted workspace grant and report its progress and terminal result through that workflow. Resolve the same target against the new snapshot and renew any review that depended on changed inputs.
 . Use the selected parent folder for a new project or the current project revision for a module or submodule. List the installed SDK's starters for the selected dialect. Review the selected starter and toolchain alongside the file and target manifest. On approval, return the verified path for a separate authorized import.
 . Close the workspace through Project Model so the current import and provider bindings are released.
 

@@ -52,6 +52,8 @@ VsCodeCreativeViews: "VsCodeCreativeViews" {
   "- asset(location, convert)": ""
   "- presentAsset(title, view)": ""
   "- storyboard(location, run)": ""
+  "+ projectStoryboards(workspace)": ""
+  "+ results(selection)": ""
   "- produceStoryboard(target, board)": ""
   "- media(location, render)": ""
   "- openNativeMedia(target, source)": ""
@@ -87,7 +89,7 @@ SargaRequests: "SargaRequests" {
 
 VsCodeRunDebugViews -> VsCodeTesting: "registers Testing"
 VsCodeRunDebugViews -> ReadOnlyViews: "shows receipts and inspection"
-VsCodeCreativeViews -> ReadOnlyViews: "graphs and previews"
+VsCodeCreativeViews -> ReadOnlyViews: "graphs, receipts, storyboard and animatic player"
 VsCodeDeliveryViews -> ReadOnlyViews: "provider receipts"
 VsCodeTesting -> SargaRequests: "discovers and runs tests"
 VsCodeRunDebugViews -> SargaRequests: "routes execution and inspection"

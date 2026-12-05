@@ -6,6 +6,7 @@ direction: down
 IntellijSourceFeatures: "IntellijSourceFeatures" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ projectOpened(project)": ""
   "+ fileOpened(project, file, clientStarter)": ""
 }
 
@@ -84,7 +85,7 @@ ScopeColor: "ScopeColor" {
   "+ color": ""
 }
 
-IntellijSourceFeatures -> SargaLspClientDescriptor: "starts"
+IntellijSourceFeatures -> SargaLspClientDescriptor: "starts for recognized content roots"
 SargaLspClientDescriptor -> SargaLspClient: "creates"
 SargaLspClient -> IntellijAdapter: "updates"
 IntellijAdapter -> SargaEditorHighlighterProvider: "refreshes mapped project files"

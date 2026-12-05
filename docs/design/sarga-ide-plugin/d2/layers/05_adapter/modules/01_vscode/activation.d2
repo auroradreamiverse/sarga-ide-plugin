@@ -30,7 +30,8 @@ VsCodeProjectActions: "VsCodeProjectActions" {
   "- create(kind, location)": ""
   "- starter(query)": ""
   "- reviewDetail(plan): starter, toolchain and file review": ""
-  "- importProject(location)": ""
+  "+ actionContext(selection)": ""
+  "+ selectTarget(location)": ""
 }
 
 SargaRequests: "SargaRequests" {
@@ -61,12 +62,13 @@ BreakpointEditor: "VS Code breakpoint editor" {
 }
 
 ExtensionManifest -> BreakpointEditor: "enables line breakpoints for Sarga language modes"
+ExtensionManifest -> VsCodeProjectActions: "contributes scoped Sarga commands"
 VsCodeAdapter -> VsCodeSourceFeatures: "starts and stops"
 VsCodeAdapter -> VsCodeProjectActions: "registers"
 VsCodeAdapter -> SargaRequests: "creates"
 VsCodeProjectActions -> VsCodeSourceFeatures: "resolves context"
-VsCodeProjectActions -> SargaRequests: "calls project workflows"
-VsCodeSourceFeatures -> LanguageClient: "owns"
+VsCodeProjectActions -> SargaRequests: "reads action context and calls project workflows"
+VsCodeSourceFeatures -> LanguageClient: "discovers projects and receives revisions"
 SargaRequests -> LanguageClient: "routes requests"
 
 ScaffoldChoice: "ScaffoldChoice" {
