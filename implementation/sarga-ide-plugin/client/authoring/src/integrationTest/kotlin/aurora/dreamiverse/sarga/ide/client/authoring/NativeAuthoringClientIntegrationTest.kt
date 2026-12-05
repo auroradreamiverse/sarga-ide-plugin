@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.client.authoring
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoringClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CompletionResult
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditorActionSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
@@ -67,6 +68,41 @@ class NativeAuthoringClientIntegrationTest {
     fun offersUnrealTemplateOnlyWhenTheSelectedProfileProvidesItsPrerequisite() {
         verifyProfileCompletion("enabled", true)
         verifyProfileCompletion("disabled", false)
+    }
+
+    @Test
+    fun previewsAnUnsavedCourseMemberWithoutChangingEitherFile() {
+        val saved = scene()
+        val draft =
+            saved.copy(
+                version = saved.version + 1,
+                text = "package example\nabstract class CourseLighting : LightingCue {}",
+            )
+        val peerUri = Path.of(saved.uri).resolveSibling("LightingCue.sarga").toUri()
+        val peer = saved.copy(uri = peerUri, text = "package example\ninterface LightingCue { fun exposure(): Int }")
+        SargaSdkAdapter().use { sdk ->
+            val client = AuthoringClient(AnalysisService(sdk), CompletionService())
+            success(client.update(draft))
+            success(client.update(peer))
+            val query = SourceQuery(draft, "generateMembers", null, null, null, null)
+            val context = success(client.editContext(query))
+            val candidate = context.editCandidates.single { it.label == "exposure" }
+            assertEquals(draft, context.source)
+            assertEquals(draft.version, candidate.source.revision)
+            val selection = EditorActionSelection(typeSymbolId = candidate.symbolId, memberIds = listOf(candidate.id))
+            val edit = success(client.edit(query.copy(selection = candidate.source.range, actionSelection = selection)))
+            assertTrue(
+                edit.changes
+                    .single()
+                    .replacement
+                    .contains("override fun exposure(): Int"),
+            )
+            assertEquals(saved.text, Files.readString(Path.of(saved.uri)))
+            assertFalse(Files.exists(Path.of(peerUri)))
+
+            client.close(peer)
+            assertFalse(success(client.editContext(query)).editCandidates.any { it.id == candidate.id })
+        }
     }
 
     private fun verifyProfileCompletion(
