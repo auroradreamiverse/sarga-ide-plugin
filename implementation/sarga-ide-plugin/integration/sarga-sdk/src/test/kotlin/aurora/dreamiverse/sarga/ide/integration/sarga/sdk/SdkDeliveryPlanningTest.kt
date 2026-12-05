@@ -183,5 +183,20 @@ class SdkDeliveryPlanningTest {
         assertEquals(expectedMessage, error.message)
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = [".", "..", "subpackage/plan.jar", "subpackage\\plan.jar"])
+    fun rejectsAPackageNameThatCouldLeaveTheSelectedExportDirectory(name: String) {
+        val selected = planning.decodeChannel(scope, request.target, channelRow(recorded))
+        val row = recorded.items("packages").single() as ObjectNode
+        row.put("artifactName", name)
+
+        val error =
+            assertThrows(IllegalArgumentException::class.java) {
+                planning.decodePlan(scope, request, selected, "export", "jvm", recorded)
+            }
+
+        assertEquals("Sarga returned a nonportable delivery file name.", error.message)
+    }
+
     private fun channelRow(row: ObjectNode): ObjectNode = row.required("channel") as ObjectNode
 }

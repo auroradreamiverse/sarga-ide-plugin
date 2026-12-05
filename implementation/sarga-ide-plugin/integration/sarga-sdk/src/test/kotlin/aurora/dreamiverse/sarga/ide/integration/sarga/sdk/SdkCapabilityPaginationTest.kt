@@ -146,6 +146,79 @@ class SdkCapabilityPaginationTest {
         assertTrue("editor.edits.preview.format" in available.available)
     }
 
+    @ParameterizedTest
+    @CsvSource(
+        "schema version,Sarga returned availability for an incompatible contract or a different selection.",
+        "scope revision,Sarga returned availability for an incompatible contract or a different selection.",
+        "consistent but foreign facts,Sarga returned project facts for a different selection.",
+        "wrong action shape,Sarga returned invalid editor action capability records.",
+        "duplicate supported action,Sarga repeated availability for editor.edits.preview.rename.",
+        "duplicate unavailable action,Sarga repeated availability for editor.edits.preview.rename.",
+    )
+    fun refusesCapabilityDataThatCannotIdentifyTheCurrentCourseEditor(
+        reason: String,
+        expected: String,
+    ) {
+        val edit = record(pages.first())
+        val features = edit.required("features") as ObjectNode
+        when (reason) {
+            "schema version" -> {
+                edit.put("contractVersion", 2)
+            }
+
+            "scope revision" -> {
+                (edit.required("effectiveScope") as ObjectNode).put("revision", "other")
+            }
+
+            "consistent but foreign facts" -> {
+                pages.forEach { page ->
+                    (page.required("projectFacts") as ObjectNode).put("targetId", ":other")
+                }
+            }
+
+            "wrong action shape" -> {
+                features.putObject("actions")
+            }
+
+            else -> {
+                val actions = features.withArray("actions")
+                val rename = actions.single { sdkIdeText(it, "kind") == "rename" } as ObjectNode
+                if (reason == "duplicate unavailable action") {
+                    rename.put("state", "unsupported")
+                    rename.putArray("prerequisites")
+                }
+                actions.add(rename.deepCopy())
+            }
+        }
+        queuePages()
+
+        val failure = assertThrows(IllegalArgumentException::class.java) { requests.capabilities(operationIds) }
+
+        assertEquals(expected, failure.message)
+    }
+
+    @Test
+    fun rejectsAnUnknownDebuggerAvailabilityStateRatherThanOfferingAttach() {
+        record(pages[1]).put("state", "queued")
+        queuePages()
+
+        val failure = assertThrows(IllegalStateException::class.java) { requests.capabilities(operationIds) }
+
+        assertEquals("Sarga returned an unknown availability state for debug.attach.", failure.message)
+    }
+
+    @Test
+    fun retainsTheEditorCapabilityWhenAnOlderSdkDoesNotEnumerateItsActions() {
+        val edit = record(pages.first())
+        (edit.required("features") as ObjectNode).remove("actions")
+        queuePages()
+
+        val capability = (requests.capabilities(operationIds) as Result.Success).value
+
+        assertTrue("editor.edits.preview" in capability.available)
+        assertTrue(capability.available.none { it.startsWith("editor.edits.preview.") })
+    }
+
     @Test
     fun propagatesAnExpiredContinuationWithoutReturningAPartialSelection() {
         replay.respond("capabilities.list", pages.first())

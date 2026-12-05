@@ -82,6 +82,43 @@ class SdkNativeBuildReportTest {
         assertNull(reader.read(file, artefactDigest(file)))
     }
 
+    @Test
+    fun withholdsCookedFilesWhenTheReportedOutputRootIsAnAlias() {
+        val workspace = Files.createDirectory(temporary.toRealPath().resolve("Course"))
+        val volume = Files.createDirectory(workspace.resolve("dist"))
+        val cooked = Files.createFile(volume.resolve("Course-Mac.pak"))
+        val alias = Files.createSymbolicLink(workspace.resolve("other-dist"), volume)
+        val report = metadata().put("outputRoot", alias.toUri().toASCIIString())
+        report
+            .putArray("cookedFiles")
+            .addObject()
+            .put("uri", alias.resolve(cooked.fileName).toUri().toASCIIString())
+            .put("container", "pak")
+        val file = write(report)
+
+        val read = checkNotNull(SdkNativeBuildReport(workspace, ENGINE).read(file, artefactDigest(file)))
+
+        assertNull(read.outputRoot)
+        assertTrue(read.files.isEmpty())
+    }
+
+    @Test
+    fun retainsOnlyCookedFilesThatStillExistInsideTheReportedRoot() {
+        val workspace = Files.createDirectory(temporary.toRealPath().resolve("Course"))
+        val volume = Files.createDirectory(workspace.resolve("dist"))
+        val missing = volume.resolve("deleted-2-Course-Mac.ucas")
+        val fallback = Files.createFile(volume.resolve("pakchunk2-Course-Mac.utoc"))
+        val report = metadata().put("outputRoot", volume.toUri().toASCIIString())
+        val files = report.putArray("cookedFiles")
+        files.addObject().put("uri", missing.toUri().toASCIIString()).put("container", "ioStoreContainer")
+        files.addObject().put("uri", fallback.toUri().toASCIIString()).put("container", "ioStoreTable")
+        val file = write(report)
+
+        val read = checkNotNull(SdkNativeBuildReport(workspace, ENGINE).read(file, artefactDigest(file)))
+
+        assertEquals(listOf(fallback.toUri()), read.files.map { it.uri })
+    }
+
     private fun metadata(): ObjectNode =
         sdkIdeJson
             .createObjectNode()

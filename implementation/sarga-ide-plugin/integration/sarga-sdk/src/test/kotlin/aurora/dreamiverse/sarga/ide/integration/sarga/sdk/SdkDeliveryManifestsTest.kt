@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -98,6 +100,41 @@ class SdkDeliveryManifestsTest {
                 reply(invalid).deliveryManifests(":course", listOf(chunk, packageOf(invalid)))
             }
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["1.5", "9223372036854775808", "9007199254740992"])
+    fun rejectsByteSizesThatCannotBeReadExactlyAcrossEditors(size: String) {
+        val chunk = packagedCourseChunk()
+        val release = manifest(chunk, "application", "1.0", null)
+        val content = release.path("content").single() as ObjectNode
+        content.set<ObjectNode>("byteSize", mapper.readTree(size))
+
+        val failure =
+            assertThrows(IllegalArgumentException::class.java) {
+                reply(release).deliveryManifests(":course", listOf(chunk, packageOf(release)))
+            }
+
+        assertEquals("Sarga returned an invalid content byte size.", failure.message)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["chunkId", "receiptId"])
+    fun refusesManifestContentWithAnAmbiguousChunkOrReceipt(field: String) {
+        val chunk = packagedCourseChunk()
+        val release = manifest(chunk, "application", "1.0", null)
+        val content = release.withArray("content")
+        val second = (content.single() as ObjectNode).deepCopy()
+        val other = if (field == "chunkId") "receiptId" else "chunkId"
+        second.put(other, "another-course-map")
+        content.add(second)
+
+        val failure =
+            assertThrows(IllegalArgumentException::class.java) {
+                reply(release).deliveryManifests(":course", listOf(chunk, packageOf(release)))
+            }
+
+        assertEquals("Sarga returned an empty or ambiguous delivery content list.", failure.message)
     }
 
     private fun packagedCourseChunk(): DeliveryPackage {

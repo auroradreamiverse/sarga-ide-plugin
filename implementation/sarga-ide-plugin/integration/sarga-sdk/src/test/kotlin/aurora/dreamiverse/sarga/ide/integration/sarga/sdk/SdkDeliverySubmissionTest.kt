@@ -310,6 +310,30 @@ class SdkDeliverySubmissionTest {
         assertEquals(2L, replay.requestCount())
     }
 
+    @Test
+    fun keepsAnExpiredProviderReviewFromStartingPublication() {
+        replay.fail("delivery.submit", "DELIVERY_PLAN_STALE")
+
+        val end = submission.submit(plan, approved()).events().use { it.toList().last() }
+
+        assertEquals(OperationPhase.FAILED, end.phase)
+        assertEquals("DELIVERY_PLAN_STALE", (end.terminal as Result.Failure).diagnostics.single().code)
+        assertEquals(emptyList<ArtefactRef>(), end.outputs)
+        assertEquals(1L, replay.requestCount())
+        assertEquals("ide-course-approval", sdkIdeText(replay.payload(0), "idempotencyKey"))
+    }
+
+    @Test
+    fun requiresTheSavedDeliveryProjectToStillBeAvailableBeforeReadingProviderStatus() {
+        val retained = recorded()
+        Files.delete(replay.scope.root.resolve("sarga.project.json"))
+
+        val result = submission.status(retained) as Result.Failure
+
+        assertEquals("sdk.unsupported", result.diagnostics.single().code)
+        assertEquals(0L, replay.requestCount())
+    }
+
     private fun approved() =
         ActionGrant(replay.target.workspace, "delivery.submit", true, plan.approvalFingerprint, "Review Course export")
 

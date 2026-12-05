@@ -224,5 +224,35 @@ class SdkDeliveryDiscoveryTest {
         assertEquals(reads, replay.requestCount())
     }
 
+    @ParameterizedTest
+    @CsvSource("receipts.open,RECEIPT_NOT_FOUND", "delivery.channels.list,DELIVERY_PROFILE_UNAVAILABLE")
+    fun preservesTheSdkDenialBeforeAChannelCanBeReviewed(
+        operation: String,
+        code: String,
+    ) {
+        if (operation == "delivery.channels.list") replay.respond("receipts.open", archive)
+        replay.fail(operation, code)
+
+        val rejected = planning.prepare(request) as Result.Failure
+
+        assertEquals(code, rejected.diagnostics.single().code)
+        assertEquals(if (operation == "receipts.open") 1L else 2L, replay.requestCount())
+    }
+
+    @Test
+    fun retainsAChannelDeclaredForTheWholeTargetWhenTheCourseArchiveIsPinned() {
+        channelRow(channels).remove("variantId")
+        (review.required("channel") as ObjectNode).remove("variantId")
+        replay.respond("receipts.open", archive)
+        replay.respond("delivery.channels.list", channels)
+        replay.respond("delivery.plan", review)
+
+        val planned = (planning.prepare(request) as Result.Success).value
+
+        assertEquals("jvm", planned.native?.variantId)
+        assertEquals("course-local", planned.channel.id)
+        assertEquals("jvm", sdkIdeText(replay.payload(1), "variantId"))
+    }
+
     private fun channelRow(page: JsonNode): ObjectNode = page.items("items").single() as ObjectNode
 }

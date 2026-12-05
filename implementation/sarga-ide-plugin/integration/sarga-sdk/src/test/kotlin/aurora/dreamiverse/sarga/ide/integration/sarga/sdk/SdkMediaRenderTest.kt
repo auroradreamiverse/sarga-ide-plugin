@@ -385,6 +385,51 @@ class SdkMediaRenderTest {
         }
     }
 
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    @ParameterizedTest
+    @ValueSource(strings = ["produced", "reused"])
+    fun publishesAnObservedArrivalFrameUnderItsOwningRenderOperation(state: String) {
+        SdkRequestReplay(root, "boards").use { replay ->
+            val frame = arrival()
+            val source = frame.request.source.copy(target = replay.target)
+            val request = frame.request.copy(target = replay.target, source = source)
+            val owner = sdkIdeText(frame.receipt, "operationId")
+            val nativeId = if (state == "produced") owner else "arrival-render-second-review"
+            val admission =
+                sdkIdeJson.createObjectNode().put("status", "accepted").put("operationId", nativeId)
+            admission
+                .putObject("result")
+                .put("operationId", nativeId)
+                .put("hostGeneration", "recorded-sdk-host")
+                .put("admittedRevision", "reviewed-interval")
+            replay.records("media.render", listOf(admission), 0)
+
+            val native =
+                checkNotNull(javaClass.getResourceAsStream("/sdk-storyboard-production/arrival-cutscene-observe.json"))
+                    .use { sdkIdeJson.readTree(it).map { record -> record as ObjectNode } }
+            native.forEach { it.put("operationId", nativeId) }
+            val result = terminal(frame, state)
+            native.last().set<ObjectNode>("result", result)
+            replay.records("operation.observe", native, 0)
+            val render = SdkMediaRender(replay.scope, replay.requests, request, frame.range)
+            val sourceView = sourceView(source, frame.selection.graphRevision)
+            val operation = SdkOperation<RenderResult>("render-reviewed-arrival") { render.run(this, sourceView) }
+
+            val events = operation.events().use { it.toList() }
+            val end = events.last()
+            val outcome = (end.terminal as Result.Success).value.frameOutcomes.single()
+
+            assertEquals(OperationPhase.COMPLETED, end.phase)
+            assertEquals(state, outcome.state)
+            assertEquals(frame.range, outcome.range)
+            assertEquals(checkNotNull(outcome.receipt), end.outputs.single())
+            assertEquals(owner, outcome.receipt?.nativeOperationId)
+            assertEquals(sdkIdeText(frame.receipt, "digest"), outcome.receipt?.identity)
+            assertTrue(events.any { it.stage == "cutscene" && it.phase == OperationPhase.RUNNING })
+            assertPinnedRenderRequest(replay.payload(0), source, frame.selection, frame.range)
+        }
+    }
+
     private fun assertPinnedRenderRequest(
         payload: JsonNode,
         source: ArtefactRef,
