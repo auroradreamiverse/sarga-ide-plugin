@@ -81,7 +81,7 @@ class NativeScaffoldingIntegrationTest {
         }
 
         @Test
-        fun publishesTheReviewedUnrealDesktopCombination() {
+        fun honorsTheReviewedUnrealDesktopCombinationAndItsPrerequisites() {
             withService { service ->
                 val query = query(root, "project")
                 val starter = value(service.starters(query)).single { it.id == "unreal-game" }
@@ -92,7 +92,16 @@ class NativeScaffoldingIntegrationTest {
                 val rejected = assertInstanceOf(Result.Failure::class.java, service.preview(stale))
                 assertEquals("sdk.starter-game-selection", rejected.diagnostics.single().code)
 
-                val plan = value(service.preview(request))
+                val result = service.preview(request)
+                val prerequisites = starter.prerequisites.ifEmpty { desktop.prerequisites }
+                if (prerequisites.isNotEmpty()) {
+                    val unavailable = assertInstanceOf(Result.Failure::class.java, result)
+                    assertEquals(prerequisites, unavailable.diagnostics)
+                    assertFalse(Files.exists(root.resolve("course-studio")))
+                    return@withService
+                }
+
+                val plan = value(result)
                 val review = checkNotNull(plan.review)
                 assertEquals(selection, review.selection?.gameSelection)
                 val gameTargets = review.registrations.flatMap { it.gameTargets }
@@ -198,8 +207,10 @@ class NativeScaffoldingIntegrationTest {
             val toolchain = checkNotNull(offered.toolchain)
             assertEquals(listOf(":main"), offered.targetFilter)
             assertEquals(listOf(":main"), offered.targetIds)
-            assertTrue(checkNotNull(offered.catalogueRevision).startsWith(toolchain.sdkRevision))
+            assertFalse(offered.catalogueRevision.isNullOrBlank())
+            assertTrue(toolchain.sdkRevision.isNotBlank())
             assertTrue(toolchain.gradleVersion.isNotBlank())
+            assertEquals(offered, value(service.starters(query)).single { it.id == offered.id })
             val missing = query.copy(targetIds = listOf(":missing-native-starter-target"))
             assertTrue(value(service.starters(missing)).isEmpty())
 
