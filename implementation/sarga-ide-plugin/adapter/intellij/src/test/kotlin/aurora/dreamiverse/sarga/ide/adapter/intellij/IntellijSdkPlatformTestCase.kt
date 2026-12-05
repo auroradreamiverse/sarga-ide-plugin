@@ -3,10 +3,15 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import com.intellij.execution.Executor
+import com.intellij.execution.ui.RunContentDescriptor
+import com.intellij.execution.ui.RunContentManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.testFramework.replaceService
 import com.intellij.ui.UiInterceptors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +82,22 @@ internal abstract class IntellijSdkPlatformTestCase : BasePlatformTestCase() {
         listOf("course-descriptor.splan", "course-package-preview.splan").forEach { name ->
             Files.copy(source.resolve(plans).resolve(name), target.resolve(name))
         }
+    }
+
+    protected fun captureRunConsoles(present: (RunContentDescriptor) -> Unit) {
+        val manager = RunContentManager.getInstance(project)
+        // Platform test mode skips opening Run tabs. Capture the real console at the presentation boundary.
+        val capture =
+            object : RunContentManager by manager {
+                override fun showRunContent(
+                    executor: Executor,
+                    descriptor: RunContentDescriptor,
+                ) {
+                    Disposer.register(testRootDisposable, descriptor)
+                    present(descriptor)
+                }
+            }
+        project.replaceService(RunContentManager::class.java, capture, testRootDisposable)
     }
 
     protected fun select(

@@ -2,17 +2,14 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
-import com.intellij.execution.Executor
 import com.intellij.execution.testframework.sm.runner.ui.SMTRunnerConsoleView
 import com.intellij.execution.ui.RunContentDescriptor
-import com.intellij.execution.ui.RunContentManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.testFramework.replaceService
 import com.intellij.util.ui.UIUtil
 import java.nio.file.Path
 
@@ -21,19 +18,7 @@ internal class IntellijTestRunnerTest : IntellijSdkPlatformTestCase() {
 
     override fun setUp() {
         super.setUp()
-        val manager = RunContentManager.getInstance(project)
-        // IntelliJ skips opening Run tabs in platform test mode. Capture the real console at that boundary.
-        val capture =
-            object : RunContentManager by manager {
-                override fun showRunContent(
-                    executor: Executor,
-                    descriptor: RunContentDescriptor,
-                ) {
-                    Disposer.register(testRootDisposable, descriptor)
-                    presented.add(descriptor)
-                }
-            }
-        project.replaceService(RunContentManager::class.java, capture, testRootDisposable)
+        captureRunConsoles { presented.add(it) }
     }
 
     fun testApprovedNativeCellAppearsAsPassedInTheTestRunner() {
