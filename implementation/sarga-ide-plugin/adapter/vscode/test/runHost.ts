@@ -1,4 +1,5 @@
 import { verifyAuthoringHost } from "./runAuthoringHost";
+import { verifyTestControllerHost } from "./runTestControllerHost";
 import { execFile } from "node:child_process";
 import { access, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -59,6 +60,7 @@ async function main(): Promise<void> {
             extensionTestsEnv: { SARGA_TEST_EDITOR_PORT_FILE: join(user, "DevToolsActivePort") },
             launchArgs: [workspace, ...isolated, "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0"],
         });
+        await verifyTestControllerHost(profile, vscodeExecutablePath, extension, kotlin);
         const sdk = process.env.SARGA_SDK_EXECUTABLE;
         if (sdk && process.env.SARGA_HOME) await verifyAuthoringHost(profile, vscodeExecutablePath, extension, sdk);
     } finally {

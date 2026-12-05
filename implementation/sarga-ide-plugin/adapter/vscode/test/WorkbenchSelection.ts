@@ -61,6 +61,21 @@ export async function fillInputBox(portFile: string, title: string, value: strin
     await select(portFile, expression, `input box "${title}"`);
 }
 
+export async function assertTestExplorerItem(
+    portFile: string, label: string, state?: "failed" | "passed", absent?: string,
+): Promise<void> {
+    const expression = `(() => {
+        const rows = [...document.querySelectorAll('.test-explorer-tree .monaco-list-row')]
+            .filter(row => row.getBoundingClientRect().width);
+        const labelOf = row => row.querySelector('.label')?.firstChild?.textContent?.trim();
+        if (${JSON.stringify(absent ?? "")} && rows.some(row => labelOf(row) === ${JSON.stringify(absent ?? "")})) return false;
+        const item = rows.find(row => labelOf(row) === ${JSON.stringify(label)});
+        const state = ${JSON.stringify(state ?? "")};
+        return !!item && (!state || !!item.querySelector('.computed-state.codicon-testing-' + state + '-icon'));
+    })()`;
+    await select(portFile, expression, `Test Explorer item "${label}"${state ? ` (${state})` : ""}`);
+}
+
 async function select(portFile: string, expression: string, selection: string): Promise<void> {
     const socketAddress = await workbenchDebugger(portFile);
     const socket = new WebSocket(socketAddress);

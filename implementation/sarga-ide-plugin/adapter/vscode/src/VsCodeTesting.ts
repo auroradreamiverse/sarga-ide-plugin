@@ -13,8 +13,8 @@ export class VsCodeTesting implements vscode.Disposable {
     private readonly outcomes = new Map<string, readonly TestCaseResult[]>();
 
     constructor(
-        private readonly projects: VsCodeProjectActions,
-        private readonly requests: SargaRequests,
+        private readonly projects: Pick<VsCodeProjectActions, "activeTarget">,
+        private readonly requests: Pick<SargaRequests, "command" | "read" | "run">,
         private readonly output: vscode.LogOutputChannel,
     ) {
         this.controller.refreshHandler = async () => {
