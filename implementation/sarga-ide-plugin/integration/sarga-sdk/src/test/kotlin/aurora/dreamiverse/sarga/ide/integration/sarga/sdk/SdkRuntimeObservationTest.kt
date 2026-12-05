@@ -22,6 +22,7 @@ import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
@@ -78,6 +79,32 @@ class SdkRuntimeObservationTest {
         assertEquals(query.topics, result.availableTopics)
         val refused = selected.read(query.copy(topics = setOf("unqualified-topic"))) as Result.Failure
         assertEquals("sdk.runtime-topic", refused.diagnostics.single().code)
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "'', trace|unreal-log",
+        "'bookmark,log', trace|unreal-log|unreal-insights",
+        "'bookmark,frame,log,screenshot', trace|unreal-log|unreal-insights|unreal-frame",
+    )
+    fun keepsLegacyCourseCapturesWithinTheSelectedDesktopTraceProfile(
+        channels: String,
+        expected: String,
+    ) {
+        val sample = recorded("/sdk-batch/course-runtime-observation.json")
+        sample.put("mode", "live").remove("captureOptions")
+        val settings = sample.required("effectiveSettings") as ObjectNode
+        if (channels.isEmpty()) {
+            settings.remove("unrealTraceChannels")
+        } else {
+            settings.put("unrealTraceChannels", channels)
+        }
+        val (query, selected) = selection(sample)
+
+        val result = selected.decode(query, query.topics, sample)
+        assertEquals(expected.split('|'), result.captureKinds)
+        assertEquals("/Game/Course", result.world)
+        assertNull(result.captureReviewRevisions)
     }
 
     @ParameterizedTest

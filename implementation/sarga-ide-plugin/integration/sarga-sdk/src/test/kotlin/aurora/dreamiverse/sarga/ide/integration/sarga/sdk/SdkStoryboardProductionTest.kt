@@ -181,6 +181,37 @@ class SdkStoryboardProductionTest {
         assertTrue(!wire.payload(1).has("sequenceId"))
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun keepsLegacyApprovalBoundToTheArrivalShotOrWholeBoard(wholeBoard: Boolean) {
+        val original = fixture.request("animatic")
+        val shot = original.action.shotId.takeUnless { wholeBoard }
+        val action = original.action.copy(shotId = shot, review = null)
+        val rows = storyboardRecords("arrival-animatic-observe.json")
+        val result = rows.last().required("result") as ObjectNode
+        result.remove("actionRevision")
+        if (wholeBoard) {
+            for (row in rows) {
+                for (receipt in row.items("receipts")) {
+                    (receipt.get("board") as? ObjectNode)?.remove("shotId")
+                }
+            }
+            (result.items("shots").single() as ObjectNode).putNull("shotId")
+        }
+        fixture.observe("animatic", rows)
+
+        val finished = produce(original.copy(action = action)).last()
+        val output = (finished.terminal as Result.Success).value.single()
+        assertEquals(mediaReceipt(rows.last()).required("receiptId").asText(), output.receiptId)
+        val sent = wire.payload(1)
+        assertEquals(listOfNotNull(shot), sent.strings("shotIds"))
+        assertEquals(action.id, sdkIdeText(sent.required("review"), "planId"))
+        assertEquals(action.revision, sdkIdeText(sent.required("review"), "planRevision"))
+        for (field in listOf("entryIds", "sequenceId", "actionRevision")) {
+            assertTrue(!sent.has(field))
+        }
+    }
+
     @Test
     fun doesNotOfferNativeLogsAsStoryboardMedia() {
         val request = fixture.request("animatic")

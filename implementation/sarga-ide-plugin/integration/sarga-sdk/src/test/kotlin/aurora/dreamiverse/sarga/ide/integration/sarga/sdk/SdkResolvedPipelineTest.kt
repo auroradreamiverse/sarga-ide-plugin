@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
@@ -18,7 +19,9 @@ import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
+import java.nio.file.Files
 import java.nio.file.Path
 
 @EnabledOnOs(OS.LINUX, OS.MAC)
@@ -107,6 +110,95 @@ class SdkResolvedPipelineTest {
 
         assertEquals("Sarga resolved a different pipeline profile.", failure.message)
         assertEquals(selected.profile, sdkIdeText(replay.payload(0), "profileId"))
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "graph revision,pipeline.graph-changed",
+        "source revision,pipeline.graph-changed",
+        "unreviewed stage,pipeline.stage",
+        "missing input,pipeline.inputs",
+        "foreign input,pipeline.input-target",
+        "unregistered input,pipeline.input-receipt",
+        "unavailable receipt,ARTEFACT_RECEIPT_MISSING",
+    )
+    fun refusesToRunAChangedBlenderGraphOrUnverifiedStageInput(
+        change: String,
+        diagnostic: String,
+    ) {
+        replay.respond(GRAPH, reviewedRunPage())
+        val reviewed = request.copy(graphRevision = sdkIdeText(page, "graphRevision"))
+        val render = reviewed.copy(stageId = "render-review/render")
+        val input = request.pipeline.copy(format = "sarga.blender.native-asset-bundle", receiptId = "retained-scene")
+        val selected =
+            when (change) {
+                "graph revision" -> {
+                    reviewed.copy(graphRevision = "old-graph")
+                }
+
+                "source revision" -> {
+                    reviewed
+                }
+
+                "unreviewed stage" -> {
+                    reviewed.copy(stageId = "unreviewed")
+                }
+
+                "missing input" -> {
+                    render
+                }
+
+                "foreign input" -> {
+                    render.copy(inputBindings = mapOf("native-dependencies[0]" to input.copy(target = null)))
+                }
+
+                "unregistered input" -> {
+                    render.copy(inputBindings = mapOf("native-dependencies[0]" to input.copy(receiptId = null)))
+                }
+
+                else -> {
+                    replay.fail("receipts.open", diagnostic)
+                    render.copy(inputBindings = mapOf("native-dependencies[0]" to input))
+                }
+            }
+
+        assertEquals(diagnostic, runFailure(selected) { change != "source revision" })
+        assertEquals(if (change == "unavailable receipt") 2L else 1L, replay.requestCount())
+    }
+
+    @Test
+    fun presentsOnlyTheReviewedCameraStageWhenNativeAdmissionIsRefused() {
+        replay.respond(GRAPH, reviewedRunPage())
+        replay.fail("pipeline.start", "PIPELINE_PROFILE_UNAVAILABLE")
+        val revision = sdkIdeText(page, "graphRevision")
+        val selected = request.copy(stageId = "build-camera/materialize", graphRevision = revision)
+
+        assertEquals("PIPELINE_PROFILE_UNAVAILABLE", runFailure(selected) { true })
+        val sent = replay.payload(1)
+        assertEquals(":review-frame", sdkIdeText(sent, "pipelineRef"))
+        assertEquals("build-camera/materialize", sdkIdeText(sent, "stageId"))
+        assertEquals(revision, sdkIdeText(sent.required("review"), "planRevision"))
+        assertTrue(sent.required("inputBindings").isEmpty)
+    }
+
+    private fun reviewedRunPage(): ObjectNode {
+        replay.announceSession("recorded-pipeline-owner")
+        val scope = replay.scope
+        Files.writeString(scope.root.resolve("sarga.project.json"), """{"targets":[{"id":":main"}]}""")
+        val requests = replay.channel.ideAt(scope.root).projectRequests(scope.target)
+        return page.deepCopy().set("scope", sdkIdeJson.valueToTree(requests.exportScope.second))
+    }
+
+    private fun runFailure(
+        selected: PipelineRequest,
+        sourceCurrent: () -> Boolean,
+    ): String {
+        val operation =
+            SdkOperation<PipelineRun>("pipeline") {
+                resolved.run(replay.scope, selected, this, sourceCurrent)
+            }
+        val terminal = operation.events().use { it.toList().last().terminal }
+        return (terminal as Result.Failure).diagnostics.single().code
     }
 
     @ParameterizedTest

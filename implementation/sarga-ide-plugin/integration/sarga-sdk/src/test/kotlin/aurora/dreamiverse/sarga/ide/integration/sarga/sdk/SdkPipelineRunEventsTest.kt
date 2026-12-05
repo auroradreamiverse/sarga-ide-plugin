@@ -74,6 +74,24 @@ class SdkPipelineRunEventsTest {
     }
 
     @Test
+    fun keepsOnlyTheIndividuallyReviewedSceneSettingsOutput() {
+        val stage = "capture-scene-settings/materialize"
+        val completion = records.last().deepCopy()
+        val result = completion.required("result") as ObjectNode
+        val reviewed = result.items("stages").single { sdkIdeText(it, "stageId") == stage }
+        result.putArray("stages").add(reviewed)
+        val events = records.dropLast(1).filter { sdkIdeText(it, "stageId") == stage } + listOf(completion)
+
+        val terminal = observe(events, selectedStage = stage).last()
+        val run = (terminal.terminal as Result.Success).value
+        val receipt = run.stageReceipts.getValue(stage).single()
+        assertEquals(mapOf(stage to OperationPhase.COMPLETED), run.states)
+        assertEquals(listOf(receipt), terminal.outputs)
+        assertEquals(listOf(stage), run.receiptLineage.map { it.stageId })
+        assertEquals(native, receipt.nativeOperationId)
+    }
+
+    @Test
     fun retainsVerifiedPredecessorsWhenTheRebuiltSceneFails() {
         val recovery = recorded("blender-recovery-observe.json")
         val run = sdkIdeText(recovery.last().required("result"), "runId")
