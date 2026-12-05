@@ -914,6 +914,7 @@ internal enum class IncompleteAttachment {
 internal class NativeDebugFixture(
     val request: DebugRequest,
     private val location: SourceSpan,
+    private val additionalControls: ((DebugSnapshot, DebugCommand) -> DebugSnapshot)? = null,
 ) : SdkDebugAccess {
     val watching = CountDownLatch(1)
     val replacements = mutableListOf<List<BreakpointSpec>>()
@@ -1025,7 +1026,11 @@ internal class NativeDebugFixture(
                 current = current.copy(mode = "running", revision = current.revision + 1, frames = emptyList(),
                     stoppedThreadId = null, stopReason = null, allThreadsStopped = false)
             }
-            else -> error("Unexpected native command ${command.action}")
+
+            else -> {
+                val control = checkNotNull(additionalControls) { "Unexpected native command ${command.action}" }
+                current = control(current, command)
+            }
         }
         return Result.success(current)
     }

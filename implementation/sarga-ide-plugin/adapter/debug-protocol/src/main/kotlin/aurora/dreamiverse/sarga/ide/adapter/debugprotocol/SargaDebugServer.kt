@@ -10,9 +10,11 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ExecutionClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationEvent
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import org.eclipse.lsp4j.debug.CancelArguments
 import org.eclipse.lsp4j.debug.Capabilities
 import org.eclipse.lsp4j.debug.CapabilitiesEventArguments
@@ -86,8 +88,7 @@ internal class SargaDebugServer(
     private var variableTypes = false
     private var configured = false
     private var closed = false
-    private var ownsLaunch = false
-    private var usesEditorOwner = false
+    private var ownership = RunOwnership.ATTACHED
     private var pending: DapStartup? = null
     private var snapshot: DebugSnapshot? = null
     private var observation: Operation<DebugSnapshot>? = null
@@ -127,8 +128,8 @@ internal class SargaDebugServer(
             } catch (failure: IllegalArgumentException) {
                 return CompletableFuture.failedFuture(badRequest(failure.message.orEmpty()))
             }
-        return start("Launch Sarga game", true) {
-            usesEditorOwner = existing != null
+        val owner = if (existing == null) RunOwnership.ADAPTER else RunOwnership.EDITOR
+        return start("Launch Sarga game", owner) {
             if (existing != null) {
                 adoption.adopt(existing)
             } else {
@@ -138,44 +139,30 @@ internal class SargaDebugServer(
         }
     }
 
-    override fun attach(args: Map<String, Any>): CompletableFuture<Void?> = start("Attach to Sarga run", false) {
-        execution.attach(selection.attach(args))
-    }
+    override fun attach(args: Map<String, Any>): CompletableFuture<Void?> =
+        start("Attach to Sarga run", RunOwnership.ATTACHED) { execution.attach(selection.attach(args)) }
 
-    private fun start(title: String, ownsRun: Boolean, start: () -> Operation<DebugSnapshot>): CompletableFuture<Void?> {
+    private fun start(
+        title: String,
+        owner: RunOwnership,
+        start: () -> Operation<DebugSnapshot>,
+    ): CompletableFuture<Void?> {
         val attempt = synchronized(lock) {
             if (closed || sourceFiles == null || pending != null || snapshot != null) {
                 return CompletableFuture.failedFuture(badRequest("Initialize the adapter and select one debugging session."))
             }
-            DapStartup(requestIds.get()).also { pending = it }
+            DapStartup(requestIds.get(), selection.target).also { pending = it }
         }
         val result = request<Void?> {
             try {
                 val op = synchronized(lock) {
-                    if (closed || attempt.cancelled) throw cancelled()
+                    attempt.checkActive(closed)
                     start().also { attempt.operation = it }
                 }
                 if (progress) client.progressStart(progressStarted(op.id, title, attempt.requestId))
                 try {
-                    val ownsProcess = ownsRun && !usesEditorOwner
-                    val live = collect(attempt, op, ownsProcess)
-                    if (live.run.build.target != selection.target) {
-                        runCatching { op.cancel() }
-                        throw badRequest("The SDK returned a debugger session for another target.")
-                    }
-                    synchronized(lock) {
-                        if (closed || attempt.cancelled) {
-                            execution.detach(live.run)
-                            if (ownsProcess) execution.stop(live.run)
-                            throw cancelled()
-                        }
-                        ownsLaunch = ownsRun
-                        update(live)
-                        pending = null
-                        client.capabilities(capabilitiesChanged(live.capabilities, ownsLaunch))
-                        client.process(processEvent(live.run, ownsRun))
-                        client.initialized()
-                    }
+                    val live = collect(attempt, op, owner.stopOnClose)
+                    admit(attempt, live, owner)
                 } finally {
                     if (progress) client.progressEnd(ProgressEndEventArguments().apply { progressId = op.id })
                 }
@@ -192,33 +179,49 @@ internal class SargaDebugServer(
         return result
     }
 
-    private fun collect(attempt: DapStartup, operation: Operation<DebugSnapshot>, ownsRun: Boolean): DebugSnapshot {
-        var partial: DebugSnapshot? = null
+    private fun admit(
+        attempt: DapStartup,
+        live: DebugSnapshot,
+        owner: RunOwnership,
+    ) {
+        synchronized(lock) {
+            if (closed || attempt.cancelled) {
+                execution.detach(live.run)
+                if (owner.stopOnClose) execution.stop(live.run)
+                throw cancelled()
+            }
+            ownership = owner
+            update(live)
+            pending = null
+            client.capabilities(capabilitiesChanged(live.capabilities, owner.canTerminate))
+            client.process(processEvent(live.run, owner.canTerminate))
+            client.initialized()
+        }
+    }
+
+    private fun collect(
+        attempt: DapStartup,
+        operation: Operation<DebugSnapshot>,
+        stopOnFailure: Boolean,
+    ): DebugSnapshot {
         try {
             operation.events().use { stream ->
                 val events = stream.iterator()
                 while (events.hasNext()) {
                     val event = events.next()
-                    if (event.operationId != operation.id) throw badRequest("The SDK returned events for a different operation.")
-                    event.snapshot?.let { partial = it }
-                    synchronized(lock) {
-                        if (attempt.cancelled || closed) {
-                            (event.terminal as? Result.Success)?.value?.let { partial = it }
-                            throw cancelled()
-                        }
-                    }
+                    attempt.record(operation.id, event)
+                    synchronized(lock) { attempt.checkActive(closed) }
                     event.diagnostics.forEach(::output)
                     if (progress) client.progressUpdate(progressUpdated(operation.id, event.stage, event.progress))
-                    if (event.phase == OperationPhase.CANCELLED) throw cancelled()
-                    event.terminal?.let { return it.accept() }
+                    attempt.terminal(event)?.let { return it.accept() }
                 }
             }
             throw badRequest("The SDK ended the attachment without a debugger snapshot.")
         } catch (failure: Exception) {
             runCatching { operation.cancel() }
-            partial?.let { stopped ->
+            attempt.reported?.let { stopped ->
                 runCatching { execution.detach(stopped.run) }
-                if (ownsRun) runCatching { execution.stop(stopped.run) }
+                if (stopOnFailure) runCatching { execution.stop(stopped.run) }
             }
             throw failure
         }
@@ -239,7 +242,7 @@ internal class SargaDebugServer(
         activeRequest { current ->
             if (!configured) {
                 val next =
-                    if (ownsLaunch && "configuration-done" in current.capabilities.supported()) {
+                    if (ownership.canTerminate && "configuration-done" in current.capabilities.supported()) {
                         command(current, "configuration-done")
                     } else {
                         current
@@ -423,9 +426,7 @@ internal class SargaDebugServer(
     override fun terminate(args: TerminateArguments): CompletableFuture<Void?> =
         request {
             synchronized(lock) {
-                if (!ownsLaunch ||
-                    args.restart == true
-                ) {
+                if (!ownership.canTerminate || args.restart == true) {
                     throw badRequest("Only the debug session's own launch can be stopped here.")
                 }
                 finish(terminate = true)
@@ -436,11 +437,11 @@ internal class SargaDebugServer(
     override fun disconnect(args: DisconnectArguments): CompletableFuture<Void?> =
         request {
             synchronized(lock) {
-                val terminate = args.terminateDebuggee ?: (ownsLaunch && !usesEditorOwner)
-                if (ownsLaunch && !usesEditorOwner && args.terminateDebuggee == false) {
+                val terminate = args.terminateDebuggee ?: ownership.stopOnClose
+                if (ownership.stopOnClose && !terminate) {
                     throw badRequest("To detach and leave the game running, attach to a run managed by the editor.")
                 }
-                val stopsAttached = terminate && !ownsLaunch
+                val stopsAttached = terminate && !ownership.canTerminate
                 if (args.restart == true || args.suspendDebuggee == true || stopsAttached) {
                     throw badRequest("Choose a supported disconnect action for the selected run.")
                 }
@@ -451,7 +452,7 @@ internal class SargaDebugServer(
 
     override fun close() {
         synchronized(lock) {
-            runCatching { finish(ownsLaunch && !usesEditorOwner, notify = false) }
+            runCatching { finish(ownership.stopOnClose, notify = false) }
         }
     }
 
@@ -583,10 +584,11 @@ internal class SargaDebugServer(
         if (!configured) return
         CheckpointOutput.publish(client, previous, next)
         if (previous?.capabilities != next.capabilities) {
-            client.capabilities(capabilitiesChanged(next.capabilities, ownsLaunch))
+            client.capabilities(capabilitiesChanged(next.capabilities, ownership.canTerminate))
         }
         if (next.mode == "exited" || next.mode == "terminated") {
             next.exitCode?.let { code -> client.exited(ExitedEventArguments().apply { exitCode = code }) }
+            closed = true
             cancelObservation()
             snapshot = null
             handles.clear()
@@ -689,10 +691,45 @@ internal class SargaDebugServer(
         is Result.Failure -> throw sdkError(diagnostics)
     }
 
-    private class DapStartup(val requestId: Int?) {
+    private class DapStartup(
+        val requestId: Int?,
+        private val target: TargetRef,
+    ) {
         var operation: Operation<DebugSnapshot>? = null
         var cancelled = false
+        var reported: DebugSnapshot? = null
+            private set
+
+        fun checkActive(closed: Boolean) {
+            if (cancelled || closed) throw cancelled()
+        }
+
+        fun record(
+            operationId: String,
+            event: OperationEvent<DebugSnapshot>,
+        ) {
+            if (event.operationId != operationId) throw badRequest("The SDK returned events for a different operation.")
+            val snapshot = (event.terminal as? Result.Success)?.value ?: event.snapshot ?: return
+            if (snapshot.run.build.target != target) {
+                throw badRequest("The SDK returned a debugger session for another target.")
+            }
+            reported = snapshot
+        }
+
+        fun terminal(event: OperationEvent<DebugSnapshot>): Result<DebugSnapshot>? {
+            if (event.phase == OperationPhase.CANCELLED) throw cancelled()
+            return event.terminal
+        }
     }
+}
+
+private enum class RunOwnership(
+    val canTerminate: Boolean,
+    val stopOnClose: Boolean,
+) {
+    ATTACHED(false, false),
+    ADAPTER(true, true),
+    EDITOR(true, false),
 }
 
 private fun progressStarted(

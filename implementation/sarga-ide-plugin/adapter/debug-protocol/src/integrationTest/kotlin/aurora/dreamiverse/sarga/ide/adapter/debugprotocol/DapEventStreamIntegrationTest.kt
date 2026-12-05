@@ -3,8 +3,10 @@ package aurora.dreamiverse.sarga.ide.adapter.debugprotocol
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCheckpoint
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugFrame
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSourceEvidence
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugThread
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
@@ -46,7 +48,7 @@ class DapEventStreamIntegrationTest {
 
     @Test
     fun keepsProtocolHandlesConsistentAcrossUnsolicitedNativeThreadChangesAndExit() =
-        withCourseObservation { server, editor, provider, authored ->
+        withCourseObservation(root) { server, editor, provider, authored ->
             val oldThread =
                 server
                     .threads()
@@ -59,7 +61,7 @@ class DapEventStreamIntegrationTest {
 
     @Test
     fun projectsNativeDiagnosticsAndKeepsTheSessionUsableAfterTheObserverTransportEnds() =
-        withCourseObservation { server, editor, provider, authored ->
+        withCourseObservation(root) { server, editor, provider, authored ->
             val span = SourceSpan(authored.toUri(), null, Range(0, 5))
             val recent = Diagnostic("course.streaming", "warning", "Course streaming is delayed.", span, null, null)
             provider.report { it.copy(revision = it.revision + 1, diagnostics = listOf(recent)) }
@@ -86,7 +88,7 @@ class DapEventStreamIntegrationTest {
 
     @Test
     fun keepsThePausedSessionUsableAfterTheSdkObserverReturnsAnError() =
-        withCourseObservation { server, editor, provider, authored ->
+        withCourseObservation(root) { server, editor, provider, authored ->
             val native = SourceSpan(authored.toUri(), null, Range(0, 5))
             val failure =
                 Diagnostic("debug.stream-closed", "error", "The native checkpoint stream ended.", null, native, null)
@@ -109,7 +111,7 @@ class DapEventStreamIntegrationTest {
 
     @Test
     fun doesNotRepeatCheckpointOutputOrForwardSnapshotsFromAnotherDebugSession() =
-        withCourseObservation { server, editor, provider, _ ->
+        withCourseObservation(root) { server, editor, provider, _ ->
             val first = DebugCheckpoint(1, "attach", "translation", null, null, null, emptyList())
             provider.report { it.copy(revision = it.revision + 1, checkpoint = first) }
             val initial = checkNotNull(editor.outputs.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
@@ -130,7 +132,7 @@ class DapEventStreamIntegrationTest {
 
     @Test
     fun reportsObserverIoFailureAndAllowsAnExplicitDetachFromThePausedGame() =
-        withCourseObservation { server, editor, provider, _ ->
+        withCourseObservation(root) { server, editor, provider, _ ->
             provider.closeObservationTransport(ioError = true)
             val notice = checkNotNull(editor.outputs.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
             assertEquals("stderr", notice.category)
@@ -144,7 +146,7 @@ class DapEventStreamIntegrationTest {
 
     @Test
     fun rejectsControlsAndExceptionOptionsTheSelectedDebuggerDoesNotAdvertise() =
-        withCourseObservation { server, _, _, _ ->
+        withCourseObservation(root) { server, _, _, _ ->
             val thread =
                 server
                     .threads()
@@ -204,7 +206,7 @@ class DapEventStreamIntegrationTest {
 
     @Test
     fun withdrawsUnavailableNativeControlsAndPreservesStackLabelsWhenSourceIsStale() =
-        withCourseObservation { server, editor, provider, authored ->
+        withCourseObservation(root) { server, editor, provider, authored ->
             val initial = checkNotNull(editor.capabilityChanges.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
             assertTrue(initial.capabilities.supportsConditionalBreakpoints)
 
@@ -239,6 +241,7 @@ class DapEventStreamIntegrationTest {
     @Test
     fun retriesAttachmentAfterTheSdkClosesEarlyOrReturnsAnotherOperation() =
         withCourseObservation(
+            root,
             beforeAttach = { server, editor, provider, request ->
                 provider.incompleteAttachments.add(IncompleteAttachment.CLOSED)
                 val closed = server.attach(mapOf("sarga" to request))
@@ -259,6 +262,7 @@ class DapEventStreamIntegrationTest {
     @Test
     fun cancelsAnAdmittedAttachmentByProgressIdAndAllowsRetry() =
         withCourseObservation(
+            root,
             beforeAttach = { server, editor, provider, request ->
                 provider.incompleteAttachments.add(IncompleteAttachment.FINISH_AFTER_CANCEL)
                 val pending = server.attach(mapOf("sarga" to request))
@@ -284,39 +288,6 @@ class DapEventStreamIntegrationTest {
             val attached = server.threads().get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             assertEquals("Game thread", attached.threads.single().name)
         }
-
-    private fun withCourseObservation(
-        beforeAttach: (IDebugProtocolServer, DebugEditor, NativeDebugFixture, DebugRequest) -> Unit = { _, _, _, _ -> },
-        action: (IDebugProtocolServer, DebugEditor, NativeDebugFixture, Path) -> Unit,
-    ) {
-        val workspace = WorkspaceRef("course-editor", root.toRealPath().toUri(), 1)
-        val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
-        val target = TargetRef(workspace, ":", "main", sdk, "reviewed-graph", SourceDialect.KOTLIN)
-        val authored = Files.writeString(root.resolve("Course.sarga"), "startPractice()\n")
-        val span = SourceSpan(authored.toUri(), null, Range(0, 5))
-        val ref =
-            ArtefactRef(root.resolve("course.plan").toUri(), "plan-archive", "reviewed-course", target, null, null)
-        val run = RunRef("course-role", ref, "local-desktop", "main", ProcessHandle.current().pid().toString())
-        val grant =
-            ActionGrant(workspace, "debug.attach", true, target.graphFingerprint, "Review the Course debug session")
-        val request = DebugRequest(run, null, ref.identity, grant)
-        val provider = NativeDebugFixture(request, span)
-        session(target, provider) { server, editor ->
-            val options =
-                initialize().apply {
-                    pathFormat = "uri"
-                    supportsInvalidatedEvent = true
-                    supportsProgressReporting = true
-                }
-            server.initialize(options).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            beforeAttach(server, editor, provider, request)
-            server.attach(mapOf("sarga" to request)).get(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            server.configurationDone(ConfigurationDoneArguments()).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            assertEquals("entry", editor.stops.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)?.reason)
-            assertTrue(provider.watching.await(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
-            action(server, editor, provider, authored)
-        }
-    }
 
     private fun assertCourseThreadTransition(
         server: IDebugProtocolServer,
@@ -376,6 +347,43 @@ class DapEventStreamIntegrationTest {
         assertEquals(COURSE_EXIT_CODE, editor.exited.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)?.exitCode)
         assertTrue(editor.terminated.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS) == true)
         assertDapFailure("active Sarga run", server.threads())
+        val newAttach = server.attach(mapOf("sarga" to provider.request))
+        assertDapFailure("Initialize the adapter and select one debugging session", newAttach)
+    }
+}
+
+internal fun withCourseObservation(
+    root: Path,
+    additionalControls: ((DebugSnapshot, DebugCommand) -> DebugSnapshot)? = null,
+    beforeAttach: (IDebugProtocolServer, DebugEditor, NativeDebugFixture, DebugRequest) -> Unit = { _, _, _, _ -> },
+    action: (IDebugProtocolServer, DebugEditor, NativeDebugFixture, Path) -> Unit,
+) {
+    val workspace = WorkspaceRef("course-editor", root.toRealPath().toUri(), 1)
+    val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
+    val target = TargetRef(workspace, ":", "main", sdk, "reviewed-graph", SourceDialect.KOTLIN)
+    val authored = Files.writeString(root.resolve("Course.sarga"), "startPractice()\n")
+    val span = SourceSpan(authored.toUri(), null, Range(0, 5))
+    val ref =
+        ArtefactRef(root.resolve("course.plan").toUri(), "plan-archive", "reviewed-course", target, null, null)
+    val run = RunRef("course-role", ref, "local-desktop", "main", ProcessHandle.current().pid().toString())
+    val grant =
+        ActionGrant(workspace, "debug.attach", true, target.graphFingerprint, "Review the Course debug session")
+    val request = DebugRequest(run, null, ref.identity, grant)
+    val provider = NativeDebugFixture(request, span, additionalControls)
+    session(target, provider) { server, editor ->
+        val options =
+            initialize().apply {
+                pathFormat = "uri"
+                supportsInvalidatedEvent = true
+                supportsProgressReporting = true
+            }
+        server.initialize(options).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        beforeAttach(server, editor, provider, request)
+        server.attach(mapOf("sarga" to request)).get(ATTACH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        server.configurationDone(ConfigurationDoneArguments()).get(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        assertEquals("entry", editor.stops.poll(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS)?.reason)
+        assertTrue(provider.watching.await(DAP_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        action(server, editor, provider, authored)
     }
 }
 
