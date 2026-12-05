@@ -35,15 +35,7 @@ internal class ShotSelection {
                 storyboardFailure("storyboard.time-ambiguous", "Choose a shot from the overlapping timeline entries.")
             }
 
-            board.shots.none {
-                if (clock ==
-                    null
-                ) {
-                    it.start != null && it.length != null
-                } else {
-                    it.resolvedRange != null
-                }
-            } -> {
+            !hasTimeline(board, clock) -> {
                 storyboardFailure(
                     "storyboard.timeline-unavailable",
                     "This storyboard revision has no resolved timeline.",

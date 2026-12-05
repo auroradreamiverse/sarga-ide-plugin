@@ -81,6 +81,41 @@ class ShotSelectionTest {
         assertEquals("storyboard.time", end.diagnostics.single().code)
     }
 
+    @Test
+    fun distinguishesAnUnavailableSdkTimelineFromAnOutOfRangePosition() {
+        val arrival = shot("arrival", 0, 0)
+        val pin =
+            StoryboardTimingSelection("harbour", board.identity, "timeline", "review", "v1", "profile", "authored")
+        val pending =
+            StoryboardView(
+                board,
+                "Harbour review",
+                board.identity,
+                listOf(arrival),
+                emptyList(),
+                timing = StoryboardTiming(pin),
+            )
+        expectTimeFailure("storyboard.timeline-unavailable", pending, Duration.ZERO)
+
+        val clock = StoryboardClock(HARBOUR_TICKS_PER_SECOND, HARBOUR_CLOCK_ORIGIN)
+        val unresolved = pending.copy(timing = StoryboardTiming(pin, clock, "harbour-timed"))
+        expectTimeFailure("storyboard.timeline-unavailable", unresolved, Duration.ZERO)
+
+        val resolved = arrival.copy(resolvedRange = StoryboardTickRange(HARBOUR_CLOCK_ORIGIN, HARBOUR_CLOCK_ORIGIN + 1))
+        val view = unresolved.copy(shots = listOf(resolved, shot("exchange", 1, 2000)))
+        assertEquals(Result.Success(resolved), selector.atTime(view, Duration.ZERO))
+        expectTimeFailure("storyboard.time", view, Duration.ofSeconds(Long.MAX_VALUE))
+    }
+
+    private fun expectTimeFailure(
+        code: String,
+        view: StoryboardView,
+        cursor: Duration,
+    ) {
+        val result = selector.atTime(view, cursor) as Result.Failure
+        assertEquals(code, result.diagnostics.single().code)
+    }
+
     private fun shot(id: String, position: Int, start: Long): StoryboardShot =
         StoryboardShot(id, id, position, Duration.ofMillis(start), Duration.ofSeconds(2),
             emptyList(), emptyList(), emptyList(), null)
