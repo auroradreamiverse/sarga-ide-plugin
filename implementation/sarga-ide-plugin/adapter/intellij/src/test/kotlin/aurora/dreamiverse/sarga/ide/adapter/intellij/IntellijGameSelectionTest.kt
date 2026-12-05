@@ -1,70 +1,155 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
-import com.intellij.openapi.components.service
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DestinationBuildQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.openapi.ui.DialogWrapper
-import com.intellij.testFramework.PlatformTestUtil
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.ui.UiInterceptors
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.future.future
-import org.junit.Assume.assumeTrue
 import java.awt.GraphicsEnvironment
+import java.nio.file.Files
 import java.nio.file.Path
 import javax.swing.JList
 
-class IntellijGameSelectionTest : BasePlatformTestCase() {
+internal class IntellijGameSelectionTest : IntellijSdkPlatformTestCase() {
     fun testPackagedDesktopIsPreselectedAndCancellationKeepsTheCourseUnbuilt() {
-        val configured = System.getenv("SARGA_INTELLIJ_COURSE_PROJECT")
-        assumeTrue("The native desktop authoring fixture needs a qualified macOS SDK.", configured != null)
         assertTrue(GraphicsEnvironment.isHeadless())
-        val course = Path.of(checkNotNull(configured)).toRealPath()
-        val requests = project.service<IntellijRequests>()
-        val scopes = CoroutineScope(Dispatchers.Default)
-        try {
-            val target =
-                PlatformTestUtil.waitForFuture(
-                    scopes.future {
-                        val snapshot = requests.read { it.openProject(OpenProject(course.toUri())) }
-                        val approval =
-                            ActionGrant(snapshot.workspace, "gradle.import", true, "", "Review Course import")
-                        requests
-                            .run<ProjectSnapshot>("Import Course", approval, send = SargaWorkflowServer::refreshProject)
-                            .targets
-                            .single { it.ref.target == "course" }
-                            .ref
-                    },
-                    90_000,
-                )
-            intercept("Sarga Run Destination") { list ->
-                assertTrue(list.selectedValue.toString().startsWith("desktop-packaged ·"))
-                DialogWrapper.OK_EXIT_CODE
-            }
-            intercept("Sarga Build Action") { list ->
-                assertTrue(
-                    (0 until list.model.size).map(list.model::getElementAt).any {
-                        it.toString().startsWith("unreal-package-course ·")
-                    },
-                )
-                DialogWrapper.CANCEL_EXIT_CODE
-            }
-            val choices = IntellijRunSelection(requests)
-            assertNull(PlatformTestUtil.waitForFuture(scopes.future { choices.buildAndLaunch(target) }, 90_000))
+        val (_, target) = imported("SARGA_INTELLIJ_COURSE_PROJECT", "course")
+        intercept("Sarga Run Destination") { list ->
+            assertTrue(list.selectedValue.toString().startsWith("desktop-packaged ·"))
+            DialogWrapper.OK_EXIT_CODE
+        }
+        intercept("Sarga Build Action") { list ->
+            assertTrue(
+                (0 until list.model.size).map(list.model::getElementAt).any {
+                    it.toString().startsWith("unreal-package-course ·")
+                },
+            )
+            DialogWrapper.CANCEL_EXIT_CODE
+        }
+        val choices = IntellijRunSelection(requests)
+        assertNull(interact { choices.buildAndLaunch(target) })
 
-            val unavailable =
-                PlatformTestUtil.waitForFuture(
-                    scopes.future {
-                        runCatching { choices.destination(target, "retired-desktop-profile") }.exceptionOrNull()
-                    },
-                    30_000,
-                )
-            assertEquals("The configured Sarga run destination is unavailable.", unavailable?.message)
+        val unavailable =
+            interact { runCatching { choices.destination(target, "retired-desktop-profile") }.exceptionOrNull() }
+        assertEquals("The configured Sarga run destination is unavailable.", unavailable?.message)
+    }
+
+    fun testConfiguredGameReviewsTheDestinationBoundBuildAndExactLaunchEntry() {
+        val (_, target) = imported("SARGA_INTELLIJ_COURSE_PROJECT", "course")
+        val descriptor = generateCourseDescriptor(target)
+        val destination = "desktop-packaged"
+        val action =
+            interact {
+                requests.read { it.destinationBuildActions(DestinationBuildQuery(target, destination)) }
+            }.single { it.id == "unreal-package-course" }
+        val role = action.roles.first()
+        val entry = ":course-play"
+        val configured = ConfiguredRun(target.module, target.target, destination, role, action.id, entry)
+        val before = interact { readSavedArtefacts(requests, target) }.map { it.ref }.toSet()
+        select("Sarga Build Action") { labels -> labels.single { it.startsWith(action.id + " ·") } }
+        select("Sarga Build Input · project") { labels ->
+            labels.single { it.startsWith("${descriptor.receiptId} ·") && it.endsWith(descriptor.uri.toString()) }
+        }
+
+        val reviews = mutableListOf<String>()
+        val previous =
+            TestDialogManager.setTestDialog { message ->
+                reviews += message
+                Messages.YES
+            }
+        val selection =
+            try {
+                checkNotNull(interact { IntellijRunSelection(requests).buildAndLaunch(target, configured) })
+            } finally {
+                TestDialogManager.setTestDialog(previous)
+            }
+        assertEquals(2, reviews.size)
+        assertTrue(reviews[0].contains("Destination · $destination"))
+        assertTrue(reviews[0].contains(action.inputRevision))
+        assertTrue(reviews[0].contains("project · ${descriptor.receiptId} · ${descriptor.identity}"))
+        assertTrue(reviews[1].lines().takeLast(4).containsAll(listOf(target.target, destination, role, entry)))
+        assertEquals(action, selection.build.declaredAction)
+        assertEquals(
+            descriptor.receiptId,
+            selection.build.inputReceipts
+                ?.get("project")
+                ?.receiptId,
+        )
+        assertEquals(
+            descriptor.identity,
+            selection.build.inputReceipts
+                ?.get("project")
+                ?.identity,
+        )
+        assertEquals(selection.build.approvalFingerprint, selection.build.grant.selectionFingerprint)
+        assertEquals(destination, selection.build.destinationId)
+        assertEquals(destination, selection.launch.destinationId)
+        assertEquals(entry, selection.launch.entry)
+        assertEquals(listOf(role), selection.launch.roles)
+        assertEquals(action.variant, selection.launch.variant)
+        val after = interact { readSavedArtefacts(requests, target) }.map { it.ref }.toSet()
+        assertEquals(before, after)
+    }
+
+    fun testLocalBuildRejectsAnUnqualifiedTaskAndReviewsTheDeclaredGradlePath() {
+        val (_, target) = imported("SARGA_LSP_DISTANCE_PROJECT", "smoke")
+        val choices = IntellijRunSelection(requests)
+        val invalid = interact { runCatching { choices.buildRequest(target, null, "test") }.exceptionOrNull() }
+        assertEquals("Enter compile or a declared Gradle task path.", invalid?.message)
+
+        var reviewed = false
+        val before = interact { readSavedArtefacts(requests, target) }.map { it.ref }.toSet()
+        val previous =
+            TestDialogManager.setTestDialog { message ->
+                assertTrue(message.contains(target.target))
+                assertTrue(message.contains("with :test for jvm · any"))
+                reviewed = true
+                Messages.YES
+            }
+        try {
+            val selection = checkNotNull(interact { choices.buildRequest(target, null, ":test") })
+            assertTrue(reviewed)
+            assertEquals(target, selection.target)
+            assertEquals(":test", selection.action)
+            assertEquals("jvm", selection.platform)
+            assertEquals("any", selection.architecture)
+            assertEquals(target.graphFingerprint, selection.grant.selectionFingerprint)
         } finally {
-            scopes.cancel()
-            UiInterceptors.clear()
+            TestDialogManager.setTestDialog(previous)
+        }
+        assertEquals(before, interact { readSavedArtefacts(requests, target) }.map { it.ref }.toSet())
+    }
+
+    private fun generateCourseDescriptor(target: TargetRef): ArtefactRef {
+        val action = "unreal-generate-course"
+        select("Sarga Build Action") { labels -> labels.single { it.startsWith("$action ·") } }
+        val previous =
+            TestDialogManager.setTestDialog { message ->
+                assertTrue(message.contains(action))
+                Messages.YES
+            }
+        try {
+            val selection =
+                checkNotNull(interact { IntellijBuildChoices(requests).choose(target, actionId = action) { null } })
+            val output =
+                interact(180_000) {
+                    requests.run<BuildOutput>(
+                        "Generate Course descriptor",
+                        selection,
+                        send = SargaWorkflowServer::build,
+                    )
+                }
+            val descriptor = checkNotNull(output.primary)
+            assertNotNull(descriptor.receiptId)
+            val file = Path.of(descriptor.uri)
+            assertEquals("Course.uproject", file.fileName.toString())
+            assertTrue(Files.isRegularFile(file))
+            return descriptor
+        } finally {
+            TestDialogManager.setTestDialog(previous)
         }
     }
 
