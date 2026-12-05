@@ -23,16 +23,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const root = vscode.workspace.workspaceFolders?.[0]?.uri;
     assert.ok(result && portFile && root, "The isolated Test Explorer fixture is missing.");
     try {
+        await verifyCreativeReviews(root, portFile);
         await verifyNativeTestController(root, portFile);
         await verifyTestAdmission(root, portFile);
         await verifyDestinationBuild(context, root, portFile);
         await verifyRunDebugHandoff(context, root, portFile);
-        await verifyCreativeReviews(root, portFile);
         await verifyRuntimeCaptureReview(root, portFile);
         await verifyProjectReviews(root, portFile);
         await verifyDeliveryReviews(context, root, portFile);
-        await verifyWorkflowTransport();
-        await verifyEvidenceLinks(root);
+        await verifyWorkflowTransport(portFile);
+        await verifyEvidenceLinks(context, root);
         await writeFile(result, JSON.stringify({ passed: true }));
     } catch (failure) {
         const details = failure instanceof Error ? failure.stack ?? failure.message : String(failure);

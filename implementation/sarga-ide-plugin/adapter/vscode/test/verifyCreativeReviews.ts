@@ -68,8 +68,13 @@ async function verifyArtefactProjection(target: TargetRef, portFile: string, con
         { method: "sarga/artefacts/open", input: content, result: opened(content, "Resolved Beacon class evidence") },
     ], async () => {
         const command = vscode.commands.executeCommand("sarga.inspectArtefact");
-        await chooseQuickPickItem(portFile, "Saved Sarga artefact", "course.splan");
-        await chooseQuickPickItem(portFile, "Inspect saved SDK receipt", "Public JVM API");
+        await Promise.race([
+            (async () => {
+                await chooseQuickPickItem(portFile, "Saved Sarga artefact", "course.splan");
+                await chooseQuickPickItem(portFile, "Inspect saved SDK receipt", "Public JVM API");
+            })(),
+            Promise.resolve(command).then(() => { throw new Error("The artefact workflow ended before selecting its JVM API projection."); }),
+        ]);
         await chooseQuickPickItem(portFile, "SDK projection", "Next page");
         await chooseQuickPickItem(portFile, "SDK projection", "Open Beacon");
         await command;
@@ -415,7 +420,8 @@ async function verifyAsset(target: TargetRef, portFile: string, mesh: ArtefactRe
             await enter(portFile, "Search Sarga assets", "Beacon");
             await chooseQuickPickItem(portFile, "Sarga asset", "Beacon");
             await inspect;
-            await expectTab("Sarga asset");
+            const previewTab = await expectTab("Sarga asset");
+            assert.equal(await vscode.window.tabGroups.close(previewTab), true);
 
             const recipeCancelled = vscode.commands.executeCommand("sarga.convertAsset");
             await enter(portFile, "Search Sarga assets", "Beacon");
@@ -512,6 +518,43 @@ async function verifyStoryboard(target: TargetRef, portFile: string) {
         await chooseQuickPickItem(portFile, "Sarga storyboard", board.title);
         await dismissQuickInput(portFile, "Preview a storyboard");
         await cancel;
+    });
+
+    await withReviews(target, [
+        { ...discover, result: page([], "changed-page") },
+        { ...discover, input: { target, cursor: "changed-page" }, result: { ...page([resolved]), revision: "changed-arrival-catalogue" } },
+        discover,
+        discover, open,
+        discover, open,
+        { method: "sarga/storyboards/actions", input: { board: ref, shotId: undefined }, result: [{ ...action, shotId: undefined }] },
+        discover, { ...open, result: { ...resolved, outputs: [video] } },
+        { method: "sarga/media/preview", input: { target, source: video }, result: view },
+        discover, { ...open, result: board },
+    ], async () => {
+        await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.openStoryboard")), /storyboard catalogue changed/u);
+        const cancelBoard = vscode.commands.executeCommand("sarga.runStoryboard");
+        await dismissQuickInput(portFile, "Sarga storyboard");
+        await cancelBoard;
+        const cancelScope = vscode.commands.executeCommand("sarga.runStoryboard");
+        await chooseQuickPickItem(portFile, "Sarga storyboard", board.title);
+        await dismissQuickInput(portFile, "Storyboard production scope");
+        await cancelScope;
+        const cancelApproval = vscode.commands.executeCommand("sarga.runStoryboard");
+        await chooseQuickPickItem(portFile, "Sarga storyboard", board.title);
+        await chooseQuickPickItem(portFile, "Storyboard production scope", "Whole board");
+        await chooseQuickPickItem(portFile, "SDK storyboard action", action.id);
+        await chooseDialogButton(portFile, "Produce the selected storyboard output?", "Cancel");
+        await cancelApproval;
+        const packagePreview = vscode.commands.executeCommand("sarga.openStoryboard");
+        await chooseQuickPickItem(portFile, "Sarga storyboard", board.title);
+        await chooseQuickPickItem(portFile, "Preview a storyboard", "Whole-board outputs");
+        await packagePreview;
+        await expectTab(board.title);
+        const authoredShot = vscode.commands.executeCommand("sarga.openStoryboard");
+        await chooseQuickPickItem(portFile, "Sarga storyboard", board.title);
+        await chooseQuickPickItem(portFile, "Preview a storyboard", shot.title);
+        await authoredShot;
+        await expectTab(board.title);
     });
 }
 
@@ -688,11 +731,76 @@ async function verifyMedia(target: TargetRef, portFile: string) {
         await dismissQuickInput(portFile, "Native Sarga tool");
         await noNative;
     });
+
+    await withReviews(target, [
+        listScene, { ...listOptions, result: [{ ...choice, ranges: [] }] },
+        listScene, { ...listOptions, result: [choice] },
+        listScene, { ...listOptions, result: [choice] },
+        { method: "sarga/media/renderOptions", input: selection, result: [reviewed] },
+    ], async () => {
+        const noRange = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.renderMedia")),
+            /no declared render products/u);
+        await chooseQuickPickItem(portFile, "Exact Sarga output", scene.format);
+        await noRange;
+        const noProduct = vscode.commands.executeCommand("sarga.renderMedia");
+        await chooseQuickPickItem(portFile, "Exact Sarga output", scene.format);
+        await dismissQuickInput(portFile, "Sarga render product and profile");
+        await noProduct;
+        const noApproval = vscode.commands.executeCommand("sarga.renderMedia");
+        await chooseQuickPickItem(portFile, "Exact Sarga output", scene.format);
+        await chooseQuickPickItem(portFile, "Sarga render product and profile", "main");
+        await enter(portFile, "Render frame range", "8:9");
+        await chooseDialogButton(portFile, "Render the selected range?", "Cancel");
+        await noApproval;
+    });
+
+    const audio = receipt(target, "beacon-cue.wav", "audio/wav", "beacon-cue");
+    const audioUri = vscode.Uri.parse(audio.uri);
+    const wav = Buffer.alloc(46);
+    wav.write("RIFF", 0);
+    wav.writeUInt32LE(38, 4);
+    wav.write("WAVEfmt ", 8);
+    wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20);
+    wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(8000, 24);
+    wav.writeUInt32LE(16000, 28);
+    wav.writeUInt16LE(2, 32);
+    wav.writeUInt16LE(16, 34);
+    wav.write("data", 36);
+    wav.writeUInt32LE(2, 40);
+    const audioPanel: MediaView = { ...view, source: audio, kind: "audio", resource: audio.uri,
+        metadata: { title: "Beacon cue" }, settings: {}, variants: [] };
+    const audioHandoff: MediaHandoffPlan = {
+        ...handoff, selection: { source: audio }, format: "WAV",
+        review: { planId: "beacon-open-audio", planRevision: "beacon-audio-review-1" },
+    };
+    await vscode.workspace.fs.writeFile(audioUri, wav);
+    try {
+        const listAudio = artefacts(target, [{ ref: audio, metadata: { availability: "current" } }]);
+        await withReviews(target, [
+            listAudio, { method: "sarga/media/preview", input: { target, source: audio }, result: audioPanel },
+            listAudio, { method: "sarga/media/handoffPlan", input: { source: audio, frame: undefined }, result: audioHandoff },
+        ], async () => {
+            const previewAudio = vscode.commands.executeCommand("sarga.previewMedia");
+            await chooseQuickPickItem(portFile, "Exact Sarga output", audio.format);
+            await previewAudio;
+            await expectTab("Sarga media");
+            const declineHandoff = vscode.commands.executeCommand("sarga.openNative");
+            await chooseQuickPickItem(portFile, "Exact Sarga output", audio.format);
+            await chooseQuickPickItem(portFile, "Native Sarga tool", "Media");
+            await chooseDialogButton(portFile, `Open WAV in blender (${choice.profile})?`, "Cancel");
+            await declineHandoff;
+        });
+    } finally {
+        await vscode.workspace.fs.delete(audioUri);
+    }
 }
 
-async function expectTab(title: string): Promise<void> {
+async function expectTab(title: string): Promise<vscode.Tab> {
     for (let attempt = 0; attempt < 100; attempt++) {
-        if (vscode.window.tabGroups.all.some(group => group.tabs.some(tab => tab.label === title))) return;
+        const tab = vscode.window.tabGroups.all.flatMap(group => group.tabs).find(tab => tab.label === title);
+        if (tab) return tab;
         await delay(50);
     }
     assert.fail(`The editor did not open "${title}".`);
@@ -705,6 +813,9 @@ async function withReviews(target: TargetRef, replies: readonly ReviewReply[], s
     try {
         await scenario();
         sdk.verify();
+    } catch (failure) {
+        const details = failure instanceof Error ? failure.stack ?? failure.message : String(failure);
+        throw new Error(`${details}\nNext expected SDK request: ${sdk.next()}`);
     } finally {
         for (const binding of bindings) binding.dispose();
         views.dispose();

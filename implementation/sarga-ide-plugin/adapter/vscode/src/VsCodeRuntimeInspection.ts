@@ -102,12 +102,13 @@ export class VsCodeRuntimeInspection {
         const observation = await this.requests.read<RuntimeObservation>("sarga/runtime/inspect", {
             run, topics: requested, recordedReceiptId,
         });
-        await this.views.open("Sarga runtime observation", JSON.stringify(observation, null, 2));
         const entities = [...new Set(observation.gameRecords?.flatMap(record => record.entity ? [record.entity] : []) ?? [])];
+        await this.views.open("Sarga runtime observation", JSON.stringify(observation, null, 2), entities.length > 0);
         if (entities.length === 0) return;
         const entity = await vscode.window.showQuickPick(entities, {
             title: "Inspect an observed SDK entity",
             placeHolder: "Choose an entity in this checkpoint",
+            ignoreFocusOut: true,
         });
         if (entity) {
             const selected = await this.requests.read<RuntimeObservation>("sarga/runtime/inspect", {

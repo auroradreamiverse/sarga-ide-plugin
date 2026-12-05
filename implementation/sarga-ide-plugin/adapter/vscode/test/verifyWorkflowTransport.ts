@@ -5,8 +5,9 @@ import { createMessageConnection, ResponseError } from "vscode-jsonrpc/node";
 import { LanguageClient, ProgressType } from "vscode-languageclient/node";
 import { OperationPhase, type OperationProgress } from "../src/SargaProtocol";
 import { SargaRequests } from "../src/SargaRequests";
+import { assertWorkbenchNotification } from "./WorkbenchSelection";
 
-export async function verifyWorkflowTransport(): Promise<void> {
+export async function verifyWorkflowTransport(portFile: string): Promise<void> {
     const toServer = new PassThrough();
     const toClient = new PassThrough();
     const server = createMessageConnection(toServer, toClient);
@@ -81,6 +82,19 @@ export async function verifyWorkflowTransport(): Promise<void> {
             await vscode.commands.executeCommand("sarga.test.cancelledWorkflow");
         } finally {
             command.dispose();
+        }
+        const unavailable = workflow.command("sarga.test.unavailableReceipt", async () => {
+            await workflow.read("sarga/media/preview", selected);
+        });
+        try {
+            const review = vscode.commands.executeCommand("sarga.test.unavailableReceipt");
+            await vscode.commands.executeCommand("notifications.showList");
+            await assertWorkbenchNotification(portFile, "RECEIPT_EXPIRED: Review the current scene receipt.");
+            await vscode.commands.executeCommand("notifications.clearAll");
+            await review;
+        } finally {
+            await vscode.commands.executeCommand("notifications.hideList");
+            unavailable.dispose();
         }
     } finally {
         cancellation.dispose();

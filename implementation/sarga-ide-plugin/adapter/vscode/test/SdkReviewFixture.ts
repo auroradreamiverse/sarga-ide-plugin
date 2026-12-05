@@ -53,5 +53,8 @@ export function sdkReviews(target: TargetRef, replies: readonly ReviewReply[]) {
         verify(): void {
             assert.equal(consumed, replies.length);
         },
+        next(): string {
+            return replies[consumed]?.method ?? "all reviewed requests consumed";
+        },
     };
 }

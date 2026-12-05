@@ -50,7 +50,7 @@ export class VsCodeCreativeViews {
             ...view.dependencyReceiptIds.map(receipt => `Input receipt · ${receipt}`),
         ];
         await this.views.open(heading, summary(view.ref, view.metadata, view.diagnostics,
-            [...provenance, view.representation ?? ""].join("\n"), view.entries));
+            [...provenance, view.representation ?? ""].join("\n"), view.entries), !!view.ref.receiptId);
         if (view.ref.receiptId) await this.projectArtefact(view, choices.map(choice => choice.ref));
     }
 
@@ -67,13 +67,13 @@ export class VsCodeCreativeViews {
             kinds.unshift({ label: "Public JVM API", projectionKind: "jvmApi" });
         }
         if (artefact.entries.length) kinds.unshift({ label: "Open related package output", projectionKind: "related" });
-        const selected = await vscode.window.showQuickPick(kinds, { title: "Inspect saved SDK receipt" });
+        const selected = await vscode.window.showQuickPick(kinds, { title: "Inspect saved SDK receipt", ignoreFocusOut: true });
         if (!selected) return;
         if (selected.projectionKind === "related") {
             const output = await vscode.window.showQuickPick(artefact.entries.map(item => ({
                 label: vscode.Uri.parse(item.uri).path.replace(/\/$/, "").split("/").pop() || item.format,
                 description: item.format, detail: item.receiptId, ref: item,
-            })), { title: "Related package output" });
+            })), { title: "Related package output", ignoreFocusOut: true });
             if (output) await this.openProjectedReceipt(output.label, output.ref);
             return;
         }
@@ -87,7 +87,7 @@ export class VsCodeCreativeViews {
                 await this.views.open(selected.label, summary(result.ref, result.metadata, result.diagnostics));
                 return;
             }
-            await this.views.open(selected.label, JSON.stringify(view, null, 2));
+            await this.views.open(selected.label, JSON.stringify(view, null, 2), true);
             const linked = view.items.flatMap(item => {
                 const child = inventory.find(row => row.receiptId === item.relatedReceiptId &&
                     (!item.digest || row.identity === item.digest));
@@ -95,7 +95,9 @@ export class VsCodeCreativeViews {
             });
             const options: Array<{ label: string; ref?: ArtefactRef; cursor?: string }> = linked;
             if (view.nextCursor) options.unshift({ label: "Next page", cursor: view.nextCursor });
-            const next = options.length ? await vscode.window.showQuickPick(options, { title: "SDK projection" }) : undefined;
+            const next = options.length
+                ? await vscode.window.showQuickPick(options, { title: "SDK projection", ignoreFocusOut: true })
+                : undefined;
             if (next?.ref) await this.openProjectedReceipt(next.label, next.ref);
             cursor = next?.cursor;
         } while (cursor);
@@ -137,7 +139,9 @@ export class VsCodeCreativeViews {
                 ...(graph.inputRevision ? graph.nodes.map(node => ({ label: node.label, stageId: node.id })) : []),
             ];
         if (asset && !candidates.length) throw new Error("The selected receipt has no current Unreal import or reimport stage.");
-        const stage = await vscode.window.showQuickPick(candidates, { title: asset ? "Unreal asset stage" : "Pipeline scope" });
+        const stage = await vscode.window.showQuickPick(candidates, {
+            title: asset ? "Unreal asset stage" : "Pipeline scope", ignoreFocusOut: true,
+        });
         if (!stage) return;
         const { stageId, anchorSlot } = stage;
         const fixed = asset && anchorSlot ? { slot: anchorSlot, receipt: asset.asset } : undefined;
@@ -168,13 +172,13 @@ export class VsCodeCreativeViews {
             ...item.dependencyReceiptIds.map(id => `  Input receipt · ${id}`),
         ].join("\n"));
         await this.views.open("Sarga pipeline evidence", summary(pipeline, result.states, result.diagnostics,
-            links.join("\n"), outputs));
+            links.join("\n"), outputs), lineage.length > 0);
         if (!lineage.length) return;
         const selected = await vscode.window.showQuickPick(lineage.map(item => ({
             label: `${item.stageId} · ${item.outputId}`,
             detail: `${item.receipt.receiptId} · ${item.receipt.identity}`,
             ref: item.receipt,
-        })), { title: "Open pipeline stage receipt" });
+        })), { title: "Open pipeline stage receipt", ignoreFocusOut: true });
         if (!selected) return;
         const view = await this.requests.read<ArtefactView>("sarga/artefacts/open", selected.ref);
         await this.views.open(selected.label, summary(view.ref, view.metadata, view.diagnostics, view.representation, view.entries));
@@ -228,7 +232,7 @@ export class VsCodeCreativeViews {
         })), { title: "Sarga asset" });
         if (!choice) return;
         const view = await this.requests.read<AssetView>("sarga/assets/inspect", choice.item.asset);
-        await this.presentAsset("Sarga asset", view, convert);
+        await this.presentAsset("Sarga asset", view, !convert);
         if (!convert) return;
         if (linkedUnrealAssetPipeline(view)) {
             await this.openPipeline(target, true, view);
@@ -241,7 +245,7 @@ export class VsCodeCreativeViews {
         }
         const selected = await vscode.window.showQuickPick(choices.map(recipe => ({
             label: recipe.id, description: recipe.action, detail: `${recipe.profile} · ${recipe.destination}`, recipe,
-        })), { title: "SDK asset recipe" });
+        })), { title: "SDK asset recipe", ignoreFocusOut: true });
         if (!selected) return;
         const recipe = selected.recipe;
         const settings = Object.entries(recipe.settings).map(([name, value]) => `${name} = ${value}`);
@@ -276,7 +280,7 @@ export class VsCodeCreativeViews {
         return items;
     }
 
-    private async presentAsset(title: string, view: AssetView, preserveFocus = false): Promise<void> {
+    private async presentAsset(title: string, view: AssetView, showPreview = true): Promise<void> {
         const provenance = view.provenance;
         const evidence = provenance ? [
             ...provenance.sources.map(source => `Source · ${source}`),
@@ -288,13 +292,13 @@ export class VsCodeCreativeViews {
         ].join("\n") : undefined;
         const description = summary(view.asset, { ...view.metadata, ...view.settings }, view.diagnostics,
             evidence, [...view.dependencies, ...view.usedBy, ...view.variants, ...view.previews]);
-        const preview = view.previews.find(ref => vscode.Uri.parse(ref.uri).scheme === "file");
+        const preview = showPreview && view.previews.find(ref => vscode.Uri.parse(ref.uri).scheme === "file");
         if (preview) {
             const resource = vscode.Uri.parse(preview.uri);
             this.views.panel(title, webview => `<img alt="Saved asset preview" src="${escapeHtml(webview.asWebviewUri(resource).toString())}">
-<pre>${escapeHtml(description)}</pre>`, resource, preserveFocus);
+<pre>${escapeHtml(description)}</pre>`, resource);
         } else {
-            await this.views.open(title, description);
+            await this.views.open(title, description, !showPreview);
         }
     }
 
@@ -328,7 +332,7 @@ export class VsCodeCreativeViews {
                 ...(board.outputs.length ? [{ label: "Whole-board outputs", description: board.revision, shot: undefined }] : []),
             ];
             const choice = await vscode.window.showQuickPick(choices,
-                { title: "Preview a storyboard", placeHolder: "Escape keeps the board open" });
+                { title: "Preview a storyboard", placeHolder: "Escape keeps the board open", ignoreFocusOut: true });
             if (!choice) return;
             const shot = choice.shot;
             if (!shot) {
@@ -349,7 +353,7 @@ export class VsCodeCreativeViews {
         const scope = await vscode.window.showQuickPick([
             { label: "Whole board", shotId: undefined },
             ...board.shots.map(shot => ({ label: shot.title, shotId: shot.id })),
-        ], { title: "Storyboard production scope" });
+        ], { title: "Storyboard production scope", ignoreFocusOut: true });
         if (!scope) return;
         const choices = await this.requests.read<readonly StoryboardAction[]>("sarga/storyboards/actions",
             { board: board.board, shotId: scope.shotId });

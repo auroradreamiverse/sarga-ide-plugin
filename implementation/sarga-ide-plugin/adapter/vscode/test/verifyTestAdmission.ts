@@ -3,7 +3,7 @@ import type { ArtefactRef, NativeTestChoice, RunDestination, TargetRef, TestCase
 import { OperationPhase } from "../src/SargaProtocol";
 import { VsCodeTesting } from "../src/VsCodeTesting";
 import { sdkReviews } from "./SdkReviewFixture";
-import { assertTestExplorerItem, chooseDialogButton, chooseQuickPickItem } from "./WorkbenchSelection";
+import { assertTestExplorerItem, chooseDialogButton, chooseQuickPickItem, dismissQuickInput } from "./WorkbenchSelection";
 
 export async function verifyTestAdmission(root: vscode.Uri, portFile: string): Promise<void> {
     const target: TargetRef = {
@@ -55,11 +55,14 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
     const cell = { test: declared, destination, build, diagnostics: [], evidence: [] };
     const sdk = sdkReviews(target, [
         projectSource,
+        projectSource,
         { method: "sarga/tests/discover", input: target, result: [declared] },
         { ...catalogue, result: { revision: "stale-builds", items: [stale] } },
         catalogue, { ...discoverBuild, result: [] },
         catalogue, { ...discoverBuild, result: [unavailable] },
         catalogue, { ...discoverBuild, result: [omittedDestination] },
+        catalogue,
+        catalogue, { ...discoverBuild, result: [declared] },
         catalogue, { ...discoverBuild, result: [declared] },
         catalogue, { ...discoverBuild, result: [declared] },
         { ...submission, result: { id: "course-aborted-test", diagnostics: [], cases: [{ ...cell, status: "unexecuted",
@@ -75,10 +78,14 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
         { method: "sarga/tests/retained", input: matrix, result: [
             { test: { ...declared, id: "course-gravity" }, destination, status: "failed", build, diagnostics: [], evidence: [] },
         ] },
+        matrices,
     ]);
     const output = vscode.window.createOutputChannel("Sarga Test Explorer admission fixture", { log: true });
     const testing = new VsCodeTesting({ activeTarget: async () => target }, sdk.requests, output);
     try {
+        const cancelDiscovery = vscode.commands.executeCommand("sarga.discoverTests", root);
+        await dismissQuickInput(portFile, "Sarga test discovery source");
+        await cancelDiscovery;
         const discover = vscode.commands.executeCommand("sarga.discoverTests", root);
         await chooseQuickPickItem(portFile, "Sarga test discovery source", "Project tests");
         await discover;
@@ -94,6 +101,15 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
             await run;
             await assertTestExplorerItem(portFile, declared.id, "error");
         }
+        const cancelBuild = vscode.commands.executeCommand("testing.runAll");
+        await dismissQuickInput(portFile, "Sarga test build");
+        await cancelBuild;
+        await assertTestExplorerItem(portFile, declared.id, "skipped");
+        const cancelCell = vscode.commands.executeCommand("testing.runAll");
+        await chooseQuickPickItem(portFile, "Sarga test build", "course-physics-build");
+        await dismissQuickInput(portFile, "Review Sarga test cell");
+        await cancelCell;
+        await assertTestExplorerItem(portFile, declared.id, "skipped");
 
         const refused = vscode.commands.executeCommand("testing.runAll");
         await chooseQuickPickItem(portFile, "Sarga test build", "course-physics-build");
@@ -130,6 +146,10 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
             await chooseQuickPickItem(portFile, "Saved Sarga test matrix", "course-test-matrix");
             await wrongCase;
             await assertTestExplorerItem(portFile, nativeDiscovered.id, "error");
+            const cancelMatrix = testing.retryProfile.runHandler(request, retry.token);
+            await dismissQuickInput(portFile, "Saved Sarga test matrix");
+            await cancelMatrix;
+            await assertTestExplorerItem(portFile, nativeDiscovered.id);
         } finally {
             retry.dispose();
         }

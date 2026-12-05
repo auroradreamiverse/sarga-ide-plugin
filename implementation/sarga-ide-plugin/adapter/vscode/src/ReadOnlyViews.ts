@@ -31,13 +31,13 @@ export class ReadOnlyViews implements vscode.Disposable {
         ];
     }
 
-    async open(title: string, value: string): Promise<void> {
+    async open(title: string, value: string, preserveFocus = false): Promise<void> {
         const path = title.replace(/[^\p{L}\p{N}_. -]/gu, "-") || "Sarga";
         const uri = vscode.Uri.from({ scheme: "sarga-evidence", path: `/${path}`, query: randomUUID() });
         this.text.set(uri.toString(), value);
         try {
             const document = await vscode.workspace.openTextDocument(uri);
-            await vscode.window.showTextDocument(document, { preview: true });
+            await vscode.window.showTextDocument(document, { preview: true, preserveFocus });
         } catch (failure) {
             this.text.delete(uri.toString());
             throw failure;

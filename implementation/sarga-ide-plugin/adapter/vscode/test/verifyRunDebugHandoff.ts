@@ -6,7 +6,10 @@ import {
     RunDestination, RunRef, RunSession, TargetRef,
 } from "../src/SargaProtocol";
 import { VsCodeRunDebugViews } from "../src/VsCodeRunDebugViews";
-import { assertInputValidation, chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox } from "./WorkbenchSelection";
+import {
+    acceptDefaultQuickPickItem, assertFocusedQuickPickItem, assertInputValidation, chooseDialogButton, chooseQuickPickItem,
+    dismissQuickInput, fillInputBox,
+} from "./WorkbenchSelection";
 
 type DapMessage = { type: string; command: string; arguments?: unknown; success?: boolean };
 
@@ -201,13 +204,16 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
         const cancelInspection = vscode.commands.executeCommand("sarga.inspectRuntime");
         await dismissQuickInput(portFile, "Exact Sarga run");
         await cancelInspection;
-        const inspect = vscode.commands.executeCommand("sarga.inspectRuntime");
-        await chooseQuickPickItem(portFile, "Exact Sarga run", "server · process 89127");
+        const inspect = vscode.commands.executeCommand("sarga.inspectRuntime").then(() => {
+            const checkpoint = vscode.window.activeTextEditor?.document;
+            assert.equal(checkpoint?.uri.scheme, "sarga-evidence");
+            assert.ok(checkpoint?.getText().includes("server-checkpoint-12"));
+        });
+        await assertFocusedQuickPickItem(portFile, "Exact Sarga run", "main · process 89126");
+        await vscode.commands.executeCommand("workbench.action.quickOpenSelectNext");
+        await acceptDefaultQuickPickItem(portFile, "Exact Sarga run", "server · process 89127");
         await chooseQuickPickItem(portFile, "Sarga runtime inspection", "Live checkpoint");
         await inspect;
-        const checkpoint = vscode.window.activeTextEditor?.document;
-        assert.equal(checkpoint?.uri.scheme, "sarga-evidence");
-        assert.ok(checkpoint?.getText().includes("server-checkpoint-12"));
         await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
 
         await verifyPackagedAttach(portFile, server, target);

@@ -13,6 +13,8 @@ interface ClickPoint {
     readonly y: number;
 }
 
+type Selection = true | ClickPoint | { readonly offset: number };
+
 export async function chooseDialogButton(portFile: string, title: string, label: string): Promise<void> {
     const expression = `[...document.querySelectorAll('[role="dialog"]')].some(dialog => {
         if (!dialog.getBoundingClientRect().width || !dialog.textContent.includes(${JSON.stringify(title)})) return false;
@@ -43,18 +45,28 @@ export async function chooseQuickPickItem(portFile: string, title: string, label
             }
             return false;
         }
-        let control = row;
-        if (${JSON.stringify(check)}) {
-            const checkbox = row.querySelector('[role="checkbox"], input[type="checkbox"], .monaco-checkbox');
-            if (!checkbox) return false;
-            if (checkbox.getAttribute('aria-checked') === 'true' || checkbox instanceof HTMLInputElement && checkbox.checked) return true;
-            control = checkbox;
+        if (!${JSON.stringify(check)}) {
+            const active = rows.find(item => item.classList.contains('focused'));
+            if (!active) return false;
+            return { offset: rows.indexOf(row) - rows.indexOf(active) };
         }
-        const bounds = control.getBoundingClientRect();
+        const checkbox = row.querySelector('[role="checkbox"], input[type="checkbox"], .monaco-checkbox');
+        if (!checkbox) return false;
+        if (checkbox.getAttribute('aria-checked') === 'true' || checkbox instanceof HTMLInputElement && checkbox.checked) return true;
+        const bounds = checkbox.getBoundingClientRect();
         return { x: bounds.left + Math.min(bounds.width / 2, 35), y: bounds.top + bounds.height / 2 };
     })()`;
-    const point = await select(portFile, expression, `item "${label}" for "${title}"`);
-    if (point !== true) await clickWorkbench(portFile, point);
+    const selection = await select(portFile, expression, `item "${label}" for "${title}"`);
+    if (selection === true) return;
+    if ("offset" in selection) {
+        const direction = selection.offset > 0 ? "Next" : "Previous";
+        for (let step = 0; step < Math.abs(selection.offset); step++) {
+            await vscode.commands.executeCommand(`workbench.action.quickOpenSelect${direction}`);
+        }
+        await acceptDefaultQuickPickItem(portFile, title, label);
+    } else {
+        await clickWorkbench(portFile, selection);
+    }
 }
 
 export async function fillInputBox(portFile: string, title: string, value: string): Promise<void> {
@@ -78,6 +90,12 @@ export async function assertInputValidation(portFile: string, title: string, mes
     await select(portFile, expression, `validation "${message}" for "${title}"`);
 }
 
+export async function assertWorkbenchNotification(portFile: string, message: string): Promise<void> {
+    const expression = `[...document.querySelectorAll('.notification-toast, .notifications-center .notification-list-item')]
+        .some(item => item.getBoundingClientRect().width && item.textContent.includes(${JSON.stringify(message)}))`;
+    await select(portFile, expression, `notification "${message}"`);
+}
+
 export async function dismissQuickInput(portFile: string, title: string): Promise<void> {
     const expression = `[...document.querySelectorAll('.quick-input-widget')].some(widget =>
         widget.getBoundingClientRect().width &&
@@ -86,12 +104,19 @@ export async function dismissQuickInput(portFile: string, title: string): Promis
     await vscode.commands.executeCommand("workbench.action.closeQuickOpen");
 }
 
+export async function assertFocusedQuickPickItem(portFile: string, title: string, label: string): Promise<void> {
+    const expression = `[...document.querySelectorAll('.quick-input-widget')].some(widget => {
+        if (!widget.getBoundingClientRect().width ||
+            !widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)})) return false;
+        const active = widget.querySelector('.monaco-list-row.focused');
+        return active && [...active.querySelectorAll('.monaco-highlighted-label, .label-description')]
+            .some(text => text.textContent.trim() === ${JSON.stringify(label)});
+    })`;
+    await select(portFile, expression, `focused item "${label}" for "${title}"`);
+}
+
 export async function acceptDefaultQuickPickItem(portFile: string, title: string, label: string): Promise<void> {
-    const expression = `[...document.querySelectorAll('.quick-input-widget')].some(widget =>
-        widget.getBoundingClientRect().width &&
-        widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)}) &&
-        widget.querySelector('.monaco-list-row.focused .monaco-highlighted-label')?.textContent.trim() === ${JSON.stringify(label)})`;
-    await select(portFile, expression, `default item "${label}" for "${title}"`);
+    await assertFocusedQuickPickItem(portFile, title, label);
     await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
 }
 
@@ -110,7 +135,7 @@ export async function assertTestExplorerItem(
     await select(portFile, expression, `Test Explorer item "${label}"${state ? ` (${state})` : ""}`);
 }
 
-async function select(portFile: string, expression: string, selection: string): Promise<true | ClickPoint> {
+async function select(portFile: string, expression: string, selection: string): Promise<Selection> {
     const socketAddress = await workbenchDebugger(portFile);
     const socket = new WebSocket(socketAddress);
     try {
@@ -122,8 +147,12 @@ async function select(portFile: string, expression: string, selection: string): 
         for (let id = 1; Date.now() < deadline; id++) {
             const result = await evaluate(socket, id, expression);
             if (result === true) return result;
-            if (result && typeof result === "object" && "x" in result && "y" in result &&
-                typeof result.x === "number" && typeof result.y === "number") return { x: result.x, y: result.y };
+            if (result && typeof result === "object") {
+                if ("offset" in result && typeof result.offset === "number") return { offset: result.offset };
+                if ("x" in result && "y" in result && typeof result.x === "number" && typeof result.y === "number") {
+                    return { x: result.x, y: result.y };
+                }
+            }
             await delay(50);
         }
         const shown = await evaluate(socket, -1, `[...document.querySelectorAll('.quick-input-widget, [role="dialog"]')]

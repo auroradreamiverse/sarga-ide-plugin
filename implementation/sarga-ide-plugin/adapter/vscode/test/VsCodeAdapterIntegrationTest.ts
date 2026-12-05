@@ -21,6 +21,11 @@ export async function run(): Promise<void> {
     await vscode.workspace.openTextDocument(source);
     await vscode.workspace.openTextDocument(other);
     await waitFor(() => languageOf(source) === "sarga-kotlin" && languageOf(other) === "sarga-java");
+    const manual = vscode.Uri.file(join(kotlin, "Reference.sarga"));
+    await writeFile(manual.fsPath, "Reference measurements\n");
+    const document = await vscode.workspace.openTextDocument(manual);
+    await waitFor(() => languageOf(manual) === "sarga-kotlin");
+    await vscode.languages.setTextDocumentLanguage(document, "plaintext");
     await verifyEditorBreakpoint(source);
     await verifyEditorBreakpoint(other);
     const contributed = await vscode.commands.getCommands(true);
@@ -48,6 +53,7 @@ export async function run(): Promise<void> {
     await writeFile(properties, "sarga.dialect=java\n");
     await waitFor(() => languageOf(source) === "sarga-java");
     assert.equal(languageOf(other), "sarga-java");
+    assert.equal(languageOf(manual), "plaintext");
 }
 
 async function verifyEditorBreakpoint(uri: vscode.Uri): Promise<void> {

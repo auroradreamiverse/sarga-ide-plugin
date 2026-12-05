@@ -55,18 +55,21 @@ export async function verifyDeliveryReviews(context: vscode.ExtensionContext, ro
         diagnostics: [{ severity: "warning", code: "LOCAL_REVIEW", message: "Only a local package review is available." }],
     };
     const channels = { method: "sarga/delivery/channels", input: target, result: [channel, unavailable, readOnly] };
+    const outputs = { method: "sarga/artefacts/list", input: { target, format: undefined, cursor: undefined }, result: {
+        revision: "patch-inventory", items: [
+            { ref: { ...patch, receiptId: "stale-patch" }, metadata: { availability: "stale", variantId: "development" } },
+            { ref: { ...patch, receiptId: "shipping-patch" }, metadata: { availability: "current", variantId: "shipping" } },
+            { ref: { ...patch, receiptId: "log-output", format: "text/plain" }, metadata: { availability: "current", variantId: "development" } },
+            { ref: { ...patch, receiptId: undefined }, metadata: { availability: "current", variantId: "development" } },
+            { ref: patch, metadata: { availability: "current", variantId: "development" } },
+        ],
+    } };
+    const prepare = { method: "sarga/delivery/prepare", input: plan.request, result: plan };
     const sdk = sdkReviews(target, [
         channels,
         channels,
-        { method: "sarga/artefacts/list", input: { target, format: undefined, cursor: undefined }, result: {
-            revision: "patch-inventory", items: [
-                { ref: { ...patch, receiptId: "stale-patch" }, metadata: { availability: "stale", variantId: "development" } },
-                { ref: { ...patch, receiptId: "shipping-patch" }, metadata: { availability: "current", variantId: "shipping" } },
-                { ref: { ...patch, receiptId: undefined }, metadata: { availability: "current", variantId: "development" } },
-                { ref: patch, metadata: { availability: "current", variantId: "development" } },
-            ],
-        } },
-        { method: "sarga/delivery/prepare", input: plan.request, result: plan },
+        outputs,
+        prepare,
         { method: "sarga/delivery/submit", input: { selection: plan }, grantAction: "delivery.submit",
             grantFingerprint: plan.approvalFingerprint, result: submitted },
         { method: "sarga/delivery/status", input: { target, receipt: submitted }, result: current },
@@ -76,6 +79,9 @@ export async function verifyDeliveryReviews(context: vscode.ExtensionContext, ro
         } },
         { method: "sarga/delivery/prepare", input: reviewOnly.request, result: reviewOnly },
         channels,
+        channels,
+        channels, outputs,
+        channels, outputs, prepare,
     ]);
     const storage = context.workspaceState;
     const views = new ReadOnlyViews();
@@ -119,6 +125,23 @@ export async function verifyDeliveryReviews(context: vscode.ExtensionContext, ro
         const cancel = vscode.commands.executeCommand("sarga.reviewDelivery", root);
         await dismissQuickInput(portFile, "Distribution channel");
         await cancel;
+
+        const cancelAction = vscode.commands.executeCommand("sarga.reviewDelivery", root);
+        await chooseQuickPickItem(portFile, "Distribution channel", channel.label);
+        await dismissQuickInput(portFile, "Delivery action");
+        await cancelAction;
+        const cancelPackage = vscode.commands.executeCommand("sarga.reviewDelivery", root);
+        await chooseQuickPickItem(portFile, "Distribution channel", channel.label);
+        await chooseQuickPickItem(portFile, "Delivery action", "patch");
+        await dismissQuickInput(portFile, "Exact delivery outputs");
+        await cancelPackage;
+        const cancelApproval = vscode.commands.executeCommand("sarga.reviewDelivery", root);
+        await chooseQuickPickItem(portFile, "Distribution channel", channel.label);
+        await chooseQuickPickItem(portFile, "Delivery action", "patch");
+        await chooseQuickPickItem(portFile, "Exact delivery outputs", "CoursePatch.zip", true);
+        await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+        await chooseDialogButton(portFile, "Submit the reviewed outputs?", "Cancel");
+        await cancelApproval;
 
         const cancelStatus = vscode.commands.executeCommand("sarga.deliveryStatus", root);
         await dismissQuickInput(portFile, "Retained Sarga delivery");

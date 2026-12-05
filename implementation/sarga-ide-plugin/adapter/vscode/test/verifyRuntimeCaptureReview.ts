@@ -51,6 +51,7 @@ export async function verifyRuntimeCaptureReview(root: vscode.Uri, portFile: str
         ...trace(second),
         { method: "sarga/runtime/compare", input: { before: first, after: second }, result: comparison },
         { method: "sarga/runtime/inspect", input: { run: client, topics }, result: checkpoint },
+        { method: "sarga/runtime/inspect", input: { run: client, topics }, result: checkpoint },
         { method: "sarga/runtime/inspect", input: { run: client, topics, observedAt: checkpoint.sequence, captureFrame: 8 }, result: expired },
         inventory,
         { method: "sarga/artefacts/open", input: insights, result: saved },
@@ -88,6 +89,20 @@ export async function verifyRuntimeCaptureReview(root: vscode.Uri, portFile: str
         await chooseQuickPickItem(portFile, "Second runtime capture", "trace");
         await compare;
         await assertEvidence('"before": "before-trace"', '"after": "after-trace"');
+
+        const cancelFirst = inspection.show(undefined, target, false);
+        await chooseQuickPickItem(portFile, "Sarga runtime inspection", "Compare recent captures");
+        await dismissQuickInput(portFile, "First runtime capture");
+        await cancelFirst;
+        const cancelSecond = inspection.show(undefined, target, false);
+        await chooseQuickPickItem(portFile, "Sarga runtime inspection", "Compare recent captures");
+        await chooseQuickPickItem(portFile, "First runtime capture", "client");
+        await dismissQuickInput(portFile, "Second runtime capture");
+        await cancelSecond;
+
+        const cancelKind = inspection.show(client, target, true);
+        await dismissQuickInput(portFile, "Sarga runtime capture");
+        await cancelKind;
 
         const invalid = assert.rejects(inspection.show(client, target, true), /Frame 8 expired at this checkpoint/u);
         await chooseQuickPickItem(portFile, "Sarga runtime capture", "unreal-frame");
