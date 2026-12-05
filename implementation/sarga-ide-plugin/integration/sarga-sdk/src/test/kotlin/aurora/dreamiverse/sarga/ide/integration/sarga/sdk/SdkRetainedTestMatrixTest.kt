@@ -80,6 +80,7 @@ class SdkRetainedTestMatrixTest {
             "receiptId",
             "matrix",
             "revision",
+            "archive operation",
             "selection",
             "duplicate",
             "numeric cursor",
@@ -94,6 +95,7 @@ class SdkRetainedTestMatrixTest {
         when (field) {
             "digest", "receiptId" -> (next.required("matrixReceipt") as ObjectNode).put(field, "different")
             "matrix" -> next.put("matrixId", "foreign")
+            "archive operation" -> (next.required("matrixReceipt") as ObjectNode).put("operationId", "foreign")
             "revision" -> next.put("selectionRevision", "foreign")
             "selection" -> (next.required("originalSelection") as ObjectNode).put("mode", "foreign")
             "duplicate" -> next.putArray("cells").add(first.items("cells").single())
@@ -446,6 +448,29 @@ class SdkRetainedTestMatrixTest {
 
         assertEquals(expected, failure(finishRetry(before, selected)))
         assertEquals(8L, wire.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["foreign case", "foreign suite", "foreign destination", "foreign role", "omitted choice"])
+    fun refusesToReopenTheDistanceAttemptWithCoordinatesOutsideTheRetainedSelection(field: String) {
+        val saved = outcome(fixture.first)
+        val selection = fixture.first.required("originalSelection") as ObjectNode
+        when (field) {
+            "foreign case" -> saved.put("caseId", "another-distance-case")
+            "foreign suite" -> saved.put("suiteId", "other-distance-suite")
+            "foreign destination" -> saved.put("destinationId", "desktop-editor-play")
+            "foreign role" -> saved.put("roleId", "server")
+            else -> selection.putArray("choiceIds")
+        }
+        fixture.next.set<JsonNode>("originalSelection", selection.deepCopy())
+        fixture.archived()
+        wire.respond("receipts.open", fixture.buildReply)
+        fixture.currentBuild()
+
+        val result = fixture.testing.retained(fixture.matrix)
+
+        assertEquals("testing.matrix", failure(result))
+        assertEquals(6L, wire.requestCount())
     }
 
     private fun finishRetry(

@@ -346,6 +346,16 @@ class SdkTestSelectionTest {
     }
 
     @Test
+    fun doesNotInferANativeTestModeFromACaseWithoutSdkSelectionMetadata() {
+        val incomplete = listOf(cases.first().copy(native = null)) + cases.drop(1)
+        val selection = request.copy(cases = incomplete, choiceIds = emptyList())
+
+        assertNull(reviewedTests(selection, build, incomplete))
+        assertNull(reviewedTests(selection.copy(mode = "unreal-automation"), build, incomplete))
+        assertNotNull(reviewedTests(request, build, cases))
+    }
+
+    @Test
     fun rejectsForeignAndRepeatedChoicesInTheSdkCatalogue() {
         val row = page.items("items").first() as ObjectNode
         val sdk = root.resolve("sarga")

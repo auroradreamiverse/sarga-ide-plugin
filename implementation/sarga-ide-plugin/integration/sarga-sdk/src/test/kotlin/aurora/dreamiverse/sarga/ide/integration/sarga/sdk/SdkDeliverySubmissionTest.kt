@@ -334,6 +334,33 @@ class SdkDeliverySubmissionTest {
         assertEquals(0L, replay.requestCount())
     }
 
+    @Test
+    fun preservesLocalPublicationProgressBeforeReconfirmingTheSavedReceipt() {
+        queueSubmission("ok", receipt, progressStage = "copy-outputs")
+        replay.respond("delivery.status", receipt)
+
+        val events = submission.submit(plan, approved()).events().use { it.toList() }
+
+        val copied = events.single { it.stage == "copy-outputs" }
+        assertEquals(OperationPhase.RUNNING, copied.phase)
+        assertEquals("DELIVERY_COPYING", copied.diagnostics.single().code)
+        assertTrue(copied.outputs.isEmpty())
+        val confirmed = (events.last().terminal as Result.Success).value
+        assertEquals(recorded(), confirmed)
+        assertEquals(confirmed.native?.id, sdkIdeText(replay.payload(2), "receiptId"))
+    }
+
+    @Test
+    fun refusesSubmissionIfTheCourseProjectDisappearsAfterReview() {
+        Files.delete(replay.scope.root.resolve("sarga.project.json"))
+
+        val terminal = submission.submit(plan, approved()).events().use { it.toList().last() }
+
+        assertEquals(OperationPhase.FAILED, terminal.phase)
+        assertEquals("sdk.unsupported", (terminal.terminal as Result.Failure).diagnostics.single().code)
+        assertEquals(0L, replay.requestCount())
+    }
+
     private fun approved() =
         ActionGrant(replay.target.workspace, "delivery.submit", true, plan.approvalFingerprint, "Review Course export")
 
@@ -341,6 +368,7 @@ class SdkDeliverySubmissionTest {
         status: String,
         result: ObjectNode?,
         nativeDiagnostic: Boolean = false,
+        progressStage: String? = null,
     ) {
         val operation = "course-delivery-operation"
         val accepted = sdkIdeJson.createObjectNode().put("status", "accepted").put("operationId", operation)
@@ -366,7 +394,26 @@ class SdkDeliverySubmissionTest {
                 .put("code", "DELIVERY_CANCELLED")
                 .put("message", "The SDK stopped the local export before publishing it.")
         }
-        replay.records("operation.observe", listOf(terminal), if (status == "ok") 0 else sdkIdeFailureExit(status))
+        val events =
+            listOfNotNull(
+                progressStage?.let { stage ->
+                    val event =
+                        sdkIdeJson
+                            .createObjectNode()
+                            .put("type", "event")
+                            .put("operationId", operation)
+                            .put("sequence", 1)
+                            .put("stageId", stage)
+                    event
+                        .putArray("diagnostics")
+                        .addObject()
+                        .put("code", "DELIVERY_COPYING")
+                        .put("message", "Copying the selected Course archive.")
+                    event
+                },
+                terminal,
+            )
+        replay.records("operation.observe", events, if (status == "ok") 0 else sdkIdeFailureExit(status))
     }
 
     private fun recorded(): DeliveryReceipt = submission.decode(plan, "ide-${plan.approvalFingerprint}", receipt)

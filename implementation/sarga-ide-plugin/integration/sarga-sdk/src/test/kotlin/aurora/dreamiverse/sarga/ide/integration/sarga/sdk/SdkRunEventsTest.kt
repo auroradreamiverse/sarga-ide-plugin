@@ -516,6 +516,52 @@ class SdkRunEventsTest {
         assertEquals(1L, replay.requestCount())
     }
 
+    @Test
+    fun keepsTheNativeInstallerFailureWhenAnAdmittedInstallEndsWithoutAReceipt() {
+        val admission = records.first().required("result").required("operation")
+        val acknowledgement =
+            sdkIdeJson
+                .createObjectNode()
+                .put("status", "accepted")
+                .put("operationId", reference.id)
+                .set<ObjectNode>("result", admission)
+        val finished =
+            records
+                .last()
+                .deepCopy()
+                .put("status", "failed")
+                .putNull("result")
+        finished
+            .putArray("diagnostics")
+            .addObject()
+            .put("code", "INSTALL_DESTINATION_DISCONNECTED")
+            .put("message", "The reviewed device disconnected during installation.")
+        replay.records("run.install", listOf(acknowledgement), 0)
+        replay.records("operation.observe", listOf(finished), sdkIdeFailureExit("failed"))
+        val selection = reviewed.copy(plan = reviewed.plan.copy(installRequired = true))
+
+        val install =
+            SdkOperation<RunSession>("run") {
+                when (
+                    val result =
+                        SdkRunInstallation(
+                            selection,
+                        ).prepare(mapOf("planId" to reviewed.review.planId), this)
+                ) {
+                    is Result.Failure -> result
+                    is Result.Success -> error("The disconnected destination returned a successful install.")
+                }
+            }
+        val events = install.events().use { it.toList() }
+
+        assertEquals(
+            "INSTALL_DESTINATION_DISCONNECTED",
+            (events.last().terminal as Result.Failure).diagnostics.single().code,
+        )
+        assertTrue(events.none { it.stage == "installed" })
+        assertEquals(admission, replay.payload(1).required("operation"))
+    }
+
     private fun installEvidence(): ObjectNode {
         val saved = checkNotNull(reviewed.plan.resolvedBuild)
         return sdkIdeJson

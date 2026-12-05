@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaFrame
 import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.AfterEach
@@ -224,6 +225,75 @@ class SdkMediaHandoffTest {
         assertEquals("RECEIPT_NOT_FOUND", (result as Result.Failure).diagnostics.single().code)
         assertEquals(saved.source.receiptId, sdkIdeText(fixture.replay.payload(0), "receiptId"))
         assertEquals(saved.source.identity, sdkIdeText(fixture.replay.payload(0), "expectedDigest"))
+        assertEquals(1L, fixture.replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["render options", "render", "native review", "legacy open"])
+    fun requiresADurableArrivalReceiptForEveryNativeMediaOperation(action: String) {
+        val media = mediaInTheArrivalProject()
+        val source = fixture.request.source.copy(receiptId = null)
+        val saved = fixture.request.copy(source = source)
+        val target = saved.target
+        val grant = ActionGrant(target.workspace, "media.render", true, target.graphFingerprint, "Review Arrival")
+
+        val result =
+            when (action) {
+                "render options" -> {
+                    media.renderOptions(saved)
+                }
+
+                "render" -> {
+                    media.render(saved.copy(grant = grant)).events().use {
+                        checkNotNull(it.toList().last().terminal)
+                    }
+                }
+
+                "native review" -> {
+                    media.mediaHandoff(selection.copy(source = source))
+                }
+
+                else -> {
+                    media.openNative(source, grant)
+                }
+            }
+
+        assertEquals("sdk.unsupported", (result as Result.Failure).diagnostics.single().code)
+        assertEquals(0L, fixture.replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["untrusted workspace", "wrong purpose", "changed target", "missing target"])
+    fun rejectsAnArrivalViewerActionBeforeReopeningItsReceipt(reason: String) {
+        val media = mediaInTheArrivalProject()
+        fixture.replay.respond(PLAN, fixture.handoff)
+        val plan = planned(handoff)
+        val target = fixture.request.target
+        val approval =
+            ActionGrant(target.workspace, "media.open-native", true, target.graphFingerprint, "Open Arrival frame")
+        val request =
+            when (reason) {
+                "untrusted workspace" -> {
+                    ReviewedMediaHandoff(plan, approval.copy(trusted = false))
+                }
+
+                "wrong purpose" -> {
+                    ReviewedMediaHandoff(plan, approval.copy(action = "media.render"))
+                }
+
+                "changed target" -> {
+                    ReviewedMediaHandoff(plan, approval.copy(selectionFingerprint = "another-build"))
+                }
+
+                else -> {
+                    val source = plan.selection.source.copy(target = null)
+                    ReviewedMediaHandoff(plan.copy(selection = plan.selection.copy(source = source)), approval)
+                }
+            }
+
+        val result = media.openMedia(request) as Result.Failure
+
+        assertEquals("media.unapproved", result.diagnostics.single().code)
         assertEquals(1L, fixture.replay.requestCount())
     }
 

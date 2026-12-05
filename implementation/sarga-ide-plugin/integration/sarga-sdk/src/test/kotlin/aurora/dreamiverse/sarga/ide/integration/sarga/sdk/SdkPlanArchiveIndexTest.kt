@@ -104,6 +104,7 @@ class SdkPlanArchiveIndexTest {
     @CsvSource(
         "different member,Invalid archived plan member.",
         "wrong member type,Invalid archived plan member.",
+        "escaped member,Invalid archived plan member.",
         "malformed digest,Invalid archived plan digest.",
     )
     fun refusesInvalidDeclarationMetadataFromAPackagedCourse(
@@ -116,6 +117,7 @@ class SdkPlanArchiveIndexTest {
         when (indexProblem) {
             "different member" -> declaration.put("path", "META-INF/sarga/other/course.splan")
             "wrong member type" -> declaration.put("path", "META-INF/sarga/plans/course.json")
+            "escaped member" -> declaration.put("path", "META-INF/sarga/plans/../course.splan")
             else -> declaration.put("sha256", "course")
         }
         val changed = rewriteIndex(retained, sdkIdeJson.writeValueAsBytes(index))
@@ -147,6 +149,23 @@ class SdkPlanArchiveIndexTest {
                 SdkPlanArchiveIndex.project(ArtefactProjectionQuery(changed.ref, "planDeclarations"), changed)
             }
         assertEquals("Invalid plan archive index size.", problem.message)
+    }
+
+    @Test
+    fun supportsTheVersionTwoDeclarationIndexWhenRebuildMetadataIsAbsent() {
+        val archive = archivedCourse()
+        val authored = index(archive).put("version", 2)
+        (authored.items("entries").single() as ObjectNode).remove("rebuild")
+        val versionTwo = rewriteIndex(archive, sdkIdeJson.writeValueAsBytes(authored))
+        val query = ArtefactProjectionQuery(versionTwo.ref, "planDeclarations")
+
+        val result = SdkPlanArchiveIndex.project(query, versionTwo) as Result.Success
+        val declaration = checkNotNull(result.value.projection).items.single()
+
+        assertEquals(":course-play", declaration.id)
+        assertTrue(declaration.attributes.isEmpty())
+        assertEquals(versionTwo.sources.single(), declaration.authored.single().uri)
+        assertFalse(SdkPlanArchiveIndex.continues(query.copy(ref = query.ref.copy(format = "jvm-class-archive"))))
     }
 
     private fun index(view: ArtefactView): ObjectNode =

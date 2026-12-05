@@ -198,6 +198,33 @@ class SdkRuntimeRecordsTest {
         }
     }
 
+    @Test
+    fun retainsAScopedEntityAndTheExactLocationOfItsRuntimeFact() {
+        val observation = recorded("course-game-records.json")
+        val replication = observation.items("gameRecords")[1].deepCopy<ObjectNode>()
+        val entity = "/Game/Course/Player"
+        replication.put("entityId", entity)
+        val pin = replication.required("source") as ObjectNode
+        pin.put("line", 112).put("column", 9)
+        observation.putArray("gameRecords").add(replication)
+        val request = query(observation).copy(entity = entity, topics = setOf("replication"))
+
+        val result = SdkRuntimeRecords.game(request, observation).single()
+
+        assertEquals(entity, result.entity)
+        assertEquals(167057L, result.ordinal)
+        assertEquals("LogNet", result.values["category"])
+        assertEquals(112, result.source?.line)
+        assertEquals(9, result.source?.column)
+        replication.put("entityId", "")
+
+        val rejected =
+            assertThrows(IllegalArgumentException::class.java) {
+                SdkRuntimeRecords.game(request.copy(entity = null), observation)
+            }
+        assertEquals("Sarga did not return entityId.", rejected.message)
+    }
+
     private fun query(observation: JsonNode): InspectionQuery {
         val binding = observation.required("binding")
         val run =

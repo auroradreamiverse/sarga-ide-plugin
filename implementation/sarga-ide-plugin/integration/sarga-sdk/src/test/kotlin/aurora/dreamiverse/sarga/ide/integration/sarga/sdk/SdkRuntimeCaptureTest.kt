@@ -111,7 +111,18 @@ class SdkRuntimeCaptureTest {
     @Test
     fun publishesTheExactRecordedTraceAndPinsTheReviewedCheckpoint() {
         val offered = reviewed.copy(captureReviewRevisions = mapOf("trace" to "trace-selection"))
-        val terminal = observe(completion(), 0, offered)
+        val progress = completion().put("type", "event").put("sequence", 1)
+        progress
+            .putArray("diagnostics")
+            .addObject()
+            .put("code", "RUNTIME_TRACE_WRITING")
+            .put("message", "The Course runtime trace is being written.")
+        val events = captureEvents(completion(), 0, offered, listOf(progress))
+        val writing = events.single { it.stage == "trace" && it.diagnostics.isNotEmpty() }
+        assertEquals(OperationPhase.RUNNING, writing.phase)
+        assertEquals("RUNTIME_TRACE_WRITING", writing.diagnostics.single().code)
+        assertTrue(writing.outputs.isEmpty())
+        val terminal = events.last()
         val result = (terminal.terminal as Result.Success).value
         assertEquals(OperationPhase.COMPLETED, terminal.phase)
         assertEquals(file.toUri(), result.artefact.uri)
@@ -129,9 +140,13 @@ class SdkRuntimeCaptureTest {
 
     @Test
     fun usesTheObservationRevisionWithAnSdkThatHasNoPerKindReview() {
-        val terminal = observe(completion(), 0)
+        val legacy = completion()
+        (legacy.required("result").required("receipt") as ObjectNode).remove("runtimeCapture")
+        val terminal = observe(legacy, 0)
         val result = (terminal.terminal as Result.Success).value
         assertEquals("trace", result.kind)
+        assertEquals(reviewed.sequence, result.observationSequence)
+        assertEquals(record.required("receiptId").textValue(), terminal.outputs.single().receiptId)
         val request = replay.payload(0)
         assertFalse(request.has("observation"))
         assertEquals(reviewed.revision, sdkIdeText(request.required("review"), "planRevision"))
@@ -613,7 +628,14 @@ class SdkRuntimeCaptureTest {
         terminal: ObjectNode,
         exit: Int,
         selection: RuntimeObservation = reviewed,
-    ): OperationEvent<RuntimeCapture> {
+    ): OperationEvent<RuntimeCapture> = captureEvents(terminal, exit, selection).last()
+
+    private fun captureEvents(
+        terminal: ObjectNode,
+        exit: Int,
+        selection: RuntimeObservation = reviewed,
+        progress: List<JsonNode> = emptyList(),
+    ): List<OperationEvent<RuntimeCapture>> {
         val operationId = sdkIdeText(record, "operationId")
         val accepted = sdkIdeJson.createObjectNode().put("status", "accepted").put("operationId", operationId)
         accepted
@@ -622,9 +644,9 @@ class SdkRuntimeCaptureTest {
             .put("hostGeneration", generation)
             .put("admittedRevision", "recorded-checkpoint")
         replay.records("runtime.capture", listOf(accepted), 0)
-        replay.records("operation.observe", listOf(terminal), exit)
+        replay.records("operation.observe", progress + listOf(terminal), exit)
         val operation = SdkOperation<RuntimeCapture>("capture") { capture.capture(selection, "trace", this) }
-        return operation.events().use { it.toList().last() }
+        return operation.events().use { it.toList() }
     }
 
     private fun completion(): ObjectNode {

@@ -311,6 +311,41 @@ class SdkBuildObservationsTest {
         assertEquals(published.outputs.single(), events.single { it.stage == "compile" }.outputs.single())
     }
 
+    @Test
+    fun keepsActionScopedBuildEventsWithoutInventingAStageOrPercentage() {
+        val started =
+            recorded.first().deepCopy<ObjectNode>().apply {
+                remove(listOf("stageId", "progress"))
+            }
+        val build =
+            SdkOperation(request.action) {
+                val progress = SdkBuildProgress(this, receipts(id), request.action)
+                progress.publish(started)
+                Result.success(emptyOutput())
+            }
+
+        val events = build.events().use { it.toList() }
+
+        val updates = events.filter { it.stage == request.action && it.phase == OperationPhase.RUNNING }
+        assertEquals(2, updates.size)
+        assertTrue(updates.all { it.progress == null && it.outputs.isEmpty() })
+        assertEquals(OperationPhase.COMPLETED, events.last().phase)
+    }
+
+    @Test
+    fun rejectsMalformedReceiptInventoryWithoutReplacingAlreadyPublishedOutputs() {
+        val published = receipts("course-build")
+        val classes = published.record(recorded[1]).single()
+        val altered = recorded.last().deepCopy<ObjectNode>()
+        altered.putObject("receipts").put("type", "sarga-plan-archive")
+
+        val error = assertThrows(IllegalArgumentException::class.java) { published.record(altered) }
+
+        assertEquals("Sarga returned an invalid build receipt list.", error.message)
+        assertEquals(listOf(classes), published.outputs)
+        assertEquals(2, published.record(recorded.last()).size)
+    }
+
     private fun receipts(producer: String): SdkBuildReceipts =
         SdkBuildReceipts(connection, request, SdkBuildScope.resolve(request.target), producer, nativeId())
 
