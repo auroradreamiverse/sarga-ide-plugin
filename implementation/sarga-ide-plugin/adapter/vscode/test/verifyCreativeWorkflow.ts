@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import * as vscode from "vscode";
 import { chooseDialogButton, chooseQuickPickItem } from "./WorkbenchSelection";
@@ -14,7 +15,7 @@ export async function verifyCreativeWorkflow(root: vscode.Uri, portFile: string)
     await verifyStoryboard(root, portFile);
     await selectTarget(root, portFile, ":lotus-ring · component-band");
     await verifyBlenderRun(root, portFile);
-    await verifyDeliveryRoundTrip(root, portFile);
+    await verifyDeliveryRoundTrip(root, join(root.fsPath, "lotus-ring"), portFile);
 }
 
 async function selectTarget(root: vscode.Uri, portFile: string, target: string): Promise<void> {
@@ -36,7 +37,7 @@ async function verifyStoryboard(root: vscode.Uri, portFile: string): Promise<voi
     const title = "Lotus Diamond Ring Production";
     const hero = "Lotus diamond ring product hero";
     await chooseQuickPickItem(portFile, "Sarga storyboard", title);
-    await chooseQuickPickItem(portFile, "Preview a storyboard shot", hero);
+    await chooseQuickPickItem(portFile, "Preview a storyboard", hero);
     await review;
     await expectWebviews(labels => labels.includes(title) && labels.includes(hero), "the storyboard and hero preview");
 }

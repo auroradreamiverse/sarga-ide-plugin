@@ -5,17 +5,11 @@ import { join } from "node:path";
 import * as vscode from "vscode";
 import { chooseDialogButton, chooseQuickPickItem } from "./WorkbenchSelection";
 
-export async function verifyDeliveryRoundTrip(root: vscode.Uri, portFile: string): Promise<void> {
-    const exportRoot = join(root.fsPath, "host-test-local-export");
+export async function verifyDeliveryRoundTrip(root: vscode.Uri, project: string, portFile: string): Promise<void> {
+    const exportRoot = join(project, "host-test-local-export");
     await mkdir(exportRoot);
-    const declaration = join(root.fsPath, "sarga.run.json");
-    let original: Buffer | undefined;
-    try {
-        original = await readFile(declaration);
-    } catch (failure) {
-        if ((failure as NodeJS.ErrnoException).code !== "ENOENT") throw failure;
-    }
-    const run = original ? JSON.parse(original.toString("utf8")) : {};
+    const declaration = join(project, "sarga.run.json");
+    const run = JSON.parse(await readFile(declaration, "utf8"));
     const channel = {
         id: "host-test-local", provider: "local", destination: "host-test-local-export", formats: ["sarga-plan-archive"],
     };
