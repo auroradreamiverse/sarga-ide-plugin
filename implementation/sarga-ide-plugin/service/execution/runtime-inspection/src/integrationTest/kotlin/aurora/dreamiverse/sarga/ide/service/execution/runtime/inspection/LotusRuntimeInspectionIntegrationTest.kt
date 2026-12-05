@@ -66,11 +66,10 @@ class LotusRuntimeInspectionIntegrationTest {
                 assertTrue(value(service.compare(evidence, evidence)).differences.isEmpty())
 
                 value(last(operation))
-                assertEquals("RUNTIME_OBSERVATION_STALE", errorCode(service.inspect(query)))
-                assertEquals("RUNTIME_OBSERVATION_STALE", errorCode(last(service.capture(capture))))
+                verifyRetainedReview(service, capture)
                 SargaSdkAdapter().use { reopened ->
                     val recorded = RuntimeInspectionService(reopened)
-                    val saved = query.copy(recordedReceiptId = receipt)
+                    val saved = query.copy(recordedReceiptId = receipt, recordedReceiptDigest = artefact.identity)
                     val trace = value(recorded.inspect(saved))
                     assertEquals("recorded", trace.mode)
                     assertEquals(live.sources, trace.sources)
@@ -86,6 +85,25 @@ class LotusRuntimeInspectionIntegrationTest {
                 operation.cancel()
             }
         }
+    }
+
+    private fun verifyRetainedReview(
+        service: RuntimeInspectionService,
+        capture: CaptureRequest,
+    ) {
+        val live = checkNotNull(capture.reviewedObservation)
+        val completed = value(service.inspect(capture.query))
+        assertEquals("retained", completed.availability)
+        assertEquals(live.revision, completed.revision)
+        assertEquals(live.captureReviewRevisions, completed.captureReviewRevisions)
+        val stale = live.copy(captureReviewRevisions = mapOf("trace" to "0".repeat(64)))
+        assertEquals(
+            "RUNTIME_OBSERVATION_STALE",
+            errorCode(last(service.capture(capture.copy(reviewedObservation = stale)))),
+        )
+        val afterExit = value(last(service.capture(capture)))
+        assertEquals(live.revision, afterExit.observationRevision)
+        assertEquals(digest(Path.of(afterExit.artefact.uri)), afterExit.artefact.identity)
     }
 
     private fun target(): TargetRef {

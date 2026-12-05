@@ -68,6 +68,10 @@ class RuntimeInspectionIntegrationTest {
                     query.copy(entity = ""),
                     query.copy(topics = setOf("")),
                     query.copy(recordedReceiptId = ""),
+                    query.copy(captureFrame = -1),
+                    query.copy(captureFrame = 8, recordedReceiptId = "saved-course-frame"),
+                    query.copy(recordedReceiptDigest = "reviewed-digest"),
+                    query.copy(recordedReceiptId = "saved-course-frame", recordedReceiptDigest = ""),
                 )
             for (selection in invalidQueries) {
                 assertEquals("inspection.selection", failure(service.inspect(selection)))

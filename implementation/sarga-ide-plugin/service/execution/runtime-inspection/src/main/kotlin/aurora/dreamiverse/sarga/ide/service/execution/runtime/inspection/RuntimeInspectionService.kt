@@ -134,11 +134,9 @@ class RuntimeInspectionService(
             grant.confirmation.isNotBlank() && grant.selectionFingerprint.isNotBlank() &&
             grant.selectionFingerprint == target.graphFingerprint
     }
-
-    private companion object {
-        val comparisonTopics = setOf("world", "entity", "visual", "gameplay", "replication", "source")
-    }
 }
+
+private val comparisonTopics = setOf("world", "entity", "visual", "gameplay", "replication", "source")
 
 internal fun reviewObservation(
     query: InspectionQuery,
