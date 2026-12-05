@@ -1,0 +1,198 @@
+import { isDeepStrictEqual } from "node:util";
+import * as vscode from "vscode";
+import type {
+    ActionContextResult, ActionContextScope, ActionContextSelection, ActionContextSubject, ActionSource,
+    ContextualAction, ContextualActionCandidate,
+} from "./ActionContextProtocol";
+import type { Diagnostic, RunRef } from "./SargaProtocol";
+import type { SargaRequests } from "./SargaRequests";
+import { ProjectTreeItem } from "./VsCodeProjectTree";
+import { projectModuleRoots } from "./VsCodeSourceFeatures";
+import type { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
+
+export interface ContextualActionInvocation {
+    readonly selection: ActionContextSelection;
+    readonly scope: ActionContextScope;
+    readonly action: ContextualAction;
+    readonly candidate?: ContextualActionCandidate;
+}
+
+export type ContextualActionHandler = (invocation: ContextualActionInvocation) => Promise<void>;
+
+/** Resolves only the clicked resource or the captured editor range, then refreshes the exact choice before dispatch. */
+export class VsCodeContextualActions implements vscode.Disposable {
+    private active?: vscode.CancellationTokenSource;
+
+    constructor(
+        private readonly source: Pick<VsCodeSourceFeatures, "projectFor" | "onProjectChanged">,
+        private readonly requests: Pick<SargaRequests, "read" | "command">,
+        private readonly handlers: ReadonlyMap<string, ContextualActionHandler>,
+        private readonly activeDebugRun: () => RunRef | undefined,
+    ) {}
+
+    bind(): vscode.Disposable[] {
+        return [
+            this.requests.command("sarga.actions", location => this.open(location, "editor")),
+            this.requests.command("sarga.resourceActions", location => this.open(location, "resource")),
+            this.requests.command("sarga.debugActions", () => this.open(undefined, "debug")),
+        ];
+    }
+
+    dispose(): void {
+        this.active?.cancel();
+    }
+
+    private async open(location: unknown, origin: "editor" | "resource" | "debug"): Promise<void> {
+        if (origin === "resource" && !(location instanceof ProjectTreeItem) && !(location instanceof vscode.Uri)) return;
+        this.active?.cancel();
+        const cancellation = new vscode.CancellationTokenSource();
+        this.active = cancellation;
+        const editor = origin === "editor" ? vscode.window.activeTextEditor : undefined;
+        const uri = location instanceof vscode.Uri ? location : editor?.document.uri.scheme === "file" ? editor.document.uri : undefined;
+        const captured = editor && uri?.toString() === editor.document.uri.toString() ? sourceSelection(editor) : undefined;
+        const range = captured && editor?.selection;
+        const debugRun = origin === "debug" ? this.activeDebugRun() : undefined;
+        const unchanged = () => {
+            if (debugRun) return isDeepStrictEqual(this.activeDebugRun(), debugRun);
+            const current = vscode.window.activeTextEditor;
+            return !captured || !!current && !!range && current.selection.isEqual(range) &&
+                isDeepStrictEqual(sourceSelection(current), captured);
+        };
+        let selected: ActionContextSelection | undefined;
+        let dispatch: (() => Promise<void>) | undefined;
+        const cancelIfChanged = () => { if (!unchanged()) cancellation.cancel(); };
+        const subscriptions = [
+            vscode.window.onDidChangeActiveTextEditor(cancelIfChanged),
+            vscode.window.onDidChangeTextEditorSelection(cancelIfChanged),
+            vscode.workspace.onDidChangeTextDocument(cancelIfChanged),
+            vscode.debug.onDidChangeActiveDebugSession(cancelIfChanged),
+            this.source.onProjectChanged(change => {
+                const expected = selected?.workspace;
+                if (expected?.root === change.root && !isDeepStrictEqual(expected, change.project?.workspace)) cancellation.cancel();
+            }),
+        ];
+        try {
+            selected = origin === "debug"
+                ? debugRun && { workspace: debugRun.build.target?.workspace, subject: { workflow: { run: debugRun } } }
+                : await this.selection(location, uri, captured);
+            if (!selected || !unchanged() || cancellation.token.isCancellationRequested) return;
+            dispatch = await this.choose(selected, cancellation.token, unchanged);
+        } catch (failure) {
+            if (!cancellation.token.isCancellationRequested) throw failure;
+        } finally {
+            subscriptions.forEach(subscription => subscription.dispose());
+            if (this.active === cancellation) this.active = undefined;
+            cancellation.dispose();
+        }
+        await dispatch?.();
+    }
+
+    private async selection(
+        location: unknown, uri: vscode.Uri | undefined, source?: ActionSource,
+    ): Promise<ActionContextSelection | undefined> {
+        if (location instanceof ProjectTreeItem) return this.treeSelection(location);
+        const resource = uri ?? (await vscode.window.showWorkspaceFolderPick())?.uri;
+        if (resource?.scheme !== "file") return undefined;
+        const workspace = (await this.source.projectFor(resource))?.project?.workspace;
+        const subject: ActionContextSubject = source ? { source } : { resource: resource.toString() };
+        return { workspace, subject };
+    }
+
+    private async treeSelection(location: ProjectTreeItem): Promise<ActionContextSelection | undefined> {
+        const { target, entry, root, module } = location.selection;
+        if (entry?.actionSubject) return { workspace: target?.workspace, subject: entry.actionSubject };
+        if (entry) return undefined;
+        if (target) return { workspace: target.workspace, subject: { target } };
+        const owner = await this.source.projectFor(vscode.Uri.parse(root));
+        const project = owner?.project;
+        if (owner?.root !== root || !project) throw new Error("Select the current Sarga project.");
+        const resource = module === undefined ? root : projectModuleRoots(project).get(module);
+        if (!resource) throw new Error("The selected Sarga module is no longer available.");
+        return { workspace: project.workspace, subject: { resource } };
+    }
+
+    private async choose(selection: ActionContextSelection, token: vscode.CancellationToken,
+        unchanged: () => boolean): Promise<(() => Promise<void>) | undefined> {
+        const initial = await this.read(selection, token);
+        if (token.isCancellationRequested || !unchanged()) return;
+        const applicable = initial.actions.filter(action => this.handlers.has(action.id));
+        if (!applicable.length) {
+            void vscode.window.showInformationMessage("No Sarga actions apply to this selection.");
+            return;
+        }
+        const selected = await vscode.window.showQuickPick(applicable.map(action => ({
+            ...choiceLabel(action.label, action.diagnostic), action,
+        })), { title: "Sarga Actions", matchOnDetail: true }, token);
+        if (!selected) return;
+
+        const options = selected.action.diagnostic ? [] : selected.action.candidates;
+        const candidate = options.length > 1
+            ? (await vscode.window.showQuickPick(options.map(choice => ({
+                ...choiceLabel(choice.label, choice.diagnostic), candidate: choice,
+            })), { title: selected.label, matchOnDetail: true }, token))?.candidate
+            : options[0];
+        if ((options.length > 0 && !candidate) || token.isCancellationRequested || !unchanged()) return;
+
+        const refreshed = await this.read(selection, token);
+        if (token.isCancellationRequested || !unchanged()) return;
+        const action = refreshed.actions.find(item => item.id === selected.action.id);
+        if (!action || !isDeepStrictEqual(initial.scope, refreshed.scope)) {
+            showChangedSelection();
+            return;
+        }
+        if (action.diagnostic) {
+            showDiagnostic(action.diagnostic);
+            return;
+        }
+        const freshCandidate = candidate && action.candidates.find(item =>
+            isDeepStrictEqual(candidateIdentity(item), candidateIdentity(candidate)));
+        if (freshCandidate?.diagnostic) {
+            showDiagnostic(freshCandidate.diagnostic);
+            return;
+        }
+        if (selected.action.diagnostic || candidate?.diagnostic ||
+            (candidate ? !freshCandidate : action.candidates.length > 0)) {
+            showChangedSelection();
+            return;
+        }
+        const handler = this.handlers.get(action.id);
+        return handler && (() => handler({ selection, scope: refreshed.scope, action, candidate: freshCandidate }));
+    }
+
+    private read(selection: ActionContextSelection, token: vscode.CancellationToken): Promise<ActionContextResult> {
+        return this.requests.read<ActionContextResult>("sarga/actions/context", selection, token);
+    }
+}
+
+function sourceSelection(editor?: vscode.TextEditor): ActionSource | undefined {
+    if (!editor || editor.document.uri.scheme !== "file" || !editor.document.uri.path.toLowerCase().endsWith(".sarga")) {
+        return undefined;
+    }
+    const { document, selection } = editor;
+    return {
+        uri: document.uri.toString(), version: document.version,
+        range: { start: document.offsetAt(selection.start), end: document.offsetAt(selection.end) },
+    };
+}
+
+function choiceLabel(label: string, diagnostic?: Diagnostic): vscode.QuickPickItem {
+    return { label, description: diagnostic && "Unavailable", detail: diagnostic?.message };
+}
+
+function showChangedSelection(): void {
+    void vscode.window.showWarningMessage("The Sarga selection changed. Open Sarga Actions again.");
+}
+
+function showDiagnostic(diagnostic: Diagnostic): void {
+    void vscode.window.showWarningMessage(`${diagnostic.code}: ${diagnostic.message}`);
+}
+
+function candidateIdentity(candidate: ContextualActionCandidate): object {
+    const { diagnostic, workflow, ...selection } = candidate;
+    if (!workflow?.run && !workflow?.active) return { ...selection, workflow };
+    const { active, runtime, logUris, artefacts, ...subject } = workflow;
+    return {
+        ...selection,
+        workflow: { ...subject, active: active && { id: active.id, workspace: active.workspace } },
+    };
+}

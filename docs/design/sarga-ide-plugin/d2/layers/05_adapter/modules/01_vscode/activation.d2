@@ -43,7 +43,6 @@ VsCodeProjectActions: "VsCodeProjectActions" {
   "- discoverScaffold(selection, plan, destination)": ""
   "- starter(query, parentModule?)": ""
   "- reviewDetail(plan, request)": ""
-  "+ actionContext(selection)": ""
   "+ selectTarget(location)": ""
 }
 
@@ -81,7 +80,7 @@ VsCodeAdapter -> VsCodeSourceFeatures: "starts and stops"
 VsCodeAdapter -> VsCodeProjectActions: "registers"
 VsCodeAdapter -> SargaRequests: "creates"
 VsCodeProjectActions -> VsCodeSourceFeatures: "resolves context"
-VsCodeProjectActions -> SargaRequests: "reads action context and calls project workflows"
+VsCodeProjectActions -> SargaRequests: "calls project workflows"
 VsCodeSourceFeatures -> LanguageClient: "forwards workspace events and receives project revisions"
 VsCodeSourceFeatures -> WorkspaceFolders: "tracks canonical folder coverage"
 SargaRequests -> LanguageClient: "routes requests"
@@ -105,3 +104,28 @@ ScaffoldContext: "ScaffoldContext" {
 }
 
 VsCodeProjectActions -> ScaffoldContext: "binds the clicked folder and exact parent"
+
+VsCodeContextualActions: "VsCodeContextualActions" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ bind()": ""
+  "+ dispose()": ""
+  "- open(location, origin)": ""
+  "- selection(location, uri, source?)": ""
+  "- choose(selection, token, unchanged)": ""
+}
+
+ContextualActionInvocation: "ContextualActionInvocation" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ selection: ActionContextSelection": ""
+  "+ scope: ActionContextScope": ""
+  "+ action: ContextualAction": ""
+  "+ candidate?: ContextualActionCandidate": ""
+}
+
+ExtensionManifest -> VsCodeContextualActions: "routes each native placement"
+VsCodeAdapter -> VsCodeContextualActions: "supplies workflow handlers"
+VsCodeContextualActions -> VsCodeSourceFeatures
+VsCodeContextualActions -> SargaRequests: "reads and rechecks typed choices"
+VsCodeContextualActions -> ContextualActionInvocation

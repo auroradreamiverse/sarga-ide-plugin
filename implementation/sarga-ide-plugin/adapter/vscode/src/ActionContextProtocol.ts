@@ -1,0 +1,171 @@
+import type {
+    ActionGrant, ArtefactRef, BuildAction, Diagnostic, OperationPhase, RunDestination, RunRef, TargetRef,
+    RuntimeCaptureOption, RuntimeObservation, TestCaseRef, TestCaseResult, WorkspaceRef,
+} from "./SargaProtocol";
+import type {
+    AssetRecipe, DeliveryChannel, DeliveryPlan, MediaHandoffPlan, MediaRequest, MediaView, PipelineEntry,
+    PipelineGraph, SavedMediaFrame, StoryboardAction,
+} from "./CreativeProtocol";
+
+export interface ActionSource {
+    readonly uri: string;
+    readonly version: number;
+    readonly range: { readonly start: number; readonly end: number };
+}
+
+export interface SourceSpan {
+    readonly uri: string;
+    readonly revision?: number;
+    readonly range: ActionSource["range"];
+    readonly contentDigest?: string;
+}
+
+export type ActionContextSubject =
+    | { readonly resource: string }
+    | { readonly source: ActionSource }
+    | { readonly target: TargetRef }
+    | { readonly evidence: EvidenceSelection }
+    | { readonly workflow: WorkflowSelection };
+
+export type EvidenceSelection =
+    | { readonly storyboard: { readonly board: ArtefactRef; readonly shotId?: string } }
+    | { readonly asset: ArtefactRef }
+    | { readonly result: ArtefactRef; readonly frame?: SavedMediaFrame };
+
+export type WorkflowSelection =
+    | { readonly pipeline: { readonly request: PipelineSelection; readonly graph?: PipelineGraph } }
+    | { readonly pipelineSource: PipelineSourceSelection }
+    | { readonly test: TestSelection }
+    | { readonly testResult: TestCaseResult }
+    | { readonly run: RunRef }
+    | { readonly operationId: string };
+
+export interface ActionContextSelection {
+    readonly subject: ActionContextSubject;
+    readonly workspace?: WorkspaceRef;
+}
+
+export interface ActionContextScope {
+    readonly workspace?: WorkspaceRef;
+    readonly resource?: string;
+    readonly source?: SourceSpan;
+    readonly module?: string;
+    readonly preferredTarget?: TargetRef;
+    readonly evidence?: EvidenceSelection;
+    readonly workflow?: WorkflowSelection;
+}
+
+export interface ActionContextResult {
+    readonly scope: ActionContextScope;
+    readonly actions: readonly ContextualAction[];
+}
+
+export interface ContextualAction {
+    readonly id: string;
+    readonly label: string;
+    readonly candidates: readonly ContextualActionCandidate[];
+    readonly diagnostic?: Diagnostic;
+}
+
+export interface ContextualActionCandidate {
+    readonly label: string;
+    readonly target?: TargetRef;
+    readonly buildAction?: BuildAction;
+    readonly destination?: RunDestination;
+    readonly entryId?: string;
+    readonly sourceEntry?: {
+        readonly selector: string;
+        readonly className: string;
+        readonly declaration: SourceSpan;
+        readonly planEntry: boolean;
+        readonly operationSource: boolean;
+        readonly launchable: boolean;
+        readonly instanceId?: string;
+    };
+    readonly role?: string;
+    readonly requiresGradlePreparation: boolean;
+    readonly preparationFingerprint?: string;
+    readonly diagnostic?: Diagnostic;
+    readonly evidence?: ContextualEvidenceChoice;
+    readonly workflow?: ContextualWorkflowChoice;
+    readonly nativeEntryLocation?: SourceSpan;
+}
+
+interface ContextualEvidenceChoice {
+    readonly ref: ArtefactRef;
+    readonly shotId?: string;
+    readonly storyboardAction?: StoryboardAction;
+    readonly assetRecipe?: AssetRecipe;
+    readonly media?: MediaRequest;
+    readonly mediaView?: MediaView;
+    readonly nativeMedia?: MediaHandoffPlan["selection"];
+    readonly nativeTool?: MediaHandoffPlan["tools"][number];
+    readonly delivery?: DeliveryPlan["request"];
+    readonly deliveryChannel?: DeliveryChannel;
+}
+
+interface ContextualWorkflowChoice {
+    readonly pipeline?: PipelineSelection;
+    readonly pipelineSource?: PipelineSourceSelection;
+    readonly pipelineFormat?: PipelineSourceFormat;
+    readonly pipelineWorkspace?: WorkspaceRef;
+    readonly test?: TestSelection;
+    readonly testResult?: TestCaseResult;
+    readonly run?: RunRef;
+    readonly debugger?: { readonly run: RunRef; readonly sessionId: string };
+    readonly active?: {
+        readonly id: string;
+        readonly workspace?: WorkspaceRef;
+        readonly progress?: {
+            readonly sequence: number;
+            readonly stage: string;
+            readonly phase: OperationPhase;
+            readonly percent?: number;
+            readonly outputs: readonly ArtefactRef[];
+            readonly diagnostics: readonly Diagnostic[];
+        };
+    };
+    readonly artefacts: readonly ArtefactRef[];
+    readonly logUris: readonly string[];
+    readonly runtime?: RuntimeObservation;
+    readonly capture?: RuntimeCaptureOption;
+    readonly sourceReceipts?: {
+        readonly target: TargetRef;
+        readonly source: SourceSpan;
+        readonly cursor?: string;
+        readonly format?: string;
+        readonly producer?: string;
+        readonly operationId?: string;
+        readonly producerId?: string;
+        readonly stageId?: string;
+        readonly variantId?: string;
+        readonly toolchainId?: string;
+        readonly limit?: number;
+    };
+    readonly sourcePipelines?: { readonly target: TargetRef; readonly source: SourceSpan; readonly cursor?: string };
+}
+
+interface PipelineSelection {
+    readonly target: TargetRef;
+    readonly pipeline: ArtefactRef;
+    readonly registration?: PipelineEntry;
+    readonly stageId?: string;
+    readonly inputs: readonly ArtefactRef[];
+    readonly profile?: string;
+    readonly grant?: ActionGrant;
+    readonly graphRevision?: string;
+    readonly inputBindings?: Readonly<Record<string, ArtefactRef>>;
+}
+
+interface PipelineSourceSelection {
+    readonly uri: string;
+    readonly contentDigest: string;
+}
+
+type PipelineSourceFormat = "YAML" | "SARGA";
+
+interface TestSelection {
+    readonly test: TestCaseRef;
+    readonly build?: { readonly target: TargetRef; readonly build: ArtefactRef };
+    readonly suite?: boolean;
+}

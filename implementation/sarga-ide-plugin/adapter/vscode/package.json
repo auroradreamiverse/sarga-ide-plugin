@@ -39,7 +39,14 @@
     "viewsWelcome": [
       { "view": "sarga.projects", "contents": "Open a folder with a Sarga project to browse its targets." }
     ],
+    "submenus": [
+      { "id": "sarga.resourceContext", "label": "Sarga" },
+      { "id": "sarga.editorContext", "label": "Sarga" }
+    ],
     "commands": [
+      { "command": "sarga.actions", "title": "Actions", "category": "Sarga", "icon": "$(list-selection)" },
+      { "command": "sarga.resourceActions", "title": "Actions" },
+      { "command": "sarga.debugActions", "title": "Sarga Actions", "icon": "$(list-selection)" },
       { "command": "sarga.refreshInventory", "title": "Refresh Sarga Projects", "category": "Sarga", "icon": "$(refresh)" },
       { "command": "sarga.newProject", "title": "New Sarga Project", "category": "Sarga" },
       { "command": "sarga.newModule", "title": "New Sarga Module", "category": "Sarga" },
@@ -87,23 +94,32 @@
       }
     ],
     "menus": {
+      "commandPalette": [
+        { "command": "sarga.resourceActions", "when": "false" },
+        { "command": "sarga.debugActions", "when": "false" }
+      ],
       "view/title": [
-        { "command": "sarga.refreshInventory", "when": "view == sarga.projects", "group": "navigation" }
+        { "command": "sarga.refreshInventory", "when": "view == sarga.projects", "group": "navigation" },
+        { "command": "sarga.actions", "when": "view == workbench.debug.welcome", "group": "navigation" },
+        { "command": "sarga.debugActions", "when": "view == workbench.debug.callStackView && debugType == sarga", "group": "navigation" }
+      ],
+      "debug/toolBar": [
+        { "command": "sarga.debugActions", "when": "debugType == sarga", "group": "navigation" }
       ],
       "view/item/context": [
-        { "command": "sarga.inspectTarget", "when": "view == sarga.projects && (viewItem == sarga.project || viewItem == sarga.module || viewItem == sarga.target)", "group": "sarga@1" },
-        { "command": "sarga.newModule", "when": "view == sarga.projects && viewItem == sarga.project && isWorkspaceTrusted", "group": "sarga@2" },
-        { "command": "sarga.newSubmodule", "when": "view == sarga.projects && viewItem == sarga.module && isWorkspaceTrusted", "group": "sarga@3" }
+        { "submenu": "sarga.resourceContext", "when": "view == sarga.projects && (viewItem == sarga.project || viewItem == sarga.module || viewItem == sarga.target || viewItem == sarga.entry)", "group": "sarga@1" }
       ],
       "explorer/context": [
-        { "command": "sarga.refreshInventory", "title": "Refresh Sarga Projects", "category": "Sarga", "icon": "$(refresh)" },
-        { "command": "sarga.newProject", "when": "explorerResourceIsFolder && resourceScheme == file && isWorkspaceTrusted", "group": "sarga@1" },
-        { "command": "sarga.newModule", "when": "explorerResourceIsFolder && resourceScheme == file && isWorkspaceTrusted", "group": "sarga@2" },
-        { "command": "sarga.newSubmodule", "when": "explorerResourceIsFolder && resourceScheme == file && isWorkspaceTrusted", "group": "sarga@3" },
-        { "command": "sarga.importProject", "when": "explorerResourceIsFolder && resourceScheme == file && isWorkspaceTrusted", "group": "sarga@4" },
-        { "command": "sarga.inspectAsset", "when": "!explorerResourceIsFolder && resourceScheme == file", "group": "sarga@5" },
-        { "command": "sarga.inspectTarget", "when": "resourceScheme == file && resourceFilename == sarga.project.json", "group": "sarga@6" }
-      ]
+        { "submenu": "sarga.resourceContext", "when": "resourceScheme == file && (explorerResourceIsFolder || resourceExtname =~ /^\\.sarga$/i || resourceFilename =~ /^(sarga\\.(project|build|run)\\.json|gradle\\.properties|(build|settings)\\.gradle(\\.kts)?)$/)", "group": "sarga@1" }
+      ],
+      "editor/context": [
+        { "submenu": "sarga.editorContext", "when": "resourceScheme == file && resourceExtname =~ /^\\.sarga$/i", "group": "sarga@1" }
+      ],
+      "editor/title": [
+        { "command": "sarga.actions", "when": "resourceScheme == file && resourceExtname =~ /^\\.sarga$/i", "group": "navigation" }
+      ],
+      "sarga.resourceContext": [{ "command": "sarga.resourceActions" }],
+      "sarga.editorContext": [{ "command": "sarga.actions" }]
     },
     "languages": [
       { "id": "sarga", "aliases": ["Sarga"], "extensions": [".sarga"], "configuration": "./language-configuration.json" },

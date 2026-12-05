@@ -9,6 +9,8 @@ import { ProjectTreeInventory } from "./ProjectTreeInventory";
 import { VsCodeTargetDetails } from "./VsCodeTargetDetails";
 import { VsCodeProjectTree } from "./VsCodeProjectTree";
 import { ReadOnlyViews } from "./ReadOnlyViews";
+import { VsCodeContextualActions } from "./VsCodeContextualActions";
+import type { ContextualActionHandler } from "./VsCodeContextualActions";
 
 export class VsCodeAdapter {
     readonly source: VsCodeSourceFeatures;
@@ -19,6 +21,7 @@ export class VsCodeAdapter {
     private readonly delivery: VsCodeDeliveryViews;
     private readonly output: vscode.LogOutputChannel;
     private readonly targetDetails: VsCodeTargetDetails;
+    private readonly contextual: VsCodeContextualActions;
     private readonly views = new ReadOnlyViews();
     private readonly bindings: vscode.Disposable[] = [];
     private stopping?: Promise<void>;
@@ -34,13 +37,53 @@ export class VsCodeAdapter {
         this.tree = new VsCodeProjectTree(this.source, new ProjectTreeInventory(requests, target => this.execution.activeRuns(target)));
         this.creative = new VsCodeCreativeViews(this.projects, requests, this.views);
         this.delivery = new VsCodeDeliveryViews(this.projects, requests, this.views, context.workspaceState);
+        this.contextual = new VsCodeContextualActions(this.source, requests, this.contextualHandlers(),
+            () => this.execution.activeDebugRun());
     }
 
     async activate(): Promise<void> {
         this.bindings.push(this.tree);
         this.tree.bind();
         await this.source.start();
-        this.bindings.push(...this.projects.bind(), this.targetDetails.bind(), ...this.execution.bind(), ...this.creative.bind(), ...this.delivery.bind());
+        this.bindings.push(...this.projects.bind(), this.targetDetails.bind(), ...this.execution.bind(), ...this.creative.bind(),
+            ...this.delivery.bind(), this.contextual, ...this.contextual.bind());
+    }
+
+    private contextualHandlers(): ReadonlyMap<string, ContextualActionHandler> {
+        const inspectSaved: ContextualActionHandler = async ({ candidate }) => {
+            if (!candidate?.evidence) throw new Error("Select the exact saved result to open.");
+            await this.creative.inspectSaved(candidate.evidence.ref);
+        };
+        const build: ContextualActionHandler = async ({ candidate }) => {
+            if (!candidate) throw new Error("Select a current build action.");
+            await this.execution.buildContext(candidate);
+        };
+        return new Map<string, ContextualActionHandler>([
+            ["project.new", async ({ scope }) => this.createFromScope("project", scope.resource)],
+            ["project.add-module", async ({ scope }) => this.createFromScope("module", scope.resource)],
+            ["project.add-submodule", async ({ scope }) => this.createFromScope("submodule", scope.resource)],
+            ["project.inspect", async ({ scope, candidate }) => {
+                await this.targetDetails.open(scope.resource && vscode.Uri.parse(scope.resource), candidate?.target);
+            }],
+            ["build.target", build],
+            ["build.choose-action", build],
+            ["build.owning-target", build],
+            ["game.build", build],
+            ["game.package", build],
+            ["source.definition", async () => { await vscode.commands.executeCommand("editor.action.revealDefinition"); }],
+            ["results.open", inspectSaved],
+            ["results.inspect", inspectSaved],
+            ["run.inspect", async ({ candidate }) => {
+                const run = candidate?.workflow?.run;
+                if (!run) throw new Error("Select the run and role to inspect.");
+                await this.execution.inspectContext(run);
+            }],
+        ]);
+    }
+
+    private async createFromScope(kind: "project" | "module" | "submodule", resource?: string): Promise<void> {
+        if (!resource) throw new Error("Select a folder or Sarga project for this action.");
+        await this.projects.create(kind, vscode.Uri.parse(resource));
     }
 
     dispose(): Promise<void> {

@@ -3,7 +3,7 @@ import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import * as vscode from "vscode";
-import { assertSargaTreeItem, chooseDialogButton, chooseQuickPickItem, fillInputBox } from "./WorkbenchSelection";
+import { assertQuickPickActions, assertSargaTreeItem, chooseDialogButton, chooseQuickPickItem, fillInputBox } from "./WorkbenchSelection";
 import { verifyCreativeWorkflow } from "./verifyCreativeWorkflow";
 
 export async function activate(): Promise<void> {
@@ -18,6 +18,7 @@ export async function activate(): Promise<void> {
         await plugin.activate();
         await verifyProjectTree(project.uri, portFile);
         await verifyTargetInspection(project.uri);
+        await verifyContextualActions(project.uri, vscode.Uri.file(authored), portFile);
         await verifyModuleScaffolding(project.uri, portFile);
         await verifySdkAuthoring(project.uri, vscode.Uri.file(authored), portFile);
         if (lotus) await verifyCreativeWorkflow(lotus.uri, portFile);
@@ -62,6 +63,37 @@ async function verifyTargetInspection(project: vscode.Uri): Promise<void> {
     const links = await vscode.commands.executeCommand<vscode.DocumentLink[]>("vscode.executeDocumentLinkProvider", report.uri);
     assert.ok(links.some(link => link.target?.toString() === declaration.toString()));
     await assert.rejects(access(join(project.fsPath, ".gradle")), { code: "ENOENT" });
+}
+
+async function verifyContextualActions(project: vscode.Uri, uri: vscode.Uri, portFile: string): Promise<void> {
+    const document = await vscode.workspace.openTextDocument(uri);
+    const editor = await vscode.window.showTextDocument(document);
+    const call = document.positionAt(document.getText().lastIndexOf("shadeValue") + 1);
+    editor.selection = new vscode.Selection(call, call);
+
+    const resource = vscode.commands.executeCommand("sarga.resourceActions", project);
+    await assertQuickPickActions(portFile, "Sarga Actions", ["New Sarga Project", "Inspect Target"], ["Go to Definition"]);
+    await chooseQuickPickItem(portFile, "Sarga Actions", "Inspect Target");
+    await resource;
+    const targetView = vscode.window.activeTextEditor?.document;
+    assert.equal(targetView?.uri.scheme, "sarga-evidence");
+    assert.ok(targetView?.getText().includes(": · main"));
+
+    const active = await vscode.window.showTextDocument(document);
+    active.selection = new vscode.Selection(call, call);
+    const contextual = vscode.commands.executeCommand("sarga.actions", uri);
+    await assertQuickPickActions(portFile, "Sarga Actions", ["Build Owning Target", "Go to Definition"], ["New Sarga Project"]);
+    await chooseQuickPickItem(portFile, "Sarga Actions", "Go to Definition");
+    await contextual;
+    assert.ok((vscode.window.activeTextEditor?.selection.start.line ?? call.line) < call.line);
+
+    active.selection = new vscode.Selection(call, call);
+    const stale = vscode.commands.executeCommand("sarga.actions", uri);
+    await assertQuickPickActions(portFile, "Sarga Actions", ["Go to Definition"], ["Inspect Target"]);
+    const changed = new vscode.Position(0, 0);
+    active.selection = new vscode.Selection(changed, changed);
+    await stale;
+    assert.ok(active.selection.active.isEqual(changed));
 }
 
 async function verifySdkAuthoring(project: vscode.Uri, uri: vscode.Uri, portFile: string): Promise<void> {

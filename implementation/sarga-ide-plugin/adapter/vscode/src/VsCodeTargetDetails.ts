@@ -20,8 +20,9 @@ export class VsCodeTargetDetails {
         return this.requests.command("sarga.inspectTarget", location => this.open(location));
     }
 
-    private async open(location: unknown): Promise<void> {
-        const tree = location instanceof ProjectTreeItem ? location.selection : undefined;
+    async open(location: unknown, target?: TargetRef): Promise<void> {
+        const tree = target ? { root: target.workspace.root, module: target.module, target } :
+            location instanceof ProjectTreeItem ? location.selection : undefined;
         const resource = tree ? vscode.Uri.parse(tree.root) : await selectedResource(location);
         if (!resource) return;
         const change = await this.source.projectFor(resource);

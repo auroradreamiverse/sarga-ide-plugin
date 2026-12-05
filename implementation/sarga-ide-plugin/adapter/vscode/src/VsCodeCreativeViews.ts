@@ -43,7 +43,11 @@ export class VsCodeCreativeViews {
             detail: [view.metadata.pipelineRef, view.ref.receiptId].filter(Boolean).join(" · "),
         })), { title: "Saved Sarga artefact" });
         if (!selected) return;
-        const view = await this.requests.read<ArtefactView>("sarga/artefacts/open", selected.ref);
+        await this.inspectSaved(selected.ref, choices.map(choice => choice.ref));
+    }
+
+    async inspectSaved(ref: ArtefactRef, inventory: readonly ArtefactRef[] = [ref]): Promise<void> {
+        const view = await this.requests.read<ArtefactView>("sarga/artefacts/open", ref);
         const heading = view.metadata.nativeKind ?? (view.reconstructed ? "Sarga reconstructed view" : "Sarga saved artefact");
         const provenance = [
             ...view.sources.map(source => `Source · ${source}`),
@@ -51,7 +55,7 @@ export class VsCodeCreativeViews {
         ];
         await this.views.open(heading, summary(view.ref, view.metadata, view.diagnostics,
             [...provenance, view.representation ?? ""].join("\n"), view.entries), !!view.ref.receiptId);
-        if (view.ref.receiptId) await this.projectArtefact(view, choices.map(choice => choice.ref));
+        if (view.ref.receiptId) await this.projectArtefact(view, inventory);
     }
 
     private async projectArtefact(artefact: ArtefactView, inventory: readonly ArtefactRef[]): Promise<void> {

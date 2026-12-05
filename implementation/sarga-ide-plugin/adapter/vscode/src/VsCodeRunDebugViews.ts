@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import * as vscode from "vscode";
+import type { ContextualActionCandidate } from "./ActionContextProtocol";
 import { readSavedArtefacts } from "./SavedArtefacts";
 import { serverCommand } from "./PackagedServers";
 import {
@@ -32,6 +33,7 @@ export class VsCodeRunDebugViews {
         request: "launch" | "attach";
     }>();
     private readonly observed = new Map<string, RunRef>();
+    private readonly debugRuns = new Map<string, RunRef>();
     private readonly running = new Map<string, RunSession>();
     private readonly runningOperations = new Map<string, string>();
     private readonly installs = new Set<string>();
@@ -69,9 +71,12 @@ export class VsCodeRunDebugViews {
                         throw new Error("Start the debug session from a reviewed Sarga Run and Debug action.");
                     }
                     const executable = serverCommand(this.context, "debug-protocol", ["--target", JSON.stringify(entered.target)]);
+                    const run = "snapshot" in entered.selection ? entered.selection.snapshot.run : entered.selection.run;
+                    this.debugRuns.set(session.id, run);
                     return new vscode.DebugAdapterExecutable(executable.command, executable.args);
                 },
             }),
+            vscode.debug.onDidTerminateDebugSession(session => { this.debugRuns.delete(session.id); }),
             new VsCodeTesting(this.projects, this.requests, this.output),
         ];
     }
@@ -81,6 +86,34 @@ export class VsCodeRunDebugViews {
         const request = target && await this.chooseBuild(target);
         if (!request) return;
         await this.executeBuild(request);
+    }
+
+    async buildContext(choice: ContextualActionCandidate): Promise<void> {
+        const { target, buildAction, requiresGradlePreparation, diagnostic } = choice;
+        if (diagnostic) throw new Error(diagnostic.message);
+        if (!target) throw new Error("Select the target that owns this build action.");
+        if (requiresGradlePreparation) throw new Error("Resolve dependencies for this target before reviewing the build.");
+        if (!buildAction) {
+            const request = await this.buildRequest(target);
+            if (request) await this.executeBuild(request);
+            return;
+        }
+        const role = choice.role ?? (buildAction.roles.length === 1 ? buildAction.roles[0] :
+            await vscode.window.showQuickPick(buildAction.roles, { title: "Sarga build role" }));
+        if (!role) return;
+        const request = await this.reviewDeclaredBuild(target, buildAction, role,
+            choice.destination && nativeBuildDestination(choice.destination) ? choice.destination.id : undefined);
+        if (request) await this.executeBuild(request);
+    }
+
+    activeDebugRun(): RunRef | undefined {
+        const session = vscode.debug.activeDebugSession;
+        return session?.type === "sarga" ? this.debugRuns.get(session.id) : undefined;
+    }
+
+    async inspectContext(run: RunRef): Promise<void> {
+        if (!run.build.target) throw new Error("Select a Sarga run with a current target.");
+        await this.inspection.show(run, run.build.target, false);
     }
 
     private async executeBuild(request: BuildRequest): Promise<BuildOutput> {
@@ -121,15 +154,23 @@ export class VsCodeRunDebugViews {
         if (!chosen) return undefined;
         const action = chosen.action;
         if (!action) return this.buildRequest(target);
-        if (action.prerequisites.length) throw new Error(action.prerequisites.map(item => item.message).join("\n"));
         const role = action.roles[0];
         if (!role) throw new Error("The SDK did not return a role for this build.");
+        return this.reviewDeclaredBuild(target, action, role, destinationId);
+    }
+
+    private async reviewDeclaredBuild(
+        target: TargetRef, action: BuildAction, role: string, destinationId?: string,
+    ): Promise<BuildRequest | undefined> {
+        if (action.prerequisites.length) throw new Error(action.prerequisites.map(item => item.message).join("\n"));
+        if (!action.roles.includes(role)) throw new Error("The selected build does not declare this role.");
         const inputReceipts = await this.buildInputs(target, action);
         if (!inputReceipts) return undefined;
         const game = action.native;
         const lines = [
             `${target.module} · ${target.target}`,
-            chosen.description, chosen.detail, action.inputRevision,
+            `${action.variant} · ${action.platform} · ${action.architecture} · ${action.profile}`,
+            `${role} · ${action.toolchain} · ${action.stages.join(" → ")}`, action.inputRevision,
             game && `${game.engineBaseline} · ${game.toolchainRevision}`,
             ...Object.entries(inputReceipts).map(([slot, receipt]) => `${slot} · ${receipt.receiptId} · ${receipt.identity}`),
         ];

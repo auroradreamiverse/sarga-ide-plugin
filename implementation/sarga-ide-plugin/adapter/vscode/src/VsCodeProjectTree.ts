@@ -187,6 +187,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
 
     private entry(parent: ProjectTreeItem, entry: InventoryEntry): ProjectTreeItem {
         const item = new ProjectTreeItem("entry", treeId(parent.id, entry.id), entry.label, { ...parent.selection, entry });
+        if (!entry.actionSubject) item.contextValue = "sarga.summary";
         item.description = entry.detail;
         item.tooltip = [entry.label, entry.detail, entry.resource].filter(Boolean).join("\n");
         return item;

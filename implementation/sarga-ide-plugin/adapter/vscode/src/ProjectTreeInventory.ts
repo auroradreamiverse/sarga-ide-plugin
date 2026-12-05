@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import * as vscode from "vscode";
+import type { ActionContextSubject } from "./ActionContextProtocol";
 import type { AssetView, PipelineEntry, StoryboardView } from "./CreativeProtocol";
 import type { ArtefactSummary, Page, RunRef, TargetRef, TestCaseRef } from "./SargaProtocol";
 import type { SargaRequests } from "./SargaRequests";
@@ -14,14 +15,13 @@ export const inventorySections = {
 } as const;
 
 export type InventorySection = keyof typeof inventorySections;
-type InventorySubject = PipelineEntry | StoryboardView | AssetView | ArtefactSummary | TestCaseRef | RunRef;
 
 export interface InventoryEntry {
     readonly id: string;
     readonly label: string;
     readonly detail?: string;
     readonly resource?: string;
-    readonly subject: InventorySubject;
+    readonly actionSubject?: ActionContextSubject;
 }
 
 /** Maps target-scoped reads to inventory labels while retaining the exact server selection. */
@@ -35,34 +35,40 @@ export class ProjectTreeInventory {
         switch (section) {
             case "pipelines":
                 return this.page<PipelineEntry>("sarga/pipelines/list", scope, token, pipeline => ({
-                    id: pipeline.id, label: pipeline.name, detail: pipeline.id, resource: pipeline.ref?.uri, subject: pipeline,
+                    id: pipeline.id, label: pipeline.name, detail: pipeline.id, resource: pipeline.ref?.uri,
+                    actionSubject: pipeline.ref && { workflow: { pipeline: {
+                        request: { target, pipeline: pipeline.ref, registration: pipeline, inputs: [] },
+                    } } },
                 }));
             case "storyboards":
                 return this.page<StoryboardView>("sarga/storyboards/list", scope, token, view => ({
-                    id: artefactId(view.board), label: view.title, detail: view.board.format, resource: view.board.uri, subject: view,
+                    id: artefactId(view.board), label: view.title, detail: view.board.format, resource: view.board.uri,
+                    actionSubject: { evidence: { storyboard: { board: view.board } } },
                 }));
             case "assets":
                 return this.page<AssetView>("sarga/assets/search", { ...scope, locations: [] }, token, view => ({
                     id: artefactId(view.asset), label: view.metadata.name ?? resourceName(view.asset.uri),
-                    detail: view.metadata.availability, resource: view.asset.uri, subject: view,
+                    detail: view.metadata.availability, resource: view.asset.uri,
+                    actionSubject: { evidence: { asset: view.asset } },
                 }));
             case "results":
                 return this.page<ArtefactSummary>("sarga/artefacts/list", scope, token, view => ({
                     id: artefactId(view.ref), label: resourceName(view.ref.uri),
                     detail: [view.ref.format, view.metadata.availability].filter(Boolean).join(" · "),
-                    resource: view.ref.uri, subject: view,
+                    resource: view.ref.uri, actionSubject: { evidence: { result: view.ref } },
                 }));
             case "tests": {
                 const tests = await this.requests.read<readonly TestCaseRef[]>("sarga/tests/discover", target, token);
                 return { revision: target.graphFingerprint, items: tests.map(test => ({
                     id: JSON.stringify([test.suite, test.id]), label: test.id, detail: test.suite,
-                    resource: test.native?.source, subject: test,
+                    resource: test.native?.source, actionSubject: { workflow: { test: { test } } },
                 })) };
             }
             case "runs":
                 return { revision: target.graphFingerprint, items: this.activeRuns(target).map(run => ({
                     id: JSON.stringify([run.id, run.role]), label: run.entryId ?? run.role,
-                    detail: `${run.role} · ${run.destinationId} · process ${run.processId}`, subject: run,
+                    detail: `${run.role} · ${run.destinationId} · process ${run.processId}`,
+                    actionSubject: { workflow: { run } },
                 })) };
         }
     }

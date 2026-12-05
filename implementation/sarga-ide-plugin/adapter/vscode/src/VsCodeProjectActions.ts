@@ -78,7 +78,7 @@ export class VsCodeProjectActions {
         return (active ?? (choices.length === 1 ? choices[0] : await this.pickTarget({ ...project, targets: choices })))?.ref;
     }
 
-    private async create(kind: ScaffoldRequest["kind"], location: unknown): Promise<void> {
+    async create(kind: ScaffoldRequest["kind"], location: unknown): Promise<void> {
         if (!vscode.workspace.isTrusted) throw new Error("Trust the workspace before creating a Sarga project or module.");
         const context = await this.scaffoldContext(kind, location);
         if (!context) return;

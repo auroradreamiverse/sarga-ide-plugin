@@ -43,14 +43,14 @@ VsCodeTargetDetails: {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ bind()": ""
-  "- open(location)": ""
+  "+ open(location, target?)": ""
   "- browseCompiled(targets)": ""
 }
 InventoryEntry: {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ id, label, detail?, resource?": ""
-  "+ subject: InventorySubject": ""
+  "+ actionSubject?: ActionContextSubject": ""
 }
 InventorySection: {
   shape: class

@@ -104,6 +104,22 @@ export async function dismissQuickInput(portFile: string, title: string): Promis
     await vscode.commands.executeCommand("workbench.action.closeQuickOpen");
 }
 
+export async function assertQuickPickActions(
+    portFile: string, title: string, present: readonly string[], absent: readonly string[],
+): Promise<void> {
+    const expression = `(() => {
+        const widget = [...document.querySelectorAll('.quick-input-widget')].find(item =>
+            item.getBoundingClientRect().width &&
+            item.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)}));
+        if (!widget) return false;
+        const labels = new Set([...widget.querySelectorAll('.monaco-highlighted-label')]
+            .map(item => item.textContent.trim()));
+        return ${JSON.stringify(present)}.every(label => labels.has(label)) &&
+            ${JSON.stringify(absent)}.every(label => !labels.has(label));
+    })()`;
+    await select(portFile, expression, `actions for "${title}"`);
+}
+
 export async function assertFocusedQuickPickItem(portFile: string, title: string, label: string): Promise<void> {
     const expression = `[...document.querySelectorAll('.quick-input-widget')].some(widget => {
         if (!widget.getBoundingClientRect().width ||
