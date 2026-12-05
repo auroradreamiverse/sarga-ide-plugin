@@ -135,6 +135,25 @@ export async function assertTestExplorerItem(
     await select(portFile, expression, `Test Explorer item "${label}"${state ? ` (${state})` : ""}`);
 }
 
+export async function assertSargaTreeItem(portFile: string, label: string, expand = false): Promise<void> {
+    const expression = `(() => {
+        const pane = [...document.querySelectorAll('.pane')].find(view =>
+            view.querySelector('.pane-header')?.textContent?.toLowerCase().includes("sarga projects"));
+        const rows = pane?.querySelectorAll('[role="treeitem"]') ?? [];
+        const row = [...rows].find(item =>
+            item.getBoundingClientRect().width && [...item.querySelectorAll('.monaco-highlighted-label, .label-description')]
+                .some(text => text.textContent.trim() === ${JSON.stringify(label)}));
+        if (!row) return false;
+        if (!${JSON.stringify(expand)} || row.getAttribute('aria-expanded') === 'true') return true;
+        const twistie = row.querySelector('.monaco-tl-twistie');
+        if (!twistie) return false;
+        const rect = twistie.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    })()`;
+    const item = await select(portFile, expression, `Sarga project tree item "${label}"`);
+    if (item !== true && "x" in item) await clickWorkbench(portFile, item);
+}
+
 async function select(portFile: string, expression: string, selection: string): Promise<Selection> {
     const socketAddress = await workbenchDebugger(portFile);
     const socket = new WebSocket(socketAddress);

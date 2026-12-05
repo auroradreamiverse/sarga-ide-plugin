@@ -6,6 +6,7 @@ direction: down
 PipelinePort: "«interface»\nPipelinePort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ list(target, cursor) → Result<Page<PipelineEntry>>": ""
   "+ discover(query) → Result<Page<PipelineEntry>>": ""
   "+ graph(request) → Result<PipelineGraph>": ""
   "+ run(request) → Operation<PipelineRun>": ""

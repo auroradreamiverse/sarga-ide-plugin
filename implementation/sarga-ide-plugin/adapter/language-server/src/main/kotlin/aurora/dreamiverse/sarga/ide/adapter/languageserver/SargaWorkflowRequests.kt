@@ -234,6 +234,16 @@ internal class SargaWorkflowRequests(
     fun convertPipelineSource(request: Confirmed<PipelineConversionReview>) =
         operations.readCancellable { pipelineDefinitions.convert(request.selection, request.grant) }
 
+    @JsonRequest("pipelines/list")
+    fun listPipelines(request: PipelineList) =
+        operations.readCancellable { checkpoint ->
+            creative(request.target) {
+                val result = it.listPipelines(request.target, request.cursor)
+                checkpoint()
+                result
+            }
+        }
+
     @JsonRequest("pipelines/discover")
     fun pipelines(request: PipelineQuery) = operations.read { creative(request.target) { it.discoverPipelines(request) } }
 
@@ -401,6 +411,12 @@ internal data class Confirmed<T>(val selection: T, val grant: ActionGrant)
 internal data class Comparison<T>(val before: T, val after: T)
 internal data class DebugLaunchSelection(val request: BuildRunRequest, val role: String)
 internal data class RuntimeToolSelection(val run: RunRef, val tool: String, val grant: ActionGrant)
+
+internal data class PipelineList(
+    val target: TargetRef,
+    val cursor: String? = null,
+)
+
 internal data class BoardList(val target: TargetRef, val cursor: String? = null)
 internal data class ShotSelection(val board: ArtefactRef, val id: String)
 internal data class BoardTime(val board: ArtefactRef, val time: Duration)

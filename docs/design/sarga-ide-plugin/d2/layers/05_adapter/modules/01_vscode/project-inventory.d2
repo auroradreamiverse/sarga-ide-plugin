@@ -1,0 +1,64 @@
+# Sarga project inventory
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: right
+
+VsCodeProjectTree: {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ bind()": ""
+  "+ getChildren(item?)": ""
+  "+ getTreeItem(item)": ""
+  "+ runsChanged(target)": ""
+  "- invalidate(root?)": ""
+}
+ProjectTreeItem: {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ kind": ""
+  "+ id": ""
+  "+ selection: ProjectTreeSelection": ""
+  "+ page?: InventoryPosition": ""
+}
+ProjectTreeSelection: {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ root, module?": ""
+  "+ target?: TargetRef": ""
+  "+ section?: InventorySection": ""
+  "+ entry?: InventoryEntry": ""
+}
+InventoryPosition: {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ cursor, revision": ""
+  "+ previous": ""
+}
+ProjectTreeInventory: {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(section, target, cursor, token)": ""
+}
+InventoryEntry: {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id, label, detail?, resource?": ""
+  "+ subject: InventorySubject": ""
+}
+InventorySection: {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ pipelines, storyboards, assets": ""
+  "+ results, tests, runs": ""
+}
+VsCodeAdapter -> VsCodeProjectTree: "binds before server startup"
+VsCodeSourceFeatures -> VsCodeProjectTree: "publishes project revisions"
+VsCodeProjectTree -> ProjectTreeItem: "provides native nodes"
+VsCodeProjectTree -> ProjectTreeInventory: "lazily reads a target section"
+ProjectTreeItem -> ProjectTreeSelection: "retains exact owner"
+ProjectTreeItem -> InventoryPosition: "pins another page"
+ProjectTreeSelection -> InventoryEntry: "selects exact result"
+ProjectTreeInventory -> InventoryEntry: "projects SDK reply"
+ProjectTreeInventory -> InventorySection: "routes read"
+ProjectTreeInventory -> SargaRequests: "reads current inventories"
+VsCodeRunDebugViews -> VsCodeProjectTree: "updates active run branches"

@@ -9,8 +9,8 @@ export class SargaRequests {
         private readonly output: vscode.LogOutputChannel,
     ) {}
 
-    async read<T>(method: string, selection: unknown): Promise<T> {
-        return this.value(await this.client.sendRequest<WorkflowReply<T>>(method, selection));
+    async read<T>(method: string, selection: unknown, cancellation?: vscode.CancellationToken): Promise<T> {
+        return this.value(await this.client.sendRequest<WorkflowReply<T>>(method, selection, cancellation));
     }
 
     run<T>(

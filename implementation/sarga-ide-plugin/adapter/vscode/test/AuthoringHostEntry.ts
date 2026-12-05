@@ -3,7 +3,7 @@ import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import * as vscode from "vscode";
-import { chooseDialogButton, chooseQuickPickItem, fillInputBox } from "./WorkbenchSelection";
+import { assertSargaTreeItem, chooseDialogButton, chooseQuickPickItem, fillInputBox } from "./WorkbenchSelection";
 import { verifyCreativeWorkflow } from "./verifyCreativeWorkflow";
 
 export async function activate(): Promise<void> {
@@ -16,6 +16,7 @@ export async function activate(): Promise<void> {
         const plugin = vscode.extensions.getExtension("auroradreamiverse.sarga-ide-plugin");
         assert.ok(project && authored && portFile && plugin);
         await plugin.activate();
+        await verifyProjectTree(project.uri, portFile);
         await verifySdkAuthoring(project.uri, vscode.Uri.file(authored), portFile);
         await verifyModuleScaffolding(project.uri, portFile);
         if (lotus) await verifyCreativeWorkflow(lotus.uri, portFile);
@@ -26,6 +27,22 @@ export async function activate(): Promise<void> {
     } finally {
         await vscode.commands.executeCommand("workbench.action.quit");
     }
+}
+
+async function verifyProjectTree(project: vscode.Uri, portFile: string): Promise<void> {
+    await vscode.commands.executeCommand("sarga.projects.focus");
+    await assertSargaTreeItem(portFile, "SDK Authoring");
+    await assertSargaTreeItem(portFile, "Root module");
+    await assertSargaTreeItem(portFile, "main", true);
+    for (const section of ["Pipelines", "Storyboards", "Assets", "Results", "Tests", "Active Runs"]) {
+        await assertSargaTreeItem(portFile, section);
+    }
+    const pipeline = process.env.SARGA_TEST_TREE_PIPELINE;
+    if (pipeline) {
+        await assertSargaTreeItem(portFile, "Pipelines", true);
+        await assertSargaTreeItem(portFile, pipeline);
+    }
+    await assert.rejects(access(join(project.fsPath, ".gradle")), { code: "ENOENT" });
 }
 
 async function verifySdkAuthoring(project: vscode.Uri, uri: vscode.Uri, portFile: string): Promise<void> {

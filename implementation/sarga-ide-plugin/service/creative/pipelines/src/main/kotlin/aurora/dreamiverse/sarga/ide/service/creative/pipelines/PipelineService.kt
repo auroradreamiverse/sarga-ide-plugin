@@ -23,29 +23,15 @@ class PipelineService(
 ) : PipelinePort {
     private val projector = PipelineProjection()
 
+    override fun list(
+        target: TargetRef,
+        cursor: String?,
+    ): Result<Page<PipelineEntry>> = projector.checkCatalogue(target, sdk.list(target, cursor))
+
     override fun discover(query: PipelineQuery): Result<Page<PipelineEntry>> {
         if (!approved(query.target, query.grant, "pipeline.discover")) return unapproved()
-        return when (val result = sdk.discover(query.copy(term = query.term?.trim()?.takeIf(String::isNotBlank)))) {
-            is Result.Failure -> {
-                result
-            }
-
-            is Result.Success -> {
-                val page = result.value
-                if (page.revision.isBlank() ||
-                    page.items.any {
-                        it.revision != page.revision || it.ref?.let { ref -> ref.target != query.target } == true
-                    }
-                ) {
-                    pipelineFailure(
-                        "pipeline.catalogue-scope",
-                        "The CLI catalogue does not match the selected project.",
-                    )
-                } else {
-                    result
-                }
-            }
-        }
+        val normalized = query.copy(term = query.term?.trim()?.takeIf(String::isNotBlank))
+        return projector.checkCatalogue(query.target, sdk.discover(normalized))
     }
 
     override fun graph(request: PipelineRequest): Result<PipelineGraph> {

@@ -7,6 +7,13 @@ interface CreativeClientApi :
     PipelineSourceClientApi {
     fun artefacts(query: ArtefactQuery): Result<Page<ArtefactView>>
     fun open(ref: ArtefactRef): Result<ArtefactView>
+
+    /** Reads published registration identities without starting or approving a workflow. */
+    fun listPipelines(
+        target: TargetRef,
+        cursor: String?,
+    ): Result<Page<PipelineEntry>> = pipelineSourceUnavailable("catalogue browsing")
+
     fun discoverPipelines(query: PipelineQuery): Result<Page<PipelineEntry>>
     fun pipeline(request: PipelineRequest): Result<PipelineGraph>
     fun runPipeline(request: PipelineRequest): Operation<PipelineRun>

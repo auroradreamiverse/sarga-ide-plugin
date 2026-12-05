@@ -39,8 +39,10 @@ class SdkPipelineIntegrationTest {
         SargaSdkAdapter().use { adapter ->
             val pipelines = value(adapter.bind(target)).pipelines
             val query = PipelineQuery(target, null, null, grant(target, "pipeline.discover"))
-            val first = value(pipelines.discover(query))
+            val first = value(pipelines.list(target, null))
+            assertEquals(first, value(pipelines.discover(query)))
             val cursor = checkNotNull(first.next)
+            assertFalse(Files.exists(project.root.resolve("build/sarga/ide")))
             val last = value(pipelines.discover(query.copy(cursor = cursor)))
             assertEquals(ids, (first.items + last.items).map { it.id })
             assertEquals(ids.last(), last.items.single().id)

@@ -6,6 +6,12 @@ interface SdkPipelineAccess {
     val sourceActions: Set<PipelineSourceAction>
         get() = emptySet()
 
+    /** Reads published registration identities without starting or approving a workflow. */
+    fun list(
+        target: TargetRef,
+        cursor: String?,
+    ): Result<Page<PipelineEntry>> = pipelineSourceUnavailable("catalogue browsing")
+
     fun discover(query: PipelineQuery): Result<Page<PipelineEntry>>
     fun graph(request: PipelineRequest): Result<PipelineGraph>
     fun run(request: PipelineRequest): Operation<PipelineRun>

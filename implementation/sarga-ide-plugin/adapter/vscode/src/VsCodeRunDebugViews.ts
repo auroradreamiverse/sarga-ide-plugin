@@ -10,6 +10,7 @@ import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
 import { VsCodeTesting } from "./VsCodeTesting";
 import { ReadOnlyViews } from "./ReadOnlyViews";
+import { sameTreeTarget } from "./VsCodeProjectTree";
 import { VsCodeRuntimeInspection } from "./VsCodeRuntimeInspection";
 
 type LaunchInputs = { readonly role: string; readonly entry?: string };
@@ -31,6 +32,8 @@ export class VsCodeRunDebugViews {
         request: "launch" | "attach";
     }>();
     private readonly observed = new Map<string, RunRef>();
+    private readonly running = new Map<string, RunSession>();
+    private readonly runningOperations = new Map<string, string>();
     private readonly installs = new Set<string>();
     private readonly inspection: VsCodeRuntimeInspection;
 
@@ -40,6 +43,7 @@ export class VsCodeRunDebugViews {
         private readonly projects: Pick<VsCodeProjectActions, "activeTarget">,
         private readonly output: vscode.LogOutputChannel,
         views: ReadOnlyViews,
+        private readonly onRunsChanged: (target: TargetRef) => void = () => {},
     ) {
         this.inspection = new VsCodeRuntimeInspection(requests, views);
     }
@@ -294,6 +298,8 @@ export class VsCodeRunDebugViews {
         const run = await this.pickRun();
         if (!run || !vscode.workspace.isTrusted) return;
         await this.requests.read("sarga/run/stop", run);
+        const session = this.running.get(run.id);
+        if (session) this.updateRunning(session.id, { ...session, roles: session.roles.filter(role => role.role !== run.role) });
     }
 
     private async rerun(): Promise<void> {
@@ -404,12 +410,28 @@ export class VsCodeRunDebugViews {
         return selected;
     }
 
+    activeRuns(target: TargetRef): readonly RunRef[] {
+        return [...this.running.values()].flatMap(session => session.roles).filter(role => {
+            const owner = role.build.target;
+            return !!owner && sameTreeTarget(owner, target);
+        });
+    }
+
     private observe(update: OperationProgress<RunSession>): void {
-        if (update.snapshot) this.record(update.snapshot);
+        if (update.snapshot) {
+            this.runningOperations.set(update.operationId, update.snapshot.id);
+            this.record(update.snapshot);
+        }
+        if (update.phase !== OperationPhase.Queued && update.phase !== OperationPhase.Running) {
+            const session = this.runningOperations.get(update.operationId);
+            this.runningOperations.delete(update.operationId);
+            if (session) this.updateRunning(session);
+        }
         this.receipts(update.outputs);
     }
 
     private record(session: RunSession): void {
+        this.updateRunning(session.id, session);
         for (const role of session.roles) this.observed.set(this.runKey(role), role);
         this.receipts(session.logs);
         if (session.installReceiptId && !this.installs.has(session.installReceiptId)) {
@@ -421,6 +443,18 @@ export class VsCodeRunDebugViews {
         if (session.nativeState) this.output.info(`Runtime state · ${session.nativeState}`);
         if (session.readiness) this.output.info(`Runtime readiness · ${session.readiness}`);
         for (const uri of session.liveLogs) this.output.info(uri);
+    }
+
+    private updateRunning(id: string, session?: RunSession): void {
+        const previous = this.running.get(id);
+        const next = session?.phase === OperationPhase.Running && session.roles.length ? session : undefined;
+        if (!previous && !next) return;
+        if (next) this.running.set(id, next);
+        else this.running.delete(id);
+        const changed = [...(previous?.roles ?? []), ...(next?.roles ?? [])].map(role => role.build.target);
+        const owners = new Map(changed.flatMap(target => target
+            ? [[JSON.stringify([target.workspace.root, target.module, target.target]), target] as const] : []));
+        for (const target of owners.values()) this.onRunsChanged(target);
     }
 
     private runKey(run: RunRef): string {

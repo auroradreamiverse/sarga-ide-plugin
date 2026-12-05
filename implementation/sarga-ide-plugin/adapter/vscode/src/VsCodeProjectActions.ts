@@ -4,6 +4,7 @@ import {
     SourceDialect, TargetModel, TargetRef,
 } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
+import { ProjectTreeItem } from "./VsCodeProjectTree";
 import { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
 
 export class VsCodeProjectActions {
@@ -23,6 +24,7 @@ export class VsCodeProjectActions {
     }
 
     async activeTarget(location?: unknown): Promise<TargetRef | undefined> {
+        if (location instanceof ProjectTreeItem) return this.treeTarget(location);
         const resource = await this.location(location);
         if (!resource) return undefined;
         const change = await this.source.projectFor(resource);
@@ -42,12 +44,36 @@ export class VsCodeProjectActions {
     }
 
     private async selectTarget(location: unknown): Promise<void> {
+        if (location instanceof ProjectTreeItem) {
+            const target = await this.treeTarget(location);
+            if (target) await this.requests.read<TargetModel>("sarga/project/select", target);
+            return;
+        }
         const resource = await this.location(location);
         if (!resource) return;
         const context = await this.source.projectFor(resource);
         if (!context?.project || context.needsImport) throw new Error("Import the Sarga project before selecting a target.");
         const item = await this.pickTarget(context.project);
         if (item) await this.requests.read<TargetModel>("sarga/project/select", item.ref);
+    }
+
+    private async treeTarget(item: ProjectTreeItem): Promise<TargetRef | undefined> {
+        const { root, module, target } = item.selection;
+        const change = await this.source.projectFor(vscode.Uri.parse(root));
+        const project = change?.project;
+        if (!project || project.workspace.root !== root || change.needsImport) {
+            throw new Error("Refresh the selected Sarga project and choose a current target.");
+        }
+        if (target) {
+            const current = project.targets.find(({ ref }) => ref.workspace.id === target.workspace.id &&
+                ref.module === target.module && ref.target === target.target);
+            if (!current) throw new Error("The selected Sarga target is no longer available.");
+            return current.ref;
+        }
+        const choices = module === undefined ? project.targets : project.targets.filter(({ ref }) => ref.module === module);
+        if (!choices.length) throw new Error("The selected Sarga module has no declared targets.");
+        const active = choices.find(({ ref }) => ref.target === project.active?.target && ref.module === project.active.module);
+        return (active ?? (choices.length === 1 ? choices[0] : await this.pickTarget({ ...project, targets: choices })))?.ref;
     }
 
     private async create(kind: ScaffoldRequest["kind"], location: unknown): Promise<void> {

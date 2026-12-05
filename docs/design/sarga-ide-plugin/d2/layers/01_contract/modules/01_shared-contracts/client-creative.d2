@@ -8,6 +8,7 @@ CreativeClientApi: "«interface»\nCreativeClientApi" {
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ artefacts(query) → Result<Page<ArtefactView>>": ""
   "+ open(ref) → Result<ArtefactView>": ""
+  "+ listPipelines(target, cursor) → Result<Page<PipelineEntry>>": ""
   "+ discoverPipelines(query) → Result<Page<PipelineEntry>>": ""
   "+ pipeline(request) → Result<PipelineGraph>": ""
   "+ runPipeline(request) → Operation<PipelineRun>": ""

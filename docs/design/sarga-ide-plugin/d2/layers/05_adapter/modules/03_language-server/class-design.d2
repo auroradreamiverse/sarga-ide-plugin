@@ -72,6 +72,7 @@ SargaWorkflowRequests: "SargaWorkflowRequests" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ sarga/project/*": ""
   "+ sarga/actions/context": ""
+  "+ sarga/pipelines/list": ""
   "+ sarga/storyboards/project, sarga/artefacts/projectResults": ""
   "+ storyboardActions(selection)": ""
   "+ produceBoard(request)": ""
@@ -238,3 +239,12 @@ SargaTextDocumentService -> LspHierarchies: "read compiler relationships"
 SargaTextDocumentService -> LspWorkspaceSymbols: "find declarations across targets"
 LspHierarchies -> HierarchyAnchor: "preserve source and target identity"
 LspWorkspaceSymbols -> SargaWorkspaceService: "read current navigation targets"
+
+PipelineList: "PipelineList" {
+  shape: class
+  style: {fill: "#dce6fa"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ cursor: String?": ""
+}
+
+SargaWorkflowRequests -> PipelineList: "read published registrations"

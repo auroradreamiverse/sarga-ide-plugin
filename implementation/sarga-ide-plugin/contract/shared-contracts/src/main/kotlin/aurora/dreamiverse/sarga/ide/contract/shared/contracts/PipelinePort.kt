@@ -2,6 +2,12 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
 /** Inspects a pipeline and starts explicitly requested eligible work. */
 interface PipelinePort {
+    /** Reads published registration identities without starting or approving a workflow. */
+    fun list(
+        target: TargetRef,
+        cursor: String?,
+    ): Result<Page<PipelineEntry>> = pipelineSourceUnavailable("catalogue browsing")
+
     fun discover(query: PipelineQuery): Result<Page<PipelineEntry>>
 
     fun graph(request: PipelineRequest): Result<PipelineGraph>

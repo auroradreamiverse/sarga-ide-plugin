@@ -1,0 +1,84 @@
+import { basename } from "node:path";
+import * as vscode from "vscode";
+import type { AssetView, PipelineEntry, StoryboardView } from "./CreativeProtocol";
+import type { ArtefactSummary, Page, RunRef, TargetRef, TestCaseRef } from "./SargaProtocol";
+import type { SargaRequests } from "./SargaRequests";
+
+export const inventorySections = {
+    pipelines: "Pipelines",
+    storyboards: "Storyboards",
+    assets: "Assets",
+    results: "Results",
+    tests: "Tests",
+    runs: "Active Runs",
+} as const;
+
+export type InventorySection = keyof typeof inventorySections;
+type InventorySubject = PipelineEntry | StoryboardView | AssetView | ArtefactSummary | TestCaseRef | RunRef;
+
+export interface InventoryEntry {
+    readonly id: string;
+    readonly label: string;
+    readonly detail?: string;
+    readonly resource?: string;
+    readonly subject: InventorySubject;
+}
+
+/** Maps target-scoped reads to inventory labels while retaining the exact server selection. */
+export class ProjectTreeInventory {
+    constructor(private readonly requests: Pick<SargaRequests, "read">,
+        private readonly activeRuns: (target: TargetRef) => readonly RunRef[]) {}
+
+    async read(section: InventorySection, target: TargetRef, cursor: string | undefined,
+        token: vscode.CancellationToken): Promise<Page<InventoryEntry>> {
+        const scope = { target, cursor };
+        switch (section) {
+            case "pipelines":
+                return this.page<PipelineEntry>("sarga/pipelines/list", scope, token, pipeline => ({
+                    id: pipeline.id, label: pipeline.name, detail: pipeline.id, resource: pipeline.ref?.uri, subject: pipeline,
+                }));
+            case "storyboards":
+                return this.page<StoryboardView>("sarga/storyboards/list", scope, token, view => ({
+                    id: artefactId(view.board), label: view.title, detail: view.board.format, resource: view.board.uri, subject: view,
+                }));
+            case "assets":
+                return this.page<AssetView>("sarga/assets/search", { ...scope, locations: [] }, token, view => ({
+                    id: artefactId(view.asset), label: view.metadata.name ?? resourceName(view.asset.uri),
+                    detail: view.metadata.availability, resource: view.asset.uri, subject: view,
+                }));
+            case "results":
+                return this.page<ArtefactSummary>("sarga/artefacts/list", scope, token, view => ({
+                    id: artefactId(view.ref), label: resourceName(view.ref.uri),
+                    detail: [view.ref.format, view.metadata.availability].filter(Boolean).join(" · "),
+                    resource: view.ref.uri, subject: view,
+                }));
+            case "tests": {
+                const tests = await this.requests.read<readonly TestCaseRef[]>("sarga/tests/discover", target, token);
+                return { revision: target.graphFingerprint, items: tests.map(test => ({
+                    id: JSON.stringify([test.suite, test.id]), label: test.id, detail: test.suite,
+                    resource: test.native?.source, subject: test,
+                })) };
+            }
+            case "runs":
+                return { revision: target.graphFingerprint, items: this.activeRuns(target).map(run => ({
+                    id: JSON.stringify([run.id, run.role]), label: run.entryId ?? run.role,
+                    detail: `${run.role} · ${run.destinationId} · process ${run.processId}`, subject: run,
+                })) };
+        }
+    }
+
+    private async page<T>(method: string, scope: { target: TargetRef; cursor?: string; locations?: readonly string[] },
+        token: vscode.CancellationToken, map: (entry: T) => InventoryEntry): Promise<Page<InventoryEntry>> {
+        const page = await this.requests.read<Page<T>>(method, scope, token);
+        return { ...page, items: page.items.map(map) };
+    }
+}
+
+function artefactId(ref: { receiptId?: string; uri: string; identity: string }): string {
+    return ref.receiptId ?? JSON.stringify([ref.uri, ref.identity]);
+}
+
+function resourceName(value: string): string {
+    const uri = vscode.Uri.parse(value);
+    return basename(uri.path) || uri.path || value;
+}

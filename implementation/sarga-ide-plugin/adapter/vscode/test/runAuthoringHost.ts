@@ -15,6 +15,23 @@ export async function verifyAuthoringHost(
     const source = (await readFile(main, "utf8"))
         .replaceAll("aurora.dreamiverse.sarga.creative.foundation.", "aurora.dreamiverse.sarga.libraries.foundation.");
     await writeFile(main, source + "\nfun shadeValue() = 1\nfun studioShade() = shadeValue()\n");
+    await writeFile(join(project, "sarga.project.json"), JSON.stringify({
+        schemaVersion: 1,
+        projects: [{ projectPath: ":", directory: "" }],
+        targets: [{
+            id: ":main", kind: "MODEL", providerClass: "example.MainModel",
+            sourceRoots: [{ id: "main", sargaRoot: "src/main/sarga", kotlinRoot: "src/main/kotlin" }],
+        }],
+    }));
+    const reference = process.env.SARGA_REFERENCE_CHECKOUT;
+    if (reference) {
+        const pipelines = join(project, "pipelines");
+        await mkdir(pipelines, { recursive: true });
+        await copyFile(join(reference, "examples", "blender", "acting", "pipelines", "preview.yaml"), join(pipelines, "preview.yaml"));
+        await writeFile(join(project, "sarga.run.json"), JSON.stringify({
+            pipelines: [{ id: ":acting-preview", source: "pipelines/preview.yaml" }],
+        }));
+    }
     const workspace = await authoringWorkspace(profile, project);
     const companion = join(profile, "authoring-test");
     const user = join(profile, "ui");
@@ -52,6 +69,7 @@ export async function verifyAuthoringHost(
         env: {
             ...process.env,
             SARGA_TEST_AUTHORED_SOURCE: main,
+            SARGA_TEST_TREE_PIPELINE: reference ? ":acting-preview" : "",
             SARGA_TEST_EDITOR_PORT_FILE: join(user, "DevToolsActivePort"),
             SARGA_TEST_AUTHORING_RESULT: result,
         },

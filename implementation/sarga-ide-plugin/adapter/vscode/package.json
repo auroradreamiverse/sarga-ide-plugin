@@ -33,7 +33,14 @@
     "workspaceContains:**/build.gradle.kts"
   ],
   "contributes": {
+    "views": {
+      "explorer": [{ "id": "sarga.projects", "name": "Sarga Projects" }]
+    },
+    "viewsWelcome": [
+      { "view": "sarga.projects", "contents": "Open a folder with a Sarga project to browse its targets." }
+    ],
     "commands": [
+      { "command": "sarga.refreshInventory", "title": "Refresh Sarga Projects", "category": "Sarga", "icon": "$(refresh)" },
       { "command": "sarga.newProject", "title": "New Sarga Project", "category": "Sarga" },
       { "command": "sarga.newModule", "title": "New Sarga Module", "category": "Sarga" },
       { "command": "sarga.newSubmodule", "title": "New Sarga Submodule", "category": "Sarga" },
@@ -79,8 +86,12 @@
       }
     ],
     "menus": {
+      "view/title": [
+        { "command": "sarga.refreshInventory", "when": "view == sarga.projects", "group": "navigation" }
+      ],
       "explorer/context": [
-        { "command": "sarga.newProject", "when": "explorerResourceIsFolder && resourceScheme == file && isWorkspaceTrusted", "group": "sarga@1" },
+        { "command": "sarga.refreshInventory", "title": "Refresh Sarga Projects", "category": "Sarga", "icon": "$(refresh)" },
+      { "command": "sarga.newProject", "when": "explorerResourceIsFolder && resourceScheme == file && isWorkspaceTrusted", "group": "sarga@1" },
         { "command": "sarga.newModule", "when": "explorerResourceIsFolder && resourceScheme == file && isWorkspaceTrusted", "group": "sarga@2" },
         { "command": "sarga.newSubmodule", "when": "explorerResourceIsFolder && resourceScheme == file && isWorkspaceTrusted", "group": "sarga@3" },
         { "command": "sarga.importProject", "when": "explorerResourceIsFolder && resourceScheme == file && isWorkspaceTrusted", "group": "sarga@4" },

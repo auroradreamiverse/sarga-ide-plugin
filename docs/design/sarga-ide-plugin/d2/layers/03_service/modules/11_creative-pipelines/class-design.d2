@@ -8,6 +8,7 @@ PipelineService: "PipelineService" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- sdk: SdkPipelineAccess": ""
   "- projector: PipelineProjection": ""
+  "+ list(target, cursor) → Result<Page<PipelineEntry>>": ""
   "+ discover(query) → Result<Page<PipelineEntry>>": ""
   "+ graph(request) → Result<PipelineGraph>": ""
   "+ run(request) → Operation<PipelineRun>": ""
@@ -18,6 +19,7 @@ PipelineService: "PipelineService" {
 PipelineProjection: "PipelineProjection" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ checkCatalogue(target, result) → Result<Page<PipelineEntry>>": ""
   "+ check(graph) → Result<PipelineGraph>": ""
   "+ apply(previous, event) → Result<PipelineRun>": ""
 }
@@ -33,6 +35,7 @@ PipelineOperation: "PipelineOperation" {
 PipelinePort: "«interface»\nPipelinePort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ list(target, cursor) → Result<Page<PipelineEntry>>": ""
   "+ discover(query) → Result<Page<PipelineEntry>>": ""
   "+ graph(request) → Result<PipelineGraph>": ""
   "+ run(request) → Operation<PipelineRun>": ""

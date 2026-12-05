@@ -3,12 +3,40 @@ package aurora.dreamiverse.sarga.ide.service.creative.pipelines
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationEvent
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 
 internal class PipelineProjection {
+    fun checkCatalogue(
+        target: TargetRef,
+        result: Result<Page<PipelineEntry>>,
+    ): Result<Page<PipelineEntry>> =
+        when (result) {
+            is Result.Failure -> {
+                result
+            }
+
+            is Result.Success -> {
+                val page = result.value
+                if (page.revision.isBlank() ||
+                    page.items.any {
+                        it.revision != page.revision || it.ref?.let { ref -> ref.target != target } == true
+                    }
+                ) {
+                    pipelineFailure(
+                        "pipeline.catalogue-scope",
+                        "The CLI catalogue does not match the selected project.",
+                    )
+                } else {
+                    result
+                }
+            }
+        }
+
     fun check(graph: PipelineGraph): Result<PipelineGraph> {
         val nodes = graph.nodes.associateBy { it.id }
         if (graph.revision.isBlank() || nodes.size != graph.nodes.size ||

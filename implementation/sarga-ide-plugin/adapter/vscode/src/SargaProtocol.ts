@@ -47,6 +47,7 @@ export interface ProjectSnapshot {
     readonly targets: readonly TargetModel[];
     readonly active?: TargetRef;
     readonly problems: readonly Diagnostic[];
+    readonly declaredModules?: Readonly<Record<string, string>>;
 }
 
 export interface ProjectChange {

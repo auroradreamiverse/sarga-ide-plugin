@@ -42,6 +42,10 @@ class CreativeClient(
 
     override fun project(query: ArtefactProjectionQuery) = artefacts.project(query)
 
+    override fun listPipelines(
+        target: TargetRef,
+        cursor: String?,
+    ) = pipelines.list(target, cursor)
     override fun discoverPipelines(query: PipelineQuery) = pipelines.discover(query)
     override fun pipeline(request: PipelineRequest) = pipelines.graph(request)
     override fun runPipeline(request: PipelineRequest) = pipelines.run(request)
