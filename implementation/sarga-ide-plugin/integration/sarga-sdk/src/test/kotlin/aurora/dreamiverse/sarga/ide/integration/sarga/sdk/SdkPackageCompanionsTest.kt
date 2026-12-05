@@ -5,6 +5,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -86,6 +87,40 @@ class SdkPackageCompanionsTest {
         val error = assertThrows(IllegalArgumentException::class.java) { companions.include(replay.scope, parent) }
         assertEquals(message, error.message)
         assertEquals(2L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @CsvSource("ordinary file", "unrecorded operation", "missing stage")
+    fun doesNotGuessCompanionsWhenAnOutputHasNoUnrealPackageScope(reason: String) {
+        val standalone =
+            when (reason) {
+                "ordinary file" -> parent.copy(metadata = parent.metadata - "nativeKind")
+                "unrecorded operation" -> parent.copy(ref = parent.ref.copy(nativeOperationId = null))
+                else -> parent.copy(metadata = parent.metadata - "stageId")
+            }
+
+        val view = (companions.include(replay.scope, standalone) as Result.Success).value
+
+        assertEquals(standalone, view)
+        assertEquals(0L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @CsvSource("operationId", "stageId")
+    fun keepsAnUnrealBuildLogOutOfAnotherPackagesCompanions(field: String) {
+        val rows = pages.flatMap { it.items("items").toList() }
+        val foreign = rows.first { it.path("format").textValue() == "unreal-build-log" } as ObjectNode
+        foreign.put(field, "different-build")
+        pages.forEach { replay.respond("receipts.list", it) }
+
+        val view = (companions.include(replay.scope, parent) as Result.Success).value
+
+        assertEquals(parent.ref, view.ref)
+        assertNull(view.entries.firstOrNull { it.receiptId == sdkIdeText(foreign, "receiptId") })
+        assertEquals(
+            rows.count { it.path("format").textValue() == "unreal-build-log" } - 1,
+            view.entries.count { it.format == "unreal-build-log" },
+        )
     }
 
     @Test

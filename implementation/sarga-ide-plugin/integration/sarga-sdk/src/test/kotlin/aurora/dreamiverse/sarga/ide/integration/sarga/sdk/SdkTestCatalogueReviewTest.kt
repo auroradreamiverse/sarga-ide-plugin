@@ -123,6 +123,46 @@ class SdkTestCatalogueReviewTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = ["unreported", "missing file", "outside workspace", "alias"])
+    fun keepsTheOriginalDistanceTestWithoutAnUnsafeSourceLink(location: String) {
+        val row = fixture.catalogue.items("items").first() as ObjectNode
+        val source = row.required("source") as ObjectNode
+        val project = wire.scope.root
+        val relative = sdkIdeText(source, "file")
+        val original = project.resolve(relative)
+        when (location) {
+            "unreported" -> {
+                row.remove("source")
+            }
+
+            "missing file" -> {
+                source.put("file", "src/main/sarga/example/DeletedAssertions.sarga")
+            }
+
+            "outside workspace" -> {
+                source.put("file", project.parent.resolve("DistanceAssertions.sarga").toString())
+            }
+
+            else -> {
+                val alias = Files.createSymbolicLink(original.resolveSibling("LinkedAssertions.sarga"), original)
+                source.put("file", project.relativize(alias).toString())
+            }
+        }
+        fixture.currentBuild()
+
+        val cases = (fixture.testing.discover(wire.target, fixture.build) as Result.Success).value
+
+        assertEquals(
+            fixture.request.cases
+                .first()
+                .id,
+            cases.first().id,
+        )
+        assertNull(cases.first().native?.source)
+        assertTrueSourceExists(cases.last())
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = ["receipt absent", "another target", "receipt changed", "native denial"])
     fun preservesTheBuildAndNativeCatalogueErrors(dimension: String) {
         val build =

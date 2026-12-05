@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -211,6 +212,35 @@ class SdkSavedReceiptInventoryTest {
         ) { inventory.resolve(replay.scope, "foreign", selected.identity) }
         replay.fail("receipts.open", "RECEIPT_NOT_FOUND")
         assertEquals("RECEIPT_NOT_FOUND", failure(inventory.resolve(replay.scope, id, selected.identity)))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["replaced", "moved", "removed", "unavailable"])
+    fun willNotResolveAFormerReceiptAsAnInputForANewBuild(state: String) {
+        val id = checkNotNull(selected.receiptId)
+        opened.put("availability", state).remove("contentUri")
+        replay.respond("receipts.open", opened)
+
+        val result = inventory.resolve(replay.scope, id, selected.identity)
+
+        assertEquals(if (state == "replaced") "artefact.modified" else "artefact.$state", failure(result))
+        assertEquals(id, sdkIdeText(replay.payload(0), "receiptId"))
+        assertEquals(selected.identity, sdkIdeText(replay.payload(0), "expectedDigest"))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["null", "0", "1.5", "\"1\""])
+    fun rejectsMalformedReceiptVersionsBeforeOfferingACourseAsset(version: String) {
+        val row = opened.required("receipt") as ObjectNode
+        row.set<JsonNode>("formatVersion", sdkIdeJson.readTree(version))
+        replay.respond("receipts.open", opened)
+
+        val rejected =
+            assertThrows(IllegalArgumentException::class.java) {
+                inventory.open(replay.scope, selected)
+            }
+
+        assertEquals("Sarga returned an invalid receipt format version.", rejected.message)
     }
 
     @ParameterizedTest

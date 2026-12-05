@@ -17,6 +17,7 @@ import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -123,6 +124,66 @@ class SdkNativeScaffoldProtocolTest {
             (scaffolding.apply(preview, approval) as Result.Failure).diagnostics.single().code,
         )
         assertEquals(5L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = ["untrusted", "different action", "workspace revision", "different plan", "empty confirmation"],
+    )
+    fun leavesTheReviewedProjectUntouchedWithoutExactApproval(reason: String) {
+        val request = chooseStarter()
+        replay.respond("project.plan", plan)
+        val preview = (scaffolding.preview(request) as Result.Success).value
+        val approved = ActionGrant(preview.workspace, "project.create", true, preview.fingerprint, "Review gallery")
+        val unrelated =
+            when (reason) {
+                "untrusted" -> approved.copy(trusted = false)
+                "different action" -> approved.copy(action = "project.preview")
+                "workspace revision" -> approved.copy(workspace = preview.workspace.copy(revision = 2))
+                "different plan" -> approved.copy(selectionFingerprint = "another-preview")
+                else -> approved.copy(confirmation = "")
+            }
+
+        val result = scaffolding.apply(preview, unrelated) as Result.Failure
+
+        assertEquals("Approve this exact native project plan before applying it.", result.diagnostics.single().message)
+        assertEquals(3L, replay.requestCount())
+        assertTrue(Files.notExists(Path.of(preview.destination)))
+    }
+
+    @Test
+    fun preservesTheNativeReasonWhenTheStarterCannotBePlanned() {
+        val request = chooseStarter()
+        replay.fail("project.plan", "STALE_SELECTION")
+
+        val result = scaffolding.preview(request) as Result.Failure
+
+        assertEquals("STALE_SELECTION", result.diagnostics.single().code)
+        assertEquals(3L, replay.requestCount())
+        assertTrue(Files.notExists(replay.scope.root.resolve("render-gallery")))
+    }
+
+    @Test
+    fun refusesAConflictingFilePlanBeforeWritingAnySdkFiles() {
+        val request = chooseStarter()
+        plan
+            .putArray("conflicts")
+            .addObject()
+            .put("code", "SCAFFOLD_PATH_CONFLICT")
+            .put("message", "The project destination already has an authored build file.")
+        replay.respond("project.plan", plan)
+        val preview = (scaffolding.preview(request) as Result.Success).value
+        val approved = ActionGrant(preview.workspace, "project.create", true, preview.fingerprint, "Review gallery")
+        assertEquals("SCAFFOLD_PATH_CONFLICT", preview.diagnostics.single().code)
+
+        val rejected = scaffolding.apply(preview, approved) as Result.Failure
+
+        assertEquals(
+            "The native project preview changed, has conflicts, or expired. Preview it again.",
+            rejected.diagnostics.single().message,
+        )
+        assertEquals(3L, replay.requestCount())
+        assertTrue(Files.notExists(Path.of(preview.destination)))
     }
 
     private fun chooseStarter(): ScaffoldRequest {

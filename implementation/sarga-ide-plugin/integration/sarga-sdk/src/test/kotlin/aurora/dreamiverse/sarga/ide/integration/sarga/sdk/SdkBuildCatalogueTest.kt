@@ -91,6 +91,46 @@ class SdkBuildCatalogueTest {
         assertEquals("Sarga repeated a build action.", failure.message)
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["empty", "blank", "missing action revision"])
+    fun refusesBuildActionsWithoutAReviewableRoleAndIdentity(reason: String) {
+        val first = captured.items("all").first() as ObjectNode
+        val row = first.items("items").single() as ObjectNode
+        when (reason) {
+            "empty" -> row.putArray("roleIds")
+            "blank" -> row.putArray("roleIds").add(" ")
+            else -> row.put("inputRevision", "")
+        }
+
+        assertThrows(IllegalArgumentException::class.java) { collect(listOf(first)) }
+    }
+
+    @Test
+    fun refusesToConvertAnIntegerIntoACourseBuildRole() {
+        val first = captured.items("all").first() as ObjectNode
+        (first.items("items").single() as ObjectNode).putArray("roleIds").add(42)
+
+        val rejected = assertThrows(IllegalStateException::class.java) { collect(listOf(first)) }
+
+        assertEquals("Sarga returned a non-text value in roleIds.", rejected.message)
+    }
+
+    @Test
+    fun preservesTheNativeDenialWhenAReviewedBuildCatalogueExpiresDuringPaging() {
+        val initial = captured.items("development").first()
+        val diagnostics = listOf(sdkDiagnostic("STALE_SELECTION", "The Course build catalogue changed."))
+        val requests = mutableListOf<Map<String, Any>>()
+        val failed =
+            SdkBuildCatalogue().list({ _, payload ->
+                requests.add(payload)
+                if (requests.size == 1) Result.success(initial) else Result.failure(diagnostics)
+            }, target, Path.of(target.workspace.root), "development") as Result.Failure
+
+        assertEquals(diagnostics, failed.diagnostics)
+        assertEquals(2, requests.size)
+        assertEquals(sdkIdeText(initial, "nextCursor"), requests.last()["cursor"])
+    }
+
     private fun collect(
         pages: List<JsonNode>,
         variant: String? = null,

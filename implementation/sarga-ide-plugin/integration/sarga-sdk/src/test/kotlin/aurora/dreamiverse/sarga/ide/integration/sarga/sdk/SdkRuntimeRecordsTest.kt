@@ -159,6 +159,45 @@ class SdkRuntimeRecordsTest {
         assertEquals("Sarga repeated a capture option.", duplicate.message)
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["unsupported", "missingPrerequisites"])
+    fun retainsAnUnavailableInsightsChoiceWithItsNativePrerequisite(state: String) {
+        val observation = recorded("course-runtime-observation.json")
+        val option = observation.items("captureOptions").single() as ObjectNode
+        option.put("state", state).remove("reviewRevision")
+        option
+            .putArray("prerequisites")
+            .addObject()
+            .put("code", "RUNTIME_INSIGHTS_UNAVAILABLE")
+            .put("message", "The end of the original Course trace was not recorded.")
+
+        val choice = SdkRuntimeRecords.options(observation, null).single()
+
+        assertEquals("unreal-insights.open", choice.id)
+        assertEquals(state, choice.state)
+        assertNull(choice.reviewRevision)
+        assertEquals("RUNTIME_INSIGHTS_UNAVAILABLE", choice.prerequisites.single().code)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["unadvertised topic", "missing ordinal", "unreadable source"])
+    fun rejectsAnIncompleteCourseRuntimeFactRatherThanReplacingIt(reason: String) {
+        val observation = recorded("course-game-records.json")
+        val replication = observation.items("gameRecords")[1] as ObjectNode
+        when (reason) {
+            "unadvertised topic" -> replication.put("topic", "process")
+            "missing ordinal" -> replication.remove("ordinal")
+            else -> replication.putObject("source").put("file", " ")
+        }
+        val selection = query(observation).copy(topics = query(observation).topics + "process")
+
+        if (reason == "missing ordinal") {
+            assertThrows(IllegalStateException::class.java) { SdkRuntimeRecords.game(selection, observation) }
+        } else {
+            assertThrows(IllegalArgumentException::class.java) { SdkRuntimeRecords.game(selection, observation) }
+        }
+    }
+
     private fun query(observation: JsonNode): InspectionQuery {
         val binding = observation.required("binding")
         val run =
