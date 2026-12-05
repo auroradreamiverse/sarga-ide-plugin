@@ -279,8 +279,8 @@ internal class SargaWorkspaceService(
         val removed = params.event.removed.mapNotNull { uri(it.uri) }
         val added = params.event.added.mapNotNull { uri(it.uri) }
         schedule {
-            removed.forEach(::removeFolder)
             added.forEach(::discover)
+            (removed - added.toSet()).forEach(::removeFolder)
         }
     }
 

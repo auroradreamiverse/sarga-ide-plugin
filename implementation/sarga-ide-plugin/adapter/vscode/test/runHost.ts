@@ -16,7 +16,8 @@ async function main(): Promise<void> {
     try {
         const kotlin = join(profile, "Ring Animation");
         const java = join(profile, "Arena Tools");
-        await Promise.all([mkdir(kotlin), mkdir(java)]);
+        const nested = join(kotlin, "Review Tools");
+        await Promise.all([mkdir(nested, { recursive: true }), mkdir(java)]);
         await Promise.all([
             writeFile(join(kotlin, "settings.gradle.kts"), 'rootProject.name = "ring"\n'),
             writeFile(join(java, "settings.gradle.kts"), 'rootProject.name = "arena"\n'),
@@ -24,6 +25,9 @@ async function main(): Promise<void> {
             writeFile(join(java, "gradle.properties"), "sarga.dialect=java\n"),
             writeFile(join(kotlin, "Turntable.sarga"), 'val name = "Ring 🎮"\n'),
             writeFile(join(java, "Arena.sarga"), 'var name = "Arena";\n'),
+            writeFile(join(nested, "settings.gradle.kts"), 'rootProject.name = "review"\n'),
+            writeFile(join(nested, "gradle.properties"), "sarga.dialect=java\n"),
+            writeFile(join(nested, "LensReview.sarga"), "class LensReview {}\n"),
         ]);
         const workspace = join(profile, "test.code-workspace");
         await writeFile(workspace, JSON.stringify({ folders: [{ path: kotlin }, { path: java }] }));

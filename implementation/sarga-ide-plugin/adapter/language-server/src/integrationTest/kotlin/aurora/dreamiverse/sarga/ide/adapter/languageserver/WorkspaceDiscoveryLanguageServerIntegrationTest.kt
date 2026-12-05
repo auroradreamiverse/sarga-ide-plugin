@@ -88,12 +88,21 @@ class WorkspaceDiscoveryLanguageServerIntegrationTest {
                 assertEquals(discovered.workspace.revision + 1, updated.workspace.revision)
                 assertEquals(Result.Success(existing), workspace.current(existing.workspace))
 
-                workspace.discover(added.toUri())
-                workspace.didChangeWorkspaceFolders(removed(first, second))
+                val retainedTarget = checkNotNull(updated.targets.singleOrNull()).ref
+                assertTrue(workspace.select(retainedTarget) is Result.Success)
+                workspace.didChangeWorkspaceFolders(
+                    DidChangeWorkspaceFoldersParams(
+                        WorkspaceFoldersChangeEvent(
+                            listOf(WorkspaceFolder(added.toUri().toString(), added.name())),
+                            listOf(first, second).map { WorkspaceFolder(it.toUri().toString(), it.name()) },
+                        ),
+                    ),
+                )
                 assertEquals(firstProject.toUri(), changes.last().root)
                 assertNull(changes.last().project)
                 assertTrue(workspace.current(existing.workspace) is Result.Failure)
-                assertEquals(Result.Success(updated), workspace.current(updated.workspace))
+                val retained = workspace.current(updated.workspace) as Result.Success
+                assertEquals(retainedTarget, retained.value.active)
 
                 workspace.didChangeWorkspaceFolders(removed(added))
                 assertEquals(added.toUri(), changes.last().root)

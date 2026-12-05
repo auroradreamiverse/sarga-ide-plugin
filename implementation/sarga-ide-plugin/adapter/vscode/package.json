@@ -20,7 +20,18 @@
     "virtualWorkspaces": false
   },
   "main": "./out/src/extension.js",
-  "activationEvents": ["onLanguage:sarga", "onLanguage:sarga-kotlin", "onLanguage:sarga-java", "workspaceContains:sarga.project.json", "workspaceContains:sarga.build.json"],
+  "activationEvents": [
+    "onLanguage:sarga",
+    "onLanguage:sarga-kotlin",
+    "onLanguage:sarga-java",
+    "workspaceContains:sarga.project.json",
+    "workspaceContains:sarga.build.json",
+    "workspaceContains:**/sarga.project.json",
+    "workspaceContains:**/sarga.build.json",
+    "workspaceContains:**/gradle.properties",
+    "workspaceContains:**/build.gradle",
+    "workspaceContains:**/build.gradle.kts"
+  ],
   "contributes": {
     "commands": [
       { "command": "sarga.newProject", "title": "New Sarga Project", "category": "Sarga" },

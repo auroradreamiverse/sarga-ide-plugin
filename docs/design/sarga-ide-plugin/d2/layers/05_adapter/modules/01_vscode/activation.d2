@@ -19,7 +19,18 @@ VsCodeSourceFeatures: "VsCodeSourceFeatures" {
   "+ projectFor(resource)": ""
   "+ openProject(root)": ""
   "+ selectDialect(document, dialect)": ""
+  "- captureFolders()": ""
+  "- removeDetachedProjects(workspace)": ""
+  "- applyChange(change)": ""
+  "- updateDocuments(roots?)": ""
   "+ stop()": ""
+}
+
+WorkspaceFolders: "WorkspaceFolders" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ paths: ReadonlyMap<string, string>": ""
+  "+ detached: ReadonlySet<string>": ""
 }
 
 VsCodeProjectActions: "VsCodeProjectActions" {
@@ -63,12 +74,14 @@ BreakpointEditor: "VS Code breakpoint editor" {
 
 ExtensionManifest -> BreakpointEditor: "enables line breakpoints for Sarga language modes"
 ExtensionManifest -> VsCodeProjectActions: "contributes scoped Sarga commands"
+ExtensionManifest -> VsCodeAdapter: "activates for declarations and Sarga documents"
 VsCodeAdapter -> VsCodeSourceFeatures: "starts and stops"
 VsCodeAdapter -> VsCodeProjectActions: "registers"
 VsCodeAdapter -> SargaRequests: "creates"
 VsCodeProjectActions -> VsCodeSourceFeatures: "resolves context"
 VsCodeProjectActions -> SargaRequests: "reads action context and calls project workflows"
-VsCodeSourceFeatures -> LanguageClient: "discovers projects and receives revisions"
+VsCodeSourceFeatures -> LanguageClient: "forwards workspace events and receives project revisions"
+VsCodeSourceFeatures -> WorkspaceFolders: "tracks canonical folder coverage"
 SargaRequests -> LanguageClient: "routes requests"
 
 ScaffoldChoice: "ScaffoldChoice" {
