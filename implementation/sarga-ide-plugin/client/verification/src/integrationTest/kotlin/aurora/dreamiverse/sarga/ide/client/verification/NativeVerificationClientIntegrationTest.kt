@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.client.verification
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
@@ -22,7 +23,10 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -30,12 +34,12 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.concurrent.TimeUnit
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
-@EnabledIfEnvironmentVariable(named = "SARGA_DISTANCE_TEST_PROJECT", matches = ".+")
 class NativeVerificationClientIntegrationTest {
     @TempDir
     lateinit var sandbox: Path
 
     @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_DISTANCE_TEST_PROJECT", matches = ".+")
     fun keepsTheOriginalFailedCellAndComparesItsNewReceipt() {
         val target = target()
         val original =
@@ -78,6 +82,62 @@ class NativeVerificationClientIntegrationTest {
             assertEquals(before, compared.before)
             assertEquals(after, compared.after)
             assertTrue("test-cell-elapsed" in compared.differences)
+        }
+    }
+
+    @Test
+    @Timeout(UNREAL_AUTOMATION_TIMEOUT_SECONDS)
+    @EnabledOnOs(OS.MAC, architectures = ["aarch64"])
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_AUTOMATION_PROJECT", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_AUTOMATION_BUILD", matches = ".+")
+    fun runsOnlyTheReviewedCourseEditorAutomationCell() {
+        val project = Path.of(checkNotNull(System.getenv("SARGA_UNREAL_AUTOMATION_PROJECT"))).toRealPath()
+        val target =
+            TargetRef(
+                WorkspaceRef("course-editor-tests", project.toUri(), 1),
+                ":",
+                "course",
+                checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE")),
+                "reviewed-editor-test",
+                SourceDialect.KOTLIN,
+            )
+        val buildReceipt = checkNotNull(System.getenv("SARGA_UNREAL_AUTOMATION_BUILD"))
+        withClient(target) { client, providers ->
+            val outputs = success(providers.artefacts.browse(ArtefactQuery(target, "sarga.artifact.uri", null, null)))
+            val output = outputs.items.single { it.ref.receiptId == buildReceipt }.ref
+            val test =
+                success(client.discoverBuild(TestBuildSelection(target, output))).single {
+                    it.suite == "unreal.automation" && it.id == METASOUND_AUTOMATION_CASE
+                }
+            val native = checkNotNull(test.native)
+            val choice = native.cellChoices.single()
+            val destination = native.destinations.single()
+            assertEquals("unreal-editor", choice.toolchainId)
+            assertEquals("desktop-editor-play", destination.id)
+            assertEquals(output.identity, choice.build.digest)
+            val grant =
+                ActionGrant(target.workspace, "testing.run", true, target.graphFingerprint, "reviewed MetaSound case")
+            val request =
+                TestRunRequest(
+                    listOf(test),
+                    output,
+                    listOf(destination),
+                    grant,
+                    choice.evidenceMode,
+                    choice.roleIds,
+                    listOf(choice.choiceId),
+                )
+            val forged = terminal(client.run(request.copy(choiceIds = listOf("forged-choice")))) as Result.Failure
+            assertEquals("testing.selection", forged.diagnostics.single().code)
+
+            val cell = success(terminal(client.run(request))).cases.single()
+            assertEquals(test, cell.test)
+            assertEquals(output, cell.build)
+            assertEquals("passed", cell.status)
+            val evidence = checkNotNull(cell.native)
+            assertEquals(choice, evidence.choice)
+            assertEquals("sarga-test-matrix", checkNotNull(evidence.matrixReceipt).format)
+            assertTrue(evidence.logs.any { Files.isRegularFile(Path.of(it)) })
         }
     }
 
@@ -153,6 +213,9 @@ class NativeVerificationClientIntegrationTest {
         return checkNotNull(events.lastOrNull { it.snapshot != null }?.snapshot)
     }
 
+    private fun <T> terminal(operation: Operation<T>): Result<T> =
+        operation.events().use { checkNotNull(it.toList().last().terminal) }
+
     private fun target(): TargetRef {
         val source = Path.of(checkNotNull(System.getenv("SARGA_DISTANCE_TEST_PROJECT"))).toRealPath()
         val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
@@ -199,3 +262,6 @@ class NativeVerificationClientIntegrationTest {
 }
 
 private const val SCAFFOLD_TIMEOUT_SECONDS = 90L
+private const val UNREAL_AUTOMATION_TIMEOUT_SECONDS = 600L
+private const val METASOUND_AUTOMATION_CASE =
+    "Audio.Metasound.AutoFormat.ComputeNodeOutputFormat.AutoEmptyContainerReturnsDefault"
