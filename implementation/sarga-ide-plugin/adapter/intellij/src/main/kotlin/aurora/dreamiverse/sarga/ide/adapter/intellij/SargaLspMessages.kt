@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DestinationBuildQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
@@ -87,6 +88,9 @@ interface SargaWorkflowServer : Lsp4jServer {
 
     @JsonRequest("sarga/build/actions")
     fun buildActions(target: TargetRef): CompletableFuture<SargaReply<List<BuildAction>>>
+
+    @JsonRequest("sarga/build/destinationActions")
+    fun destinationBuildActions(query: DestinationBuildQuery): CompletableFuture<SargaReply<List<BuildAction>>>
 
     @JsonRequest("sarga/build/start")
     fun build(request: JsonElement): CompletableFuture<JsonObject>

@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.io.BufferedInputStream
 import java.io.InputStream
@@ -42,6 +44,37 @@ class IntellijAdapterIntegrationTest {
 
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_INTELLIJ_COURSE_PROJECT", matches = ".+")
+    @EnabledOnOs(OS.MAC, architectures = ["aarch64"])
+    fun packagedIntellijServerDiscoversTheExactDesktopBuildAction() {
+        val root = Path.of(checkNotNull(System.getenv("SARGA_INTELLIJ_COURSE_PROJECT"))).toRealPath()
+        withPackagedServer(PACKAGED_NATIVE_TIMEOUT_SECONDS) { input, output ->
+            val target = importedTarget(input, output, root, "course")
+            val destinations =
+                request(input, output, 4, "sarga/run/destinationOptions", JsonObject().apply { add("target", target) })
+                    .asJsonArray
+            val desktop =
+                checkNotNull(
+                    destinations.map { it.asJsonObject }.singleOrNull { it.get("id").asString == "desktop-packaged" },
+                ) { "The installed SDK offered these destinations: $destinations" }
+            val available = request(input, output, 5, "sarga/build/actions", target).asJsonArray
+            val selection =
+                JsonObject().apply {
+                    add("target", target)
+                    addProperty("destinationId", desktop.get("id").asString)
+                }
+            val bound = request(input, output, 6, "sarga/build/destinationActions", selection).asJsonArray
+            val exactBuild = bound.map { it.asJsonObject }.single { it.get("id").asString == "unreal-package-course" }
+            val unbound =
+                available.map { it.asJsonObject }.single { it.get("id").asString == exactBuild.get("id").asString }
+            assertEquals(unbound.get("platform"), exactBuild.get("platform"))
+            assertTrue(unbound.get("selectionFingerprint") != exactBuild.get("selectionFingerprint"))
+            assertTrue(desktop.getAsJsonArray("launchFormats").any { it.asString == "sarga.artifact.uri" })
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
     fun packagedIntellijServerDiscoversStartersFromThePinnedSdk() {
         val root = project("ring-workshop", "kotlin")
         val location = root.toUri().toString()
@@ -60,7 +93,12 @@ class IntellijAdapterIntegrationTest {
                 }
             val choices = request(input, output, 3, "sarga/project/starters", selection).asJsonArray
             assertTrue(
-                choices.any { it.asJsonObject.get("toolchainId")?.asString?.isNotBlank() == true },
+                choices.any {
+                    it.asJsonObject
+                        .get("toolchainId")
+                        ?.asString
+                        ?.isNotBlank() == true
+                },
                 "The installed archive must discover a toolchain-backed starter from the exact selected SDK",
             )
         }
@@ -72,23 +110,7 @@ class IntellijAdapterIntegrationTest {
     fun packagedIntellijServerReopensReviewedNativeTestEvidence() {
         val root = Path.of(checkNotNull(System.getenv("SARGA_LSP_DISTANCE_PROJECT"))).toRealPath()
         withPackagedServer(PACKAGED_NATIVE_TIMEOUT_SECONDS) { input, output ->
-            val selected = JsonObject().apply { addProperty("root", root.toUri().toString()) }
-            val opened = request(input, output, 2, "sarga/project/open", selected).asJsonObject
-            val grant =
-                JsonObject().apply {
-                    add("workspace", opened.getAsJsonObject("workspace"))
-                    addProperty("action", "gradle.import")
-                    addProperty("trusted", true)
-                    addProperty("selectionFingerprint", "")
-                    addProperty("confirmation", "reviewed SDK assertion project")
-                }
-            val refresh = JsonObject().apply { add("input", grant) }
-            val imported = request(input, output, 3, "sarga/project/refresh", refresh).asJsonObject
-            val target =
-                imported
-                    .getAsJsonArray("targets")
-                    .map { it.asJsonObject.getAsJsonObject("ref") }
-                    .single { it.get("target").asString == "smoke" }
+            val target = importedTarget(input, output, root, "smoke")
 
             fun saved(
                 id: Int,
@@ -126,6 +148,30 @@ class IntellijAdapterIntegrationTest {
             assertEquals(archive.get("receiptId"), native.getAsJsonObject("matrixReceipt").get("receiptId"))
             assertTrue(native.getAsJsonArray("assertions").any { !it.asJsonObject.get("passed").asBoolean })
         }
+    }
+
+    private fun importedTarget(
+        input: BufferedInputStream,
+        output: OutputStream,
+        root: Path,
+        name: String,
+    ): JsonObject {
+        val selected = JsonObject().apply { addProperty("root", root.toUri().toString()) }
+        val opened = request(input, output, 2, "sarga/project/open", selected).asJsonObject
+        val grant =
+            JsonObject().apply {
+                add("workspace", opened.getAsJsonObject("workspace"))
+                addProperty("action", "gradle.import")
+                addProperty("trusted", true)
+                addProperty("selectionFingerprint", "")
+                addProperty("confirmation", "Review Gradle import for $name")
+            }
+        val refresh = JsonObject().apply { add("input", grant) }
+        val imported = request(input, output, 3, "sarga/project/refresh", refresh).asJsonObject
+        return imported
+            .getAsJsonArray("targets")
+            .map { it.asJsonObject.getAsJsonObject("ref") }
+            .single { it.get("target").asString == name }
     }
 
     private fun withPackagedServer(

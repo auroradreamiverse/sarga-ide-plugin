@@ -1,6 +1,8 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.execution.RunManager
@@ -13,15 +15,23 @@ import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.editor.highlighter.EditorHighlighterFactory
 import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.fileTypes.FileTypeManager
+import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.ui.UiInterceptors
 import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.future.future
 import org.jdom.Element
 import java.awt.GraphicsEnvironment
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipFile
+import javax.swing.JList
 
 class IntellijEditorTest : BasePlatformTestCase() {
     fun testSargaFileTypeProvidesNativePsiAndRegisteredActions() {
@@ -72,6 +82,56 @@ class IntellijEditorTest : BasePlatformTestCase() {
             ConfiguredRun(":", "course", "local-desktop", "main", "plan-archive", ":course-play"),
             reopened.options.selection(),
         )
+    }
+
+    fun testPackagedDesktopIsTheDefaultAndOtherSdkDestinationsRemainSelectable() {
+        val capabilities = CapabilitySet(emptySet(), emptyMap(), "course-sdk")
+        val local = RunDestination("local", "macos", "local", "21", "arm64", capabilities)
+        val desktop = local.copy(id = "desktop-packaged", launchFormats = listOf("sarga.artifact.uri"))
+        val tablet = local.copy(id = "android:emulator:sarga-tablet", platform = "android")
+        val withoutDesktop = listOf(local, tablet)
+        assertEquals(listOf(desktop, local, tablet), packagedDesktopFirst(withoutDesktop + desktop))
+        assertSame(withoutDesktop, packagedDesktopFirst(withoutDesktop))
+        assertTrue(desktop.usesNativeBuild)
+        assertTrue(tablet.usesNativeBuild)
+        assertFalse(local.usesNativeBuild)
+        assertFalse(local.copy(id = "local-desktop").usesNativeBuild)
+    }
+
+    fun testRunDestinationDialogOffersTheDefaultAlternateAndCancellationHeadlessly() {
+        val requests = project.service<IntellijRequests>()
+        val destinations = listOf("desktop-packaged", "local-desktop", "android:emulator:sarga-tablet")
+        val title = "Sarga Run Destination"
+        val scope = CoroutineScope(Dispatchers.Default)
+        try {
+            for ((choice, exit) in listOf(
+                0 to DialogWrapper.OK_EXIT_CODE,
+                2 to DialogWrapper.OK_EXIT_CODE,
+                1 to DialogWrapper.CANCEL_EXIT_CODE,
+            )) {
+                UiInterceptors.register(
+                    object : UiInterceptors.UiInterceptor<DialogWrapper>(DialogWrapper::class.java) {
+                        override fun doIntercept(dialog: DialogWrapper) {
+                            assertEquals(title, dialog.title)
+                            val list = dialog.preferredFocusedComponent as JList<*>
+                            assertEquals(destinations, (0 until list.model.size).map(list.model::getElementAt))
+                            assertEquals("desktop-packaged", list.selectedValue)
+                            list.selectedIndex = choice
+                            dialog.close(exit)
+                        }
+                    },
+                )
+                val value =
+                    PlatformTestUtil.waitForFuture(
+                        scope.future { requests.choose(title, destinations) { it } },
+                        10_000,
+                    )
+                assertEquals(destinations[choice].takeIf { exit == DialogWrapper.OK_EXIT_CODE }, value)
+            }
+        } finally {
+            scope.cancel()
+            UiInterceptors.clear()
+        }
     }
 
     fun testNativeGameActionsRequireARefreshedProjectContext() {

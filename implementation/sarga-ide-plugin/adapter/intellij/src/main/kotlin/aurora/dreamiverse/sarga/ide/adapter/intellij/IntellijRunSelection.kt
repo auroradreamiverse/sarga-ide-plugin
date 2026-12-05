@@ -37,7 +37,8 @@ internal class IntellijRunSelection(
                     options.firstOrNull { it.id == id },
                 ) { "The configured Sarga run destination is unavailable." }
             } else {
-                requests.choose("Sarga Run Destination", options) { "${it.id} · ${it.platform} · ${it.architecture}" }
+                val ordered = if (build == null && !managedOnly) packagedDesktopFirst(options) else options
+                requests.choose("Sarga Run Destination", ordered) { "${it.id} · ${it.platform} · ${it.architecture}" }
             }
         val errors = selected?.prerequisites.orEmpty().filter { it.severity == "error" }
         check(errors.isEmpty()) { errors.joinToString("\n") { it.message } }
@@ -89,7 +90,7 @@ internal class IntellijRunSelection(
         destination: RunDestination?,
         configuredAction: String? = null,
     ): BuildRequest? {
-        if (destination != null && destination.launchFormats.isNotEmpty()) {
+        if (destination != null && (destination.usesNativeBuild || destination.launchFormats.isNotEmpty())) {
             val selected = configuredAction?.takeUnless(String::isBlank)
             return IntellijBuildChoices(requests).choose(target, destination, selected) { null }
         }
@@ -207,4 +208,12 @@ internal class IntellijRunSelection(
         val role: String,
         val entry: String?,
     )
+}
+
+internal val RunDestination.usesNativeBuild: Boolean
+    get() = id != "local" && id != "local-desktop"
+
+internal fun packagedDesktopFirst(options: List<RunDestination>): List<RunDestination> {
+    val packaged = options.firstOrNull { it.id == "desktop-packaged" } ?: return options
+    return listOf(packaged) + options.filterNot { it === packaged }
 }

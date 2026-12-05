@@ -1,3 +1,4 @@
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 import org.jetbrains.intellij.platform.gradle.tasks.PrepareSandboxTask
@@ -41,22 +42,30 @@ kotlin.target.compilations.named("integrationTest") {
     associateWith(kotlin.target.compilations.getByName("main"))
 }
 
-val catalogueResources = providers.gradleProperty("sargaCatalogueDirectory").map { file(it) }
-    .orElse(project(":sarga-ide-plugin:authoring.completion")
-        .layout.projectDirectory.dir("src/main/resources/catalogue").asFile)
+val catalogueResources =
+    providers
+        .gradleProperty("sargaCatalogueDirectory")
+        .map { file(it) }
+        .orElse(
+            project(":sarga-ide-plugin:authoring.completion")
+                .layout.projectDirectory
+                .dir("src/main/resources/catalogue")
+                .asFile,
+        )
 val grammarLicenses = project(":sarga-catalogue-generator:generation")
     .layout.projectDirectory.dir("src/main/resources/grammars")
 val grammarExtractor = rootProject.layout.projectDirectory.file("build-logic/scripts/extract-grammars.mjs")
 val syntaxDirectory = layout.buildDirectory.dir("syntaxes")
-val extractGrammars = tasks.register<Exec>("extractGrammars") {
-    inputs.dir(catalogueResources)
-    inputs.file(grammarExtractor)
-    outputs.dir(syntaxDirectory)
-    commandLine("node", grammarExtractor.asFile)
-    argumentProviders.add {
-        listOf(catalogueResources.get().absolutePath, syntaxDirectory.get().asFile.absolutePath)
+val extractGrammars =
+    tasks.register<Exec>("extractGrammars") {
+        inputs.dir(catalogueResources)
+        inputs.file(grammarExtractor)
+        outputs.dir(syntaxDirectory)
+        commandLine("node", grammarExtractor.asFile)
+        argumentProviders.add {
+            listOf(catalogueResources.get().absolutePath, syntaxDirectory.get().asFile.absolutePath)
+        }
     }
-}
 tasks.processResources {
     dependsOn(extractGrammars)
     from(syntaxDirectory) { into("syntaxes") }
@@ -108,6 +117,11 @@ tasks.named<VerifyPluginTask>("verifyPlugin") {
 }
 tasks.withType<Test>().configureEach {
     systemProperty("java.awt.headless", "true")
+    extensions.configure<JacocoTaskExtension> {
+        // The IntelliJ plugin loader may define classes without a code source in the platform fixture.
+        isIncludeNoLocationClasses = true
+        includes = listOf("aurora.dreamiverse.sarga.ide.adapter.intellij.*")
+    }
 }
 
 tasks.named<Test>("test") {

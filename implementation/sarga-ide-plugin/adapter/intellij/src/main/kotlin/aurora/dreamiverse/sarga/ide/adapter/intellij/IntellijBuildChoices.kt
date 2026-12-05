@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DestinationBuildQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 
@@ -16,21 +17,26 @@ internal class IntellijBuildChoices(
         actionId: String? = null,
         fallback: suspend () -> BuildRequest?,
     ): BuildRequest? {
-        val catalogue = requests.read { it.buildActions(target) }
-        val actions =
-            if (destination == null) {
-                catalogue
-            } else {
-                catalogue
-                    .filter {
-                        it.id == "plan-archive" && (actionId == null || actionId == it.id) &&
-                            "sarga-plan-archive" in destination.launchFormats
-                    }.also {
-                        check(
-                            it.isNotEmpty(),
-                        ) { "Choose an SDK build action supported by the selected run destination." }
-                    }
+        val destinationId = destination?.takeIf { it.usesNativeBuild }?.id
+        val catalogue =
+            requests.read {
+                if (destinationId == null) {
+                    it.buildActions(target)
+                } else {
+                    it.destinationBuildActions(DestinationBuildQuery(target, destinationId))
+                }
             }
+        val actions =
+            catalogue.filter { action ->
+                (actionId == null || actionId == action.id) &&
+                    (
+                        destination == null || destinationId != null ||
+                            (action.id == "plan-archive" && "sarga-plan-archive" in destination.launchFormats)
+                    )
+            }
+        check(destination == null || actions.isNotEmpty()) {
+            "Choose an SDK build action supported by the selected run destination."
+        }
         val choice =
             if (actions.isEmpty()) {
                 Choice(null)
@@ -43,12 +49,13 @@ internal class IntellijBuildChoices(
                     ?: return null
             }
         val action = choice.action
-        return if (action == null) fallback() else review(target, action)
+        return if (action == null) fallback() else review(target, action, destinationId)
     }
 
     private suspend fun review(
         target: TargetRef,
         action: BuildAction,
+        destinationId: String?,
     ): BuildRequest? {
         check(action.prerequisites.isEmpty()) { action.prerequisites.joinToString("\n") { it.message } }
         val inputs = buildInputs(target, action) ?: return null
@@ -64,11 +71,13 @@ internal class IntellijBuildChoices(
                 ActionGrant(target.workspace, action.id, false, "", ""),
                 action,
                 inputs,
+                destinationId,
             )
         val detail =
             buildList {
                 add("${target.module} · ${target.target}")
                 add(label(action))
+                destinationId?.let { add("Destination · $it") }
                 add("${action.roles.joinToString()} · ${action.toolchain}")
                 add(action.stages.joinToString(" → "))
                 add(action.inputRevision)

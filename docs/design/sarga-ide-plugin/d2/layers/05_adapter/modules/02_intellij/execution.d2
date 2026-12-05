@@ -71,8 +71,8 @@ IntellijRunDebugViews: "IntellijRunDebugViews" {
 IntellijBuildChoices: "IntellijBuildChoices" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ choose(target, fallback) → BuildRequest?": ""
-  "- review(target, action) → BuildRequest?": ""
+  "+ choose(target, destination?, actionId?, fallback) → BuildRequest?": ""
+  "- review(target, action, destinationId?) → BuildRequest?": ""
   "- buildInputs(target, action) → Map<String, ArtefactRef>?": ""
 }
 
@@ -190,6 +190,7 @@ LaunchInputs: "«record»\nLaunchInputs" {
 IntellijRunDebugViews -> IntellijRunSelection: "reviews launch inputs"
 IntellijRunSelection -> LaunchInputs: "selects"
 IntellijRunSelection -> SargaWorkflowServer: "queries SDK destinations"
+IntellijBuildChoices -> SargaWorkflowServer: "queries destination-bound build actions"
 
 IntellijRuntimeInspection: "IntellijRuntimeInspection" {
   shape: class
