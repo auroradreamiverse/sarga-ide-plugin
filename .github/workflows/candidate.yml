@@ -28,6 +28,10 @@ concurrency:
   group: sarga-ide-private-candidates
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 env:
   PYTHONPATH: ${{ github.workspace }}/.github/workflows
   PYTHONDONTWRITEBYTECODE: '1'
