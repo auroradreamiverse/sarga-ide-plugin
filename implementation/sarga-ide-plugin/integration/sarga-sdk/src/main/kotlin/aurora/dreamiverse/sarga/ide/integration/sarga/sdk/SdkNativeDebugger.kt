@@ -197,10 +197,11 @@ private fun managedAttachCapability(
         }
 
         is Result.Success -> {
-            if ("debug.attach" in result.value.available) {
+            val capabilities = result.value.capabilities
+            if ("debug.attach" in capabilities.available) {
                 Result.success(Unit)
             } else {
-                result.value.unavailable["debug.attach"]?.let { Result.failure(listOf(it)) }
+                capabilities.unavailable["debug.attach"]?.let { Result.failure(listOf(it)) }
                     ?: channel.unsupported("attaching to a reviewed run on the selected destination")
             }
         }

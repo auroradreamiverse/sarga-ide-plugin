@@ -9,6 +9,8 @@ SargaSdkAdapter: "SargaSdkAdapter" {
   "- sessions: SdkBindings": ""
   "- reports: SdkResultMapper": ""
   "+ bind(target) → Result<SdkProviders>": ""
+  "+ declaredTargets(workspace, dialect) → Result<List<TargetModel>>": ""
+  "+ pipelineSources(workspace, sdk) → Result<SdkPipelineAccess>": ""
   "+ capabilities(target) → Result<CapabilitySet>": ""
   "+ analyse(source) → Result<AnalysisResult>": ""
   "+ symbols(source, offset) → Result<SemanticContext>": ""
@@ -31,6 +33,7 @@ SdkBindings: "SdkBindings" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- pinnedSdk: Map<Pair<WorkspaceRef, String>, String>": ""
   "+ open(target) → Result<SdkConnection>": ""
+  "+ openInstalled(workspace) → Result<SdkConnection>": ""
   "+ release(workspace) → Unit": ""
 }
 

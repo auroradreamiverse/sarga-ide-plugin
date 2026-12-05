@@ -17,6 +17,12 @@ class SdkBindings : AutoCloseable {
     /** Opens the SDK connection for a selected target's workspace. */
     fun open(target: TargetRef): Result<SdkConnection> = open(target.workspace, target.sdk)
 
+    internal fun openInstalled(workspace: WorkspaceRef): Result<SdkConnection> =
+        runCatching { executable("sarga") }.fold(
+            onSuccess = { open(workspace, it.toString()) },
+            onFailure = { sdkFailure("sdk.connection", it.message ?: "The installed Sarga SDK is unavailable.") },
+        )
+
     @Synchronized
     internal fun open(
         workspace: WorkspaceRef,
@@ -127,6 +133,6 @@ class SdkBindings : AutoCloseable {
         return reply.output
     }
 
-    private val longCommands = listOf("compile --pipeline", "run pipeline search")
+    private val longCommands = listOf("compile --pipeline", "run pipeline search", "validate --pipeline")
     private val commandLine = Regex("^ {2}([\\S]+(?: [\\S]+)*?) {2,}.*$")
 }

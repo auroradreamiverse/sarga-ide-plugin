@@ -10,9 +10,11 @@ internal data class SdkBuildScope(
     val root: Path,
     val target: TargetRef,
 ) {
-    fun declaresTarget(): Boolean = declares(root.resolve(DECLARATIONS), target.sdkTargetId())
+    fun declaresTarget(): Boolean = declares(declarationsFile(root), target.sdkTargetId())
 
     companion object {
+        fun declarationsFile(root: Path): Path = root.resolve(DECLARATIONS)
+
         fun resolve(target: TargetRef): SdkBuildScope {
             val root = Path.of(target.workspace.root).toRealPath()
             val directory = target.moduleRoot?.let { Path.of(it).toRealPath() }
@@ -20,8 +22,8 @@ internal data class SdkBuildScope(
             require(directory.startsWith(root)) { "The Sarga module directory must be inside the open workspace." }
             val localTarget = target.target.substringAfterLast(':')
             val local =
-                !declares(root.resolve(DECLARATIONS), target.sdkTargetId()) &&
-                    declares(directory.resolve(DECLARATIONS), ":$localTarget")
+                !declares(declarationsFile(root), target.sdkTargetId()) &&
+                    declares(declarationsFile(directory), ":$localTarget")
             return if (local) {
                 SdkBuildScope(directory, target.copy(module = ":", target = localTarget))
             } else {

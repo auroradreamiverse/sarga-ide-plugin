@@ -11,6 +11,13 @@ SdkPipelineProvider: "SdkPipelineProvider" {
   "+ run(request) → Operation<PipelineRun>": ""
 }
 
+SdkPipelineSourceOperations: "SdkPipelineSourceOperations" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ validateSource(source) → Result<List<Diagnostic>>": ""
+  "+ convertSource(selection, grant) → Result<ArtefactRef>": ""
+}
+
 SdkPipelineCatalogue: "SdkPipelineCatalogue" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
@@ -68,6 +75,7 @@ SdkPipelineRunEvents: "SdkPipelineRunEvents" {
 }
 
 SdkPipelineProvider -> SdkResolvedPipeline: "loads and runs the reviewed graph"
+SdkPipelineSourceOperations -> SdkPipelineProvider: "delegates registered graph operations"
 SdkResolvedPipeline -> SdkResolvedPipelineGraph: "projects SDK graph pages"
 SdkResolvedPipeline -> SdkPipelineRunEvents: "observes the reviewed stage or graph"
 SdkPipelineProvider -> SdkBuildScope: "resolves the target's Sarga project"

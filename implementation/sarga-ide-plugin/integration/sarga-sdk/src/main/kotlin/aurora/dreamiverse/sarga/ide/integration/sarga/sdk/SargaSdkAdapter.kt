@@ -27,14 +27,17 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkBuildAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkDebugAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkInspectionAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkLanguageAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkPipelineAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkProjectAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkScaffoldAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SemanticContext
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StarterFile
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -51,6 +54,15 @@ class SargaSdkAdapter(
     AutoCloseable {
     private val scaffolds = SdkNativeScaffolds(sessions)
     override val nativeScaffolding: SdkScaffoldAccess get() = scaffolds
+
+    override fun declaredTargets(
+        workspace: WorkspaceRef,
+        dialect: SourceDialect,
+    ): Result<List<TargetModel>> =
+        when (val opened = sessions.openInstalled(workspace)) {
+            is Result.Failure -> opened
+            is Result.Success -> SdkProjectProvider(opened.value, scaffolds).declaredTargets(workspace, dialect)
+        }
 
     override fun capabilities(target: TargetRef): Result<CapabilitySet> =
         when (val opened = sessions.open(target)) {
@@ -194,6 +206,16 @@ class SargaSdkAdapter(
         }
     }
 
+    /** Opens the SDK pipeline source operations before a registered target is available. */
+    fun pipelineSources(
+        workspace: WorkspaceRef,
+        sdk: String = "sarga",
+    ): Result<SdkPipelineAccess> =
+        when (val opened = sessions.open(workspace, sdk)) {
+            is Result.Failure -> opened
+            is Result.Success -> Result.success(SdkPipelineSourceOperations(opened.value, reports))
+        }
+
     /** Binds provider ports to the SDK selected for the target. */
     fun bind(target: TargetRef): Result<SdkProviders> =
         when (val opened = sessions.open(target)) {
@@ -208,8 +230,21 @@ class SargaSdkAdapter(
                 val creative = SdkCreativeProvider(channel)
                 val results = SdkResultProvider(channel)
                 Result.success(
-                    SdkProviders(project, project, execution, channel.runs, execution, execution,
-                        channel.artefacts, SdkPipelineProvider(channel, reports), creative, creative, creative, results, results),
+                    SdkProviders(
+                        project = project,
+                        language = project,
+                        build = execution,
+                        run = channel.runs,
+                        debug = execution,
+                        inspection = execution,
+                        artefacts = channel.artefacts,
+                        pipelines = SdkPipelineSourceOperations(channel, reports),
+                        assets = creative,
+                        storyboards = creative,
+                        media = creative,
+                        testing = results,
+                        delivery = results,
+                    ),
                 )
             }
         }

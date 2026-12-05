@@ -40,6 +40,37 @@ SdkRunProvider: "SdkRunProvider" {
   "+ resumeInputs(run) → Result<LaunchRequest>": ""
 }
 
+SdkDeclaredTargets: "SdkDeclaredTargets" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(dialect) → Result<List<TargetModel>>": ""
+}
+
+SdkPublishedProject: "SdkPublishedProject" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ root: Path": ""
+  "+ targets: List<SdkPublishedTarget>": ""
+  "+ graphRevision: String": ""
+  "+ open(root) → SdkPublishedProject?": ""
+  "+ fingerprint(sdk, sdkRevision, targetId) → String": ""
+  "+ isCurrent() → Boolean": ""
+}
+
+SdkPublishedTarget: "«record»\nSdkPublishedTarget" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id, module, name: String": ""
+  "+ directory: Path": ""
+  "+ resourceOnly: Boolean": ""
+}
+
+SdkDeclaredTargetFacts: "SdkDeclaredTargetFacts" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ model(ref, facts, capabilities) → TargetModel": ""
+}
+
 SdkCompileSelection: "SdkCompileSelection" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
@@ -47,3 +78,7 @@ SdkCompileSelection: "SdkCompileSelection" {
 }
 
 SdkExecutionProvider -> SdkCompileSelection: "checks runnable selector"
+SdkProjectProvider -> SdkDeclaredTargets: "discovers declared targets"
+SdkDeclaredTargets -> SdkPublishedProject: "reads declarations"
+SdkPublishedProject -> SdkPublishedTarget: "enumerates exact registrations"
+SdkDeclaredTargets -> SdkDeclaredTargetFacts: "maps facts"
