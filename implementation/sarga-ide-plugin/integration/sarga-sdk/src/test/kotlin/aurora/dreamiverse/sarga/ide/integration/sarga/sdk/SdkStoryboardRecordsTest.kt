@@ -196,6 +196,68 @@ class SdkStoryboardRecordsTest {
         assertEquals(advertisedPreview, view.diagnostics.any { it.code == "storyboard.preview-unavailable" })
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun keepsTheNativeArrivalShotGroupsAndTheirOriginalReadingOrder(sdkProvidesDescription: Boolean) {
+        val rows = groupedArrival()
+        val description = "Alternate framing of the Arrival shot."
+        if (sdkProvidesDescription) {
+            val child = rows.single { sdkIdeText(it, "entryId") == "arrival-pickups" }
+            (child.required("declared") as ObjectNode).put("description", description)
+        }
+        val board = records.board(rows.first(), rows.drop(1))
+
+        assertEquals(listOf("arrival", "arrival-pickup"), board.shots.map { it.id })
+        assertEquals(listOf(0, 1), board.shots.map { it.position })
+        val primary = board.groups.single { it.id == "arrival-sequence" }
+        val pickups = board.groups.single { it.id == "arrival-pickups" }
+        assertEquals(listOf("arrival"), primary.entries)
+        assertNull(primary.parent)
+        assertEquals(primary.id, pickups.parent)
+        assertEquals(listOf("arrival-pickup"), pickups.entries)
+        assertEquals(if (sdkProvidesDescription) description else "", pickups.description)
+        assertEquals(source.toUri(), board.sdkIdentity?.source)
+        assertEquals(artefactDigest(source), board.sdkIdentity?.sourceDigest)
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = ["root order", "missing nested member", "inverted member order", "detached child", "repeated board"],
+    )
+    fun declinesAnInconsistentSdkGroupHierarchyBeforeDisplayingArrival(reason: String) {
+        val rows = groupedArrival()
+        val header = rows.first()
+        val primary = rows.single { sdkIdeText(it, "entryId") == "arrival-sequence" }
+        val child = rows.single { sdkIdeText(it, "entryId") == "arrival-pickups" }
+        var entries = rows.drop(1)
+        when (reason) {
+            "root order" -> header.putArray("orderedChildren").add("arrival-pickups")
+            "missing nested member" -> primary.putArray("orderedChildren").add("arrival")
+            "inverted member order" -> primary.putArray("orderedChildren").add("arrival").add("arrival-pickups")
+            "detached child" -> (child.required("declared") as ObjectNode).put("parent", "another-sequence")
+            else -> entries = entries + listOf(header)
+        }
+
+        val rejected =
+            assertThrows(IllegalArgumentException::class.java) {
+                records.board(header, entries)
+            }
+
+        val expected =
+            when (reason) {
+                "root order" -> "Sarga returned inconsistent storyboard root groups."
+                "repeated board" -> "Sarga repeated a storyboard entry."
+                else -> "Sarga returned inconsistent storyboard group members."
+            }
+        assertEquals(expected, rejected.message)
+    }
+
+    private fun groupedArrival(): List<ObjectNode> {
+        val recorded = resource("arrival-grouped.json").use { sdkIdeJson.readTree(it) }
+        Files.writeString(source, sdkIdeText(recorded, "source"))
+        return recorded.items("items").map { it as ObjectNode }
+    }
+
     private fun materialize(
         name: String,
         path: Path,

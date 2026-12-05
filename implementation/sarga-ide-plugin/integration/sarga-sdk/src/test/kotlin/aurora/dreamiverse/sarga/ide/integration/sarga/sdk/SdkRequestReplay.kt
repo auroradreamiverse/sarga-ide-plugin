@@ -13,6 +13,7 @@ internal class SdkRequestReplay(
     root: Path,
     targetId: String,
     generation: String = "recorded-sdk-host",
+    commands: Set<String> = setOf("ide"),
 ) : AutoCloseable {
     private val runner = Files.createDirectory(root.resolve("sdk-replay"))
     private val launcher = runner.resolve("sarga")
@@ -34,7 +35,7 @@ internal class SdkRequestReplay(
         checkNotNull(javaClass.getResourceAsStream("/sdk-observation-replies/replay-sdk.sh"))
             .use { Files.copy(it, launcher) }
         check(launcher.toFile().setExecutable(true))
-        channel = SdkConnection(launcher, workspace, "recorded-sdk", setOf("ide"), emptySet())
+        channel = SdkConnection(launcher, workspace, "recorded-sdk", commands, emptySet())
         requests =
             SdkIdeRequests(
                 channel,

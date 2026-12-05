@@ -44,7 +44,7 @@ class SdkRunPlanningTest {
 
     @BeforeEach
     fun loadTheCurrentCourseLaunchReceiptAndItsReview() {
-        replay = SdkRequestReplay(root, "course")
+        replay = SdkRequestReplay(root, "course", commands = setOf("ide", "run"))
         replay.announceSession("recorded-run-review")
         Files.writeString(
             replay.scope.root.resolve("sarga.project.json"),
@@ -445,6 +445,82 @@ class SdkRunPlanningTest {
         runs.clear()
         assertEquals("sdk.run-review", failure(runs.inputs(previous)))
         assertEquals(2L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["no selected build", "exact build", "legacy only", "standalone archive", "native denial"])
+    fun offersOnlyTheDestinationsAvailableForTheCurrentCourseSelection(reason: String) {
+        val selected =
+            when (reason) {
+                "no selected build", "native denial" -> RunDestinationQuery(replay.target)
+                "legacy only" -> RunDestinationQuery(replay.target, build, legacyOnly = true)
+                "standalone archive" -> RunDestinationQuery(replay.target, build.copy(receiptId = null))
+                else -> RunDestinationQuery(replay.target, build)
+            }
+        val desktop = course.required("destination")
+        when (reason) {
+            "no selected build" -> {
+                replay.respond("run.destinations.list", page(desktop))
+            }
+
+            "native denial" -> {
+                replay.fail("run.destinations.list", "RUN_DESTINATION_MISSING")
+            }
+
+            "exact build" -> {
+                replay.respond("receipts.open", opened)
+                replay.respond("run.destinations.list", page(desktop))
+            }
+        }
+
+        val result = replay.channel.runs.destinationOptions(selected)
+
+        when (reason) {
+            "no selected build" -> {
+                assertEquals(listOf("local-desktop", "local"), successes(result).map { it.id })
+            }
+
+            "native denial" -> {
+                assertEquals("RUN_DESTINATION_MISSING", failure(result))
+            }
+
+            "exact build" -> {
+                assertEquals(listOf("local-desktop"), successes(result).map { it.id })
+            }
+
+            else -> {
+                assertEquals(listOf("local"), successes(result).map { it.id })
+                assertEquals(0L, replay.requestCount())
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["foreign workspace", "foreign build"])
+    fun refusesDestinationDiscoveryForARequestOwnedByADifferentSelection(reason: String) {
+        val selected =
+            if (reason == "foreign workspace") {
+                val foreign = replay.target.workspace.copy(revision = replay.target.workspace.revision + 1)
+                RunDestinationQuery(replay.target.copy(workspace = foreign))
+            } else {
+                RunDestinationQuery(replay.target, build.copy(target = replay.target.copy(target = "other-course")))
+            }
+
+        val result = replay.channel.runs.destinationOptions(selected)
+
+        assertEquals("sdk.run-selection", failure(result))
+        assertEquals(0L, replay.requestCount())
+    }
+
+    @Test
+    fun keepsLocalRunAvailableForAnSdkThatHasNoIdeEndpoint() {
+        val executable = Path.of(replay.target.sdk)
+        val sdk = SdkConnection(executable, replay.target.workspace, "recorded-course-sdk", setOf("run"), emptySet())
+        sdk.use { channel ->
+            val options = successes(channel.runs.destinationOptions(RunDestinationQuery(replay.target)))
+            assertEquals(listOf("local"), options.map { it.id })
+        }
+        assertEquals(0L, replay.requestCount())
     }
 
     private fun recordedRun(original: SdkReviewedRun): RunRef {
