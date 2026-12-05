@@ -86,6 +86,38 @@ class LaunchBoundaryTest {
         RunRef("client-run", output, destination.id, "main", "process", "native-run", "operation", ":play", review)
 
     @Test
+    fun launchesThePrimaryPackageUsingTheReviewedDesktopDestination() {
+        val desktop = destination.copy(id = "desktop-packaged", launchFormats = listOf("sarga.artifact.uri"))
+        val primary = output.copy(format = "sarga.artifact.uri", receiptId = "course-package")
+        val selection =
+            build.copy(
+                action = "unreal-package-course",
+                profile = "unreal-editor",
+                grant = approval("unreal-package-course"),
+                destinationId = desktop.id,
+            )
+        val launch = choice.copy(destinationId = desktop.id)
+        val manifest =
+            output.copy(
+                uri = URI.create("file:///course/build-manifest.json"),
+                format = "json",
+                receiptId = "course-manifest",
+            )
+        val replies =
+            BoundaryReplies(
+                opened = primary,
+                primary = primary,
+                produced = listOf(manifest, primary),
+                previewDestination = desktop,
+            )
+
+        success(flow(replies).buildAndRun(BuildRunRequest(selection, launch)))
+
+        assertEquals(selection, replies.built.get())
+        assertEquals(launch.copy(build = primary), replies.launched.get())
+    }
+
+    @Test
     fun refusesLaunchWhenBuildSelectionOrResolvedEvidenceChanges() {
         val flow = flow(BoundaryReplies())
         val invalids =
@@ -210,7 +242,9 @@ class LaunchBoundaryTest {
     private inner class BoundaryReplies(
         private val opened: ArtefactRef = output,
         private val primary: ArtefactRef? = output,
-        private val updatedDestination: RunDestination = destination,
+        private val produced: List<ArtefactRef> = listOfNotNull(primary),
+        private val previewDestination: RunDestination = destination,
+        private val updatedDestination: RunDestination = previewDestination,
         private val prerequisites: List<Diagnostic> = emptyList(),
         private val saved: LaunchRequest = choice.copy(build = output),
         private val activeRoles: List<RunRef> = listOf(role),
@@ -242,7 +276,7 @@ class LaunchBoundaryTest {
 
         override fun build(request: BuildRequest): Operation<BuildOutput> {
             built.set(request)
-            val output = BuildOutput(request, primary, listOfNotNull(primary), true, emptyList())
+            val output = BuildOutput(request, primary, produced, true, emptyList())
             return completed("build", Result.Success(output))
         }
 
@@ -251,7 +285,7 @@ class LaunchBoundaryTest {
         override fun destinationOptions(query: RunDestinationQuery) = destinations(query.target)
 
         override fun resolve(request: LaunchRequest): Result<LaunchPlan> {
-            val matched = if (request.build == null) destination else updatedDestination
+            val matched = if (request.build == null) previewDestination else updatedDestination
             return Result.Success(LaunchPlan(request, matched, request.build, prerequisites))
         }
 

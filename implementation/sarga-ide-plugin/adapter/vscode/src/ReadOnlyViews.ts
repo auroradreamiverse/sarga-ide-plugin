@@ -44,9 +44,9 @@ export class ReadOnlyViews implements vscode.Disposable {
         }
     }
 
-    panel(title: string, content: (webview: vscode.Webview) => string, resource?: vscode.Uri): void {
+    panel(title: string, content: (webview: vscode.Webview) => string, resource?: vscode.Uri, preserveFocus = false): void {
         const local = resource?.scheme === "file" ? resource.with({ path: posix.dirname(resource.path) }) : undefined;
-        const panel = vscode.window.createWebviewPanel("sarga.preview", title, vscode.ViewColumn.Beside, {
+        const panel = vscode.window.createWebviewPanel("sarga.preview", title, { viewColumn: vscode.ViewColumn.Beside, preserveFocus }, {
             enableScripts: false,
             localResourceRoots: local ? [local] : [],
         });

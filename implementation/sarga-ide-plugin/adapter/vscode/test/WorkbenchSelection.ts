@@ -8,6 +8,11 @@ interface DebugTarget {
     readonly webSocketDebuggerUrl?: string;
 }
 
+interface ClickPoint {
+    readonly x: number;
+    readonly y: number;
+}
+
 export async function chooseDialogButton(portFile: string, title: string, label: string): Promise<void> {
     const expression = `[...document.querySelectorAll('[role="dialog"]')].some(dialog => {
         if (!dialog.getBoundingClientRect().width || !dialog.textContent.includes(${JSON.stringify(title)})) return false;
@@ -21,10 +26,12 @@ export async function chooseDialogButton(portFile: string, title: string, label:
 }
 
 export async function chooseQuickPickItem(portFile: string, title: string, label: string, check = false): Promise<void> {
-    const expression = `[...document.querySelectorAll('.quick-input-widget')].some(widget => {
-        if (!widget.getBoundingClientRect().width ||
-            !widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)})) return false;
-        const rows = [...widget.querySelectorAll('[role="option"], .monaco-list-row')];
+    const expression = `(() => {
+        const widget = [...document.querySelectorAll('.quick-input-widget')].find(widget => widget.getBoundingClientRect().width &&
+            widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)}));
+        if (!widget) return false;
+        const rows = [...widget.querySelectorAll('[role="option"], .monaco-list-row')]
+            .filter(row => row.getBoundingClientRect().width);
         const row = rows.find(item =>
             [...item.querySelectorAll('.monaco-highlighted-label, .label-description')].some(text =>
                 text.textContent.trim() === ${JSON.stringify(label)}));
@@ -36,18 +43,18 @@ export async function chooseQuickPickItem(portFile: string, title: string, label
             }
             return false;
         }
+        let control = row;
         if (${JSON.stringify(check)}) {
             const checkbox = row.querySelector('[role="checkbox"], input[type="checkbox"], .monaco-checkbox');
             if (!checkbox) return false;
-            if (checkbox.getAttribute('aria-checked') !== 'true' && !(checkbox instanceof HTMLInputElement && checkbox.checked)) {
-                checkbox.click();
-            }
-        } else {
-            row.click();
+            if (checkbox.getAttribute('aria-checked') === 'true' || checkbox instanceof HTMLInputElement && checkbox.checked) return true;
+            control = checkbox;
         }
-        return true;
-    })`;
-    await select(portFile, expression, `item "${label}" for "${title}"`);
+        const bounds = control.getBoundingClientRect();
+        return { x: bounds.left + Math.min(bounds.width / 2, 35), y: bounds.top + bounds.height / 2 };
+    })()`;
+    const point = await select(portFile, expression, `item "${label}" for "${title}"`);
+    if (point !== true) await clickWorkbench(portFile, point);
 }
 
 export async function fillInputBox(portFile: string, title: string, value: string): Promise<void> {
@@ -63,6 +70,14 @@ export async function fillInputBox(portFile: string, title: string, value: strin
     await select(portFile, expression, `input box "${title}"`);
 }
 
+export async function assertInputValidation(portFile: string, title: string, message: string): Promise<void> {
+    const expression = `[...document.querySelectorAll('.quick-input-widget')].some(widget =>
+        widget.getBoundingClientRect().width &&
+        widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)}) &&
+        widget.querySelector('.quick-input-message')?.textContent.includes(${JSON.stringify(message)}))`;
+    await select(portFile, expression, `validation "${message}" for "${title}"`);
+}
+
 export async function dismissQuickInput(portFile: string, title: string): Promise<void> {
     const expression = `[...document.querySelectorAll('.quick-input-widget')].some(widget =>
         widget.getBoundingClientRect().width &&
@@ -71,15 +86,12 @@ export async function dismissQuickInput(portFile: string, title: string): Promis
     await vscode.commands.executeCommand("workbench.action.closeQuickOpen");
 }
 
-export async function searchQuickPickItem(portFile: string, title: string, label: string): Promise<void> {
-    await fillInputBox(portFile, title, label);
-    const expression = `[...document.querySelectorAll('.quick-input-widget')].some(widget => {
-        if (!widget.getBoundingClientRect().width ||
-            !widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)})) return false;
-        const rows = [...widget.querySelectorAll('.monaco-list-row')].filter(row => row.getBoundingClientRect().width);
-        return rows.length === 1 && rows[0].querySelector('.monaco-highlighted-label')?.textContent.trim() === ${JSON.stringify(label)};
-    })`;
-    await select(portFile, expression, `filtered item "${label}" for "${title}"`);
+export async function acceptDefaultQuickPickItem(portFile: string, title: string, label: string): Promise<void> {
+    const expression = `[...document.querySelectorAll('.quick-input-widget')].some(widget =>
+        widget.getBoundingClientRect().width &&
+        widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)}) &&
+        widget.querySelector('.monaco-list-row.focused .monaco-highlighted-label')?.textContent.trim() === ${JSON.stringify(label)})`;
+    await select(portFile, expression, `default item "${label}" for "${title}"`);
     await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
 }
 
@@ -98,7 +110,7 @@ export async function assertTestExplorerItem(
     await select(portFile, expression, `Test Explorer item "${label}"${state ? ` (${state})` : ""}`);
 }
 
-async function select(portFile: string, expression: string, selection: string): Promise<void> {
+async function select(portFile: string, expression: string, selection: string): Promise<true | ClickPoint> {
     const socketAddress = await workbenchDebugger(portFile);
     const socket = new WebSocket(socketAddress);
     try {
@@ -108,7 +120,10 @@ async function select(portFile: string, expression: string, selection: string): 
         });
         const deadline = Date.now() + 30_000;
         for (let id = 1; Date.now() < deadline; id++) {
-            if (await evaluate(socket, id, expression) === true) return;
+            const result = await evaluate(socket, id, expression);
+            if (result === true) return result;
+            if (result && typeof result === "object" && "x" in result && "y" in result &&
+                typeof result.x === "number" && typeof result.y === "number") return { x: result.x, y: result.y };
             await delay(50);
         }
         const shown = await evaluate(socket, -1, `[...document.querySelectorAll('.quick-input-widget, [role="dialog"]')]
@@ -118,6 +133,21 @@ async function select(portFile: string, expression: string, selection: string): 
                 options: [...widget.querySelectorAll('.monaco-list-row, button')].map(row => row.textContent.trim()).slice(0, 15),
             }))`);
         throw new Error(`The isolated editor did not show the ${selection}. Visible controls: ${JSON.stringify(shown)}`);
+    } finally {
+        socket.close();
+    }
+}
+
+async function clickWorkbench(portFile: string, point: ClickPoint): Promise<void> {
+    const socket = new WebSocket(await workbenchDebugger(portFile));
+    try {
+        await new Promise<void>((complete, fail) => {
+            socket.addEventListener("open", () => complete(), { once: true });
+            socket.addEventListener("error", () => fail(new Error("Cannot connect to the isolated editor.")), { once: true });
+        });
+        await request(socket, 1, "Input.dispatchMouseEvent", { ...point, type: "mouseMoved" });
+        await request(socket, 2, "Input.dispatchMouseEvent", { ...point, type: "mousePressed", button: "left", buttons: 1, clickCount: 1 });
+        await request(socket, 3, "Input.dispatchMouseEvent", { ...point, type: "mouseReleased", button: "left", clickCount: 1 });
     } finally {
         socket.close();
     }
@@ -138,20 +168,26 @@ async function workbenchDebugger(portFile: string): Promise<string> {
     throw new Error("Cannot find the isolated VS Code workbench.");
 }
 
-function evaluate(socket: WebSocket, id: number, expression: string): Promise<unknown> {
+async function evaluate(socket: WebSocket, id: number, expression: string): Promise<unknown> {
+    const reply = await request(socket, id, "Runtime.evaluate", { expression, returnByValue: true });
+    return (reply as { result?: { value?: unknown } })?.result?.value;
+}
+
+function request(socket: WebSocket, id: number, method: string, params: object): Promise<unknown> {
     return new Promise((complete, fail) => {
         const timeout = setTimeout(() => {
             socket.removeEventListener("message", receive);
             fail(new Error("The isolated workbench did not reply."));
         }, 5_000);
         function receive(event: MessageEvent): void {
-            const reply = JSON.parse(String(event.data)) as { id?: number; result?: { result?: { value?: unknown } } };
+            const reply = JSON.parse(String(event.data)) as { id?: number; result?: unknown; error?: { message: string } };
             if (reply.id !== id) return;
             clearTimeout(timeout);
             socket.removeEventListener("message", receive);
-            complete(reply.result?.result?.value);
+            if (reply.error) fail(new Error(reply.error.message));
+            else complete(reply.result);
         }
         socket.addEventListener("message", receive);
-        socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true } }));
+        socket.send(JSON.stringify({ id, method, params }));
     });
 }

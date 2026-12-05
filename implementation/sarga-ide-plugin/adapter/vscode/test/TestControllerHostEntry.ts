@@ -30,7 +30,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await verifyCreativeReviews(root, portFile);
         await verifyRuntimeCaptureReview(root, portFile);
         await verifyProjectReviews(root, portFile);
-        await verifyDeliveryReviews(root, portFile);
+        await verifyDeliveryReviews(context, root, portFile);
         await verifyWorkflowTransport();
         await verifyEvidenceLinks(root);
         await writeFile(result, JSON.stringify({ passed: true }));

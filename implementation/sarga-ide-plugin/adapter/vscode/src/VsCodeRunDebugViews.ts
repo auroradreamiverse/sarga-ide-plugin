@@ -392,7 +392,9 @@ export class VsCodeRunDebugViews {
             destination.launchFormats.length > 0 && (!build || destination.id !== "local-desktop"),
         ) : offered;
         if (!choices.length) throw new Error("The installed SDK has no run destinations for this target.");
-        const selected = (await vscode.window.showQuickPick(choices.map(destination => ({
+        const packagedDesktop = !build && !managedOnly ? choices.find(destination => destination.id === "desktop-packaged") : undefined;
+        const ordered = packagedDesktop ? [packagedDesktop, ...choices.filter(destination => destination !== packagedDesktop)] : choices;
+        const selected = (await vscode.window.showQuickPick(ordered.map(destination => ({
             label: destination.id, description: `${destination.platform} · ${destination.kind}`,
             detail: [destination.architecture, destination.version, ...destination.prerequisites.map(item => item.message)].join(" · "),
             destination,

@@ -8,7 +8,7 @@ import { VsCodeDeliveryViews } from "../src/VsCodeDeliveryViews";
 import { sdkReviews } from "./SdkReviewFixture";
 import { chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox } from "./WorkbenchSelection";
 
-export async function verifyDeliveryReviews(root: vscode.Uri, portFile: string): Promise<void> {
+export async function verifyDeliveryReviews(context: vscode.ExtensionContext, root: vscode.Uri, portFile: string): Promise<void> {
     const target: TargetRef = {
         workspace: { id: "delivery", root: root.toString(), revision: 1 },
         module: ":course", target: "package", sdk: "sarga", graphFingerprint: "course-graph", dialect: "KOTLIN",
@@ -77,14 +77,10 @@ export async function verifyDeliveryReviews(root: vscode.Uri, portFile: string):
         { method: "sarga/delivery/prepare", input: reviewOnly.request, result: reviewOnly },
         channels,
     ]);
-    const stored = new Map<string, unknown>();
-    const storage: vscode.Memento = {
-        keys: () => [...stored.keys()],
-        get: <T>(key: string, fallback?: T) => stored.has(key) ? stored.get(key) as T : fallback,
-        update: async (key, value) => { stored.set(key, value); },
-    };
+    const storage = context.workspaceState;
     const views = new ReadOnlyViews();
-    const projects = { activeTarget: async () => target };
+    let activeTarget: TargetRef | undefined = target;
+    const projects = { activeTarget: async () => activeTarget };
     let bindings = new VsCodeDeliveryViews(projects, sdk.requests, views, storage).bind();
     try {
         await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.deliveryStatus", root)),
@@ -123,6 +119,16 @@ export async function verifyDeliveryReviews(root: vscode.Uri, portFile: string):
         const cancel = vscode.commands.executeCommand("sarga.reviewDelivery", root);
         await dismissQuickInput(portFile, "Distribution channel");
         await cancel;
+
+        const cancelStatus = vscode.commands.executeCommand("sarga.deliveryStatus", root);
+        await dismissQuickInput(portFile, "Retained Sarga delivery");
+        await cancelStatus;
+        activeTarget = { ...target, target: "another-package" };
+        await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.deliveryStatus", root)),
+            /no retained delivery receipts/u);
+        activeTarget = undefined;
+        await vscode.commands.executeCommand("sarga.reviewDelivery", root);
+        await vscode.commands.executeCommand("sarga.deliveryStatus", root);
         sdk.verify();
     } finally {
         bindings.forEach(binding => binding.dispose());

@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import type { ArtefactRef, NativeTestChoice, RunDestination, TargetRef, TestCaseRef } from "../src/SargaProtocol";
+import { OperationPhase } from "../src/SargaProtocol";
 import { VsCodeTesting } from "../src/VsCodeTesting";
 import { sdkReviews } from "./SdkReviewFixture";
 import { assertTestExplorerItem, chooseDialogButton, chooseQuickPickItem } from "./WorkbenchSelection";
@@ -15,6 +16,7 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
     };
     const scene: ArtefactRef = { ...build, uri: vscode.Uri.joinPath(root, "course-editor.json").toString(),
         receiptId: "course-editor-build", format: "sarga.artifact.uri" };
+    const matrix: ArtefactRef = { ...scene, receiptId: "course-test-matrix", format: "sarga-test-matrix" };
     const destination: RunDestination = {
         id: "local-desktop", kind: "local-desktop", platform: "linux", version: "21", architecture: "x64",
         capabilities: { available: [], unavailable: {}, revision: "desktop-jvm-21" },
@@ -29,6 +31,7 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
         source: vscode.Uri.joinPath(root, "Collision.sarga").toString(), modes: ["sarga-assertions"],
         cellChoices: [choice], destinationIds: [destination.id], destinations: [destination],
     } };
+    const nativeDiscovered = { ...declared, id: "beacon-runtime-collision", suite: "native physics" };
     const native = declared.native!;
     const unavailable = { ...declared, native: { ...native, cellChoices: [{ ...choice, availability: "missingPrerequisites",
         prerequisites: [{ severity: "error", code: "TEST_ENGINE_REQUIRED", message: "Verify the engine profile before running." }],
@@ -41,6 +44,15 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
     const discoverBuild = { method: "sarga/tests/discoverBuild", input: { target, build } };
     const projectSource = { method: "sarga/artefacts/list", input: { target, format: undefined, cursor: undefined },
         result: { revision: "test-build-inventory", items: [{ ref: scene, metadata: { availability: "current" } }] } };
+    const matrices = { method: "sarga/artefacts/list", input: { target, format: "sarga-test-matrix", cursor: undefined },
+        result: { revision: "course-matrices", items: [{ ref: matrix, metadata: { availability: "current" } }] } };
+    const submission = {
+        method: "sarga/tests/run",
+        input: { cases: [declared], build, destinations: [destination], mode: choice.evidenceMode,
+            roleIds: choice.roleIds, choiceIds: [choice.choiceId] },
+        grantAction: "testing.run",
+    };
+    const cell = { test: declared, destination, build, diagnostics: [], evidence: [] };
     const sdk = sdkReviews(target, [
         projectSource,
         { method: "sarga/tests/discover", input: target, result: [declared] },
@@ -49,8 +61,20 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
         catalogue, { ...discoverBuild, result: [unavailable] },
         catalogue, { ...discoverBuild, result: [omittedDestination] },
         catalogue, { ...discoverBuild, result: [declared] },
+        catalogue, { ...discoverBuild, result: [declared] },
+        { ...submission, result: { id: "course-aborted-test", diagnostics: [], cases: [{ ...cell, status: "unexecuted",
+            taskPhase: OperationPhase.Failed }] } },
+        catalogue, { ...discoverBuild, result: [declared] },
+        { ...submission, result: undefined, failure: new vscode.CancellationError() },
+        catalogue, { ...discoverBuild, result: [declared] },
+        { ...submission, result: { id: "course-cancelled-test", diagnostics: [], cases: [{ ...cell, status: "cancelled" }] } },
         projectSource,
-        { method: "sarga/tests/discoverBuild", input: { target, build: scene }, result: [declared] },
+        { method: "sarga/tests/discoverBuild", input: { target, build: scene }, result: [nativeDiscovered] },
+        { ...matrices, result: { revision: "old-matrices", items: [{ ref: matrix, metadata: { availability: "stale" } }] } },
+        matrices,
+        { method: "sarga/tests/retained", input: matrix, result: [
+            { test: { ...declared, id: "course-gravity" }, destination, status: "failed", build, diagnostics: [], evidence: [] },
+        ] },
     ]);
     const output = vscode.window.createOutputChannel("Sarga Test Explorer admission fixture", { log: true });
     const testing = new VsCodeTesting({ activeTarget: async () => target }, sdk.requests, output);
@@ -78,6 +102,15 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
         await refused;
         await assertTestExplorerItem(portFile, declared.id, "skipped");
 
+        for (const state of ["error", "skipped", "skipped"] as const) {
+            const run = vscode.commands.executeCommand("testing.runAll");
+            await chooseQuickPickItem(portFile, "Sarga test build", "course-physics-build");
+            await chooseQuickPickItem(portFile, "Review Sarga test cell", "local-jvm · sarga-assertions");
+            await chooseDialogButton(portFile, "Run the selected Sarga test cell?", "Approve");
+            await run;
+            await assertTestExplorerItem(portFile, declared.id, state);
+        }
+
         const nativeDiscovery = vscode.commands.executeCommand("sarga.discoverTests", root);
         await chooseQuickPickItem(portFile, "Sarga test discovery source", scene.format);
         await nativeDiscovery;
@@ -87,6 +120,18 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
             await testing.retryProfile.runHandler(new vscode.TestRunRequest(undefined, undefined, testing.retryProfile), skipped.token);
         } finally {
             skipped.dispose();
+        }
+        const retry = new vscode.CancellationTokenSource();
+        const request = new vscode.TestRunRequest(undefined, undefined, testing.retryProfile);
+        try {
+            await testing.retryProfile.runHandler(request, retry.token);
+            await assertTestExplorerItem(portFile, nativeDiscovered.id, "error");
+            const wrongCase = testing.retryProfile.runHandler(request, retry.token);
+            await chooseQuickPickItem(portFile, "Saved Sarga test matrix", "course-test-matrix");
+            await wrongCase;
+            await assertTestExplorerItem(portFile, nativeDiscovered.id, "error");
+        } finally {
+            retry.dispose();
         }
         sdk.verify();
     } finally {

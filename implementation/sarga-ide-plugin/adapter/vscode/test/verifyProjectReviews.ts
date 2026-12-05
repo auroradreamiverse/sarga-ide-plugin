@@ -5,7 +5,7 @@ import type {
 } from "../src/SargaProtocol";
 import { VsCodeProjectActions } from "../src/VsCodeProjectActions";
 import { sdkReviews } from "./SdkReviewFixture";
-import { chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox } from "./WorkbenchSelection";
+import { assertInputValidation, chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox } from "./WorkbenchSelection";
 
 export async function verifyProjectReviews(root: vscode.Uri, portFile: string): Promise<void> {
     const workspace = { id: "course-project", root: root.toString(), revision: 1 };
@@ -51,6 +51,10 @@ export async function verifyProjectReviews(root: vscode.Uri, portFile: string): 
     const rootOnly = { ...project, targets: [{ ...model, ref: { ...target, module: ":" } }] };
     const moduleOnly = { workspace, parent: workspace.root, kind: "module", sdk: "sarga", dialect: "KOTLIN" } as const;
     const moduleStarter = { ...starter, id: "sarga-assets", gameCombinations: undefined, targetIds: [], parentModuleIds: [] };
+    const moduleRequest: ScaffoldRequest = {
+        ...moduleOnly, name: "levels", selectedStarter: moduleStarter, starter: undefined, wrapper: false,
+        modules: [], capabilities: [], targets: [], gameSelection: undefined, parentModule: undefined,
+    };
     const digest = { algorithm: "SHA-256", digest: "reviewed-component-source" };
     const review: ScaffoldPlan = {
         workspace, destination: vscode.Uri.joinPath(root, "Course").toString(), fingerprint: "desktop-starter-1",
@@ -82,6 +86,13 @@ export async function verifyProjectReviews(root: vscode.Uri, portFile: string): 
             grantFingerprint: child.fingerprint, result: child.destination },
         { method: "sarga/project/starters", input: newChild, result: [] },
         { method: "sarga/project/starters", input: moduleOnly, result: [moduleStarter] },
+        { method: "sarga/project/open", input: { root: workspace.root }, result: project },
+        { method: "sarga/project/starters", input: newProject, result: [starter] },
+        { method: "sarga/project/starters", input: newChild, result: [] },
+        { method: "sarga/project/starters", input: moduleOnly, result: [moduleStarter] },
+        { method: "sarga/project/preview", input: moduleRequest, result: { ...child, diagnostics: [{
+            code: "MODULE_ALREADY_EXISTS", severity: "error", message: "The levels module is already registered.",
+        }] } },
     ]);
     const actions = new VsCodeProjectActions({ projectFor: async () => change }, sdk.requests);
     const bindings = actions.bind();
@@ -112,6 +123,8 @@ export async function verifyProjectReviews(root: vscode.Uri, portFile: string): 
         const cancelled = vscode.commands.executeCommand("sarga.newProject", root);
         await chooseQuickPickItem(portFile, "Project-wide Sarga syntax", "Java syntax");
         await chooseQuickPickItem(portFile, "Sarga starter", "unreal-game · desktop-editor");
+        await fillInputBox(portFile, "New Sarga project", "../outside");
+        await assertInputValidation(portFile, "New Sarga project", "Use letters, digits, hyphens, or underscores.");
         await enterDirectory(portFile, "New Sarga project", "Course");
         await chooseDialogButton(portFile, "Apply the reviewed Sarga project files?", "Cancel");
         await cancelled;
@@ -134,6 +147,28 @@ export async function verifyProjectReviews(root: vscode.Uri, portFile: string): 
         await chooseQuickPickItem(portFile, "Sarga starter", moduleStarter.id);
         await dismissQuickInput(portFile, "New Sarga module");
         await module;
+
+        change = { root: workspace.root, needsImport: false, diagnostics: [], project: { ...project, active: target } };
+        assert.deepEqual(await actions.activeTarget(root), target);
+        const importCancelled = vscode.commands.executeCommand("sarga.importProject");
+        await chooseDialogButton(portFile, "Import the selected Sarga project?", "Cancel");
+        await importCancelled;
+        const dialectCancelled = vscode.commands.executeCommand("sarga.newProject", root);
+        await dismissQuickInput(portFile, "Project-wide Sarga syntax");
+        await dialectCancelled;
+        const starterCancelled = vscode.commands.executeCommand("sarga.newProject", root);
+        await chooseQuickPickItem(portFile, "Project-wide Sarga syntax", "Java syntax");
+        await dismissQuickInput(portFile, "Sarga starter");
+        await starterCancelled;
+        const parentCancelled = vscode.commands.executeCommand("sarga.newSubmodule", root);
+        await chooseQuickPickItem(portFile, "Sarga starter", "Empty submodule");
+        await dismissQuickInput(portFile, "Parent Gradle module");
+        await parentCancelled;
+        const conflict = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.newModule", childRoot)),
+            /levels module is already registered/u);
+        await chooseQuickPickItem(portFile, "Sarga starter", moduleStarter.id);
+        await enterDirectory(portFile, "New Sarga module", "levels");
+        await conflict;
         sdk.verify();
     } finally {
         for (const binding of bindings) binding.dispose();

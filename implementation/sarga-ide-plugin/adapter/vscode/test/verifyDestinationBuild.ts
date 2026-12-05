@@ -7,7 +7,7 @@ import type {
     ActionGrant, ArtefactRef, BuildAction, BuildRunRequest, OperationProgress, RunDestination, RunRef, RunSession, TargetRef,
 } from "../src/SargaProtocol";
 import { VsCodeRunDebugViews } from "../src/VsCodeRunDebugViews";
-import { chooseDialogButton, chooseQuickPickItem, fillInputBox, searchQuickPickItem } from "./WorkbenchSelection";
+import { acceptDefaultQuickPickItem, chooseDialogButton, chooseQuickPickItem, fillInputBox } from "./WorkbenchSelection";
 
 export async function verifyDestinationBuild(context: vscode.ExtensionContext, root: vscode.Uri, portFile: string) {
     const target: TargetRef = {
@@ -61,7 +61,7 @@ export async function verifyDestinationBuild(context: vscode.ExtensionContext, r
             switch (method) {
                 case "sarga/run/destinationOptions":
                     assert.deepEqual(input, { target, build: undefined, role: undefined, entry: undefined });
-                    return [destination, blocked, standalone] as T;
+                    return [standalone, blocked, destination] as T;
                 case "sarga/build/destinationActions":
                     assert.deepEqual(input, { target, destinationId: destination.id });
                     discovered++;
@@ -126,7 +126,7 @@ export async function verifyDestinationBuild(context: vscode.ExtensionContext, r
         });
         await Promise.race([
             (async () => {
-                await searchQuickPickItem(portFile, "Sarga run destination", destination.id);
+                await acceptDefaultQuickPickItem(portFile, "Sarga run destination", destination.id);
                 await chooseQuickPickItem(portFile, "Sarga build action", action.id);
             })(),
             command,
@@ -145,14 +145,14 @@ export async function verifyDestinationBuild(context: vscode.ExtensionContext, r
 
         const refused = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.buildAndRun", root)),
             /Register the Unreal desktop toolchain/u);
-        await searchQuickPickItem(portFile, "Sarga run destination", blocked.id);
+        await chooseQuickPickItem(portFile, "Sarga run destination", blocked.id);
         await refused;
         assert.equal(discovered, 1);
 
         catalogue = [];
         const missing = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.buildAndRun", root)),
             /no SDK build action/u);
-        await searchQuickPickItem(portFile, "Sarga run destination", destination.id);
+        await chooseQuickPickItem(portFile, "Sarga run destination", destination.id);
         await missing;
         assert.equal(discovered, 2);
 
@@ -160,7 +160,7 @@ export async function verifyDestinationBuild(context: vscode.ExtensionContext, r
         catalogue = [{ ...action, prerequisites: [unableToCook] }];
         const refusedBuild = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.buildAndRun", root)),
             /Verify the Mac package toolchain/u);
-        await searchQuickPickItem(portFile, "Sarga run destination", destination.id);
+        await chooseQuickPickItem(portFile, "Sarga run destination", destination.id);
         await chooseQuickPickItem(portFile, "Sarga build action", action.id);
         await refusedBuild;
 
@@ -168,12 +168,12 @@ export async function verifyDestinationBuild(context: vscode.ExtensionContext, r
         projectCurrent = false;
         const stale = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.buildAndRun", root)),
             /publish the required SDK input receipts/u);
-        await searchQuickPickItem(portFile, "Sarga run destination", destination.id);
+        await chooseQuickPickItem(portFile, "Sarga run destination", destination.id);
         await chooseQuickPickItem(portFile, "Sarga build action", action.id);
         await stale;
 
         const cancelled = vscode.commands.executeCommand("sarga.buildAndRun", root);
-        await searchQuickPickItem(portFile, "Sarga run destination", standalone.id);
+        await chooseQuickPickItem(portFile, "Sarga run destination", standalone.id);
         await fillInputBox(portFile, "Sarga build action", "compile");
         await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
         await chooseDialogButton(portFile, "Build the selected target?", "Cancel");
@@ -185,7 +185,7 @@ export async function verifyDestinationBuild(context: vscode.ExtensionContext, r
         const debug = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.debugGame", root)),
             /did not start the reviewed debugger role/u);
         await chooseQuickPickItem(portFile, "Sarga debugger startup", "Attach after startup");
-        await searchQuickPickItem(portFile, "Sarga run destination", destination.id);
+        await chooseQuickPickItem(portFile, "Sarga run destination", destination.id);
         await chooseQuickPickItem(portFile, "Sarga build action", action.id);
         await chooseQuickPickItem(portFile, "Sarga build input · project", "course-project");
         await chooseDialogButton(portFile, "Build the selected SDK action?", "Approve");

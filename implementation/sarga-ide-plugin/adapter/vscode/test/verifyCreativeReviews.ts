@@ -9,7 +9,9 @@ import { ReadOnlyViews } from "../src/ReadOnlyViews";
 import type { ArtefactRef, ArtefactSummary, Diagnostic, Page, TargetRef } from "../src/SargaProtocol";
 import { VsCodeCreativeViews } from "../src/VsCodeCreativeViews";
 import { sdkReviews, type ReviewReply } from "./SdkReviewFixture";
-import { chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox } from "./WorkbenchSelection";
+import { assertInputValidation, chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox } from "./WorkbenchSelection";
+
+const framePng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQaFgAAAHUATFEKli4AAAAAElFTkSuQmCC";
 
 export async function verifyCreativeReviews(root: vscode.Uri, portFile: string): Promise<void> {
     const target: TargetRef = {
@@ -96,6 +98,21 @@ async function verifyArtefactProjection(target: TargetRef, portFile: string, con
         await chooseQuickPickItem(portFile, "Inspect saved SDK receipt", "Native inventory");
         await native;
         await expectEvidence("NATIVE_INVENTORY_UNAVAILABLE", content.identity);
+    });
+
+    await withReviews(target, [
+        artefacts(target, [{ ref: archive, metadata: {} }]),
+        artefacts(target, [{ ref: archive, metadata: {} }]),
+        { method: "sarga/artefacts/open", input: archive, result: artefact },
+    ], async () => {
+        const cancel = vscode.commands.executeCommand("sarga.inspectArtefact");
+        await dismissQuickInput(portFile, "Saved Sarga artefact");
+        await cancel;
+        const inspect = vscode.commands.executeCommand("sarga.inspectArtefact");
+        await chooseQuickPickItem(portFile, "Saved Sarga artefact", "course.splan");
+        await dismissQuickInput(portFile, "Inspect saved SDK receipt");
+        await inspect;
+        await expectEvidence("Course plan");
     });
 }
 
@@ -243,6 +260,67 @@ async function verifyPipeline(target: TargetRef, portFile: string, mesh: Artefac
         await chooseDialogButton(portFile, "Run this pipeline selection?", "Cancel");
         await cancel;
     });
+
+    const browse = { method: "sarga/pipelines/discover", input: { target, term: undefined },
+        grantAction: "pipeline.discover", result: page([entry]) };
+    const openGraph = { method: "sarga/pipelines/graph", input: graphSelection, grantAction: "pipeline.inspect", result: graph };
+    const complete: PipelineRun = { states: { "export-mesh": "reused", "import-beacon": "completed" }, evidence: [content],
+        diagnostics: [] };
+    const interrupted: PipelineRun = {
+        states: { "export-mesh": "completed", "import-beacon": "unexecuted" }, evidence: [mesh],
+        diagnostics: [{ code: "PIPELINE_TOOL_STOPPED", severity: "error", message: "The Unreal tool stopped after the export." }],
+    };
+    const runWhole = { method: "sarga/pipelines/run",
+        input: { ...graphSelection, stageId: undefined, graphRevision: graph.revision, inputBindings: {} }, grantAction: "pipeline.run" };
+    await withReviews(target, [
+        browse,
+        browse,
+        browse, openGraph,
+        browse, openGraph, artefacts(target, [currentInput]),
+        browse, openGraph,
+        { ...runWhole, result: complete },
+        browse, openGraph,
+        { ...runWhole, result: undefined, snapshot: interrupted, failure: new Error(interrupted.diagnostics[0].message) },
+    ], async () => {
+        const review = async () => {
+            await chooseDialogButton(portFile, "Read the SDK pipeline catalogue?", "Approve");
+            await chooseQuickPickItem(portFile, "Sarga pipeline", entry.name);
+            await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
+        };
+        const beforeBrowse = vscode.commands.executeCommand("sarga.runPipeline");
+        await chooseDialogButton(portFile, "Read the SDK pipeline catalogue?", "Cancel");
+        await beforeBrowse;
+        const beforeChoice = vscode.commands.executeCommand("sarga.runPipeline");
+        await chooseDialogButton(portFile, "Read the SDK pipeline catalogue?", "Approve");
+        await dismissQuickInput(portFile, "Sarga pipeline");
+        await beforeChoice;
+        const beforeInspect = vscode.commands.executeCommand("sarga.runPipeline");
+        await chooseDialogButton(portFile, "Read the SDK pipeline catalogue?", "Approve");
+        await chooseQuickPickItem(portFile, "Sarga pipeline", entry.name);
+        await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Cancel");
+        await beforeInspect;
+        const withoutStage = vscode.commands.executeCommand("sarga.runPipeline");
+        await review();
+        await dismissQuickInput(portFile, "Pipeline scope");
+        await withoutStage;
+        const withoutInput = vscode.commands.executeCommand("sarga.runPipeline");
+        await review();
+        await chooseQuickPickItem(portFile, "Pipeline scope", "Import Beacon");
+        await dismissQuickInput(portFile, "Saved input for asset");
+        await withoutInput;
+        const whole = vscode.commands.executeCommand("sarga.runPipeline");
+        await review();
+        await chooseQuickPickItem(portFile, "Pipeline scope", "Whole pipeline");
+        await chooseDialogButton(portFile, "Run this pipeline selection?", "Approve");
+        await whole;
+        await expectEvidence(content.uri, "export-mesh: reused");
+        const stopped = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.runPipeline")), /stopped after the export/u);
+        await review();
+        await chooseQuickPickItem(portFile, "Pipeline scope", "Whole pipeline");
+        await chooseDialogButton(portFile, "Run this pipeline selection?", "Approve");
+        await stopped;
+        await expectEvidence(mesh.uri, "import-beacon: unexecuted", "PIPELINE_TOOL_STOPPED");
+    });
 }
 
 async function verifyAsset(target: TargetRef, portFile: string, mesh: ArtefactRef, content: ArtefactRef) {
@@ -305,6 +383,56 @@ async function verifyAsset(target: TargetRef, portFile: string, mesh: ArtefactRe
         await convert;
         await expectEvidence(content.identity);
     });
+
+    await withReviews(target, [
+        { method: "sarga/assets/search", input: { ...search, cursor: undefined }, result: page([], "asset-next") },
+        { method: "sarga/assets/search", input: { ...search, cursor: "asset-next" }, result: page([], "asset-next") },
+    ], async () => {
+        const repeated = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.convertAsset")), /same asset page twice/u);
+        await enter(portFile, "Search Sarga assets", "Beacon");
+        await repeated;
+
+        const cancelled = vscode.commands.executeCommand("sarga.inspectAsset", location);
+        await dismissQuickInput(portFile, "Search Sarga assets");
+        await cancelled;
+    });
+
+    const preview = receipt(target, "beacon-preview.png", "png", "beacon-preview");
+    const previewUri = vscode.Uri.parse(preview.uri);
+    await vscode.workspace.fs.writeFile(previewUri, Buffer.from(framePng, "base64"));
+    try {
+        const catalogued: AssetView = { ...asset, previews: [preview], provenance: undefined, recipes: [
+            { ...recipe, id: "import-beacon", action: "import", native: recipe.native && { ...recipe.native, prior: undefined } },
+        ] };
+        const result = { method: "sarga/assets/inspect", input: content, result: catalogued };
+        const list = { method: "sarga/assets/search", input: { ...search, cursor: undefined }, result: page([catalogued]) };
+        await withReviews(target, [
+            { ...list, input: { ...atLocation, cursor: undefined } }, result,
+            list, result,
+            list, result,
+        ], async () => {
+            const inspect = vscode.commands.executeCommand("sarga.inspectAsset", location);
+            await enter(portFile, "Search Sarga assets", "Beacon");
+            await chooseQuickPickItem(portFile, "Sarga asset", "Beacon");
+            await inspect;
+            await expectTab("Sarga asset");
+
+            const recipeCancelled = vscode.commands.executeCommand("sarga.convertAsset");
+            await enter(portFile, "Search Sarga assets", "Beacon");
+            await chooseQuickPickItem(portFile, "Sarga asset", "Beacon");
+            await dismissQuickInput(portFile, "SDK asset recipe");
+            await recipeCancelled;
+
+            const approvalCancelled = vscode.commands.executeCommand("sarga.convertAsset");
+            await enter(portFile, "Search Sarga assets", "Beacon");
+            await chooseQuickPickItem(portFile, "Sarga asset", "Beacon");
+            await chooseQuickPickItem(portFile, "SDK asset recipe", "import-beacon");
+            await chooseDialogButton(portFile, "Apply this SDK asset recipe?", "Cancel");
+            await approvalCancelled;
+        });
+    } finally {
+        await vscode.workspace.fs.delete(previewUri);
+    }
 }
 
 async function verifyStoryboard(target: TargetRef, portFile: string) {
@@ -423,6 +551,10 @@ async function verifyMedia(target: TargetRef, portFile: string) {
         const render = vscode.commands.executeCommand("sarga.renderMedia");
         await chooseQuickPickItem(portFile, "Exact Sarga output", scene.format);
         await chooseQuickPickItem(portFile, "Sarga render product and profile", "main");
+        for (const invalid of ["one:two", "9:8", "0:4096"]) {
+            await fillInputBox(portFile, "Render frame range", invalid);
+            await assertInputValidation(portFile, "Render frame range", "Enter an ordered interval");
+        }
         await enter(portFile, "Render frame range", "8:9");
         await chooseDialogButton(portFile, "Render the selected range?", "Approve");
         await render;
@@ -431,6 +563,10 @@ async function verifyMedia(target: TargetRef, portFile: string) {
         const open = vscode.commands.executeCommand("sarga.openNative");
         await chooseQuickPickItem(portFile, "Exact Sarga output", output.format);
         await chooseQuickPickItem(portFile, "Native Sarga tool", "Media");
+        for (const invalid of ["-1", "999999999999999999999999"]) {
+            await fillInputBox(portFile, "Saved frame", invalid);
+            await assertInputValidation(portFile, "Saved frame", "Enter a nonnegative frame ordinal.");
+        }
         await enter(portFile, "Saved frame", "8");
         await chooseDialogButton(portFile, `Open PNG in blender (${choice.profile})?`, "Approve");
         await open;
@@ -467,8 +603,7 @@ async function verifyMedia(target: TargetRef, portFile: string) {
 
     const currentFrame = receipt(target, "beacon-frame-8.png", "png", "beacon-frame-8");
     const imageUri = vscode.Uri.parse(currentFrame.uri);
-    const image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQaFgAAAHUATFEKli4AAAAAElFTkSuQmCC";
-    await vscode.workspace.fs.writeFile(imageUri, Buffer.from(image, "base64"));
+    await vscode.workspace.fs.writeFile(imageUri, Buffer.from(framePng, "base64"));
     try {
         await withReviews(target, [
             artefacts(target, [{ ref: { ...output, receiptId: "old-render" }, metadata: { availability: "stale" } },
@@ -524,6 +659,34 @@ async function verifyMedia(target: TargetRef, portFile: string) {
         await chooseQuickPickItem(portFile, "Native Sarga tool", "Media");
         await enter(portFile, "Saved frame", "8");
         await unqualified;
+    });
+
+    const listFrames = artefacts(target, [{ ref: output, metadata: { availability: "current" } }]);
+    const previewFrames = { method: "sarga/media/preview", input: { target, source: output } };
+    await withReviews(target, [
+        listFrames, { ...previewFrames, result: { ...view, metadata: {} } },
+        { ...previewFrames, input: { target, source: output, savedFrame: frame },
+            result: { ...view, diagnostics: [{ code: "OFFLINE_PREVIEW", severity: "warning", message: "Local frame is unavailable." }] } },
+        listFrames, { ...previewFrames, result: view },
+        listFrames,
+    ], async () => {
+        const product = vscode.commands.executeCommand("sarga.previewMedia");
+        await chooseQuickPickItem(portFile, "Exact Sarga output", output.format);
+        await enter(portFile, "Saved render product", frame.pass);
+        await enter(portFile, "Saved frame", "8");
+        await product;
+        await expectTab("Sarga media");
+
+        const noFrame = vscode.commands.executeCommand("sarga.openNative");
+        await chooseQuickPickItem(portFile, "Exact Sarga output", output.format);
+        await chooseQuickPickItem(portFile, "Native Sarga tool", "Media");
+        await dismissQuickInput(portFile, "Saved frame");
+        await noFrame;
+
+        const noNative = vscode.commands.executeCommand("sarga.openNative");
+        await chooseQuickPickItem(portFile, "Exact Sarga output", output.format);
+        await dismissQuickInput(portFile, "Native Sarga tool");
+        await noNative;
     });
 }
 

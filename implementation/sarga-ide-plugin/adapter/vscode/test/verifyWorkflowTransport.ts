@@ -27,6 +27,9 @@ export async function verifyWorkflowTransport(): Promise<void> {
         return { diagnostics: [{ code: "RECEIPT_EXPIRED", severity: "error", message: "Review the current scene receipt." }] };
     });
     server.onRequest("sarga/media/handoffPlan", () => ({ value: null, diagnostics: [] }));
+    server.onRequest("sarga/pipelines/graph", () => {
+        throw new ResponseError(-32001, "The selected pipeline revision has expired.");
+    });
     server.onRequest("sarga/media/render", async (message: { input: unknown; progressToken: string }) => {
         assert.deepEqual(message.input, selected);
         assert.ok(message.progressToken);
@@ -61,6 +64,8 @@ export async function verifyWorkflowTransport(): Promise<void> {
             update => received.push(update));
         assert.deepEqual(rendered, completion);
         assert.deepEqual(received.map(event => [event.sequence, event.progress]), [[1, 15], [2, undefined], [3, 102]]);
+        await assert.rejects(workflow.run("sarga/pipelines/graph", selected, "Reviewing expired pipeline"),
+            /selected pipeline revision has expired/u);
 
         const running = workflow.run("sarga/pipelines/run", selected, "Reviewing pipeline cancellation", undefined, cancellation.token);
         const rejection = assert.rejects(running, vscode.CancellationError);
@@ -68,6 +73,8 @@ export async function verifyWorkflowTransport(): Promise<void> {
         cancellation.cancel();
         await rejection;
         assert.equal(cancelled, true);
+        await assert.rejects(workflow.run("sarga/pipelines/run", selected, "Cancelled before review", undefined, cancellation.token),
+            vscode.CancellationError);
 
         const command = workflow.command("sarga.test.cancelledWorkflow", async () => { throw new vscode.CancellationError(); });
         try {

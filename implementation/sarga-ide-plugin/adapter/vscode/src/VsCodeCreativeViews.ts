@@ -128,7 +128,7 @@ export class VsCodeCreativeViews {
         if (!inspect) return;
         const selection = { target, pipeline: entry.ref, registration: entry, inputs: [], grant: inspect };
         const graph = await this.requests.read<PipelineGraph>("sarga/pipelines/graph", selection);
-        this.views.panel(entry.name, () => pipelineMarkup(graph));
+        this.views.panel(entry.name, () => pipelineMarkup(graph), undefined, run);
         if (!run) return;
         if (!entry.runnable) throw new Error("The selected SDK registration has no runnable pipeline.");
         const candidates: { label: string; stageId?: string; anchorSlot?: string }[] =
@@ -228,7 +228,7 @@ export class VsCodeCreativeViews {
         })), { title: "Sarga asset" });
         if (!choice) return;
         const view = await this.requests.read<AssetView>("sarga/assets/inspect", choice.item.asset);
-        await this.presentAsset("Sarga asset", view);
+        await this.presentAsset("Sarga asset", view, convert);
         if (!convert) return;
         if (linkedUnrealAssetPipeline(view)) {
             await this.openPipeline(target, true, view);
@@ -276,7 +276,7 @@ export class VsCodeCreativeViews {
         return items;
     }
 
-    private async presentAsset(title: string, view: AssetView): Promise<void> {
+    private async presentAsset(title: string, view: AssetView, preserveFocus = false): Promise<void> {
         const provenance = view.provenance;
         const evidence = provenance ? [
             ...provenance.sources.map(source => `Source · ${source}`),
@@ -292,7 +292,7 @@ export class VsCodeCreativeViews {
         if (preview) {
             const resource = vscode.Uri.parse(preview.uri);
             this.views.panel(title, webview => `<img alt="Saved asset preview" src="${escapeHtml(webview.asWebviewUri(resource).toString())}">
-<pre>${escapeHtml(description)}</pre>`, resource);
+<pre>${escapeHtml(description)}</pre>`, resource, preserveFocus);
         } else {
             await this.views.open(title, description);
         }
@@ -319,7 +319,7 @@ export class VsCodeCreativeViews {
         })), { title: "Sarga storyboard" });
         if (!selected) return;
         const board = await this.requests.read<StoryboardView>("sarga/storyboards/open", selected.item.board);
-        this.views.panel(board.title, () => storyboardMarkup(board));
+        this.views.panel(board.title, () => storyboardMarkup(board), undefined, true);
         if (run) {
             await this.produceStoryboard(target, board);
         } else {

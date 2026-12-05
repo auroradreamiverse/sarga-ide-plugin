@@ -38,7 +38,8 @@ class SdkNativeBuildAdmissionIntegrationTest {
         SargaSdkAdapter().use { sdk ->
             val unbound = courseValue(sdk.actions(target)).single { it.id == "unreal-package-course" }
             assertTrue(unbound.prerequisites.isEmpty(), unbound.prerequisites.toString())
-            val options = courseValue(sdk.destinationOptions(RunDestinationQuery(target, role = unbound.roles.single())))
+            val query = RunDestinationQuery(target, role = unbound.roles.single())
+            val options = courseValue(sdk.destinationOptions(query))
             val destination = options.single { it.id == "desktop-packaged" }
             val bound = courseValue(sdk.actions(target, destination.id)).single { it.id == unbound.id }
 
