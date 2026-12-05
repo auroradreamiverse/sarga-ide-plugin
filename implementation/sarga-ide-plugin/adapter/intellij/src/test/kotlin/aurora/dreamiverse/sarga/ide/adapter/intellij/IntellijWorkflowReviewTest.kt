@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
@@ -88,7 +89,16 @@ internal class IntellijWorkflowReviewTest : IntellijSdkPlatformTestCase() {
         )
         UIUtil.dispatchAllInvocationEvents()
         val receipts = interact { readSavedArtefacts(requests, target, "sarga-test-matrix") }
-        val current = receipts.first { it.isAvailable() }
+        val current =
+            receipts.filter { it.isAvailable() }.first { receipt ->
+                interact {
+                    requests
+                        .query<List<TestCaseResult>>(
+                            receipt.ref,
+                            SargaWorkflowServer::retainedTests,
+                        ).any { it.test.id == "incorrect-distance" && it.status == "failed" }
+                }
+            }
         val retained = checkNotNull(current.ref.receiptId)
         var reviewed = false
         val oldDialog =
