@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ComparisonView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.execution.impl.ConsoleViewImpl
@@ -131,7 +132,8 @@ internal class IntellijSavedRunTest : IntellijSdkPlatformTestCase() {
             val before = traces(target)
             captureTrace(run, file, Messages.NO)
             assertEquals(before, traces(target))
-            captureTrace(run, file, Messages.YES)
+            var originalRole = ""
+            captureTrace(run, file, Messages.YES) { labels -> labels.single().also { originalRole = it } }
             val trace = (traces(target) - before).single()
             val observation =
                 wireJson.fromJson(
@@ -140,6 +142,7 @@ internal class IntellijSavedRunTest : IntellijSdkPlatformTestCase() {
                 )
             assertEquals("recorded", observation.mode)
             verifyReopenedTrace(target, trace, window)
+            compareWithRerun(run, file, target, originalRole, trace, window)
         } finally {
             if (prior == null) windows.unregisterToolWindow("Sarga")
         }
@@ -149,16 +152,51 @@ internal class IntellijSavedRunTest : IntellijSdkPlatformTestCase() {
         run: IntellijRunDebugViews,
         file: VirtualFile,
         answer: Int,
+        role: (List<String>) -> String = { labels ->
+            labels.single {
+                it.contains("local-desktop") &&
+                    it.contains("process")
+            }
+        },
     ) {
-        select(
-            "Sarga Runtime Role",
-        ) { labels -> labels.single { it.contains("local-desktop") && it.contains("process") } }
+        select("Sarga Runtime Role", selectLabel = role)
         withReview(answer, { message ->
             assertTrue(message.startsWith("Save trace for "))
             assertTrue(message.contains("checkpoint"))
         }) {
             interact { run.inspect(file, capture = true) }
         }
+    }
+
+    private fun compareWithRerun(
+        run: IntellijRunDebugViews,
+        file: VirtualFile,
+        target: TargetRef,
+        originalRole: String,
+        original: ArtefactRef,
+        window: ToolWindow,
+    ) {
+        val before = traces(target)
+        select("Sarga Runtime Role") { labels -> labels.single { it == originalRole } }
+        withReview(Messages.YES, { assertTrue(it.startsWith("Rerun ")) }) {
+            interact(120_000) { run.rerun() }
+        }
+        var newRole = ""
+        captureTrace(run, file, Messages.YES) { labels -> labels.single { it != originalRole }.also { newRole = it } }
+        val newer = (traces(target) - before).single()
+
+        select("Sarga Runtime Role") { labels -> labels.single { it == newRole } }
+        select("Sarga Runtime Inspection") { labels -> labels.single { it == "Compare recent captures" } }
+        select("First Runtime Capture") { labels -> labels.single { it.endsWith(original.receiptId.orEmpty()) } }
+        select("Second Runtime Capture") { labels -> labels.single { it.endsWith(newer.receiptId.orEmpty()) } }
+        interact { run.inspect(file, capture = false) }
+
+        val comparison = wireJson.fromJson(textOf(window, "Sarga runtime comparison"), ComparisonView::class.java)
+        assertEquals(original, comparison.before)
+        assertEquals(newer, comparison.after)
+        assertEquals("${original.identity} → ${newer.identity}", comparison.differences["content"])
+        assertTrue(comparison.differences.keys.none { it in setOf("target", "role", "destination") })
+        assertTrue(comparison.diagnostics.none { it.severity == "error" })
     }
 
     private fun verifyReopenedTrace(
