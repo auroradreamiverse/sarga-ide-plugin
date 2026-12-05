@@ -79,6 +79,21 @@ SargaWorkflowRequests: "SargaWorkflowRequests" {
   "+ sarga/operations/cancel": ""
 }
 
+ProjectViewPages: "ProjectViewPages" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(query, kind, checkpoint, readTarget)": ""
+  "- resolve(query, kind)": ""
+  "- collect(selection, cursor, start, checkpoint, readTarget)": ""
+}
+
+ProjectViewContinuations: "ProjectViewContinuations" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ position(token, selection)": ""
+  "+ publish(token, selection, next, result)": ""
+}
+
 SargaDeliveryRequests: "SargaDeliveryRequests" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
@@ -106,6 +121,7 @@ WorkflowOperations: "WorkflowOperations" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ read(work)": ""
+  "+ readCancellable(work)": ""
   "+ run(token, accepted, work)": ""
   "+ cancel(id)": ""
   "+ close()": ""
@@ -119,6 +135,10 @@ SargaLanguageServer -> SargaWorkflowRequests: "custom requests" {style.stroke-wi
 SargaLanguageServer -> SargaClientComposition: "shared clients" {style.stroke-width: 2}
 SargaLanguageServer -> LspCapabilities: "negotiate" {style.stroke-width: 2}
 SargaWorkflowRequests -> WorkflowOperations: "dispatch and cancel" {style.stroke-width: 2}
+SargaWorkflowRequests -> ProjectViewPages: "page by workspace"
+ProjectViewPages -> SargaWorkspaceService: "read current targets"
+ProjectViewPages -> ProjectViewContinuations: "publish opaque cursor"
+
 SargaWorkflowRequests -> SargaWorkspaceService: "resolves the current selection"
 SargaWorkflowRequests -> SargaClientComposition: "bind selected target" {style.stroke-width: 2}
 

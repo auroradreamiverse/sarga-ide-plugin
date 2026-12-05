@@ -53,6 +53,8 @@ internal class SargaWorkflowRequests(
     private val actionContext: WorkspaceActionContext,
     private val sourceLineage: SourceLineageReader,
 ) {
+    private val projectViews = ProjectViewPages(workspaces)
+
     @JsonRequest("actions/context")
     fun actionContext(request: ActionContextSelection) = operations.read { actionContext.resolve(request) }
 
@@ -224,6 +226,14 @@ internal class SargaWorkflowRequests(
 
     @JsonRequest("storyboards/list")
     fun storyboards(request: BoardList) = operations.read { creative(request.target) { it.boards(request.target, request.cursor) } }
+
+    @JsonRequest("storyboards/project")
+    fun projectStoryboards(query: ProjectViewQuery) =
+        operations.readCancellable { checkpoint ->
+            projectViews.read(query, "storyboards", checkpoint) { target, cursor ->
+                clients.useClients(target) { it.creative.boards(target, cursor) }
+            }
+        }
 
     @JsonRequest("storyboards/open")
     fun storyboard(request: ArtefactRef) = operations.read { creative(request.target) { it.board(request) } }

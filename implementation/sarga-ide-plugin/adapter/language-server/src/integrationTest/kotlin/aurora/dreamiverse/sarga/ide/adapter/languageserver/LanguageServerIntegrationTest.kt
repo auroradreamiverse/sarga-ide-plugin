@@ -588,6 +588,9 @@ internal interface CreativeAssetRequests {
 }
 
 internal interface StoryboardPreviewRequests {
+    @JsonRequest("sarga/storyboards/project")
+    fun projectStoryboards(query: ProjectViewQuery): CompletableFuture<WorkflowReply<ProjectViewPage<StoryboardView>>>
+
     @JsonRequest("sarga/storyboards/list")
     fun storyboards(request: BoardList): CompletableFuture<WorkflowReply<Page<StoryboardView>>>
 

@@ -86,8 +86,52 @@ ProjectViewQuery: "ProjectViewQuery" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ workspace: WorkspaceRef": ""
-  "+ target?, source?, cursor?": ""
+  "+ target: TargetRef?": ""
+  "+ cursor: String?": ""
 }
+
+ProjectViewPage: "ProjectViewPage<T>" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ items: List<T>": ""
+  "+ next: String?": ""
+  "+ revision: String": ""
+  "+ targetDiagnostics: List<ProjectViewDiagnostic>": ""
+}
+ProjectViewDiagnostic: "ProjectViewDiagnostic" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+ProjectViewSelection: "ProjectViewSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ kind: String": ""
+  "+ workspace: WorkspaceRef": ""
+  "+ filter: TargetRef?": ""
+  "+ projectTargets, targets: List<TargetRef>": ""
+}
+ProjectViewPosition: "ProjectViewPosition" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ targetIndex: Int": ""
+  "+ providerCursor, providerRevision: String?": ""
+  "+ issued: Set<String>": ""
+  "+ advance(read)": ""
+}
+ProjectViewContinuation: "ProjectViewContinuation" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ selection: ProjectViewSelection": ""
+  "+ position: ProjectViewPosition": ""
+  "+ revision: String": ""
+}
+ProjectViewQuery -> ProjectViewPage: "reads current project page"
+ProjectViewPage -> ProjectViewDiagnostic: "scope provider diagnostics"
+ProjectViewQuery -> ProjectViewSelection: "resolves ordered targets"
+ProjectViewContinuation -> ProjectViewSelection
+ProjectViewContinuation -> ProjectViewPosition
 
 ActionContextSelection -> ActionContextResult: "returns current editor actions"
 ProjectChange -> ProjectViewQuery: "pins project revision"

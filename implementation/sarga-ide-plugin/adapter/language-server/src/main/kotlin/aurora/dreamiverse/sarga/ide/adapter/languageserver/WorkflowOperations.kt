@@ -17,7 +17,9 @@ import org.eclipse.lsp4j.services.LanguageClient
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
+import java.util.concurrent.FutureTask
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -72,6 +74,35 @@ internal class WorkflowOperations(
             cancelled.checkCanceled()
             reply(result)
         }
+
+    fun <T> readCancellable(work: (() -> Unit) -> Result<T>): CompletableFuture<WorkflowReply<T>> {
+        val response = CompletableFuture<WorkflowReply<T>>()
+        val checkpoint = {
+            if (response.isCancelled || closed.get()) {
+                throw protocolError(ResponseErrorCode.RequestCancelled, "The project view request was cancelled.")
+            }
+        }
+        val task =
+            object : FutureTask<WorkflowReply<T>>({
+                requireOpen()
+                checkpoint()
+                val result = work(checkpoint)
+                checkpoint()
+                reply(result)
+            }) {
+                override fun done() {
+                    if (isCancelled) return
+                    try {
+                        response.complete(get())
+                    } catch (failure: ExecutionException) {
+                        response.completeExceptionally(failure.cause ?: failure)
+                    }
+                }
+            }
+        response.whenComplete { _, _ -> if (response.isCancelled) task.cancel(true) }
+        executor.execute(task)
+        return response
+    }
 
     fun <T> run(
         token: String?,

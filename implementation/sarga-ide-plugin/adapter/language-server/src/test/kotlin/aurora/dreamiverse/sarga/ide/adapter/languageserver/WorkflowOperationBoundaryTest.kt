@@ -112,6 +112,37 @@ class WorkflowOperationBoundaryTest {
     }
 
     @Test
+    fun interruptsTheOutstandingPageReadWhenTheEditorCancels() {
+        val started = CountDownLatch(1)
+        val waiting = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+            WorkflowOperations(executor, { null }, { true }).use { workflows ->
+                val request =
+                    workflows.readCancellable { checkpoint ->
+                        started.countDown()
+                        try {
+                            check(waiting.await(OPERATION_TEST_SECONDS, TimeUnit.SECONDS))
+                        } catch (failure: InterruptedException) {
+                            interrupted.countDown()
+                            throw failure
+                        }
+                        checkpoint()
+                        Result.success("storyboard page")
+                    }
+                try {
+                    assertTrue(started.await(OPERATION_TEST_SECONDS, TimeUnit.SECONDS))
+                    assertTrue(request.cancel(true))
+                    assertTrue(interrupted.await(OPERATION_TEST_SECONDS, TimeUnit.SECONDS))
+                    assertTrue(request.isCancelled)
+                } finally {
+                    waiting.countDown()
+                }
+            }
+        }
+    }
+
+    @Test
     fun cancelsTheJustAdmittedOperationWhenTheEditorClosesDuringAdmission() {
         val id = "render-at-shutdown"
         val event =
