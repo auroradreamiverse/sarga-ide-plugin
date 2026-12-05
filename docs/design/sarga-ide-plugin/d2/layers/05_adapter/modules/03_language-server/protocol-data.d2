@@ -68,6 +68,31 @@ LspDocument -> Utf16Positions: "indexes"
 WorkflowRequest -> WorkflowProgress: "progress notification"
 WorkflowRequest -> WorkflowReply: "terminal response"
 
+ActionContextSelection: "ActionContextSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ workspace: WorkspaceRef?": ""
+  "+ subject: resource, source range or exact workflow ref": ""
+}
+
+ActionContextResult: "ActionContextResult" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ scope": ""
+  "+ action IDs, typed candidates, availability and diagnostics": ""
+}
+
+ProjectViewQuery: "ProjectViewQuery" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ workspace: WorkspaceRef": ""
+  "+ target?, source?, cursor?": ""
+}
+
+ActionContextSelection -> ActionContextResult: "returns current editor actions"
+ProjectChange -> ProjectViewQuery: "pins project revision"
+
+
 AuthoringEditContextRequest: "AuthoringEditContextRequest" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
