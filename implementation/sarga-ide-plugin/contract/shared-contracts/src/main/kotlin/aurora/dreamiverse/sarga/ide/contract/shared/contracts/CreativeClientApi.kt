@@ -8,6 +8,17 @@ interface CreativeClientApi : ArtefactProjectionAccess {
     fun discoverPipelines(query: PipelineQuery): Result<Page<PipelineEntry>>
     fun pipeline(request: PipelineRequest): Result<PipelineGraph>
     fun runPipeline(request: PipelineRequest): Operation<PipelineRun>
+
+    /** Validates the selected saved pipeline definition without starting a run. */
+    fun validatePipelineSource(source: PipelineSourceSelection): Result<List<Diagnostic>> =
+        pipelineSourceUnavailable("validation")
+
+    /** Converts the exact reviewed pipeline definition. */
+    fun convertPipelineSource(
+        selection: PipelineConversionSelection,
+        grant: ActionGrant,
+    ): Result<ArtefactRef> = pipelineSourceUnavailable("conversion")
+
     fun assets(query: AssetQuery): Result<Page<AssetView>>
     fun asset(ref: ArtefactRef): Result<AssetView>
     fun convert(request: AssetConversion): Operation<AssetView>

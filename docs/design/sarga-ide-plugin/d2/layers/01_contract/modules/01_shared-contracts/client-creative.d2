@@ -11,6 +11,8 @@ CreativeClientApi: "«interface»\nCreativeClientApi" {
   "+ discoverPipelines(query) → Result<Page<PipelineEntry>>": ""
   "+ pipeline(request) → Result<PipelineGraph>": ""
   "+ runPipeline(request) → Operation<PipelineRun>": ""
+  "+ validatePipelineSource(source) → Result<List<Diagnostic>>": ""
+  "+ convertPipelineSource(selection, grant) → Result<ArtefactRef>": ""
   "+ assets(query) → Result<Page<AssetView>>": ""
   "+ asset(ref) → Result<AssetView>": ""
   "+ convert(request) → Operation<AssetView>": ""

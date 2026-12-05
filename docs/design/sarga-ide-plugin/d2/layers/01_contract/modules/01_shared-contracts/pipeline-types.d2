@@ -9,7 +9,39 @@ PipelinePort: "«interface»\nPipelinePort" {
   "+ discover(query) → Result<Page<PipelineEntry>>": ""
   "+ graph(request) → Result<PipelineGraph>": ""
   "+ run(request) → Operation<PipelineRun>": ""
+  "+ validateSource(source) → Result<List<Diagnostic>>": ""
+  "+ convertSource(selection, grant) → Result<ArtefactRef>": ""
 }
+
+PipelineSourceSelection: "«record»\nPipelineSourceSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ uri: Uri": ""
+  "+ contentDigest: String": ""
+}
+
+PipelineConversionSelection: "«record»\nPipelineConversionSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ workspace: WorkspaceRef": ""
+  "+ source: PipelineSourceSelection": ""
+  "+ format: PipelineSourceFormat": ""
+  "+ output: Uri": ""
+  "+ approvalFingerprint: String": ""
+  "+ isApprovedBy(grant): Boolean": ""
+}
+
+PipelineSourceFormat: "«enum»\nPipelineSourceFormat" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ YAML, SARGA": ""
+  "+ id: String": ""
+}
+
+PipelinePort -> PipelineSourceSelection: "validates saved source"
+PipelinePort -> PipelineConversionSelection: "converts reviewed source"
+PipelineConversionSelection -> PipelineSourceSelection: "pins source revision"
+PipelineConversionSelection -> PipelineSourceFormat: "selects output format"
 
 PipelineQuery: "«record»\nPipelineQuery" {
   shape: class
