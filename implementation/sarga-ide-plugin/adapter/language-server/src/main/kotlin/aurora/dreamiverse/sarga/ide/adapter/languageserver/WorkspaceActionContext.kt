@@ -2,7 +2,6 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import java.net.URI
@@ -127,15 +126,7 @@ internal class WorkspaceActionContext(
                         }
 
                         is Result.Success -> {
-                            val result = contextualResource(resource, local, current, versioned.value.span)
-                            if (sources.resolve(source) == versioned) {
-                                result
-                            } else {
-                                workspaceFailure(
-                                    "actions.source-stale",
-                                    "Select the action in the current open source.",
-                                )
-                            }
+                            contextualResource(resource, local, current, versioned.value)
                         }
                     }
                 }
@@ -147,25 +138,26 @@ internal class WorkspaceActionContext(
         resource: URI,
         path: Path,
         project: ProjectSnapshot?,
-        source: SourceSpan?,
+        source: ResolvedActionSource?,
     ): Result<ActionContextResult> {
         val module = owningModule(path, project)
         val candidates = candidates(resource, path, project, module)
         val preferred = project?.active?.takeIf { active -> candidates.any { it.ref == active } }
-        val scope = ActionContextScope(project?.workspace, path.toUri(), source, module, preferred)
+        val isSource = path.fileName.toString().endsWith(".sarga", ignoreCase = true)
+        val resolved = source ?: path.takeIf { isSource && candidates.isNotEmpty() }?.let(sources::saved)
+        val scope = ActionContextScope(project?.workspace, path.toUri(), resolved?.span, module, preferred)
         val directory = Files.isDirectory(path)
         val options =
             when {
-                path.fileName.toString().endsWith(
-                    ".sarga",
-                    ignoreCase = true,
-                ) -> actions.source(scope, project, candidates)
-
+                isSource -> actions.source(scope, project, candidates, resolved)
                 directory || isProjectFile(path) -> actions.project(scope, project, candidates, directory)
-
                 else -> emptyList()
             }
-        return publish(scope, options)
+        return if (resolved != null && !sources.isCurrent(resolved)) {
+            workspaceFailure("actions.source-stale", "Select the action in the current source revision.")
+        } else {
+            publish(scope, options)
+        }
     }
 
     private fun candidates(

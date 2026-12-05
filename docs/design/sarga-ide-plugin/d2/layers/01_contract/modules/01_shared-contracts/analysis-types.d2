@@ -46,6 +46,7 @@ SourceMatch: "«record»\nSourceMatch" {
   "+ source: SourceSpan": ""
   "+ detail: String?": ""
   "+ symbolId: String?": ""
+  "+ declaration: SourceSpan?": ""
 }
 
 EditPlan: "«record»\nEditPlan" {
@@ -97,3 +98,14 @@ EditorEditCandidate: "EditorEditCandidate" {
   "+ symbolId: String": ""
 }
 AnalysisResult -> EditorEditCandidate: "offers edits for the exact source"
+
+SourceRunEntry: "SourceRunEntry" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ selector: String": ""
+  "+ className: String": ""
+  "+ declaration: SourceSpan": ""
+  "+ planEntry: Boolean": ""
+  "+ operationSource: Boolean": ""
+  "+ launchable: Boolean": ""
+}

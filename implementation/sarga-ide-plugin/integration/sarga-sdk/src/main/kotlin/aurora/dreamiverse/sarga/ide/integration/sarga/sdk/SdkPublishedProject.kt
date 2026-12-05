@@ -30,6 +30,13 @@ internal class SdkPublishedProject private constructor(
             ).joinToString("\u0000").toByteArray(),
         )
 
+    fun runDeclarations(): JsonNode? {
+        val file = root.resolve("sarga.run.json")
+        val bytes = read(file) ?: return null
+        require(sha256(bytes) == declarations[file]) { "Sarga changed its run declarations during discovery." }
+        return sdkIdeJson.readTree(bytes)
+    }
+
     fun isCurrent(): Boolean = declarations.all { (file, digest) -> read(file)?.let(::sha256) == digest }
 
     companion object {

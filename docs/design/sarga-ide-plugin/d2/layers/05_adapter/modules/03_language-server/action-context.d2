@@ -20,19 +20,24 @@ LspActionSources: "LspActionSources" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ resolve(selection) → Result<ResolvedActionSource>": ""
+  "+ saved(path) → ResolvedActionSource?": ""
+  "+ isCurrent(source) → Boolean": ""
 }
 ResolvedActionSource: "«record»\nResolvedActionSource" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ document: LspDocument": ""
   "+ span: SourceSpan": ""
+  "+ selection: Range?": ""
+  "+ snapshot(target) → SourceSnapshot": ""
+  "+ pin(declaration) → SourceSpan": ""
 }
 WorkspaceActionCatalogue: "WorkspaceActionCatalogue" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ project(scope, project, targets, directory)": ""
   "+ target(target, project)": ""
-  "+ source(scope, project, targets)": ""
+  "+ source(scope, project, targets, source)": ""
 }
 EvidenceActionChoices: "EvidenceActionChoices" {
   shape: class
@@ -49,6 +54,7 @@ ExecutionActionChoices: "ExecutionActionChoices" {
   "+ builds(target, project)": ""
   "- destinations(target)": ""
   "- nativeEntries(targets, builds, operation)": ""
+  "+ sourceActions(targets, builds, source)": ""
 }
 
 SargaWorkflowRequests -> WorkspaceActionContext: "reads action context" {style.stroke-width: 2}

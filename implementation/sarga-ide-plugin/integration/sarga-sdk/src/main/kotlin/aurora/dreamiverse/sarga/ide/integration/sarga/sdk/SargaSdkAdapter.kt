@@ -16,6 +16,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
@@ -36,6 +37,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SemanticContext
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceRunEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StarterFile
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -68,6 +70,16 @@ class SargaSdkAdapter(
         when (val opened = sessions.open(target)) {
             is Result.Failure -> opened
             is Result.Success -> SdkProjectProvider(opened.value, scaffolds).capabilities(target)
+        }
+
+    /** Resolves published plan and operation classes against the selected SDK source. */
+    fun sourceRunEntries(
+        source: SourceSnapshot,
+        range: Range?,
+    ): Result<List<SourceRunEntry>> =
+        when (val opened = sessions.open(source.target)) {
+            is Result.Failure -> opened
+            is Result.Success -> SdkSourceRunEntries(opened.value).read(source, range)
         }
 
     override fun prepareScaffold(request: ScaffoldRequest): Result<List<StarterFile>> =

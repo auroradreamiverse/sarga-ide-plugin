@@ -14,6 +14,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCaptureOption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceRunEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
@@ -104,6 +105,7 @@ internal data class ContextualActionCandidate(
     val buildAction: BuildAction? = null,
     val destination: RunDestination? = null,
     val entryId: String? = null,
+    val sourceEntry: SourceRunEntry? = null,
     val role: String? = null,
     val requiresGradlePreparation: Boolean = false,
     val diagnostic: Diagnostic? = null,

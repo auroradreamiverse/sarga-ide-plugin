@@ -15,7 +15,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.IdeClients
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import aurora.dreamiverse.sarga.ide.integration.gradle.GradleAdapter
@@ -108,6 +110,11 @@ class SargaClientComposition internal constructor(
             is Result.Failure -> provider
             is Result.Success -> Result.success(provider.value.sourceActions)
         }
+
+    internal fun sourceRunEntries(
+        source: SourceSnapshot,
+        range: Range?,
+    ) = sdk.sourceRunEntries(source, range)
 
     override fun close() {
         try {

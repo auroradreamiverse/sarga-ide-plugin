@@ -33,19 +33,22 @@ internal class WorkspaceActionCatalogue(
         scope: ActionContextScope,
         project: ProjectSnapshot?,
         targets: List<TargetModel>,
+        source: ResolvedActionSource?,
     ): List<ContextualAction> =
         buildList {
             if (targets.isEmpty()) return@buildList
+            val builds = targets.flatMap { execution.builds(it, project) }
             add(
                 action(
                     "build.owning-target",
                     "Build Owning Target",
-                    targets.flatMap { execution.builds(it, project) },
+                    builds,
                 ),
             )
             add(capability("results.source", "View Results from This Source", targets, "receipts.list"))
             add(capability("pipeline.source-uses", "View Producing or Consuming Pipelines", targets, "pipeline.graph"))
-            if (scope.source != null) {
+            if (source != null) addAll(execution.sourceActions(targets, builds, source))
+            if (source?.selection != null && scope.source != null) {
                 for (choice in editingActions) {
                     add(capability(choice.id, choice.label, targets, choice.operation))
                 }

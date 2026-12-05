@@ -8,4 +8,6 @@ data class SourceMatch(
     val detail: String?,
     /** SDK symbol identity tied to the source and graph revision. */
     val symbolId: String? = null,
+    /** Compiler-reported declaration extent, when distinct from its name selection. */
+    val declaration: SourceSpan? = null,
 )

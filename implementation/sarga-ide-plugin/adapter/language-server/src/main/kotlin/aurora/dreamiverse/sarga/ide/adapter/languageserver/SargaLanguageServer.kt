@@ -45,7 +45,7 @@ internal class SargaLanguageServer(
         WorkspaceActionContext(
             workspaces,
             documents.actionSources,
-            WorkspaceActionCatalogue(ExecutionActionChoices(workspaces, clients.execution)),
+            WorkspaceActionCatalogue(ExecutionActionChoices(workspaces, clients)),
             EvidenceActionChoices(clients),
             WorkflowActionContext(workspaces, operations, clients),
         )

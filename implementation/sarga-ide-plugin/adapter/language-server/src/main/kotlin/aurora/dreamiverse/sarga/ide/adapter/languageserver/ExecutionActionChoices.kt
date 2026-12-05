@@ -1,16 +1,18 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ExecutionClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceRunEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 
 /** Builds contextual selections from the exact SDK build and launch catalogues. */
 internal class ExecutionActionChoices(
     private val workspaces: SargaWorkspaceService,
-    private val execution: ExecutionClientApi,
+    private val clients: SargaClientComposition,
 ) {
+    private val execution = clients.execution
+
     fun actions(
         targets: List<TargetModel>,
         project: ProjectSnapshot?,
@@ -82,6 +84,89 @@ internal class ExecutionActionChoices(
 
             else -> {
                 listOf(candidate(target, diagnostic = capabilityDiagnostic(target, "build.actions.list")))
+            }
+        }
+
+    fun sourceActions(
+        targets: List<TargetModel>,
+        builds: List<ContextualActionCandidate>,
+        source: ResolvedActionSource,
+    ): List<ContextualAction> {
+        val choices = targets.flatMap { target -> sourceEntries(target, source) }
+        val entries = choices.filter { it.second.planEntry }
+        val operations = choices.filter { it.second.operationSource }
+        return buildList {
+            if (entries.isNotEmpty()) {
+                add(
+                    action(
+                        "source.run-entry",
+                        "Run This Entry",
+                        choices(entries, builds, "run.plan", requiresBuild = false),
+                    ),
+                )
+                add(action("source.build-run-entry", "Build and Run This Entry", choices(entries, builds, "run.plan")))
+                add(action("source.debug-entry", "Debug This Entry", choices(entries, builds, "debug.launch")))
+                add(
+                    action(
+                        "source.run-saved-build",
+                        "Run Saved Build",
+                        choices(entries, builds, "receipts.list", requiresBuild = false),
+                    ),
+                )
+            }
+            if (operations.isNotEmpty()) {
+                add(
+                    action(
+                        "source.run-declared-operation",
+                        "Run Declared Operation",
+                        choices(operations, builds, "run.plan"),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun sourceEntries(
+        target: TargetModel,
+        source: ResolvedActionSource,
+    ): List<Pair<TargetModel, SourceRunEntry>> {
+        if (capabilityDiagnostic(target, "editor.navigate") != null) return emptyList()
+        return when (val found = clients.sourceRunEntries(source.snapshot(target.ref), source.selection)) {
+            is Result.Failure -> emptyList()
+            is Result.Success -> found.value.map { target to it.copy(declaration = source.pin(it.declaration)) }
+        }
+    }
+
+    private fun choices(
+        entries: List<Pair<TargetModel, SourceRunEntry>>,
+        builds: List<ContextualActionCandidate>,
+        operation: String,
+        requiresBuild: Boolean = true,
+    ): List<ContextualActionCandidate> =
+        entries.flatMap { (target, entry) ->
+            val offered =
+                builds.filter {
+                    it.target == target.ref && (it.buildAction?.id == "plan-archive" || it.requiresGradlePreparation)
+                }
+            val candidates =
+                when {
+                    !requiresBuild -> listOf(candidate(target))
+                    offered.isNotEmpty() -> offered
+                    else -> listOf(candidate(target, diagnostic = noSelection("a plan archive build for this entry")))
+                }
+            candidates.map { choice ->
+                val problem =
+                    if (entry.launchable) {
+                        capabilityDiagnostic(target, operation)
+                    } else {
+                        noSelection("an executable plan registered for this operation")
+                    }
+                choice.copy(
+                    label = "${entry.className} · ${entry.selector}",
+                    entryId = entry.selector,
+                    sourceEntry = entry,
+                    diagnostic = problem ?: choice.diagnostic,
+                )
             }
         }
 

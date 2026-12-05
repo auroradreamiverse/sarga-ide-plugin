@@ -96,9 +96,10 @@ internal fun validateAnalysis(
     snapshots: DocumentSnapshots,
 ): Result<AnalysisResult> {
     val annotations = result.semanticTokens + result.outline + result.hints
+    val outlineExtents = result.outline.mapNotNull(SourceMatch::declaration)
     val spans =
         result.diagnostics.mapNotNull { it.authored } + annotations.map { it.source } +
-            result.editCandidates.map { it.source }
+            result.editCandidates.map { it.source } + outlineExtents
     if (result.source != source ||
         result.folds.any { !source.text.containsRange(it) } ||
         spans.any { !snapshots.matches(source.target.workspace, it) }
