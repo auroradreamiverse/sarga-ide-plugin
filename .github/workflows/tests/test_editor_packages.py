@@ -77,3 +77,30 @@ class EditorPackagesTest(GitReleaseFixture, unittest.TestCase):
                 stream.writestr("extension/extra.json", "{}")
             with self.assertRaisesRegex(ValueError, "receipt differs"):
                 build.verify_receipt(root)
+
+    def test_candidate_maps_vscode_manifest_version_and_retains_full_archive_names(self) -> None:
+        plugin = GitHistory(PLUGIN)
+        bundle = CatalogueBundle.at_commit(plugin, plugin.git("rev-parse", "HEAD"))
+        with TemporaryDirectory() as output:
+            root = Path(output)
+            catalogue = root / "catalogue"
+            catalogue.mkdir()
+            for name, contents in bundle.files.items():
+                (catalogue / name).write_bytes(contents)
+            build = EditorPackageBuild(self.git, self.root, "1.2.3-rc.2",
+                                       bundle.content_digest, bundle.source_revision, catalogue)
+            manifests = root / "manifests"
+            subprocess.run(["node", str(STAGE), str(manifests), build.vscode_version], cwd=VSCODE, check=True)
+            version = json.loads((manifests / "package.json").read_bytes())["version"]
+            self.assertEqual(version, "1.2.3")
+            packages = root / "packages"
+            packages.mkdir()
+            names = build._filenames()
+            self.assertEqual(names, ("sarga-ide-plugin-1.2.3-rc.2.vsix", "sarga-ide-plugin-intellij-1.2.3-rc.2.zip"))
+            for name in names:
+                with ZipFile(packages / name, "w") as archive:
+                    archive.writestr("fixture.txt", "Editor packaging receipt fixture")
+            record = build._receipt(packages, build.bundle())
+            self.assertEqual(record["manifestVersions"], {"vscode": version, "intellij": "1.2.3-rc.2"})
+            self.assertEqual(record["sargaSource"], bundle.source_revision)
+            self.assertEqual(record["catalogueDigest"], bundle.content_digest)

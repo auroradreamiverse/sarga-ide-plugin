@@ -13,7 +13,7 @@ classes: {
   flow: {style: {stroke: "#416488"; stroke-width: 2; font-size: 16}}
 }
 
-title: "Automatic plugin release" {
+title: "Stable release" {
   shape: text
   left: 40
   top: 0
@@ -85,3 +85,65 @@ build -> verify: "Both editor packages" {class: flow}
 verify -> publish: "Verified packages" {class: flow}
 publish -> tag: "Staged digests" {class: flow}
 tag -> release: "Exact version and commit" {class: flow}
+
+candidate_title: "Private editor qualification" {
+  shape: text
+  left: 1310
+  top: 0
+  style: {font-size: 38; bold: true}
+}
+
+candidate_origin: "" {
+  class: [card; input]
+  left: 1310
+  top: 98
+  width: 920
+  height: 109
+  title: "Admit the originating CI attempt" {class: heading}
+  details: "Validate the candidate footer and exact commit.\nRequire successful CI jobs and record the attempt’s UTC start." {class: details}
+}
+
+candidate_catalogue: "" {
+  class: [card; process]
+  left: 1310
+  top: 276
+  width: 920
+  height: 109
+  title: "Pin the SDK and generate catalogues" {class: heading}
+  details: "Resolve Sarga by OCI digest and check out its exact revision.\nGenerate and verify both dialects in the job workspace." {class: details}
+}
+
+candidate_build: "" {
+  class: [card; process]
+  left: 1310
+  top: 454
+  width: 920
+  height: 109
+  title: "Build and verify both archives" {class: heading}
+  details: "Use the existing editor packaging and clean headless hosts.\nCheck VSIX numeric version, IntelliJ version and IDE range." {class: details}
+}
+
+candidate_stage: "" {
+  class: [card; output]
+  left: 1310
+  top: 632
+  width: 920
+  height: 109
+  title: "Stage privately and stop" {class: heading}
+  details: "Store the VSIX, IntelliJ ZIP and candidate.json in private GHCR.\nRetries verify the original receipt and reuse the exact bytes." {class: details}
+}
+
+candidate_tester: "" {
+  class: [card; output]
+  left: 1310
+  top: 810
+  width: 920
+  height: 109
+  title: "Tester download by OCI digest" {class: heading}
+  details: "Check the two SHA-256 digests, plugin commit, CI run and attempt,\nUTC start, Sarga revision and distribution digest, and catalogue digest." {class: details}
+}
+
+candidate_origin -> candidate_catalogue: "New candidate" {class: flow}
+candidate_catalogue -> candidate_build: "Pinned SDK and catalogue" {class: flow}
+candidate_build -> candidate_stage: "Verified X.Y.Z-rc.N packages" {class: flow}
+candidate_stage -> candidate_tester: "Immutable OCI reference" {class: flow}

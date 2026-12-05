@@ -88,7 +88,7 @@ class PackageInspection:
 
     def verify(self, directory: Path, evidence: Path) -> set[str]:
         receipt = self.build.verify_receipt(directory)
-        bundle = CatalogueBundle.at_commit(self.build.history, self.build.commit)
+        bundle = self.build.bundle() if self.build.candidate else CatalogueBundle.at_commit(self.build.history, self.build.commit)
         paths = receipt["packages"]
         with (ZipFile(directory / paths["vscode"]["file"]) as vscode,
               ZipFile(directory / paths["intellij"]["file"]) as intellij):
@@ -125,8 +125,8 @@ class PackageInspection:
         manifest = json.loads(archive.read("extension/package.json"))
         identity = ElementTree.fromstring(archive.read("extension.vsixmanifest")).find(".//{*}Identity")
         if (f"{manifest['publisher']}.{manifest['name']}" != VSCODE_ID
-                or manifest["version"] != self.build.version or identity is None
-                or identity.get("Version") != self.build.version
+                or manifest["version"] != self.build.vscode_version or identity is None
+                or identity.get("Version") != self.build.vscode_version
                 or identity.get("Id") != manifest["name"] or identity.get("Publisher") != manifest["publisher"]):
             raise ValueError("VS Code package ID or version differs from the release")
         self._inspect_grammars(archive, "extension/", bundle)
@@ -141,6 +141,10 @@ class PackageInspection:
             descriptor = ElementTree.fromstring(jar.read("META-INF/plugin.xml"))
             if descriptor.findtext("id") != INTELLIJ_ID or descriptor.findtext("version") != self.build.version:
                 raise ValueError("IntelliJ package ID or version differs from the release")
+            if self.build.candidate:
+                supported = descriptor.find("idea-version")
+                if supported is None or supported.get("since-build") != "261.26222.65" or supported.get("until-build"):
+                    raise ValueError("IntelliJ candidate must declare the supported minimum without an upper bound")
             self._inspect_grammars(jar, "", bundle)
         return jars[0].partition("/")[0]
 

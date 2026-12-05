@@ -1,4 +1,4 @@
-# Build-only runs end at build. Eligible main commits start a separate release workflow after CI passes.
+# Each main commit runs the same CI gates. Its landed footer selects the next workflow.
 vars: {d2-config: {layout-engine: tala; data: {tala-seeds: [1]}; pad: 28}}
 direction: down
 style.fill: "#f5f7fb"
@@ -40,7 +40,7 @@ commit: "check-commit" {
     width: 531
     height: 117
     title: "release-version" {class: heading}
-    details: "Check the published release.\nCalculate the version or defer." {class: details}
+    details: "Check the plugin’s published stable baseline.\nPlan a private candidate, a stable release, or CI only." {class: details}
   }
 }
 
@@ -143,7 +143,37 @@ build: "" {
   width: 1140
   height: 109
   title: "build" {class: heading}
-  details: "Build and retain packages from the checked commit.\nDispatch release only for a current, eligible main revision." {class: details}
+  details: "Build the checked commit and retain ordinary editor packages where applicable.\nForward the precise CI run and attempt to the selected workflow." {class: details}
+}
+
+ordinary: "" {
+  class: [card; output]
+  left: 40
+  top: 1442
+  width: 360
+  height: 126
+  title: "Ordinary CI" {class: heading}
+  details: "Release: no-release\nEnds at build." {class: details}
+}
+
+candidate: "" {
+  class: [card; output]
+  left: 430
+  top: 1442
+  width: 360
+  height: 126
+  title: "Private qualification" {class: heading}
+  details: "Release: release-candidate\nStage X.Y.Z-rc.N in private GHCR." {class: details}
+}
+
+stable: "" {
+  class: [card; output]
+  left: 820
+  top: 1442
+  width: 360
+  height: 126
+  title: "Stable release" {class: heading}
+  details: "Eligible Conventional Commit\nContinue to tag and GitHub Release." {class: details}
 }
 
 commit.message -> commit.version {class: flow}
@@ -152,3 +182,6 @@ compile -> tests: "Compiled artefacts" {class: flow}
 tests -> quality: "Coverage gate passed" {class: flow}
 quality -> security {class: flow}
 security -> build: "Required evidence" {class: flow}
+build -> ordinary {class: flow}
+build -> candidate {class: flow}
+build -> stable {class: flow}

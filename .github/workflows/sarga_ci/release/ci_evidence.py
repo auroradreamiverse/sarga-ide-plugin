@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import datetime
 import re
 from time import monotonic, sleep
 
@@ -35,7 +36,7 @@ class CiAttempt:
     run: int
     attempt: int
 
-    def await_success(self, timeout: int) -> None:
+    def await_success(self, timeout: int) -> dict:
         deadline = monotonic() + timeout
         while True:
             record = self.repository.ci_run(self.run, self.attempt)
@@ -49,12 +50,12 @@ class CiAttempt:
             if record["status"] == "completed":
                 if record["conclusion"] != "success":
                     raise ValueError("The originating CI attempt did not succeed")
-                return
+                return record
             if monotonic() >= deadline:
                 raise ValueError("The expected CI attempt did not finish in time")
             sleep(min(15, max(deadline - monotonic(), 0)))
 
-    def evidence(self) -> dict:
+    def evidence(self, *, started_at: str | None = None) -> dict:
         records = {}
         for job in self.repository.ci_jobs(self.run, self.attempt):
             stage = stage_name(job["name"])
@@ -66,7 +67,13 @@ class CiAttempt:
         missing = REQUIRED_JOBS - records.keys()
         if missing:
             raise ValueError(f"Release CI evidence is missing {', '.join(sorted(missing))}")
-        return {"commit": self.commit, "run": self.run, "attempt": self.attempt, "jobs": records}
+        evidence = {"commit": self.commit, "run": self.run, "attempt": self.attempt, "jobs": records}
+        if started_at is not None:
+            if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", started_at):
+                raise ValueError("Candidate evidence requires the UTC CI attempt start")
+            datetime.fromisoformat(started_at)
+            evidence["startedAt"] = started_at
+        return evidence
 
 
 @dataclass(frozen=True)

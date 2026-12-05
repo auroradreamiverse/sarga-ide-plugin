@@ -1,8 +1,10 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from unittest.mock import patch
 from threading import Thread
 import unittest
 
+from sarga_ci.release.candidate_request import CandidateRequest
 from sarga_ci.release.ci_evidence import CiAttempt, REQUIRED_JOBS
 from sarga_ci.release.github import GitHubRepository
 from sarga_ci.release.request import ReleaseRequest
@@ -26,6 +28,7 @@ class ReleaseRequestTest(GitReleaseFixture, unittest.TestCase):
             "run_attempt": 2,
             "status": "completed",
             "conclusion": "success",
+            "run_started_at": "2026-12-01T10:00:00Z",
         }
         self.received = []
         self.jobs = [{
@@ -107,6 +110,24 @@ class ReleaseRequestTest(GitReleaseFixture, unittest.TestCase):
         record = attempt.evidence()
         self.assertEqual(record["commit"], self.request.commit)
         self.assertEqual(set(record["jobs"]), REQUIRED_JOBS)
+
+    def test_candidate_dispatches_only_private_workflow_and_records_successful_attempt_time(self) -> None:
+        commit = self.commit("fix(runtime): keep exact launch receipts", "Release: release-candidate")
+        self.current_main = commit
+        self.run["head_sha"] = commit
+        candidate = CandidateRequest(commit, "1.0.0-rc.1", 73, 2)
+        with patch.dict("os.environ", {"GITHUB_REF": "refs/heads/main"}):
+            candidate.dispatch(self.git, self.github)
+        self.assertEqual(candidate.evidence(self.github)["startedAt"], "2026-12-01T10:00:00Z")
+        self.assertEqual(self.received, [(
+            f"/repos/{self.github.name}/actions/workflows/candidate.yml/dispatches",
+            {"ref": "main", "inputs": {
+                "commit": commit, "version": "1.0.0-rc.1", "ci-run": "73", "ci-attempt": "2",
+            }},
+        )])
+        with self.assertRaisesRegex(ValueError, "version decision"):
+            ReleaseRequest(commit, self.root, "1.0.0", 73, 2).dispatch("refs/heads/main", self.git, self.github)
+        self.assertEqual(len(self.received), 1)
 
     def test_release_evidence_rejects_missing_or_unsuccessful_gates(self) -> None:
         attempt = CiAttempt(self.github, self.request.commit, 73, 2)

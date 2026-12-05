@@ -10,6 +10,8 @@ from sarga_ci.build.coverage import CombinedCoverage
 from sarga_ci.build.gradle import GradleBuild, GradleStage, GradleWrapper
 from sarga_ci.commit.message import CommitMessageCheck, GitHistory
 from sarga_ci.quality.checks import KotlinQuality
+from sarga_ci.release.candidate_request import CandidateRequest
+from sarga_ci.release.candidate_workflow import candidate
 from sarga_ci.release.catalogue import CatalogueBundle, CatalogueCommit, CatalogueUpdate
 from sarga_ci.release.catalogue_source import SARGA_REPOSITORY, SargaSource, SargaSourceResolver
 from sarga_ci.release.ci_evidence import ReleaseCiEvidence
@@ -95,6 +97,14 @@ def main() -> int:
     release.add_argument("run_id", type=int)
     release.add_argument("attempt", type=int)
 
+    qualification = commands.add_parser("candidate")
+    qualification.add_argument("action", choices=["dispatch", "admit", "sdk", "catalogue", "stage"])
+    qualification.add_argument("commit")
+    qualification.add_argument("version")
+    qualification.add_argument("run", type=int)
+    qualification.add_argument("attempt", type=int)
+    qualification.add_argument("scratch", type=Path)
+
     source = commands.add_parser("catalogue-source")
     record = commands.add_parser("catalogue-record")
     for command in (source, record):
@@ -119,6 +129,7 @@ def main() -> int:
     packages.add_argument("--sarga-source", default="")
     packages.add_argument("--reuse", action="store_true")
     packages.add_argument("--offline", action="store_true")
+    packages.add_argument("--catalogue-directory", type=Path)
 
     ci = commands.add_parser("release-ci-evidence")
     ci.add_argument("base")
@@ -134,6 +145,7 @@ def main() -> int:
     verification.add_argument("sarga_source")
     verification.add_argument("packages", type=Path)
     verification.add_argument("evidence", type=Path)
+    verification.add_argument("--catalogue-directory", type=Path)
 
     lookup = commands.add_parser("find-staged-release")
     stage = commands.add_parser("stage-release")
@@ -202,6 +214,11 @@ def main() -> int:
                     request.dispatch(args.ref, history, github)
                 else:
                     request.verify(args.ref, history, github, int(os.environ["GITHUB_RUN_ID"]))
+            case "candidate":
+                request = CandidateRequest(args.commit, args.version, args.run, args.attempt)
+                outputs = candidate(args.action, request, args.scratch, repository)
+                if outputs:
+                    write_workflow_output(outputs)
             case "catalogue-source" | "catalogue-record":
                 github = GitHubRepository.from_environment()
                 record = CatalogueCommit(GitHistory(repository), args.commit, args.version, args.run_id)
@@ -224,7 +241,7 @@ def main() -> int:
                 SargaSource(args.source, args.distribution).verify_checkout(args.checkout)
             case "editor-packages":
                 build = EditorPackageBuild(GitHistory(repository), args.commit, args.version,
-                                           args.catalogue_digest, args.sarga_source)
+                                           args.catalogue_digest, args.sarga_source, args.catalogue_directory)
                 if args.reuse:
                     build.verify_receipt(args.directory)
                 else:
@@ -237,7 +254,7 @@ def main() -> int:
                 args.report.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
             case "verify-editor-packages":
                 build = EditorPackageBuild(GitHistory(repository), args.commit, args.version,
-                                           args.catalogue_digest, args.sarga_source)
+                                           args.catalogue_digest, args.sarga_source, args.catalogue_directory)
                 components = PackageInspection(build).verify(args.packages, args.evidence)
                 DependencyScan(repository).scan_bom(args.evidence / "packaged.cdx.json", components, args.evidence)
             case "find-staged-release":

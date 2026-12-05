@@ -6,6 +6,7 @@ from sarga_ci.commit.message import GitHistory, VersionBump
 
 
 STABLE_VERSION = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
+CANDIDATE_VERSION = rf"{STABLE_VERSION}-rc\.[1-9][0-9]*"
 
 
 @dataclass(frozen=True, order=True)
@@ -44,9 +45,11 @@ class ReleaseDecision:
     status: str
     published_commit: str | None = None
     catalogue_only: bool = False
+    candidate_version: str | None = None
 
     def outputs(self) -> str:
-        return f"commit={self.commit}\nbefore={self.before}\nversion={self.version or ''}\n"
+        outputs = f"commit={self.commit}\nbefore={self.before}\nversion={self.version or ''}\n"
+        return outputs + (f"candidate-version={self.candidate_version}\n" if self.candidate_version else "")
 
     def summary(self) -> str:
         headline = f"Release eligible for {self.version}" if self.version else self.status
@@ -75,6 +78,14 @@ class ReleaseVersion:
         pending = history[:history.index(published)] if published else history
         if not pending:
             return ReleaseDecision(commit, before, None, "Release already published")
+        if head.candidate:
+            changes = [self.history.change(revision) for revision in pending]
+            bump = max(VersionBump.PATCH, *(change.bump for change in changes))
+            version = baseline[0].next(bump) if baseline else StableVersion(1, 0, 0)
+            number = sum(change.candidate for change in changes)
+            candidate = f"{version}-rc.{number}"
+            return ReleaseDecision(commit, before, None, f"Private candidate {candidate}",
+                                   published_commit=published, candidate_version=candidate)
         if not before:
             landed_count = 1
         elif before == "0" * 40:
@@ -85,7 +96,7 @@ class ReleaseVersion:
             raise ValueError("The previous main commit is outside the checked main history")
 
         landed = [head, *(self.history.change(revision) for revision in pending[1:landed_count])]
-        if not landed_count or not any(change.bump and not change.deferred for change in landed):
+        if not landed_count or not any(change.bump and not (change.deferred or change.candidate) for change in landed):
             return ReleaseDecision(commit, before, None, "No release-worthy commit in this run")
         if baseline is None:
             return ReleaseDecision(commit, before, StableVersion(1, 0, 0), "Release eligible")

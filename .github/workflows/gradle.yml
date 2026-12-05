@@ -21,6 +21,9 @@ on:
       release-version:
         description: Planned stable version for eligible builds
         type: string
+      candidate-version:
+        description: Planned private candidate version
+        type: string
 
 env:
   PYTHONPATH: ${{ github.workspace }}/.github/workflows
@@ -35,7 +38,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-          fetch-depth: ${{ inputs.release-version != '' && '0' || '1' }}
+          fetch-depth: ${{ (inputs.release-version != '' || inputs.candidate-version != '') && '0' || '1' }}
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.14.7'
@@ -119,14 +122,14 @@ jobs:
             implementation/sarga-ide-plugin/**/build/libs/*.jar
             implementation/sarga-catalogue-generator/**/build/libs/*.jar
       - name: Build both editor packages
-        if: inputs.stage == 'build'
+        if: inputs.stage == 'build' && inputs.candidate-version == ''
         env:
           PLUGIN_VERSION: ${{ inputs.release-version || '1.0.0' }}
         run: >-
           python -m sarga_ci editor-packages "$GITHUB_SHA" "$PLUGIN_VERSION"
           "$RUNNER_TEMP/sarga-editor-packages"
       - name: Retain both editor packages and their receipt
-        if: inputs.stage == 'build'
+        if: inputs.stage == 'build' && inputs.candidate-version == ''
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7
         with:
           name: editor-packages-ci-${{ github.run_attempt }}
@@ -143,3 +146,12 @@ jobs:
         run: >-
           python -m sarga_ci release-request dispatch "$GITHUB_REF"
           "$RELEASE_COMMIT" "$RELEASE_BEFORE" "$RELEASE_VERSION" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+      - name: Dispatch private qualification
+        if: inputs.stage == 'build' && inputs.candidate-version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_COMMIT: ${{ inputs.release-commit }}
+          CANDIDATE_VERSION: ${{ inputs.candidate-version }}
+        run: >-
+          python -m sarga_ci candidate dispatch "$CANDIDATE_COMMIT" "$CANDIDATE_VERSION"
+          "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$RUNNER_TEMP/ide-candidate"

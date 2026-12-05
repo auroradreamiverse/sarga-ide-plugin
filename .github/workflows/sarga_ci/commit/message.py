@@ -40,14 +40,19 @@ class ConventionalChange:
     bump: VersionBump
     deferred: bool
     catalogue_fix: bool
+    candidate: bool = False
+    sdk_candidate: str | None = None
 
     @classmethod
     def parse(cls, message: str, trailers: str) -> "ConventionalChange":
         fields = [line.partition(":") for line in trailers.splitlines()]
-        release = [(key, value.strip()) for key, separator, value in fields
-                   if separator and key.casefold() == "release"]
-        if release and release != [("Release", "no-release")]:
-            raise ValueError("Use a single 'Release: no-release' trailer to defer release")
+        release = trailer(message, trailers, "Release")
+        if release not in (None, "no-release", "release-candidate"):
+            raise ValueError("Release must be no-release or release-candidate")
+        sdk_candidate = trailer(message, trailers, "Sarga-SDK-Digest")
+        if sdk_candidate is not None and (release != "release-candidate"
+                                         or not re.fullmatch(r"sha256:[a-f0-9]{64}", sdk_candidate)):
+            raise ValueError("Sarga-SDK-Digest requires a release candidate and an immutable SHA-256 digest")
 
         subject = message.partition("\n")[0]
         conventional = re.fullmatch(r"([a-z]+)(?:\(([^)]+)\))?(!)?: .+", subject)
@@ -62,7 +67,18 @@ class ConventionalChange:
             elif conventional.group(1) == "fix":
                 bump = VersionBump.PATCH
         catalogue_fix = bump is VersionBump.PATCH and conventional is not None and conventional.group(2) == "catalogue"
-        return cls(bump, bool(release), catalogue_fix)
+        return cls(bump, release == "no-release", catalogue_fix, release == "release-candidate", sdk_candidate)
+
+
+def trailer(message: str, trailers: str, name: str) -> str | None:
+    pattern = re.compile(rf"^[ \t]*{re.escape(name)}[ \t]*[:=].*$", re.IGNORECASE | re.MULTILINE)
+    declared = pattern.findall(message.partition("\n")[2])
+    parsed = pattern.findall(trailers)
+    if not declared and not parsed:
+        return None
+    if len(declared) != 1 or declared != parsed or not declared[0].startswith(f"{name}: "):
+        raise ValueError(f"{name} requires exactly one canonical commit footer")
+    return declared[0].removeprefix(f"{name}: ")
 
 
 @dataclass(frozen=True)

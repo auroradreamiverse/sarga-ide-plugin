@@ -82,3 +82,42 @@ class ReleaseVersionTest(GitReleaseFixture, unittest.TestCase):
         head = self.commit("fix(catalogue): repair a completion import")
         with self.assertRaisesRegex(ValueError, "outside the checked main history"):
             self.version.plan(head)
+
+    def test_candidate_requests_count_since_stable_and_retry_from_the_same_commit(self) -> None:
+        self.mark_published("v1.2.3", self.root)
+        self.commit("feat(authoring): offer pipeline completions", "Release: no-release")
+        first = self.commit("fix(authoring): refresh available exports", "Release: release-candidate")
+        second = self.commit("fix(authoring): retain the selected syntax", "Release: release-candidate")
+        self.assertEqual(self.version.plan(first).candidate_version, "1.3.0-rc.1")
+        decision = self.version.plan(second)
+        self.assertEqual(decision.candidate_version, "1.3.0-rc.2")
+        self.assertEqual(decision, self.version.plan(second))
+        self.assertIsNone(decision.version)
+        self.assertIn("version=\ncandidate-version=1.3.0-rc.2\n", decision.outputs())
+
+        stable = self.commit("fix(runtime): retain local receipts")
+        self.assertEqual(str(self.version.plan(stable).version), "1.3.0")
+        self.mark_published("v1.3.0", stable)
+        third = self.commit("fix(runtime): keep the selected role", "Release: release-candidate")
+        self.assertEqual(self.version.plan(third).candidate_version, "1.3.1-rc.1")
+
+    def test_candidate_footer_earlier_in_a_push_cannot_dispatch_stable(self) -> None:
+        self.commit("feat(authoring): offer pipeline completions", "Release: release-candidate")
+        head = self.commit("docs(readme): describe supported syntax")
+        decision = self.version.plan(head, self.root)
+        self.assertIsNone(decision.version)
+        self.assertIsNone(decision.candidate_version)
+
+    def test_candidate_footer_spelling_position_and_sdk_digest_are_strict(self) -> None:
+        for footer in ("release: release-candidate", "Release:  release-candidate",
+                       "Release: release-candidate\nRelease: no-release",
+                       "Release: release-candidate\n\n   Additional prose.",
+                       "Release: release-candidate\nSarga-SDK-Digest: stable"):
+            with self.subTest(footer=footer):
+                revision = self.commit("fix(authoring): refresh the catalogue", footer)
+                with self.assertRaisesRegex(ValueError, "canonical|Sarga-SDK-Digest"):
+                    self.git.change(revision)
+        digest = "sha256:" + "ab" * 32
+        valid = self.commit("fix(authoring): refresh the catalogue",
+                            f"Release: release-candidate\nSarga-SDK-Digest: {digest}")
+        self.assertEqual(self.git.change(valid).sdk_candidate, digest)

@@ -89,6 +89,9 @@ class GitHubRepository:
     def dispatch_release(self, inputs: dict[str, str]) -> None:
         self._request("actions/workflows/release.yml/dispatches", {"ref": "main", "inputs": inputs})
 
+    def dispatch_candidate(self, inputs: dict[str, str]) -> None:
+        self._request("actions/workflows/candidate.yml/dispatches", {"ref": "main", "inputs": inputs})
+
     def run_artifacts(self, run_id: int, name: str) -> list[dict[str, Any]]:
         query = urlencode({"name": name, "per_page": 100})
         page = self._request(f"actions/runs/{run_id}/artifacts?{query}")

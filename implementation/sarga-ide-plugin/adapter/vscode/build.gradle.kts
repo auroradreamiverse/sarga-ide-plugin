@@ -6,8 +6,9 @@ val npm = if (System.getProperty("os.name").startsWith("Windows")) "npm.cmd" els
 val adapterRoot = layout.projectDirectory
 val extensionDirectory = layout.buildDirectory.dir("extension")
 val syntaxDirectory = layout.buildDirectory.dir("syntaxes")
-val catalogueDirectory = project(":sarga-ide-plugin:authoring.completion")
-    .layout.projectDirectory.dir("src/main/resources/catalogue")
+val catalogueDirectory = providers.gradleProperty("sargaCatalogueDirectory").map { file(it) }
+    .orElse(project(":sarga-ide-plugin:authoring.completion")
+        .layout.projectDirectory.dir("src/main/resources/catalogue").asFile)
 val grammarInputs = project(":sarga-catalogue-generator:generation")
     .layout.projectDirectory.dir("src/main/resources/grammars")
 val languageServer = project(":sarga-ide-plugin:adapter.language-server")
@@ -35,12 +36,15 @@ val extractGrammars = tasks.register<Exec>("extractGrammars") {
     inputs.dir(catalogueDirectory)
     inputs.file(grammarExtractor)
     outputs.dir(syntaxDirectory)
-    commandLine("node", grammarExtractor.asFile, catalogueDirectory.asFile, syntaxDirectory.get().asFile)
+    commandLine("node", grammarExtractor.asFile)
+    argumentProviders.add {
+        listOf(catalogueDirectory.get().absolutePath, syntaxDirectory.get().asFile.absolutePath)
+    }
 }
 
 val manifestScript = rootProject.layout.projectDirectory.file("build-logic/scripts/stage-vscode-manifests.mjs")
 val stagedManifestDirectory = layout.buildDirectory.dir("manifests")
-val extensionVersion = providers.gradleProperty("sargaIdeVersion")
+val extensionVersion = providers.gradleProperty("sargaVsCodeVersion").orElse(providers.gradleProperty("sargaIdeVersion"))
 val stageManifests =
     tasks.register<Exec>("stageManifests") {
         inputs.files("package.json", "package-lock.json", manifestScript)

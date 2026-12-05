@@ -1,16 +1,13 @@
-from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import re
-import subprocess
-from tempfile import TemporaryDirectory
 from typing import Any
 
 from sarga_ci.commit.message import GitHistory
 from sarga_ci.release.github import GitHubRepository
+from sarga_ci.release.registry import PrivateRegistry
 from sarga_ci.release.version import STABLE_VERSION, StableVersion
 from sarga_ci.tooling.executable import PinnedExecutable
 
@@ -65,7 +62,7 @@ class SargaSourceResolver:
         if not self.repository.owns_private_container("auroradreamiverse", "sarga"):
             return SargaSource(BOOTSTRAP_REVISION)
 
-        with self._registry() as (run, scratch):
+        with PrivateRegistry(self.oras, "auroradreamiverse", self.repository.token).connect() as (run, scratch):
             listing = json.loads(run("repo", "tags", DISTRIBUTION_REGISTRY, "--format", "json"))
             tags = listing["tags"]
             if tags is None:
@@ -83,25 +80,3 @@ class SargaSourceResolver:
             manifest = scratch / "manifest.json"
             run("manifest", "fetch", "--output", str(manifest), f"{DISTRIBUTION_REGISTRY}@{digest}")
             return SargaSource.from_distribution(version, digest, manifest.read_bytes())
-
-    @contextmanager
-    def _registry(self):
-        with self.oras.executable() as executable, TemporaryDirectory(prefix="sarga-registry-read-") as directory:
-            scratch = Path(directory)
-            config = scratch / "registry.json"
-            environment = dict(os.environ)
-            for credential in ("SARGA_READ_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
-                environment.pop(credential, None)
-
-            def run(*args: str, stdin: str | None = None) -> str:
-                outcome = subprocess.run(
-                    [str(executable), *args, "--registry-config", str(config)],
-                    input=stdin, env=environment, timeout=60, capture_output=True, text=True, encoding="utf-8",
-                )
-                if outcome.returncode:
-                    raise ValueError(f"Cannot read private Sarga registry using ORAS ({args[0]})")
-                return outcome.stdout
-
-            run("login", "ghcr.io", "--username", "auroradreamiverse", "--password-stdin",
-                stdin=self.repository.token + "\n")
-            yield run, scratch

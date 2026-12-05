@@ -8,7 +8,7 @@ from git_release_fixture import GitReleaseFixture
 from sarga_ci.commit.message import GitHistory
 from sarga_ci.release.catalogue import CatalogueBundle, CatalogueCommit, MANIFEST, RESOURCES
 from sarga_ci.release.catalogue_source import (
-    BOOTSTRAP_REVISION, DISTRIBUTION_TYPE, SARGA_REPOSITORY, SargaSource,
+    DISTRIBUTION_TYPE, SARGA_REPOSITORY, SargaSource,
 )
 from sarga_ci.release.version import StableVersion
 
@@ -60,7 +60,15 @@ class CatalogueReleaseTest(GitReleaseFixture, unittest.TestCase):
             (resource / name).write_bytes(b"old")
         self.git.git("add", "--", str(RESOURCES))
         base = self.commit("feat(project): add project bootstrap")
-        source = SargaSource(BOOTSTRAP_REVISION)
+        manifest = json.dumps({
+            "artifactType": DISTRIBUTION_TYPE,
+            "annotations": {
+                "org.opencontainers.image.source": f"https://github.com/{SARGA_REPOSITORY}",
+                "org.opencontainers.image.version": "1.2.0",
+                "org.opencontainers.image.revision": self.bundle.source_revision,
+            },
+        }).encode()
+        source = SargaSource.from_distribution(StableVersion(1, 2, 0), f"sha256:{sha256(manifest).hexdigest()}", manifest)
         record = CatalogueCommit(self.git, base, "1.0.0", 73)
         revision = record.create(self.bundle, source)
         changed = set(self.git.git("diff", "--name-only", base, revision).splitlines())

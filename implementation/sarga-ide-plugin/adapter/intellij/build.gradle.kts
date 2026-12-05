@@ -41,8 +41,9 @@ kotlin.target.compilations.named("integrationTest") {
     associateWith(kotlin.target.compilations.getByName("main"))
 }
 
-val catalogueResources = project(":sarga-ide-plugin:authoring.completion")
-    .layout.projectDirectory.dir("src/main/resources/catalogue")
+val catalogueResources = providers.gradleProperty("sargaCatalogueDirectory").map { file(it) }
+    .orElse(project(":sarga-ide-plugin:authoring.completion")
+        .layout.projectDirectory.dir("src/main/resources/catalogue").asFile)
 val grammarLicenses = project(":sarga-catalogue-generator:generation")
     .layout.projectDirectory.dir("src/main/resources/grammars")
 val grammarExtractor = rootProject.layout.projectDirectory.file("build-logic/scripts/extract-grammars.mjs")
@@ -51,7 +52,10 @@ val extractGrammars = tasks.register<Exec>("extractGrammars") {
     inputs.dir(catalogueResources)
     inputs.file(grammarExtractor)
     outputs.dir(syntaxDirectory)
-    commandLine("node", grammarExtractor.asFile, catalogueResources.asFile, syntaxDirectory.get().asFile)
+    commandLine("node", grammarExtractor.asFile)
+    argumentProviders.add {
+        listOf(catalogueResources.get().absolutePath, syntaxDirectory.get().asFile.absolutePath)
+    }
 }
 tasks.processResources {
     dependsOn(extractGrammars)

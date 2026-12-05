@@ -29,3 +29,21 @@ python3 -m sarga_ci gradle unit
 python3 -m sarga_ci gradle integration
 python3 -m sarga_ci gradle build
 ```
+
+## Private editor candidate
+
+An explicitly authorized landed `Release: release-candidate` footer selects the
+plugin’s next candidate and dispatches `candidate.yml` after the ordinary CI
+gates. The job starts from the exact successful attempt and records its UTC
+start. It uses a verified stable Sarga distribution or the Sarga candidate pinned
+by `Sarga-SDK-Digest: sha256:<digest>`, generates the matching catalogue in the
+job workspace, and qualifies both editor archives. VS Code uses the numeric
+core in its manifest. IntelliJ, both filenames, and the receipt carry the full
+candidate version.
+
+The public plugin repository requires a pre-provisioned private
+`ghcr.io/auroradreamiverse/sarga-ide-plugin-candidates` package and its scoped
+`SARGA_IDE_CANDIDATE_TOKEN`. The workflow returns an immutable OCI digest to
+testers who have package read access. Verify `candidate.json`, the SDK and
+catalogue pins, and both archive SHA-256 values. A retry recovers the recorded
+stage and verifies its original CI evidence. The job ends after private staging.
