@@ -101,7 +101,8 @@ internal class IntellijProjectActions(private val project: Project) {
     }
 
     private fun selectedDirectory(file: VirtualFile?): Path {
-        if (file != null && file.isInLocalFileSystem) return (if (file.isDirectory) file else file.parent).toNioPath()
+        val directory = if (file?.isDirectory == true) file else file?.parent
+        directory?.localPathOrNull()?.let { return it }
         return Path.of(checkNotNull(project.basePath) { "Open the project folder first." })
     }
 

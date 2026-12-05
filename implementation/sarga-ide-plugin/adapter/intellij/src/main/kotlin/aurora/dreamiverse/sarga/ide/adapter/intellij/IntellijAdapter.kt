@@ -17,9 +17,12 @@ internal class IntellijAdapter(private val project: Project) {
     private val projects = ConcurrentHashMap<Path, ProjectChange>()
 
     fun projectFor(file: VirtualFile): ProjectChange? {
-        if (!file.isInLocalFileSystem) return null
-        val path = file.toNioPath().toAbsolutePath().normalize()
-        return projects.entries.filter { path.startsWith(it.key) }.maxByOrNull { it.key.nameCount }?.value
+        val path = file.localPathOrNull() ?: return null
+        val normalized = path.toAbsolutePath().normalize()
+        return projects.entries
+            .filter { normalized.startsWith(it.key) }
+            .maxByOrNull { it.key.nameCount }
+            ?.value
     }
 
     fun dialect(file: VirtualFile): SourceDialect? = projectFor(file)?.project?.dialect
@@ -37,11 +40,21 @@ internal class IntellijAdapter(private val project: Project) {
         for (editor in EditorFactory.getInstance().allEditors.filterIsInstance<EditorEx>()) {
             if (editor.project != project) continue
             val file = FileDocumentManager.getInstance().getFile(editor.document) ?: continue
-            if (file.fileType != SargaFileType || !file.isInLocalFileSystem) continue
-            if (file.toNioPath().normalize().startsWith(root)) {
+            if (file.fileType != SargaFileType) continue
+            val path = file.localPathOrNull() ?: continue
+            if (path.toAbsolutePath().normalize().startsWith(root)) {
                 editor.highlighter = EditorHighlighterFactory.getInstance()
                     .createEditorHighlighter(file, editor.colorsScheme, project)
             }
         }
+    }
+}
+
+internal fun VirtualFile.localPathOrNull(): Path? {
+    if (!isInLocalFileSystem) return null
+    return try {
+        toNioPath()
+    } catch (_: UnsupportedOperationException) {
+        null
     }
 }

@@ -245,8 +245,13 @@ internal class SargaDebugProcess(
         val server = dap ?: return
         if (!configured) return
         val active = if (session.areBreakpointsMuted()) emptyList() else breakpoints[url].orEmpty().toList()
-        val path = VirtualFileManager.getInstance().findFileByUrl(url)?.takeIf { it.isInLocalFileSystem }
-            ?.toNioPath()?.toUri()?.toString() ?: return
+        val path =
+            VirtualFileManager
+                .getInstance()
+                .findFileByUrl(url)
+                ?.localPathOrNull()
+                ?.toUri()
+                ?.toString() ?: return
         val args = SetBreakpointsArguments().apply {
             source = Source().apply { this.path = path }
             breakpoints = active.map { selected ->

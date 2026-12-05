@@ -30,6 +30,7 @@ class IntellijEditorTest : BasePlatformTestCase() {
         assertSame(SargaFileType, FileTypeManager.getInstance().getFileTypeByExtension("sarga"))
         assertTrue(file is SargaPsiFile)
         assertEquals(content, file.text)
+        assertNull(project.service<IntellijAdapter>().projectFor(file.virtualFile))
         System.getProperty("sarga.intellij.zip")?.let(::assertInstalledReleaseArchive)
         val menu = ActionManager.getInstance()
         for (id in listOf(

@@ -27,7 +27,7 @@ IntellijAdapter: "IntellijAdapter" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ projectChanged(change)": ""
-  "+ projectFor(file)": ""
+  "+ projectFor(file) → ProjectChange?": ""
 }
 
 SargaFileType: "SargaFileType" {
@@ -87,7 +87,7 @@ ScopeColor: "ScopeColor" {
 IntellijSourceFeatures -> SargaLspClientDescriptor: "starts"
 SargaLspClientDescriptor -> SargaLspClient: "creates"
 SargaLspClient -> IntellijAdapter: "updates"
-IntellijAdapter -> SargaEditorHighlighterProvider: "refreshes editors"
+IntellijAdapter -> SargaEditorHighlighterProvider: "refreshes mapped project files"
 SargaEditorHighlighterProvider -> SargaSyntaxHighlighter: "selects"
 SargaSyntaxHighlighter -> SargaGrammarLexer: "tokenizes with TM4E"
 SargaGrammarLexer -> ScopeColor: "maps scopes"
