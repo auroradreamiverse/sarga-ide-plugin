@@ -8,6 +8,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BreakpointUpdate
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugFrame
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
@@ -16,6 +17,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSourceMapping
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugThread
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GameplayEvent
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
@@ -319,6 +321,48 @@ class DebugSessionsTest {
             assertNull(mapped.mapping)
             assertEquals(frame.native?.takeIf { it.revision != -1L }, mapped.native)
         }
+    }
+
+    @Test
+    fun acceptsOnlyTheExactConfigurationStopAndClearsRejectedSnapshots() {
+        val original = request()
+        val run = original.run.copy(entryId = ":arena-play")
+        val target = checkNotNull(run.build.target)
+        val launch =
+            LaunchRequest(
+                target,
+                run.build,
+                run.destinationId,
+                "development",
+                run.entryId,
+                null,
+                emptyList(),
+                listOf(run.role),
+                true,
+                original.grant.copy(action = "run"),
+            )
+        val reviewed = DebugLaunchRequest(launch, original.grant.copy(action = "debug.launch"))
+        val paused = paused(original.copy(run = run))
+        val sessions = DebugSessions()
+        val invalid =
+            listOf(
+                paused.copy(run = run.copy(entryId = ":arena-benchmark")),
+                paused.copy(run = run.copy(build = run.build.copy(identity = "older-build"))),
+                paused.copy(run = run.copy(destinationId = "remote")),
+                paused.copy(run = run.copy(role = "dedicatedServer")),
+                paused.copy(mode = "running"),
+                paused.copy(stoppedThreadId = null),
+            )
+        for (snapshot in invalid) {
+            assertEquals("debug.launch-mismatch", failure(sessions.beginLaunch(reviewed, snapshot)))
+        }
+        assertEquals("debug.snapshot-mismatch", failure(sessions.beginLaunch(reviewed, paused.copy(sessionId = ""))))
+        val accepted = assertInstanceOf(Result.Success::class.java, sessions.beginLaunch(reviewed, paused))
+        assertEquals(paused, (accepted.value as DebugAttachment).snapshot)
+        assertEquals("debug.already-attached", failure(sessions.beginLaunch(reviewed, paused)))
+
+        val defaults = reviewed.copy(launch = launch.copy(entry = null, roles = emptyList()))
+        assertInstanceOf(Result.Success::class.java, DebugSessions().beginLaunch(defaults, paused))
     }
 
     private fun paused(request: DebugRequest): DebugSnapshot =

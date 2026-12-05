@@ -27,6 +27,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.concurrent.TimeUnit
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "SARGA_LOTUSRING_PROJECT", matches = ".+")
@@ -39,15 +40,17 @@ class LotusDebuggerServiceIntegrationTest {
     @Test
     fun recordsBlenderCheckpointsFromAnIndependentSdkConnection() =
         withRun { debugger, run, role ->
-            val attached = completed(debugger.attach(attach(role)))
-            assertEquals(role, attached.run)
-            assertEquals("observe", attached.mode)
-            assertEquals(setOf("debug.observe", "detach"), attached.capabilities.available)
-            assertEquals("debug.already-attached", errorCode(last(debugger.attach(attach(role)))))
-
-            val pause = DebugCommand(role, "pause", null, null, null, null, attached.sessionId)
-            assertEquals("sdk.debug-observation-only", errorCode(debugger.command(pause)))
-            val ref = DebugSessionRef(role, attached.sessionId)
+            val ref =
+                whileBlenderIsLive(role) {
+                    val attached = completed(debugger.attach(attach(role)))
+                    assertEquals(role, attached.run)
+                    assertEquals("observe", attached.mode)
+                    assertEquals(setOf("debug.observe", "detach"), attached.capabilities.available)
+                    assertEquals("debug.already-attached", errorCode(last(debugger.attach(attach(role)))))
+                    val pause = DebugCommand(role, "pause", null, null, null, null, attached.sessionId)
+                    assertEquals("sdk.debug-observation-only", errorCode(debugger.command(pause)))
+                    DebugSessionRef(role, attached.sessionId)
+                }
             val observation = debugger.observe(ref)
             val events = observation.events().use { it.toList() }
             assertTrue(events.all { it.operationId == observation.id })
@@ -71,10 +74,13 @@ class LotusDebuggerServiceIntegrationTest {
     @Test
     fun detachesOnlyTheReviewedDebuggerAndLeavesTheLotusRunToFinish() =
         withRun { debugger, run, role ->
-            val attached = completed(debugger.attach(attach(role)))
-            val ref = DebugSessionRef(role, attached.sessionId)
-            assertEquals("debug.not-attached", errorCode(debugger.detach(role.copy(processId = "foreign"))))
-            assertEquals(Result.Success(Unit), debugger.detach(role))
+            val ref =
+                whileBlenderIsLive(role) {
+                    val attached = completed(debugger.attach(attach(role)))
+                    assertEquals("debug.not-attached", errorCode(debugger.detach(role.copy(processId = "foreign"))))
+                    assertEquals(Result.Success(Unit), debugger.detach(role))
+                    DebugSessionRef(role, attached.sessionId)
+                }
             assertEquals("debug.not-attached", errorCode(last(debugger.observe(ref))))
             assertTrue(completed(run).outputs.any { it.format == "sarga-run-output" })
         }
@@ -82,15 +88,16 @@ class LotusDebuggerServiceIntegrationTest {
     @Test
     fun routesTheReviewedDetachCommandAndExpiresItsSession() =
         withRun { debugger, run, role ->
-            val attach = attach(role)
-            val attached = completed(debugger.attach(attach))
-            val target = checkNotNull(role.build.target)
-            assertEquals("sdk.unsupported", errorCode(debugger.checkManagedAttach(target, "local")))
-            val command = DebugCommand(role, "detach", null, null, null, attached.revision, attached.sessionId)
-            val detached = value(debugger.command(command))
-            assertEquals(role, detached.run)
-            assertEquals(attached.sessionId, detached.sessionId)
-            assertEquals("debug.not-attached", errorCode(debugger.command(command)))
+            whileBlenderIsLive(role) {
+                val attached = completed(debugger.attach(attach(role)))
+                val target = checkNotNull(role.build.target)
+                assertEquals("sdk.unsupported", errorCode(debugger.checkManagedAttach(target, "local")))
+                val command = DebugCommand(role, "detach", null, null, null, attached.revision, attached.sessionId)
+                val detached = value(debugger.command(command))
+                assertEquals(role, detached.run)
+                assertEquals(attached.sessionId, detached.sessionId)
+                assertEquals("debug.not-attached", errorCode(debugger.command(command)))
+            }
             assertTrue(completed(run).outputs.any { it.format == "sarga-run-output" })
         }
 
@@ -192,3 +199,59 @@ private fun errorCode(result: Result<*>): String =
     assertInstanceOf(Result.Failure::class.java, result).diagnostics.single().code
 
 private const val LOTUS_DEBUG_TIMEOUT_SECONDS = 180L
+
+private const val BLENDER_START_SECONDS = 30L
+private const val BLENDER_PROCESS_POLL_MILLIS = 25L
+
+private fun <T> whileBlenderIsLive(
+    binding: RunRef,
+    action: () -> T,
+): T {
+    val project = Path.of(checkNotNull(binding.build.target).workspace.root).toString()
+    val process = ownedBlender(project)
+    // Preserve the live checkpoint through the independent SDK host's attachment review.
+    signal(process, "-STOP")
+    try {
+        return action()
+    } finally {
+        if (process.isAlive) signal(process, "-CONT")
+    }
+}
+
+private fun ownedBlender(project: String): ProcessHandle {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(BLENDER_START_SECONDS)
+    do {
+        val processes =
+            ProcessHandle.current().descendants().use { descendants ->
+                descendants
+                    .filter { child ->
+                        val executable =
+                            child
+                                .info()
+                                .command()
+                                .orElse("")
+                                .substringAfterLast('/')
+                        val parentArguments = child.parent().map { it.info().arguments().orElse(emptyArray()) }
+                        child.isAlive && executable.equals("blender", ignoreCase = true) &&
+                            parentArguments.orElse(emptyArray()).contains(project)
+                    }.toList()
+            }
+        check(processes.size <= 1) { "Expected one Blender process for the copied LotusRing project." }
+        processes.singleOrNull()?.let { return it }
+        Thread.sleep(BLENDER_PROCESS_POLL_MILLIS)
+    } while (System.nanoTime() < deadline)
+    error("The copied LotusRing project did not start Blender.")
+}
+
+private fun signal(
+    process: ProcessHandle,
+    signal: String,
+) {
+    val command = ProcessBuilder("/bin/kill", signal, process.pid().toString()).start()
+    try {
+        assertTrue(command.waitFor(BLENDER_START_SECONDS, TimeUnit.SECONDS))
+        assertEquals(0, command.exitValue())
+    } finally {
+        if (command.isAlive) command.destroyForcibly()
+    }
+}
