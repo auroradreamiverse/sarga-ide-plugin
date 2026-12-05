@@ -265,19 +265,20 @@ class SdkRuntimeCaptureTest {
     @ParameterizedTest
     @CsvSource(
         "approval,sdk.unapproved",
+        "missing target,sdk.unapproved",
+        "missing SDK run owner,sdk.unsupported",
         "duration,sdk.runtime-capture-kind",
         "saved receipt,sdk.runtime-capture-kind",
         "no review,sdk.runtime-capture-review",
-        "changed sequence,sdk.runtime-capture-review",
-        "changed settings,sdk.runtime-capture-review",
         "changed kind,sdk.runtime-capture-kind",
         "option missing,sdk.runtime-capture-kind",
+        "missing option revision,sdk.runtime-capture-kind",
+        "missing selection revision,sdk.runtime-capture-kind",
     )
     fun refusesInvalidCaptureSelectionsBeforeAdmission(
         scenario: String,
         code: String,
     ) {
-        val inspection = SdkNativeInspection(replay.channel)
         val approved = reviewedRequest()
         val query = approved.query
         val pinned = checkNotNull(approved.reviewedObservation)
@@ -285,6 +286,15 @@ class SdkRuntimeCaptureTest {
             when (scenario) {
                 "approval" -> {
                     approved.copy(grant = approved.grant.copy(trusted = false))
+                }
+
+                "missing target" -> {
+                    val build = query.run.build.copy(target = null)
+                    approved.copy(query = query.copy(run = query.run.copy(build = build)))
+                }
+
+                "missing SDK run owner" -> {
+                    approved.copy(query = query.copy(run = query.run.copy(sdkReview = null)))
                 }
 
                 "duration" -> {
@@ -299,29 +309,85 @@ class SdkRuntimeCaptureTest {
                     approved.copy(reviewedObservation = null)
                 }
 
-                "changed sequence" -> {
-                    approved.copy(query = query.copy(observedAt = reviewed.sequence + 1))
-                }
-
-                "changed settings" -> {
-                    approved.copy(
-                        reviewedObservation =
-                            pinned.copy(
-                                settings =
-                                    pinned.settings - "buildDigest",
-                            ),
-                    )
-                }
-
                 "changed kind" -> {
                     approved.copy(kind = "unreal-log")
                 }
 
-                else -> {
+                "option missing" -> {
                     approved.copy(reviewedObservation = pinned.copy(captureOptions = emptyList()))
                 }
+
+                "missing option revision" -> {
+                    val option = pinned.captureOptions.single().copy(reviewRevision = null)
+                    approved.copy(reviewedObservation = pinned.copy(captureOptions = listOf(option)))
+                }
+
+                else -> {
+                    approved.copy(reviewedObservation = pinned.copy(captureReviewRevisions = emptyMap()))
+                }
             }
-        val end = inspection.capture(invalid).events().use { it.toList().last() }
+        assertCaptureRejected(invalid, code)
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "saved observation", "different run", "changed sequence", "different world", "different entity",
+            "unreviewed frame", "missing observation revision", "missing observation profile", "changed settings",
+        ],
+    )
+    fun requiresTheReviewedLiveCheckpointAndSettings(scenario: String) {
+        val approved = reviewedRequest()
+        val query = approved.query
+        val pinned = checkNotNull(approved.reviewedObservation)
+        val invalid =
+            when (scenario) {
+                "saved observation" -> {
+                    approved.copy(reviewedObservation = pinned.copy(mode = "recorded"))
+                }
+
+                "different run" -> {
+                    val otherRun = query.run.copy(destinationId = "other-device")
+                    approved.copy(reviewedObservation = pinned.copy(run = otherRun))
+                }
+
+                "changed sequence" -> {
+                    approved.copy(query = query.copy(observedAt = reviewed.sequence + 1))
+                }
+
+                "different world" -> {
+                    approved.copy(query = query.copy(world = "CoursePreview"))
+                }
+
+                "different entity" -> {
+                    approved.copy(query = query.copy(entity = "Course.StartPoint"))
+                }
+
+                "unreviewed frame" -> {
+                    approved.copy(query = query.copy(captureFrame = 8))
+                }
+
+                "missing observation revision" -> {
+                    approved.copy(reviewedObservation = pinned.copy(revision = null))
+                }
+
+                "missing observation profile" -> {
+                    approved.copy(reviewedObservation = pinned.copy(profile = null))
+                }
+
+                else -> {
+                    approved.copy(reviewedObservation = pinned.copy(settings = pinned.settings - "buildDigest"))
+                }
+            }
+        assertCaptureRejected(invalid, "sdk.runtime-capture-review")
+    }
+
+    private fun assertCaptureRejected(
+        request: CaptureRequest,
+        code: String,
+    ) {
+        val inspection = SdkNativeInspection(replay.channel)
+        val end = inspection.capture(request).events().use { it.toList().last() }
         assertEquals(OperationPhase.FAILED, end.phase)
         assertEquals(code, (end.terminal as Result.Failure).diagnostics.single().code)
         assertTrue(end.outputs.isEmpty())
