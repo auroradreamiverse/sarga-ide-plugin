@@ -36,7 +36,7 @@ internal class LspActionSources(
                 val bytes = Files.newInputStream(path, NOFOLLOW_LINKS).use { it.readAllBytes() }
                 val text = bytes.decodeToString(throwOnInvalidSequence = true)
                 val uri = path.toUri()
-                val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+                val digest = sourceDigest(bytes)
                 val span = SourceSpan(uri, null, Range(0, text.length), digest)
                 ResolvedActionSource(LspDocument(uri, 0, text, uri), span, null)
             } else {
@@ -72,9 +72,14 @@ internal data class ResolvedActionSource(
     val span: SourceSpan,
     val selection: Range?,
 ) {
+    fun contentFingerprint(): String = span.contentDigest ?: sourceDigest(document.text.encodeToByteArray())
+
     fun snapshot(target: TargetRef): SourceSnapshot =
         SourceSnapshot(target, span.uri, document.version.toLong(), document.text)
 
     fun pin(entry: SourceSpan): SourceSpan =
         if (span.contentDigest == null) entry else entry.copy(revision = null, contentDigest = span.contentDigest)
 }
+
+private fun sourceDigest(bytes: ByteArray): String =
+    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))

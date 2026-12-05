@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import java.util.UUID
@@ -10,12 +11,13 @@ import java.util.UUID
 /** Pages an editor project through the selected workspace's declared targets. */
 internal class ProjectViewPages(
     private val workspaces: SargaWorkspaceService,
+    private val sources: SourceLineageReader,
 ) {
     private val continuations = ProjectViewContinuations()
 
     fun <T> read(
         query: ProjectViewQuery,
-        kind: String,
+        kind: ProjectViewKind,
         checkpoint: () -> Unit,
         readTarget: (TargetRef, String?) -> Result<Page<T>>,
     ): Result<ProjectViewPage<T>> =
@@ -34,7 +36,7 @@ internal class ProjectViewPages(
 
     private fun resolve(
         query: ProjectViewQuery,
-        kind: String,
+        kind: ProjectViewKind,
     ): Result<ProjectViewSelection> {
         val current = workspaces.current(query.workspace)
         if (current is Result.Failure) return current
@@ -47,9 +49,46 @@ internal class ProjectViewPages(
         return if (filter != null && filter !in targets) {
             workspaceFailure("workspace.target", "Select an exact target from this project revision.")
         } else {
-            Result.success(
-                ProjectViewSelection(kind, query.workspace, filter, targets, filter?.let(::listOf) ?: targets),
-            )
+            when (val source = sourceFingerprint(query, kind)) {
+                is Result.Failure -> {
+                    source
+                }
+
+                is Result.Success -> {
+                    Result.success(
+                        ProjectViewSelection(
+                            kind,
+                            query.copy(cursor = null),
+                            source.value,
+                            targets,
+                            filter?.let(::listOf) ?: targets,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun sourceFingerprint(
+        query: ProjectViewQuery,
+        kind: ProjectViewKind,
+    ): Result<String?> {
+        val source = query.source
+        return when {
+            source == null -> {
+                Result.success(null)
+            }
+
+            kind != ProjectViewKind.RESULTS -> {
+                workspaceFailure(
+                    "project.view-filter",
+                    "Select a source only for project Results.",
+                )
+            }
+
+            else -> {
+                sources.sourceFingerprint(query.workspace, source)
+            }
         }
     }
 
@@ -80,17 +119,24 @@ internal class ProjectViewPages(
                 is Result.Success -> items = read.value.items
             }
         }
-        val query = ProjectViewQuery(selection.workspace, selection.filter)
-        val current = resolve(query, selection.kind)
+        val current = resolve(selection.query, selection.kind)
         checkpoint()
-        return if (current is Result.Success && current.value == selection) {
-            continuations.publish(
-                cursor,
-                selection,
-                position.takeIf { it.targetIndex < selection.targets.size },
-            ) { next, revision -> ProjectViewPage(items, next, revision, diagnostics) }
-        } else {
-            staleView()
+        return when {
+            current is Result.Failure -> {
+                current
+            }
+
+            current != Result.Success(selection) -> {
+                cursorRejected()
+            }
+
+            else -> {
+                continuations.publish(
+                    cursor,
+                    selection,
+                    position.takeIf { it.targetIndex < selection.targets.size },
+                ) { next, revision -> ProjectViewPage(items, next, revision, diagnostics) }
+            }
         }
     }
 
@@ -103,7 +149,13 @@ internal data class ProjectViewQuery(
     val workspace: WorkspaceRef,
     val target: TargetRef? = null,
     val cursor: String? = null,
+    val source: SourceSpan? = null,
 )
+
+internal enum class ProjectViewKind {
+    STORYBOARDS,
+    RESULTS,
+}
 
 internal data class ProjectViewPage<T>(
     val items: List<T>,
@@ -118,9 +170,9 @@ internal data class ProjectViewDiagnostic(
 )
 
 internal data class ProjectViewSelection(
-    val kind: String,
-    val workspace: WorkspaceRef,
-    val filter: TargetRef?,
+    val kind: ProjectViewKind,
+    val query: ProjectViewQuery,
+    val sourceFingerprint: String?,
     val projectTargets: List<TargetRef>,
     val targets: List<TargetRef>,
 )
@@ -175,7 +227,14 @@ internal data class ProjectViewPosition(
 
     private companion object {
         val expiredProviderSelection =
-            setOf("CURSOR_EXPIRED", "STORYBOARD_ENTRY_NOT_FOUND", "sdk.ide-stale", "storyboard.cursor")
+            setOf(
+                "CURSOR_EXPIRED",
+                "STORYBOARD_ENTRY_NOT_FOUND",
+                "sdk.ide-stale",
+                "storyboard.cursor",
+                "artefact.cursor",
+                "artefact.source-cursor",
+            )
     }
 }
 
@@ -220,8 +279,6 @@ internal data class ProjectViewContinuation(
     val position: ProjectViewPosition,
     val revision: String,
 )
-
-private fun staleView() = workspaceFailure("workspace.revision", "Select the current workspace revision.")
 
 private fun cursorRejected() =
     workspaceFailure(

@@ -562,6 +562,9 @@ internal interface CreativeAssetRequests {
     @JsonRequest("sarga/artefacts/list")
     fun artefacts(request: ArtefactQuery): CompletableFuture<WorkflowReply<Page<ArtefactView>>>
 
+    @JsonRequest("sarga/artefacts/projectResults")
+    fun projectResults(query: ProjectViewQuery): CompletableFuture<WorkflowReply<ProjectViewPage<ArtefactView>>>
+
     @JsonRequest("sarga/artefacts/open")
     fun openArtefact(request: ArtefactRef): CompletableFuture<WorkflowReply<ArtefactView>>
 

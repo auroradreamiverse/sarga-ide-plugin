@@ -1,7 +1,9 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceRelation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import org.eclipse.lsp4j.InitializedParams
@@ -64,6 +66,53 @@ class SourceLineageLanguageServerIntegrationTest {
             val rejected = await(server.artefacts(query.copy(source = unrelated, cursor = next, limit = 1)))
             assertEquals("artefact.source-cursor", rejected.diagnostics.single().code)
             assertNull(rejected.value)
+        }
+    }
+
+    @Test
+    fun browsesProjectResultsByRecordedSourceAndReopensTheSameReceiptInANewSession() {
+        val project = Path.of(checkNotNull(System.getenv("SARGA_LSP_COURSE_SOURCE_LINEAGE_PROJECT"))).toRealPath()
+        val authored = savedSource(project.resolve("src/main/sarga/example/Course.sarga"))
+        lateinit var retained: ArtefactRef
+        withCourseResults(project) { server, graph ->
+            val query = ProjectViewQuery(graph.workspace, source = authored)
+            val scoped = value(server.projectResults(query))
+            assertCourseReceipts(scoped.items, authored)
+            assertNull(scoped.next)
+
+            val all = value(server.projectResults(query.copy(source = null))).items
+            assertEquals(all.filter { authored.uri in it.sources }, scoped.items)
+            assertTrue(all.size > scoped.items.size)
+            val selected = scoped.items.first { it.metadata["availability"] == "current" }
+            retained = selected.ref
+            assertEquals(graph.targets.single().ref, retained.target)
+            val opened = value(server.openArtefact(retained))
+            assertEquals(retained, opened.ref)
+
+            val unrelated = savedSource(project.resolve("sarga.project.json"))
+            assertTrue(value(server.projectResults(query.copy(source = unrelated))).items.isEmpty())
+            val earlier = authored.copy(contentDigest = unrelated.contentDigest)
+            val stale = await(server.projectResults(query.copy(source = earlier)))
+            assertEquals("actions.source-stale", stale.diagnostics.single().code)
+            assertNull(stale.value)
+        }
+        withCourseResults(project) { server, graph ->
+            val page = value(server.projectResults(ProjectViewQuery(graph.workspace, source = authored)))
+            val same = page.items.single { it.ref.receiptId == retained.receiptId }.ref
+            assertEquals(retained.identity, same.identity)
+            assertEquals(retained.uri, same.uri)
+            assertEquals(same, value(server.openArtefact(same)).ref)
+        }
+    }
+
+    private fun withCourseResults(
+        project: Path,
+        exercise: (TestServer, ProjectSnapshot) -> Unit,
+    ) {
+        session { server, _ ->
+            await(server.initialize(initialize(project)))
+            server.initialized(InitializedParams())
+            exercise(server, value(server.openProject(OpenProject(project.toUri()))))
         }
     }
 

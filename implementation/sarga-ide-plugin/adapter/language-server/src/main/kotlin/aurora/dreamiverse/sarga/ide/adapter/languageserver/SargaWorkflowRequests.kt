@@ -53,7 +53,7 @@ internal class SargaWorkflowRequests(
     private val actionContext: WorkspaceActionContext,
     private val sourceLineage: SourceLineageReader,
 ) {
-    private val projectViews = ProjectViewPages(workspaces)
+    private val projectViews = ProjectViewPages(workspaces, sourceLineage)
 
     @JsonRequest("actions/context")
     fun actionContext(request: ActionContextSelection) = operations.read { actionContext.resolve(request) }
@@ -188,6 +188,15 @@ internal class SargaWorkflowRequests(
     @JsonRequest("pipelines/sourceUses")
     fun sourcePipelines(query: SourcePipelineQuery) = operations.read { sourceLineage.pipelines(query) }
 
+    @JsonRequest("artefacts/projectResults")
+    fun projectResults(query: ProjectViewQuery) =
+        operations.readCancellable { checkpoint ->
+            projectViews.read(query, ProjectViewKind.RESULTS, checkpoint) { target, cursor ->
+                val selected = ArtefactQuery(target, null, null, cursor, source = query.source)
+                clients.useClients(target) { it.creative.artefacts(selected) }
+            }
+        }
+
     @JsonRequest("artefacts/open")
     fun openArtefact(request: ArtefactRef) = operations.read { creative(request.target) { it.open(request) } }
 
@@ -230,7 +239,7 @@ internal class SargaWorkflowRequests(
     @JsonRequest("storyboards/project")
     fun projectStoryboards(query: ProjectViewQuery) =
         operations.readCancellable { checkpoint ->
-            projectViews.read(query, "storyboards", checkpoint) { target, cursor ->
+            projectViews.read(query, ProjectViewKind.STORYBOARDS, checkpoint) { target, cursor ->
                 clients.useClients(target) { it.creative.boards(target, cursor) }
             }
         }

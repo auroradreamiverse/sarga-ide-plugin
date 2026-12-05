@@ -88,8 +88,15 @@ ProjectViewQuery: "ProjectViewQuery" {
   "+ workspace: WorkspaceRef": ""
   "+ target: TargetRef?": ""
   "+ cursor: String?": ""
+  "+ source: SourceSpan?": ""
 }
 
+ProjectViewKind: "«enum»\nProjectViewKind" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "STORYBOARDS": ""
+  "RESULTS": ""
+}
 ProjectViewPage: "ProjectViewPage<T>" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
@@ -107,9 +114,9 @@ ProjectViewDiagnostic: "ProjectViewDiagnostic" {
 ProjectViewSelection: "ProjectViewSelection" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ kind: String": ""
-  "+ workspace: WorkspaceRef": ""
-  "+ filter: TargetRef?": ""
+  "+ kind: ProjectViewKind": ""
+  "+ query: ProjectViewQuery": ""
+  "+ sourceFingerprint: String?": ""
   "+ projectTargets, targets: List<TargetRef>": ""
 }
 ProjectViewPosition: "ProjectViewPosition" {
@@ -129,7 +136,8 @@ ProjectViewContinuation: "ProjectViewContinuation" {
 }
 ProjectViewQuery -> ProjectViewPage: "reads current project page"
 ProjectViewPage -> ProjectViewDiagnostic: "scope provider diagnostics"
-ProjectViewQuery -> ProjectViewSelection: "resolves ordered targets"
+ProjectViewQuery -> ProjectViewSelection: "binds source and ordered targets"
+ProjectViewSelection -> ProjectViewKind
 ProjectViewContinuation -> ProjectViewSelection
 ProjectViewContinuation -> ProjectViewPosition
 

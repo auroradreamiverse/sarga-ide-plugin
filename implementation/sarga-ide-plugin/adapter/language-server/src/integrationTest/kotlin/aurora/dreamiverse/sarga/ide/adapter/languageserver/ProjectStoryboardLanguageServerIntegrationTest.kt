@@ -34,6 +34,7 @@ class ProjectStoryboardLanguageServerIntegrationTest {
             assertEquals(listOf(designBoard), first.items)
             val continued = query.copy(cursor = checkNotNull(first.next))
             val invalidFilter = continued.copy(target = production)
+            assertEquals("project.view-cursor", failure(server.projectResults(continued)))
             assertEquals("project.view-cursor", failure(server.projectStoryboards(invalidFilter)))
             val second = value(server.projectStoryboards(continued))
             assertEquals(first.revision, second.revision)

@@ -10,6 +10,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourcePipelineUse
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 
 /** Reads native receipt history and published pipeline links under a checked source selection. */
 internal class SourceLineageReader(
@@ -20,6 +21,15 @@ internal class SourceLineageReader(
     fun receipts(query: ArtefactQuery): Result<Page<ArtefactView>> =
         selected(query.target, query.source) { _, _ ->
             clients.useClients(query.target) { it.creative.artefacts(query) }
+        }
+
+    fun sourceFingerprint(
+        workspace: WorkspaceRef,
+        span: SourceSpan,
+    ): Result<String> =
+        when (val source = currentSource(workspace, span)) {
+            is Result.Failure -> source
+            is Result.Success -> Result.success(source.value.contentFingerprint())
         }
 
     fun pipelines(query: SourcePipelineQuery): Result<SourcePipelineUsePage> =
@@ -94,26 +104,39 @@ internal class SourceLineageReader(
         target: TargetRef,
         selection: SourceSpan?,
         read: (TargetModel, ResolvedActionSource) -> Result<T>,
-    ): Result<T> {
-        val current = workspaces.requireTarget(target)
-        val source = selection?.let(sources::current)
-        return when {
-            current is Result.Failure -> {
+    ): Result<T> =
+        when (val current = workspaces.requireTarget(target)) {
+            is Result.Failure -> {
                 current
             }
 
-            source == null || workspaces.projectFor(source.span.uri)?.workspace != target.workspace -> {
-                stale()
-            }
+            is Result.Success -> {
+                when (val source = selection?.let { currentSource(target.workspace, it) } ?: stale()) {
+                    is Result.Failure -> {
+                        source
+                    }
 
-            else -> {
-                val result = read((current as Result.Success).value, source)
-                if (sources.isCurrent(source) && workspaces.current(target.workspace) is Result.Success) {
-                    result
-                } else {
-                    stale()
+                    is Result.Success -> {
+                        val result = read(current.value, source.value)
+                        if (sources.isCurrent(source.value) && workspaces.current(target.workspace) is Result.Success) {
+                            result
+                        } else {
+                            stale()
+                        }
+                    }
                 }
             }
+        }
+
+    private fun currentSource(
+        workspace: WorkspaceRef,
+        span: SourceSpan,
+    ): Result<ResolvedActionSource> {
+        val source = sources.current(span)
+        return if (source != null && workspaces.projectFor(source.span.uri)?.workspace == workspace) {
+            Result.success(source)
+        } else {
+            stale()
         }
     }
 

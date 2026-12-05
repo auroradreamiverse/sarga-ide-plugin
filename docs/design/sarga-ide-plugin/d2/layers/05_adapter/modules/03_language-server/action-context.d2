@@ -31,6 +31,7 @@ ResolvedActionSource: "«record»\nResolvedActionSource" {
   "+ span: SourceSpan": ""
   "+ selection: Range?": ""
   "+ snapshot(target) → SourceSnapshot": ""
+  "+ contentFingerprint()": ""
   "+ pin(declaration) → SourceSpan": ""
 }
 WorkspaceActionCatalogue: "WorkspaceActionCatalogue" {
@@ -118,6 +119,7 @@ SourceLineageReader: "SourceLineageReader" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ receipts(query) → Result<Page<ArtefactView>>": ""
+  "+ sourceFingerprint(workspace, span) → Result<String>": ""
   "+ pipelines(query) → Result<SourcePipelineUsePage>": ""
 }
 
