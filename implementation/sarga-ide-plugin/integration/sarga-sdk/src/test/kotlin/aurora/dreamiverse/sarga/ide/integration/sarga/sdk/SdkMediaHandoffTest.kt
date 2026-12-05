@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
@@ -138,6 +140,75 @@ class SdkMediaHandoffTest {
         val offered = fixture.replay.payload(3).required("review")
         assertEquals(plan.review?.planId, sdkIdeText(offered, "planId"))
         assertEquals(plan.review?.planRevision, sdkIdeText(offered, "planRevision"))
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "missing receipt,sdk.unsupported",
+        "start only,media.range",
+        "end only,media.range",
+        "reversed interval,media.range",
+        "overflowing interval,media.range",
+    )
+    fun rejectsInvalidArrivalPreviewSelectionsBeforeOpeningTheNativeReceipt(
+        reason: String,
+        expected: String,
+    ) {
+        val media = mediaInTheArrivalProject()
+        val saved = fixture.request
+        val request =
+            when (reason) {
+                "missing receipt" -> saved.copy(source = saved.source.copy(receiptId = null))
+                "start only" -> saved.copy(lastFrame = null)
+                "end only" -> saved.copy(firstFrame = null)
+                "reversed interval" -> saved.copy(firstFrame = 9)
+                else -> saved.copy(lastFrame = Long.MAX_VALUE)
+            }
+
+        val rejected = media.preview(request) as Result.Failure
+        assertEquals(expected, rejected.diagnostics.single().code)
+        assertEquals(0L, fixture.replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["preview", "render options", "render", "native review"])
+    fun refusesToUseARemovedArrivalReceiptAcrossTheMediaEntryPoints(action: String) {
+        val media = mediaInTheArrivalProject()
+        val saved = fixture.request
+        val target = saved.target
+        fixture.replay.fail("receipts.open", "RECEIPT_NOT_FOUND")
+        val result: Result<*> =
+            when (action) {
+                "preview" -> {
+                    media.preview(saved)
+                }
+
+                "render options" -> {
+                    media.renderOptions(saved.copy(variant = null, firstFrame = null, lastFrame = null))
+                }
+
+                "render" -> {
+                    val grant =
+                        ActionGrant(target.workspace, "media.render", true, target.graphFingerprint, "Arrival frame 8")
+                    media.render(saved.copy(grant = grant)).events().use { checkNotNull(it.toList().last().terminal) }
+                }
+
+                else -> {
+                    media.mediaHandoff(selection)
+                }
+            }
+
+        assertEquals("RECEIPT_NOT_FOUND", (result as Result.Failure).diagnostics.single().code)
+        assertEquals(saved.source.receiptId, sdkIdeText(fixture.replay.payload(0), "receiptId"))
+        assertEquals(saved.source.identity, sdkIdeText(fixture.replay.payload(0), "expectedDigest"))
+        assertEquals(1L, fixture.replay.requestCount())
+    }
+
+    private fun mediaInTheArrivalProject(): SdkMedia {
+        val replay = fixture.replay
+        replay.announceSession("recorded-arrival-handoff")
+        Files.writeString(replay.scope.root.resolve("sarga.project.json"), """{"targets":[{"id":":boards"}]}""")
+        return SdkMedia(replay.channel)
     }
 
     private fun planned(value: SdkMediaHandoff): MediaHandoffPlan = (value.plan() as Result.Success).value
