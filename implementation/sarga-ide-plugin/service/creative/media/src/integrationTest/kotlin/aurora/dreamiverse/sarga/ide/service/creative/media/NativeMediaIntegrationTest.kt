@@ -118,49 +118,42 @@ class NativeMediaIntegrationTest {
     fun retainsSdkOutcomesForTheReviewedBlenderRange() {
         val target = target("SARGA_BLENDER_RENDER_PROJECT", "main")
         val sourceId = System.getenv("SARGA_BLENDER_RENDER_SOURCE_RECEIPT")
-        SargaSdkAdapter().use { sdk ->
-            val providers = success(sdk.bind(target))
-            val saved =
-                success(
-                    providers.artefacts.browse(ArtefactQuery(target, "sarga.blender.native-asset-bundle", null, null)),
+        val (reviewed, output) =
+            SargaSdkAdapter().use { sdk ->
+                val providers = success(sdk.bind(target))
+                val query = ArtefactQuery(target, "sarga.blender.native-asset-bundle", null, null)
+                val assets = success(providers.artefacts.browse(query))
+                val source = assets.items.single { it.ref.receiptId == sourceId }.ref
+                val service = MediaService(providers.media)
+                val grant =
+                    ActionGrant(target.workspace, "media.render", true, target.graphFingerprint, "reviewed frame")
+                val base = MediaRequest(target, source, null, null, null, null, null)
+                val request = reviewedRender(service, base, grant)
+                val terminal = service.render(request).events().use { it.toList().last() }
+                val evidence = success(checkNotNull(terminal.terminal))
+                assertEquals(OperationPhase.COMPLETED, terminal.phase)
+                val outcome = evidence.frameOutcomes.single()
+                assertEquals(request, evidence.request)
+                assertEquals(
+                    MediaRange("frames", checkNotNull(request.firstFrame), checkNotNull(request.lastFrame) + 1),
+                    outcome.range,
                 )
-            val source = saved.items.single { it.ref.receiptId == sourceId }.ref
-            val service = MediaService(providers.media)
-            val grant = ActionGrant(target.workspace, "media.render", true, target.graphFingerprint, "reviewed frame")
-            val request = reviewedRender(service, MediaRequest(target, source, null, null, null, null, null), grant)
-            val events = service.render(request).events().use { it.toList() }
-            val terminal = events.last()
-            val evidence =
-                when (val completion = checkNotNull(terminal.terminal)) {
-                    is Result.Success -> {
-                        completion.value
-                    }
-
-                    is Result.Failure -> {
-                        checkNotNull(events.lastOrNull { it.snapshot != null }?.snapshot) {
-                            completion.diagnostics.joinToString { "${it.code}: ${it.message}" }
-                        }
-                    }
-                }
-            val outcome = evidence.frameOutcomes.single()
-            assertEquals(request, evidence.request)
-            assertEquals(
-                MediaRange("frames", checkNotNull(request.firstFrame), checkNotNull(request.lastFrame) + 1),
-                outcome.range,
-            )
-            if (terminal.phase == OperationPhase.COMPLETED) {
                 assertTrue(outcome.state in setOf("produced", "reused"))
-                val output = checkNotNull(outcome.receipt)
-                assertEquals(output, success(providers.artefacts.open(output)).ref)
-                val selection = success(service.preview(request.copy(source = output, grant = null)))
-                assertEquals("frames", selection.timebase?.unit)
-                assertTrue(outcome.range in selection.availableRanges)
-            } else {
-                assertEquals(OperationPhase.FAILED, terminal.phase)
-                assertEquals("failed", outcome.state)
-                assertEquals(null, outcome.receipt)
-                assertTrue(outcome.diagnostics.isNotEmpty())
+                request to checkNotNull(outcome.receipt)
             }
+        SargaSdkAdapter().use { fresh ->
+            val providers = success(fresh.bind(target))
+            assertEquals(output, success(providers.artefacts.open(output)).ref)
+            val selected = SavedMediaFrame(checkNotNull(reviewed.variant), checkNotNull(reviewed.profile), 0, "main")
+            val request = MediaRequest(target, output, null, null, null, null, null, savedFrame = selected)
+            val view = success(MediaService(providers.media).preview(request))
+            assertEquals("frames", view.timebase?.unit)
+            assertEquals(
+                MediaRange("frames", checkNotNull(reviewed.firstFrame), checkNotNull(reviewed.lastFrame) + 1),
+                view.availableRanges.single(),
+            )
+            val frame = Path.of(checkNotNull(view.preview).uri)
+            assertTrue(Files.isRegularFile(frame) && frame.startsWith(Path.of(output.uri)))
         }
     }
 
