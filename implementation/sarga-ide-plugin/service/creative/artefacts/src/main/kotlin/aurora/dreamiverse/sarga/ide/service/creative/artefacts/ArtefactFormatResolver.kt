@@ -40,7 +40,7 @@ internal class ArtefactFormatResolver {
                     "artefact.metadata-only",
                     "Structured inspection is unavailable for this saved output.",
                 )
-            Result.success(view.copy(diagnostics = view.diagnostics + reason))
+            Result.success(summary(view).copy(diagnostics = view.diagnostics + reason))
         }
     }
 

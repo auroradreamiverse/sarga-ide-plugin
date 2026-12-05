@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.service.creative.artefacts
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
@@ -99,6 +100,16 @@ class ArtefactServiceIntegrationTest {
             assertEquals(scoped.ref, preview.ref)
             assertEquals("Unreal map", preview.metadata["nativeKind"])
             assertEquals(preview.ref.identity, digest(Path.of(preview.ref.uri)))
+
+            val request = ArtefactProjectionQuery(scoped.ref, "nativeInventory", limit = 1)
+            val projected = success(service.project(request))
+            assertEquals(scoped.ref, projected.ref)
+            val item = checkNotNull(projected.projection).items.single()
+            assertEquals(scoped.ref.identity, item.digest)
+            assertEquals(Path.of(scoped.ref.uri).fileName.toString(), item.relativeLocator)
+            val foreign = scoped.ref.copy(target = target.copy(workspace = workspace.copy(revision = 2)))
+            val rejected = service.project(request.copy(ref = foreign)) as Result.Failure
+            assertEquals("artefact.workspace", rejected.diagnostics.single().code)
             assertTrue(success(service.browse(scope.copy(stageId = "missing-stage"))).items.isEmpty())
         }
     }
