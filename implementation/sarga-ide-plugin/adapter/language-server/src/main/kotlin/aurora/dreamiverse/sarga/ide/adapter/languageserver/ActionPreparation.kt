@@ -182,6 +182,7 @@ internal data class ActionPreparationSelection(
         val expected = candidate
         return (expected.entryId == null || expected.entryId == prepared.entryId) &&
             (expected.sourceEntry == null || expected.sourceEntry == prepared.sourceEntry) &&
+            (expected.nativeEntryLocation == null || expected.nativeEntryLocation == prepared.nativeEntryLocation) &&
             (expected.role == null || expected.role == prepared.role) &&
             (expected.destination == null || expected.destination.id == prepared.destination?.id) &&
             sameBuild(prepared)

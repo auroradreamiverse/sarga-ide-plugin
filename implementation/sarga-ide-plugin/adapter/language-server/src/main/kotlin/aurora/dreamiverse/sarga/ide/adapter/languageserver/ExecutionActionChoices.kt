@@ -121,6 +121,7 @@ internal class ExecutionActionChoices(
                     ),
                 )
             }
+            addAll(nativeSourceActions(targets, source))
             if (operations.isNotEmpty()) {
                 add(
                     action(
@@ -130,6 +131,52 @@ internal class ExecutionActionChoices(
                     ),
                 )
             }
+        }
+    }
+
+    private fun nativeSourceActions(
+        targets: List<TargetModel>,
+        source: ResolvedActionSource,
+    ): List<ContextualAction> {
+        val entries = targets.mapNotNull { target -> nativeSourceEntry(target, source) }
+        if (entries.isEmpty()) return emptyList()
+        return listOf(
+            action(
+                "game.run",
+                "Run Game",
+                entries.map { (target, choice) ->
+                    choice.copy(diagnostic = capabilityDiagnostic(target, "run.plan") ?: choice.diagnostic)
+                },
+            ),
+            action(
+                "game.debug",
+                "Debug Game",
+                entries.map { (target, choice) ->
+                    choice.copy(diagnostic = capabilityDiagnostic(target, "debug.launch") ?: choice.diagnostic)
+                },
+            ),
+        )
+    }
+
+    private fun nativeSourceEntry(
+        target: TargetModel,
+        source: ResolvedActionSource,
+    ): Pair<TargetModel, ContextualActionCandidate>? {
+        if (target.gameTarget == null || capabilityDiagnostic(target, "build.actions.list") != null ||
+            workspaces.requireTarget(target.ref) is Result.Failure
+        ) {
+            return null
+        }
+        val found = clients.nativeSourceEntry(source.snapshot(target.ref), source.selection)
+        return (found as? Result.Success)?.value?.let { entry ->
+            val choice =
+                buildCandidate(target, entry.build).copy(
+                    label = "${targetLabel(target)} · ${entry.entryId} · ${entry.role}",
+                    entryId = entry.entryId,
+                    role = entry.role,
+                    nativeEntryLocation = entry.location?.let(source::pin),
+                )
+            target to choice
         }
     }
 

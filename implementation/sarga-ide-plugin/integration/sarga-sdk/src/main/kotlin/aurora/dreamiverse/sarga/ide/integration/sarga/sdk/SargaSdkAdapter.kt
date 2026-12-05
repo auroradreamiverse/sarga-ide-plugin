@@ -85,6 +85,16 @@ class SargaSdkAdapter(
             is Result.Success -> SdkSourceRunEntries(opened.value).read(source, range)
         }
 
+    /** Resolves a native build entry admitted by the SDK for the exact source snapshot. */
+    fun nativeSourceEntry(
+        source: SourceSnapshot,
+        range: Range?,
+    ): Result<SdkNativeSourceEntry?> =
+        when (val opened = sessions.open(source.target)) {
+            is Result.Failure -> opened
+            is Result.Success -> SdkNativeBuild(opened.value).sourceEntry(source, range)
+        }
+
     /** Reads published definition and consumer links for one exact source. */
     fun sourcePipelineUses(
         source: SourceSnapshot,

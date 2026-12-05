@@ -127,6 +127,7 @@ internal data class ContextualActionCandidate(
     val diagnostic: Diagnostic? = null,
     val evidence: ContextualEvidenceChoice? = null,
     val workflow: ContextualWorkflowChoice? = null,
+    val nativeEntryLocation: SourceSpan? = null,
 )
 
 internal data class ContextualEvidenceChoice(

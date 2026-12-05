@@ -127,6 +127,11 @@ class SargaClientComposition internal constructor(
         range: Range?,
     ) = sdk.sourceRunEntries(source, range)
 
+    internal fun nativeSourceEntry(
+        source: SourceSnapshot,
+        range: Range?,
+    ) = sdk.nativeSourceEntry(source, range)
+
     internal fun sourcePipelineUses(
         source: SourceSnapshot,
         range: Range?,
