@@ -1,15 +1,21 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaTimebase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.components.service
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.components.JBLabel
+import com.intellij.ui.components.JBTextArea
+import com.intellij.ui.treeStructure.Tree
+import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -21,17 +27,13 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.swing.ImageIcon
+import javax.swing.tree.DefaultMutableTreeNode
 
 internal class IntellijStoryboardPlaybackTest : IntellijSdkPlatformTestCase() {
     fun testSavedArrivalAnimaticAndCutsceneEachPlayTheirOwnVerifiedFrame() {
         assertTrue(GraphicsEnvironment.isHeadless())
         val evidence = environmentPath("SARGA_INTELLIJ_PLAYBACK_EVIDENCE")
-        val host = wire(evidence.resolve("sdk-host.jsonl"))
-        val workspace = URI(host.get("workspaceUri").asString)
-        val snapshot = interact { requests.read { it.openProject(OpenProject(workspace)) } }
-        val catalogue = interact { requests.projectStoryboards(IntellijProjectViewQuery(snapshot.workspace)) }
-        val ref = catalogue.items.single { it.title == "Arrival" }.board
-        val board = interact { requests.query<StoryboardView>(ref, SargaWorkflowServer::storyboard) }
+        val (snapshot, board) = savedArrival(evidence)
         val shot = board.shots.single { it.id == "arrival" }
         val input =
             IntellijActionSubject(
@@ -91,6 +93,80 @@ internal class IntellijStoryboardPlaybackTest : IntellijSdkPlatformTestCase() {
         assertEquals(2, identities.distinct().size)
     }
 
+    fun testSelectedShotResultsPreserveTheAnimaticAndCutsceneReceipts() {
+        val evidence = environmentPath("SARGA_INTELLIJ_PLAYBACK_EVIDENCE")
+        val (_, board) = savedArrival(evidence)
+        val shot = board.shots.single { it.id == "arrival" }
+        val storyboards = project.service<IntellijStoryboards>()
+        val expected = arrivalReceiptIds(evidence)
+        withWindow { window ->
+            interact { storyboards.open(board.board, shot.id, board.revision) }
+            val selected = selectedStoryboard(window)
+            assertTrue(selected.label.contains(shot.id))
+            interact { selected.actions.getValue("View Results")() }
+            assertEquals("Storyboard Results", window.contentManager.selectedContent?.displayName)
+            assertEquals(expected, resultRefs(window).mapNotNull { it.receiptId }.toSet())
+            val summary = notes(window)
+            assertTrue(summary.contains("Entry · ${shot.id}"))
+            assertTrue(summary.contains("Revision · ${board.revision}"))
+        }
+    }
+
+    fun testWholeBoardResultsFollowTheSavedShotReceiptPointers() {
+        val evidence = environmentPath("SARGA_INTELLIJ_PLAYBACK_EVIDENCE")
+        val (_, board) = savedArrival(evidence)
+        val storyboards = project.service<IntellijStoryboards>()
+        val expected = arrivalReceiptIds(evidence)
+        withWindow { window ->
+            interact { storyboards.open(board.board, expectedRevision = board.revision) }
+            val whole = selectedStoryboard(window)
+            assertEquals(board.title, whole.label)
+            interact { whole.actions.getValue("View Results")() }
+            val actual = resultRefs(window).mapNotNull { it.receiptId }.toSet()
+            assertTrue(actual.containsAll(expected))
+            assertTrue(notes(window).contains("Entry · Whole board"))
+        }
+    }
+
+    fun testLinkedCutsceneOpensOnlyItsExactSavedReceipt() {
+        val evidence = environmentPath("SARGA_INTELLIJ_PLAYBACK_EVIDENCE")
+        val (_, board) = savedArrival(evidence)
+        val shot = board.shots.single { it.id == "arrival" }
+        val cutsceneId =
+            wire(evidence.resolve("06-media.frames.open.jsonl"))
+                .getAsJsonObject("result")
+                .getAsJsonObject("bundle")
+                .get("receiptId")
+                .asString
+        val cutscene = shot.media.single { it.receiptId == cutsceneId }
+        val storyboards = project.service<IntellijStoryboards>()
+        withWindow { window ->
+            interact { storyboards.open(board.board, shot.id, board.revision) }
+            val media = selectedStoryboard(window).children.single { it.details.contains(cutscene.identity) }
+            interact { media.actions.getValue("Open Linked Media")() }
+            assertEquals("Storyboard Linked Result", window.contentManager.selectedContent?.displayName)
+            assertEquals(listOf(cutscene), resultRefs(window))
+            assertTrue(notes(window).contains(board.title))
+            assertTrue(notes(window).contains(shot.id))
+        }
+    }
+
+    fun testOpeningAStaleRevisionOrMissingShotKeepsTheCurrentBoard() {
+        val evidence = environmentPath("SARGA_INTELLIJ_PLAYBACK_EVIDENCE")
+        val (_, board) = savedArrival(evidence)
+        val shot = board.shots.single { it.id == "arrival" }
+        val storyboards = project.service<IntellijStoryboards>()
+        withWindow { window ->
+            interact { storyboards.open(board.board, shot.id, board.revision) }
+            val before = window.contentManager.selectedContent
+            val stale = interact { runCatching { storyboards.open(board.board, shot.id, "prior-board-revision") } }
+            assertEquals("The selected board revision changed.", stale.exceptionOrNull()?.message)
+            val missing = interact { runCatching { storyboards.open(board.board, "removed-shot", board.revision) } }
+            assertEquals("The selected shot is no longer in this board.", missing.exceptionOrNull()?.message)
+            assertSame(before, window.contentManager.selectedContent)
+        }
+    }
+
     fun testPlaybackClockKeepsAnUnavailableFrameBetweenPublishedRanges() {
         val evidence = environmentPath("SARGA_INTELLIJ_PLAYBACK_EVIDENCE")
         val item =
@@ -142,4 +218,43 @@ internal class IntellijStoryboardPlaybackTest : IntellijSdkPlatformTestCase() {
     }
 
     private fun wire(path: Path): JsonObject = JsonParser.parseString(Files.readString(path)).asJsonObject
+
+    private fun savedArrival(evidence: Path): Pair<ProjectSnapshot, StoryboardView> {
+        val workspace = URI(wire(evidence.resolve("sdk-host.jsonl")).get("workspaceUri").asString)
+        val snapshot = interact { requests.read { it.openProject(OpenProject(workspace)) } }
+        val catalogue = interact { requests.projectStoryboards(IntellijProjectViewQuery(snapshot.workspace)) }
+        val ref = catalogue.items.single { it.title == "Arrival" }.board
+        return snapshot to interact { requests.query<StoryboardView>(ref, SargaWorkflowServer::storyboard) }
+    }
+
+    private fun arrivalReceiptIds(evidence: Path): Set<String> =
+        listOf("04-media.frames.open.jsonl", "06-media.frames.open.jsonl")
+            .map {
+                wire(evidence.resolve(it))
+                    .getAsJsonObject("result")
+                    .getAsJsonObject("bundle")
+                    .get("receiptId")
+                    .asString
+            }.toSet()
+
+    private fun tree(window: ToolWindow): Tree =
+        checkNotNull(
+            UIUtil.findComponentOfType(checkNotNull(window.contentManager.selectedContent).component, Tree::class.java),
+        )
+
+    private fun selectedStoryboard(window: ToolWindow): IntellijStoryboardItem =
+        (tree(window).lastSelectedPathComponent as DefaultMutableTreeNode).userObject as IntellijStoryboardItem
+
+    private fun resultRefs(window: ToolWindow): List<ArtefactRef> =
+        (tree(window).model.root as DefaultMutableTreeNode).depthFirstEnumeration().toList().mapNotNull {
+            ((it as DefaultMutableTreeNode).userObject as? IntellijResultRow)?.artefact?.ref
+        }
+
+    private fun notes(window: ToolWindow): String =
+        checkNotNull(
+            UIUtil.findComponentOfType(
+                checkNotNull(window.contentManager.selectedContent).component,
+                JBTextArea::class.java,
+            ),
+        ).text
 }

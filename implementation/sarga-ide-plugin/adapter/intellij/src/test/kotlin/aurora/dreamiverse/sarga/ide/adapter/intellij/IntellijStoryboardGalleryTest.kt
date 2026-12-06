@@ -104,6 +104,30 @@ internal class IntellijStoryboardGalleryTest : IntellijSdkPlatformTestCase() {
         }
     }
 
+    fun testAnExactAuthoredSourceOpensDirectlyAndAChangedDigestLeavesAnEmptyGallery() {
+        val evidence = environmentPath("SARGA_INTELLIJ_STORYBOARD_EVIDENCE")
+        val archived = readEvidence<ProjectSnapshot>(evidence.resolve("arrival-project.json"))
+        val snapshot = interact { requests.read { it.openProject(OpenProject(archived.workspace.root)) } }
+        val catalog = interact { requests.projectStoryboards(IntellijProjectViewQuery(snapshot.workspace)) }
+        val board = catalog.items.single { it.title == "Arrival" }
+        val identity = checkNotNull(board.sdkIdentity)
+        val source = checkNotNull(identity.source)
+        val actual = runSourceDigest(Files.readString(Path.of(source)))
+        assertEquals(identity.sourceDigest, actual)
+        val storyboards = project.service<IntellijStoryboards>()
+        withWindow { window ->
+            interact { storyboards.gallery(snapshot.workspace, source = source, sourceDigest = actual) }
+            assertEquals(board.title, window.contentManager.selectedContent?.displayName)
+            assertTrue(details(window).text.contains(board.revision))
+
+            val stale = runSourceDigest("a superseded board source")
+            interact { storyboards.gallery(snapshot.workspace, source = source, sourceDigest = stale) }
+            assertEquals("Sarga Storyboards", window.contentManager.selectedContent?.displayName)
+            assertTrue(details(window).text.contains("Sarga reported no storyboards for this selection."))
+            assertEquals(0, (tree(window).model.root as DefaultMutableTreeNode).childCount)
+        }
+    }
+
     private fun verifyHarbourReview(snapshot: ProjectSnapshot) {
         val target = snapshot.targets.single { it.ref.target == "main" }.ref
         val page =
