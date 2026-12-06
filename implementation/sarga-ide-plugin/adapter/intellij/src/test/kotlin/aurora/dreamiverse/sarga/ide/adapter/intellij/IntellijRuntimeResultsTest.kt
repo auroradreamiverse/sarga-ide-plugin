@@ -108,6 +108,8 @@ class IntellijRuntimeResultsTest : BasePlatformTestCase() {
 
     fun testRunResultsRejectAnUnboundBuildRatherThanOpeningAnotherTarget() =
         withResults { window ->
+            val before = window.contentManager.contents.toList()
+            val selected = window.contentManager.selectedContent
             val unbound = run.copy(build = build.copy(target = null))
             val failure =
                 runCatching {
@@ -122,7 +124,8 @@ class IntellijRuntimeResultsTest : BasePlatformTestCase() {
                         "Select the target that owns this run role."
                 },
             )
-            assertFalse(window.contentManager.contents.any { it.displayName == "Sarga Run Results · editor" })
+            assertEquals(before, window.contentManager.contents.toList())
+            assertSame(selected, window.contentManager.selectedContent)
         }
 
     private fun receipt(
