@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
+import com.google.gson.Gson
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -85,6 +86,27 @@ class PipelineSourceSelectionTest {
         assertThrows<IllegalArgumentException> {
             PipelineConversionSelection(workspace, input, PipelineSourceFormat.SARGA, URI.create("Preview.sarga"))
         }
+    }
+
+    @Test
+    fun keepsTheExactReviewIdentityAcrossTheEditorWire() {
+        val source = Files.writeString(root.resolve("lighting preview.yaml"), previewPipeline)
+        val workspace = WorkspaceRef("shot-review", root.toUri(), 4)
+        val review =
+            PipelineConversionSelection(
+                workspace,
+                sourceSelection(source),
+                PipelineSourceFormat.SARGA,
+                root.resolve("Preview.sarga").toUri(),
+            )
+        val grant =
+            ActionGrant(workspace, PipelineConversionSelection.ACTION, true, review.approvalFingerprint, "Review")
+        val json = Gson()
+        val restored = json.fromJson(json.toJson(review), PipelineConversionSelection::class.java)
+        assertEquals(review, restored)
+        assertEquals(review.source.contentDigest, restored.source.contentDigest)
+        assertTrue(restored.isApprovedBy(grant))
+        assertFalse(restored.copy(workspace = workspace.copy(revision = 5)).isApprovedBy(grant))
     }
 
     private fun sourceSelection(path: Path): PipelineSourceSelection {

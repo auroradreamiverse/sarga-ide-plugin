@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertInstanceOf
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -78,9 +79,11 @@ class BoundClientsIntegrationTest {
                     listOf(":main"),
                 )
             val starter = value(project.starters(query)).single { it.id == "model-test" }
-            val toolchain = checkNotNull(starter.toolchain)
             assertEquals(query.targetIds, starter.targetFilter)
-            assertTrue(checkNotNull(starter.catalogueRevision).startsWith(toolchain.sdkRevision))
+            val catalogueRevision = checkNotNull(starter.catalogueRevision)
+            val staleStarter = starter.copy(catalogueRevision = "stale-$catalogueRevision")
+            val stale = project.preview(starterRequest(query, staleStarter))
+            assertEquals("sdk.starter-stale", assertInstanceOf<Result.Failure>(stale).diagnostics.single().code)
             assertRestoredUnfilteredStarter(project, query)
             val request = starterRequest(query, starter)
             val plan = value(project.preview(request))
@@ -96,6 +99,14 @@ class BoundClientsIntegrationTest {
             for (file in review.files) {
                 val digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(Path.of(file.path)))
                 assertEquals(file.after.digest, HexFormat.of().formatHex(digest))
+            }
+            val published = WorkspaceRef("published-starter", plan.destination, 1)
+            SargaSdkAdapter().use { sdk ->
+                val declared = value(sdk.declaredTargets(published, query.dialect))
+                assertEquals(setOf("main", "smoke"), declared.targets.map { it.ref.target }.toSet())
+                assertEquals(Path.of(plan.destination), Path.of(declared.modules.getValue(":")))
+                assertTrue(declared.targets.all { it.ref.workspace == published && it.ref.dialect == query.dialect })
+                assertEquals(declared.fingerprint, value(sdk.declaredTargets(published, query.dialect)).fingerprint)
             }
         }
     }

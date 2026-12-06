@@ -124,7 +124,10 @@ class SharedContractsTest {
         assertThrows<IllegalArgumentException> { film.copy(numerator = 0) }
         assertThrows<IllegalArgumentException> { film.copy(denominator = 0) }
         assertThrows<IllegalArgumentException> { shot.copy(unit = "seconds") }
-        assertThrows<IllegalArgumentException> { shot.copy(start = -1) }
+        val preRoll = MediaRange(film.unit, -2, 9)
+        assertEquals(11L, preRoll.endExclusive - preRoll.start)
+        assertThrows<IllegalArgumentException> { MediaRange("samples", -1, 9) }
+        assertThrows<IllegalArgumentException> { MediaRange("ticks", -1, 9) }
         assertThrows<IllegalArgumentException> { shot.copy(endExclusive = shot.start) }
     }
 }
