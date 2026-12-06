@@ -7,6 +7,7 @@ import com.google.gson.JsonParser
 import org.eclipse.lsp4j.InitializedParams
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -109,6 +110,47 @@ class RetainedEvidenceLanguageServerIntegrationTest {
             val stale = await(server.actionContext(query.copy(workspace = earlier)))
             assertNull(stale.value)
             assertEquals("actions.workspace-stale", stale.diagnostics.single().code)
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_LSP_REGISTERED_STARTER_EVIDENCE", matches = ".+")
+    fun keepsPublishedContentAndRuntimeTargetsInTheirOwnExecutionMenus() {
+        val record = Path.of(checkNotNull(System.getenv("SARGA_LSP_REGISTERED_STARTER_EVIDENCE")))
+        val evidence = JsonParser.parseString(Files.readString(record)).asJsonObject
+        val root = Path.of(URI(evidence.get("projectUri").asString)).toRealPath()
+        session { server, _ ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            val opened = value(server.openProject(OpenProject(root.toUri())))
+            val games = opened.targets.filter { it.gameTarget != null }
+            val content = games.single { it.gameTarget?.target?.role == "content" }
+            val live = games.filter { it.ref != content.ref }
+            assertEquals(
+                setOf("editor", "client", "dedicatedServer"),
+                live.mapNotNull { it.gameTarget?.target?.role }.toSet(),
+            )
+            val gameActionIds = setOf("game.destination", "game.run", "game.debug")
+            val contentSubject = ActionContextSubject(target = content.ref)
+            val assetMenu = value(server.actionContext(ActionContextSelection(contentSubject, opened.workspace)))
+            assertTrue(assetMenu.actions.none { it.id in gameActionIds })
+            val contentBuild = assetMenu.actions.single { it.id == "game.build" }
+            assertTrue(contentBuild.candidates.isNotEmpty())
+            assertTrue(contentBuild.candidates.all { it.target == content.ref })
+
+            val projectSubject = ActionContextSubject(resource = root.toUri())
+            val rootMenu = value(server.actionContext(ActionContextSelection(projectSubject, opened.workspace)))
+            val build = rootMenu.actions.single { it.id == "game.build" }
+            assertEquals(games.map { it.ref }.toSet(), build.candidates.map { it.target }.toSet())
+            for (id in gameActionIds) {
+                val choices = rootMenu.actions.single { it.id == id }.candidates
+                assertEquals(live.map { it.ref }.toSet(), choices.map { it.target }.toSet())
+                for (choice in choices) {
+                    if (choice.entryId == null && id != "game.destination") {
+                        assertNotNull(choice.diagnostic)
+                    }
+                }
+            }
         }
     }
 

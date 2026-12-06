@@ -236,12 +236,25 @@ class ActionContextLanguageServerIntegrationTest {
                     .workflow
                     ?.pipeline,
             )
+            val nonRunnable = prepared.copy(request = request.copy(registration = registered.copy(runnable = false)))
+            val recorded = checkNotNull(actions(nonRunnable).value)
+            val blocked = recorded.actions.single { it.id == "pipeline.run" }
+            assertEquals("actions.prerequisite", blocked.diagnostic?.code)
+            val offered = blocked.candidates.single()
+            assertEquals(nonRunnable.request.copy(grant = null), offered.workflow?.pipeline)
+            assertTrue(recorded.actions.any { it.id == "pipeline.view" && it.diagnostic == null })
+
             val foreignPipeline = pipeline.copy(identity = "previous-definition")
+            val previousTarget = target.copy(graphFingerprint = "earlier-course-graph")
+            val wrongOwner = pipeline.copy(target = previousTarget)
+            val foreignOwner = prepared.copy(request = request.copy(pipeline = wrongOwner, registration = null))
             val denied =
                 listOf(
                     prepared.copy(request = request.copy(registration = registered.copy(ref = foreignPipeline))) to
                         "actions.pipeline",
                     prepared.copy(graph = graph.copy(pipeline = foreignPipeline)) to "actions.pipeline-graph",
+                    foreignOwner to "actions.pipeline",
+                    stage.copy(graph = null) to "actions.pipeline-stage",
                     stage.copy(request = stage.request.copy(graphRevision = null)) to "actions.pipeline-stage",
                     stage.copy(request = stage.request.copy(stageId = "deleted-stage")) to "actions.pipeline-stage",
                 )
