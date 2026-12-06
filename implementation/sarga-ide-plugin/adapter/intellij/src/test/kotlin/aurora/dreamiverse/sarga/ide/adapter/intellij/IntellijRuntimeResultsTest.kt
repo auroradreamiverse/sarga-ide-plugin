@@ -1,11 +1,13 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.google.gson.JsonParser
 import com.intellij.execution.impl.ConsoleViewImpl
 import com.intellij.execution.ui.RunContentDescriptor
 import com.intellij.openapi.components.service
@@ -17,6 +19,7 @@ import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.CompletableDeferred
 import java.net.URI
 import java.nio.file.Files
+import java.util.UUID
 import javax.swing.JButton
 import javax.swing.tree.DefaultMutableTreeNode
 
@@ -211,6 +214,102 @@ internal class IntellijRuntimeResultsTest : IntellijSdkPlatformTestCase() {
             assertEquals(listOf(owned), displayedReceipts(window))
             assertFalse(description(window).contains(foreign.identity))
         }
+
+    fun testNativeOperationResultsOpenOnlyTheExactPreviouslyPublishedSdkReceipt() =
+        withResults { window ->
+            val saved = installedReceipts()
+            val descriptor = saved.single { it.metadata["stageId"] == "descriptor" }.ref
+            val unrelated = saved.single { it.metadata["stageId"] == "source" }.ref
+            val operation = checkNotNull(descriptor.nativeOperationId)
+            val selected = run.copy(build = descriptor, nativeOperationId = operation)
+            present(
+                selected,
+                IntellijContextRunResults(
+                    operation,
+                    OperationPhase.COMPLETED,
+                    emptyList(),
+                    emptyList(),
+                    emptyList(),
+                    false,
+                ),
+            )
+            assertEquals(listOf(descriptor), displayedReceipts(window))
+            assertFalse(displayedReceipts(window).contains(unrelated))
+            assertTrue(description(window).contains("SDK operation · $operation"))
+        }
+
+    fun testNativeOperationIdentityEnrichesRetainedEvidenceWithoutDuplicatingTheReceipt() =
+        withResults { window ->
+            val saved = installedReceipts()
+            val descriptor = saved.single { it.metadata["stageId"] == "descriptor" }.ref
+            val operation = checkNotNull(descriptor.nativeOperationId)
+            val selected = run.copy(build = descriptor, nativeOperationId = operation)
+            val evidence =
+                IntellijContextRunResults(
+                    operation,
+                    OperationPhase.COMPLETED,
+                    listOf(descriptor, descriptor),
+                    emptyList(),
+                    emptyList(),
+                    false,
+                )
+            present(selected, evidence)
+            assertEquals(listOf(descriptor), displayedReceipts(window))
+            assertTrue(description(window).contains("SDK operation · $operation"))
+        }
+
+    fun testUnpublishedNativeOperationShowsAnEmptyResultWithoutReusingAnotherOperation() =
+        withResults { window ->
+            val saved = installedReceipts()
+            val descriptor = saved.single { it.metadata["stageId"] == "descriptor" }.ref
+            val operation = UUID.randomUUID().toString()
+            val selected = run.copy(build = descriptor, nativeOperationId = operation)
+            present(
+                selected,
+                IntellijContextRunResults(
+                    operation,
+                    OperationPhase.FAILED,
+                    emptyList(),
+                    emptyList(),
+                    emptyList(),
+                    false,
+                ),
+            )
+            assertTrue(displayedReceipts(window).isEmpty())
+            assertTrue(description(window).contains("SDK operation · $operation"))
+            assertTrue(description(window).contains("Sarga returned no retained outputs or logs for this role."))
+        }
+
+    fun testUnverifiedCaptureCannotPromoteUnrelatedSavedOutputIntoTheRunResults() =
+        withResults { window ->
+            val saved = installedReceipts()
+            val descriptor = saved.single { it.metadata["stageId"] == "descriptor" }.ref
+            val selected = run.copy(build = descriptor, nativeOperationId = null, nativeRunId = "unknown-run")
+            present(selected, IntellijContextRunResults(null, null, emptyList(), emptyList(), emptyList(), false))
+            assertTrue(displayedReceipts(window).isEmpty())
+            assertTrue(description(window).contains("Sarga returned no retained outputs or logs for this role."))
+        }
+
+    private fun installedReceipts(): List<ArtefactView> {
+        val evidence = environmentPath("SARGA_INTELLIJ_CREATIVE_EVIDENCE")
+        val archived =
+            JsonParser
+                .parseString(
+                    Files.readString(evidence.resolve("current/course-project.json")),
+                ).asJsonObject
+        val root =
+            URI(
+                archived
+                    .getAsJsonObject("value")
+                    .getAsJsonObject("workspace")
+                    .get("root")
+                    .asString,
+            )
+        return interact {
+            val opened = requests.read { it.openProject(OpenProject(root)) }
+            readSavedArtefacts(requests, opened.targets.single { it.ref.target == "course" }.ref)
+        }
+    }
 
     private fun receipt(
         name: String,

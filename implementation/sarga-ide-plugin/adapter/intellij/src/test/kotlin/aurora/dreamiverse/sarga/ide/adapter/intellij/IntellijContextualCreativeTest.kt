@@ -2,16 +2,20 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.JsonParser
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
@@ -19,15 +23,18 @@ import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.components.JBTextArea
+import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.awt.GraphicsEnvironment
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.swing.JButton
+import javax.swing.tree.DefaultMutableTreeNode
 
 internal class IntellijContextualCreativeTest : IntellijSdkPlatformTestCase() {
     fun testSavedActingPreviewInspectsValidatesAndConvertsFromTheNativeMenu() {
@@ -345,6 +352,362 @@ internal class IntellijContextualCreativeTest : IntellijSdkPlatformTestCase() {
         }
     }
 
+    fun testSelectedPipelineRejectsAPreviousGraphBeforeOpeningResults() {
+        val (candidate, _) = reviewedCourseStage()
+        val selection = checkNotNull(candidate.workflow?.pipeline)
+        val stale = replacePipeline(candidate, selection.copy(graphRevision = "previous-graph"))
+        expectRejectedGraph(stale, "pipeline.graph-changed: The graph differs from the recorded revision.")
+    }
+
+    fun testSelectedPipelineRejectsAStageRemovedFromTheCurrentGraph() {
+        val (candidate, _) = reviewedCourseStage()
+        val selection = checkNotNull(candidate.workflow?.pipeline)
+        val removed = replacePipeline(candidate, selection.copy(stageId = "retired-import"))
+        expectRejectedGraph(removed, "The selected stage is no longer in the pipeline graph.")
+    }
+
+    fun testWholeGraphResultsKeepTheReceiptOfTheSelectedProducer() =
+        withFreshCourseInputs { candidate, graph, _ ->
+            val selection = checkNotNull(candidate.workflow?.pipeline)
+            val whole = replacePipeline(candidate, selection.copy(stageId = null))
+            val expected = stageReceipts(selection, graph.revision, "descriptor")
+            assertTrue(expected.isNotEmpty())
+            withWindow { window ->
+                pipelineDialogs({ Messages.YES }) { openPipeline(IntellijCreativeAction.PIPELINE_VIEW, whole) }
+                select("Results Scope") { labels ->
+                    val scopes = setOf("Whole pipeline", "descriptor", "blender-import", "blender-reimport")
+                    assertTrue(labels.containsAll(scopes))
+                    "descriptor"
+                }
+                pipelineButtons(window).single { it.text == "View Pipeline Results" }.doClick()
+                val notes = awaitPipelineTab(window, "Results for descriptor")
+                assertTrue(notes.contains("Selected graph · ${graph.revision}"))
+                assertEquals(expected, visibleReceipts(window))
+            }
+        }
+
+    fun testCancellingWholeGraphResultsScopeLeavesThePipelineSelected() {
+        val (candidate, graph) = reviewedCourseStage()
+        val selection = checkNotNull(candidate.workflow?.pipeline)
+        val whole = replacePipeline(candidate, selection.copy(stageId = null))
+        withWindow { window ->
+            pipelineDialogs({ Messages.YES }) { openPipeline(IntellijCreativeAction.PIPELINE_VIEW, whole) }
+            val opened = window.contentManager.selectedContent
+            val intercepted = kotlinx.coroutines.CompletableDeferred<Unit>()
+            select("Results Scope", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertTrue(labels.contains("Whole pipeline"))
+                intercepted.complete(Unit)
+                "Whole pipeline"
+            }
+            pipelineButtons(window).single { it.text == "View Pipeline Results" }.doClick()
+            interact(8_000) { intercepted.await() }
+            assertSame(opened, window.contentManager.selectedContent)
+            assertTrue(text(window, checkNotNull(selection.registration).name).contains(graph.revision))
+        }
+    }
+
+    fun testWholePipelineResultsWithoutAGraphShowAllRecordedCourseRevisions() {
+        val (candidate, _) = reviewedCourseStage()
+        val selection = checkNotNull(candidate.workflow?.pipeline)
+        val registration = checkNotNull(selection.registration)
+        val expected =
+            interact { readSavedArtefacts(requests, selection.target) }
+                .filter { it.metadata["pipelineRef"] == registration.id && it.ref.receiptId != null }
+                .map { it.ref }
+                .toSet()
+        assertTrue(expected.isNotEmpty())
+        withWindow { window ->
+            openPipelineResults(selection.copy(stageId = null, graphRevision = null))
+            val notes = text(window, "Results for ${registration.name}")
+            assertTrue(notes.contains("Showing recorded graph revisions."))
+            assertEquals(expected, visibleReceipts(window))
+        }
+    }
+
+    fun testOldGraphResultsCannotShowReceiptsFromTheCurrentGraph() =
+        withFreshCourseInputs { candidate, graph, _ ->
+            val selection = checkNotNull(candidate.workflow?.pipeline)
+            val stage = "descriptor"
+            assertTrue(stageReceipts(selection, graph.revision, stage).isNotEmpty())
+            withWindow { window ->
+                openPipelineResults(selection.copy(stageId = stage, graphRevision = "older-course-graph"))
+                val notes = text(window, "Results for descriptor")
+                assertTrue(notes.contains("Selected graph · older-course-graph"))
+                assertTrue(notes.contains("Sarga returned no saved receipt lineage for this pipeline selection."))
+                assertTrue(visibleReceipts(window).isEmpty())
+            }
+        }
+
+    fun testPipelineResultsRejectTheWrongRegistrationBeforeListingReceipts() {
+        val (candidate, _) = reviewedCourseStage()
+        val selection = checkNotNull(candidate.workflow?.pipeline)
+        val wrong = selection.copy(pipeline = selection.pipeline.copy(identity = "unreviewed-pipeline"))
+        val failure =
+            interact {
+                runCatching { project.service<IntellijCreativeViews>().pipelineResults(wrong) }
+            }.exceptionOrNull()
+        assertEquals("Select the registered pipeline definition again.", failure?.message)
+    }
+
+    fun testPinnedStageRejectsAChangedSavedInputBeforeReview() =
+        withFreshCourseInputs { candidate, _, projectReceipt ->
+            val selection = checkNotNull(candidate.workflow?.pipeline)
+            val wrong = projectReceipt.copy(identity = "superseded-project-digest")
+            val prepared = replacePipeline(candidate, selection.copy(inputBindings = mapOf("project" to wrong)))
+            expectRejectedGraph(
+                prepared,
+                "The saved input for project changed. Review the current pipeline.",
+                IntellijCreativeAction.PIPELINE_STAGE,
+            )
+        }
+
+    fun testPinnedStageRequiresTheOtherProducerEvenWithTheExactProjectDigest() =
+        withFreshCourseInputs { candidate, _, projectReceipt ->
+            val selection = checkNotNull(candidate.workflow?.pipeline)
+            val exact = replacePipeline(candidate, selection.copy(inputBindings = mapOf("project" to projectReceipt)))
+            val before = inventory(selection.target)
+            expectRejectedGraph(
+                exact,
+                "Run source to save a matching receipt for asset.",
+                IntellijCreativeAction.PIPELINE_STAGE,
+            )
+            assertEquals(before, inventory(selection.target))
+        }
+
+    fun testCancellingSavedInputSelectionStopsBeforeTheStageReview() =
+        withFreshCourseInputs { candidate, graph, projectReceipt ->
+            val selection = checkNotNull(candidate.workflow?.pipeline)
+            select("Saved input for project", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                labels.single { it.contains(projectReceipt.identity) }
+            }
+            val before = inventory(selection.target)
+            withWindow { window ->
+                val reviewed =
+                    pipelineDialogs({ Messages.YES }) { openPipeline(IntellijCreativeAction.PIPELINE_STAGE, candidate) }
+                assertEquals(1, reviewed.size)
+                assertTrue(reviewed.single().startsWith("Open "))
+                assertTrue(text(window, "blender-import").contains(graph.revision))
+            }
+            assertEquals(before, inventory(selection.target))
+        }
+
+    fun testCurrentAssetDependenciesReportBothExactInputReceiptsAndDerivedVariants() {
+        val (candidate, _) = reviewedCourseStage()
+        val target = checkNotNull(candidate.target)
+        val prior =
+            interact { readSavedArtefacts(requests, target) }.single {
+                it.metadata["stageId"] ==
+                    "blender-import"
+            }
+        val view = interact { requests.query<AssetView>(prior.ref, SargaWorkflowServer::asset) }
+        val provenance = checkNotNull(view.provenance)
+        assertEquals(2, provenance.dependencies.size)
+        assertTrue(provenance.derivedVariants.isNotEmpty())
+        withWindow { window ->
+            openPipeline(IntellijCreativeAction.ASSET_DEPENDENCIES, assetCandidate(candidate, prior.ref))
+            val description = text(window, "Sarga Asset Dependencies")
+            assertTrue(description.contains(prior.ref.identity))
+            for (input in provenance.dependencies) {
+                assertTrue(description.contains("Input · ${input.receiptId} · ${input.availability} · ${input.digest}"))
+            }
+            for (derived in provenance.derivedVariants) {
+                assertTrue(
+                    description.contains(
+                        "Derived output · ${derived.receiptId} · ${derived.availability} · ${derived.digest}",
+                    ),
+                )
+            }
+        }
+    }
+
+    fun testAssetPreviewWithoutALocalMemberStillShowsTheExactSavedAsset() {
+        val (candidate, _) = reviewedCourseStage()
+        val target = checkNotNull(candidate.target)
+        val prior =
+            interact { readSavedArtefacts(requests, target) }.single {
+                it.metadata["stageId"] ==
+                    "blender-import"
+            }
+        val view = interact { requests.query<AssetView>(prior.ref, SargaWorkflowServer::asset) }
+        assertTrue(view.previews.none { it.uri.scheme == "file" && it.uri.authority == null })
+        withWindow { window ->
+            val previous = FileEditorManager.getInstance(project).openFiles.toList()
+            openPipeline(IntellijCreativeAction.ASSET_PREVIEW, assetCandidate(candidate, prior.ref))
+            assertTrue(text(window, "Sarga Asset Preview").contains(prior.ref.identity))
+            assertEquals(previous, FileEditorManager.getInstance(project).openFiles.toList())
+        }
+    }
+
+    fun testDecliningNativeAssetHandoffReviewsTheExactReceiptAndDigest() {
+        val (candidate, _) = reviewedCourseStage()
+        val target = checkNotNull(candidate.target)
+        val prior =
+            interact { readSavedArtefacts(requests, target) }.single {
+                it.metadata["stageId"] ==
+                    "blender-import"
+            }
+        withWindow { window ->
+            val selected = window.contentManager.selectedContent
+            val reviewed =
+                pipelineDialogs({ Messages.NO }) {
+                    openPipeline(IntellijCreativeAction.ASSET_NATIVE, assetCandidate(candidate, prior.ref))
+                }
+            val prompt = reviewed.single()
+            assertTrue(prompt.startsWith("Open ${prior.ref.uri} in its configured native tool?"))
+            assertTrue(prompt.contains("${prior.ref.receiptId} · ${prior.ref.identity}"))
+            assertSame(selected, window.contentManager.selectedContent)
+        }
+    }
+
+    fun testCreativeActionPreservesProviderDiagnosticsBeforeSelection() {
+        val (candidate, _) = reviewedCourseStage()
+        val issue = Diagnostic("STALE_PIPELINE", "error", "Select the current graph.", null, null, null)
+        val failure =
+            runCatching {
+                openPipeline(IntellijCreativeAction.PIPELINE_STAGE, candidate.copy(workflow = null, diagnostic = issue))
+            }.exceptionOrNull()
+        assertTrue(failure?.message.orEmpty().contains(issue.code))
+        assertTrue(failure?.message.orEmpty().contains(issue.message))
+    }
+
+    fun testAStageActionWithoutAResolvedSelectionDoesNotOfferAPipelinePicker() {
+        val (candidate, _) = reviewedCourseStage()
+        val reviewed =
+            pipelineDialogs({ error("A stage action cannot browse for a replacement pipeline.") }) {
+                assertEquals(
+                    "Select a stage in the resolved pipeline graph.",
+                    creativeFailure(IntellijCreativeAction.PIPELINE_STAGE, candidate.copy(workflow = null))?.message,
+                )
+            }
+        assertTrue(reviewed.isEmpty())
+    }
+
+    fun testAssetActionsRequireAnExactSavedReceipt() {
+        val (candidate, _) = reviewedCourseStage()
+        val failure = creativeFailure(IntellijCreativeAction.ASSET_DEPENDENCIES, candidate.copy(evidence = null))
+        assertEquals("Select an exact saved Sarga asset.", failure?.message)
+    }
+
+    fun testCancellingAssetSearchLeavesTheCurrentViewUnchanged() {
+        val (candidate, _) = reviewedCourseStage()
+        val previousInput =
+            TestDialogManager.setTestInputDialog { prompt ->
+                assertEquals("Asset name or path", prompt)
+                null
+            }
+        try {
+            withWindow { window ->
+                val selected = window.contentManager.selectedContent
+                openPipeline(IntellijCreativeAction.ASSET_BROWSE, candidate)
+                assertSame(selected, window.contentManager.selectedContent)
+            }
+        } finally {
+            TestDialogManager.setTestInputDialog(previousInput)
+        }
+    }
+
+    private fun assetCandidate(
+        candidate: IntellijActionCandidate,
+        receipt: ArtefactRef,
+    ): IntellijActionCandidate =
+        candidate.copy(
+            evidence = IntellijEvidenceChoice(receipt, null, null, null, null, null, null, null, null, null),
+            workflow = null,
+        )
+
+    private fun expectRejectedGraph(
+        candidate: IntellijActionCandidate,
+        message: String,
+        action: IntellijCreativeAction = IntellijCreativeAction.PIPELINE_VIEW,
+    ) {
+        withWindow { window ->
+            val original = window.contentManager.selectedContent
+            val reviews =
+                pipelineDialogs({ Messages.YES }) {
+                    assertEquals(message, creativeFailure(action, candidate)?.message)
+                }
+            assertTrue(reviews.single().startsWith("Open "))
+            if (action ==
+                IntellijCreativeAction.PIPELINE_VIEW
+            ) {
+                assertSame(original, window.contentManager.selectedContent)
+            }
+        }
+    }
+
+    private fun creativeFailure(
+        action: IntellijCreativeAction,
+        choice: IntellijActionCandidate,
+    ): Throwable? =
+        interact {
+            runCatching {
+                project.service<IntellijCreativeViews>().contextual(
+                    action,
+                    choice,
+                )
+            }
+        }.exceptionOrNull()
+
+    private fun withFreshCourseInputs(use: (IntellijActionCandidate, PipelineGraph, ArtefactRef) -> Unit) {
+        val root = Files.createTempDirectory("sarga-intellij-course-receipt-").toRealPath()
+        val source = Path.of(archivedCourseRoot())
+        try {
+            copyFixtureInputs(source, root)
+            source.resolve("build/plans").toFile().copyRecursively(root.resolve("build/plans").toFile())
+            val (choice, graph) = reviewedCourseStage(root.toUri(), "blender-import")
+            val selection = checkNotNull(choice.workflow?.pipeline)
+            val target = selection.target
+            val result =
+                interact {
+                    val reviewed = selection.copy(stageId = "descriptor", grant = grant(target, "pipeline.stage"))
+                    requests.run<PipelineRun>(
+                        "Prepare Course descriptor",
+                        reviewed,
+                        send = SargaWorkflowServer::runPipeline,
+                    )
+                }
+            val receipt =
+                result.receiptLineage
+                    .single { it.stageId == "descriptor" && it.outputId == "project" }
+                    .receipt
+            assertTrue("Published descriptor is missing at ${receipt.uri}", Files.exists(Path.of(receipt.uri)))
+            use(choice, graph, receipt)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    private fun stageReceipts(
+        selection: PipelineRequest,
+        graph: String,
+        stage: String,
+    ): Set<ArtefactRef> =
+        interact { readSavedArtefacts(requests, selection.target) }
+            .filter { it.metadata["stageId"] == stage && it.metadata["workflowGraphRevision"] == graph }
+            .map { it.ref }
+            .toSet()
+
+    private fun openPipelineResults(selection: PipelineRequest) {
+        interact { project.service<IntellijCreativeViews>().pipelineResults(selection) }
+    }
+
+    private fun visibleReceipts(window: ToolWindow): Set<ArtefactRef> {
+        val tree =
+            checkNotNull(
+                UIUtil.findComponentOfType(
+                    checkNotNull(window.contentManager.selectedContent).component,
+                    Tree::class.java,
+                ),
+            )
+        val root = tree.model.root as DefaultMutableTreeNode
+        return root
+            .depthFirstEnumeration()
+            .toList()
+            .mapNotNull {
+                ((it as DefaultMutableTreeNode).userObject as? IntellijResultRow)?.artefact?.ref
+            }.toSet()
+    }
+
     private fun openPipeline(
         action: IntellijCreativeAction,
         choice: IntellijActionCandidate,
@@ -397,10 +760,16 @@ internal class IntellijContextualCreativeTest : IntellijSdkPlatformTestCase() {
         return messages
     }
 
-    private fun reviewedCourseStage(): Pair<IntellijActionCandidate, PipelineGraph> {
-        assertTrue(GraphicsEnvironment.isHeadless())
+    private fun archivedCourseRoot(): URI {
         val evidence = environmentPath("SARGA_INTELLIJ_CREATIVE_EVIDENCE")
-        val root = archivedProject(evidence.resolve("current/course-project.json")).workspace.root
+        return archivedProject(evidence.resolve("current/course-project.json")).workspace.root
+    }
+
+    private fun reviewedCourseStage(
+        root: URI = archivedCourseRoot(),
+        stageId: String = "blender-reimport",
+    ): Pair<IntellijActionCandidate, PipelineGraph> {
+        assertTrue(GraphicsEnvironment.isHeadless())
         val snapshot = interact { requests.read { it.openProject(OpenProject(root)) } }
         val target = snapshot.targets.single { it.ref.target == "course" }.ref
         val registration =
@@ -419,7 +788,7 @@ internal class IntellijContextualCreativeTest : IntellijSdkPlatformTestCase() {
                 registration,
             )
         val graph = interact { requests.query<PipelineGraph>(selection, SargaWorkflowServer::pipelineGraph) }
-        val stage = graph.nodes.single { it.id == "blender-reimport" }
+        val stage = graph.nodes.single { it.id == stageId }
         val exact = selection.copy(stageId = stage.id, graphRevision = graph.revision, grant = null)
         val subject =
             IntellijActionSubject(

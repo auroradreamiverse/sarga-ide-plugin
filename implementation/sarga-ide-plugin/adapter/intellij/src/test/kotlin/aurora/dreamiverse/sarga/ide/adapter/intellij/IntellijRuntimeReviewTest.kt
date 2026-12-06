@@ -210,6 +210,48 @@ internal class IntellijRuntimeReviewTest : IntellijSdkPlatformTestCase() {
         expectFailure("Sarga did not report Results for this run role.") { service.results(workflow()) }
     }
 
+    fun testCaptureRejectsAnUnboundBuildBeforeRequestingApproval() {
+        val noTarget = run.copy(build = build.copy(target = null))
+        val observation = checkpoint.copy(run = noTarget)
+        val noReview = TestDialogManager.setTestDialog { error("An unbound run cannot request a capture approval.") }
+        try {
+            val failure =
+                interact {
+                    runCatching { service.runtime("run.capture", candidate(workflow(noTarget, observation, trace))) }
+                }.exceptionOrNull()
+            assertTrue(failure is IllegalStateException)
+        } finally {
+            TestDialogManager.setTestDialog(noReview)
+        }
+    }
+
+    fun testCaptureRequiresAManagedRunBeforeReadingSavedEvidence() {
+        val inspection = IntellijRuntimeInspection(project.service(), project.service())
+        for (selection in listOf(null, run)) {
+            expectFailure("Select a managed SDK run to capture runtime evidence.") {
+                inspection.show(selection, target, capture = true)
+            }
+        }
+    }
+
+    fun testCancellingRuntimeInspectionWithoutAManagedRunLeavesSavedEvidenceUntouched() {
+        val inspection = IntellijRuntimeInspection(project.service(), project.service())
+        for (selection in listOf(null, run)) {
+            select("Sarga Runtime Inspection", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(listOf("Saved evidence"), labels)
+                labels.single()
+            }
+            interact { inspection.show(selection, target, capture = false) }
+        }
+    }
+
+    fun testOnlyTheCurrentCheckpointCanSupplyAReviewedCaptureChoice() {
+        val unrelated = trace.copy(reviewRevision = "replaced-trace-review")
+        expectFailure("The selected runtime capture changed. Open the current capture action.") {
+            service.runtime("run.capture", candidate(workflow(option = unrelated)))
+        }
+    }
+
     private fun decline(
         expected: String,
         action: suspend () -> Unit,
