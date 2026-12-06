@@ -375,6 +375,21 @@ class SdkMediaPresentationTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = ["passId", "profileId"])
+    fun refusesToOpenAnExactFrameWithoutTheSdkProductSelection(field: String) {
+        val row = fixture.page.items("items").single() as ObjectNode
+        row.remove(field)
+        val request =
+            if (field == "passId") fixture.request.copy(variant = null) else fixture.request.copy(profile = null)
+        fixture.replay.respond(QUERY, fixture.page)
+
+        assertThrows(IllegalStateException::class.java) {
+            presentation.preview(request, fixture.current, MediaRange("frames", 8, 9))
+        }
+        assertEquals(1L, fixture.replay.requestCount())
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = ["different timebase", "range selection"])
     fun neverOpensAnUnrealFrameByAnUnreviewedPosition(reason: String) {
         val row = fixture.page.items("items").single() as ObjectNode

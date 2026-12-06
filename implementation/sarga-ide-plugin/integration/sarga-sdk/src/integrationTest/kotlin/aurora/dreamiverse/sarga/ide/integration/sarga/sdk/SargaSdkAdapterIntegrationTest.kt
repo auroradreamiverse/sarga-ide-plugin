@@ -240,6 +240,25 @@ class SargaSdkAdapterIntegrationTest {
         }
     }
 
+    @Test
+    fun refusesNativeSourceAndBuildActionsForAModuleOutsideTheWorkspace() {
+        val project = Files.createDirectory(directory.resolve("course"))
+        val outside = Files.createDirectory(directory.resolve("other-course"))
+        val workspace = target().workspace.copy(root = project.toUri())
+        val selected = target().copy(workspace = workspace, module = ":editor", moduleRoot = outside.toUri())
+        val source = Files.writeString(outside.resolve("Course.sarga"), "package example\nclass CoursePlan")
+        val authored = SourceSnapshot(selected, source.toUri(), 1, Files.readString(source))
+
+        SargaSdkAdapter().use { adapter ->
+            val build = (adapter.actions(selected) as Result.Failure).diagnostics.single()
+            val launch = (adapter.nativeSourceEntry(authored, null) as Result.Failure).diagnostics.single()
+            assertEquals("sdk.build-actions", build.code)
+            assertEquals("sdk.native-source-entry", launch.code)
+            assertEquals("The Sarga module directory must be inside the open workspace.", build.message)
+            assertEquals(build.message, launch.message)
+        }
+    }
+
     private fun assertCaptureDenied(
         adapter: SargaSdkAdapter,
         run: RunRef,

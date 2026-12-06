@@ -1,7 +1,10 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -203,6 +206,125 @@ class SdkPublishedProjectTest {
             assertTrue(diagnostic.message.contains("published project target facts"))
         }
     }
+
+    @Test
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun reportsThePublishedModuleDirectoryThatNoLongerExists() {
+        val root = course()
+        Files.move(root.resolve("assets"), root.resolve("old-assets"))
+        SdkRequestReplay(root, "editor").use { replay ->
+            val result = SdkDeclaredTargets(replay.channel).read(SourceDialect.KOTLIN) as Result.Failure
+
+            val diagnostic = result.diagnostics.single()
+            assertEquals("sdk.project-declarations", diagnostic.code)
+            assertTrue(diagnostic.message.contains(root.resolve("assets").toString()))
+            assertEquals(0L, replay.requestCount())
+        }
+    }
+
+    @Test
+    fun keepsThePublishedComponentKindAndTheVerifiedArchiveOnBothDependencyScopes() {
+        val root = course()
+        val target = checkNotNull(SdkPublishedProject.open(root)).targets.last()
+        val libs = Files.createDirectory(root.resolve("libs"))
+        val archive = libs.resolve("court-geometry.jar")
+        val original = checkNotNull(javaClass.getResourceAsStream("/sdk-build-observations/plan.jar"))
+        original.use { Files.copy(it, archive) }
+        val facts = recordedFacts()
+        val library =
+            sdkIdeJson
+                .createObjectNode()
+                .put("id", "course.scenes:court-geometry:1")
+                .put("kind", "component")
+                .put("archivePath", "libs/court-geometry.jar")
+                .put("sha256", artefactDigest(archive))
+        facts.putArray("compileLibraries").add(library)
+        facts.putArray("runtimeLibraries").add(library)
+
+        val model = SdkDeclaredTargetFacts(root, target).model(targetRef(root, target), facts, available())
+
+        assertEquals(listOf("compile", "runtime"), model.dependencies.map { it.scope })
+        for (export in model.dependencies) {
+            assertEquals("moduleComponent", export.kind)
+            assertEquals(archive.toUri(), export.binary?.uri)
+            assertEquals(artefactDigest(archive), export.binary?.identity)
+        }
+    }
+
+    @ParameterizedTest
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    @ValueSource(strings = ["absolute", "sibling", "linked"])
+    fun rejectsPublishedSourceRootsThatEscapeTheOwningModule(locator: String) {
+        val root = course()
+        val target = checkNotNull(SdkPublishedProject.open(root)).targets.last()
+        val shared = Files.createDirectory(root.resolve("shared"))
+        val facts = recordedFacts()
+        val source = facts.withArray("sourceSets").first() as ObjectNode
+        val path =
+            when (locator) {
+                "absolute" -> {
+                    target.directory.resolve("src/main/sarga").toString()
+                }
+
+                "sibling" -> {
+                    "../shared"
+                }
+
+                else -> {
+                    Files.createSymbolicLink(target.directory.resolve("shared"), shared)
+                    "shared/scene"
+                }
+            }
+        source.put("sargaRoot", path)
+
+        val denied =
+            assertThrows(IllegalArgumentException::class.java) {
+                SdkDeclaredTargetFacts(root, target).model(targetRef(root, target), facts, available())
+            }
+
+        val message = if (locator == "linked") "path linked outside" else "path outside"
+        assertTrue(denied.message.orEmpty().contains(message))
+    }
+
+    @Test
+    fun rejectsAnUnknownPublishedDependencyKindBeforeOfferingAnAttachment() {
+        val root = course()
+        val target = checkNotNull(SdkPublishedProject.open(root)).targets.last()
+        val facts = recordedFacts()
+        facts
+            .putArray("compileLibraries")
+            .addObject()
+            .put("id", "course:unknown")
+            .put("kind", "native-object")
+
+        val denied =
+            assertThrows(IllegalStateException::class.java) {
+                SdkDeclaredTargetFacts(root, target).model(targetRef(root, target), facts, available())
+            }
+
+        assertEquals("Sarga returned an unknown declared dependency kind.", denied.message)
+    }
+
+    private fun recordedFacts(): ObjectNode =
+        checkNotNull(javaClass.getResourceAsStream("/sdk-runtime-replies/course-capability-pages.json")).use {
+            sdkIdeJson.readTree(it).first().required("projectFacts") as ObjectNode
+        }
+
+    private fun targetRef(
+        root: Path,
+        target: SdkPublishedTarget,
+    ): TargetRef =
+        TargetRef(
+            WorkspaceRef("course", root.toUri(), 1),
+            target.module,
+            target.name,
+            root.resolve("sarga").toString(),
+            "course-graph",
+            SourceDialect.KOTLIN,
+            target.directory.toUri(),
+        )
+
+    private fun available(): CapabilitySet = CapabilitySet(setOf("editor.analyze"), emptyMap(), "course-facts")
 
     private fun course(): Path {
         val root = temporary.toRealPath()

@@ -15,6 +15,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -76,6 +78,38 @@ class SdkAuthoredSourceDeclarationTest {
     }
 
     @ParameterizedTest
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    @ValueSource(strings = ["run entry", "pipeline binding"])
+    fun preservesTheSdkOutlineDenialWhenAClassificationCannotBeProved(action: String) {
+        val course = course()
+        val root = Path.of(course.workspace.root)
+        publish(
+            course,
+            """
+            {
+              "operations":[${operation("example.CoursePlan")}],
+              "pipelines":[{"id":":course-review","models":{"course":{"target":":course"}}}]
+            }
+            """.trimIndent(),
+        )
+        SdkRequestReplay(root, "course").use { replay ->
+            val source = source(replay.target, "src/main/sarga/example/Course.sarga")
+            replay.announceSession("recorded-course-outline")
+            replay.fail("editor.analyze", "EDITOR_GRAPH_CHANGED")
+            val result =
+                if (action == "run entry") {
+                    SdkSourceRunEntries(replay.channel).read(source, null)
+                } else {
+                    SdkSourcePipelineUses(replay.channel).read(source, null, ownsSource = true)
+                }
+
+            assertDiagnostic("EDITOR_GRAPH_CHANGED", result)
+            assertEquals(1L, replay.requestCount())
+            assertEquals(listOf("outline"), replay.payload(0).strings("topics"))
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = ["example..CoursePlan", "example.3Course", "example.Course/Plan", "example.Course Plan"])
     fun refusesToPassAnInvalidPublishedClassNameToEditorNavigation(name: String) {
         val course = course()
@@ -88,7 +122,7 @@ class SdkAuthoredSourceDeclarationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["duplicate task", "qualified local id", "nonarray operations"])
+    @ValueSource(strings = ["duplicate task", "qualified local id", "nonarray operations", "unqualified owner"])
     fun rejectsAnInvalidPublishedRunSelection(reason: String) {
         val course = course()
         val source = source(course, "src/main/sarga/example/Course.sarga")
@@ -97,6 +131,7 @@ class SdkAuthoredSourceDeclarationTest {
             when (reason) {
                 "duplicate task" -> "[$registered,$registered]"
                 "qualified local id" -> "[${operation("example.CoursePlan", task = ":course-play")}]"
+                "unqualified owner" -> "[${registered.replace("\"projectPath\":\":\"", "\"projectPath\":\"course\"")}]"
                 else -> "{}"
             }
         publish(course, """{"operations":$operations}""")

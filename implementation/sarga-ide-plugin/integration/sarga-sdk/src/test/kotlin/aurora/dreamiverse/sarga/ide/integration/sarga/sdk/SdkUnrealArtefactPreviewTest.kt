@@ -189,6 +189,7 @@ class SdkUnrealArtefactPreviewTest {
     @CsvSource(
         "unreal-cooked-file,Unreal cooked file",
         "unreal-symbols,Native debug symbols",
+        "sarga.unreal.content-bundle,",
         "unmappedFormat,",
     )
     fun usesTheRetainedReceiptFormatWhenTheSavedSuffixHasNoKnownPreview(
