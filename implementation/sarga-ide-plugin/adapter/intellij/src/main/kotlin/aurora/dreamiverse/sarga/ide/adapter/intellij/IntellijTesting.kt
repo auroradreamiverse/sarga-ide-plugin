@@ -239,13 +239,31 @@ internal class IntellijTesting(
 
     suspend fun retry(file: VirtualFile?) {
         val target = projects.activeTarget(file) ?: return
-        val current = outcomes[target].orEmpty().filter { it.status == "failed" || it.status == "cancelled" }
-        val choices = if (current.isNotEmpty()) current else selectRetainedMatrix(target) ?: return
+        val current = outcomes[target].orEmpty().filter { it.status in retryable }
+        val choices =
+            if (current.isNotEmpty()) {
+                current
+            } else {
+                selectRetainedMatrix(target)?.filter {
+                    it.status in
+                        retryable
+                }
+                    ?: return
+            }
         check(choices.isNotEmpty()) { "This matrix has no retryable failed or interrupted cells." }
-        requests
-            .choose("Retry Sarga Test Cell", choices) { choice ->
+        val selected =
+            requests.choose("Retry Sarga Test Cell", choices) { choice ->
                 listOfNotNull(choice.test.id, choice.destination.id, choice.native?.roleId).joinToString(" · ")
-            }?.let { reviewRetry(target, it) }
+            } ?: return
+        val subject = IntellijActionSubject(workflow = IntellijWorkflowSelection(testResult = selected))
+        val currentActions = requests.actionContext(IntellijActionSelection(subject, target.workspace))
+        val retry = currentActions.actions.singleOrNull { it.id == "test.retry" }
+        retry?.diagnostic?.let { error(it.description()) }
+        val candidate =
+            checkNotNull(retry?.candidates?.singleOrNull()) {
+                "Sarga no longer offers a retry for the selected test cell."
+            }
+        contextual("test.retry", candidate)
     }
 
     private suspend fun selectRetainedMatrix(target: TargetRef): List<TestCaseResult>? {
@@ -263,6 +281,7 @@ internal class IntellijTesting(
         target: TargetRef,
         choice: TestCaseResult,
     ) {
+        check(choice.status in retryable) { "Select a failed or interrupted Sarga test cell." }
         val detail =
             listOfNotNull(
                 choice.test.id,
@@ -351,7 +370,8 @@ internal class IntellijTesting(
         }
     }
 
-    private suspend fun show(
+    /** Presents the SDK outcome and retains its exact cells for the IDE retry action. */
+    suspend fun show(
         test: TestCaseRef,
         destinations: List<RunDestination>,
         result: TestRunResult,
@@ -454,6 +474,7 @@ internal class IntellijTesting(
     }
 
     companion object {
+        private val retryable = setOf("failed", "skipped", "cancelled", "not-run", "unreported", "observed")
         private val actions =
             setOf("test.run", "test.run-case", "test.run-suite", "test.results", "test.compare", "test.retry")
 

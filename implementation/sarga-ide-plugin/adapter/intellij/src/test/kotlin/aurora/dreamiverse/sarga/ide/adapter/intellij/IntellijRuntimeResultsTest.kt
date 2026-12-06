@@ -4,6 +4,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunReview
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRuntimeBinding
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -288,6 +290,202 @@ internal class IntellijRuntimeResultsTest : IntellijSdkPlatformTestCase() {
             present(selected, IntellijContextRunResults(null, null, emptyList(), emptyList(), emptyList(), false))
             assertTrue(displayedReceipts(window).isEmpty())
             assertTrue(description(window).contains("Sarga returned no retained outputs or logs for this role."))
+        }
+
+    fun testReopeningResultsForAReviewedNativeRoleDoesNotMistakeItsBuildReceiptsForCaptures() =
+        withResults { window ->
+            val saved = installedReceipts()
+            val descriptor = saved.single { it.metadata["stageId"] == "descriptor" }.ref
+            val owner = checkNotNull(descriptor.target)
+            val reviewed =
+                SdkRunReview(
+                    "former-course",
+                    "old-owner",
+                    owner.sdk,
+                    owner.graphFingerprint,
+                    "course-plan",
+                    "old-plan",
+                    descriptor.identity,
+                )
+            val binding = SdkRuntimeBinding(descriptor.identity, "desktop-packaged", "editor", "/Game/Course")
+            val role =
+                run.copy(
+                    build = descriptor,
+                    sdkReview = reviewed,
+                    nativeBinding = binding,
+                    nativeRunId = "retired-native-run",
+                    nativeOperationId = null,
+                )
+            present(
+                role,
+                IntellijContextRunResults(null, OperationPhase.COMPLETED, emptyList(), emptyList(), emptyList(), false),
+            )
+            assertEmpty(displayedReceipts(window))
+            assertTrue(description(window).contains("Sarga returned no retained outputs or logs for this role."))
+            assertFalse(description(window).contains(descriptor.uri.toString()))
+        }
+
+    fun testSavedBuildRoleCanShowItsMatchingOperationWithoutTreatingOtherReceiptsAsRuntimeEvidence() =
+        withResults { window ->
+            val allSaved = installedReceipts()
+            val descriptor = allSaved.single { it.metadata["stageId"] == "descriptor" }.ref
+            val owner = checkNotNull(descriptor.target)
+            val operation = checkNotNull(descriptor.nativeOperationId)
+            val reviewed =
+                SdkRunReview(
+                    "course-old",
+                    "host-old",
+                    owner.sdk,
+                    owner.graphFingerprint,
+                    "old-plan",
+                    "old-revision",
+                    descriptor.identity,
+                )
+            val role =
+                run.copy(
+                    build = descriptor,
+                    sdkReview = reviewed,
+                    nativeRunId = "no-live-role",
+                    nativeOperationId = operation,
+                )
+            present(
+                role,
+                IntellijContextRunResults(
+                    operation,
+                    OperationPhase.COMPLETED,
+                    emptyList(),
+                    emptyList(),
+                    emptyList(),
+                    false,
+                ),
+            )
+            assertEquals(listOf(descriptor), displayedReceipts(window))
+            assertTrue(description(window).contains("SDK operation · $operation"))
+            assertFalse(description(window).contains("no retained outputs"))
+        }
+
+    fun testManagedRoleInventoryFailureKeepsTheOriginalLocalRunEvidenceVisible() =
+        withResults { window ->
+            val expired = target.copy(workspace = target.workspace.copy(root = URI("file:///retired-course/")))
+            val ref = build.copy(target = expired)
+            val exactLog = receipt("Course.log", "reviewed-log").copy(target = expired)
+            val managed =
+                run.copy(
+                    build = ref,
+                    sdkReview =
+                        SdkRunReview(
+                            "previous-session",
+                            "prior-generation",
+                            expired.sdk,
+                            expired.graphFingerprint,
+                            "prior-plan",
+                            "prior-revision",
+                            ref.identity,
+                        ),
+                    nativeRunId = "course-old",
+                    nativeOperationId = null,
+                )
+            present(
+                managed,
+                IntellijContextRunResults(
+                    null,
+                    OperationPhase.FAILED,
+                    emptyList(),
+                    listOf(exactLog),
+                    emptyList(),
+                    false,
+                ),
+            )
+            assertEquals(listOf(exactLog), displayedReceipts(window))
+            val notes = description(window)
+            assertTrue(notes.contains("Status · failed"))
+            assertTrue(notes.contains("Sarga did not report a separate native operation for this role."))
+            assertFalse(notes.contains("Sarga returned no retained outputs or logs for this role."))
+        }
+
+    fun testAttachedSessionWithoutNativeRunIdDoesNotStartANativeReceiptSearch() =
+        withResults { window ->
+            val selected =
+                run.copy(
+                    sdkReview =
+                        SdkRunReview(
+                            "retained-session",
+                            "host",
+                            target.sdk,
+                            target.graphFingerprint,
+                            "plan",
+                            "revision",
+                            build.identity,
+                        ),
+                    nativeRunId = null,
+                    nativeOperationId = null,
+                )
+            val exactLog = root.resolve("logs/runtime-probe.log")
+            present(
+                selected,
+                IntellijContextRunResults(
+                    null,
+                    OperationPhase.REUSED,
+                    emptyList(),
+                    emptyList(),
+                    listOf(exactLog),
+                    false,
+                ),
+            )
+            assertEmpty(displayedReceipts(window))
+            assertTrue(
+                description(window).contains("Run · ${selected.id} · ${selected.role} · ${selected.destinationId}"),
+            )
+            assertTrue(description(window).contains("Status · reused"))
+            assertTrue(description(window).contains("Live log · $exactLog"))
+            assertFalse(description(window).contains("Sarga returned no retained outputs or logs for this role."))
+        }
+
+    fun testRunResultLabelDoesNotCollapseTwoRolesUsingTheSameDestination() =
+        withResults { window ->
+            val first = run.copy(role = "editor", destinationId = "desktop-packaged")
+            val second = first.copy(id = "course-network-world", role = "server")
+            val firstLog = root.resolve("logs/editor.log")
+            val secondLog = root.resolve("logs/server.log")
+            for ((role, uri) in listOf(first to firstLog, second to secondLog)) {
+                present(
+                    role,
+                    IntellijContextRunResults(
+                        null,
+                        OperationPhase.RUNNING,
+                        emptyList(),
+                        emptyList(),
+                        listOf(uri),
+                        false,
+                    ),
+                )
+                assertEquals("Sarga Run Results · ${role.role}", window.contentManager.selectedContent?.displayName)
+                val notes = description(window)
+                assertTrue(notes.contains("Run · ${role.id} · ${role.role} · ${role.destinationId}"))
+                assertEquals(listOf("Live log · $uri"), notes.lines().filter { it.startsWith("Live log · ") })
+            }
+        }
+
+    fun testDuplicateOutputAndLogEvidenceUseOneReceiptWhenTheExactDigestMatches() =
+        withResults { window ->
+            val first = receipt("course-current.log", "same-local-receipt")
+            val revised =
+                first.copy(
+                    uri = root.resolve("reconciled/course-current.log"),
+                    identity = "current-log-footprint",
+                )
+            val evidence =
+                IntellijContextRunResults(
+                    null,
+                    OperationPhase.COMPLETED,
+                    listOf(first),
+                    listOf(first, revised, revised),
+                    emptyList(),
+                    false,
+                )
+            present(run, evidence)
+            assertEquals(listOf(first, revised), displayedReceipts(window))
+            assertFalse(description(window).contains("no retained outputs"))
         }
 
     private fun installedReceipts(): List<ArtefactView> {

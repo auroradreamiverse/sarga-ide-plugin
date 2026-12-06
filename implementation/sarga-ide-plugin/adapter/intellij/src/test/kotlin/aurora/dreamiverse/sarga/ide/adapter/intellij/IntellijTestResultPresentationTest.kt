@@ -1,17 +1,25 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeTestAssertion
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeTestCell
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.execution.testframework.sm.runner.SMTestProxy
+import com.intellij.execution.testframework.sm.runner.ui.SMTRunnerConsoleView
+import com.intellij.execution.ui.RunContentDescriptor
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
@@ -177,6 +185,131 @@ internal class IntellijTestResultPresentationTest : IntellijSdkPlatformTestCase(
                 TestDialogManager.setTestDialog(previous)
             }
         }
+
+    fun testNativeConsoleShowsReportedDurationAndAssertionFailureForTheExactRole() {
+        val root = reportedConsole(listOf(exact))
+        val cell = root.children.single()
+        assertTrue(cell.isDefect)
+        assertFalse(cell.isInProgress)
+        assertEquals("beacon-position · desktop-packaged · client", cell.name)
+        assertEquals(212L, cell.duration)
+        assertTrue(cell.errorMessage.orEmpty().contains("TEST_CELL_FAILED: The beacon moved after opening the course."))
+    }
+
+    fun testNativeConsoleKeepsSuccessfulAndFailedDestinationsSeparate() {
+        val native = checkNotNull(exact.native)
+        val server = destination.copy(id = "desktop-dedicated-server")
+        val passed =
+            exact.copy(
+                destination = server,
+                status = "passed",
+                diagnostics = emptyList(),
+                native =
+                    native.copy(
+                        cellId = "position-server",
+                        roleId = "server",
+                        assertions = listOf(NativeTestAssertion("position", true, "x = 0")),
+                    ),
+            )
+        val cells = reportedConsole(listOf(exact, passed)).children.associateBy { it.name }
+        assertEquals(2, cells.size)
+        assertTrue(cells.getValue("beacon-position · desktop-packaged · client").isDefect)
+        assertTrue(cells.getValue("beacon-position · desktop-dedicated-server · server").isPassed)
+    }
+
+    fun testNativeConsoleShowsADefaultFailureWhenTheSdkProvidesNoDiagnostic() {
+        val cell = reportedConsole(listOf(exact.copy(diagnostics = emptyList()))).children.single()
+        assertTrue(cell.isDefect)
+        assertTrue(cell.errorMessage.orEmpty().contains("Sarga reported a failed assertion."))
+    }
+
+    fun testNativeConsoleDistinguishesInfrastructureErrorsFromAssertionFailures() {
+        val broken =
+            exact.copy(
+                status = "error",
+                diagnostics = emptyList(),
+                native = null,
+            )
+        val cell = reportedConsole(listOf(broken)).children.single()
+        assertTrue(cell.isDefect)
+        assertTrue(cell.errorMessage.orEmpty().contains("Sarga reported a test infrastructure failure."))
+        assertEquals("beacon-position · desktop-packaged", cell.name)
+    }
+
+    fun testNativeConsoleKeepsCancelledCellsInterrupted() {
+        val cancelled = exact.copy(status = "cancelled", diagnostics = emptyList(), native = null)
+        val cell = reportedConsole(listOf(cancelled)).children.single()
+        assertTrue(cell.isInterrupted)
+        assertFalse(cell.isPassed)
+    }
+
+    fun testNativeConsoleSeparatesSkippedAndObservedCellsFromPassingAssertions() {
+        val skipped = exact.copy(status = "skipped", diagnostics = emptyList(), native = null)
+        val observed = skipped.copy(status = "observed", destination = destination.copy(id = "desktop-observation"))
+        val cells = reportedConsole(listOf(skipped, observed)).children
+        assertEquals(
+            listOf("beacon-position · desktop-packaged", "beacon-position · desktop-observation"),
+            cells.map {
+                it.name
+            },
+        )
+        assertTrue(cells.all { it.isIgnored && !it.isPassed && !it.isInProgress })
+    }
+
+    fun testNativeConsolePreservesEveryReviewedDestinationWhenTheSdkReturnsNoCells() {
+        val other = destination.copy(id = "desktop-cross-check")
+        val root = reportedConsole(emptyList(), destinations = listOf(destination, other))
+        assertEquals(
+            listOf(
+                "beacon-position · desktop-packaged",
+                "beacon-position · desktop-cross-check",
+            ),
+            root.children.map {
+                it.name
+            },
+        )
+        assertTrue(root.children.all { it.isIgnored && !it.isPassed })
+    }
+
+    fun testEmptyGradleOutcomeRemainsUnreportedInTheLocalRunner() {
+        val root = reportedConsole(emptyList(), destinations = emptyList())
+        val child = root.children.single()
+        assertEquals("beacon-position · Local Gradle", child.name)
+        assertTrue(child.isIgnored)
+        assertFalse(child.isPassed)
+    }
+
+    fun testRunnerKeepsTheAuthoredTestSourceAcrossNativeOutcomeUpdates() {
+        val source = SourceSpan(target.workspace.root.resolve("src/test/sarga/Course.sarga"), 9, Range(48, 63))
+        val declared = test.copy(source = source)
+        val report = exact.copy(test = declared)
+        val cell = reportedConsole(listOf(report), test = declared).children.single()
+        assertEquals(source.uri.toString(), cell.locationUrl)
+        assertTrue(cell.isDefect)
+    }
+
+    private fun reportedConsole(
+        results: List<TestCaseResult>,
+        destinations: List<RunDestination> = listOf(destination),
+        test: TestCaseRef = this.test,
+    ): SMTestProxy {
+        val consoles = mutableListOf<RunContentDescriptor>()
+        captureRunConsoles { consoles += it }
+        val request =
+            TestRunRequest(
+                listOf(test),
+                results.firstOrNull()?.build,
+                destinations,
+                ActionGrant(target.workspace, "testing.run", true, target.graphFingerprint, "Review CourseSmoke"),
+            )
+        val snapshot = TestRunResult("beacon-test-9", request, results, diagnostics = exact.diagnostics)
+        interact { testing.show(test, destinations, snapshot, retry = null) }
+        val console = consoles.single()
+        assertEquals("Sarga Tests · ${test.suite}", console.displayName)
+        val root = (console.executionConsole as SMTRunnerConsoleView).resultsViewer.testsRootNode
+        assertFalse(root.isInProgress)
+        return root
+    }
 
     private fun candidate(
         result: TestCaseResult? = null,

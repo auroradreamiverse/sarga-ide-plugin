@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRange
@@ -405,6 +406,177 @@ internal class IntellijSavedMediaReviewTest : IntellijSdkPlatformTestCase() {
                 assertNotNull(failure { media.openNative(bundle) })
             }
         }
+    }
+
+    fun testApprovedRenderRangeBindsTheExactPassProfileGrantAndOption() {
+        val scene = retainedScene()
+        val option = renderChoice()
+        val reviewed = option.copy(review = MediaReview("signed-render-option", option.revision))
+        val selected = scene.copy(firstFrame = 0, lastFrame = 0, renderChoice = option)
+        withApproval({ prompt ->
+            assertTrue(prompt.contains(scene.source.identity))
+            assertTrue(prompt.contains("from 0 through 0"))
+            Messages.YES
+        }) {
+            val result = checkNotNull(interact { media.approveRenderRange(selected, reviewed) })
+            assertEquals(reviewed, result.renderChoice)
+            assertEquals(option.pass, result.variant)
+            assertEquals(option.profile, result.profile)
+            assertEquals(scene.source, result.source)
+            assertEquals(0L, result.firstFrame)
+            assertEquals(0L, result.lastFrame)
+            val grant = checkNotNull(result.grant)
+            assertEquals("media.render", grant.action)
+            assertEquals(scene.target.workspace, grant.workspace)
+        }
+    }
+
+    fun testMissingRenderProductUsesTheSdkPrerequisiteInsteadOfOfferingARange() {
+        val scene = retainedScene()
+        val option = renderChoice()
+        val required =
+            Diagnostic(
+                "RENDER_ENGINE_REQUIRED",
+                "error",
+                "Register the profile that produced the saved scene.",
+                null,
+                null,
+                null,
+            )
+        withInput({ error("An unavailable product must not request frames: $it") }) {
+            withApproval({ error("An unavailable product must not request approval: $it") }) {
+                assertEquals(
+                    required.message,
+                    failure { media.selectRenderRange(scene, listOf(option.copy(prerequisites = listOf(required)))) },
+                )
+            }
+        }
+    }
+
+    fun testProductsWithoutRangesRemainUnavailableEvenWhenTheProfileIsCurrent() {
+        val scene = retainedScene()
+        val option = renderChoice()
+        withInput({ error("No declared frames may be inferred: $it") }) {
+            for (options in listOf(emptyList(), listOf(option.copy(ranges = emptyList())))) {
+                assertEquals(
+                    "The selected source has no declared render products.",
+                    failure { media.selectRenderRange(scene, options) },
+                )
+            }
+        }
+    }
+
+    fun testOnlyTheCurrentProductWithDeclaredIntervalsCanReachRangeSelection() {
+        val scene = retainedScene()
+        val option = renderChoice()
+        val missing = Diagnostic("BLENDER_SETUP", "error", "Resolve the Blender profile.", null, null, null)
+        val blocked = option.copy(id = "prior-review", product = "blocked-preview", prerequisites = listOf(missing))
+        val empty = option.copy(id = "empty-review", product = "empty-preview", ranges = emptyList())
+        val pinned = scene.copy(firstFrame = 0, lastFrame = 0)
+        select("Sarga Render Product and Profile") { labels ->
+            assertTrue(labels.single().startsWith("${option.product} · ${option.profile}"))
+            labels.single()
+        }
+        withInput({ error("The exact existing interval requires no input: $it") }) {
+            assertEquals(
+                pinned.copy(renderChoice = option),
+                interact {
+                    media.selectRenderRange(pinned, listOf(blocked, option, empty))
+                },
+            )
+        }
+    }
+
+    fun testLegacyRenderChoiceWithoutProductIdLabelsThePassAndKeepsItsProfile() {
+        val scene = retainedScene()
+        val legacy = renderChoice().copy(pass = "beauty", product = null)
+        val selected = scene.copy(firstFrame = 0, lastFrame = 0)
+        select("Sarga Render Product and Profile") { labels ->
+            labels.single { it.startsWith("beauty · ${legacy.profile}") }
+        }
+        val interval = checkNotNull(interact { media.selectRenderRange(selected, listOf(legacy)) })
+        val reviewed = legacy.copy(review = MediaReview("pass-only", legacy.revision))
+        withApproval({ prompt ->
+            assertTrue(prompt.contains("product beauty, profile ${legacy.profile}"))
+            Messages.YES
+        }) {
+            val approved = checkNotNull(interact { media.approveRenderRange(interval, reviewed) })
+            assertEquals("beauty", approved.variant)
+            assertEquals(legacy.profile, approved.profile)
+            assertEquals(reviewed.review, approved.renderChoice?.review)
+        }
+    }
+
+    fun testEachDeclaredRenderRangeMustContainTheWholeReviewedInterval() {
+        val scene = retainedScene()
+        val qualified = renderChoice().copy(ranges = listOf(MediaRange("frames", 0, 3), MediaRange("frames", 5, 8)))
+        val pinned = scene.copy(renderChoice = qualified)
+        for ((first, last) in listOf(0L to 2L, 1L to 1L, 5L to 7L, 7L to 7L)) {
+            val expected = pinned.copy(firstFrame = first, lastFrame = last)
+            assertEquals(expected, interact { media.selectRenderRange(expected, listOf(qualified)) })
+        }
+        for ((first, last) in listOf(2L to 5L, 3L to 4L, 0L to 7L, 7L to 8L)) {
+            assertEquals(
+                "Enter a frame interval within the selected render product's ranges.",
+                failure {
+                    media.selectRenderRange(pinned.copy(firstFrame = first, lastFrame = last), listOf(qualified))
+                },
+            )
+        }
+    }
+
+    fun testPartiallyPinnedFrameRangeRequiresOneCompleteInterval() {
+        val scene = retainedScene()
+        val option = renderChoice()
+        val qualified = option.copy(ranges = listOf(MediaRange("frames", 10, 13), MediaRange("frames", 24, 27)))
+        for (incomplete in listOf(scene.copy(firstFrame = 10), scene.copy(lastFrame = 26))) {
+            withInput({ prompt ->
+                assertEquals("Choose an interval within 10:12, 24:26", prompt)
+                " 24 : 26 "
+            }) {
+                val selected =
+                    interact { media.selectRenderRange(incomplete.copy(renderChoice = qualified), listOf(qualified)) }
+                assertEquals(incomplete.copy(firstFrame = 24, lastFrame = 26, renderChoice = qualified), selected)
+            }
+        }
+    }
+
+    fun testUnqualifiedSceneHandoffKeepsTheSdkReasonAndDoesNotRequestApproval() {
+        val scene = retainedScene()
+        assertNull(interact { media.storyboardHandoff(scene) })
+        val result =
+            interact {
+                runCatching {
+                    requests.query<MediaHandoffPlan>(
+                        MediaHandoffSelection(scene.source, null),
+                        SargaWorkflowServer::mediaHandoff,
+                    )
+                }
+            }
+        val expected =
+            result.exceptionOrNull()?.message ?: result
+                .getOrThrow()
+                .prerequisites
+                .firstOrNull()
+                ?.message
+                ?: "Sarga has no qualified native application for this selection."
+        withInput({ error("A whole scene handoff must not ask for a frame: $it") }) {
+            withApproval({ error("An unqualified scene requested approval: $it") }) {
+                assertEquals(expected, failure { media.openNative(scene) })
+            }
+        }
+    }
+
+    fun testAChangedRenderReceiptFailsBeforeAnEditorCanExposeItsRangePicker() {
+        val scene = retainedScene()
+        val substituted = scene.copy(source = scene.source.copy(identity = "0".repeat(64)))
+        val before = interact { readSavedArtefacts(requests, scene.target) }.map { it.ref }.toSet()
+        withInput({ error("A changed receipt requested a frame interval: $it") }) {
+            withApproval({ error("A changed receipt requested render approval: $it") }) {
+                assertNotNull(failure { media.render(substituted) })
+            }
+        }
+        assertEquals(before, interact { readSavedArtefacts(requests, scene.target) }.map { it.ref }.toSet())
     }
 
     private fun renderChoice(): MediaRenderChoice {

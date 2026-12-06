@@ -275,6 +275,176 @@ internal class IntellijStoryboardPlaybackTest : IntellijSdkPlatformTestCase() {
         }
     }
 
+    fun testDirectSavedUnrealFrameReopensEachBundleMemberAtItsPublishedPosition() {
+        val evidence = environmentPath("SARGA_INTELLIJ_PLAYBACK_EVIDENCE")
+        val (_, board) = savedArrival(evidence)
+        val shot = board.shots.single { it.id == "arrival" }
+        val attachments = IntellijStoryboardPlayback.attachments(board, shot).associateBy { it.source.receiptId }
+        val media = IntellijMediaViews(requests, project.service())
+        for (file in listOf("04-media.frames.open.jsonl", "06-media.frames.open.jsonl")) {
+            val result = wire(evidence.resolve(file)).getAsJsonObject("result")
+            val id = result.getAsJsonObject("bundle").get("receiptId").asString
+            val attachment = attachments.getValue(id)
+            val track = savedFrameTrack(board, attachment)
+            assertEquals(8L, track.clock.start)
+            val frame = interact { media.savedStoryboardFrame(track, 8) }
+            val path = Path.of(checkNotNull(frame.image).description)
+            assertTrue(path.startsWith(Path.of(attachment.source.uri)))
+            assertTrue(path.fileName.toString().endsWith(".png"))
+            assertTrue(frame.status.startsWith("Frame 8 · "))
+            assertEquals(frame.status.substringAfter(" · "), storyboardFileDigest(path))
+        }
+    }
+
+    fun testUnrealFrameOutsideItsBundleCannotFallBackToABlenderOrdinal() {
+        val evidence = environmentPath("SARGA_INTELLIJ_PLAYBACK_EVIDENCE")
+        val (_, board) = savedArrival(evidence)
+        val shot = board.shots.single { it.id == "arrival" }
+        val media = IntellijMediaViews(requests, project.service())
+        for (attachment in IntellijStoryboardPlayback.attachments(board, shot)) {
+            val track = savedFrameTrack(board, attachment)
+            for (position in listOf(0L, 7L, 9L, Long.MAX_VALUE)) {
+                val failure = interact { runCatching { media.savedStoryboardFrame(track, position) }.exceptionOrNull() }
+                assertEquals("Frame $position is outside the saved intervals.", failure?.message)
+            }
+        }
+    }
+
+    fun testShotAttachmentsRequireTheFullReceiptPinEvenWhenBothMediaOutputsShareTheShot() {
+        val evidence = environmentPath("SARGA_INTELLIJ_PLAYBACK_EVIDENCE")
+        val (_, board) = savedArrival(evidence)
+        val shot = board.shots.single { it.id == "arrival" }
+        val attachments = IntellijStoryboardPlayback.attachments(board, shot)
+        assertEquals(2, attachments.size)
+        val original = attachments.first()
+        val alternative = attachments.last()
+        val pin = original.evidence.content
+        for (changed in listOf(
+            pin.copy(receiptId = alternative.source.receiptId),
+            pin.copy(digest = alternative.source.identity),
+            pin.copy(uri = alternative.source.uri),
+            pin.copy(format = "sarga.blender.rendered-frame-files"),
+        )) {
+            val candidate =
+                shot.copy(savedPreviews = listOf(original.evidence.copy(content = changed), alternative.evidence))
+            assertEquals(listOf(alternative), IntellijStoryboardPlayback.attachments(board, candidate))
+        }
+    }
+
+    fun testPreviousBoardOrForeignShotPreviewIsKeptOutOfThePlaybackPicker() {
+        val evidence = environmentPath("SARGA_INTELLIJ_PLAYBACK_EVIDENCE")
+        val (_, board) = savedArrival(evidence)
+        val shot = board.shots.single { it.id == "arrival" }
+        val attachments = IntellijStoryboardPlayback.attachments(board, shot)
+        assertEquals(2, attachments.size)
+        val pinned = attachments.first().evidence
+        for (replaced in listOf(
+            pinned.copy(availability = "stale"),
+            pinned.copy(boardRevision = "previous-arrival-board"),
+            pinned.copy(shotId = "another-shot"),
+            pinned.copy(boardId = "another-arrival-board"),
+        )) {
+            val selection = shot.copy(savedPreviews = listOf(replaced, attachments.last().evidence))
+            assertEquals(listOf(attachments.last()), IntellijStoryboardPlayback.attachments(board, selection))
+        }
+    }
+
+    fun testLegacyPreviewWithoutAFormatStillRequiresReceiptDigestAndUriEquality() {
+        val evidence = environmentPath("SARGA_INTELLIJ_PLAYBACK_EVIDENCE")
+        val (_, board) = savedArrival(evidence)
+        val shot = board.shots.single { it.id == "arrival" }
+        val known = IntellijStoryboardPlayback.attachments(board, shot).first()
+        val legacy = known.evidence.copy(content = known.evidence.content.copy(format = null))
+        val selected = shot.copy(savedPreviews = listOf(legacy))
+        assertEquals(listOf(known.source), IntellijStoryboardPlayback.attachments(board, selected).map { it.source })
+        val changed = known.source.copy(identity = "superseded-digest")
+        assertEmpty(IntellijStoryboardPlayback.attachments(board, selected.copy(media = listOf(changed))))
+    }
+
+    fun testAChangedSavedAttachmentProfileShowsAnUnavailablePreviewWithoutSwappingBundles() {
+        val evidence = environmentPath("SARGA_INTELLIJ_PLAYBACK_EVIDENCE")
+        val (_, board) = savedArrival(evidence)
+        val shot = board.shots.single { it.id == "arrival" }
+        val original = IntellijStoryboardPlayback.attachments(board, shot).first()
+        val changed = original.evidence.copy(profileId = "another-unreal-profile")
+        val selected = shot.copy(media = listOf(original.source), savedPreviews = listOf(changed))
+        val owner = checkNotNull(original.source.target ?: board.board.target)
+        val query = MediaRequest(owner, original.source, null, null, null, null, null)
+        val saved = interact { IntellijMediaViews(requests, project.service()).savedStoryboardMedia(query) }
+        assertFalse(saved.profile == changed.profileId)
+        val expected =
+            saved.diagnostics.firstOrNull()?.description() ?: "The saved preview has no verified frame interval."
+        withWindow { window ->
+            interact {
+                IntellijStoryboardPlayback(
+                    requests,
+                    project.service(),
+                ).open(board.copy(shots = listOf(selected)), selected, chooseMedia = true)
+            }
+            val current = checkNotNull(window.contentManager.selectedContent)
+            assertEquals(shot.title, current.displayName)
+            assertNull(UIUtil.findComponentOfType(current.component, JSlider::class.java))
+            assertTrue(notes(window), notes(window).contains(expected))
+            assertTrue(notes(window).contains(checkNotNull(original.source.receiptId)))
+        }
+    }
+
+    fun testEmptySavedPreviewSelectionExplainsItWithoutOpeningTheOtherShotsMedia() {
+        val evidence = environmentPath("SARGA_INTELLIJ_PLAYBACK_EVIDENCE")
+        val (_, board) = savedArrival(evidence)
+        val shot = board.shots.single { it.id == "arrival" }
+        val unpublished = shot.copy(media = emptyList(), savedPreviews = emptyList())
+        withWindow { window ->
+            interact {
+                IntellijStoryboardPlayback(
+                    requests,
+                    project.service(),
+                ).open(board, unpublished, chooseMedia = true)
+            }
+            val current = checkNotNull(window.contentManager.selectedContent)
+            assertEquals(shot.title, current.displayName)
+            assertTrue(notes(window).contains("No current playable media was published for this selection."))
+            assertTrue(arrivalReceiptIds(evidence).none { it in notes(window) })
+            assertNull(UIUtil.findComponentOfType(current.component, JSlider::class.java))
+        }
+    }
+
+    fun testWholeBoardMergesDuplicatePreviewRecordsIntoOneChoicePerReceipt() {
+        val evidence = environmentPath("SARGA_INTELLIJ_PLAYBACK_EVIDENCE")
+        val (_, board) = savedArrival(evidence)
+        val shot = board.shots.single { it.id == "arrival" }
+        val records = shot.savedPreviews.orEmpty()
+        val repeated = shot.copy(savedPreviews = records + records)
+        assertEquals(
+            arrivalReceiptIds(evidence),
+            IntellijStoryboardPlayback
+                .attachments(
+                    board.copy(shots = listOf(repeated)),
+                    null,
+                ).map { it.source.receiptId }
+                .toSet(),
+        )
+        assertEquals(2, IntellijStoryboardPlayback.attachments(board.copy(shots = listOf(repeated)), null).size)
+    }
+
+    private fun savedFrameTrack(
+        board: StoryboardView,
+        attachment: IntellijStoryboardAttachment,
+    ): IntellijStoryboardFrameSource {
+        val ref = attachment.source
+        val owner = checkNotNull(ref.target ?: board.board.target)
+        val base = MediaRequest(owner, ref, null, null, null, null, null)
+        val view = interact { IntellijMediaViews(requests, project.service()).savedStoryboardMedia(base) }
+        val clock = checkNotNull(IntellijPlaybackClock.create(checkNotNull(view.timebase), view.availableRanges))
+        return IntellijStoryboardFrameSource(
+            base.copy(variant = checkNotNull(view.metadata["pass"]), profile = checkNotNull(view.profile)),
+            clock,
+            view.settings["productId"],
+            view.settings["sequenceClockOrigin"]?.toLongOrNull(),
+            view.settings["sequenceClockRate"]?.toLongOrNull(),
+        )
+    }
+
     private suspend fun playerLabel(
         window: ToolWindow,
         label: String,

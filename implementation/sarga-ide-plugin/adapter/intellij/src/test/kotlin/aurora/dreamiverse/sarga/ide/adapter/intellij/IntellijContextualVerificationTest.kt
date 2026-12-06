@@ -1,12 +1,16 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ComparisonView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
 import com.google.gson.JsonParser
 import com.intellij.execution.impl.ConsoleViewImpl
 import com.intellij.execution.ui.RunContentDescriptor
@@ -622,6 +626,278 @@ internal class IntellijContextualVerificationTest : IntellijSdkPlatformTestCase(
             assertNull(reviewed.choice)
             assertEmpty(reviewed.destinations)
         }
+    }
+
+    fun testCompletedOrUnrecognizedRetainedCellCannotRequestRetryApproval() {
+        val matrix = retainedDistanceMatrix()
+        for (status in listOf("passed", "error", "running", "queued", "unknown", "")) {
+            val result = matrix.failed.copy(status = status)
+            noApproval {
+                verifyFailure("Select a failed or interrupted Sarga test cell.") {
+                    testActions.contextual("test.retry", testCandidate(matrix.target, result = result))
+                }
+            }
+        }
+    }
+
+    fun testEverySupportedInterruptedResultRetainsItsMatrixAndDestinationAtRetryReview() {
+        val matrix = retainedDistanceMatrix()
+        val saved = checkNotNull(matrix.failed.native)
+        for (status in listOf("failed", "skipped", "cancelled", "not-run", "unreported", "observed")) {
+            val result = matrix.failed.copy(status = status)
+            val reviewed = mutableListOf<String>()
+            val previous =
+                TestDialogManager.setTestDialog { prompt ->
+                    reviewed += prompt
+                    Messages.NO
+                }
+            try {
+                interact { testActions.contextual("test.retry", testCandidate(matrix.target, result = result)) }
+            } finally {
+                TestDialogManager.setTestDialog(previous)
+            }
+            val detail = reviewed.single().lines()
+            assertTrue(
+                detail.containsAll(
+                    listOf(
+                        "Retry this Sarga test cell?",
+                        result.test.id,
+                        result.destination.id,
+                        saved.cellId,
+                        saved.selectionRevision,
+                        "Matrix · ${matrix.receipt.receiptId} · ${matrix.receipt.identity}",
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun testCancelledRetryCellPickerLeavesTheMatrixAndAllItsEvidenceUntouched() {
+        val matrix = retainedDistanceMatrix()
+        val opened = activateMatrixTarget(matrix)
+        val baseline =
+            interact {
+                readSavedArtefacts(
+                    requests,
+                    matrix.target,
+                    "sarga-test-matrix",
+                )
+            }.map { it.ref }.toSet()
+        select("Saved Sarga Test Matrix") { labels ->
+            labels.single { it.startsWith("${matrix.receipt.receiptId} ·") }
+        }
+        select("Retry Sarga Test Cell", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            labels.single { it.startsWith("${matrix.failed.test.id} · ${matrix.failed.destination.id}") }
+        }
+        noApproval { interact { testActions.retry(opened) } }
+        assertEquals(
+            baseline,
+            interact {
+                readSavedArtefacts(requests, matrix.target, "sarga-test-matrix")
+            }.map { it.ref }.toSet(),
+        )
+    }
+
+    fun testContextualRetryUsesTheExactLegacyResultWithoutInventingNativePins() {
+        val matrix = retainedDistanceMatrix()
+        val result = matrix.failed.copy(native = null, build = null)
+        val observed = mutableListOf<String>()
+        val previous =
+            TestDialogManager.setTestDialog { prompt ->
+                observed += prompt
+                Messages.NO
+            }
+        try {
+            interact { testActions.contextual("test.retry", testCandidate(matrix.target, result = result)) }
+        } finally {
+            TestDialogManager.setTestDialog(previous)
+        }
+        assertEquals(
+            listOf("Retry this Sarga test cell?", result.test.id, result.destination.id),
+            observed.single().lines(),
+        )
+    }
+
+    fun testSavedCellLogActionOpensOnlyTheRecordedPathsInTheRunConsole() {
+        val matrix = retainedDistanceMatrix()
+        val logUris = checkNotNull(matrix.failed.native).logs
+        assertTrue(logUris.isNotEmpty())
+        val captured = CompletableDeferred<RunContentDescriptor>()
+        captureRunConsoles { captured.complete(it) }
+        withWindow { window ->
+            interact { testActions.contextual("test.results", testCandidate(matrix.target, result = matrix.failed)) }
+            val tab = checkNotNull(window.contentManager.selectedContent)
+            val logs = checkNotNull(findButton(tab.component, "View Test Logs"))
+            logs.doClick(0)
+            val console = interact(8_000) { captured.await() }
+            val output = console.executionConsole as ConsoleViewImpl
+            output.flushDeferredText()
+            assertEquals("Sarga Test Logs · ${matrix.failed.test.id}", console.displayName)
+            assertEquals(
+                logUris.map { it.toString() },
+                checkNotNull(output.editor)
+                    .document.text
+                    .trim()
+                    .lines(),
+            )
+            assertSame(tab, window.contentManager.selectedContent)
+        }
+    }
+
+    fun testLegacyResultShowsTheKnownStatusWithoutInventingDurationOrConsoleLinks() {
+        val matrix = retainedDistanceMatrix()
+        val result =
+            matrix.failed.copy(
+                native = null,
+                duration = null,
+                build = null,
+                diagnostics = emptyList(),
+                evidence = emptyList(),
+            )
+        withWindow { window ->
+            interact { testActions.contextual("test.results", testCandidate(matrix.target, result = result)) }
+            val details = testDetails(window, "Sarga Test Result").trim().lines()
+            assertEquals(
+                listOf("${result.test.suite} · ${result.test.id} · ${result.destination.id} · ${result.status}"),
+                details,
+            )
+            val panel = checkNotNull(window.contentManager.selectedContent).component
+            assertNull(findButton(panel, "View Test Logs"))
+        }
+    }
+
+    fun testCompareFallsBackToTheExactSavedNativeEvidenceWhenThereIsNoMatrix() {
+        val matrix = retainedDistanceMatrix()
+        val result =
+            matrix.failed.copy(
+                native = checkNotNull(matrix.failed.native).copy(matrixReceipt = null),
+                evidence = listOf(matrix.receipt),
+            )
+        select("Compare Sarga Test Results", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            assertFalse(labels.any { it.startsWith("${matrix.receipt.receiptId} ·") })
+            labels.first()
+        }
+        noApproval {
+            interact {
+                testActions.contextual(
+                    "test.compare",
+                    testCandidate(matrix.target, result = result),
+                )
+            }
+        }
+    }
+
+    fun testRunCaseMenuRejectsAMissingExactTestSelection() {
+        val matrix = retainedDistanceMatrix()
+        noApproval {
+            for (action in listOf("test.run-case", "test.run-suite")) {
+                verifyFailure("Select the exact test case or suite.") {
+                    testActions.contextual(action, testCandidate(matrix.target))
+                }
+            }
+        }
+    }
+
+    fun testGlobalRunTargetActionCannotChooseAnUnrelatedProject() {
+        val matrix = retainedDistanceMatrix()
+        noApproval {
+            verifyFailure("Select the exact Sarga test target.") {
+                testActions.contextual("test.run", testCandidate(matrix.target).copy(target = null))
+            }
+        }
+    }
+
+    fun testDeclinedGlobalTestActionPreservesTheDeclaredBuildAndDoesNotRunTheCase() {
+        val matrix = retainedDistanceMatrix()
+        val build = checkNotNull(matrix.failed.build)
+        val expected = checkNotNull(reviewedDistanceCase(matrix).workflow?.test).test
+        select("Sarga Test Discovery Source") { labels -> labels.single { it == "${build.format} · ${build.uri}" } }
+        select("Sarga Test Case") { labels -> labels.single { it == "${expected.suite} · ${expected.id}" } }
+        select("Review Sarga Test Cell") { labels -> labels.first() }
+        val reviews = mutableListOf<String>()
+        val previous =
+            TestDialogManager.setTestDialog { prompt ->
+                reviews += prompt
+                Messages.NO
+            }
+        try {
+            interact { testActions.contextual("test.run", testCandidate(matrix.target)) }
+        } finally {
+            TestDialogManager.setTestDialog(previous)
+        }
+        val review = reviews.single().lines()
+        assertTrue(
+            review.containsAll(listOf("Run this Sarga test?", "${expected.suite} · ${expected.id}", build.identity)),
+        )
+        assertTrue(review.any { it.contains(matrix.failed.destination.id) })
+    }
+
+    fun testSelectedMatrixComparisonShowsTheSdkDifferencesForTwoVerifiedReceipts() {
+        val matrix = retainedDistanceMatrix()
+        val receipts = interact { readSavedArtefacts(requests, matrix.target, "sarga-test-matrix") }
+        val originalId = "e490f23f-5270-4cfd-bdf9-aa9e663adbb6.matrix"
+        val earlier = receipts.single { it.isAvailable() && it.ref.receiptId == originalId }.ref
+        val expected =
+            interact {
+                requests.query<ComparisonView>(
+                    ResultComparison(matrix.receipt, earlier, "test"),
+                    SargaWorkflowServer::compareTests,
+                )
+            }
+        assertEquals(matrix.receipt, expected.before)
+        assertEquals(earlier, expected.after)
+        withWindow { window ->
+            select("Compare Sarga Test Results") { labels ->
+                assertFalse(labels.any { it.startsWith("${matrix.receipt.receiptId} ·") })
+                labels.single { it.startsWith("$originalId ·") }
+            }
+            interact { testActions.contextual("test.compare", testCandidate(matrix.target, result = matrix.failed)) }
+            val details = testDetails(window, "Sarga Test Comparison").lines()
+            assertTrue(details.contains("Before · ${matrix.receipt.receiptId}"))
+            assertTrue(details.contains("After · $originalId"))
+            assertTrue(details.containsAll(expected.differences.map { (field, value) -> "$field · $value" }))
+            assertTrue(details.containsAll(expected.diagnostics.map(Diagnostic::description)))
+        }
+    }
+
+    fun testFileRunCanCancelAtDiscoveryWithoutOpeningTheTestRunner() {
+        val matrix = retainedDistanceMatrix()
+        val file = activateMatrixTarget(matrix)
+        val consoles = mutableListOf<RunContentDescriptor>()
+        captureRunConsoles { consoles += it }
+        select("Sarga Test Discovery Source", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            labels.single { it == "Project tests" }
+        }
+        noApproval { interact { testActions.run(file) } }
+        assertEmpty(consoles)
+    }
+
+    fun testCurrentConsoleReportsCanRetryTheExactFailedCellWithoutOpeningTheSavedMatrixPicker() {
+        val matrix = retainedDistanceMatrix()
+        val file = activateMatrixTarget(matrix)
+        val result = matrix.failed
+        val consoles = mutableListOf<RunContentDescriptor>()
+        captureRunConsoles { consoles += it }
+        val request =
+            TestRunRequest(
+                listOf(result.test),
+                result.build,
+                listOf(result.destination),
+                ActionGrant(
+                    matrix.target.workspace,
+                    "testing.run",
+                    true,
+                    matrix.target.graphFingerprint,
+                    "Review the retained distance case",
+                ),
+            )
+        val snapshot = TestRunResult("last-distance-result", request, listOf(result), emptyList())
+        interact { testActions.show(result.test, request.destinations, snapshot, retry = null) }
+        select("Retry Sarga Test Cell", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            labels.single { it.startsWith("${result.test.id} · ${result.destination.id}") }
+        }
+        noApproval { interact { testActions.retry(file) } }
+        assertEquals(1, consoles.size)
     }
 
     private fun noApproval(action: () -> Unit) {

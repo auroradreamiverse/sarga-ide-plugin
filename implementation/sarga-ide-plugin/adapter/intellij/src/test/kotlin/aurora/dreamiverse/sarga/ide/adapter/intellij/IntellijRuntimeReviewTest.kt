@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCaptureOption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
@@ -10,11 +11,14 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRuntimeBinding
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.google.gson.JsonParser
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
 
 internal class IntellijRuntimeReviewTest : IntellijSdkPlatformTestCase() {
     private val service get() = project.service<IntellijRunDebugViews>()
@@ -317,6 +321,217 @@ internal class IntellijRuntimeReviewTest : IntellijSdkPlatformTestCase() {
         val failure = interact { runCatching { inspection.showLogs(workflow(run = loose)) }.exceptionOrNull() }
         assertTrue(failure is IllegalStateException)
     }
+
+    fun testSavedEvidenceOnTheExactRegisteredCourseTargetExplainsWhenNoCapturesExist() {
+        val owner = installedCourse()
+        val receipts = interact { readSavedArtefacts(requests, owner) }
+        assertTrue(receipts.any { it.isAvailable() && it.ref.receiptId != null })
+        assertTrue(
+            receipts.none {
+                it.isAvailable() && it.ref.format in
+                    setOf(
+                        "sarga-runtime-trace",
+                        "sarga-unreal-log",
+                        "sarga-unreal-insights",
+                        "sarga-unreal-frame",
+                    )
+            },
+        )
+        select("Sarga Runtime Inspection") { labels -> labels.single { it == "Saved evidence" } }
+        val inspection = IntellijRuntimeInspection(requests, project.service())
+        expectFailure("No saved SDK runtime captures are available for this target.") {
+            inspection.show(null, owner, capture = false)
+        }
+    }
+
+    fun testRevokedLiveCheckpointKeepsTheInstalledSdkDiagnosticForAnArchivedRole() {
+        val archived = archivedBeaconRun()
+        val topics = inspectionTopics(archived)
+        val current = checkpoint.copy(run = archived, world = archived.nativeBinding?.worldId)
+        val expected = sdkInspectionFailure(InspectionQuery(archived, current.world, null, topics, current.sequence))
+        expectFailure(expected) {
+            service.runtime("run.inspect", candidate(workflow(archived, current)))
+        }
+    }
+
+    fun testAFormerSdkRuntimeOwnerCannotReuseTheLiveCheckpointByDroppingTheWorld() {
+        val archived = archivedBeaconRun().copy(nativeBinding = null)
+        val current = checkpoint.copy(run = archived, world = null)
+        val expected =
+            sdkInspectionFailure(InspectionQuery(archived, null, null, inspectionTopics(archived), current.sequence))
+        expectFailure(expected) {
+            service.runtime("run.inspect", candidate(workflow(archived, current)))
+        }
+    }
+
+    fun testExplicitFrameReviewQueriesTheArchivedRoleBeforeOfferingAnyCaptureApproval() {
+        val archived = archivedBeaconRun()
+        val current =
+            checkpoint.copy(
+                run = archived,
+                world = archived.nativeBinding?.worldId,
+                captureKinds = listOf("unreal-frame"),
+            )
+        val expected =
+            sdkInspectionFailure(
+                InspectionQuery(
+                    archived,
+                    current.world,
+                    null,
+                    inspectionTopics(archived),
+                    current.sequence,
+                    captureFrame = 17,
+                ),
+            )
+        val input =
+            TestDialogManager.setTestInputDialog { prompt ->
+                assertEquals("Leave empty to capture the current frame.", prompt)
+                "17"
+            }
+        val approval = TestDialogManager.setTestDialog { error("The SDK did not review the requested frame: $it") }
+        try {
+            expectFailure(expected) { service.runtime("run.capture", candidate(workflow(archived, current))) }
+        } finally {
+            TestDialogManager.setTestDialog(approval)
+            TestDialogManager.setTestInputDialog(input)
+        }
+    }
+
+    fun testDirectRuntimeInspectionSelectsTheArchivedCheckpointInTheInstalledSdk() {
+        val archived = previouslyManagedBeaconRun()
+        val target = checkNotNull(archived.build.target)
+        val expected = sdkInspectionFailure(InspectionQuery(archived, null, null, inspectionTopics(archived), null))
+        select("Sarga Runtime Inspection") { labels -> labels.single { it == "Live checkpoint" } }
+        val inspection = IntellijRuntimeInspection(requests, project.service())
+        expectFailure(expected) { inspection.show(archived, target, capture = false) }
+    }
+
+    fun testDirectCaptureMustRefreshTheArchivedRoleBeforeAskingForAKind() {
+        val archived = previouslyManagedBeaconRun()
+        val target = checkNotNull(archived.build.target)
+        val expected =
+            sdkInspectionFailure(InspectionQuery(archived, null, null, setOf("boundary", "process", "source"), null))
+        val inspection = IntellijRuntimeInspection(requests, project.service())
+        val approval =
+            TestDialogManager.setTestDialog {
+                error(
+                    "The archived run must be refreshed before review: $it",
+                )
+            }
+        try {
+            expectFailure(expected) { inspection.show(archived, target, capture = true) }
+        } finally {
+            TestDialogManager.setTestDialog(approval)
+        }
+    }
+
+    fun testCaptureChoiceOnlyAcceptsItsExactReviewPinAndAvailability() {
+        val mismatches =
+            listOf(
+                frame.copy(reviewRevision = "old-frame-checkpoint"),
+                frame.copy(selectionMode = "retained"),
+                frame.copy(format = "sarga-unreal-log"),
+                frame.copy(id = "trace", format = trace.format),
+                frame.copy(frame = null),
+            )
+        for (offered in mismatches) {
+            expectFailure("The selected runtime capture changed. Open the current capture action.") {
+                service.runtime("run.capture", candidate(workflow(option = offered)))
+            }
+        }
+    }
+
+    fun testCaptureOfADeclaredRuntimeLogDoesNotRequireTheFrameOrdinalOrWorld() {
+        val archivedRole = run.copy(role = "replay", nativeBinding = null)
+        val log =
+            RuntimeCaptureOption("unreal-log", "sarga-unreal-log", "retained", "supported", "log-revision", emptyList())
+        val current =
+            checkpoint.copy(
+                run = archivedRole,
+                world = null,
+                profile = "desktop",
+                captureKinds = emptyList(),
+                captureOptions = listOf(log),
+            )
+        val input = TestDialogManager.setTestInputDialog { error("Log capture cannot request a frame index.") }
+        try {
+            decline("Save unreal-log for replay · desktop, checkpoint 42?") {
+                service.runtime("run.capture", candidate(workflow(archivedRole, current, log)))
+            }
+        } finally {
+            TestDialogManager.setTestInputDialog(input)
+        }
+    }
+
+    private fun installedCourse(): TargetRef {
+        val root = environmentPath("SARGA_INTELLIJ_COURSE_PROJECT")
+        val snapshot = interact { requests.read { it.openProject(OpenProject(root.toUri())) } }
+        return snapshot.targets.single { it.ref.target == "course" }.ref
+    }
+
+    private fun archivedBeaconRun(): RunRef {
+        val evidence = environmentPath("SARGA_INTELLIJ_RESULTS_EVIDENCE")
+        val response =
+            JsonParser
+                .parseString(
+                    Files.readString(evidence.resolve("beacon-archived-run-actions.json")),
+                ).asJsonObject
+        val context = decode<IntellijActionContext>(response.get("value"))
+        val archived =
+            checkNotNull(
+                context.actions
+                    .single { it.id == "run.results" }
+                    .candidates
+                    .single()
+                    .workflow
+                    ?.run,
+            )
+        val previous = checkNotNull(archived.build.target)
+        val current = interact { requests.read { it.openProject(OpenProject(previous.workspace.root)) } }
+        val target = current.targets.single { it.ref.target == previous.target && it.ref.module == previous.module }.ref
+        assertTrue(Files.isDirectory(Path.of(target.workspace.root)))
+        return archived.copy(build = archived.build.copy(target = target))
+    }
+
+    private fun previouslyManagedBeaconRun(): RunRef {
+        val run = archivedBeaconRun()
+        val operation = checkNotNull(run.nativeOperationId)
+        val target = checkNotNull(run.build.target)
+        return run.copy(
+            sdkReview =
+                SdkRunReview(
+                    "closed-editor-session",
+                    operation,
+                    target.sdk,
+                    target.graphFingerprint,
+                    operation,
+                    "retired-review",
+                    run.build.identity,
+                ),
+        )
+    }
+
+    private fun sdkInspectionFailure(query: InspectionQuery): String =
+        checkNotNull(
+            interact {
+                runCatching {
+                    requests.query<RuntimeObservation>(
+                        query,
+                        SargaWorkflowServer::inspect,
+                    )
+                }.exceptionOrNull()?.message
+            },
+        )
+
+    private fun inspectionTopics(run: RunRef): Set<String> =
+        setOf("boundary", "process", "source") +
+            if (run.nativeBinding?.worldId ==
+                null
+            ) {
+                emptySet()
+            } else {
+                setOf("world", "entity", "visual", "gameplay", "replication")
+            }
 
     private fun decline(
         expected: String,
