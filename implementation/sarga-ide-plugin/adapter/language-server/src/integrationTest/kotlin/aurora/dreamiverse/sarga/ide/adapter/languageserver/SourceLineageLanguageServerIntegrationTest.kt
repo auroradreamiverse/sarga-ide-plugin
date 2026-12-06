@@ -476,6 +476,66 @@ class SourceLineageLanguageServerIntegrationTest {
         }
     }
 
+    @ParameterizedTest(name = "legacy receipt without pipeline metadata: {0}")
+    @ValueSource(booleans = [false, true])
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_RECEIPT", matches = ".+")
+    fun showsRetainedSourceReceiptsWithoutInventingAProducingPipeline(legacyReceipt: Boolean) {
+        val retained = Path.of(checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_PROJECT"))).toRealPath()
+        val id = checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_RECEIPT"))
+        val local = sandbox.toRealPath()
+        for (name in listOf(
+            "sarga.build.json",
+            "sarga.project.json",
+            "sarga.run.json",
+            "course-package-preview.yaml",
+        )) {
+            Files.copy(retained.resolve(name), local.resolve(name))
+        }
+        val origin = retained.resolve("src/main/sarga/example/Course.sarga")
+        val authored = local.resolve(retained.relativize(origin))
+        Files.createDirectories(authored.parent)
+        Files.copy(origin, authored)
+        val source = savedSource(authored)
+        val history = Path.of(".sarga/receipts")
+        val name = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(id.encodeToByteArray()))
+        val saved = history.resolve("$name.json")
+        val record = JsonParser.parseString(Files.readString(retained.resolve(saved))).asJsonObject
+        val receipt = record.getAsJsonObject("receipt")
+        val artifact = Path.of(URI(receipt.get("uri").asString))
+        val copiedOutput = local.resolve(retained.relativize(artifact))
+        Files.createDirectories(copiedOutput.parent)
+        Files.copy(artifact, copiedOutput)
+        receipt.addProperty("uri", copiedOutput.toUri().toString())
+        receipt.add("sourceRefs", Gson().toJsonTree(listOf(authored.toUri().toString())))
+        val workflow = receipt.getAsJsonObject("workflow")
+        if (legacyReceipt) receipt.remove("workflow")
+        Files.createDirectories(local.resolve(history))
+        Files.writeString(local.resolve(saved), record.toString())
+
+        withCourseResults(local) { server, graph ->
+            val target = graph.targets.single { it.ref.target == "course" }.ref
+            val query = ArtefactQuery(target, null, null, null, source = source)
+            val view = value(server.artefacts(query)).items.single()
+            assertEquals(id, view.ref.receiptId)
+            assertEquals(copiedOutput.toUri(), view.ref.uri)
+            assertEquals(listOf(authored.toUri()), view.sources)
+            assertEquals("current", view.metadata["availability"])
+            val producers =
+                value(server.sourcePipelines(SourcePipelineQuery(target, source))).items.filter {
+                    it.relation == PipelineSourceRelation.PRODUCER
+                }
+            if (legacyReceipt) {
+                assertTrue(producers.isEmpty())
+            } else {
+                val producer = producers.single()
+                assertEquals(workflow.get("pipelineRef").asString, producer.pipelineId)
+                assertEquals(workflow.get("graphRevision").asString, producer.graphRevision)
+                assertEquals(view.ref, producer.receipt)
+            }
+        }
+    }
+
     private fun assertRefused(
         diagnostic: String,
         request: CompletableFuture<out WorkflowReply<*>>,

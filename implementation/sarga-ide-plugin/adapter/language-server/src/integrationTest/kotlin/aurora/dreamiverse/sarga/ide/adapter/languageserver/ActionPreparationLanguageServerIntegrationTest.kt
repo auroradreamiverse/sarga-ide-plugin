@@ -12,9 +12,13 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.JsonObject
 import org.eclipse.lsp4j.DidChangeWatchedFilesParams
+import org.eclipse.lsp4j.DidCloseTextDocumentParams
+import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.FileChangeType
 import org.eclipse.lsp4j.FileEvent
 import org.eclipse.lsp4j.InitializedParams
+import org.eclipse.lsp4j.TextDocumentIdentifier
+import org.eclipse.lsp4j.TextDocumentItem
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -25,6 +29,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
@@ -346,6 +352,16 @@ class ActionPreparationLanguageServerIntegrationTest {
         Files.deleteIfExists(root.resolve("sarga.project.json"))
         val source = root.resolve("src/main/sarga/example/Main.sarga")
         val original = Files.readString(source)
+        val buildFile = root.resolve("build.gradle.kts")
+        val relatedModel =
+            """
+            sarga.targets.register("lighting-preview") {
+                kind.set(TargetKind.MODEL)
+                providerClass.set("example.MainModel")
+                sourceRoots.pair("reviewed-source", "src/main/sarga", "src/main/kotlin")
+            }
+            """.trimIndent()
+        Files.writeString(buildFile, "\n$relatedModel\n", APPEND)
         session { server, editor ->
             await(server.initialize(initialize(root)))
             server.initialized(InitializedParams())
@@ -353,7 +369,6 @@ class ActionPreparationLanguageServerIntegrationTest {
             val import =
                 ActionGrant(opened.workspace, ProjectClientApi.PREPARE_ACTION, true, "", "Review the scene model")
             val imported = value(await(server.refresh(WorkflowRequest(import))))
-            val buildFile = root.resolve("build.gradle.kts")
             Files.writeString(buildFile, "\n// Refresh the scene model prerequisites.\n", APPEND)
             val fileEvent = FileEvent(buildFile.toUri().toString(), FileChangeType.Changed)
             server.workspaceService.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(fileEvent)))
@@ -363,7 +378,29 @@ class ActionPreparationLanguageServerIntegrationTest {
             val selected = selection(server, target, "build.owning-target", subject)
             val reviewed = checkNotNull(selected.source)
             assertEquals(source.toUri(), reviewed.uri)
-            val prepared = value(await(server.prepareAction(work(selected, approve(selected)))))
+            val before =
+                value(await(server.actionContext(selected.context))).actions.single {
+                    it.id ==
+                        selected.actionId
+                }
+            assertEquals(setOf("main", "lighting-preview"), before.candidates.map { it.target?.target }.toSet())
+            val approval = approve(selected)
+            val changedCandidate = selected.copy(candidate = selected.candidate.copy(label = "Changed selection"))
+            assertEquals("actions.preparation", failure(server.prepareAction(work(changedCandidate, approval))))
+            assertEquals(
+                "actions.preparation",
+                failure(server.prepareAction(work(selected.copy(source = null), approval))),
+            )
+            val removedAction = selected.copy(actionId = "build.choose-action")
+            assertEquals("actions.preparation", failure(server.prepareAction(work(removedAction, approval))))
+            val missingTarget = selected.copy(candidate = selected.candidate.copy(target = null))
+            assertEquals("actions.preparation", failure(server.prepareAction(work(missingTarget, approval))))
+            val staleWorkspace = selected.context.copy(workspace = imported.workspace.copy(revision = 0))
+            assertEquals(
+                "actions.workspace-stale",
+                failure(server.prepareAction(work(selected.copy(context = staleWorkspace), approval))),
+            )
+            val prepared = value(await(server.prepareAction(work(selected, approval))))
             val current = checkNotNull(prepared.target).ref
             assertEquals(target.target, current.target)
             assertEquals(imported.workspace.revision + 1, current.workspace.revision)
@@ -381,8 +418,9 @@ class ActionPreparationLanguageServerIntegrationTest {
         }
     }
 
-    @Test
-    fun keepsTheRefreshedProjectButRejectsAnActionWhoseSourceChangesDuringGradlePreparation() {
+    @ParameterizedTest(name = "close open overlay: {0}")
+    @ValueSource(booleans = [false, true])
+    fun keepsTheRefreshedProjectButRejectsAnActionWhoseSourceChangesDuringGradlePreparation(closeOverlay: Boolean) {
         val root = scaffoldAuthoringProject(sandbox).toRealPath()
         Files.deleteIfExists(root.resolve("sarga.project.json"))
         val source = root.resolve("src/main/sarga/example/Main.sarga")
@@ -412,11 +450,20 @@ class ActionPreparationLanguageServerIntegrationTest {
                     .first { it.root == root.toUri() && it.needsImport }
             val model = checkNotNull(stale.project)
             val target = model.targets.single { it.ref.target == "main" }.ref
-            val subject = ActionContextSubject(resource = source.toUri())
+            val uri = source.toUri()
+            val original = Files.readString(source)
+            val subject =
+                if (closeOverlay) {
+                    val document = TextDocumentItem(uri.toString(), "sarga-kotlin", 1, original)
+                    server.textDocumentService.didOpen(DidOpenTextDocumentParams(document))
+                    generateSequence { editor.diagnostics.next() }.first { it.uri == document.uri && it.version == 1 }
+                    ActionContextSubject(source = ActionContextSource(uri, 1, Range(0, 0)))
+                } else {
+                    ActionContextSubject(resource = uri)
+                }
             val preparation = selection(server, target, "build.owning-target", subject)
             val pinned = checkNotNull(preparation.source)
             assertEquals(source.toUri(), pinned.uri)
-            val original = Files.readString(source)
             val edited = original + "\nfun storyboardReviewExposure() = 32\n"
             val token = "prepare-review-source"
             val pending = server.prepareAction(work(preparation, approve(preparation), token))
@@ -426,7 +473,16 @@ class ActionPreparationLanguageServerIntegrationTest {
                     val progress = editor.untilToken(token).value.right as JsonObject
                     val operationId = progress.get("operationId").asString
                     verifyActivePreparation(server, target, operationId)
-                    Files.writeString(source, edited)
+                    if (closeOverlay) {
+                        val document = TextDocumentIdentifier(uri.toString())
+                        server.textDocumentService.didClose(DidCloseTextDocumentParams(document))
+                        generateSequence { editor.diagnostics.next() }.first {
+                            it.uri == document.uri &&
+                                it.version == 1 && it.diagnostics.isEmpty()
+                        }
+                    } else {
+                        Files.writeString(source, edited)
+                    }
                     operationId
                 } finally {
                     Files.writeString(release, "continue")
@@ -441,8 +497,72 @@ class ActionPreparationLanguageServerIntegrationTest {
             assertNull(prepared.context)
             assertFalse(prepared.reviewRequired)
             assertEquals(prepared.project, value(await(server.currentProject(prepared.project.workspace))))
-            assertEquals(edited, Files.readString(source))
+            assertEquals(if (closeOverlay) original else edited, Files.readString(source))
             assertFalse(Files.exists(root.resolve("build/sarga/targets/main/compiled/code.jar")))
+        }
+    }
+
+    @ParameterizedTest(name = "another target still owns the file: {0}")
+    @ValueSource(booleans = [false, true])
+    fun refusesToSubstituteAnotherActionAfterTheReviewedTargetLosesTheSource(anotherOwner: Boolean) {
+        val root = scaffoldAuthoringProject(sandbox).toRealPath()
+        Files.deleteIfExists(root.resolve("sarga.project.json"))
+        val source = root.resolve("shots/sarga/example/Lighting.sarga")
+        Files.createDirectories(source.parent)
+        Files.createDirectories(root.resolve("shots/kotlin"))
+        Files.createDirectories(root.resolve("review/sarga"))
+        Files.createDirectories(root.resolve("review/kotlin"))
+        val original = "package example\nfun lightingExposure() = 32\n"
+        Files.writeString(source, original)
+        val buildFile = root.resolve("build.gradle.kts")
+        val authoredStage =
+            """
+            sarga.targets.register("lighting-preview") {
+                kind.set(TargetKind.MODEL)
+                providerClass.set("example.MainModel")
+                sourceRoots.pair("lighting-source", "shots/sarga", "shots/kotlin")
+            }
+            """.trimIndent()
+        Files.writeString(buildFile, "\n$authoredStage\n", APPEND)
+        if (anotherOwner) {
+            val fallback = authoredStage.replace("lighting-preview", "lighting-review")
+            Files.writeString(buildFile, "\n$fallback\n", APPEND)
+        }
+        session { server, editor ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            val opened = value(await(server.openProject(OpenProject(root.toUri()))))
+            val grant = ActionGrant(opened.workspace, ProjectClientApi.PREPARE_ACTION, true, "", "Review lighting")
+            val initial = value(await(server.refresh(WorkflowRequest(grant))))
+            val script = Files.readString(buildFile)
+            val moved = authoredStage.replace("shots/sarga", "review/sarga").replace("shots/kotlin", "review/kotlin")
+            Files.writeString(buildFile, script.replace(authoredStage, moved))
+            server.workspaceService.didChangeWatchedFiles(
+                DidChangeWatchedFilesParams(listOf(FileEvent(buildFile.toUri().toString(), FileChangeType.Changed))),
+            )
+            val change = generateSequence { editor.changes.next() }.first { it.root == root.toUri() && it.needsImport }
+            val reviewed = checkNotNull(change.project).targets.single { it.ref.target == "lighting-preview" }.ref
+            val uri = source.toUri()
+            val document = TextDocumentItem(uri.toString(), "sarga-kotlin", 1, original)
+            server.textDocumentService.didOpen(DidOpenTextDocumentParams(document))
+            generateSequence { editor.diagnostics.next() }.first { it.uri == document.uri && it.version == 1 }
+            val subject = ActionContextSubject(source = ActionContextSource(uri, 1, Range(0, 0)))
+            val chosen = selection(server, reviewed, "build.owning-target", subject)
+            val prepared = value(await(server.prepareAction(work(chosen, approve(chosen)))))
+            assertEquals(initial.workspace.revision + 1, prepared.project.workspace.revision)
+            assertEquals(reviewed.target, prepared.target?.ref?.target)
+            assertEquals("actions.preparation", prepared.diagnostics.single().code)
+            assertNull(prepared.context)
+            assertFalse(prepared.reviewRequired)
+
+            val menu = value(await(server.actionContext(chosen.context.copy(workspace = prepared.project.workspace))))
+            val owners =
+                menu.actions
+                    .singleOrNull { it.id == chosen.actionId }
+                    ?.candidates
+                    .orEmpty()
+            assertEquals(if (anotherOwner) listOf("lighting-review") else emptyList(), owners.map { it.target?.target })
+            assertEquals(original, Files.readString(source))
         }
     }
 

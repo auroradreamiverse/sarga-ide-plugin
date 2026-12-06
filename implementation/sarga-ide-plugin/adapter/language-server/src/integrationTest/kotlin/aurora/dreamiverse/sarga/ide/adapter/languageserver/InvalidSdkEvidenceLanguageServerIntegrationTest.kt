@@ -16,9 +16,11 @@ import org.eclipse.lsp4j.CallHierarchyIncomingCallsParams
 import org.eclipse.lsp4j.CallHierarchyItem
 import org.eclipse.lsp4j.CallHierarchyPrepareParams
 import org.eclipse.lsp4j.CodeActionContext
+import org.eclipse.lsp4j.CodeActionKind
 import org.eclipse.lsp4j.CodeActionParams
 import org.eclipse.lsp4j.CompletionParams
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
+import org.eclipse.lsp4j.DidCloseTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.DocumentFormattingParams
 import org.eclipse.lsp4j.DocumentHighlightParams
@@ -50,6 +52,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -95,6 +100,118 @@ class InvalidSdkEvidenceLanguageServerIntegrationTest {
             }
         }
         assertTrue(Files.readString(path) == saved)
+    }
+
+    @Test
+    fun withholdsGeneratedMemberActionsWhenTheirSdkEditsAreMissingOrStale() {
+        val source = "package example\ninterface ShotTitle { fun title(): String }\nclass PreviewShot : ShotTitle {}\n"
+        withReviewedEdits(source) { service, document, boundary ->
+            val name = "PreviewShot"
+            val line = source.lineSequence().single { it.startsWith("class") }
+            val start = line.indexOf(name)
+            val selected = Range(Position(2, start), Position(2, start + name.length))
+            val context = CodeActionContext(emptyList(), listOf(CodeActionKind.RefactorRewrite))
+            val request = CodeActionParams(document, selected, context)
+            val valid =
+                service
+                    .codeAction(request)
+                    .join()
+                    .single()
+                    .right
+            assertEquals("Generate title", valid.title)
+            assertTrue(
+                valid.edit.documentChanges
+                    .single()
+                    .left.edits
+                    .any { "override fun title" in it.left.newText },
+            )
+
+            val alterations: List<(SourceQuery, EditPlan) -> Result<EditPlan>> =
+                listOf(
+                    { _, _ -> workspaceFailure("sdk.connection", "The compiler edit provider disconnected.") },
+                    { _, edit -> Result.success(edit.copy(changes = emptyList())) },
+                    { query, edit ->
+                        val expired =
+                            edit.changes.map { change ->
+                                change.copy(span = change.span.copy(revision = query.source.version - 1))
+                            }
+                        Result.success(edit.copy(changes = expired))
+                    },
+                )
+            for (alter in alterations) {
+                boundary.alter = { query, plan ->
+                    assertEquals("generateMembers", query.action)
+                    assertTrue(plan.changes.isNotEmpty())
+                    alter(query, plan)
+                }
+                assertTrue(service.codeAction(request).join().isEmpty())
+            }
+            boundary.alter = null
+            val recovered =
+                service
+                    .codeAction(request)
+                    .join()
+                    .single()
+                    .right
+            assertEquals(valid, recovered)
+        }
+    }
+
+    @Test
+    fun withholdsOrganizeImportsUntilItsSdkReviewCanBeConfirmed() {
+        val source = "package example\nimport java.io.File\nimport java.net.URI\nfun shot(uri: URI) = uri.toString()\n"
+        withReviewedEdits(source) { service, document, boundary ->
+            val caret = Position(3, 5)
+            val context = CodeActionContext(emptyList(), listOf(CodeActionKind.SourceOrganizeImports))
+            val request = CodeActionParams(document, Range(caret, caret), context)
+            service.authoringEdits.resolvesOrganizeImports = true
+            val deferred =
+                service
+                    .codeAction(request)
+                    .join()
+                    .single()
+                    .right
+            assertNull(deferred.edit)
+            assertEquals(CodeActionKind.SourceOrganizeImports, deferred.kind)
+
+            for (revision in listOf(null, " ")) {
+                boundary.alter = { _, plan -> Result.success(plan.copy(previewRevision = revision)) }
+                assertTrue(service.codeAction(request).join().isEmpty())
+            }
+            boundary.alter = { _, plan -> Result.success(plan.copy(changes = emptyList())) }
+            assertTrue(service.codeAction(request).join().isEmpty())
+
+            service.authoringEdits.resolvesOrganizeImports = false
+            var refusedReview = false
+            boundary.alter = { query, plan ->
+                if (query.actionSelection?.reviewedPreviewRevision == null) {
+                    Result.success(plan)
+                } else {
+                    refusedReview = true
+                    workspaceFailure("sdk.connection", "The SDK stopped before confirming the import review.")
+                }
+            }
+            assertTrue(service.codeAction(request).join().isEmpty())
+            assertTrue(refusedReview)
+            boundary.alter = null
+            val recovered =
+                service
+                    .codeAction(request)
+                    .join()
+                    .single()
+                    .right
+            val edit =
+                recovered.edit.documentChanges
+                    .single()
+                    .left
+            assertEquals(1, edit.textDocument.version)
+            assertEquals(
+                Range(Position(1, 0), Position(2, 0)),
+                edit.edits
+                    .single()
+                    .left.range,
+            )
+        }
     }
 
     @Test
@@ -394,6 +511,91 @@ class InvalidSdkEvidenceLanguageServerIntegrationTest {
             assertEquals(1, current.fromRanges.size)
         }
 
+    @ParameterizedTest(name = "later buffer event: {0}")
+    @ValueSource(strings = ["edit", "close"])
+    fun discardsQueuedDiagnosticsForAnOlderBuffer(event: String) {
+        val root = scaffoldAuthoringProject(sandbox).toRealPath()
+        val path = root.resolve("src/main/sarga/example/Main.sarga")
+        val saved = Files.readString(path)
+        val invalid = saved + "\nfun stageLighting() = missingLightingRig()\n"
+        val document = TextDocumentIdentifier(path.toUri().toString())
+        val queued = ArrayDeque<Runnable>()
+        val editor = Editor()
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project) {}.use { workspaces ->
+                selectProject(root, clients, workspaces)
+                SargaTextDocumentService(clients.authoring, workspaces, queued::addLast) { editor }.use { service ->
+                    service.didOpen(
+                        DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", 1, invalid)),
+                    )
+                    queued.removeFirst().run()
+                    assertTrue(
+                        editor.diagnostics
+                            .remove()
+                            .diagnostics
+                            .any { "missingLightingRig" in it.message.toString() },
+                    )
+
+                    service.projectChanged(URI.create("untitled:StageLighting"))
+                    service.projectChanged(root.resolveSibling("unrelated-project").toUri())
+                    assertTrue(queued.isEmpty())
+                    service.projectChanged(root.toUri())
+                    assertEquals(1, queued.size)
+                    if (event == "edit") {
+                        val changed = VersionedTextDocumentIdentifier(document.uri, 2)
+                        service.didChange(
+                            DidChangeTextDocumentParams(changed, listOf(TextDocumentContentChangeEvent(saved))),
+                        )
+                        queued.removeFirst().run()
+                        assertTrue(editor.diagnostics.isEmpty())
+                        queued.removeFirst().run()
+                        val diagnostics = editor.diagnostics.remove()
+                        assertEquals(2, diagnostics.version)
+                        assertTrue(diagnostics.diagnostics.isEmpty())
+                    } else {
+                        service.didClose(DidCloseTextDocumentParams(document))
+                        assertTrue(
+                            editor.diagnostics
+                                .remove()
+                                .diagnostics
+                                .isEmpty(),
+                        )
+                        queued.removeFirst().run()
+                        assertTrue(editor.diagnostics.isEmpty())
+                    }
+                    assertTrue(queued.isEmpty())
+                }
+            }
+        }
+        assertEquals(saved, Files.readString(path))
+    }
+
+    private fun withReviewedEdits(
+        source: String,
+        exercise: (SargaTextDocumentService, TextDocumentIdentifier, ReviewedEditBoundary) -> Unit,
+    ) {
+        val project = scaffoldAuthoringProject(sandbox).toRealPath()
+        val path = project.resolve("src/main/sarga/example/Main.sarga")
+        val saved = Files.readString(path)
+        val document = TextDocumentIdentifier(path.toUri().toString())
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project) {}.use { workspaces ->
+                selectProject(project, clients, workspaces)
+                val editor = Editor()
+                val boundary = ReviewedEditBoundary(clients.authoring)
+                SargaTextDocumentService(boundary, workspaces, Runnable::run) { editor }.use { service ->
+                    service.versionedEdits = true
+                    service.didOpen(
+                        DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", 1, source)),
+                    )
+                    assertEquals(1, editor.diagnostics.next().version)
+                    exercise(service, document, boundary)
+                }
+            }
+        }
+        assertEquals(saved, Files.readString(path))
+    }
+
     private fun withNavigation(
         exercise: (SargaTextDocumentService, NavigationEvidence, CallHierarchyItem, String) -> Unit,
     ) {
@@ -518,6 +720,22 @@ class InvalidSdkEvidenceLanguageServerIntegrationTest {
             is Result.Success -> result.value
             is Result.Failure -> error(result.diagnostics.joinToString { "${it.code}: ${it.message}" })
         }
+}
+
+// Interrupt or invalidate an edit only after the installed SDK has returned a real preview for it.
+private class ReviewedEditBoundary(
+    private val authoring: AuthoringClientApi,
+) : AuthoringClientApi by authoring {
+    var alter: ((SourceQuery, EditPlan) -> Result<EditPlan>)? = null
+
+    override fun edit(query: SourceQuery): Result<EditPlan> {
+        val edit = authoring.edit(query)
+        val change = alter ?: return edit
+        return when (edit) {
+            is Result.Failure -> edit
+            is Result.Success -> change(query, edit.value)
+        }
+    }
 }
 
 // The SDK normally validates this metadata before projecting it into adapter contracts.
