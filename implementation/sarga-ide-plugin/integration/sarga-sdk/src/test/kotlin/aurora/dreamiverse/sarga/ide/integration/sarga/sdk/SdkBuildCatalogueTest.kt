@@ -1,13 +1,16 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -15,6 +18,8 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.net.URI
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
 
 /** Replays the installed SDK's one-row Course pages at the build-action protocol boundary. */
 class SdkBuildCatalogueTest {
@@ -140,6 +145,90 @@ class SdkBuildCatalogueTest {
         assertEquals(diagnostics, failed.diagnostics)
         assertEquals(2, requests.size)
         assertEquals(sdkIdeText(initial, "nextCursor"), requests.last()["cursor"])
+    }
+
+    @Test
+    fun rejectsADifferentCourseEntryOnTheNextBuildActionPage() {
+        val actions = collect(captured.items("all").toList())
+        val action = actions.single { it.id == "unreal-package-course" }
+        val source = courseSource()
+        val selection = SdkBuildSourceSelection(source, null, ":course", target.graphFingerprint)
+        val first = sourcePage(source, action)
+        val later = first.deepCopy()
+        (later.required("sourceSelection").required("entry") as ObjectNode).put("roleId", "dedicated-server")
+
+        selection.accept(first)
+        selection.accept(first.deepCopy())
+        val failure = assertThrows(IllegalArgumentException::class.java) { selection.accept(later) }
+        assertEquals("Sarga changed the selected source while paging build actions.", failure.message)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["target", "sourceChanged", "ambiguous", "outsideTarget"])
+    fun leavesUnsupportedCourseSourceStatesWithoutAnEntry(state: String) {
+        val action = collect(captured.items("all").toList()).single { it.id == "unreal-package-course" }
+        val source = courseSource()
+        val selection = SdkBuildSourceSelection(source, null, ":course", target.graphFingerprint)
+        val page = sourcePage(source, action)
+        val record = page.required("sourceSelection") as ObjectNode
+        record.put("state", state)
+        record.remove("entry")
+
+        assertNull(selection.bind(listOf(action)))
+        selection.accept(page)
+        assertNull(selection.bind(listOf(action)))
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "uri", "revision", "targetId", "graphRevision", "sourceSha256",
+            "actionId", "variantId", "inputRevision", "entryId", "roleId",
+        ],
+    )
+    fun refusesToRebindTheCourseEntryWhenItsIdentityChanges(field: String) {
+        val action = collect(captured.items("all").toList()).single { it.id == "unreal-package-course" }
+        val source = courseSource()
+        val selection = SdkBuildSourceSelection(source, Range(0, 0), ":course", target.graphFingerprint)
+        val page = sourcePage(source, action)
+        val record = page.required("sourceSelection") as ObjectNode
+        val owner = if (record.has(field)) record else record.required("entry") as ObjectNode
+        owner.put(field, if (field == "uri") "file:///course/src/main/sarga/example/Support.sarga" else "changed")
+        selection.accept(page)
+
+        assertThrows(IllegalArgumentException::class.java) { selection.bind(listOf(action)) }
+    }
+
+    private fun courseSource(): SourceSnapshot =
+        SourceSnapshot(
+            target,
+            URI("file:///course/src/main/sarga/example/Course.sarga"),
+            1,
+            "    val calls = UnrealAuthoringCalls(InvocationRecorder { call ->",
+        )
+
+    private fun sourcePage(
+        source: SourceSnapshot,
+        action: BuildAction,
+    ): ObjectNode {
+        val digest =
+            HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(source.text.encodeToByteArray()))
+        val page = sdkIdeJson.createObjectNode()
+        val record = page.putObject("sourceSelection")
+        record.put("uri", source.uri.toASCIIString())
+        record.put("revision", source.version.toString())
+        record.put("state", "entry")
+        record.put("targetId", ":course")
+        record.put("graphRevision", target.graphFingerprint)
+        record.put("sourceSha256", digest)
+        record
+            .putObject("entry")
+            .put("actionId", action.id)
+            .put("variantId", action.variant)
+            .put("inputRevision", action.inputRevision)
+            .put("entryId", checkNotNull(action.native).entryIds.single())
+            .put("roleId", action.roles.single())
+        return page
     }
 
     private fun collect(
