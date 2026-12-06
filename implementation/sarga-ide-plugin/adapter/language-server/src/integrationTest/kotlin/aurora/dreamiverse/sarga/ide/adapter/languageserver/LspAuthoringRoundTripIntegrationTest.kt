@@ -447,6 +447,7 @@ class LspAuthoringRoundTripIntegrationTest {
                 val request = CodeActionParams(document, Range(caret, caret), context)
                 val pending = await(service.codeAction(request)).single().right
                 assertNull(pending.edit)
+                assertIncompleteReviewDoesNotEdit(service, pending)
                 val reviewed = await(service.resolveCodeAction(pending))
                 val edit =
                     reviewed.edit.documentChanges
@@ -621,6 +622,22 @@ class LspAuthoringRoundTripIntegrationTest {
             val item = TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, source)
             service.didOpen(DidOpenTextDocumentParams(item))
             assertEquals(SOURCE_VERSION, editor.diagnostics.next().version)
+        }
+
+        private fun assertIncompleteReviewDoesNotEdit(
+            service: TextDocumentService,
+            pending: CodeAction,
+        ) {
+            val review = Gson().toJsonTree(pending.data).asJsonObject
+            for (field in listOf("uri", "previewRevision")) {
+                val incomplete = review.deepCopy().apply { remove(field) }
+                val request =
+                    CodeAction(pending.title).apply {
+                        kind = pending.kind
+                        data = incomplete
+                    }
+                assertNull(await(service.resolveCodeAction(request)).edit)
+            }
         }
 
         private fun assertStaleOrganize(

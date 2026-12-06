@@ -86,6 +86,50 @@ class NativeEntrySourceLanguageServerIntegrationTest {
         }
     }
 
+    @Test
+    fun keepsNativeTargetActionsScopedToThePublishedBuildRolesAndDestinations() {
+        val project = Path.of(checkNotNull(System.getenv("SARGA_LSP_V9_COURSE_PROJECT"))).toRealPath()
+        session { server, _ ->
+            await(server.initialize(initialize(project)))
+            server.initialized(InitializedParams())
+            val opened = value(server.openProject(OpenProject(project.toUri())))
+            val target = opened.targets.single { it.ref.target == "course" }.ref
+            val request = ActionContextSelection(ActionContextSubject(target = target), opened.workspace)
+            val context = value(server.actionContext(request))
+            assertEquals(target, context.scope.preferredTarget)
+            val catalogue = value(server.buildActions(target))
+            val offeredBuilds =
+                context.actions
+                    .single { it.id == "game.build" }
+                    .candidates
+                    .map { it.buildAction }
+            assertEquals(catalogue, offeredBuilds)
+            val packages = context.actions.single { it.id == "game.package" }.candidates
+            assertEquals(
+                catalogue.filter { it.stages.any(setOf("package", "sign")::contains) },
+                packages.map { it.buildAction },
+            )
+            for (id in listOf("game.run", "game.debug")) {
+                val choices = context.actions.single { it.id == id }.candidates
+                val course =
+                    choices.single { it.entryId == ":course-play" && it.buildAction?.id == "unreal-package-course" }
+                assertEquals(target, course.target)
+                assertEquals("editor", course.role)
+            }
+
+            val destinations = value(server.destinations(target))
+            assertTrue(destinations.isNotEmpty())
+            val options = context.actions.single { it.id == "game.destination" }.candidates
+            assertEquals(destinations, options.map { it.destination })
+            assertTrue(options.all { it.target == target && it.label == it.destination?.id })
+
+            val previous = opened.workspace.copy(revision = opened.workspace.revision - 1)
+            val stale = await(server.actionContext(request.copy(workspace = previous)))
+            assertNull(stale.value)
+            assertEquals("actions.workspace-stale", stale.diagnostics.single().code)
+        }
+    }
+
     private fun assertNativeEntry(
         choice: ContextualActionCandidate,
         target: TargetRef,

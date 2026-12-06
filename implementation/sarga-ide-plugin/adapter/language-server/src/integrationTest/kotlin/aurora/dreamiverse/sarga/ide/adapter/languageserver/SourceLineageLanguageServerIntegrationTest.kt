@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceRelation
@@ -103,6 +104,39 @@ class SourceLineageLanguageServerIntegrationTest {
             assertEquals(retained.uri, same.uri)
             assertEquals(same, value(server.openArtefact(same)).ref)
         }
+    }
+
+    @Test
+    fun rejectsStaleLineageSelectionsAndInvalidContinuations() {
+        val project = Path.of(checkNotNull(System.getenv("SARGA_LSP_COURSE_SOURCE_LINEAGE_PROJECT"))).toRealPath()
+        val authored = savedSource(project.resolve("src/main/sarga/example/Course.sarga"))
+        val unrelated = savedSource(project.resolve("sarga.project.json"))
+        withCourseResults(project) { server, graph ->
+            val target = graph.targets.single { it.ref.target == "course" }.ref
+            val query = SourcePipelineQuery(target, authored)
+            val receipts = ArtefactQuery(target, null, null, null, source = authored)
+            val stale = authored.copy(contentDigest = unrelated.contentDigest)
+            assertRefused("actions.source-stale", server.sourcePipelines(query.copy(source = stale)))
+            assertRefused("actions.source-stale", server.artefacts(receipts.copy(source = stale)))
+
+            val oldTarget = query.target.copy(graphFingerprint = "earlier-course-graph")
+            assertRefused("workspace.target", server.sourcePipelines(query.copy(target = oldTarget)))
+            assertRefused("workspace.target", server.artefacts(receipts.copy(target = oldTarget)))
+
+            val malformed = "invalid-continuation"
+            assertRefused("artefact.source-cursor", server.sourcePipelines(query.copy(cursor = malformed)))
+            assertRefused("artefact.source-cursor", server.artefacts(receipts.copy(cursor = malformed)))
+            assertTrue(value(server.sourcePipelines(query.copy(source = unrelated))).items.isEmpty())
+        }
+    }
+
+    private fun assertRefused(
+        diagnostic: String,
+        request: CompletableFuture<out WorkflowReply<*>>,
+    ) {
+        val reply = await(request)
+        assertNull(reply.value)
+        assertEquals(diagnostic, reply.diagnostics.single().code)
     }
 
     private fun withCourseResults(

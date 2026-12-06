@@ -42,7 +42,7 @@ class LotusRingCreativeLanguageServerIntegrationTest {
 
     @Test
     fun opensTheReviewedLotusRingBoardAndItsAssetOnTheWire() =
-        withLotusRing { server, graph ->
+        withPublishedLotusRing { server, graph ->
             val target = graph.selected(":lotus-ring-production", "storyboards")
             val board = value(server.storyboards(BoardList(target))).items.single()
             val view = value(server.storyboard(board.board))
@@ -215,6 +215,18 @@ class LotusRingCreativeLanguageServerIntegrationTest {
         assertEquals(board.board.identity, shotEvidence?.ref?.identity)
         assertEquals(board.shotId, shotEvidence?.shotId)
 
+        val boardSubject = selection(ActionEvidenceSelection(storyboard = board.copy(shotId = null)))
+        val boardActions = value(server.actionContext(boardSubject)).actions
+        val openBoard = boardActions.single { it.id == "storyboard.open" }.candidates.single()
+        assertEquals(board.board.identity, openBoard.evidence?.ref?.identity)
+        assertNull(openBoard.evidence?.shotId)
+        assertTrue(boardActions.none { it.id in setOf("storyboard.open-shot", "storyboard.timeline") })
+
+        val unknownShot = selection(ActionEvidenceSelection(storyboard = board.copy(shotId = "removed-shot")))
+        assertEquals("actions.shot", failure(server.actionContext(unknownShot)))
+        val ambiguousEvidence = selection(ActionEvidenceSelection(storyboard = board, asset = media))
+        assertEquals("actions.evidence", failure(server.actionContext(ambiguousEvidence)))
+
         val asset = value(server.actionContext(selection(ActionEvidenceSelection(asset = media))))
         val inspectAsset = asset.actions.single { it.id == "asset.inspect" }
         val assetChoice = inspectAsset.candidates.single()
@@ -245,6 +257,15 @@ class LotusRingCreativeLanguageServerIntegrationTest {
         assertEquals("creative.unapproved", failure(server.openNative(mismatched)))
         val native = Confirmed(media, grant(target, "media.open-native"))
         assertEquals("sdk.unsupported", failure(server.openNative(native)))
+    }
+
+    private fun withPublishedLotusRing(exercise: (TestServer, ProjectSnapshot) -> Unit) {
+        val root = Path.of(checkNotNull(System.getenv("SARGA_LSP_LOTUS_PROJECT"))).toRealPath()
+        session { server, _ ->
+            server.initialize(initialize(root)).get(INITIALIZE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+            exercise(server, value(server.openProject(OpenProject(root.toUri()))))
+        }
     }
 
     private fun withLotusAuthoredSources(exercise: (TestServer, ProjectSnapshot) -> Unit) {
