@@ -2,6 +2,8 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.JsonParser
 import com.intellij.openapi.components.service
@@ -72,7 +74,9 @@ internal class IntellijActionPreparationTest : IntellijSdkPlatformTestCase() {
                 reviews += message
                 Messages.YES
             }.use {
-                assertNull(interact(120_000) { IntellijActionPreparation(requests).prepare(selection, invocation) { true } })
+                assertNull(
+                    interact(120_000) { IntellijActionPreparation(requests).prepare(selection, invocation) { true } },
+                )
             }
             assertTrue(reviews.first().startsWith("Resolve Gradle dependencies?"))
             assertTrue(reviews.first().contains("${target.module} · main"))
@@ -116,6 +120,143 @@ internal class IntellijActionPreparationTest : IntellijSdkPlatformTestCase() {
                 failed.exceptionOrNull()?.message,
             )
             assertFalse(Files.exists(root.resolve("build/sarga/targets/sdk-only")))
+        }
+
+    fun testDependencyResolutionRequiresASelectedTargetBeforeReview() =
+        withStudio { studio ->
+            val owner = studio.targets.single { it.ref.target == "main" }.ref
+            val (selection, offered) = interact { offered(owner, RESOLVE_DEPENDENCIES_ACTION) }
+            val issue = rejectPreparation(selection, offered.copy(candidate = null))
+            assertEquals("Select the target that needs Gradle preparation.", issue)
+        }
+
+    fun testPreparationRefusesAnOutdatedChoiceWithoutItsReviewedFingerprint() =
+        withStudio { studio ->
+            val owner = studio.targets.single { it.ref.target == "main" }.ref
+            val (selection, offered) = interact { offered(owner, RESOLVE_DEPENDENCIES_ACTION) }
+            val stale = offered.copy(candidate = checkNotNull(offered.candidate).copy(preparationFingerprint = null))
+            assertEquals("Select a current Gradle preparation choice.", rejectPreparation(selection, stale))
+        }
+
+    fun testSourceSelectionChangedBeforeReviewLeavesTheWorkspaceUnprepared() =
+        withStudio { studio ->
+            val owner = studio.targets.single { it.ref.target == "main" }.ref
+            val (selection, offered) = interact { offered(owner, RESOLVE_DEPENDENCIES_ACTION) }
+            val issue = rejectPreparation(selection, offered) { false }
+            assertEquals("The Sarga selection changed. Open the menu again.", issue)
+            assertFalse(Files.exists(Path.of(studio.workspace.root).resolve(".gradle")))
+        }
+
+    fun testSelectionChangeDuringApprovalCancelsGradlePreparationBeforeDispatch() =
+        withStudio { studio ->
+            val owner = studio.targets.single { it.ref.target == "main" }.ref
+            val (selection, offered) = interact { offered(owner, RESOLVE_DEPENDENCIES_ACTION) }
+            var current = true
+            val issue =
+                respondToReview { review ->
+                    assertTrue(review.startsWith("Resolve Gradle dependencies?"))
+                    current = false
+                    Messages.YES
+                }.use {
+                    interact {
+                        runCatching {
+                            IntellijActionPreparation(
+                                requests,
+                            ).prepare(selection, offered) { current }
+                        }.exceptionOrNull()
+                    }
+                }
+            assertEquals("The Sarga selection changed. Open the menu again.", issue?.message)
+            assertFalse(Files.exists(Path.of(studio.workspace.root).resolve(".gradle")))
+            assertEquals(studio, interact { requests.read { it.currentProject(studio.workspace) } })
+        }
+
+    fun testDeclinedSourceWorkflowReviewShowsItsExactActionAndAuthoredRange() =
+        withStudio { studio ->
+            val owner = studio.targets.single { it.ref.target == "main" }.ref
+            val (selection, resolve) = interact { offered(owner, RESOLVE_DEPENDENCIES_ACTION) }
+            val authored = Path.of(owner.workspace.root).resolve("src/main/sarga/example/Main.sarga").toUri()
+            val source = SourceSpan(authored, 3, Range(12, 24))
+            val action = resolve.action.copy(id = "source.build-run-entry", label = "Build and Run Entry")
+            val offered = resolve.copy(scope = resolve.scope.copy(source = source), action = action)
+            var seen = false
+            respondToReview { prompt ->
+                assertEquals(
+                    listOf(
+                        "Prepare Gradle for Build and Run Entry?",
+                        Path.of(owner.workspace.root).toString(),
+                        "${owner.module} · main",
+                        "$authored · 12–24",
+                    ),
+                    prompt.lines(),
+                )
+                seen = true
+                Messages.NO
+            }.use {
+                assertNull(interact { IntellijActionPreparation(requests).prepare(selection, offered) { true } })
+            }
+            assertTrue(seen)
+            assertFalse(Files.exists(Path.of(studio.workspace.root).resolve(".gradle")))
+        }
+
+    fun testSelectingAlreadyResolvedDependenciesShowsTheCurrentTargetWithoutReviewingAgain() =
+        withStudio { studio ->
+            val root = Path.of(studio.workspace.root)
+            val snapshot = importedProject(root, "preview studio")
+            val owner = snapshot.targets.single { it.ref.target == "main" }.ref
+            val (selection, resolve) = interact { offered(owner, RESOLVE_DEPENDENCIES_ACTION) }
+            assertFalse(checkNotNull(resolve.candidate).requiresGradlePreparation)
+            val messages = mutableListOf<String>()
+            respondToReview { prompt ->
+                messages.add(prompt)
+                Messages.OK
+            }.use {
+                assertNull(interact { IntellijActionPreparation(requests).prepare(selection, resolve) { true } })
+            }
+            assertEquals(listOf("Gradle dependencies are current for ${owner.module} · main."), messages)
+            assertEquals(
+                snapshot.workspace,
+                interact { requests.read { it.currentProject(snapshot.workspace) } }.workspace,
+            )
+        }
+
+    fun testADifferentPreparationFingerprintCannotBeAppliedToTheCurrentSdkTarget() =
+        withStudio { studio ->
+            val root = Path.of(studio.workspace.root)
+            val owner = studio.targets.single { it.ref.target == "main" }.ref
+            val (selection, resolve) = interact { offered(owner, RESOLVE_DEPENDENCIES_ACTION) }
+            val changed =
+                resolve.copy(
+                    candidate = checkNotNull(resolve.candidate).copy(preparationFingerprint = "superseded-graph"),
+                )
+            val issue =
+                respondToReview { Messages.YES }.use {
+                    interact(25_000) {
+                        runCatching {
+                            IntellijActionPreparation(
+                                requests,
+                            ).prepare(selection, changed) { true }
+                        }.exceptionOrNull()
+                    }
+                }
+            assertNotNull(issue)
+            assertTrue(
+                issue?.message.orEmpty().contains("actions.") || issue?.message.orEmpty().contains("preparation"),
+            )
+            assertFalse(Files.exists(root.resolve(".gradle")))
+        }
+
+    private fun rejectPreparation(
+        selection: IntellijActionSelection,
+        offered: IntellijContextualInvocation,
+        stillCurrent: () -> Boolean = { true },
+    ): String? =
+        respondToReview { error("Unavailable preparation unexpectedly asked for approval: $it") }.use {
+            interact {
+                runCatching {
+                    IntellijActionPreparation(requests).prepare(selection, offered, stillCurrent)
+                }.exceptionOrNull()?.message
+            }
         }
 
     private suspend fun offered(

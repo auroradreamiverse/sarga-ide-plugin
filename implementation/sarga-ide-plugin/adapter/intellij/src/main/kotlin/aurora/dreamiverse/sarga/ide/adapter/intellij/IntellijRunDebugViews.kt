@@ -473,15 +473,16 @@ internal class IntellijRunDebugViews(private val project: Project) {
                 render(console, progress)
                 val snapshot = progress.snapshot?.let { decode<RunSession>(it) }
                 if (snapshot != null) {
-                    record(console, snapshot)
+                    recordSession(console, snapshot)
                     observe(snapshot)
                 }
             }, send)
-        record(console, complete)
+        recordSession(console, complete)
         return complete
     }
 
-    private fun record(
+    /** Applies a decoded SDK snapshot to the console and the active-role inventory. */
+    internal fun recordSession(
         console: ConsoleView,
         session: RunSession,
     ) {
