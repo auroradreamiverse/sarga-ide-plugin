@@ -192,6 +192,51 @@ class RuntimeActionChoicesTest {
         assertEquals(course.client, choices.workflow("run.stop").run)
     }
 
+    @Test
+    fun reportsInspectionFailureOnlyWhenTheUnresolvedRunHasAnInspectableIdentity() {
+        val course = CourseRuntime(workspace)
+        val local = workspaceFailure("run.unknown", "The owning editor closed.")
+        val inspection = workspaceFailure("RUNTIME_OBSERVATION_STALE", "The SDK stopped retaining the observation.")
+        val withoutNativeRun = course.client.copy(nativeRunId = null)
+        assertEquals(local, course.resolve(withoutNativeRun, local, inspection))
+
+        val withoutOperation = course.client.copy(nativeOperationId = null)
+        assertEquals(inspection, course.resolve(withoutOperation, local, inspection))
+
+        val observed = course.observation.copy(run = withoutOperation, availability = "recorded")
+        val archived = course.actions(withoutOperation, local, Result.success(observed))
+        assertEquals(observed, archived.workflow("run.inspect").runtime)
+        assertTrue(listOf("run.attach", "run.stop", "run.logs").none(archived::containsKey))
+        assertNull(archived.workflow("run.results").runResults?.operationId)
+    }
+
+    @Test
+    fun leavesSharedLiveLogsUnassignedAndKeepsSdkCapturePrerequisites() {
+        val course = CourseRuntime(workspace)
+        val client = course.client.copy(nativeOperationId = null)
+        val output = course.output("server-frame.png", course.server)
+        val running = course.session(listOf(client, course.server)).copy(logs = emptyList(), outputs = listOf(output))
+        val profile = workspaceFailure("CAPTURE_PROFILE_REQUIRED", "Select an installed capture profile.")
+        val capability = course.target.capabilities
+        val target =
+            course.target.copy(
+                capabilities =
+                    capability.copy(
+                        available = capability.available - "runtime.capture",
+                        unavailable = mapOf("runtime.capture" to profile.diagnostics.single()),
+                    ),
+            )
+        val review = RuntimeCaptureOption("trace", "sarga-runtime-trace", "live", "supported", "reviewed", emptyList())
+        val observation = course.observation.copy(run = client, captureOptions = listOf(review))
+        val choices = course.actions(client, Result.success(running), Result.success(observation), target = target)
+        val results = checkNotNull(choices.workflow("run.results").runResults)
+        assertTrue(results.sharedLogs)
+        assertTrue(results.outputs.isEmpty() && results.liveLogs.isEmpty())
+        assertEquals(running.liveLogs, choices.workflow("run.logs").logUris)
+        assertEquals(profile.diagnostics.single(), choices.getValue("run.capture").diagnostic)
+        assertEquals(review, choices.workflow("run.capture").capture)
+    }
+
     private fun Map<String, ContextualAction>.workflow(id: String): ContextualWorkflowChoice =
         checkNotNull(getValue(id).candidates.single().workflow)
 
@@ -299,6 +344,18 @@ class RuntimeActionChoicesTest {
             debugger: Result<DebugSessionRef> = workspaceFailure("debug.not-attached", "The role has no debugger."),
             target: TargetModel = this.target,
         ): Map<String, ContextualAction> =
+            (resolve(run, status, observation, debugger, target) as Result.Success)
+                .value
+                .associateBy(ContextualAction::id)
+
+        fun resolve(
+            run: RunRef,
+            status: Result<RunSession>,
+            observation: Result<RuntimeObservation> =
+                workspaceFailure("runtime.unavailable", "No observation was reported."),
+            debugger: Result<DebugSessionRef> = workspaceFailure("debug.not-attached", "The role has no debugger."),
+            target: TargetModel = this.target,
+        ): Result<List<ContextualAction>> =
             SargaClientComposition().use { clients ->
                 // Replay simultaneous role snapshots without launching a native game for a menu test.
                 val selected = run
@@ -317,11 +374,7 @@ class RuntimeActionChoicesTest {
 
                         override fun debugSession(run: RunRef): Result<DebugSessionRef> = debugger
                     }
-                (
-                    RuntimeActionChoices(
-                        sdk,
-                    ).resolve(run, target) as Result.Success
-                ).value.associateBy(ContextualAction::id)
+                RuntimeActionChoices(sdk).resolve(run, target)
             }
     }
 }

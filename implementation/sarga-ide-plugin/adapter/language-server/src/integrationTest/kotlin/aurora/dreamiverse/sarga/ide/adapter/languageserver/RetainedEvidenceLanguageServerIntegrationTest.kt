@@ -1,0 +1,142 @@
+package aurora.dreamiverse.sarga.ide.adapter.languageserver
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
+import com.google.gson.JsonParser
+import org.eclipse.lsp4j.InitializedParams
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+
+@EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
+@Timeout(180)
+class RetainedEvidenceLanguageServerIntegrationTest {
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_LSP_ARRIVAL_EVIDENCE", matches = ".+")
+    fun preservesTheArrivalBoardAndExactShotMediaInTheirOwnMenus() {
+        val evidence = Path.of(checkNotNull(System.getenv("SARGA_LSP_ARRIVAL_EVIDENCE")))
+        val host = JsonParser.parseString(Files.readString(evidence.resolve("sdk-host.jsonl"))).asJsonObject
+        val root = Path.of(URI(host.get("workspaceUri").asString)).toRealPath()
+        session { server, _ ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            val opened = value(server.openProject(OpenProject(root.toUri())))
+            val gallery = value(server.projectStoryboards(ProjectViewQuery(opened.workspace)))
+            val board = value(server.storyboard(gallery.items.single { it.title == "Arrival" }.board))
+            val shot = board.shots.single { it.id == "arrival" }
+            assertEquals(
+                2,
+                shot.savedPreviews
+                    .mapNotNull { it.content.receiptId }
+                    .toSet()
+                    .size,
+            )
+            val boardQuery = StoryboardActionQuery(board.board)
+            val whole = value(server.actionContext(boardSelection(boardQuery)))
+            assertTrue(whole.actions.any { it.id == "storyboard.open" })
+            assertFalse(whole.actions.any { it.id == "storyboard.open-shot" })
+            assertEquals(board.timing != null, whole.actions.any { it.id == "storyboard.timeline" })
+            assertEquals(board.savedPreviews.isNotEmpty(), whole.actions.any { it.id == "storyboard.saved-media" })
+
+            val shotQuery = boardQuery.copy(shotId = shot.id)
+            val menu = value(server.actionContext(boardSelection(shotQuery)))
+            val playback =
+                menu.actions
+                    .single { it.id == "storyboard.saved-media" }
+                    .candidates
+                    .single()
+            assertEquals(shot.id, playback.evidence?.shotId)
+            assertEquals(board.board, playback.evidence?.ref)
+            assertTrue(menu.actions.any { it.id == "storyboard.open-shot" })
+            assertFalse(menu.actions.any { it.id == "storyboard.open" })
+            assertProductionChoices(server, shotQuery, menu)
+
+            val earlier = board.board.copy(identity = "0".repeat(board.board.identity.length))
+            val rejected = await(server.storyboard(earlier))
+            assertNull(rejected.value)
+            val oldMenu = await(server.actionContext(boardSelection(shotQuery.copy(board = earlier))))
+            assertNull(oldMenu.value)
+            assertEquals(rejected.diagnostics, oldMenu.diagnostics)
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_RECEIPT", matches = ".+")
+    fun offersOnlyTheRetainedCoursePackageEntriesForItsPublishedRole() {
+        val project = Path.of(checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_PROJECT"))).toRealPath()
+        val receipt = checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_RECEIPT"))
+        session { server, _ ->
+            await(server.initialize(initialize(project)))
+            server.initialized(InitializedParams())
+            val opened = value(server.openProject(OpenProject(project.toUri())))
+            val model = opened.targets.single { it.ref.target == "course" }
+            val role = checkNotNull(model.gameTarget).target.role
+            val results = value(server.artefacts(ArtefactQuery(model.ref, null, null, null, limit = 100)))
+            val retained = results.items.single { it.ref.receiptId == receipt }.ref
+            val launch = checkNotNull(retained.launch)
+            assertTrue(role in launch.roles && launch.entries.isNotEmpty())
+
+            val subject = ActionContextSubject(evidence = ActionEvidenceSelection(result = retained))
+            val query = ActionContextSelection(subject, opened.workspace)
+            val menu = value(server.actionContext(query))
+            val saved = menu.actions.single { it.id == "run.saved-build" }
+            assertEquals(launch.entries, saved.candidates.map { it.entryId })
+            assertTrue(
+                saved.candidates.all { it.role == role && it.evidence?.ref == retained && it.target == model.ref },
+            )
+            assertEquals(
+                launch.buildFingerprint,
+                saved.candidates
+                    .first()
+                    .evidence
+                    ?.ref
+                    ?.launch
+                    ?.buildFingerprint,
+            )
+
+            val earlier = opened.workspace.copy(revision = opened.workspace.revision - 1)
+            val stale = await(server.actionContext(query.copy(workspace = earlier)))
+            assertNull(stale.value)
+            assertEquals("actions.workspace-stale", stale.diagnostics.single().code)
+        }
+    }
+
+    private fun assertProductionChoices(
+        server: TestServer,
+        query: StoryboardActionQuery,
+        menu: ActionContextResult,
+    ) {
+        val reviewed = await(server.storyboardActions(query))
+        val production = menu.actions.singleOrNull { it.id == "storyboard.produce" }
+        val choices = reviewed.value.orEmpty()
+        if (choices.isEmpty() && reviewed.diagnostics.isEmpty()) {
+            assertNull(production)
+        } else {
+            val offered = checkNotNull(production)
+            assertEquals(choices, offered.candidates.map { it.evidence?.storyboardAction })
+            assertTrue(offered.candidates.all { it.evidence?.shotId == query.shotId })
+            if (choices.isEmpty()) assertEquals(reviewed.diagnostics.firstOrNull(), offered.diagnostic)
+        }
+    }
+
+    private fun boardSelection(query: StoryboardActionQuery): ActionContextSelection {
+        val subject = ActionContextSubject(evidence = ActionEvidenceSelection(storyboard = query))
+        return ActionContextSelection(subject, checkNotNull(query.board.target).workspace)
+    }
+
+    private fun <T> await(reply: CompletableFuture<T>): T = reply.get(60, TimeUnit.SECONDS)
+
+    private fun <T> value(reply: CompletableFuture<WorkflowReply<T>>): T =
+        await(reply).let { checkNotNull(it.value) { it.diagnostics.joinToString { diagnostic -> diagnostic.message } } }
+}

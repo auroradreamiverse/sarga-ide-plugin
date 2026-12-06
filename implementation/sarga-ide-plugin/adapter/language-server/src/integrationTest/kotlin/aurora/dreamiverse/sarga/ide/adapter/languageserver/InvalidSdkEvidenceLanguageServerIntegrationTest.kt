@@ -11,6 +11,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import org.eclipse.lsp4j.CallHierarchyIncomingCallsParams
+import org.eclipse.lsp4j.CallHierarchyItem
+import org.eclipse.lsp4j.CallHierarchyPrepareParams
 import org.eclipse.lsp4j.CodeActionContext
 import org.eclipse.lsp4j.CodeActionParams
 import org.eclipse.lsp4j.CompletionParams
@@ -31,6 +34,7 @@ import org.eclipse.lsp4j.TextDocumentContentChangeEvent
 import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.eclipse.lsp4j.TextDocumentItem
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
+import org.eclipse.lsp4j.WorkspaceSymbolParams
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -45,6 +49,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -107,6 +112,93 @@ class InvalidSdkEvidenceLanguageServerIntegrationTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun rejectsNavigationPagesThatChangeRevisionOrRepeatAContinuation() =
+        withNavigation { service, navigation, call, _ ->
+            navigation.change = { query, page ->
+                if (query.action == "callHierarchy") {
+                    if (query.cursor == null) {
+                        page.copy(next = "second-call-page")
+                    } else {
+                        page.copy(revision = "later-call-revision")
+                    }
+                } else {
+                    page
+                }
+            }
+            assertContentModified(service.callHierarchyIncomingCalls(CallHierarchyIncomingCallsParams(call)))
+
+            navigation.change = { query, page ->
+                if (query.action == "workspaceSymbols") page.copy(next = "repeated-symbol-page") else page
+            }
+            assertContentModified(service.workspaceSymbols(WorkspaceSymbolParams("reviewThumbnail")))
+
+            navigation.change = null
+            val stable = service.callHierarchyIncomingCalls(CallHierarchyIncomingCallsParams(call))
+            assertEquals(listOf("reviewThumbnail"), stable.get(RESPONSE_SECONDS, TimeUnit.SECONDS).map { it.from.name })
+        }
+
+    @Test
+    fun rejectsCallLocationsOutsideTheSourceRevisionThatOwnsTheInvocation() =
+        withNavigation { service, navigation, call, source ->
+            val changes: List<(SourceSpan) -> SourceSpan> =
+                listOf(
+                    { span -> span.copy(uri = span.uri.resolve("OtherShot.sarga")) },
+                    { span -> span.copy(revision = 0) },
+                    { span -> span.copy(contentDigest = "0".repeat(64)) },
+                    { span -> span.copy(range = SourceRange(source.length + 1, source.length + 2)) },
+                )
+            val request = CallHierarchyIncomingCallsParams(call)
+            for (change in changes) {
+                navigation.change = { query, page ->
+                    if (query.action == "callHierarchy") {
+                        val items = page.items.map { it.copy(invocationRanges = it.invocationRanges.map(change)) }
+                        page.copy(items = items)
+                    } else {
+                        page
+                    }
+                }
+                assertContentModified(service.callHierarchyIncomingCalls(request))
+            }
+            navigation.change = null
+            val current = service.callHierarchyIncomingCalls(request).get(RESPONSE_SECONDS, TimeUnit.SECONDS).single()
+            assertEquals("reviewThumbnail", current.from.name)
+            assertEquals(1, current.fromRanges.size)
+        }
+
+    private fun withNavigation(
+        exercise: (SargaTextDocumentService, NavigationEvidence, CallHierarchyItem, String) -> Unit,
+    ) {
+        val project = scaffoldAuthoringProject(sandbox).toRealPath()
+        val path = project.resolve("src/main/sarga/example/Main.sarga")
+        val saved = Files.readString(path)
+        val source = "package example\nfun renderThumbnail() = 32\nfun reviewThumbnail() = renderThumbnail()\n"
+        val document = TextDocumentIdentifier(path.toUri().toString())
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project) {}.use { workspaces ->
+                selectProject(project, clients, workspaces)
+                val editor = Editor()
+                val navigation = NavigationEvidence(clients.authoring)
+                SargaTextDocumentService(navigation, workspaces, Runnable::run) { editor }.use { service ->
+                    val item = TextDocumentItem(document.uri, "sarga-kotlin", 1, source)
+                    service.didOpen(DidOpenTextDocumentParams(item))
+                    assertEquals(1, editor.diagnostics.next().version)
+                    val prepared = service.prepareCallHierarchy(CallHierarchyPrepareParams(document, Position(1, 7)))
+                    val call = prepared.get(RESPONSE_SECONDS, TimeUnit.SECONDS).single()
+                    assertEquals("renderThumbnail", call.name)
+                    exercise(service, navigation, call, source)
+                }
+            }
+        }
+        assertEquals(saved, Files.readString(path))
+    }
+
+    private fun assertContentModified(request: CompletableFuture<*>) {
+        val rejected = assertThrows(ExecutionException::class.java) { request.get(RESPONSE_SECONDS, TimeUnit.SECONDS) }
+        val error = assertInstanceOf(ResponseErrorException::class.java, rejected.cause)
+        assertEquals(ResponseErrorCode.ContentModified.value, error.responseError.code)
     }
 
     private fun assertCompletionRace(
@@ -243,6 +335,21 @@ private class StaleSdkEvidence(
             hints = analysis.hints + rejected,
             folds = analysis.folds + listOf(beyondEnd, original.range),
         )
+    }
+}
+
+// A healthy SDK does not emit incompatible page revisions, repeated cursors, or invalid spans.
+private class NavigationEvidence(
+    private val authoring: AuthoringClientApi,
+) : AuthoringClientApi by authoring {
+    var change: ((SourceQuery, Page<SourceMatch>) -> Page<SourceMatch>)? = null
+
+    override fun navigate(query: SourceQuery): Result<Page<SourceMatch>> {
+        val transform = change ?: return authoring.navigate(query)
+        return when (val actual = authoring.navigate(query.copy(cursor = null))) {
+            is Result.Failure -> actual
+            is Result.Success -> Result.success(transform(query, actual.value))
+        }
     }
 }
 

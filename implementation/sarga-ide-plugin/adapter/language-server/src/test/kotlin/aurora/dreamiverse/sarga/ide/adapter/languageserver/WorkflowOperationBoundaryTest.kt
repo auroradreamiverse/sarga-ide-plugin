@@ -143,6 +143,50 @@ class WorkflowOperationBoundaryTest {
     }
 
     @Test
+    fun refusesToPublishAnOutstandingPageAfterTheEditorSessionCloses() {
+        val entered = CountDownLatch(1)
+        val received = CountDownLatch(1)
+        Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+            WorkflowOperations(executor, { null }, { true }).use { workflows ->
+                val request =
+                    workflows.readCancellable {
+                        entered.countDown()
+                        check(received.await(OPERATION_TEST_SECONDS, TimeUnit.SECONDS))
+                        Result.success("Saved frame from the closed workspace")
+                    }
+                try {
+                    assertTrue(entered.await(OPERATION_TEST_SECONDS, TimeUnit.SECONDS))
+                    workflows.close()
+                } finally {
+                    received.countDown()
+                }
+                val rejected =
+                    assertThrows(ExecutionException::class.java) {
+                        request.get(OPERATION_TEST_SECONDS, TimeUnit.SECONDS)
+                    }
+                val protocol = assertInstanceOf(ResponseErrorException::class.java, rejected.cause)
+                assertEquals(ResponseErrorCode.RequestCancelled.value, protocol.responseError.code)
+            }
+        }
+    }
+
+    @Test
+    fun refusesAQueuedPageWhenTheEditorClosesBeforeTheReadStarts() {
+        val queue = LinkedBlockingQueue<Runnable>()
+        WorkflowOperations({ queue.add(it) }, { null }, { true }).use { workflows ->
+            val request = workflows.readCancellable<String> { error("The SDK should never read the queued page.") }
+            workflows.close()
+            queue.remove().run()
+            val rejected =
+                assertThrows(ExecutionException::class.java) {
+                    request.get(OPERATION_TEST_SECONDS, TimeUnit.SECONDS)
+                }
+            val protocol = assertInstanceOf(ResponseErrorException::class.java, rejected.cause)
+            assertEquals(ResponseErrorCode.InvalidRequest.value, protocol.responseError.code)
+        }
+    }
+
+    @Test
     fun cancelsTheJustAdmittedOperationWhenTheEditorClosesDuringAdmission() {
         val id = "render-at-shutdown"
         val event =

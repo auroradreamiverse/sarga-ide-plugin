@@ -7,7 +7,14 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceRela
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import org.eclipse.lsp4j.DidChangeTextDocumentParams
+import org.eclipse.lsp4j.DidCloseTextDocumentParams
+import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.InitializedParams
+import org.eclipse.lsp4j.TextDocumentContentChangeEvent
+import org.eclipse.lsp4j.TextDocumentIdentifier
+import org.eclipse.lsp4j.TextDocumentItem
+import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
@@ -127,6 +134,49 @@ class SourceLineageLanguageServerIntegrationTest {
             assertRefused("artefact.source-cursor", server.sourcePipelines(query.copy(cursor = malformed)))
             assertRefused("artefact.source-cursor", server.artefacts(receipts.copy(cursor = malformed)))
             assertTrue(value(server.sourcePipelines(query.copy(source = unrelated))).items.isEmpty())
+        }
+    }
+
+    @Test
+    fun bindsSourceLineageToTheCurrentOpenCourseBufferAndClearsItOnClose() {
+        val project = Path.of(checkNotNull(System.getenv("SARGA_LSP_COURSE_SOURCE_LINEAGE_PROJECT"))).toRealPath()
+        val path = project.resolve("src/main/sarga/example/Course.sarga")
+        val saved = Files.readString(path)
+        val document = TextDocumentIdentifier(path.toUri().toString())
+        session { server, editor ->
+            await(server.initialize(initialize(project)))
+            server.initialized(InitializedParams())
+            val opened = value(server.openProject(OpenProject(project.toUri())))
+            val target = opened.targets.single { it.ref.target == "course" }.ref
+            val service = server.textDocumentService
+            val current = SourceSpan(path.toUri(), 4, Range(0, 0))
+            val lineage = SourcePipelineQuery(target, current)
+            val receipts = ArtefactQuery(target, null, null, null, source = current)
+            assertRefused("actions.source-stale", server.sourcePipelines(lineage))
+
+            val item = TextDocumentItem(document.uri, "sarga-kotlin", 4, saved)
+            service.didOpen(DidOpenTextDocumentParams(item))
+            assertEquals(4, editor.diagnostics.next().version)
+            val openedPage = value(server.sourcePipelines(lineage))
+            val savedPage = value(server.sourcePipelines(lineage.copy(source = savedSource(path))))
+            assertEquals(savedPage.items.filter { it.receipt != null }, openedPage.items.filter { it.receipt != null })
+            val openedReceipts = value(server.artefacts(receipts))
+            val fromDisk = value(server.artefacts(receipts.copy(source = savedSource(path))))
+            assertEquals(fromDisk.items.map { it.ref.receiptId }, openedReceipts.items.map { it.ref.receiptId })
+
+            val updated = VersionedTextDocumentIdentifier(document.uri, 5)
+            val changes = listOf(TextDocumentContentChangeEvent(saved + "\n// Review a Course shot\n"))
+            service.didChange(DidChangeTextDocumentParams(updated, changes))
+            assertEquals(5, editor.diagnostics.next().version)
+            assertRefused("actions.source-stale", server.artefacts(receipts))
+            assertRefused("actions.source-stale", server.sourcePipelines(lineage))
+
+            val latest = lineage.copy(source = current.copy(revision = 5))
+            value(server.sourcePipelines(latest))
+            service.didClose(DidCloseTextDocumentParams(document))
+            assertEquals(5, editor.diagnostics.next().version)
+            assertRefused("actions.source-stale", server.sourcePipelines(latest))
+            assertEquals(saved, Files.readString(path))
         }
     }
 
