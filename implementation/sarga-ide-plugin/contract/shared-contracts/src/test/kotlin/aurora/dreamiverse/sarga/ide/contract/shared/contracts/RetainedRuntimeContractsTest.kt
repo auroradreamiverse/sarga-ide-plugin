@@ -112,6 +112,66 @@ class RetainedRuntimeContractsTest {
         assertTrue(option.prerequisites.isEmpty())
     }
 
+    @Test
+    fun keepsBeaconInstallReceiptsBoundToTheSelectedDestination() {
+        // These are the SDK install observations from the BeaconRun iPhone-on-Mac and Android tablet runs.
+        val tablet =
+            InstallReceipt(
+                "cede1e19-b97b-468f-bcba-9e7575e9c49a.install",
+                "7429b814-841d-428a-b8c5-fd8704da4f51.stage.1",
+                "abfa69b5717200ca8fa7e666ad9d573da27a3809d125d3d032468a1f27ea4ba9",
+                ":beacon-package",
+                "client",
+                "android:avd:sarga-tablet",
+                "com.YourCompany.BeaconRun",
+                "emulator-5554",
+            )
+        val apple =
+            InstallReceipt(
+                "f358bd94-3607-4ecc-ba98-bafebc9c1279.install",
+                "f62bc9fd-81f6-47dd-94c5-ca9d548da206.stage.1",
+                "85588cf07242b1ba37ee5027e32ed5bd2970f3bc3fdd507d44cd4a6308ddb178",
+                ":beacon-package",
+                "client",
+                "apple:mac:designed-for-iphone",
+                "com.auroradreamiverse.beaconrun.phonequalification",
+                "local-mac",
+            )
+        val restored = wire.fromJson(wire.toJson(arrayOf(tablet, apple)), Array<InstallReceipt>::class.java)
+        val selected = restored.single { it.destinationId == "android:avd:sarga-tablet" }
+        val prior = restored.single { it.destinationId == "apple:mac:designed-for-iphone" }
+        assertEquals(":beacon-package", selected.entryId)
+        assertEquals("client", selected.roleId)
+        assertEquals(selected.entryId, prior.entryId)
+        assertEquals(selected.roleId, prior.roleId)
+        assertEquals(tablet.applicationId, selected.applicationId)
+        assertEquals("emulator-5554", selected.nativeDeviceId)
+        assertEquals("local-mac", prior.nativeDeviceId)
+        assertNotEquals(selected.receiptId, prior.receiptId)
+        assertNotEquals(selected.buildReceiptId, prior.buildReceiptId)
+        assertNotEquals(selected.inputDigest, prior.inputDigest)
+    }
+
+    @Test
+    fun preservesTheCourseDebugStopAfterReopeningOrderedCheckpoints() {
+        val events =
+            arrayOf(
+                DebugCheckpoint(1, "configuration", "execution", null, null, null, emptyList()),
+                DebugCheckpoint(2, "continued", "native", null, null, null, emptyList()),
+                DebugCheckpoint(3, "stopped", "native", null, null, null, emptyList()),
+            )
+        val restored = wire.fromJson(wire.toJson(events), Array<DebugCheckpoint>::class.java)
+        assertEquals(listOf(1L, 2L, 3L), restored.map { it.sequence })
+        assertEquals(listOf("configuration", "continued", "stopped"), restored.map { it.kind })
+        assertEquals("execution", restored.first().boundary)
+        val stop = restored.last { it.kind == "stopped" }
+        assertEquals("native", stop.boundary)
+        assertNull(stop.invocation)
+        assertNull(stop.stage)
+        assertNull(stop.phase)
+        assertTrue(stop.sources.isEmpty())
+    }
+
     // Evidence from the SDK's retained Course Insights inspection and receipt.
     private fun courseRun(): RunRef {
         val nativeId = "95195c79-7440-4967-a3c2-12f61f1fa6b6"

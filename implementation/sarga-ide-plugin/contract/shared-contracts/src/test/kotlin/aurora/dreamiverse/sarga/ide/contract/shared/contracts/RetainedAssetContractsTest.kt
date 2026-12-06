@@ -138,6 +138,54 @@ class RetainedAssetContractsTest {
         assertNull(restored.consoleFamily)
     }
 
+    @Test
+    fun keepsTheBeaconOutputLinkedToItsProducerAndOriginalInputReceipts() {
+        val workspace = WorkspaceRef("Course", root.toUri(), 1)
+        val target =
+            TargetRef(
+                workspace,
+                ":",
+                "course",
+                "sarga",
+                "13e64c5c7eb82cfdcb0666b750923a0f9f8b4e8afb6246edd08139952170f58b",
+                SourceDialect.KOTLIN,
+            )
+        val receipt =
+            ArtefactRef(
+                root.resolve("Beacon.unreal-content").toUri(),
+                "sarga.artifact.uri",
+                "af5ea0dee8c2f16cc35a1cbee5822e80a81e8619a7babe9ef666b62ce3d5f773",
+                target,
+                "30588a18-514c-4144-bf69-549be45e06c5",
+                null,
+                receiptId = "30588a18-514c-4144-bf69-549be45e06c5.stage.1",
+            )
+        val originalInputs =
+            listOf("5d08487d-8c8f-4334-89d4-edd8c30673ba.stage.1", "b1d70f2c-3bfb-4f2b-9720-80043ad6794b.stage.1")
+        val retained = PipelineReceiptLineage("blender-import", "content", receipt, originalInputs)
+        val producer =
+            SourcePipelineUse(
+                ":course-artefacts",
+                target,
+                PipelineSourceRelation.PRODUCER,
+                "e7d888eae0f4fba3f6e6a67137aeb47bb556fd9a6f6748e4f77f5c0c1fdd1ca1",
+                retained.stageId,
+                retained.receipt,
+            )
+        val link = wire.fromJson(wire.toJson(producer), SourcePipelineUse::class.java)
+        val lineage = wire.fromJson(wire.toJson(retained), PipelineReceiptLineage::class.java)
+        assertEquals(":course-artefacts", link.pipelineId)
+        assertEquals(PipelineSourceRelation.PRODUCER, link.relation)
+        assertEquals(link.target, link.receipt?.target)
+        assertEquals(producer.graphRevision, link.graphRevision)
+        assertNotEquals(link.target.graphFingerprint, link.graphRevision)
+        assertEquals(lineage.stageId, link.stageId)
+        assertEquals(lineage.receipt.receiptId, link.receipt?.receiptId)
+        assertEquals(lineage.receipt.identity, link.receipt?.identity)
+        assertEquals("content", lineage.outputId)
+        assertEquals(originalInputs, lineage.dependencyReceiptIds)
+    }
+
     private fun recipe(prior: AssetInputReceipt?): AssetRecipe {
         val action = if (prior == null) "import" else "reimport"
         val packagePath = if (prior == null) "/Game/Props/Beacon" else "/Game/Props/Beacon/StaticMeshes/Beacon"

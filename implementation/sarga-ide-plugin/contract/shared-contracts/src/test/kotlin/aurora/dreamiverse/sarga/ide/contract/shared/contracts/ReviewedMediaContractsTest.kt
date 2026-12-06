@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
 import com.google.gson.Gson
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -93,6 +94,98 @@ class ReviewedMediaContractsTest {
         assertEquals("unreal.storyboard.media", production.content.format)
         assertEquals("cutscene", production.effectiveSettings["kind"])
         assertEquals(root.resolve("cutscene-frames").toUri(), production.content.uri)
+    }
+
+    @Test
+    fun keepsTheResolvedHarbourVoiceCueOnItsAuthoredReactionPanel() {
+        val selection =
+            StoryboardTimingSelection(
+                "storyboard:harbour-review@1.0.0:4bb0162c708e14482e89f3b1dde7c90c99074758c13ba236d3a631d181540db5",
+                "48c24a2605243906e88aa50d996add3e022376928c25d94095b971e6f89b44f0",
+                "01fc51a5fb5cb0be4a16c834bacb7cb84422dbad9b4c41a618be41241007fcc9",
+                "review-playback",
+                "5b153b746fa4db6318127bb95350cad9a2245357c7e0893d65532194e7b07af1",
+                "0c9899015a332fb23c6cb232ca9c6ff81e7f73669f0d7f0a8967f83d5b64ad12",
+                "43fdbb424ee92c653f614f998065f9d8bc90a0493b3a2fbb6125ab606722bb91",
+            )
+        val timing =
+            StoryboardTiming(
+                selection,
+                StoryboardClock(4, 0),
+                "6c3ae5bd079bd21e208e0e4a9f218087218135e778f25388054affc526190951",
+            )
+        val wire = Gson()
+        val restored = wire.fromJson(wire.toJson(timing), StoryboardTiming::class.java)
+        val cue = StoryboardCuePosition("voice", "reading", 45, 4)
+        val voice = wire.fromJson(wire.toJson(cue), StoryboardCuePosition::class.java)
+        val arrival = StoryboardTickRange(40, 44)
+        val reaction = StoryboardTickRange(44, 48)
+        val returned = StoryboardTickRange(48, 52)
+        assertEquals(selection, restored.selection)
+        assertEquals(timing.resolvedRevision, restored.resolvedRevision)
+        assertEquals("review-playback", restored.selection.profileId)
+        assertEquals(4L, restored.clock?.ticksPerSecond)
+        assertEquals(0L, restored.clock?.originTick)
+        assertFalse(44L in arrival)
+        assertFalse(43L in reaction)
+        assertTrue(44L in reaction)
+        assertEquals("voice", voice.cueId)
+        assertEquals("reading", voice.trackId)
+        assertTrue(voice.tick in reaction)
+        assertTrue(voice.tick + checkNotNull(voice.durationTicks) in returned)
+    }
+
+    @Test
+    fun carriesTheReviewedArrivalCutscenePlanAndExactSequence() {
+        val revision = "bca8e3172b68c1a710fc904afb8b917a5317cb75c1b1d2c7ac06a88ea696b3f2"
+        val boardRevision = "e687a3f4d73a2eba0820d5a08cecbff5fe9016989eb0ee2eae66f609fe219945"
+        val workspace = WorkspaceRef("arrival-relocated", root.toUri(), 1)
+        val board =
+            ArtefactRef(
+                root.resolve("src/main/storyboards/route.json").toUri(),
+                "sdk-storyboard",
+                boardRevision,
+                null,
+                null,
+                null,
+            )
+        val plan =
+            StoryboardActionReview(
+                "board-action.c174d1c566d2f760d0fb2932ad044d5e8474e5fb991258e715567764e1627e5b",
+                revision,
+                emptyList(),
+                listOf("arrival"),
+                "arrival",
+            )
+        val action =
+            StoryboardAction(
+                "unreal.game.cutscene",
+                revision,
+                boardRevision,
+                null,
+                "production",
+                ":unreal",
+                emptyList(),
+                plan,
+            )
+        val grant = ActionGrant(workspace, "storyboard.run", true, revision, "Review Arrival cutscene")
+        val request = StoryboardProductionRequest(board, action, grant)
+        val wire = Gson()
+        val restored = wire.fromJson(wire.toJson(request), StoryboardProductionRequest::class.java)
+        val selected = restored.action
+        val reviewed = checkNotNull(selected.review)
+        assertEquals("unreal.game.cutscene", selected.id)
+        assertEquals(restored.board.identity, selected.boardRevision)
+        assertNull(selected.shotId)
+        assertEquals("production", selected.profile)
+        assertEquals(":unreal", selected.producingTarget)
+        assertTrue(selected.prerequisites.isEmpty())
+        assertEquals(selected.revision, reviewed.planRevision)
+        assertEquals(restored.grant.selectionFingerprint, reviewed.planRevision)
+        assertEquals(plan.planId, reviewed.planId)
+        assertTrue(reviewed.shotIds.isEmpty())
+        assertEquals(listOf("arrival"), reviewed.entryIds)
+        assertEquals(reviewed.entryIds.single(), reviewed.sequenceId)
     }
 
     private fun arrivalPreview(
