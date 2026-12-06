@@ -2,9 +2,10 @@ import { strict as assert } from "node:assert";
 import { readFile } from "node:fs/promises";
 import * as zlib from "node:zlib";
 import * as vscode from "vscode";
-import { chooseDialogButton, chooseQuickPickItem } from "./WorkbenchSelection";
+import { assertDialog, assertQuickPickActions, chooseDialogButton, chooseQuickPickItem } from "./WorkbenchSelection";
 
 export async function verifyBlenderRun(root: vscode.Uri, portFile: string): Promise<void> {
+    await verifyBandLaunchReview(root, portFile);
     const build = vscode.commands.executeCommand("sarga.build", root);
     await chooseQuickPickItem(portFile, "Sarga build action", "plan-archive");
     await chooseDialogButton(portFile, "Build the selected SDK action?", "Approve");
@@ -22,6 +23,31 @@ export async function verifyBlenderRun(root: vscode.Uri, portFile: string): Prom
     const isZstd = bytes.subarray(0, 4).equals(Buffer.from([0x28, 0xb5, 0x2f, 0xfd]));
     const header = isZstd ? decompress(bytes) : bytes;
     assert.equal(header.subarray(0, 7).toString("ascii"), "BLENDER");
+}
+
+async function verifyBandLaunchReview(root: vscode.Uri, portFile: string): Promise<void> {
+    const source = vscode.Uri.joinPath(root, "lotus-ring", "src", "main", "sarga", "artwork", "lotus", "assembly", "LotusRingModel.sarga");
+    const editor = await vscode.window.showTextDocument(source);
+    const model = editor.document.getText();
+    const declaration = model.indexOf("class LotusBandPlan");
+    assert.ok(declaration >= 0);
+    const caret = editor.document.positionAt(declaration + "class ".length + 2);
+    editor.selection = new vscode.Selection(caret, caret);
+
+    const outputs = new vscode.RelativePattern(root, "**/final.blend");
+    const prior = (await vscode.workspace.findFiles(outputs, null)).map(uri => uri.toString()).sort();
+    const launch = vscode.commands.executeCommand("sarga.actions");
+    await assertQuickPickActions(portFile, "Sarga Actions", ["Run This Entry", "Build and Run This Entry", "Build Owning Target"], []);
+    await chooseQuickPickItem(portFile, "Sarga Actions", "Build and Run This Entry");
+    await chooseQuickPickItem(portFile, "Sarga run destination", "local-desktop");
+    await assertDialog(portFile, "Build the selected SDK action?", "component-band");
+    await chooseDialogButton(portFile, "Build the selected SDK action?", "Approve");
+    await assertDialog(portFile, "Run the selected Sarga target?", ":band");
+    await assertDialog(portFile, "Run the selected Sarga target?", "main");
+    await chooseDialogButton(portFile, "Run the selected Sarga target?", "Cancel");
+    await launch;
+    assert.equal(editor.document.getText(), model);
+    assert.deepEqual((await vscode.workspace.findFiles(outputs, null)).map(uri => uri.toString()).sort(), prior);
 }
 
 function decompress(bytes: Buffer): Buffer {

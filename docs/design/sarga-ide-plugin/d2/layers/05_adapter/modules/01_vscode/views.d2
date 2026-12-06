@@ -9,13 +9,21 @@ VsCodeRunDebugViews: "VsCodeRunDebugViews" {
   "- buildInputs(target, action) → Map<String, ArtefactRef>?": ""
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ bind()": ""
+  "+ contextualHandlers()": ""
+  "- launchContext(choice, invocation, mode)": ""
+  "- requireCurrentSource(invocation)": ""
+  "- selectContextBuild(target, destination, choice, inputs)": ""
+  "- startConfigurationStop(request, role)": ""
+  "- attachAfterStartup(request, role)": ""
+  "- stopRun(run), detachRun(run), rerunSelected(run)": ""
+  "- showOperation(choice), showLogs(choice)": ""
   "- buildAndRun(location, debug)": ""
   "- buildForDebug(target)": ""
   "- startDebugger(target, selection, request, name)": ""
   "- startRunForDebugger(request, role)": ""
   "- debug(run, target, grant)": ""
-  "- launchSaved(target)": ""
-  "- launchInputs(build, action) → LaunchInputs?": ""
+  "- launchSaved(target, invocation?)": ""
+  "- launchInputs(build, action, choice) → LaunchInputs?": ""
   "- destination(target, build, managedOnly, inputs)": ""
   "- attach()": ""
   "- pickRun() → RunRef?": ""
@@ -85,6 +93,7 @@ SargaRequests: "SargaRequests" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ read(method, selection)": ""
   "+ run(method, selection, title, observe, external)": ""
+  "+ pickOperation()": ""
 }
 
 VsCodeRunDebugViews -> VsCodeTesting: "registers Testing"
@@ -100,6 +109,8 @@ VsCodeRuntimeInspection: "VsCodeRuntimeInspection" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ show(run, target, capture)": ""
+  "+ showContext(run, observation?)": ""
+  "+ captureContext(run, observation?, option?)": ""
   "- inspect(run, savedReceipt)": ""
   "- openCapture(ref)": ""
   "- compare(captures)": ""
@@ -110,6 +121,17 @@ VsCodeRuntimeInspection: "VsCodeRuntimeInspection" {
 VsCodeRunDebugViews -> VsCodeRuntimeInspection: "opens runtime evidence"
 
 VsCodeRunDebugViews -> LaunchInputs: "selects entry and role"
+
+ContextualLaunchSelection: "ContextualLaunchSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ matchesLaunchBuild(action, destination, inputs, reviewed?)": ""
+  "+ matchesSavedLaunch(ref, target, choice?)": ""
+  "+ selectRole(choice, roles?)": ""
+  "+ runDestinationKey(target)": ""
+}
+
+VsCodeRunDebugViews -> ContextualLaunchSelection: "validates the selected launch"
 
 AssetPipeline: "AssetPipeline" {
   shape: class

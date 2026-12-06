@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import { readSavedArtefacts } from "./SavedArtefacts";
 import { ArtefactView } from "./CreativeProtocol";
 import { ReadOnlyViews } from "./ReadOnlyViews";
-import { ArtefactRef, RunRef, RuntimeCapture, RuntimeObservation, TargetRef } from "./SargaProtocol";
+import { ArtefactRef, RunRef, RuntimeCapture, RuntimeCaptureOption, RuntimeObservation, TargetRef } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 
 const topics = ["boundary", "process", "source"];
@@ -37,6 +37,19 @@ export class VsCodeRuntimeInspection {
             const receipt = await this.savedCapture(target);
             if (receipt) await this.openCapture(receipt);
         }
+    }
+
+    async showContext(run: RunRef, observation?: RuntimeObservation): Promise<void> {
+        if (!vscode.workspace.isTrusted) throw new Error("Trust the workspace before inspecting Sarga runtime evidence.");
+        await this.inspect(run, undefined, observation);
+    }
+
+    async captureContext(run: RunRef, observation?: RuntimeObservation, option?: RuntimeCaptureOption): Promise<void> {
+        const target = run.build.target;
+        if (!target || !run.sdkReview || !vscode.workspace.isTrusted) {
+            throw new Error("Select a managed SDK run in a trusted Sarga workspace.");
+        }
+        await this.capture(run, target, observation, option);
     }
 
     private async compare(captures: RuntimeCapture[]): Promise<void> {
@@ -97,9 +110,9 @@ export class VsCodeRuntimeInspection {
         return true;
     }
 
-    private async inspect(run: RunRef, recordedReceiptId?: string): Promise<void> {
+    private async inspect(run: RunRef, recordedReceiptId?: string, observed?: RuntimeObservation): Promise<void> {
         const requested = run.nativeBinding?.worldId ? gameTopics : topics;
-        const observation = await this.requests.read<RuntimeObservation>("sarga/runtime/inspect", {
+        const observation = observed ?? await this.requests.read<RuntimeObservation>("sarga/runtime/inspect", {
             run, topics: requested, recordedReceiptId,
         });
         const entities = [...new Set(observation.gameRecords?.flatMap(record => record.entity ? [record.entity] : []) ?? [])];
@@ -113,21 +126,25 @@ export class VsCodeRuntimeInspection {
         if (entity) {
             const selected = await this.requests.read<RuntimeObservation>("sarga/runtime/inspect", {
                 run, entity, topics: requested, observedAt: observation.sequence, recordedReceiptId,
+                ...(observed?.world ? { world: observed.world } : {}),
             });
             await this.views.open("Sarga runtime entity", JSON.stringify(selected, null, 2));
         }
     }
 
-    private async capture(run: RunRef, target: TargetRef): Promise<void> {
-        let observation = await this.requests.read<RuntimeObservation>("sarga/runtime/inspect", { run, topics });
+    private async capture(run: RunRef, target: TargetRef, observed?: RuntimeObservation, option?: RuntimeCaptureOption): Promise<void> {
+        let observation = observed ?? await this.requests.read<RuntimeObservation>("sarga/runtime/inspect", { run, topics });
+        if (option && (option.state !== "supported" || option.prerequisites.length > 0)) {
+            throw new Error(option.prerequisites.map(item => item.message).join("\n") || "The SDK cannot perform the selected capture.");
+        }
         if (!observation.revision) throw new Error("The SDK did not return a checkpoint revision to review.");
         const kinds = observation.captureKinds ?? [];
-        if (!kinds.length) throw new Error("The SDK reported no captures for this checkpoint.");
-        const kind = kinds.length === 1 ? kinds[0] :
-            await vscode.window.showQuickPick([...kinds], { title: "Sarga runtime capture" });
+        if (!kinds.length && !option) throw new Error("The SDK reported no captures for this checkpoint.");
+        const kind = option?.id ?? (kinds.length === 1 ? kinds[0] :
+            await vscode.window.showQuickPick([...kinds], { title: "Sarga runtime capture" }));
         if (!kind) return;
-        let captureFrame: number | undefined;
-        if (kind === "unreal-frame") {
+        let captureFrame = option?.frame;
+        if (kind === "unreal-frame" && captureFrame === undefined) {
             const input = await vscode.window.showInputBox({
                 title: "Sarga frame index",
                 prompt: "Leave empty to capture the current frame.",
@@ -151,7 +168,8 @@ export class VsCodeRuntimeInspection {
             "Save this SDK runtime capture?", `${kind} · ${identity} · checkpoint ${observation.sequence}`);
         if (!grant) return;
         const evidence = await this.requests.run<RuntimeCapture>("sarga/runtime/capture", {
-            query: { run, topics, observedAt: observation.sequence, captureFrame },
+            query: { run, topics, observedAt: observation.sequence, captureFrame,
+                ...(observed?.world ? { world: observed.world } : {}) },
             kind, grant, reviewedObservation: observation,
         }, "Saving Sarga runtime evidence");
         if (!evidence.artefact.receiptId) throw new Error("The SDK did not return a capture receipt.");

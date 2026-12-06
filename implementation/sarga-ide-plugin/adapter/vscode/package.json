@@ -47,6 +47,7 @@
       { "command": "sarga.actions", "title": "Actions", "category": "Sarga", "icon": "$(list-selection)" },
       { "command": "sarga.resourceActions", "title": "Actions" },
       { "command": "sarga.debugActions", "title": "Sarga Actions", "icon": "$(list-selection)" },
+      { "command": "sarga.operationActions", "title": "Active Operations", "category": "Sarga" },
       { "command": "sarga.refreshInventory", "title": "Refresh Sarga Projects", "category": "Sarga", "icon": "$(refresh)" },
       { "command": "sarga.newProject", "title": "New Sarga Project", "category": "Sarga" },
       { "command": "sarga.newModule", "title": "New Sarga Module", "category": "Sarga" },

@@ -3,9 +3,10 @@ import { test } from "node:test";
 import { linkedUnrealAssetPipeline, nativeAssetStages } from "../src/AssetPipeline";
 import type { AssetRecipe, AssetView, PipelineGraph, PipelineSlot } from "../src/CreativeProtocol";
 import { OperationPhase } from "../src/SargaProtocol";
-import type { ArtefactSummary, Page, TargetRef, TestCaseResult } from "../src/SargaProtocol";
+import type { ArtefactSummary, BuildAction, Page, RunDestination, TargetRef, TestCaseResult } from "../src/SargaProtocol";
 import { readSavedArtefacts } from "../src/SavedArtefacts";
 import { testOutcome } from "../src/TestOutcome";
+import { matchesLaunchBuild, matchesSavedLaunch, runDestinationKey, selectRole } from "../src/ContextualLaunchSelection";
 
 const target: TargetRef = {
     workspace: { id: "course", root: "file:///workspace/Course", revision: 3 },
@@ -181,4 +182,58 @@ test("keeps measured failures distinct from task errors and passed or cancelled 
     const failed = testOutcome([taskFailed, distance]);
     assert.equal(failed.kind, "failed");
     assert.deepEqual(failed.messages, ["Failed on local-desktop"]);
+});
+
+test("uses the exact destination-scoped revision for the selected Unreal entry and role", () => {
+    const sourceAction: BuildAction = {
+        id: "unreal-package-course", variant: "development", roles: ["editor"],
+        platform: "macos", architecture: "arm64", profile: "desktop", toolchain: "course-editor-existing-baseline",
+        inputRevision: "e7a4e5ba8bc1c8e784b6403da6b863c443f43f10d56e34e9173c5dc04501b108",
+        stages: ["cook", "stage", "package"], prerequisites: [], selectionFingerprint: "course-unbound-review",
+        native: {
+            engine: "unreal", engineBaseline: "unreal-5.8.4-58902052", role: "editor",
+            toolchainRevision: "course-editor-existing-baseline", entryIds: [":course-play"], inputIds: ["project"],
+        },
+    };
+    const bound = {
+        ...sourceAction, inputRevision: "e763263be230f8bbf451bf052bcc7276903c2ac5aa53452fae98a13e5e4909dd",
+        selectionFingerprint: "course-macos-package-review",
+    };
+    const desktop: RunDestination = {
+        id: "desktop-packaged", kind: "native", platform: "macos", version: "5.8.4", architecture: "arm64",
+        capabilities: { available: ["run"], unavailable: {}, revision: "desktop-package" },
+        launchFormats: ["sarga.artifact.uri"], readiness: [], acceptsArguments: true, prerequisites: [],
+    };
+    const inputs = { role: "editor", entry: ":course-play" };
+    assert.ok(matchesLaunchBuild(bound, desktop, inputs, sourceAction));
+    assert.equal(matchesLaunchBuild(bound, desktop, { ...inputs, role: "server" }, sourceAction), false);
+    assert.equal(matchesLaunchBuild(bound, desktop, { ...inputs, entry: ":course-spectate" }, sourceAction), false);
+    assert.equal(matchesLaunchBuild({ ...bound, variant: "shipping" }, desktop, inputs, sourceAction), false);
+    assert.equal(matchesLaunchBuild({ ...bound, id: "unreal-generate-course" }, desktop, inputs, sourceAction), false);
+    assert.equal(matchesLaunchBuild({ ...bound, native: undefined, id: "compile" }, desktop, inputs), false);
+    assert.equal(matchesLaunchBuild({ ...bound, native: undefined, id: "plan-archive" }, desktop, inputs), false);
+    const local = { ...desktop, id: "local-desktop", launchFormats: ["sarga-plan-archive"] };
+    assert.ok(matchesLaunchBuild({ ...bound, native: undefined, id: "plan-archive" }, local, inputs));
+});
+
+test("accepts only a saved build for the selected target, entry and role", () => {
+    const select = { label: "Course editor", role: "editor", entryId: ":course-play", requiresGradlePreparation: false };
+    const saved = {
+        target, uri: "file:///workspace/Course/build/Course.zip", identity: "course-package-digest",
+        receiptId: "course-package-receipt", format: "sarga.artifact.uri",
+        launch: { entries: [":course-play", ":course-spectate"], roles: ["editor"], variant: "development", profile: "desktop" },
+    };
+    assert.ok(matchesSavedLaunch(saved, target, select));
+    assert.equal(matchesSavedLaunch(saved, target, { ...select, entryId: ":course-demo" }), false);
+    assert.equal(matchesSavedLaunch(saved, target, { ...select, role: "server" }), false);
+    assert.equal(matchesSavedLaunch(saved, { ...target, workspace: { ...target.workspace, revision: 4 } }, select), false);
+    assert.equal(matchesSavedLaunch({ ...saved, launch: undefined }, target, select), false);
+    assert.equal(matchesSavedLaunch({ ...saved, launch: undefined, receiptId: undefined, format: "splan" }, target, select), false);
+    assert.ok(matchesSavedLaunch({ ...saved, launch: undefined, receiptId: undefined, format: "splan" }, target));
+    assert.equal(selectRole(select, ["editor", "server"]), "editor");
+    assert.throws(() => selectRole(select, ["server"]), /does not declare the selected Sarga role/u);
+    assert.equal(selectRole({ ...select, role: undefined }, ["server"]), "server");
+    assert.equal(selectRole({ ...select, role: undefined }, ["editor", "server"]), undefined);
+    assert.equal(runDestinationKey(target), runDestinationKey({ ...target, workspace: { ...target.workspace, revision: 4 } }));
+    assert.notEqual(runDestinationKey(target), runDestinationKey({ ...target, module: ":review" }));
 });

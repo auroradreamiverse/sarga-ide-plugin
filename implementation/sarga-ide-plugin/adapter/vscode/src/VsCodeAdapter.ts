@@ -40,7 +40,7 @@ export class VsCodeAdapter {
         this.creative = new VsCodeCreativeViews(this.projects, requests, this.views);
         this.delivery = new VsCodeDeliveryViews(this.projects, requests, this.views, context.workspaceState);
         this.contextual = new VsCodeContextualActions(this.source, requests, this.contextualHandlers(new VsCodeSourceActions(requests, this.source)),
-            () => this.execution.activeDebugRun(), new VsCodeActionPreparation(requests));
+            () => this.execution.activeDebugRun(), () => requests.pickOperation(), new VsCodeActionPreparation(requests));
     }
 
     async activate(): Promise<void> {
@@ -56,10 +56,6 @@ export class VsCodeAdapter {
             if (!candidate?.evidence) throw new Error("Select the exact saved result to open.");
             await this.creative.inspectSaved(candidate.evidence.ref);
         };
-        const build: ContextualActionHandler = async ({ candidate }) => {
-            if (!candidate) throw new Error("Select a current build action.");
-            await this.execution.buildContext(candidate);
-        };
         return new Map<string, ContextualActionHandler>([
             ["project.new", async ({ scope }) => this.createFromScope("project", scope.resource)],
             ["project.add-module", async ({ scope }) => this.createFromScope("module", scope.resource)],
@@ -67,19 +63,10 @@ export class VsCodeAdapter {
             ["project.inspect", async ({ scope, candidate }) => {
                 await this.targetDetails.open(scope.resource && vscode.Uri.parse(scope.resource), candidate?.target);
             }],
-            ["build.target", build],
-            ["build.choose-action", build],
-            ["build.owning-target", build],
-            ["game.build", build],
-            ["game.package", build],
+            ...this.execution.contextualHandlers(),
             ...source.handlers(),
             ["results.open", inspectSaved],
             ["results.inspect", inspectSaved],
-            ["run.inspect", async ({ candidate }) => {
-                const run = candidate?.workflow?.run;
-                if (!run) throw new Error("Select the run and role to inspect.");
-                await this.execution.inspectContext(run);
-            }],
         ]);
     }
 

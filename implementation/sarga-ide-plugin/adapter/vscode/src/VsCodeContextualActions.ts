@@ -31,6 +31,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
         private readonly requests: Pick<SargaRequests, "read" | "command">,
         private readonly handlers: ReadonlyMap<string, ContextualActionHandler>,
         private readonly activeDebugRun: () => RunRef | undefined,
+        private readonly pickOperation: () => Promise<string | undefined>,
         private readonly preparation: Pick<VsCodeActionPreparation, "prepare">,
     ) {}
 
@@ -39,6 +40,10 @@ export class VsCodeContextualActions implements vscode.Disposable {
             this.requests.command("sarga.actions", location => this.open(location, "editor")),
             this.requests.command("sarga.resourceActions", location => this.open(location, "resource")),
             this.requests.command("sarga.debugActions", () => this.open(undefined, "debug")),
+            this.requests.command("sarga.operationActions", async () => {
+                const selected = await this.pickOperation();
+                if (selected) await this.open(selected, "operation");
+            }),
         ];
     }
 
@@ -46,7 +51,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
         this.active?.cancel();
     }
 
-    private async open(location: unknown, origin: "editor" | "resource" | "debug"): Promise<void> {
+    private async open(location: unknown, origin: "editor" | "resource" | "debug" | "operation"): Promise<void> {
         if (origin === "resource" && !(location instanceof ProjectTreeItem) && !(location instanceof vscode.Uri)) return;
         this.active?.cancel();
         const cancellation = new vscode.CancellationTokenSource();
@@ -76,9 +81,13 @@ export class VsCodeContextualActions implements vscode.Disposable {
             }),
         ];
         try {
-            selected = origin === "debug"
-                ? debugRun && { workspace: debugRun.build.target?.workspace, subject: { workflow: { run: debugRun } } }
-                : await this.selection(location, uri, captured);
+            if (origin === "operation" && typeof location === "string") {
+                selected = { subject: { workflow: { operationId: location } } };
+            } else if (origin === "debug") {
+                selected = debugRun && { workspace: debugRun.build.target?.workspace, subject: { workflow: { run: debugRun } } };
+            } else {
+                selected = await this.selection(location, uri, captured);
+            }
             if (!selected || !unchanged() || cancellation.token.isCancellationRequested) return;
             dispatch = await this.choose(selected, cancellation.token, unchanged);
         } catch (failure) {
@@ -136,7 +145,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
         }
         const candidate = options.length > 1
             ? (await vscode.window.showQuickPick(options.map(choice => ({
-                ...choiceLabel(choice.label, choice.diagnostic), candidate: choice,
+                ...candidateLabel(choice), candidate: choice,
             })), { title: selected.label, matchOnDetail: true }, token))?.candidate
             : options[0];
         if ((options.length > 0 && !candidate) || token.isCancellationRequested || !unchanged()) return;
@@ -189,6 +198,14 @@ function sourceSelection(editor?: vscode.TextEditor): ActionSource | undefined {
     return {
         uri: document.uri.toString(), version: document.version,
         range: { start: document.offsetAt(selection.start), end: document.offsetAt(selection.end) },
+    };
+}
+
+function candidateLabel(choice: ContextualActionCandidate): vscode.QuickPickItem {
+    const target = choice.target && `${choice.target.module} · ${choice.target.target}`;
+    return {
+        label: choice.label, description: [target, choice.role, choice.destination?.id].filter(Boolean).join(" · "),
+        detail: choice.diagnostic?.message,
     };
 }
 

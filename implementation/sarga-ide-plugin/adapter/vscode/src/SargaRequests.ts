@@ -4,6 +4,7 @@ import { LanguageClient, ProgressType } from "vscode-languageclient/node";
 import { ActionGrant, Diagnostic, OperationProgress, WorkflowReply, WorkspaceRef } from "./SargaProtocol";
 
 export class SargaRequests {
+    private readonly active = new Map<string, { readonly id: string; readonly title: string; readonly stage: string }>();
     constructor(
         private readonly client: LanguageClient,
         private readonly output: vscode.LogOutputChannel,
@@ -32,6 +33,7 @@ export class SargaRequests {
             });
             const subscription = this.client.onProgress(new ProgressType<OperationProgress<T>>(), progressToken, update => {
                 this.log(update.diagnostics);
+                this.active.set(progressToken, { id: update.operationId, title, stage: update.stage });
                 const percent = typeof update.progress === "number" ? update.progress : last;
                 const next = Math.max(last, Math.min(100, percent));
                 progress.report({ message: update.stage, increment: next - last });
@@ -45,11 +47,24 @@ export class SargaRequests {
                 if (combined.token.isCancellationRequested) throw new vscode.CancellationError();
                 throw failure;
             } finally {
+                this.active.delete(progressToken);
                 subscription.dispose();
                 for (const source of sources) source.dispose();
                 combined.dispose();
             }
         }));
+    }
+
+    async pickOperation(): Promise<string | undefined> {
+        const operations = [...this.active.values()];
+        if (!operations.length) {
+            void vscode.window.showInformationMessage("There are no active Sarga operations.");
+            return undefined;
+        }
+        const selected = await vscode.window.showQuickPick(operations.map(operation => ({
+            label: operation.title, description: operation.stage, detail: operation.id,
+        })), { title: "Active Sarga operation" });
+        return selected?.detail;
     }
 
     command(name: string, callback: (...args: unknown[]) => Promise<void>): vscode.Disposable {
