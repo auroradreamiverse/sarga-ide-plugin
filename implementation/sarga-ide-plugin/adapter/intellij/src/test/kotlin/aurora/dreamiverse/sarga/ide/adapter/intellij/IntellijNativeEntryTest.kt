@@ -134,6 +134,198 @@ internal class IntellijNativeEntryTest : IntellijSdkPlatformTestCase() {
             assertEmpty(result)
         }
 
+    fun testClickingTheRunGutterCreatesAnExactNativeConfigurationAndCanDismissItsDestination() =
+        withCourse { snapshot, file, editor ->
+            exerciseGutterRun(snapshot, file, editor, debug = false)
+        }
+
+    fun testClickingTheDebugGutterUsesTheNativeDebugRunnerAndCanDismissItsDestination() =
+        withCourse { snapshot, file, editor ->
+            exerciseGutterRun(snapshot, file, editor, debug = true)
+        }
+
+    fun testSourceMenuCreatesAnExactNativeConfigurationBeforeItOffersAnyBuild() =
+        withCourse { snapshot, file, editor ->
+            val owner = snapshot.targets.single { it.ref.target == "course" }.ref
+            val offered = awaitEntries(file, editor).single { !it.debug && it.entry.entry == ":course-play" }.entry
+            val pin = checkNotNull(offered.source)
+            val source = IntellijActionSource(editor.document, editor.document.modificationStamp, pin.range)
+            val anchor = IntellijActionAnchor(file, null, owner.workspace, source)
+            val selection = interact { requests.actionSource(file, source) }
+            val context =
+                interact {
+                    requests.actionContext(
+                        IntellijActionSelection(IntellijActionSubject(source = selection), owner.workspace),
+                    )
+                }
+            val choice =
+                context.actions
+                    .single { it.id == "game.run" }
+                    .candidates
+                    .single { it.entryId == offered.entry }
+            observeDestinationCancellation(snapshot, owner) {
+                val started =
+                    interact {
+                        project.service<IntellijNativeEntries>().startFromContext(
+                            context.scope,
+                            IntellijExecutionAction.RUN_GAME,
+                            choice.copy(destination = null),
+                            anchor,
+                        )
+                    }
+                assertTrue(started)
+            }
+            val saved = nativeSelectedRun()
+            assertEquals(pin, saved.binding?.source)
+            assertEquals(owner.target, saved.target)
+            assertEquals(choice.role, saved.role)
+        }
+
+    fun testPreselectedDestinationFromTheSdkStaysInTheTemporaryRunConfiguration() =
+        withCourse(publishedReceipts = true) { snapshot, _, _ ->
+            val owner = snapshot.targets.single { it.ref.target == "course" }.ref
+            val context =
+                interact {
+                    requests.actionContext(
+                        IntellijActionSelection(IntellijActionSubject(target = owner), owner.workspace),
+                    )
+                }
+            val candidate =
+                context.actions.single { it.id == "game.run" }.candidates.single {
+                    it.entryId ==
+                        ":course-play"
+                }
+            val destination =
+                checkNotNull(
+                    interact {
+                        IntellijRunSelection(
+                            requests,
+                        ).prepareEntry(owner, candidate, "desktop-packaged", debug = false)
+                    },
+                ).destination
+            val choice = candidate.copy(destination = destination)
+            val published =
+                interact {
+                    readSavedArtefacts(
+                        requests,
+                        owner,
+                    )
+                }.filter { it.isAvailable() }.map { it.ref }.toSet()
+            val receipt = published.first { it.receiptId != null && it.launch == null }
+            val dismissed = CompletableDeferred<Unit>()
+            val arguments = CompletableDeferred<String>()
+            val input =
+                TestDialogManager.setTestInputDialog { prompt ->
+                    arguments.complete(prompt)
+                    "[]"
+                }
+            select("Sarga Build Input · project", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                labels.single { it.startsWith("${receipt.receiptId} ·") }.also { dismissed.complete(Unit) }
+            }
+            val approve =
+                TestDialogManager.setTestDialog {
+                    error("Cancelling the exact project input must not ask for approval: $it")
+                }
+            try {
+                assertTrue(
+                    interact {
+                        project.service<IntellijNativeEntries>().startFromContext(
+                            context.scope,
+                            IntellijExecutionAction.RUN_GAME,
+                            choice,
+                            IntellijActionAnchor(null, null, owner.workspace),
+                        )
+                    },
+                )
+                interact { withTimeout(15_000) { dismissed.await() } }
+                assertEquals("Enter a JSON array of strings.", interact { arguments.await() })
+                val saved = nativeSelectedRun()
+                assertEquals(destination.id, saved.destination)
+                assertEquals(owner.module, saved.module)
+                assertEquals(choice.entryId, saved.entry)
+                assertEquals(
+                    published,
+                    interact {
+                        readSavedArtefacts(requests, owner)
+                    }.filter { it.isAvailable() }.map { it.ref }.toSet(),
+                )
+            } finally {
+                TestDialogManager.setTestDialog(approve)
+                TestDialogManager.setTestInputDialog(input)
+            }
+        }
+
+    fun testSourceLookupRejectsADeletedAuthoredFileBeforeStartingANativeConfiguration() =
+        withCourse { snapshot, file, _ ->
+            val owner = snapshot.targets.single { it.ref.target == "course" }.ref
+            val absent = Path.of(file.path).resolveSibling("Removed.sarga").toUri()
+            val scope =
+                IntellijActionScope(owner.workspace, absent, SourceSpan(absent, 1, Range(0, 0)), owner.module, owner)
+            val before = RunManager.getInstance(project).allSettings.toSet()
+            val failure =
+                interact {
+                    runCatching {
+                        project.service<IntellijNativeEntries>().startFromContext(
+                            scope,
+                            IntellijExecutionAction.RUN_GAME,
+                            entryChoice(owner),
+                            IntellijActionAnchor(null, null, owner.workspace),
+                        )
+                    }.exceptionOrNull()
+                }
+            assertEquals("The saved Sarga source or workspace is unavailable.", failure?.message)
+            assertEquals(before, RunManager.getInstance(project).allSettings.toSet())
+        }
+
+    private fun exerciseGutterRun(
+        snapshot: ProjectSnapshot,
+        file: VirtualFile,
+        editor: Editor,
+        debug: Boolean,
+    ) {
+        val offered = awaitEntries(file, editor).single { it.debug == debug && it.entry.entry == ":course-play" }
+        val owner = snapshot.targets.single { it.ref.target == offered.entry.target }.ref
+        val label = "Run or Debug Sarga Entry"
+        val marker = courseMarker(file, checkNotNull(offered.entry.source).range.start)
+        select(label) { labels -> labels.single { it == offered.label } }
+        observeDestinationCancellation(snapshot, owner) { clickMarker(marker, editor) }
+        val saved = nativeSelectedRun()
+        assertEquals(offered.entry, saved.binding)
+        assertEquals(offered.entry.role, saved.role)
+        assertEquals("", saved.destination)
+    }
+
+    private fun observeDestinationCancellation(
+        snapshot: ProjectSnapshot,
+        owner: TargetRef,
+        start: () -> Unit,
+    ) {
+        val dismissed = CompletableDeferred<List<String>>()
+        val previous = interact { readSavedArtefacts(requests, owner) }.map { it.ref }.toSet()
+        select("Sarga Run Destination", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            labels.first().also { dismissed.complete(labels) }
+        }
+        val feedback =
+            TestDialogManager.setTestDialog { prompt ->
+                dismissed.completeExceptionally(IllegalStateException(prompt))
+                Messages.NO
+            }
+        try {
+            start()
+            val destinations = interact { withTimeout(18_000) { dismissed.await() } }
+            assertTrue(destinations.first().startsWith("desktop-packaged ·"))
+            assertEquals(snapshot.workspace, owner.workspace)
+            assertEquals(previous, interact { readSavedArtefacts(requests, owner) }.map { it.ref }.toSet())
+        } finally {
+            TestDialogManager.setTestDialog(feedback)
+        }
+    }
+
+    private fun nativeSelectedRun(): ConfiguredRun =
+        (checkNotNull(RunManager.getInstance(project).selectedConfiguration).configuration as SargaRunConfiguration)
+            .options
+            .selection()
+
     private fun courseMarker(
         file: VirtualFile,
         offset: Int,

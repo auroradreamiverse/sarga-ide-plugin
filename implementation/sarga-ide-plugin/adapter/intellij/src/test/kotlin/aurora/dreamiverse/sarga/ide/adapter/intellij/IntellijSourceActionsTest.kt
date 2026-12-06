@@ -3,6 +3,12 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.ex.AnActionListener
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Editor
@@ -14,6 +20,7 @@ import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import org.eclipse.lsp4j.CallHierarchyIncomingCallsParams
@@ -545,6 +552,283 @@ internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
         }
     }
 
+    fun testSelectedImplementationOpensTheExactSecondAuthoredCandidate() =
+        withSources(IMPLEMENTATIONS) { studio, directory ->
+            val contract = open(directory.resolve("PreviewShape.sarga"))
+            moveCaret(contract.editor, "PreviewShape")
+            val (anchor, context) = awaitContext(contract, studio, IntellijSourceAction.IMPLEMENTATION)
+            val chosen =
+                context.actions
+                    .single { it.id == IntellijSourceAction.IMPLEMENTATION.id }
+                    .candidates
+                    .single()
+            select("Go to Sarga Implementation") { labels ->
+                assertEquals(2, labels.size)
+                labels.single { it.contains("HarbourShape.sarga · line 2") }
+            }
+            interact {
+                project.service<IntellijSourceActions>().perform(
+                    IntellijSourceAction.IMPLEMENTATION,
+                    anchor,
+                    chosen.target,
+                    context.scope.preferredTarget,
+                )
+            }
+            val manager = FileEditorManager.getInstance(project)
+            assertEquals(directory.resolve("HarbourShape.sarga"), manager.selectedFiles.single().toNioPath())
+            val editor = checkNotNull(manager.selectedTextEditor)
+            assertEquals(1, editor.document.getLineNumber(editor.caretModel.offset))
+            assertEquals(IMPLEMENTATIONS.getValue("HarbourShape.sarga"), editor.document.text)
+        }
+
+    fun testMovingTheCaretDuringImplementationSelectionDoesNotOpenTheStaleResult() =
+        withSources(IMPLEMENTATIONS) { studio, directory ->
+            val contract = open(directory.resolve("PreviewShape.sarga"))
+            moveCaret(contract.editor, "PreviewShape")
+            val (anchor, context) = awaitContext(contract, studio, IntellijSourceAction.IMPLEMENTATION)
+            val chosen =
+                context.actions
+                    .single { it.id == IntellijSourceAction.IMPLEMENTATION.id }
+                    .candidates
+                    .single()
+            select("Go to Sarga Implementation") { labels ->
+                contract.editor.caretModel.moveToOffset(0)
+                labels.single { it.contains("HarbourShape.sarga · line 2") }
+            }
+            val issue =
+                interact {
+                    runCatching {
+                        project.service<IntellijSourceActions>().perform(
+                            IntellijSourceAction.IMPLEMENTATION,
+                            anchor,
+                            chosen.target,
+                            context.scope.preferredTarget,
+                        )
+                    }.exceptionOrNull()
+                }
+            assertEquals(STALE_SARGA_EDIT, issue?.message)
+            assertEquals(contract.file, FileEditorManager.getInstance(project).selectedFiles.single())
+            assertEquals(IMPLEMENTATIONS.getValue("PreviewShape.sarga"), contract.editor.document.text)
+        }
+
+    fun testTheCompatibilityRangeKeepsItsExactTextAndRejectsADifferentOpenDocument() =
+        withSources(mapOf("Review.sarga" to REVIEW_SOURCE, "Peer.sarga" to PEER_SOURCE)) { studio, directory ->
+            val source = open(directory.resolve("Review.sarga"))
+            selectText(source.editor, "reviewShade")
+            val range = source.editor.selectedRange()
+            val document = source.editor.document
+            val anchor =
+                IntellijActionAnchor(
+                    source.file,
+                    null,
+                    studio.workspace,
+                    IntellijActionSource(document, document.modificationStamp, range),
+                )
+            val current = project.service<IntellijSourceActions>()
+            assertEquals(range, current.currentSource(anchor).range)
+            assertEquals("reviewShade", document.text.substring(range.start, range.end))
+            val peer = open(directory.resolve("Peer.sarga"))
+            assertEquals(STALE_SARGA_EDIT, runCatching { current.currentSource(anchor) }.exceptionOrNull()?.message)
+            assertSame(peer.editor, FileEditorManager.getInstance(project).selectedTextEditor)
+            assertEquals(REVIEW_SOURCE, Files.readString(source.file.toNioPath()))
+        }
+
+    fun testDeclinedRefactoringSwitchesToItsSdkTargetBeforeTheNativeReview() =
+        withSources(mapOf("Review.sarga" to REVIEW_SOURCE)) { studio, directory ->
+            val source = open(directory.resolve("Review.sarga"))
+            moveCaret(source.editor, "label")
+            val action = IntellijSourceAction.ORGANIZE_IMPORTS
+            val (anchor, context) = awaitContext(source, studio, action)
+            val owner =
+                checkNotNull(
+                    context.actions
+                        .single { it.id == action.id }
+                        .candidates
+                        .single()
+                        .target,
+                )
+            val other = studio.targets.single { it.ref.target != owner.target }.ref
+            interact { requests.read { it.selectTarget(other) } }
+            val reviews = mutableListOf<String>()
+            val previous =
+                TestDialogManager.setTestDialog { prompt ->
+                    reviews += prompt
+                    Messages.NO
+                }
+            try {
+                interact { project.service<IntellijSourceActions>().perform(action, anchor, owner, other) }
+            } finally {
+                TestDialogManager.setTestDialog(previous)
+            }
+            assertTrue(reviews.single().contains("import java.io.File"))
+            assertEquals(owner, interact { requests.read { it.currentProject(studio.workspace) } }.active)
+            assertEquals(REVIEW_SOURCE, source.editor.document.text)
+        }
+
+    fun testOrganizingAlreadyCleanImportsReportsNoChangesThroughTheNormalAction() =
+        withSources(
+            mapOf("Review.sarga" to "package example\nimport java.net.URI\nfun label(source: URI) = source.path\n"),
+        ) { studio, directory ->
+            val source = open(directory.resolve("Review.sarga"))
+            val original = source.editor.document.text
+            val action = IntellijSourceAction.ORGANIZE_IMPORTS
+            val (anchor, context) = awaitContext(source, studio, action)
+            val target =
+                context.actions
+                    .single { it.id == action.id }
+                    .candidates
+                    .single()
+                    .target
+            val feedback = mutableListOf<String>()
+            val previous =
+                TestDialogManager.setTestDialog { prompt ->
+                    feedback += prompt
+                    Messages.NO
+                }
+            try {
+                interact {
+                    project.service<IntellijSourceActions>().perform(
+                        action,
+                        anchor,
+                        target,
+                        context.scope.preferredTarget,
+                    )
+                }
+            } finally {
+                TestDialogManager.setTestDialog(previous)
+            }
+            assertEquals(listOf("Sarga found no changes for Organize Imports."), feedback)
+            assertEquals(original, source.editor.document.text)
+            assertEquals(original, Files.readString(source.file.toNioPath()))
+        }
+
+    fun testAnUnknownRenameLocationCannotApplyAnEditToAnotherOpenDeclaration() =
+        withSources(mapOf("Review.sarga" to REVIEW_SOURCE, "Peer.sarga" to PEER_SOURCE)) { studio, directory ->
+            val peer = open(directory.resolve("Peer.sarga"))
+            val source = open(directory.resolve("Review.sarga"))
+            source.editor.caretModel.moveToOffset(source.editor.document.textLength)
+            val action = IntellijSourceAction.RENAME
+            val (anchor, context) = awaitContext(source, studio, action)
+            val target =
+                context.actions
+                    .single { it.id == action.id }
+                    .candidates
+                    .single()
+                    .target
+            val input = TestDialogManager.setTestInputDialog { "anotherShade" }
+            val dialogs =
+                TestDialogManager.setTestDialog {
+                    error(
+                        "An empty selection should not produce a rename review: $it",
+                    )
+                }
+            try {
+                val failure =
+                    interact {
+                        runCatching {
+                            project.service<IntellijSourceActions>().perform(
+                                action,
+                                anchor,
+                                target,
+                                context.scope.preferredTarget,
+                            )
+                        }.exceptionOrNull()
+                    }
+                assertEquals("Sarga could not rename the declaration at this source position.", failure?.message)
+            } finally {
+                TestDialogManager.setTestDialog(dialogs)
+                TestDialogManager.setTestInputDialog(input)
+            }
+            assertEquals(REVIEW_SOURCE, source.editor.document.text)
+            assertEquals(PEER_SOURCE, peer.editor.document.text)
+        }
+
+    fun testSelectingMoveDestinationAndClosingItCannotApplyTheReviewedOriginEdit() =
+        withSources(
+            mapOf("Refactor.sarga" to REFACTOR_SOURCE, "Destination.sarga" to DESTINATION_SOURCE),
+        ) { studio, directory ->
+            val destination = open(directory.resolve("Destination.sarga"))
+            val source = open(directory.resolve("Refactor.sarga"))
+            moveCaret(source.editor, "movableShade")
+            val action = IntellijSourceAction.MOVE
+            val (anchor, context) = awaitContext(source, studio, action)
+            val target =
+                context.actions
+                    .single { it.id == action.id }
+                    .candidates
+                    .single()
+                    .target
+            select("Move Sarga Declaration") { choices ->
+                FileEditorManager.getInstance(project).closeFile(destination.file)
+                choices.single { it == destination.file.path }
+            }
+            val reviews =
+                TestDialogManager.setTestDialog {
+                    error(
+                        "A closed destination must not request an edit review: $it",
+                    )
+                }
+            try {
+                val failure =
+                    interact {
+                        runCatching {
+                            project.service<IntellijSourceActions>().perform(
+                                action,
+                                anchor,
+                                target,
+                                context.scope.preferredTarget,
+                            )
+                        }.exceptionOrNull()
+                    }
+                assertEquals(STALE_SARGA_EDIT, failure?.message)
+            } finally {
+                TestDialogManager.setTestDialog(reviews)
+            }
+            assertEquals(REFACTOR_SOURCE, source.editor.document.text)
+            assertEquals(DESTINATION_SOURCE, Files.readString(destination.file.toNioPath()))
+        }
+
+    fun testSargaFormatDispatchesTheRegisteredNativeActionForTheSelectedEditor() =
+        withSources(
+            mapOf("Review.sarga" to "package example\n\nfun card( value:Int )=value+1\n"),
+        ) { studio, directory ->
+            val source = open(directory.resolve("Review.sarga"))
+            val original = source.editor.document.text
+            moveCaret(source.editor, "card")
+            val action = IntellijSourceAction.FORMAT
+            val (anchor, context) = awaitContext(source, studio, action)
+            val target =
+                context.actions
+                    .single { it.id == action.id }
+                    .candidates
+                    .single()
+                    .target
+            val native = checkNotNull(ActionManager.getInstance().getAction(checkNotNull(action.nativeId)))
+            val dispatched = CompletableDeferred<AnActionEvent>()
+            ApplicationManager.getApplication().messageBus.connect(testRootDisposable).subscribe(
+                AnActionListener.TOPIC,
+                object : AnActionListener {
+                    override fun beforeActionPerformed(
+                        action: AnAction,
+                        event: AnActionEvent,
+                    ) {
+                        if (action === native) dispatched.complete(event)
+                    }
+                },
+            )
+            interact {
+                project.service<IntellijSourceActions>().perform(
+                    action,
+                    anchor,
+                    target,
+                    context.scope.preferredTarget,
+                )
+            }
+            assertEquals(ActionPlaces.EDITOR_POPUP, interact { withTimeout(8_000) { dispatched.await() } }.place)
+            assertEquals(original, Files.readString(source.file.toNioPath()))
+            assertSame(source.editor, FileEditorManager.getInstance(project).selectedTextEditor)
+        }
+
     private fun awaitContext(
         source: OpenSource,
         studio: ProjectSnapshot,
@@ -667,6 +951,14 @@ internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
     )
 
     private companion object {
+        val IMPLEMENTATIONS =
+            mapOf(
+                "PreviewShape.sarga" to "package example\ninterface PreviewShape { fun render(): Int }\n",
+                "BeaconShape.sarga" to
+                    "package example\nclass BeaconShape : PreviewShape { override fun render() = 1 }\n",
+                "HarbourShape.sarga" to
+                    "package example\nclass HarbourShape : PreviewShape { override fun render() = 2 }\n",
+            )
         val REVIEW_SOURCE =
             """
             package example

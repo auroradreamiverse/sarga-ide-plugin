@@ -1,8 +1,18 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.openapi.actionSystem.ActionManager
@@ -10,6 +20,7 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
@@ -198,6 +209,242 @@ internal class IntellijInventoryTest : IntellijSdkPlatformTestCase() {
                 assertFalse(report.contains(": · main"))
             }
         }
+
+    fun testExpandingTheTestsSectionRetainsOneSuiteAndEveryExactSdkCase() {
+        val snapshot = openDistanceProject()
+        val target = snapshot.targets.single { it.ref.target == "smoke" }.ref
+        val expected = interact { requests.query<List<TestCaseRef>>(target, SargaWorkflowServer::tests) }
+        assertTrue(expected.size >= 2)
+        withTree(snapshot) { tree ->
+            val section =
+                awaitNode(tree) {
+                    it.target == target && it.section == IntellijInventorySection.TESTS &&
+                        it.entry == null
+                }
+            tree.expandPath(TreePath(section.path))
+            awaitNode(tree) { node ->
+                (node.entry?.selection as? IntellijInventorySelection.Test)?.let {
+                    it.test.target == target && !it.suite
+                } ==
+                    true
+            }
+            val entries =
+                section
+                    .children()
+                    .toList()
+                    .map {
+                        (it as DefaultMutableTreeNode).userObject as IntellijInventoryNode
+                    }.map { checkNotNull(it.entry).selection as IntellijInventorySelection.Test }
+            assertEquals(expected.map { it.suite }.distinct(), entries.filter { it.suite }.map { it.test.suite })
+            assertEquals(expected.toSet(), entries.filterNot { it.suite }.map { it.test }.toSet())
+        }
+    }
+
+    fun testExpandedRuntimeSectionTracksOnlyTheExactActiveRoleAndRemovesItOnCompletion() {
+        val snapshot = openDistanceProject()
+        val smoke = snapshot.targets.single { it.ref.target == "smoke" }.ref
+        val root = snapshot.targets.single { it.ref.target == "main" }.ref
+        val archived = archivedBeaconRun(smoke)
+        val server = archived.copy(role = "dedicated-server", processId = "882")
+        val unrelated = archived.copy(id = "sibling-target", build = archived.build.copy(target = root))
+        withTree(snapshot) { tree ->
+            val smokeNode = runSection(tree, smoke)
+            val rootNode = runSection(tree, root)
+            tree.expandPath(TreePath(smokeNode.path))
+            tree.expandPath(TreePath(rootNode.path))
+            awaitChildren(smokeNode) { it.singleOrNull()?.toString() == "No active runs available" }
+            awaitChildren(rootNode) { it.singleOrNull()?.toString() == "No active runs available" }
+            withConsole { console ->
+                val views = project.service<IntellijRunDebugViews>()
+                try {
+                    views.recordSession(
+                        console,
+                        recordedSession(smoke, listOf(archived, server), OperationPhase.RUNNING),
+                    )
+                    views.recordSession(console, recordedSession(root, listOf(unrelated), OperationPhase.RUNNING))
+                    assertEquals(setOf(archived, server), awaitRoles(smokeNode, 2).toSet())
+                    assertEquals(listOf(unrelated), awaitRoles(rootNode, 1))
+                    views.recordSession(console, recordedSession(smoke, listOf(archived), OperationPhase.COMPLETED))
+                    assertEquals(listOf(server), awaitRoles(smokeNode, 1))
+                    assertEquals(listOf(unrelated), awaitRoles(rootNode, 1))
+                    assertTrue(tree.isExpanded(TreePath(smokeNode.path)))
+                } finally {
+                    views.recordSession(
+                        console,
+                        recordedSession(smoke, listOf(archived, server), OperationPhase.COMPLETED),
+                    )
+                    views.recordSession(console, recordedSession(root, listOf(unrelated), OperationPhase.COMPLETED))
+                }
+            }
+        }
+    }
+
+    fun testCollapsedRuntimeSectionReadsTheLatestRunOnlyWhenItIsExpandedAgain() {
+        val snapshot = openDistanceProject()
+        val owner = snapshot.targets.single { it.ref.target == "smoke" }.ref
+        val run = archivedBeaconRun(owner)
+        withTree(snapshot) { tree ->
+            val branch = runSection(tree, owner)
+            val path = TreePath(branch.path)
+            tree.expandPath(path)
+            awaitChildren(branch) { it.singleOrNull()?.toString() == "No active runs available" }
+            tree.collapsePath(path)
+            withConsole { console ->
+                val views = project.service<IntellijRunDebugViews>()
+                try {
+                    views.recordSession(
+                        console,
+                        recordedSession(owner, listOf(run), OperationPhase.RUNNING),
+                    )
+                    UIUtil.dispatchAllInvocationEvents()
+                    assertFalse(tree.isExpanded(path))
+                    assertEquals("No active runs available", branch.firstChild.toString())
+                    tree.expandPath(path)
+                    assertEquals(listOf(run), awaitRoles(branch, 1))
+                } finally {
+                    views.recordSession(console, recordedSession(owner, listOf(run), OperationPhase.COMPLETED))
+                }
+            }
+        }
+    }
+
+    fun testReplacingTheTargetSnapshotRefreshesItsDeclaredRevisionInTheTree() {
+        val snapshot = openDistanceProject()
+        val target = snapshot.targets.single { it.ref.target == "smoke" }
+        withTree(snapshot) { tree ->
+            val first = awaitNode(tree) { it.target == target.ref && it.section == null }
+            val revision = snapshot.workspace.copy(revision = snapshot.workspace.revision + 1)
+            val nextTarget = target.ref.copy(workspace = revision, graphFingerprint = "reloaded-distance-graph")
+            val revised =
+                snapshot.copy(
+                    workspace = revision,
+                    targets =
+                        snapshot.targets.map {
+                            if (it.ref ==
+                                target.ref
+                            ) {
+                                it.copy(ref = nextTarget)
+                            } else {
+                                it.copy(ref = it.ref.copy(workspace = revision))
+                            }
+                        },
+                    active = nextTarget,
+                )
+            project.service<IntellijAdapter>().projectChanged(ProjectChange(revision.root, revised, false))
+            val fresh = awaitNode(tree) { it.target == nextTarget && it.section == null }
+            assertNotSame(first, fresh)
+            assertFalse(nodes(tree).any { it.target == target.ref })
+            assertTrue(nodes(tree).filter { it.target == nextTarget }.all { it.project.workspace == revision })
+        }
+    }
+
+    private fun withTree(
+        snapshot: ProjectSnapshot,
+        exercise: (Tree) -> Unit,
+    ) {
+        val inventory = IntellijInventoryTree(project)
+        try {
+            val tree = checkNotNull(UIUtil.findComponentOfType(inventory.component, Tree::class.java))
+            project.service<IntellijAdapter>().projectChanged(ProjectChange(snapshot.workspace.root, snapshot, false))
+            exercise(tree)
+        } finally {
+            Disposer.dispose(inventory)
+        }
+    }
+
+    private fun runSection(
+        tree: Tree,
+        owner: TargetRef,
+    ) = awaitNode(tree) { it.target == owner && it.section == IntellijInventorySection.RUNS && it.entry == null }
+
+    private fun awaitChildren(
+        branch: DefaultMutableTreeNode,
+        completed: (List<Any?>) -> Boolean,
+    ): List<Any?> =
+        interact {
+            withTimeout(12_000) {
+                var entries: List<Any?>
+                do {
+                    entries =
+                        withContext(Dispatchers.EDT) {
+                            branch.children().toList().map { (it as DefaultMutableTreeNode).userObject }
+                        }
+                    if (!completed(entries)) delay(25)
+                } while (!completed(entries))
+                entries
+            }
+        }
+
+    private fun awaitRoles(
+        branch: DefaultMutableTreeNode,
+        count: Int,
+    ): List<RunRef> =
+        awaitChildren(branch) { children ->
+            children.size == count &&
+                children.all { (it as? IntellijInventoryNode)?.entry?.selection is IntellijInventorySelection.Run }
+        }.map { item ->
+            val row = checkNotNull((item as IntellijInventoryNode).entry)
+            val selection = row.selection as IntellijInventorySelection.Run
+            assertTrue(row.detail.orEmpty().contains(selection.run.role))
+            selection.run
+        }
+
+    private fun archivedBeaconRun(owner: TargetRef): RunRef {
+        val evidence = environmentPath("SARGA_INTELLIJ_RESULTS_EVIDENCE")
+        val response =
+            JsonParser
+                .parseString(
+                    Files.readString(evidence.resolve("beacon-archived-run-actions.json")),
+                ).asJsonObject
+        val context = decode<IntellijActionContext>(response.get("value"))
+        val run =
+            checkNotNull(
+                context.actions
+                    .single { it.id == "run.results" }
+                    .candidates
+                    .single()
+                    .workflow
+                    ?.run,
+            )
+        return run.copy(build = run.build.copy(target = owner))
+    }
+
+    private fun recordedSession(
+        owner: TargetRef,
+        runs: List<RunRef>,
+        phase: OperationPhase,
+    ): RunSession {
+        val run = runs.first()
+        val destination =
+            RunDestination(
+                run.destinationId,
+                "macos",
+                "local",
+                "5.8.4",
+                "arm64",
+                CapabilitySet(emptySet(), emptyMap(), "beacon"),
+            )
+        val launch =
+            LaunchRequest(
+                owner,
+                run.build,
+                run.destinationId,
+                "development",
+                run.entryId,
+                null,
+                emptyList(),
+                runs.map { it.role },
+                false,
+                ActionGrant(owner.workspace, "run", true, owner.graphFingerprint, "Review recorded Beacon outcome"),
+            )
+        return RunSession(run.id, LaunchPlan(launch, destination, run.build, emptyList()), runs, phase, emptyList())
+    }
+
+    private fun withConsole(exercise: (com.intellij.execution.ui.ConsoleView) -> Unit) {
+        captureRunConsoles {}
+        val console = interact { project.service<IntellijEvidenceViews>().console("Archived Beacon Run") }
+        exercise(console)
+    }
 
     private fun openDistanceProject(): ProjectSnapshot {
         val root = environmentPath("SARGA_LSP_DISTANCE_PROJECT")
