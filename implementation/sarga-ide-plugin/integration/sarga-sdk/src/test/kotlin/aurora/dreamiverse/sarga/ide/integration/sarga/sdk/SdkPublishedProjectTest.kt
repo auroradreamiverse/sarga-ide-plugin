@@ -94,6 +94,50 @@ class SdkPublishedProjectTest {
         assertTrue(rejected.message.orEmpty().contains("outside its canonical workspace"))
     }
 
+    @Test
+    fun rejectsTwoDirectoriesRegisteredToTheSameModule() {
+        val root = course()
+        Files.createDirectory(root.resolve("maps"))
+        change(root) { withArray("projects").addObject().put("projectPath", ":assets").put("directory", "maps") }
+
+        val rejected = assertThrows(IllegalArgumentException::class.java) { SdkPublishedProject.open(root) }
+
+        assertEquals("Sarga published duplicate module :assets.", rejected.message)
+    }
+
+    @Test
+    fun rejectsAProjectWhoseRootModuleRegistrationIsMissing() {
+        val root = course()
+        change(root) { withArray("projects").remove(0) }
+
+        val rejected = assertThrows(IllegalArgumentException::class.java) { SdkPublishedProject.open(root) }
+
+        assertEquals("Sarga project declarations must select their own root directory.", rejected.message)
+    }
+
+    @Test
+    fun rejectsAResourceOnlyFlagThatIsNotBoolean() {
+        val root = course()
+        change(root) { (withArray("targets")[1] as ObjectNode).put("resourceOnly", "true") }
+
+        val rejected = assertThrows(IllegalArgumentException::class.java) { SdkPublishedProject.open(root) }
+
+        assertEquals("Sarga published an invalid resourceOnly value for :assets:court-library.", rejected.message)
+    }
+
+    @Test
+    fun rejectsDirectoryAndOversizedRunDeclarationsBeforeParsing() {
+        val root = course()
+        val path = Files.createDirectory(root.resolve("sarga.run.json"))
+        val directory = assertThrows(IllegalArgumentException::class.java) { SdkPublishedProject.open(root) }
+        assertTrue(directory.message.orEmpty().contains("Sarga declaration must be a regular file"))
+
+        Files.delete(path)
+        Files.writeString(path, " ".repeat(4 * 1024 * 1024 + 1))
+        val oversized = assertThrows(IllegalArgumentException::class.java) { SdkPublishedProject.open(root) }
+        assertTrue(oversized.message.orEmpty().contains("Sarga declaration exceeds the SDK document limit"))
+    }
+
     private fun course(): Path {
         val root = temporary.toRealPath()
         Files.createDirectory(root.resolve("assets"))

@@ -42,6 +42,39 @@ class SdkAuthoredSourceDeclarationTest {
         }
     }
 
+    @Test
+    fun leavesSourceActionsUnavailableWhenTheSelectedSdkIsMissing() {
+        val course = course()
+        val authored = source(course, "src/main/sarga/example/Course.sarga")
+        SargaSdkAdapter().use { adapter ->
+            val replies =
+                listOf(
+                    adapter.sourceRunEntries(authored, null),
+                    adapter.nativeSourceEntry(authored, null),
+                    adapter.sourcePipelineUses(authored, null, ownsSource = true),
+                    adapter.pipelineSources(course.workspace, course.sdk),
+                )
+            for (reply in replies) {
+                val failure = assertInstanceOf(Result.Failure::class.java, reply)
+                val diagnostic = failure.diagnostics.single()
+                assertEquals("sdk.connection", diagnostic.code)
+                assertTrue(diagnostic.message.contains(course.sdk))
+            }
+        }
+    }
+
+    @Test
+    fun reportsInvalidPublishedJsonForBothSourceActions() {
+        val course = course()
+        val authored = source(course, "src/main/sarga/example/Course.sarga")
+        publish(course, "{\"operations\": ")
+
+        connection(course).use { sdk ->
+            assertDiagnostic("sdk.source-run-declarations", SdkSourceRunEntries(sdk).read(authored, null))
+            assertDiagnostic("sdk.source-pipelines", SdkSourcePipelineUses(sdk).read(authored, null, ownsSource = true))
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = ["example..CoursePlan", "example.3Course", "example.Course/Plan", "example.Course Plan"])
     fun refusesToPassAnInvalidPublishedClassNameToEditorNavigation(name: String) {
