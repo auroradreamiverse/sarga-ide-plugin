@@ -21,6 +21,22 @@ export interface SourceSpan {
     readonly contentDigest?: string;
 }
 
+export interface SourceEditContext {
+    readonly symbol?: { readonly symbolId?: string };
+    readonly candidates: readonly { readonly kind: string; readonly id: string; readonly label: string; readonly symbolId: string }[];
+}
+
+export interface SourceEditSelection {
+    readonly declarationKind?: "variable" | "function";
+    readonly name?: string;
+    readonly symbolId?: string;
+    readonly usage?: "selected" | "allInScope";
+    readonly destination?: SourceSpan;
+    readonly typeSymbolId?: string;
+    readonly memberIds?: readonly string[];
+    readonly reviewedPreviewRevision?: string;
+}
+
 export type ActionContextSubject =
     | { readonly resource: string }
     | { readonly source: ActionSource }

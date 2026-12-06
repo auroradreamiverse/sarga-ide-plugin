@@ -3,14 +3,17 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
 import { access, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { CancellationTokenSource, createMessageConnection, type MessageConnection } from "vscode-jsonrpc/node";
-import type { ActionContextResult, ActionContextSelection, ActionSource } from "../src/ActionContextProtocol";
+import { CancellationToken, CancellationTokenSource, createMessageConnection, type MessageConnection } from "vscode-jsonrpc/node";
+import type { CallHierarchyIncomingCall, CallHierarchyItem, Position, Range, WorkspaceEdit } from "vscode-languageclient/node";
+import type { ActionContextResult, ActionContextSelection, ActionSource, SourceEditContext, SourceEditSelection } from "../src/ActionContextProtocol";
+import { ProjectTreeInventory } from "../src/ProjectTreeInventory";
 import { pinRunSource, runEntries, sourceDigest } from "../src/RunEntrySelections";
-import type { BuildAction, Diagnostic, ProjectSnapshot } from "../src/SargaProtocol";
+import type { BuildAction, Diagnostic, ProjectSnapshot, TargetRef } from "../src/SargaProtocol";
 import { requestWorkflow } from "../src/WorkflowRequests";
+import { javaFixture, memberFixture, moveDestinationFixture, peerFixture, refactorFixture, reviewFixture } from "./AuthoringFixtures";
 
 let sandbox: string;
 let kotlin: string;
@@ -19,6 +22,7 @@ let server: ChildProcessWithoutNullStreams;
 let connection: MessageConnection;
 const ignoreDiagnostics = () => undefined;
 const courseFixture = process.env.SARGA_LSP_V9_COURSE_PROJECT;
+const installedSdk = process.env.SARGA_SDK_EXECUTABLE;
 
 before(async () => {
     const libraries = process.env.SARGA_TEST_LSP_LIB;
@@ -34,7 +38,7 @@ before(async () => {
     connection = createMessageConnection(server.stdout, server.stdin);
     connection.listen();
     const capabilities = await connection.sendRequest<{ capabilities: { experimental: { sargaWorkflowVersion: number } } }>(
-        "initialize", { processId: process.pid, capabilities: {}, workspaceFolders: [] });
+        "initialize", { processId: process.pid, capabilities: { workspace: { workspaceEdit: { documentChanges: true } } }, workspaceFolders: [] });
     assert.equal(capabilities.capabilities.experimental.sargaWorkflowVersion, 1);
     await connection.sendNotification("initialized", {});
 });
@@ -163,6 +167,14 @@ test("forwards the exact Course Run and Debug choice and rejects a superseded so
     const snapshot = await open(course);
     const target = snapshot.targets.find(item => item.ref.target === "course")?.ref;
     assert.ok(target, "The installed SDK must discover the published Course target.");
+    const inventory = new ProjectTreeInventory({
+        read: (method, input, cancellation) => requestWorkflow(connection, method, input, ignoreDiagnostics, cancellation),
+    }, () => [], resource => decodeURIComponent(new URL(resource).pathname));
+    const pipelines = await inventory.read("pipelines", target, undefined, CancellationToken.None);
+    const registered = pipelines.items.find(item => item.id === ":course-artefacts")?.actionSubject;
+    assert.ok(registered && "workflow" in registered && "pipeline" in registered.workflow);
+    assert.deepEqual(registered.workflow.pipeline.request.target, target);
+    assert.equal(registered.workflow.pipeline.request.registration?.id, ":course-artefacts");
     const file = join(course, "src/main/sarga/example/Course.sarga");
     const text = await readFile(file, "utf8");
     const authoredPoint = text.indexOf("val calls");
@@ -174,7 +186,7 @@ test("forwards the exact Course Run and Debug choice and rejects a superseded so
     const build = catalogue.find(action => action.id === "unreal-package-course");
     assert.ok(build?.inputRevision);
 
-    await updateCourseDocument("textDocument/didOpen", source, {
+    await sendDocumentChange("textDocument/didOpen", source, {
         textDocument: { uri: source.uri, languageId: "sarga-kotlin", version: source.version, text },
     });
     try {
@@ -207,7 +219,7 @@ test("forwards the exact Course Run and Debug choice and rejects a superseded so
         const changed = text.replace("class CoursePlan", "class ChangedPlan");
         assert.notEqual(changed, text);
         const next = { ...source, version: 2 };
-        await updateCourseDocument("textDocument/didChange", next, {
+        await sendDocumentChange("textDocument/didChange", next, {
             textDocument: { uri: next.uri, version: next.version }, contentChanges: [{ text: changed }],
         });
         await assert.rejects(actions(selection), /actions\.source-stale/u);
@@ -218,6 +230,210 @@ test("forwards the exact Course Run and Debug choice and rejects a superseded so
         await connection.sendNotification("textDocument/didClose", { textDocument: { uri: source.uri } });
     }
 });
+
+test("rechecks the versioned Kotlin Organize Imports preview and keeps it unavailable in Java", {
+    skip: !installedSdk && "Set SARGA_SDK_EXECUTABLE to the installed SDK launcher.",
+}, async () => {
+    const kotlinProject = await authoringProject("Kotlin Source Review", "kotlin", "example/Review.sarga",
+        "example.Review", reviewFixture);
+    const javaProject = await authoringProject("Java Source Review", "java", "studio/GearPreview.sarga",
+        "studio.GearPreview", javaFixture);
+    try {
+        const request = { ...kotlinProject.source, range: { start: 0, end: reviewFixture.length },
+            action: "organizeImports", selection: {}, target: kotlinProject.target };
+        const preview = await editPreview(request);
+        assert.ok(preview.revision);
+        const changes = preview.edit.documentChanges;
+        assert.ok(changes?.length === 1 && "textDocument" in changes[0]);
+        const removal = changes[0];
+        assert.deepEqual(removal.textDocument, { uri: request.uri, version: 1 });
+        assert.deepEqual(removal.edits.map(edit => [sourceSlice(reviewFixture, edit.range), edit.newText]),
+            [["import java.io.File\n", ""]]);
+        const approved = { reviewedPreviewRevision: preview.revision };
+        assert.deepEqual(await editPreview({ ...request, selection: approved }), preview);
+        const modified = await changeSource(kotlinProject.source, reviewFixture + "// later edit\n");
+        await assert.rejects(editPreview({ ...request, version: modified.version, selection: approved }), /STALE_DOCUMENT/u);
+        await assert.rejects(editPreview({ ...request, selection: approved }), /authoring\.edit-stale/u);
+
+        const javaMenu = await actions({ workspace: javaProject.target.workspace, subject: { source: javaProject.source } });
+        const organize = javaMenu.actions.find(action => action.id === "source.organize-imports");
+        assert.ok(!organize || organize.diagnostic || organize.candidates.every(choice => choice.diagnostic));
+        assert.equal(await readFile(kotlinProject.file, "utf8"), reviewFixture);
+        assert.equal(await readFile(javaProject.file, "utf8"), javaFixture);
+    } finally {
+        await closeDocuments(kotlinProject.source, javaProject.source);
+    }
+});
+
+test("keeps repeated Call Hierarchy ranges and versioned rename proposals scoped to unsaved callers", {
+    skip: !installedSdk && "Set SARGA_SDK_EXECUTABLE to the installed SDK launcher.",
+}, async () => {
+    const review = await authoringProject("Kotlin Navigation Review", "kotlin", "example/Review.sarga",
+        "example.Review", reviewFixture);
+    const peerPath = join(review.root, "src/main/sarga/example/Peer.sarga");
+    const peer = { ...review.source, uri: pathToFileURL(peerPath).href };
+    const unsaved = peerFixture + "fun unsavedShade() = reviewShade()\n";
+    await writeFile(peerPath, peerFixture);
+    await openDocument(peer, "kotlin", peerFixture);
+    const overlay = await changeSource(peer, unsaved);
+    try {
+        const declaration = { textDocument: { uri: review.source.uri }, position: { line: 5, character: 6 } };
+        const items = await connection.sendRequest<CallHierarchyItem[]>("textDocument/prepareCallHierarchy", declaration);
+        assert.equal(items.length, 1);
+        const [item] = items;
+        assert.equal(item.name, "reviewShade");
+        const calls = await connection.sendRequest<CallHierarchyIncomingCall[]>("callHierarchy/incomingCalls", { item });
+        const repeated = calls.find(call => call.from.name === "sameFileShades");
+        const live = calls.find(call => call.from.name === "unsavedShade");
+        assert.deepEqual(repeated?.fromRanges.map(range => sourceSlice(reviewFixture, range)), ["reviewShade()", "reviewShade()"]);
+        assert.equal(live?.from.uri, peer.uri);
+        assert.deepEqual(live?.fromRanges.map(range => sourceSlice(unsaved, range)), ["reviewShade()"]);
+
+        const edit = await connection.sendRequest<WorkspaceEdit>("textDocument/rename", { ...declaration, newName: "toneShade" });
+        const documents = edit.documentChanges;
+        assert.ok(documents?.length === 2);
+        const reviewed = documents.map(change => {
+            assert.ok("textDocument" in change);
+            assert.ok(change.edits.every(entry => entry.newText === "toneShade"));
+            return change.textDocument;
+        });
+        assert.deepEqual(reviewed.sort((a, b) => a.uri.localeCompare(b.uri)), [
+            { uri: peer.uri, version: overlay.version }, { uri: review.source.uri, version: review.source.version },
+        ].sort((a, b) => a.uri.localeCompare(b.uri)));
+        assert.equal(await readFile(review.file, "utf8"), reviewFixture);
+        assert.equal(await readFile(peerPath, "utf8"), peerFixture);
+    } finally {
+        await closeDocuments(review.source, peer);
+    }
+});
+
+test("previews Kotlin refactors against the exact source, symbol and open destination", {
+    skip: !installedSdk && "Set SARGA_SDK_EXECUTABLE to the installed SDK launcher.",
+}, async () => {
+    const refactor = await authoringProject("Kotlin Refactor Review", "kotlin", "example/Refactor.sarga",
+        "example.Refactor", refactorFixture);
+    const destination = await openKotlinFixture(refactor.root, "Destination.sarga", moveDestinationFixture);
+    const members = await openKotlinFixture(refactor.root, "Members.sarga", memberFixture);
+    const edit = (source: ActionSource, action: string, selection: SourceEditSelection) =>
+        editPreview({ ...source, action, selection, target: refactor.target });
+    const context = (source: ActionSource) => requestWorkflow<SourceEditContext>(
+        connection, "sarga/authoring/editContext", { ...source, target: refactor.target }, ignoreDiagnostics);
+    try {
+        const expression = selectSource(refactor.source, refactorFixture, "3 + 4");
+        const extract = await edit(expression, "extract", { declarationKind: "variable", name: "totalHeat" });
+        const extracted = proposedSource(extract.edit, expression, refactorFixture);
+        assert.match(extracted, /val totalHeat: Int = 3 \+ 4/u);
+        assert.match(extracted, /return totalHeat/u);
+
+        const declaration = selectSource(refactor.source, refactorFixture, "movableShade");
+        const movable = (await context(declaration)).symbol?.symbolId;
+        assert.ok(movable);
+        const end = moveDestinationFixture.length;
+        const move = await edit(declaration, "move", { symbolId: movable, destination: {
+            uri: destination.uri, revision: destination.version, range: { start: end, end },
+        } });
+        assert.doesNotMatch(proposedSource(move.edit, declaration, refactorFixture), /fun movableShade/u);
+        assert.match(proposedSource(move.edit, destination, moveDestinationFixture), /private fun movableShade\(\) = 9/u);
+
+        const use = selectSource(refactor.source, refactorFixture, "return radius");
+        const variable = { ...use, range: { start: use.range.start + "return ".length, end: use.range.end } };
+        const inlinedSymbol = (await context(variable)).symbol?.symbolId;
+        assert.ok(inlinedSymbol);
+        const inline = await edit(variable, "inline", { symbolId: inlinedSymbol, usage: "allInScope" });
+        const inlined = proposedSource(inline.edit, variable, refactorFixture);
+        assert.match(inlined, /return \("studio" as kotlin\.String\)/u);
+        assert.doesNotMatch(inlined, /val radius/u);
+
+        const type = selectSource(members, memberFixture, "DefaultLighting");
+        const shade = (await context(type)).candidates.find(candidate => candidate.kind === "generateMembers" && candidate.label === "shade");
+        assert.ok(shade);
+        const generated = await edit(type, "generateMembers", { typeSymbolId: shade.symbolId, memberIds: [shade.id] });
+        assert.match(proposedSource(generated.edit, type, memberFixture), /override fun shade\(\): Int/u);
+        assert.equal(await readFile(refactor.file, "utf8"), refactorFixture);
+        assert.equal(await readFile(new URL(destination.uri), "utf8"), moveDestinationFixture);
+        assert.equal(await readFile(new URL(members.uri), "utf8"), memberFixture);
+    } finally {
+        await closeDocuments(refactor.source, destination, members);
+    }
+});
+
+async function openKotlinFixture(root: string, name: string, text: string): Promise<ActionSource> {
+    const file = join(root, "src/main/sarga/example", name);
+    await writeFile(file, text);
+    const source: ActionSource = { uri: pathToFileURL(file).href, version: 1, range: { start: 0, end: 0 } };
+    await openDocument(source, "kotlin", text);
+    return source;
+}
+
+function selectSource(source: ActionSource, text: string, term: string): ActionSource {
+    const start = text.indexOf(term);
+    assert.notEqual(start, -1, term);
+    return { ...source, range: { start, end: start + term.length } };
+}
+
+function proposedSource(preview: WorkspaceEdit, source: ActionSource, original: string): string {
+    const document = preview.documentChanges?.find(change => "textDocument" in change && change.textDocument.uri === source.uri);
+    assert.ok(document && "textDocument" in document);
+    assert.equal(document.textDocument.version, source.version);
+    const edits = document.edits.map(edit => ({
+        start: sourceOffset(original, edit.range.start), end: sourceOffset(original, edit.range.end), text: edit.newText,
+    })).sort((a, b) => b.start - a.start);
+    return edits.reduce((text, edit) => text.slice(0, edit.start) + edit.text + text.slice(edit.end), original);
+}
+
+async function authoringProject(name: string, dialect: "kotlin" | "java", relativeSource: string, providerClass: string, text: string) {
+    const root = await project(name, dialect);
+    const sourceRoot = "src/main/sarga";
+    const file = join(root, sourceRoot, relativeSource);
+    await mkdir(dirname(file), { recursive: true });
+    await Promise.all([
+        writeFile(file, text),
+        writeFile(join(root, "sarga.project.json"), JSON.stringify({
+            schemaVersion: 1, dialect, projects: [{ projectPath: ":", directory: "" }],
+            targets: [{ id: ":main", kind: "MODEL", providerClass,
+                sourceRoots: [{ id: "main", sargaRoot: sourceRoot, kotlinRoot: "src/main/kotlin" }] }],
+        })),
+    ]);
+    const snapshot = await open(root);
+    const target = snapshot.targets.find(item => item.ref.target === "main")?.ref;
+    assert.ok(target, `The installed SDK must discover the published ${dialect} target.`);
+    const source: ActionSource = { uri: pathToFileURL(file).href, version: 1, range: { start: 0, end: 0 } };
+    await openDocument(source, dialect, text);
+    return { root, file, target, source };
+}
+
+function openDocument(source: ActionSource, dialect: "kotlin" | "java", text: string): Promise<void> {
+    return sendDocumentChange("textDocument/didOpen", source, {
+        textDocument: { uri: source.uri, languageId: `sarga-${dialect}`, version: source.version, text },
+    });
+}
+
+async function changeSource(source: ActionSource, text: string): Promise<ActionSource> {
+    const versioned = { ...source, version: source.version + 1 };
+    await sendDocumentChange("textDocument/didChange", versioned, {
+        textDocument: { uri: source.uri, version: versioned.version }, contentChanges: [{ text }],
+    });
+    return versioned;
+}
+
+async function closeDocuments(...sources: ActionSource[]): Promise<void> {
+    await Promise.all(sources.map(source =>
+        connection.sendNotification("textDocument/didClose", { textDocument: { uri: source.uri } })));
+}
+
+function editPreview(request: ActionSource & {
+    action: string; selection: SourceEditSelection; target: TargetRef;
+}): Promise<{ edit: WorkspaceEdit; revision?: string; diagnostics: readonly Diagnostic[] }> {
+    return requestWorkflow(connection, "sarga/authoring/editPreview", request, ignoreDiagnostics);
+}
+
+function sourceSlice(text: string, range: Range): string {
+    return text.slice(sourceOffset(text, range.start), sourceOffset(text, range.end));
+}
+
+function sourceOffset(text: string, position: Position): number {
+    return text.split("\n").slice(0, position.line).reduce((total, line) => total + line.length + 1, position.character);
+}
 
 function actions(selection: ActionContextSelection): Promise<ActionContextResult> {
     return requestWorkflow(connection, "sarga/actions/context", selection, ignoreDiagnostics);
@@ -230,7 +446,7 @@ async function assertOnlyOwningBuild(selection: ActionContextSelection): Promise
     assert.deepEqual(runEntries(context, selection, "debug"), []);
 }
 
-async function updateCourseDocument(notification: string, source: ActionSource, update: object): Promise<void> {
+async function sendDocumentChange(notification: string, source: ActionSource, update: object): Promise<void> {
     let unregister = () => {};
     const published = new Promise<void>(resolve => {
         const subscription = connection.onNotification("textDocument/publishDiagnostics", (message: { uri: string; version?: number }) => {

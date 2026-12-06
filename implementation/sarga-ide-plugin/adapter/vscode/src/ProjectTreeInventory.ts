@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import * as vscode from "vscode";
+import type { CancellationToken } from "vscode";
 import type { ActionContextSubject } from "./ActionContextProtocol";
 import type { AssetView, PipelineEntry, StoryboardView } from "./CreativeProtocol";
 import type { ArtefactSummary, Page, RunRef, TargetRef, TestCaseRef } from "./SargaProtocol";
@@ -27,10 +27,11 @@ export interface InventoryEntry {
 /** Maps target-scoped reads to inventory labels while retaining the exact server selection. */
 export class ProjectTreeInventory {
     constructor(private readonly requests: Pick<SargaRequests, "read">,
-        private readonly activeRuns: (target: TargetRef) => readonly RunRef[]) {}
+        private readonly activeRuns: (target: TargetRef) => readonly RunRef[],
+        private readonly uriPath: (resource: string) => string) {}
 
     async read(section: InventorySection, target: TargetRef, cursor: string | undefined,
-        token: vscode.CancellationToken): Promise<Page<InventoryEntry>> {
+        token: CancellationToken): Promise<Page<InventoryEntry>> {
         const scope = { target, cursor };
         switch (section) {
             case "pipelines":
@@ -47,13 +48,13 @@ export class ProjectTreeInventory {
                 }));
             case "assets":
                 return this.page<AssetView>("sarga/assets/search", { ...scope, locations: [] }, token, view => ({
-                    id: artefactId(view.asset), label: view.metadata.name ?? resourceName(view.asset.uri),
+                    id: artefactId(view.asset), label: view.metadata.name ?? this.resourceName(view.asset.uri),
                     detail: view.metadata.availability, resource: view.asset.uri,
                     actionSubject: { evidence: { asset: view.asset } },
                 }));
             case "results":
                 return this.page<ArtefactSummary>("sarga/artefacts/list", scope, token, view => ({
-                    id: artefactId(view.ref), label: resourceName(view.ref.uri),
+                    id: artefactId(view.ref), label: this.resourceName(view.ref.uri),
                     detail: [view.ref.format, view.metadata.availability].filter(Boolean).join(" · "),
                     resource: view.ref.uri, actionSubject: { evidence: { result: view.ref } },
                 }));
@@ -81,17 +82,17 @@ export class ProjectTreeInventory {
     }
 
     private async page<T>(method: string, scope: { target: TargetRef; cursor?: string; locations?: readonly string[] },
-        token: vscode.CancellationToken, map: (entry: T) => InventoryEntry): Promise<Page<InventoryEntry>> {
+        token: CancellationToken, map: (entry: T) => InventoryEntry): Promise<Page<InventoryEntry>> {
         const page = await this.requests.read<Page<T>>(method, scope, token);
         return { ...page, items: page.items.map(map) };
+    }
+
+    private resourceName(value: string): string {
+        const path = this.uriPath(value);
+        return basename(path) || path || value;
     }
 }
 
 function artefactId(ref: { receiptId?: string; uri: string; identity: string }): string {
     return ref.receiptId ?? JSON.stringify([ref.uri, ref.identity]);
-}
-
-function resourceName(value: string): string {
-    const uri = vscode.Uri.parse(value);
-    return basename(uri.path) || uri.path || value;
 }

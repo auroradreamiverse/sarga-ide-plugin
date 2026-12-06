@@ -2,7 +2,7 @@ import { isAbsolute, relative, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
 import type { WorkspaceEdit as ProtocolEdit } from "vscode-languageclient/node";
-import type { ActionSource, SourceSpan } from "./ActionContextProtocol";
+import type { ActionSource, SourceEditContext, SourceEditSelection } from "./ActionContextProtocol";
 import type { Diagnostic, TargetRef } from "./SargaProtocol";
 import { diagnosticMessage } from "./SargaRequests";
 import type { SargaRequests } from "./SargaRequests";
@@ -32,22 +32,6 @@ const editActions = [
 
 export function isSourceEditorAction(id: string): boolean {
     return id === "source.format" || commands.some(([action]) => action === id) || editActions.some(([action]) => action === id);
-}
-
-interface EditContext {
-    readonly symbol?: { readonly symbolId?: string };
-    readonly candidates: readonly { readonly kind: string; readonly id: string; readonly label: string; readonly symbolId: string }[];
-}
-
-interface EditSelection {
-    readonly declarationKind?: "variable" | "function";
-    readonly name?: string;
-    readonly symbolId?: string;
-    readonly usage?: "selected" | "allInScope";
-    readonly destination?: SourceSpan;
-    readonly typeSymbolId?: string;
-    readonly memberIds?: readonly string[];
-    readonly reviewedPreviewRevision?: string;
 }
 
 interface EditPreview {
@@ -102,7 +86,7 @@ export class VsCodeSourceActions {
         if (!await vscode.workspace.applyEdit(edit.workspaceEdit())) throw new Error("VS Code could not apply the reviewed Sarga edit.");
     }
 
-    private async editSelection(action: string, source: ActionSource, target: TargetRef): Promise<EditSelection | undefined> {
+    private async editSelection(action: string, source: ActionSource, target: TargetRef): Promise<SourceEditSelection | undefined> {
         if (action === "organizeImports") return {};
         if (action === "extract") {
             const kind = await vscode.window.showQuickPick([
@@ -116,7 +100,7 @@ export class VsCodeSourceActions {
             });
             return name?.trim() ? { declarationKind: kind.declarationKind, name: name.trim() } : undefined;
         }
-        const context = await this.requests.read<EditContext>("sarga/authoring/editContext", { ...source, target });
+        const context = await this.requests.read<SourceEditContext>("sarga/authoring/editContext", { ...source, target });
         if (action === "generateMembers") {
             const candidates = context.candidates.filter(choice => choice.kind === "generateMembers");
             if (!candidates.length) throw new Error("Sarga found no members to generate at the selection.");

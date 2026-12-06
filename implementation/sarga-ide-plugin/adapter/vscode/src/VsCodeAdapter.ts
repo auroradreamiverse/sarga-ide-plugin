@@ -41,7 +41,8 @@ export class VsCodeAdapter {
         this.targetDetails = new VsCodeTargetDetails(this.source, requests, this.views);
         this.execution = new VsCodeRunDebugViews(context, requests, this.projects, this.output, this.views,
             target => this.tree.runsChanged(target));
-        this.tree = new VsCodeProjectTree(this.source, new ProjectTreeInventory(requests, target => this.execution.activeRuns(target)));
+        this.tree = new VsCodeProjectTree(this.source, new ProjectTreeInventory(requests,
+            target => this.execution.activeRuns(target), value => vscode.Uri.parse(value).path));
         this.creative = new VsCodeCreativeViews(this.projects, requests, this.views, context.extensionUri);
         this.delivery = new VsCodeDeliveryViews(this.projects, requests, this.views, context.workspaceState);
         this.testing = new VsCodeTesting(this.projects, requests, this.output, this.views);
