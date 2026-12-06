@@ -1,9 +1,13 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationEvent
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PreparedProjectTarget
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.JsonObject
@@ -26,6 +30,7 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.stream.Stream
 
 @Timeout(PREPARATION_TIMEOUT_SECONDS)
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
@@ -115,6 +120,71 @@ class ActionPreparationLanguageServerIntegrationTest {
             assertFalse(prepared.reviewRequired)
             assertEquals(prepared.project, editor.changes.next().project)
             assertFalse(Files.exists(root.resolve("build/sarga/targets/main/compiled/code.jar")))
+        }
+    }
+
+    @Test
+    fun refusesToReopenTheEditorWorkspaceAfterAGradleResultWasAlreadyDelivered() {
+        val root = scaffoldAuthoringProject(sandbox).toRealPath()
+        publishTargets(root)
+        val events = mutableListOf<ProjectChange>()
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project, events::add).use { workspaces ->
+                val before = (workspaces.open(root.toUri()) as Result.Success).value
+                val original = before.targets.single { it.ref.target == "main" }.ref
+                WorkflowOperations(Runnable::run, { null }, { true }).use { operations ->
+                    val actionSources = LspActionSources(LspDocuments(), workspaces)
+                    val context =
+                        WorkspaceActionContext(
+                            workspaces,
+                            actionSources,
+                            WorkspaceActionCatalogue(ExecutionActionChoices(workspaces, clients)),
+                            EvidenceActionChoices(clients),
+                            WorkflowActionContext(workspaces, operations, clients),
+                        )
+                    val click = ActionContextSelection(ActionContextSubject(target = original), original.workspace)
+                    val offered = (context.resolve(click) as Result.Success).value
+                    val resolve = offered.actions.single { it.id == "project.resolve-dependencies" }
+                    val selected = ActionPreparationSelection(click, resolve.id, resolve.candidates.single())
+                    val provider = clients.project
+                    val closesAfterDelivery =
+                        object : ProjectClientApi by provider {
+                            override fun prepare(
+                                target: TargetRef,
+                                grant: ActionGrant,
+                            ): Operation<PreparedProjectTarget> {
+                                val admitted = provider.prepare(target, grant)
+                                return object : Operation<PreparedProjectTarget> by admitted {
+                                    // The provider completes normally. The editor removes the root before the adapter consumes it.
+                                    override fun events(): Stream<OperationEvent<PreparedProjectTarget>> =
+                                        admitted.events().peek { event ->
+                                            if (event.terminal is Result.Success) workspaces.remove(root.toUri())
+                                        }
+                                }
+                            }
+                        }
+                    val preparation =
+                        ActionPreparation(
+                            closesAfterDelivery,
+                            workspaces,
+                            context,
+                            SourceLineageReader(workspaces, actionSources, clients),
+                        )
+                    val admitted = preparation.start(selected, approve(selected)) as Result.Success
+                    val terminal = admitted.value.events().use { it.toList().last() }
+                    val outcome = (terminal.terminal as Result.Success).value
+                    assertEquals(OperationPhase.COMPLETED, terminal.phase)
+                    assertEquals(before.workspace.revision + 1, outcome.project.workspace.revision)
+                    assertEquals("workspace.revision", outcome.diagnostics.single().code)
+                    assertNull(outcome.context)
+                    assertNull(outcome.target)
+                    assertFalse(outcome.reviewRequired)
+                    assertNull(events.last().project)
+                    val reopened = (workspaces.open(root.toUri()) as Result.Success).value
+                    assertNotEquals(before.workspace.id, reopened.workspace.id)
+                    assertFalse(Files.exists(root.resolve("build/sarga/targets/main/compiled/code.jar")))
+                }
+            }
         }
     }
 

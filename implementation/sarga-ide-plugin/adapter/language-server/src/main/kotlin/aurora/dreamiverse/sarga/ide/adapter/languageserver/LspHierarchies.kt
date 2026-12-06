@@ -113,19 +113,21 @@ internal class LspHierarchies(
             var revision: String? = null
             do {
                 val query = SourceQuery(source, action, null, null, null, cursor, symbolId = symbol)
-                val page = authoring.navigate(query).value() ?: return@buildList
-                if (revision != null && page.revision != revision) {
-                    throw protocolError(
-                        ResponseErrorCode.ContentModified,
-                        "Open the hierarchy again for the current source revision.",
-                    )
+                val page = authoring.navigate(query).value()
+                if (page == null) {
+                    if (cursor != null) throw stalePage()
+                    return@buildList
                 }
+                if (revision != null && page.revision != revision) throw stalePage()
                 revision = page.revision
                 addAll(page.items.filter { it.detail == relationship })
                 cursor = page.next
-                if (cursor != null && !visited.add(cursor)) break
+                if (cursor != null && (cursor.isBlank() || !visited.add(cursor))) throw stalePage()
             } while (cursor != null)
         }
+
+    private fun stalePage() =
+        protocolError(ResponseErrorCode.ContentModified, "Open the hierarchy again for the current source revision.")
 
     private fun SourceMatch.toType(
         document: LspDocument,

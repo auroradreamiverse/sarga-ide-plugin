@@ -11,6 +11,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import com.google.gson.Gson
 import org.eclipse.lsp4j.CallHierarchyIncomingCallsParams
 import org.eclipse.lsp4j.CallHierarchyItem
 import org.eclipse.lsp4j.CallHierarchyPrepareParams
@@ -25,10 +26,12 @@ import org.eclipse.lsp4j.DocumentRangeFormattingParams
 import org.eclipse.lsp4j.DocumentSymbolParams
 import org.eclipse.lsp4j.FoldingRangeRequestParams
 import org.eclipse.lsp4j.FormattingOptions
+import org.eclipse.lsp4j.HoverParams
 import org.eclipse.lsp4j.InlayHintParams
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.RenameParams
+import org.eclipse.lsp4j.SignatureHelpParams
 import org.eclipse.lsp4j.SymbolKind
 import org.eclipse.lsp4j.TextDocumentContentChangeEvent
 import org.eclipse.lsp4j.TextDocumentIdentifier
@@ -95,6 +98,108 @@ class InvalidSdkEvidenceLanguageServerIntegrationTest {
     }
 
     @Test
+    fun keepsEditorRequestsSafeWhenTheAuthoringConnectionDropsAndRecovers() {
+        val project = scaffoldAuthoringProject(sandbox).toRealPath()
+        val path = project.resolve("src/main/sarga/example/Main.sarga")
+        val saved = Files.readString(path)
+        val text = "package example\nfun shotExposure(scale: Int) = scale\nfun reviewShot() = shotExposure(2)\n"
+        val id = TextDocumentIdentifier(path.toUri().toString())
+        val call = Position(2, 20)
+        val selection = Range(Position(0, 0), Position(3, 0))
+        val unavailable = workspaceFailure("sdk.connection", "The authoring SDK connection was interrupted.")
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project) {}.use { workspaces ->
+                selectProject(project, clients, workspaces)
+                val editor = Editor()
+                val client = clients.authoring
+                var interrupted = true
+                // Close only the request boundary. The installed SDK serves the same source after reconnect.
+                val reconnecting =
+                    object : AuthoringClientApi by client {
+                        override fun update(source: SourceSnapshot) =
+                            if (interrupted) unavailable else client.update(source)
+
+                        override fun editContext(query: SourceQuery) =
+                            if (interrupted) unavailable else client.editContext(query)
+
+                        override fun edit(query: SourceQuery) = if (interrupted) unavailable else client.edit(query)
+
+                        override fun complete(
+                            source: SourceSnapshot,
+                            offset: Int,
+                        ) = if (interrupted) unavailable else client.complete(source, offset)
+
+                        override fun navigate(query: SourceQuery) =
+                            if (interrupted) unavailable else client.navigate(query)
+                    }
+                SargaTextDocumentService(reconnecting, workspaces, Runnable::run) { editor }.use { service ->
+                    service.versionedEdits = true
+                    service.didOpen(DidOpenTextDocumentParams(TextDocumentItem(id.uri, "sarga-kotlin", 1, text)))
+                    val notice =
+                        editor.diagnostics
+                            .remove()
+                            .diagnostics
+                            .single()
+                    assertEquals("sdk.connection", notice.code.left)
+                    val completion = service.completion(CompletionParams(id, call)).join().right
+                    assertTrue(completion.isIncomplete)
+                    assertTrue(completion.items.isEmpty())
+                    assertNull(service.hover(HoverParams(id, call)).join())
+                    assertNull(service.signatureHelp(SignatureHelpParams(id, call)).join())
+                    assertTrue(service.documentSymbol(DocumentSymbolParams(id)).join().isEmpty())
+                    assertTrue(service.foldingRange(FoldingRangeRequestParams(id)).join().isEmpty())
+                    assertTrue(service.inlayHint(InlayHintParams(id, selection)).join().isEmpty())
+                    val formatting = FormattingOptions(INDENT_SIZE, true)
+                    assertTrue(service.formatting(DocumentFormattingParams(id, formatting)).join().isEmpty())
+                    assertTrue(
+                        service
+                            .rangeFormatting(
+                                DocumentRangeFormattingParams(id, formatting, selection),
+                            ).join()
+                            .isEmpty(),
+                    )
+                    assertNull(service.rename(RenameParams(id, call, "keyLightExposure")).join())
+                    assertTrue(
+                        service
+                            .codeAction(
+                                CodeActionParams(id, selection, CodeActionContext(emptyList())),
+                            ).join()
+                            .isEmpty(),
+                    )
+                    val edit =
+                        SargaAuthoringRequests(service)
+                            .context(
+                                AuthoringEditContextRequest(id.uri, 1, SourceRange(0, text.length)),
+                            ).join()
+                    assertNull(edit.value)
+                    assertEquals(unavailable.diagnostics, edit.diagnostics)
+
+                    interrupted = false
+                    val next = VersionedTextDocumentIdentifier(id.uri, 2)
+                    service.didChange(DidChangeTextDocumentParams(next, listOf(TextDocumentContentChangeEvent(text))))
+                    val recovered = editor.diagnostics.remove()
+                    assertEquals(2, recovered.version)
+                    assertTrue(recovered.diagnostics.isEmpty())
+                    val symbols = service.documentSymbol(DocumentSymbolParams(id)).join()
+                    assertTrue(symbols.any { it.right?.name == "reviewShot" })
+                    assertTrue(
+                        service
+                            .hover(
+                                HoverParams(id, call),
+                            ).join()
+                            ?.contents
+                            ?.right
+                            ?.value
+                            .orEmpty()
+                            .contains("shotExposure"),
+                    )
+                    assertEquals(saved, Files.readString(path))
+                }
+            }
+        }
+    }
+
+    @Test
     fun discardsTheActualSdkCompletionWhenAnEditArrivesBeforeDelivery() {
         val project = scaffoldAuthoringProject(sandbox).toRealPath()
         val path = project.resolve("src/main/sarga/example/Main.sarga")
@@ -138,6 +243,66 @@ class InvalidSdkEvidenceLanguageServerIntegrationTest {
             navigation.change = null
             val stable = service.callHierarchyIncomingCalls(CallHierarchyIncomingCallsParams(call))
             assertEquals(listOf("reviewThumbnail"), stable.get(RESPONSE_SECONDS, TimeUnit.SECONDS).map { it.from.name })
+        }
+
+    @Test
+    fun refusesBlankRepeatedAndInterruptedHierarchyContinuations() =
+        withNavigation { service, navigation, call, _ ->
+            val request = CallHierarchyIncomingCallsParams(call)
+            for (token in listOf(" ", "repeated-hierarchy-page")) {
+                navigation.change = { query, page ->
+                    if (query.action == "callHierarchy") page.copy(next = token) else page
+                }
+                assertContentModified(service.callHierarchyIncomingCalls(request))
+            }
+
+            navigation.change = { query, page ->
+                if (query.action == "callHierarchy" && query.cursor == null) {
+                    page.copy(next = "pending-call-page")
+                } else {
+                    page
+                }
+            }
+            navigation.interrupted = { query -> query.action == "callHierarchy" && query.cursor != null }
+            assertContentModified(service.callHierarchyIncomingCalls(request))
+            navigation.change = null
+            navigation.interrupted = { query -> query.action == "callHierarchy" }
+            assertTrue(service.callHierarchyIncomingCalls(request).get(RESPONSE_SECONDS, TimeUnit.SECONDS).isEmpty())
+
+            navigation.interrupted = null
+            val recovered = service.callHierarchyIncomingCalls(request).get(RESPONSE_SECONDS, TimeUnit.SECONDS)
+            assertEquals(listOf("reviewThumbnail"), recovered.map { it.from.name })
+            assertEquals(1, recovered.single().fromRanges.size)
+        }
+
+    @Test
+    fun skipsUnresolvedHierarchyEntriesAndDoesNotExpandASelectionWithoutASymbol() =
+        withNavigation { service, navigation, call, _ ->
+            val request = CallHierarchyIncomingCallsParams(call)
+            val gson = Gson()
+            val original = call.data
+            for (symbol in listOf(null, " ")) {
+                call.data = gson.toJsonTree(original).asJsonObject.apply { addProperty("symbolId", symbol) }
+                assertTrue(
+                    service.callHierarchyIncomingCalls(request).get(RESPONSE_SECONDS, TimeUnit.SECONDS).isEmpty(),
+                )
+            }
+            call.data = original
+
+            navigation.change = { query, page ->
+                if (query.action == "callHierarchy" && query.symbolId != null) {
+                    val actual = page.items.single { it.label == "reviewThumbnail" }
+                    val missing = actual.source.copy(uri = actual.source.uri.resolve("UnlistedThumbnail.sarga"))
+                    page.copy(
+                        items = page.items + listOf(actual.copy(symbolId = null), actual.copy(source = missing)),
+                    )
+                } else {
+                    page
+                }
+            }
+            val retrieved = service.callHierarchyIncomingCalls(request).get(RESPONSE_SECONDS, TimeUnit.SECONDS)
+            assertEquals("reviewThumbnail", retrieved.single().from.name)
+            assertEquals(1, retrieved.single().fromRanges.size)
         }
 
     @Test
@@ -404,8 +569,12 @@ private class NavigationEvidence(
     private val authoring: AuthoringClientApi,
 ) : AuthoringClientApi by authoring {
     var change: ((SourceQuery, Page<SourceMatch>) -> Page<SourceMatch>)? = null
+    var interrupted: ((SourceQuery) -> Boolean)? = null
 
     override fun navigate(query: SourceQuery): Result<Page<SourceMatch>> {
+        if (interrupted?.invoke(query) == true) {
+            return workspaceFailure("sdk.connection", "The SDK stopped returning navigation pages.")
+        }
         val transform = change ?: return authoring.navigate(query)
         return when (val actual = authoring.navigate(query.copy(cursor = null))) {
             is Result.Failure -> actual

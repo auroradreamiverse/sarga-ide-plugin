@@ -239,6 +239,65 @@ class SavedResultActionChoicesIntegrationTest {
         }
 
     @Test
+    fun keepsAnExactSavedFrameUnavailableWhenTheProviderHasNoPlayableResult() =
+        withEditor { editor, target ->
+            val bundle = receipt(target, "arrival-frames", "sarga.blender.rendered-frame-files")
+            val frame = SavedMediaFrame("main", "sarga.blender.render-tool", 8, "main")
+            val metadataOnly = MediaView(bundle, null, "frames", capabilities, null, null, emptyList(), emptyList())
+            // A provider can return an empty projection or lose its error payload across the tool boundary.
+            for (preview in listOf(Result.success(metadataOnly), Result.failure(emptyList()))) {
+                val checked = actions(savedActions(editor, preview = preview), view(bundle), frame)
+                val choice = checked.getValue("results.preview")
+                assertEquals("actions.prerequisite", choice.diagnostic?.code)
+                assertTrue(choice.candidates.isEmpty())
+                assertNull(checked["results.open-native"])
+                assertNull(checked["results.render"])
+            }
+        }
+
+    @Test
+    fun preservesRenderPrerequisitesAndOmitsUnpublishedChoices() =
+        withEditor { editor, target ->
+            val scene = receipt(target, "arrival.blend", "sarga.blender.native-asset-bundle")
+            val graph = mapOf("workflowGraphRevision" to "arrival-graph")
+            val retained = view(scene, graph)
+            val prerequisite =
+                workspaceFailure("TOOL_PROFILE_REQUIRED", "Install the reviewed render profile.").diagnostics.single()
+            val render =
+                MediaRenderChoice(
+                    "main-render",
+                    "option-revision",
+                    "arrival-graph",
+                    "scene-input",
+                    "beauty",
+                    "main",
+                    listOf("beauty"),
+                    "sarga.blender.render-tool",
+                    "render-profile-revision",
+                    MediaTimebase("arrival-clock", "frames", 1, 24),
+                    listOf(MediaRange("frames", 0, 25)),
+                    listOf("png"),
+                    listOf(prerequisite),
+                    MediaReview("native-plan", "native-plan-revision"),
+                )
+            val blocked =
+                actions(savedActions(editor, options = Result.success(listOf(render))), retained)
+                    .getValue("results.render")
+            val offered = blocked.candidates.single()
+            assertEquals(prerequisite, blocked.diagnostic)
+            assertEquals(render.copy(review = null), offered.evidence?.media?.renderChoice)
+            assertNull(offered.evidence?.media?.grant)
+
+            for (options in listOf(Result.success(emptyList<MediaRenderChoice>()), Result.failure(emptyList()))) {
+                val unavailable = actions(savedActions(editor, options = options), retained)
+                assertNull(unavailable["results.render"])
+            }
+            val available = savedActions(editor, options = Result.success(listOf(render)))
+            assertNull(actions(available, view(scene.copy(receiptId = null), graph))["results.render"])
+            assertNull(actions(available, view(scene))["results.render"])
+        }
+
+    @Test
     fun showsProviderPrerequisitesForSavedNativeHandoffAndRenderWithoutGrantingThem() =
         withEditor { editor, target ->
             val bundle = receipt(target, "arrival-frames", "sarga.blender.rendered-frame-files")

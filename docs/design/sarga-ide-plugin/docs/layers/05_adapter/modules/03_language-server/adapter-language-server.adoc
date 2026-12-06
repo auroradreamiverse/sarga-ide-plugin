@@ -191,7 +191,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAGXAAAA2vCAIAAAAehlZoAAAABmJ
 
 The source mapping checks the editor version for open ranges and verifies the SDK-provided SHA-256 again before exposing a saved location. A current diagnostic without a source range uses a zero-length LSP marker at the start of the active document.
 
-Workspace symbol search and type and call hierarchies use standard LSP requests. The server checks the SDK navigation capability for the selected target. A hierarchy expansion retains the originating source revision and SDK symbol identity. The SDK returns both declaration and invocation locations. The server checks each invocation against the caller URI and source revision and maps the verified UTF-16 ranges for incoming and outgoing calls.
+Workspace symbol search and type and call hierarchies use standard LSP requests. The server checks the SDK navigation capability for the selected target. A hierarchy expansion retains the originating source revision and SDK symbol identity. The server returns `ContentModified` if a hierarchy page changes revision, returns a blank or repeated continuation, or cannot complete an issued continuation. The editor can then reopen the hierarchy from the current source. The SDK returns both declaration and invocation locations. The server checks each invocation against the caller URI and source revision and maps the verified UTF-16 ranges for incoming and outgoing calls.
 
 == Workflow messages
 
