@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import com.intellij.execution.testframework.sm.runner.ui.SMTRunnerConsoleView
 import com.intellij.execution.ui.RunContentDescriptor
 import com.intellij.openapi.components.service
@@ -44,6 +45,63 @@ internal class IntellijTestRunnerTest : IntellijSdkPlatformTestCase() {
         }
         assertRunnerResult(name, failed = true)
         assertTrue((matrices(target) - before).isNotEmpty())
+    }
+
+    fun testContextualRetryOpensTheExactRetainedFailedCell() {
+        val (target, file, build) = openDistanceFixture()
+        val name = "incorrect-distance"
+        val before = matrices(target)
+        runReviewedCell(file, build, name, failed = true)
+        assertRunnerResult(name, failed = true)
+        val matrixId = (matrices(target) - before).single()
+        val retained =
+            interact { readSavedArtefacts(requests, target, "sarga-test-matrix") }
+                .single { it.ref.receiptId == matrixId }
+                .ref
+        val cells = interact { requests.query<List<TestCaseResult>>(retained, SargaWorkflowServer::retainedTests) }
+        val failed = cells.single { it.test.id == name && it.status == "failed" }
+        val subject = IntellijActionSubject(workflow = IntellijWorkflowSelection(testResult = failed))
+        val actions = interact { requests.actionContext(IntellijActionSelection(subject, target.workspace)) }
+        val retry =
+            actions.actions
+                .single { it.id == "test.retry" }
+                .candidates
+                .single()
+        assertEquals(
+            failed.native?.cellId,
+            retry.workflow
+                ?.testResult
+                ?.native
+                ?.cellId,
+        )
+        assertEquals(
+            matrixId,
+            retry.workflow
+                ?.testResult
+                ?.native
+                ?.matrixReceipt
+                ?.receiptId,
+        )
+        val anchor = IntellijActionAnchor(file, null, target.workspace)
+        approve("Retry this Sarga test cell?", build, name, failed = true) {
+            SargaWorkflowAction.dispatchContextual(project, anchor, "test.retry", actions.scope, retry)
+        }
+        assertRunnerResult(name, failed = true)
+        val retryMatrix = (matrices(target) - before - matrixId).single()
+        val receipt =
+            interact { readSavedArtefacts(requests, target, "sarga-test-matrix") }
+                .single { it.ref.receiptId == retryMatrix }
+                .ref
+        val retried =
+            interact {
+                requests.query<List<TestCaseResult>>(
+                    receipt,
+                    SargaWorkflowServer::retainedTests,
+                )
+            }.single()
+        assertEquals(name, retried.test.id)
+        assertEquals(failed.destination.id, retried.destination.id)
+        assertEquals(failed.native?.roleId, retried.native?.roleId)
     }
 
     private fun openDistanceFixture(): Triple<TargetRef, VirtualFile, ArtefactRef> {

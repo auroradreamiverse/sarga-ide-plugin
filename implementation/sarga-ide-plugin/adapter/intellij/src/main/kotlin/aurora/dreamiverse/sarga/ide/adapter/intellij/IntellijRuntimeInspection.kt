@@ -8,9 +8,11 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ComparisonView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCaptureOption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.JsonParser
+import com.intellij.execution.ui.ConsoleViewContentType
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -20,6 +22,75 @@ internal class IntellijRuntimeInspection(
     private val views: IntellijEvidenceViews,
 ) {
     private val recent = ConcurrentHashMap<String, RuntimeCapture>()
+
+    suspend fun contextual(
+        action: String,
+        workflow: IntellijWorkflowChoice,
+    ) {
+        val run = checkNotNull(workflow.run) { "Select the exact Sarga run role." }
+        val observed = checkNotNull(workflow.runtime) { "Sarga did not report a runtime checkpoint for this role." }
+        check(observed.run == run) { "The runtime checkpoint belongs to a different run." }
+        val query =
+            query(
+                run,
+            ).copy(world = observed.world, topics = inspectionTopics(run), observedAt = observed.sequence)
+        when (action) {
+            "run.inspect" -> {
+                val selection = requests.query<RuntimeObservation>(query, SargaWorkflowServer::inspect)
+                check(selection.run == run && selection.sequence == observed.sequence) {
+                    "The selected runtime checkpoint changed. Open the current runtime action."
+                }
+                presentObservation(query, selection)
+            }
+
+            "run.capture" -> {
+                requests.requireTrust()
+                val target = checkNotNull(run.build.target)
+                val option = workflow.capture
+                if (option != null) {
+                    check(
+                        option.state == "supported" && option.prerequisites.isEmpty() &&
+                            option in observed.captureOptions.orEmpty(),
+                    ) {
+                        "The selected runtime capture changed. Open the current capture action."
+                    }
+                }
+                capture(run, target, query, observed, option)
+            }
+        }
+    }
+
+    suspend fun showLogs(workflow: IntellijWorkflowChoice) {
+        val run = checkNotNull(workflow.run) { "Select the exact Sarga run role." }
+        val target = checkNotNull(run.build.target)
+        val subject = IntellijActionSubject(workflow = IntellijWorkflowSelection(run = run))
+        val current = requests.actionContext(IntellijActionSelection(subject, target.workspace))
+        val result =
+            current.actions
+                .singleOrNull { it.id == "run.results" }
+                ?.candidates
+                ?.singleOrNull {
+                    it.workflow?.run == run && it.diagnostic == null
+                }?.workflow
+                ?.runResults
+        val console = views.console("Sarga logs · ${run.role} · ${run.destinationId}")
+        if (result?.sharedLogs == true) {
+            console.print(
+                "Shared run logs · Sarga did not associate these logs with an individual role.\n",
+                ConsoleViewContentType.SYSTEM_OUTPUT,
+            )
+        }
+        val receipts = if (result?.sharedLogs == true) workflow.artefacts.orEmpty() else result?.logs.orEmpty()
+        val live = if (result?.sharedLogs == true) workflow.logUris.orEmpty() else result?.liveLogs.orEmpty()
+        if (receipts.isEmpty() && live.isEmpty()) {
+            console.print(
+                "Sarga reported no current logs for the selected run role.\n",
+                ConsoleViewContentType.SYSTEM_OUTPUT,
+            )
+        }
+        receipts.distinct().forEach { views.receipt(console, it) }
+        live.distinct().filterNot { uri -> receipts.any { it.uri == uri } }.forEach { views.location(console, it) }
+    }
 
     suspend fun showResults(
         run: RunRef,
@@ -214,13 +285,17 @@ internal class IntellijRuntimeInspection(
 
     private suspend fun inspect(
         run: RunRef,
-        receipt: String? = null,
+        receipt: ArtefactRef? = null,
     ) {
-        val query =
-            query(run, receipt).let {
-                if (run.nativeBinding?.worldId != null) it.copy(topics = gameTopics) else it
-            }
+        val query = query(run, receipt).copy(topics = inspectionTopics(run))
         val observation = requests.query<RuntimeObservation>(query, SargaWorkflowServer::inspect)
+        presentObservation(query, observation)
+    }
+
+    private suspend fun presentObservation(
+        query: InspectionQuery,
+        observation: RuntimeObservation,
+    ) {
         views.show("Sarga runtime observation", wireJson.toJson(observation))
         val entities = observation.gameRecords.mapNotNull { it.entity }.distinct()
         if (entities.isNotEmpty()) {
@@ -235,13 +310,23 @@ internal class IntellijRuntimeInspection(
     private suspend fun capture(
         run: RunRef,
         target: TargetRef,
+        query: InspectionQuery = query(run),
+        observation: RuntimeObservation? = null,
+        option: RuntimeCaptureOption? = null,
     ) {
-        val query = query(run)
-        val reported = requests.query<RuntimeObservation>(query, SargaWorkflowServer::inspect)
-        val kinds = reported.captureKinds
+        val reported = observation ?: requests.query<RuntimeObservation>(query, SargaWorkflowServer::inspect)
+        val kinds = listOfNotNull(option?.id).ifEmpty { reported.captureKinds.orEmpty() }
         check(kinds.isNotEmpty()) { "The SDK reported no captures for this checkpoint." }
         val kind = kinds.singleOrNull() ?: requests.choose("Sarga Runtime Capture", kinds) { it } ?: return
-        val (selected, reviewed) = reviewFrame(query, reported, kind) ?: return
+        val (selected, reviewed) =
+            if (option?.frame != null) {
+                query.copy(observedAt = reported.sequence, captureFrame = option.frame) to reported
+            } else {
+                reviewFrame(query, reported, kind) ?: return
+            }
+        check(reviewed.run == run && reviewed.sequence == reported.sequence) {
+            "The reviewed runtime checkpoint changed. Select the current capture."
+        }
         checkNotNull(reviewed.revision) { "The SDK did not return a checkpoint revision to review." }
         val role = run.nativeBinding?.roleId ?: run.role
         val identity = listOfNotNull(role, reviewed.world, reviewed.profile).joinToString(" · ")
@@ -262,7 +347,7 @@ internal class IntellijRuntimeInspection(
                 )
             val receipt = checkNotNull(output.artefact.receiptId) { "The SDK did not return a capture receipt." }
             recent[receipt] = output
-            if (kind == "trace") inspect(run, receipt) else openCapture(output.artefact)
+            if (kind == "trace") inspect(run, output.artefact) else openCapture(output.artefact)
         }
     }
 
@@ -292,12 +377,25 @@ internal class IntellijRuntimeInspection(
 
     private fun query(
         run: RunRef,
-        receipt: String? = null,
-    ): InspectionQuery = InspectionQuery(run, null, null, setOf("boundary", "process", "source"), null, receipt)
+        receipt: ArtefactRef? = null,
+    ): InspectionQuery =
+        InspectionQuery(
+            run,
+            null,
+            null,
+            basicTopics,
+            null,
+            receipt?.receiptId,
+            recordedReceiptDigest = receipt?.identity,
+        )
+
+    private fun inspectionTopics(run: RunRef): Set<String> =
+        if (run.nativeBinding?.worldId == null) basicTopics else gameTopics
 
     private companion object {
         const val TRACE_FORMAT = "sarga-runtime-trace"
         val formats = setOf(TRACE_FORMAT, "sarga-unreal-log", "sarga-unreal-insights", "sarga-unreal-frame")
-        val gameTopics = setOf("boundary", "process", "source", "world", "entity", "visual", "gameplay", "replication")
+        val basicTopics = setOf("boundary", "process", "source")
+        val gameTopics = basicTopics + setOf("world", "entity", "visual", "gameplay", "replication")
     }
 }

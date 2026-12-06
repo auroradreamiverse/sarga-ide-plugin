@@ -80,6 +80,7 @@ internal class SargaWorkflowAction : AnAction() {
                 IntellijSourceAction.forId(id) != null || IntellijExecutionAction.forId(id) != null ||
                 IntellijScopedResults.supports(id) || IntellijCreativeAction.forId(id) != null ||
                 IntellijStoryboards.supports(id) ||
+                IntellijTesting.supports(id) || id == "run.inspect" || id == "run.capture" ||
                 id == "pipeline.results" || id == "run.results"
 
         suspend fun dispatchContextual(
@@ -109,6 +110,12 @@ internal class SargaWorkflowAction : AnAction() {
             } else if (actionId == "run.results") {
                 val workflow = checkNotNull(choice?.workflow) { "Select the exact Sarga run role." }
                 project.service<IntellijRunDebugViews>().results(workflow)
+            } else if (actionId == "run.inspect" || actionId == "run.capture") {
+                val candidate = checkNotNull(choice) { "Select the exact Sarga runtime action." }
+                project.service<IntellijRunDebugViews>().runtime(actionId, candidate)
+            } else if (IntellijTesting.supports(actionId)) {
+                val candidate = checkNotNull(choice) { "Select the exact Sarga test action." }
+                project.service<IntellijTesting>().contextual(actionId, candidate)
             } else if (IntellijStoryboards.supports(actionId)) {
                 project.service<IntellijStoryboards>().contextual(actionId, scope, choice)
             } else if (creative != null) {

@@ -46,9 +46,34 @@ internal class IntellijDelivery(
         channel: DeliveryChannel,
     ) {
         val selection = chooseDelivery(target, channel) ?: return
+        review(selection, channel)
+    }
+
+    suspend fun contextual(evidence: IntellijEvidenceChoice) {
+        val selection = checkNotNull(evidence.delivery) { "Select the exact package and delivery destination." }
+        val channel = checkNotNull(evidence.deliveryChannel) { "Select a compatible SDK channel." }
+        check(
+            selection.outputs == listOf(evidence.ref) && selection.target == evidence.ref.target &&
+                selection.target == channel.target && selection.channelId == channel.id &&
+                selection.actionId in channel.actions && evidence.ref.format in channel.formats &&
+                evidence.ref.receiptId != null,
+        ) { "The saved package or delivery choice changed. Open the current Results action." }
+        review(selection, channel)
+    }
+
+    private suspend fun review(
+        selection: DeliveryRequest,
+        channel: DeliveryChannel,
+    ) {
         val plan = requests.query<DeliveryPlan>(selection, SargaWorkflowServer::prepareDelivery)
+        val planned = plan.channel
+        check(
+            plan.request == selection && planned.id == channel.id && planned.target == channel.target &&
+                planned.destination == channel.destination &&
+                (channel.requirementsRevision == null || planned.requirementsRevision == channel.requirementsRevision),
+        ) { "Sarga returned a different delivery selection. Review the current channel." }
         val details = deliveryDetails(plan)
-        views.show("Delivery Review", (listOf(details) + plan.diagnostics.map { it.message }).joinToString("\n"))
+        views.show("Delivery Review", (listOf(details) + plan.diagnostics.map { it.description() }).joinToString("\n"))
         if ("submit" in plan.channel.capabilities.available && plan.diagnostics.none { it.severity == "error" }) {
             submitDelivery(plan, details)
         }

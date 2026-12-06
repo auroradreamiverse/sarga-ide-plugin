@@ -26,15 +26,27 @@ internal class IntellijTestSelection(
                 testsForBuild(target, build)
             }
         return requests.choose("Sarga Test Case", tests) { "${it.suite} · ${it.id}" }?.let { selected ->
-            if (selected.gradleTask != null) IntellijReviewedTest(selected) else selectNative(selected, build)
+            prepare(selected, build)
         }
     }
+
+    suspend fun prepare(
+        test: TestCaseRef,
+        build: ArtefactRef?,
+    ): IntellijReviewedTest? =
+        if (test.gradleTask != null && build == null) IntellijReviewedTest(test) else selectNative(test, build)
+
+    suspend fun catalogue(
+        target: TargetRef,
+        build: ArtefactRef?,
+    ): List<TestCaseRef> =
+        if (build == null) requests.query(target, SargaWorkflowServer::tests) else testsForBuild(target, build)
 
     private suspend fun selectNative(
         test: TestCaseRef,
         retained: ArtefactRef?,
     ): IntellijReviewedTest? {
-        val build = retained ?: selectLocalBuild(test.target) ?: return null
+        val build = retained ?: selectBuild(test) ?: return null
         val bound =
             if (retained != null) {
                 test
@@ -68,16 +80,22 @@ internal class IntellijTestSelection(
 
     private suspend fun testBuilds(
         target: TargetRef,
-        localOnly: Boolean = false,
+        eligible: List<String> = emptyList(),
     ): List<ArtefactRef> =
-        readSavedArtefacts(requests, target, "jvm-class-archive".takeIf { localOnly })
+        readSavedArtefacts(requests, target)
             .filter { it.isAvailable() && it.ref.receiptId != null }
             .map { it.ref }
-            .filter { it.format == "jvm-class-archive" || (!localOnly && it.uri.path?.endsWith(".json") == true) }
+            .filter { ref ->
+                if (eligible.isNotEmpty()) {
+                    ref.receiptId in eligible
+                } else {
+                    ref.format == "jvm-class-archive" || ref.uri.path?.endsWith(".json") == true
+                }
+            }
 
-    private suspend fun selectLocalBuild(target: TargetRef): ArtefactRef? {
-        val builds = testBuilds(target, localOnly = true)
-        check(builds.isNotEmpty()) { "Compile the selected Sarga test target to publish a test build receipt." }
+    private suspend fun selectBuild(test: TestCaseRef): ArtefactRef? {
+        val builds = testBuilds(test.target, test.native?.eligibleBuildIds.orEmpty())
+        check(builds.isNotEmpty()) { "Sarga reported no current build receipt eligible for this test." }
         return requests.choose("Sarga Test Build", builds) { "${it.receiptId} · ${it.identity}" }
     }
 }

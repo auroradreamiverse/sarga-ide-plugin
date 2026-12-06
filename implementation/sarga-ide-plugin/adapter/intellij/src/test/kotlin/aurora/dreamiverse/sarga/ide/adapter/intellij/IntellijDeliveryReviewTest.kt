@@ -59,7 +59,29 @@ internal class IntellijDeliveryReviewTest : IntellijSdkPlatformTestCase() {
         val channel =
             interact { requests.query<List<DeliveryChannel>>(target, SargaWorkflowServer::channels) }
                 .single { it.id == "local-review" }
-        reviewArchive(file, channel, archive, Messages.NO)
+        val subject = IntellijActionSubject(evidence = IntellijEvidenceSelection(result = archive))
+        val context = interact { requests.actionContext(IntellijActionSelection(subject, target.workspace)) }
+        val choice =
+            context.actions.single { it.id == "results.delivery" }.candidates.single {
+                it.evidence?.delivery?.channelId == channel.id && it.diagnostic == null
+            }
+        val selected = checkNotNull(choice.evidence?.delivery)
+        assertEquals(listOf(archive), selected.outputs)
+        val decline =
+            TestDialogManager.setTestDialog { message ->
+                assertTrue(message.startsWith("Submit reviewed outputs?"))
+                assertTrue(message.contains(archive.identity))
+                assertTrue(message.contains(checkNotNull(archive.receiptId)))
+                Messages.NO
+            }
+        try {
+            val anchor = IntellijActionAnchor(file, null, target.workspace)
+            interact {
+                SargaWorkflowAction.dispatchContextual(project, anchor, "results.delivery", context.scope, choice)
+            }
+        } finally {
+            TestDialogManager.setTestDialog(decline)
+        }
         Files.list(export).use { assertEquals(0L, it.count()) }
         val review = checkNotNull(window.contentManager.selectedContent)
         assertEquals("Delivery Review", review.displayName)

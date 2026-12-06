@@ -49,6 +49,12 @@ internal class IntellijRunDebugViews(private val project: Project) {
         inspection.showResults(run, evidence, project.service<IntellijScopedResults>())
     }
 
+    suspend fun runtime(action: String, candidate: IntellijActionCandidate) {
+        candidate.diagnostic?.let { error(it.description()) }
+        val workflow = checkNotNull(candidate.workflow) { "Select the exact Sarga runtime action." }
+        inspection.contextual(action, workflow)
+    }
+
     private suspend fun results(run: RunRef) {
         val target = checkNotNull(run.build.target) { "The run does not identify a Sarga target." }
         val subject = IntellijActionSubject(workflow = IntellijWorkflowSelection(run = run))
@@ -224,7 +230,11 @@ internal class IntellijRunDebugViews(private val project: Project) {
 
     private suspend fun showLogs(choice: IntellijActionCandidate) {
         val workflow = checkNotNull(choice.workflow)
-        val label = workflow.run?.let(::runLabel) ?: checkNotNull(workflow.active).id
+        if (workflow.run != null) {
+            inspection.showLogs(workflow)
+            return
+        }
+        val label = checkNotNull(workflow.active).id
         val console = views.console("Sarga logs · $label")
         val links = (workflow.logUris + workflow.artefacts.map { it.uri }).distinct()
         links.forEach { views.location(console, it) }

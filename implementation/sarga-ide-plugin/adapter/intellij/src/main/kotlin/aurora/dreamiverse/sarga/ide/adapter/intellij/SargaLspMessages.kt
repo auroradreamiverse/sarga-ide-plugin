@@ -246,6 +246,9 @@ interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/tests/rerun")
     fun rerunTest(request: JsonElement): CompletableFuture<JsonObject>
 
+    @JsonRequest("sarga/tests/compare")
+    fun compareTests(request: JsonElement): CompletableFuture<JsonObject>
+
     @JsonRequest("sarga/delivery/channels")
     fun channels(request: JsonElement): CompletableFuture<JsonObject>
 

@@ -120,6 +120,10 @@ internal class IntellijScopedResults(
         view: ArtefactView,
         inventory: List<ArtefactView>,
     ) {
+        if (view.ref.format == "sarga-test-matrix" && view.ref.receiptId != null) {
+            project.service<IntellijTesting>().matrix(view.ref)
+            return
+        }
         val title =
             view.metadata["nativeKind"] ?: if (view.reconstructed) "Reconstructed Artefact" else "Saved Artefact"
         views.show(title, IntellijEvidenceViews.describeReceipt(view))
@@ -231,6 +235,10 @@ internal class IntellijScopedResults(
                 media.render(checkNotNull(evidence.media))
             }
 
+            "results.delivery" -> {
+                project.service<IntellijDelivery>().contextual(evidence)
+            }
+
             "results.open-native" -> {
                 val pinned = checkNotNull(evidence.nativeMedia) { "Select the verified native media receipt." }
                 val target = checkNotNull(pinned.source.target)
@@ -339,6 +347,7 @@ internal class IntellijScopedResults(
                 "results.source",
                 "results.preview",
                 "results.render",
+                "results.delivery",
                 "results.open-native",
             )
 
