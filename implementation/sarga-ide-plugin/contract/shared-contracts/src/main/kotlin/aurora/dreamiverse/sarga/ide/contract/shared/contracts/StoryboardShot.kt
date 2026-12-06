@@ -24,4 +24,7 @@ data class StoryboardShot(
     val resolvedRange: StoryboardTickRange? = null,
     val resolvedCues: List<StoryboardCuePosition> = emptyList(),
     val savedPreviews: List<SavedStoryboardPreview> = emptyList(),
+    val panelId: String? = null,
+    val notes: Map<String, String> = emptyMap(),
+    val dialogueLinkIds: List<String> = emptyList(),
 )

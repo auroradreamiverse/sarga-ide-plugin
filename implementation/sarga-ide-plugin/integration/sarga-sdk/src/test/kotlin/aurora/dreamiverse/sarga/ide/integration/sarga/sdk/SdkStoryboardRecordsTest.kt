@@ -64,14 +64,41 @@ class SdkStoryboardRecordsTest {
         assertEquals(image.toUri(), preview.uri)
         assertEquals("png", preview.format)
         assertEquals(artefactDigest(image), preview.identity)
+        assertEquals(preview, board.thumbnail)
         assertTrue(board.groups.isEmpty())
-        assertTrue(records.board(header).shots.isEmpty())
+        val gallery = records.board(header)
+        assertTrue(gallery.shots.isEmpty())
+        assertEquals(preview, gallery.thumbnail)
+        assertTrue(gallery.outputs.isEmpty())
+    }
+
+    @Test
+    fun keepsAuthoredPresentationFieldsSeparateFromSavedOutputs() {
+        val (header, panel) = rows.map { it.deepCopy<ObjectNode>() }
+        val authored = Files.newInputStream(source).use { sdkIdeJson.readTree(it) }
+        val authoredPanel = authored.path("panels").first()
+        val panelId = sdkIdeText(authoredPanel, "id")
+        val description = sdkIdeText(authored.required("metadata"), "description")
+        (header.required("declared") as ObjectNode).put("description", description)
+        val declared = panel.required("declared") as ObjectNode
+        declared.put("panelId", panelId)
+        declared.set<JsonNode>("notes", authoredPanel.required("notes"))
+
+        val board = records.board(header, listOf(panel))
+        val shot = board.shots.single()
+        assertEquals(description, board.description)
+        assertEquals(panelId, shot.panelId)
+        assertEquals("Hold on a lit cube.", shot.notes["action"])
+        assertEquals("Fixed camera", shot.notes["camera"])
+        assertTrue(board.outputs.isEmpty())
     }
 
     @Test
     fun omitsAChangedAuthoredSourceAndAChangedPinnedPreview() {
         val (header, panel) = rows
+        val pinnedHeader = header.deepCopy<ObjectNode>()
         val pinned = panel.deepCopy<ObjectNode>()
+        (pinnedHeader.required("savedPreview") as ObjectNode).put("sha256", artefactDigest(image))
         (pinned.required("savedPreview") as ObjectNode).put("sha256", artefactDigest(image))
         assertEquals(
             1,
@@ -83,8 +110,9 @@ class SdkStoryboardRecordsTest {
         )
         Files.writeString(source, "\n", APPEND)
         Files.writeString(image, "changed", APPEND)
-        val changed = records.board(header, listOf(pinned))
+        val changed = records.board(pinnedHeader, listOf(pinned))
         assertNull(changed.sdkIdentity?.source)
+        assertNull(changed.thumbnail)
         assertTrue(
             changed.shots
                 .single()

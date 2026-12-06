@@ -1,4 +1,5 @@
 import { ActionGrant, ArtefactRef, CapabilitySet, Diagnostic, TargetRef } from "./SargaProtocol";
+import type { SourceSpan } from "./ActionContextProtocol";
 
 export interface ArtefactView {
     readonly ref: ArtefactRef;
@@ -167,6 +168,8 @@ export interface AssetView {
 export interface StoryboardShot {
     readonly id: string;
     readonly title: string;
+    readonly position?: number;
+    readonly source?: SourceSpan;
     readonly start?: string;
     readonly length?: string;
     readonly annotations: readonly string[];
@@ -176,6 +179,10 @@ export interface StoryboardShot {
     readonly cueTiming?: readonly string[];
     readonly resolvedRange?: { readonly start: number; readonly endExclusive: number };
     readonly resolvedCues?: readonly { readonly cueId: string; readonly trackId: string; readonly tick: number }[];
+    readonly savedPreviews?: readonly SavedStoryboardPreview[];
+    readonly panelId?: string;
+    readonly notes?: Readonly<Record<string, string>>;
+    readonly dialogueLinkIds?: readonly string[];
 }
 
 export interface StoryboardView {
@@ -185,16 +192,35 @@ export interface StoryboardView {
     readonly shots: readonly StoryboardShot[];
     readonly diagnostics: readonly Diagnostic[];
     readonly outputs: readonly ArtefactRef[];
-    readonly groups: readonly { id: string; title: string; parent?: string; entries: readonly string[] }[];
+    readonly groups: readonly { id: string; title: string; parent?: string; entries: readonly string[]; description?: string }[];
+    readonly savedPreviews?: readonly SavedStoryboardPreview[];
+    readonly thumbnail?: ArtefactRef;
+    readonly description?: string;
     readonly timing?: { readonly clock?: { readonly ticksPerSecond: number; readonly originTick: number } };
     readonly sdkIdentity?: {
         readonly id: string;
         readonly kind: string;
         readonly subject: string;
         readonly library?: string;
+        readonly sourceKind?: string;
         readonly source?: string;
+        readonly sourceDigest?: string;
         readonly timelineDigest?: string;
     };
+}
+
+export interface SavedStoryboardPreview {
+    readonly boardId: string;
+    readonly boardRevision: string;
+    readonly entryId: string;
+    readonly shotId?: string;
+    readonly sourceRefs: readonly string[];
+    readonly content: { readonly uri: string; readonly digest: string; readonly receiptId?: string; readonly format?: string };
+    readonly actionRevision: string;
+    readonly profileId: string;
+    readonly profileRevision: string;
+    readonly operationId: string;
+    readonly availability: string;
 }
 
 export interface StoryboardAction {

@@ -92,7 +92,9 @@ async function verifyPipelineDefinition(target: TargetRef, portFile: string): Pr
 async function verifyCancelledTargetSelection(target: TargetRef) {
     const sdk = sdkReviews(target, []);
     const views = new ReadOnlyViews();
-    const bindings = new VsCodeCreativeViews({ activeTarget: async () => undefined }, sdk.requests, views).bind();
+    const bindings = new VsCodeCreativeViews({
+        activeTarget: async () => undefined, workspaceFor: async () => undefined,
+    }, sdk.requests, views).bind();
     const existing = vscode.window.tabGroups.all.flatMap(group => group.tabs).map(tab => tab.label);
     try {
         for (const command of ["inspectArtefact", "viewPipeline", "runPipeline", "inspectAsset", "convertAsset",
@@ -573,7 +575,54 @@ async function verifyStoryboard(target: TargetRef, portFile: string) {
     const shot = { id: "arrival", title: "Arrival shot", annotations: ["Establish the beacon"], cues: [], media: [],
         resolvedRange: { start: 4, endExclusive: 12 }, resolvedCues: [{ cueId: "entrance", trackId: "action", tick: 8 }] };
     const board: StoryboardView = { board: ref, title: "Arrival", revision: "arrival-1", shots: [shot], diagnostics: [], outputs: [],
-        groups: [{ id: "sequence", title: "Arrival sequence", entries: [shot.id] }], timing: { clock: { ticksPerSecond: 24, originTick: 0 } } };
+        groups: [{ id: "sequence", title: "Arrival sequence", entries: [shot.id], description: "Establish the course entrance." }],
+        timing: { clock: { ticksPerSecond: 24, originTick: 0 } } };
+    const showcase = { ...board, board: { ...ref, target: { ...target, module: ":art" }, receiptId: "lighting-board" }, title: "Beacon lighting" };
+    const galleryPage = { method: "sarga/storyboards/project", input: { workspace: target.workspace, cursor: undefined },
+        result: { ...page([showcase], "course-gallery-next"), targetDiagnostics: [] } };
+    const openBoard = { method: "sarga/storyboards/open", input: ref, result: board };
+    await withReviews(target, [
+        galleryPage,
+        { ...galleryPage, input: { workspace: target.workspace, cursor: "course-gallery-next" },
+            result: { ...page([board]), targetDiagnostics: [] } },
+        openBoard,
+        openBoard,
+    ], async creative => {
+        let picked: ActionContextSelection | undefined;
+        const handlers = new Map(creative.contextualHandlers(async () => {}, async selection => { picked = selection; }));
+        const gallery = handlers.get("storyboard.gallery")!({
+            selection: { subject: { resource: target.workspace.root } }, scope: { workspace: target.workspace },
+            action: { id: "storyboard.gallery", label: "View Storyboards", candidates: [] },
+        });
+        await chooseQuickPickItem(portFile, "Sarga project storyboards", board.title);
+        await chooseQuickPickItem(portFile, "Storyboard actions", shot.title);
+        await gallery;
+        await expectTab("Sarga storyboards");
+        assert.deepEqual(picked, { workspace: target.workspace, subject: { evidence: { storyboard: { board: ref, shotId: shot.id } } } });
+
+        await handlers.get("storyboard.open-shot")!({
+            selection: picked!, scope: { workspace: target.workspace },
+            action: { id: "storyboard.open-shot", label: "Open Selected Shot", candidates: [] },
+            candidate: { label: shot.title, requiresGradlePreparation: false, target, evidence: { ref, shotId: shot.id } },
+        });
+        await expectTab(shot.title);
+    });
+    const source = vscode.Uri.joinPath(vscode.Uri.parse(target.workspace.root), "arrival-board-source.json");
+    const bytes = Buffer.from(JSON.stringify({ title: "Arrival", groups: board.groups, shots: board.shots }));
+    await vscode.workspace.fs.writeFile(source, bytes);
+    try {
+        const authored = { ...board, sdkIdentity: { id: "arrival-board", kind: "cinematic", subject: "Course",
+            source: source.toString(), sourceDigest: createHash("sha256").update(bytes).digest("hex") } };
+        await withReviews(target, [
+            { ...galleryPage, result: { ...page([showcase, authored]), targetDiagnostics: [] } },
+            { ...openBoard, result: authored },
+        ], async () => {
+            await vscode.commands.executeCommand("sarga.openStoryboardSource", source);
+            await expectTab(board.title);
+        });
+    } finally {
+        await vscode.workspace.fs.delete(source);
+    }
     const action: StoryboardAction = {
         id: "unreal-cutscene", revision: "arrival-action-1", boardRevision: board.revision, shotId: shot.id,
         profile: "desktop", producingTarget: ":arrival", prerequisites: [],
@@ -596,6 +645,33 @@ async function verifyStoryboard(target: TargetRef, portFile: string) {
         await command;
         const text = await expectEvidence(preview.uri);
         assert.equal(text.split(preview.uri).length - 1, 1, "The same progress and completion receipt should appear once.");
+    });
+
+    await withReviews(target, [
+        openBoard,
+        { method: "sarga/storyboards/actions", input: { board: ref, shotId: shot.id },
+            result: [{ ...action, revision: "arrival-revised-action" }] },
+        openBoard,
+        { method: "sarga/storyboards/actions", input: { board: ref, shotId: shot.id }, result: [action] },
+        { method: "sarga/storyboards/produce", input: { board: ref, action }, grantAction: "storyboard.run",
+            result: [preview], progress: [preview] },
+    ], async creative => {
+        let opened: ArtefactRef | undefined;
+        const produce = new Map(creative.contextualHandlers(async output => { opened = output; })).get("storyboard.produce")!;
+        const start = () => produce({
+            selection: { subject: { evidence: { storyboard: { board: ref, shotId: shot.id } } } }, scope: {},
+            action: { id: "storyboard.produce", label: "Produce Storyboard", candidates: [] },
+            candidate: { label: action.id, target, requiresGradlePreparation: false,
+                evidence: { ref, shotId: shot.id, storyboardAction: action } },
+        });
+        await assert.rejects(start(), /storyboard production action changed/u);
+        const exact = start();
+        await assertDialog(portFile, "Produce the selected storyboard output?", "Entry · arrival-entry");
+        await chooseDialogButton(portFile, "Produce the selected storyboard output?", "Approve");
+        await chooseQuickPickItem(portFile, "Open storyboard result", preview.format);
+        await exact;
+        assert.deepEqual(opened, preview);
+        await expectEvidence("Shot: arrival", "Entries: arrival-entry", preview.uri);
     });
 
     const video = receipt(target, "arrival.mp4", "video/mp4", "arrival-animatic");
@@ -953,7 +1029,9 @@ async function expectTab(title: string): Promise<vscode.Tab> {
 async function withReviews(target: TargetRef, replies: readonly ReviewReply[], scenario: (creative: VsCodeCreativeViews) => Promise<void>) {
     const sdk = sdkReviews(target, replies);
     const views = new ReadOnlyViews();
-    const creative = new VsCodeCreativeViews({ activeTarget: async () => target }, sdk.requests, views);
+    const creative = new VsCodeCreativeViews({
+        activeTarget: async () => target, workspaceFor: async () => target.workspace,
+    }, sdk.requests, views);
     const bindings = creative.bind();
     try {
         await scenario(creative);

@@ -55,7 +55,8 @@ export class VsCodeAdapter {
         this.bindings.push(this.tree, this.testing);
         this.tree.bind();
         await this.source.start();
-        this.bindings.push(...this.projects.bind(), this.targetDetails.bind(), ...this.execution.bind(), ...this.runConfigurations.bind(), ...this.creative.bind(),
+        this.bindings.push(...this.projects.bind(), this.targetDetails.bind(), ...this.execution.bind(), ...this.runConfigurations.bind(),
+            ...this.creative.bind(selection => this.contextual.openSelection(selection)),
             ...this.delivery.bind(), this.contextual, ...this.contextual.bind());
     }
 

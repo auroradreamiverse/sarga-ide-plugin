@@ -48,6 +48,7 @@
     "commands": [
       { "command": "sarga.actions", "title": "Actions", "category": "Sarga", "icon": "$(list-selection)" },
       { "command": "sarga.pipelineSourceActions", "title": "Pipeline Definition Actions", "category": "Sarga" },
+      { "command": "sarga.openStoryboardSource", "title": "Open This Storyboard", "category": "Sarga" },
       { "command": "sarga.resourceActions", "title": "Actions" },
       { "command": "sarga.debugActions", "title": "Sarga Actions", "icon": "$(list-selection)" },
       { "command": "sarga.operationActions", "title": "Active Operations", "category": "Sarga" },
@@ -121,11 +122,13 @@
       ],
       "explorer/context": [
         { "submenu": "sarga.resourceContext", "when": "resourceScheme == file && (explorerResourceIsFolder || resourceExtname =~ /^\\.sarga$/i || resourceFilename =~ /^(sarga\\.(project|build|run)\\.json|gradle\\.properties|(build|settings)\\.gradle(\\.kts)?)$/)", "group": "sarga@1" },
-        { "command": "sarga.pipelineSourceActions", "when": "resourceScheme == file && resourceExtname =~ /^\\.(sarga|ya?ml)$/i", "group": "sarga@2" }
+        { "command": "sarga.pipelineSourceActions", "when": "resourceScheme == file && resourceExtname =~ /^\\.(sarga|ya?ml)$/i", "group": "sarga@2" },
+        { "command": "sarga.openStoryboardSource", "when": "resourceScheme == file && resourceExtname =~ /^\\.(sarga|json)$/i && resourcePath =~ /\\bstoryboards\\b/i", "group": "sarga@3" }
       ],
       "editor/context": [
         { "submenu": "sarga.editorContext", "when": "resourceScheme == file && resourceExtname =~ /^\\.sarga$/i", "group": "sarga@1" },
-        { "command": "sarga.pipelineSourceActions", "when": "resourceScheme == file && resourceExtname =~ /^\\.(sarga|ya?ml)$/i", "group": "sarga@2" }
+        { "command": "sarga.pipelineSourceActions", "when": "resourceScheme == file && resourceExtname =~ /^\\.(sarga|ya?ml)$/i", "group": "sarga@2" },
+        { "command": "sarga.openStoryboardSource", "when": "resourceScheme == file && resourceExtname =~ /^\\.(sarga|json)$/i && resourcePath =~ /\\bstoryboards\\b/i", "group": "sarga@3" }
       ],
       "editor/title": [
         { "command": "sarga.runEntry", "when": "resourceScheme == file && resourceExtname =~ /^\\.sarga$/i", "group": "navigation@1" },

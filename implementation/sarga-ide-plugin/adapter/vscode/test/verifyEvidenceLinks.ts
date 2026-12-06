@@ -89,7 +89,9 @@ export async function verifyScopedResults(root: vscode.Uri, portFile: string): P
             result: { before: receipt, after: prior, differences: { digest: "beacon-material-v2 → beacon-material-v1" }, diagnostics: [] } },
     ]);
     const views = new ReadOnlyViews();
-    const creative = new VsCodeCreativeViews({ activeTarget: async () => target }, sdk.requests, views);
+    const creative = new VsCodeCreativeViews({
+        activeTarget: async () => target, workspaceFor: async () => target.workspace,
+    }, sdk.requests, views);
     const openedReceipts: ArtefactRef[] = [];
     const handlers = new Map(creative.contextualHandlers(async ref => { openedReceipts.push(ref); }));
     const invoke = (id: string, candidate?: ContextualActionInvocation["candidate"]) => handlers.get(id)!({

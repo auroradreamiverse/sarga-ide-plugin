@@ -58,11 +58,13 @@ export class ReadOnlyViews implements vscode.Disposable {
         if (source && !current) void vscode.window.showInformationMessage("The recorded producing range belongs to an earlier revision of this source.");
     }
 
-    panel(title: string, content: (webview: vscode.Webview) => string, resource?: vscode.Uri, preserveFocus = false): void {
-        const local = resource?.scheme === "file" ? resource.with({ path: posix.dirname(resource.path) }) : undefined;
+    panel(title: string, content: (webview: vscode.Webview) => string, resource?: vscode.Uri | readonly vscode.Uri[], preserveFocus = false): void {
+        const sources = resource instanceof vscode.Uri ? [resource] : resource ?? [];
+        const roots = sources.filter(uri => uri.scheme === "file" && !uri.authority).map(uri => uri.with({ path: posix.dirname(uri.path) }));
+        const localResourceRoots = [...new Map(roots.map(root => [root.toString(), root])).values()];
         const panel = vscode.window.createWebviewPanel("sarga.preview", title, { viewColumn: vscode.ViewColumn.Beside, preserveFocus }, {
             enableScripts: false,
-            localResourceRoots: local ? [local] : [],
+            localResourceRoots,
         });
         this.panels.add(panel);
         panel.onDidDispose(() => this.panels.delete(panel));
@@ -83,6 +85,7 @@ nav, ol { margin-bottom: 1rem; } article + article { margin-top: .75rem; }
 .connections a { border: 1px solid var(--vscode-panel-border); padding: .25rem .5rem; }
 table { border-collapse: collapse; width: 100%; } code { overflow-wrap: anywhere; }
 img, video, audio { max-width: 100%; }
+.storyboard-thumbnail { width: min(100%, 30rem); height: auto; }
 </style></head><body><main><h1>${escapeHtml(title)}</h1>${content(panel.webview)}</main></body></html>`;
     }
 

@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import * as vscode from "vscode";
 import {
     GameStarterSelection, ProjectSnapshot, ScaffoldPlan, ScaffoldRequest, ScaffoldStarter, ScaffoldStarterQuery,
-    SourceDialect, TargetModel, TargetRef,
+    SourceDialect, TargetModel, TargetRef, WorkspaceRef,
 } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { ProjectTreeItem } from "./VsCodeProjectTree";
@@ -34,6 +34,12 @@ export class VsCodeProjectActions {
         const project = change?.project;
         if (!project?.targets.length) throw new Error("Import the Sarga project before using its targets.");
         return project.active ?? (await this.pickTarget(project))?.ref;
+    }
+
+    async workspaceFor(resource: vscode.Uri): Promise<WorkspaceRef | undefined> {
+        const change = await this.source.projectFor(resource);
+        if (change?.needsImport) throw new Error("Import the updated Sarga project before opening its storyboard.");
+        return change?.project?.workspace;
     }
 
     private async importProject(location: unknown): Promise<void> {
