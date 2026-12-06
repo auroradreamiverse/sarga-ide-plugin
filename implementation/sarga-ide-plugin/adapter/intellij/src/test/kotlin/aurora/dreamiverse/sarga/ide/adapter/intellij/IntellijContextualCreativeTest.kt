@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
@@ -127,27 +128,39 @@ internal class IntellijContextualCreativeTest : IntellijSdkPlatformTestCase() {
         }
     }
 
+    fun testOlderUnrealReceiptReportsWhyReimportIsUnavailable() {
+        val (anchor, prior) = knownUnrealReceipt("SARGA_INTELLIJ_STALE_NATIVE_RECIPE_EVIDENCE")
+        val target = checkNotNull(prior.target)
+        val outputBefore = interact { readSavedArtefacts(requests, target) }.map { it.ref.receiptId }.toSet()
+        val selection = interact { checkNotNull(anchor.request(requests)) }
+        val context = interact { requests.actionContext(selection) }
+        assertFalse(context.actions.any { it.id == "asset.reimport" })
+        withWindow { window ->
+            interact { project.service<IntellijMenuContext>().invoke(anchor, "asset.inspect") }
+            val description = text(window, "Sarga Asset")
+            assertTrue(description.contains("ASSET_RECIPE_STALE"))
+            assertTrue(description.contains("The asset receipt belongs to a previous resolved graph."))
+            assertTrue(description.contains(prior.identity))
+        }
+        assertEquals(outputBefore, interact { readSavedArtefacts(requests, target) }.map { it.ref.receiptId }.toSet())
+    }
+
     fun testContextualUnrealReimportReviewsTheExactPriorReceipt() {
         assertTrue(GraphicsEnvironment.isHeadless())
-        val evidence = environmentPath("SARGA_INTELLIJ_NATIVE_RECIPE_EVIDENCE")
-        val record = JsonParser.parseString(Files.readString(evidence)).asJsonObject
-        val root = Path.of(record.get("workspace").asString)
-        val snapshot = interact { requests.read { it.openProject(OpenProject(root.toUri())) } }
-        val target = snapshot.targets.single { it.ref.target == "course" }.ref
-        val priorId = record.getAsJsonObject("prior").get("receiptId").asString
-        val prior = interact { readSavedArtefacts(requests, target) }.single { it.ref.receiptId == priorId }.ref
+        val (anchor, prior) = knownUnrealReceipt("SARGA_INTELLIJ_NATIVE_RECIPE_EVIDENCE")
+        val target = checkNotNull(prior.target)
         val outputBefore = interact { readSavedArtefacts(requests, target) }.map { it.ref.receiptId }.toSet()
-        val entry = IntellijInventoryEntry(prior.format, priorId, IntellijInventorySelection.Asset(prior))
-        val node = IntellijInventoryNode(prior.format, snapshot, target = target, entry = entry)
-        val anchor = IntellijActionAnchor(null, node, target.workspace)
+        val priorId = checkNotNull(prior.receiptId)
         val action = "asset.reimport"
         val menu = project.service<IntellijMenuContext>()
         val context = interact { requests.actionContext(checkNotNull(anchor.request(requests))) }
-        val offered =
-            context.actions
-                .single { it.id == action }
-                .candidates
-                .single { it.diagnostic == null }
+        val reimport =
+            checkNotNull(context.actions.singleOrNull { it.id == action }) {
+                "Unreal receipt $priorId action IDs: ${context.actions.map { it.id }}"
+            }
+        val choices = reimport.candidates.filter { it.diagnostic == null }
+        assertEquals("Unreal reimport selection: ${reimport.diagnostic}; ${reimport.candidates}", 1, choices.size)
+        val offered = choices.single()
         val recipe = checkNotNull(offered.evidence?.assetRecipe)
         val native = checkNotNull(recipe.native)
         assertEquals(priorId, native.prior?.receiptId)
@@ -169,6 +182,24 @@ internal class IntellijContextualCreativeTest : IntellijSdkPlatformTestCase() {
         assertTrue(asked)
         val outputAfter = interact { readSavedArtefacts(requests, target) }.map { it.ref.receiptId }.toSet()
         assertEquals(outputBefore, outputAfter)
+    }
+
+    private fun knownUnrealReceipt(fixture: String): Pair<IntellijActionAnchor, ArtefactRef> {
+        val evidence = environmentPath(fixture)
+        val record = JsonParser.parseString(Files.readString(evidence)).asJsonObject
+        val root = Path.of(record.get("workspace").asString)
+        val snapshot = interact { requests.read { it.openProject(OpenProject(root.toUri())) } }
+        val target = snapshot.targets.single { it.ref.target == "course" }.ref
+        val priorId = record.getAsJsonObject("prior").get("receiptId").asString
+        val receipts = interact { readSavedArtefacts(requests, target) }
+        val outputBefore = receipts.map { it.ref.receiptId }.toSet()
+        val prior =
+            checkNotNull(receipts.singleOrNull { it.ref.receiptId == priorId }?.ref) {
+                "Expected prior reimport receipt $priorId in $root. Found $outputBefore."
+            }
+        val entry = IntellijInventoryEntry(prior.format, priorId, IntellijInventorySelection.Asset(prior))
+        val node = IntellijInventoryNode(prior.format, snapshot, target = target, entry = entry)
+        return IntellijActionAnchor(null, node, target.workspace) to prior
     }
 
     private fun archivedProject(path: Path): ProjectSnapshot =

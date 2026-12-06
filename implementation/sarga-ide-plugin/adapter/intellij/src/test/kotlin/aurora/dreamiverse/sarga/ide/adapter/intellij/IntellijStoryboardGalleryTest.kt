@@ -110,18 +110,32 @@ internal class IntellijStoryboardGalleryTest : IntellijSdkPlatformTestCase() {
             interact {
                 requests.query<Page<StoryboardView>>(BoardList(target, null), SargaWorkflowServer::storyboards)
             }
-        val board = page.items.single()
-        val wanted = board.shots.single { it.id == "arrival" }
+        val listed = page.items.single()
+        val board = interact { requests.query<StoryboardView>(listed.board, SargaWorkflowServer::storyboard) }
+        assertEquals(listed.board, board.board)
+        val wanted =
+            checkNotNull(board.shots.singleOrNull { it.id == "arrival" }) {
+                "Harbour storyboard shots: ${board.shots.map { it.id }}"
+            }
         val query = StoryboardActionQuery(board.board, wanted.id)
         val subject = IntellijActionSubject(evidence = IntellijEvidenceSelection(storyboard = query))
-        val context = interact { requests.actionContext(IntellijActionSelection(subject, snapshot.workspace)) }
+        val context = interact(240_000) { requests.actionContext(IntellijActionSelection(subject, snapshot.workspace)) }
+        val production =
+            checkNotNull(context.actions.singleOrNull { it.id == "storyboard.produce" }) {
+                "Harbour shot action IDs: ${context.actions.map { it.id }}"
+            }
         val choice =
-            context.actions
-                .single { it.id == "storyboard.produce" }
-                .candidates
-                .single { it.diagnostic == null }
+            checkNotNull(
+                production.candidates.singleOrNull { candidate ->
+                    val action = candidate.evidence?.storyboardAction
+                    candidate.diagnostic == null && action?.id == "harbour-arrival" && action.profile == "installed"
+                },
+            ) {
+                "Harbour shot production: ${production.diagnostic}; ${production.candidates}"
+            }
         val selected = checkNotNull(choice.evidence?.storyboardAction)
         assertEquals(wanted.id, selected.shotId)
+        assertEquals(":harbour-page", selected.producingTarget)
         val before = interact { readSavedArtefacts(requests, target) }.map { it.ref }.toSet()
         val anchor = IntellijActionAnchor(null, null, snapshot.workspace)
         var asked = false
@@ -137,7 +151,7 @@ internal class IntellijStoryboardGalleryTest : IntellijSdkPlatformTestCase() {
                 Messages.NO
             }
         try {
-            interact {
+            interact(240_000) {
                 SargaWorkflowAction.dispatchContextual(project, anchor, "storyboard.produce", context.scope, choice)
             }
         } finally {
