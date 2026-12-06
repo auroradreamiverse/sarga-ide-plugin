@@ -137,6 +137,61 @@ class RuntimeActionChoicesTest {
         assertNull(choices.workflow("run.results").runResults?.phase)
     }
 
+    @Test
+    fun keepsOnlyRecordedResultsWhenTheRoleCannotBeInspected() {
+        val course = CourseRuntime(workspace)
+        val missing = workspaceFailure("run.unknown", "The owning editor closed.")
+        val unavailable = workspaceFailure("RUNTIME_PROFILE_REQUIRED", "Install the reviewed runtime profile.")
+        val capabilities = course.target.capabilities
+        val target =
+            course.target.copy(
+                capabilities =
+                    capabilities.copy(
+                        available = capabilities.available - "runtime.inspect",
+                        unavailable = mapOf("runtime.inspect" to unavailable.diagnostics.single()),
+                    ),
+            )
+        val choices = course.actions(course.client, missing, Result.success(course.observation), target = target)
+        assertEquals(setOf("run.results"), choices.keys)
+        val retained = checkNotNull(choices.workflow("run.results").runResults)
+        assertEquals(course.client.nativeOperationId, retained.operationId)
+        assertTrue(retained.outputs.isEmpty() && retained.logs.isEmpty() && retained.liveLogs.isEmpty())
+
+        val withoutReview = course.client.copy(sdkReview = null)
+        val unreviewed = course.actions(withoutReview, missing, Result.success(course.observation))
+        assertEquals(setOf("run.results"), unreviewed.keys)
+        assertEquals(withoutReview, unreviewed.workflow("run.results").run)
+    }
+
+    @Test
+    fun preservesTheRunningRoleWhenItsCaptureAndAttachPrerequisitesAreMissing() {
+        val course = CourseRuntime(workspace)
+        val blocked = workspaceFailure("DEBUGGER_PROFILE_REQUIRED", "Register the Course debugger.")
+        val capability = course.target.capabilities
+        val target =
+            course.target.copy(
+                capabilities =
+                    capability.copy(
+                        available = capability.available - "debug.attach",
+                        unavailable = mapOf("debug.attach" to blocked.diagnostics.single()),
+                    ),
+            )
+        val option = RuntimeCaptureOption("trace", "sarga-runtime-trace", "live", "unavailable", null, emptyList())
+        val observation = course.observation.copy(captureOptions = listOf(option))
+        val session = course.session(listOf(course.client))
+        val choices =
+            course.actions(
+                course.client,
+                Result.success(session),
+                Result.success(observation),
+                target = target,
+            )
+        assertEquals(blocked.diagnostics.single(), choices.getValue("run.attach").diagnostic)
+        assertEquals("actions.prerequisite", choices.getValue("run.capture").diagnostic?.code)
+        assertEquals(option, choices.workflow("run.capture").capture)
+        assertEquals(course.client, choices.workflow("run.stop").run)
+    }
+
     private fun Map<String, ContextualAction>.workflow(id: String): ContextualWorkflowChoice =
         checkNotNull(getValue(id).candidates.single().workflow)
 
