@@ -59,20 +59,25 @@ export class VsCodeDeliveryViews {
             description: ref.format, detail: [ref.receiptId ?? ref.identity, ref.uri].join(" · "), ref,
         })), { title: "Exact delivery outputs", canPickMany: true });
         if (!picked?.length) return;
-        const plan = await this.requests.read<DeliveryPlan>("sarga/delivery/prepare",
-            { target, channelId: channel.id, outputs: picked.map(item => item.ref), actionId: action });
+        await this.reviewSelection({ target, channelId: channel.id, outputs: picked.map(item => item.ref), actionId: action });
+    }
+
+    async reviewSelection(selection?: DeliveryPlan["request"]): Promise<void> {
+        if (!selection?.outputs.length) throw new Error("Select the exact saved package and delivery destination.");
+        const plan = await this.requests.read<DeliveryPlan>("sarga/delivery/prepare", selection);
         const detail = [
             plan.channel.destination ?? plan.channel.label,
             plan.native && `Action · ${plan.native.actionId} · Build variant · ${plan.native.variantId}`,
-            ...plan.request.outputs.map((ref, index) => {
-                const artifact = plan.native?.packages[index];
-                return [artifact?.artifactName, ref.format, ref.uri, ref.identity, ref.receiptId].filter(Boolean).join(" · ");
+            ...plan.request.outputs.map(ref => {
+                const artifact = plan.native?.packages.find(item => item.receiptId === ref.receiptId);
+                return [artifact?.artifactName, ref.format, ref.uri, ref.receiptId,
+                    `Digest ${artifact?.digest ?? ref.identity}`].filter(Boolean).join(" · ");
             }),
             ...(plan.native?.packageManifests ?? []).map(manifestDetails),
         ].filter(Boolean).join("\n");
         await this.views.open("Sarga delivery review", [detail, ...plan.diagnostics.map(item => item.message)].join("\n"));
         if (!plan.channel.capabilities.available.includes("submit") || plan.diagnostics.some(item => item.severity === "error")) return;
-        const grant = await reviewGrant(target.workspace, "delivery.submit", plan.approvalFingerprint, "Submit the reviewed outputs?", detail);
+        const grant = await reviewGrant(selection.target.workspace, "delivery.submit", plan.approvalFingerprint, "Submit the reviewed outputs?", detail);
         if (!grant) return;
         const receipt = await this.requests.run<DeliveryReceipt>("sarga/delivery/submit", { selection: plan, grant }, "Submitting reviewed outputs");
         await Promise.all([this.remember(receipt), this.show(receipt)]);
@@ -107,6 +112,10 @@ export class VsCodeDeliveryViews {
         const evidence = [receipt.receipt, ...receipt.evidence].flatMap(ref => ref ? [ref.uri] : []);
         return this.views.open("Sarga delivery receipt", [
             receipt.status, receipt.native?.destination, receipt.native?.id, receipt.native?.providerReceiptId,
+            ...receipt.plan.request.outputs.map(ref => {
+                const digest = receipt.plan.native?.packages.find(item => item.receiptId === ref.receiptId)?.digest ?? ref.identity;
+                return `${ref.receiptId ?? ref.uri} · Digest ${digest}`;
+            }),
             ...evidence, ...receipt.diagnostics.map(item => `${item.code}: ${item.message}`),
         ].filter(Boolean).join("\n"));
     }

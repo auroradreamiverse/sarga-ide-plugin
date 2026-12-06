@@ -59,10 +59,17 @@ export class ProjectTreeInventory {
                 }));
             case "tests": {
                 const tests = await this.requests.read<readonly TestCaseRef[]>("sarga/tests/discover", target, token);
-                return { revision: target.graphFingerprint, items: tests.map(test => ({
+                const suites = new Map<string, TestCaseRef>();
+                for (const test of tests) if (!suites.has(test.suite)) suites.set(test.suite, test);
+                const suiteEntries = [...suites].map(([label, test]) => ({
+                    id: JSON.stringify(["suite", label]), label, detail: "Test suite",
+                    actionSubject: { workflow: { test: { test, suite: true } } },
+                }));
+                const caseEntries = tests.map(test => ({
                     id: JSON.stringify([test.suite, test.id]), label: test.id, detail: test.suite,
                     resource: test.native?.source, actionSubject: { workflow: { test: { test } } },
-                })) };
+                }));
+                return { revision: target.graphFingerprint, items: [...suiteEntries, ...caseEntries] };
             }
             case "runs":
                 return { revision: target.graphFingerprint, items: this.activeRuns(target).map(run => ({

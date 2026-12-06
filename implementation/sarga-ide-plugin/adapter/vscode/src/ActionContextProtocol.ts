@@ -179,7 +179,7 @@ interface PipelineSourceSelection {
 
 type PipelineSourceFormat = "YAML" | "SARGA";
 
-interface TestSelection {
+export interface TestSelection {
     readonly test: TestCaseRef;
     readonly build?: { readonly target: TargetRef; readonly build: ArtefactRef };
     readonly suite?: boolean;

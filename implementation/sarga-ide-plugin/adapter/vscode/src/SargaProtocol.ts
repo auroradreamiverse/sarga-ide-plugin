@@ -307,6 +307,7 @@ export interface TestCaseRef {
     readonly roles: readonly string[];
     readonly gradleTask?: string;
     readonly native?: {
+        readonly catalogueRevision?: string;
         readonly modes: readonly string[];
         readonly destinationIds: readonly string[];
         readonly cellChoices: readonly NativeTestChoice[];

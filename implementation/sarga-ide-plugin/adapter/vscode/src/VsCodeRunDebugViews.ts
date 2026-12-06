@@ -12,7 +12,6 @@ import {
 } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
-import { VsCodeTesting } from "./VsCodeTesting";
 import { ReadOnlyViews } from "./ReadOnlyViews";
 import { sameTreeTarget } from "./VsCodeProjectTree";
 import { VsCodeRuntimeInspection } from "./VsCodeRuntimeInspection";
@@ -99,7 +98,6 @@ export class VsCodeRunDebugViews {
                 },
             }),
             vscode.debug.onDidTerminateDebugSession(session => { void this.debugTerminated(session); }),
-            new VsCodeTesting(this.projects, this.requests, this.output),
         ];
     }
 

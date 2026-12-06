@@ -82,12 +82,14 @@ export async function verifyDeliveryReviews(context: vscode.ExtensionContext, ro
         channels,
         channels, outputs,
         channels, outputs, prepare,
+        prepare,
     ]);
     const storage = context.workspaceState;
     const views = new ReadOnlyViews();
     let activeTarget: TargetRef | undefined = target;
     const projects = { activeTarget: async () => activeTarget };
-    let bindings = new VsCodeDeliveryViews(projects, sdk.requests, views, storage).bind();
+    let delivery = new VsCodeDeliveryViews(projects, sdk.requests, views, storage);
+    let bindings = delivery.bind();
     try {
         await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.deliveryStatus", root)),
             /no retained delivery receipts/u);
@@ -108,7 +110,8 @@ export async function verifyDeliveryReviews(context: vscode.ExtensionContext, ro
         assertEvidence("queued", "provider-qa-id");
 
         bindings.forEach(binding => binding.dispose());
-        bindings = new VsCodeDeliveryViews(projects, sdk.requests, views, storage).bind();
+        delivery = new VsCodeDeliveryViews(projects, sdk.requests, views, storage);
+        bindings = delivery.bind();
         const reopening = vscode.commands.executeCommand("sarga.deliveryStatus", root);
         await chooseQuickPickItem(portFile, "Retained Sarga delivery", "Course private channel · queued");
         await reopening;
@@ -152,6 +155,11 @@ export async function verifyDeliveryReviews(context: vscode.ExtensionContext, ro
         activeTarget = undefined;
         await vscode.commands.executeCommand("sarga.reviewDelivery", root);
         await vscode.commands.executeCommand("sarga.deliveryStatus", root);
+        const exactPackage = delivery.reviewSelection(plan.request);
+        await assertManifest();
+        assertEvidence("Digest course-patch-digest");
+        await chooseDialogButton(portFile, "Submit the reviewed outputs?", "Cancel");
+        await exactPackage;
         sdk.verify();
     } finally {
         bindings.forEach(binding => binding.dispose());

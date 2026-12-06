@@ -5,6 +5,7 @@ import type {
     ActionGrant, ArtefactRef, ArtefactSummary, NativeTestChoice, OperationProgress, Page, RunDestination, TargetRef, TestCaseRef, TestRunResult,
 } from "../src/SargaProtocol";
 import { OperationPhase } from "../src/SargaProtocol";
+import { ReadOnlyViews } from "../src/ReadOnlyViews";
 import { VsCodeTesting } from "../src/VsCodeTesting";
 import { assertTestExplorerItem, chooseDialogButton, chooseQuickPickItem } from "./WorkbenchSelection";
 import { verifyCreativeReviews } from "./verifyCreativeReviews";
@@ -149,8 +150,9 @@ async function verifyNativeTestController(root: vscode.Uri, portFile: string): P
         },
     };
     const log = vscode.window.createOutputChannel("Sarga Test Controller fixture", { log: true });
+    const views = new ReadOnlyViews();
     const projects = { activeTarget: async () => active };
-    let controller = new VsCodeTesting(projects, sdk, log);
+    let controller = new VsCodeTesting(projects, sdk, log, views);
     const discoverBuild = async () => {
         const discovering = vscode.commands.executeCommand("sarga.discoverTests", root);
         await chooseQuickPickItem(portFile, "Sarga test discovery source", "jvm-class-archive");
@@ -179,7 +181,7 @@ async function verifyNativeTestController(root: vscode.Uri, portFile: string): P
         });
 
         controller.dispose();
-        controller = new VsCodeTesting(projects, sdk, log);
+        controller = new VsCodeTesting(projects, sdk, log, views);
         await discoverBuild();
         await vscode.commands.executeCommand("workbench.view.extension.test");
         const cancellation = new vscode.CancellationTokenSource();
@@ -219,6 +221,7 @@ async function verifyNativeTestController(root: vscode.Uri, portFile: string): P
         assert.equal(taskRequested, true);
     } finally {
         controller.dispose();
+        views.dispose();
         log.dispose();
     }
 }

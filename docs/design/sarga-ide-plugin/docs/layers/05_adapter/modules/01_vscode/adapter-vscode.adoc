@@ -212,16 +212,20 @@ The delivery picker shows the saved file name, format and receipt identity. The 
 |`BuildAction`, `RunDestination`, `ArtefactRef`, `ContextualActionCandidate`
 
 |`VsCodeTesting`
-|Class The Testing run profiles review a saved test build and can retry a reported failed cell.
+|Class
 |`adapter.vscode`
-|Registers the native Test Controller. Discovers target tests, submits the approved selection for each destination and reports SDK outcomes and evidence.
+|Registers the native Test Controller and handles contextual test actions. Discovers the selected case or suite, preserves its target and build, and reviews the SDK's exact test cells. Reopens a saved matrix through Verification and submits comparison and retry requests for the selected receipts and cells.
 |`discover(location, selectSource)` +
-`testSelection(test)` +
+`runSelection(selection, suite)` +
+`testSelection(test, pinned)` +
 `pickRetainedMatrix(target)` +
-`run(request, cancellation)` +
+`openMatrix(matrix, actions)` +
+`compare(before)` +
+`reviewRetry(cell)` +
+`run(request, cancellation, resolve)` +
 `report(run, item, outcomes)` +
 `dispose()`
-|`SargaRequests`, `VsCodeProjectActions`, VS Code Testing
+|`SargaRequests`, `VsCodeProjectActions`, `ReadOnlyViews`, VS Code Testing
 
 |`VsCodeCreativeViews`
 |Class The storyboard view offers reviewed board and shot actions. Media views present SDK availability, timing and saved frame outcomes.
@@ -243,6 +247,7 @@ The delivery picker shows the saved file name, format and receipt identity. The 
 |Reviews the selected channel and compatible package receipts. Retains the exact provider receipt in workspace state and reads its current status through the active target.
 |`bind()` +
 `review(location)` +
+`reviewSelection(selection)` +
 `status(location)` +
 `remember(receipt)` +
 `show(receipt)`
@@ -352,8 +357,10 @@ Use the editor's active source target when dispatching native commands. Native C
 . In Build, list the SDK actions for the selected target with their variant, roles, platform, architecture, toolchain and stages. Review the selected input revision and display each published receipt in the build output.
 . For a saved build, select the artefact, entry and role before listing compatible destinations. In Build and Run, preselect the SDK's `desktop-packaged` destination when offered and let the user choose any compatible destination. For an SDK-managed game destination, use the same destination for build action discovery, build admission and launch of the verified primary receipt.
 . For Debug Game, start the run through the language server and wait for the SDK to report the selected process. Open the packaged adapter as an attachment to that process. Use Stop Run in the editor to stop the language-server-owned game.
-. Display build, install, process start and game readiness from the SDK and present receipts for the selected destination and roles. Use reported outcomes for Testing and preserve SDK diagnostics and logs.
-. Present stage dependencies and typed pipeline handoffs, storyboard shots, assets and media through themed views. Read previews from verified SDK outputs. Review the exact delivery package and provider destination before submission. Open Delivery Status to query the retained provider receipt after reconnecting.
+. Display build, install, process start and game readiness from the SDK and present receipts for the selected destination and roles.
+. From Tests, re-resolve the selected case or suite through Verification. Use the exact build, role, toolchain, mode and destination for each approved cell. Report outcomes, timings, evidence and logs through Test Explorer. Opening a saved matrix in Results presents its cells, and a selected cell exposes the SDK's view, comparison and retry actions. Verified receipts can still be compared if the SDK reports that their original cell selection has changed. A retry retains unrelated cell outcomes.
+. Present stage dependencies and typed pipeline handoffs, storyboard shots, assets and media through themed views. Read previews from verified SDK outputs.
+. A package's contextual delivery action opens the configured destination with the exact receipt and digest. Request approval against the returned plan fingerprint before submission. Display the provider status and retain the exact receipt for Delivery Status after reconnecting.
 . For a resolved pipeline, show the SDK's action, source, typed stage ports and exports. A stage run prompts for the saved receipts from its exact upstream producer ports before review. Report SDK stage progress and retain available evidence when the operation ends.
 . Browse native assets across stable SDK catalogue pages. Show authored references and receipt relationships when available, and offer the SDK recipes for the inspected asset revision.
 

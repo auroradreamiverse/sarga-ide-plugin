@@ -51,7 +51,12 @@ export class VsCodeContextualActions implements vscode.Disposable {
         this.active?.cancel();
     }
 
-    private async open(location: unknown, origin: "editor" | "resource" | "debug" | "operation"): Promise<void> {
+    openSelection(selection: ActionContextSelection): Promise<void> {
+        return this.open(undefined, "workflow", selection);
+    }
+
+    private async open(location: unknown, origin: "editor" | "resource" | "debug" | "operation" | "workflow",
+        selection?: ActionContextSelection): Promise<void> {
         if (origin === "resource" && !(location instanceof ProjectTreeItem) && !(location instanceof vscode.Uri)) return;
         this.active?.cancel();
         const cancellation = new vscode.CancellationTokenSource();
@@ -67,7 +72,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
             return !captured || !!current && !!range && current.selection.isEqual(range) &&
                 isDeepStrictEqual(sourceSelection(current), captured);
         };
-        let selected: ActionContextSelection | undefined;
+        let selected = selection;
         let dispatch: (() => Promise<void>) | undefined;
         const cancelIfChanged = () => { if (!unchanged()) cancellation.cancel(); };
         const subscriptions = [
@@ -85,7 +90,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
                 selected = { subject: { workflow: { operationId: location } } };
             } else if (origin === "debug") {
                 selected = debugRun && { workspace: debugRun.build.target?.workspace, subject: { workflow: { run: debugRun } } };
-            } else {
+            } else if (origin !== "workflow") {
                 selected = await this.selection(location, uri, captured);
             }
             if (!selected || !unchanged() || cancellation.token.isCancellationRequested) return;
