@@ -88,6 +88,22 @@ class SdkDeliverySubmissionTest {
         assertTrue(Files.notExists(Path.of(checkNotNull(native.destination))))
     }
 
+    @Test
+    fun retainsAnAcknowledgedRemoteDeliveryWithoutALocalExportPath() {
+        val remote = plan.copy(channel = plan.channel.copy(kind = "steam", destination = null))
+        val status = receipt.deepCopy().put("providerId", "steam").put("status", "submitted")
+        status.remove(listOf("destination", "providerReceiptId"))
+        val key = sdkIdeText(receipt, "idempotencyKey")
+
+        val accepted = submission.decode(remote, key, status)
+        assertEquals("submitted", accepted.status)
+        assertEquals(plan.request.outputs, accepted.evidence)
+        val native = checkNotNull(accepted.native)
+        assertNull(native.destination)
+        assertNull(native.providerReceiptId)
+        assertEquals(key, native.idempotencyKey)
+    }
+
     @ParameterizedTest
     @ValueSource(
         strings = [
