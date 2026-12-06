@@ -44,7 +44,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
 }
 
-async function verifyNativeTestController(root: vscode.Uri, portFile: string): Promise<void> {
+export async function verifyNativeTestController(root: vscode.Uri, portFile: string): Promise<void> {
     const target: TargetRef = {
         workspace: { id: "distance", root: root.toString(), revision: 1 },
         module: ":", target: "smoke", sdk: "sarga", graphFingerprint: "distance-tests-1", dialect: "KOTLIN",

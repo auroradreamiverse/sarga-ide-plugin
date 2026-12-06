@@ -1,17 +1,19 @@
 import { strict as assert } from "node:assert";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { access, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { after, before, test } from "node:test";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { CancellationToken, CancellationTokenSource, createMessageConnection, type MessageConnection } from "vscode-jsonrpc/node";
 import type { CallHierarchyIncomingCall, CallHierarchyItem, Position, Range, WorkspaceEdit } from "vscode-languageclient/node";
-import type { ActionContextResult, ActionContextSelection, ActionSource, SourceEditContext, SourceEditSelection } from "../src/ActionContextProtocol";
+import type { ActionContextResult, ActionContextSelection, ActionSource, PreparedActionContext, SourceEditContext, SourceEditSelection } from "../src/ActionContextProtocol";
 import { ProjectTreeInventory } from "../src/ProjectTreeInventory";
 import { pinRunSource, runEntries, sourceDigest } from "../src/RunEntrySelections";
-import type { BuildAction, Diagnostic, ProjectSnapshot, TargetRef } from "../src/SargaProtocol";
+import type { ActionGrant, BuildAction, Diagnostic, ProjectSnapshot, ScaffoldPlan, ScaffoldRequest, ScaffoldStarter, ScaffoldStarterQuery, TargetRef } from "../src/SargaProtocol";
 import { requestWorkflow } from "../src/WorkflowRequests";
 import { javaFixture, memberFixture, moveDestinationFixture, peerFixture, refactorFixture, reviewFixture } from "./AuthoringFixtures";
 
@@ -23,6 +25,7 @@ let connection: MessageConnection;
 const ignoreDiagnostics = () => undefined;
 const courseFixture = process.env.SARGA_LSP_V9_COURSE_PROJECT;
 const installedSdk = process.env.SARGA_SDK_EXECUTABLE;
+const execute = promisify(execFile);
 
 before(async () => {
     const libraries = process.env.SARGA_TEST_LSP_LIB;
@@ -419,6 +422,114 @@ async function changeSource(source: ActionSource, text: string): Promise<ActionS
 async function closeDocuments(...sources: ActionSource[]): Promise<void> {
     await Promise.all(sources.map(source =>
         connection.sendNotification("textDocument/didClose", { textDocument: { uri: source.uri } })));
+}
+
+test("reports the actual Gradle preparation failure and retries the same published target", {
+    skip: !installedSdk && "Set SARGA_SDK_EXECUTABLE to the installed SDK launcher.",
+    timeout: 120_000,
+}, async () => {
+    assert.ok(installedSdk);
+    const root = join(sandbox, "Gradle Review Studio");
+    const unrelated = await open(java);
+    await execute(installedSdk, ["init", root], { timeout: 25_000 });
+    await writeFile(join(root, "sarga.project.json"), JSON.stringify({
+        schemaVersion: 1, projects: [{ projectPath: ":", directory: "" }],
+        targets: [{ id: ":main", kind: "MODEL", providerClass: "example.MainModel",
+            sourceRoots: [{ id: "main", sargaRoot: "src/main/sarga", kotlinRoot: "src/main/kotlin" }] }],
+    }));
+    const opened = await open(root);
+    const model = opened.targets.find(item => item.ref.target === "main");
+    assert.ok(model);
+    const selection: ActionContextSelection = { workspace: opened.workspace, subject: { target: model.ref } };
+    const context = await actions(selection);
+    const action = context.actions.find(item => item.id === "project.resolve-dependencies");
+    const candidate = action?.candidates.find(item => item.target?.target === "main");
+    assert.ok(action && candidate?.requiresGradlePreparation && candidate.preparationFingerprint);
+    const grant: ActionGrant = { workspace: opened.workspace, action: "gradle.import",
+        selectionFingerprint: candidate.preparationFingerprint, trusted: true, confirmation: randomUUID() };
+    const prepare = (approval: ActionGrant) => operation<PreparedActionContext>("sarga/project/prepareAction", {
+        grant: approval, selection: { context: selection, actionId: action.id, candidate, source: context.scope.source },
+    });
+    await assert.rejects(prepare({ ...grant, trusted: false }), /project\.unapproved/u);
+    await assert.rejects(access(join(root, ".gradle")), { code: "ENOENT" });
+    const build = join(root, "build.gradle.kts");
+    const original = await readFile(build, "utf8");
+    const failure = "The reviewed lighting dependency cannot be configured.";
+    try {
+        await writeFile(build, `${original}\nerror(${JSON.stringify(failure)})\n`);
+        await assert.rejects(prepare(grant), /gradle\.failed:[\s\S]*The reviewed lighting dependency cannot be configured\./u);
+        const current = await requestWorkflow<ProjectSnapshot>(connection, "sarga/project/current", opened.workspace, ignoreDiagnostics);
+        assert.deepEqual(current.workspace, opened.workspace);
+        assert.ok(current.problems.some(item => item.code === "project.refresh-failed" && item.message.includes(failure)));
+    } finally {
+        await writeFile(build, original);
+    }
+    const prepared = await prepare(grant);
+    assert.equal(prepared.target?.ref.target, "main");
+    assert.equal(prepared.target?.ref.workspace.revision, opened.workspace.revision + 1);
+    assert.deepEqual(prepared.context?.scope.preferredTarget, prepared.target?.ref);
+    assert.equal(prepared.reviewRequired, false);
+    assert.deepEqual(prepared.diagnostics, []);
+    assert.deepEqual((await open(java)).workspace, unrelated.workspace);
+    await assert.rejects(access(join(root, "build/sarga/targets/main/compiled/code.jar")), { code: "ENOENT" });
+});
+
+test("reviews SDK starter digests, cancels cleanly and discovers an empty nested module", {
+    skip: !installedSdk && "Set SARGA_SDK_EXECUTABLE to the installed SDK launcher.",
+    timeout: 120_000,
+}, async () => {
+    const base = await open(sandbox);
+    const plan = async (parent: string, snapshot: ProjectSnapshot, kind: ScaffoldRequest["kind"], name: string,
+        dialect: ScaffoldRequest["dialect"], starterId: string, parentModule?: string) => {
+        const query: ScaffoldStarterQuery = { workspace: snapshot.workspace, parent: uri(parent), kind, sdk: "sarga", dialect };
+        const available = await requestWorkflow<readonly ScaffoldStarter[]>(connection, "sarga/project/starters", query, ignoreDiagnostics);
+        const selectedStarter = available.find(item => item.id === starterId &&
+            (!parentModule || item.parentModuleIds.includes(parentModule)));
+        assert.ok(selectedStarter, `Missing ${starterId} in ${kind} starter catalogue`);
+        assert.equal(selectedStarter.wrapperMode, kind === "project" ? "verified" : "preserve");
+        const request: ScaffoldRequest = { ...query, name, selectedStarter, modules: [], capabilities: [], targets: [],
+            wrapper: kind === "project", parentModule };
+        const result = await requestWorkflow<ScaffoldPlan>(connection, "sarga/project/preview", request, ignoreDiagnostics);
+        assert.deepEqual(result.diagnostics, []);
+        assert.ok(result.review?.files.some(item => item.path.endsWith("/sarga.project.json")));
+        assert.equal(fileURLToPath(result.destination).replace(/\/$/u, ""), join(parent, name));
+        return result;
+    };
+    const apply = async (selection: ScaffoldPlan) => {
+        const grant: ActionGrant = { workspace: selection.workspace, action: "project.create", trusted: true,
+            selectionFingerprint: selection.fingerprint, confirmation: randomUUID() };
+        const created = await requestWorkflow<string>(connection, "sarga/project/create", { selection, grant }, ignoreDiagnostics);
+        const folder = fileURLToPath(created).replace(/\/$/u, "");
+        assert.equal(fileURLToPath(selection.destination).replace(/\/$/u, ""), folder);
+        assert.ok(selection.review?.files.length);
+        for (const { path, after } of selection.review.files) {
+            assert.equal(createHash("sha256").update(await readFile(new URL(path))).digest("hex"), after.digest, path);
+        }
+        return folder;
+    };
+    const declined = await plan(sandbox, base, "project", "unapplied-review", "JAVA", "empty");
+    await assert.rejects(access(new URL(declined.destination)), { code: "ENOENT" });
+    const studio = await apply(await plan(sandbox, base, "project", "review-studio", "KOTLIN", "model-test"));
+    const emptyJava = await apply(await plan(sandbox, base, "project", "review-java", "JAVA", "empty"));
+    const initial = await open(studio);
+    assert.equal(initial.dialect, "KOTLIN");
+    assert.deepEqual(initial.targets.map(item => item.ref.target).sort(), ["main", "smoke"]);
+    const assets = await apply(await plan(studio, initial, "module", "review-assets", "KOTLIN", "empty"));
+    const refreshed = await open(studio);
+    assert.ok(refreshed.declaredModules?.[":review-assets"]);
+    await apply(await plan(assets, refreshed, "submodule", "review-references", "KOTLIN", "empty", ":review-assets"));
+    const nested = await open(studio);
+    assert.deepEqual(Object.keys(nested.declaredModules ?? {}).sort(), [":", ":review-assets", ":review-assets:review-references"]);
+    assert.ok(nested.targets.every(item => item.ref.module === ":"));
+    const javaSnapshot = await open(emptyJava);
+    assert.equal(javaSnapshot.dialect, "JAVA");
+    assert.deepEqual(javaSnapshot.targets, []);
+    await assert.rejects(access(join(studio, ".gradle")), { code: "ENOENT" });
+    await assert.rejects(access(join(emptyJava, ".gradle")), { code: "ENOENT" });
+});
+
+function operation<T>(method: string, input: unknown): Promise<T> {
+    return requestWorkflow(connection, method, { input, progressToken: randomUUID() }, ignoreDiagnostics);
 }
 
 function editPreview(request: ActionSource & {

@@ -120,10 +120,14 @@ tasks.check { dependsOn(test) }
 tasks.register<Exec>("integrationTest") {
     group = "verification"
     description = "Run local Node integration tests against the language server."
-    dependsOn(compileTypeScript, "${languageServer.path}:installDist")
+    dependsOn(compileTypeScript, "${languageServer.path}:installDist", "${debugServer.path}:installDist")
     environment(
         "SARGA_TEST_LSP_LIB",
         languageServer.layout.buildDirectory.dir("install/${languageServer.name}/lib").get().asFile,
+    )
+    environment(
+        "SARGA_TEST_DAP_LIB",
+        debugServer.layout.buildDirectory.dir("install/${debugServer.name}/lib").get().asFile,
     )
     workingDir(adapterRoot)
     commandLine(npm, "run", "test:integration")

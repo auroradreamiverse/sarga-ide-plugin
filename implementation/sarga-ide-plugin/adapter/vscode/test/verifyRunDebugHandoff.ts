@@ -126,7 +126,7 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
         await dismissQuickInput(portFile, "Sarga runtime inspection");
         await savedRuntime;
         await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.runExisting", root)),
-            /Build a launchable Sarga archive first/u);
+            /Build a launchable Sarga archive for the selected entry and role first/u);
         keepBuildCurrent = true;
         const cancelRole = vscode.commands.executeCommand("sarga.runExisting", root);
         await chooseQuickPickItem(portFile, "Exact saved build", build.format);

@@ -144,7 +144,7 @@ export async function verifyProjectReviews(root: vscode.Uri, portFile: string): 
 
         change = { root: workspace.root, needsImport: false, diagnostics: [], project: rootOnly };
         const missingParent = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.newSubmodule", root)),
-            /choose an existing Gradle module/u);
+            /Choose an existing Gradle module/u);
         await missingParent;
 
         const module = vscode.commands.executeCommand("sarga.newModule", childRoot);

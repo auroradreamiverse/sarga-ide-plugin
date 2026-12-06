@@ -416,6 +416,8 @@ The published Course fixture exercises native entry discovery with the installed
 
 The source-action integration fixtures use the installed SDK for Kotlin Organize Imports, Java capability checks, Call Hierarchy, rename and refactor proposals. They verify the returned document versions and ranges against the authored text and unsaved overlays. Proposal checks leave the fixture files untouched.
 
+The Node adapter scenarios drive the production command bindings through an in-process editor fixture. It supplies unavailable editor controls, workspace state and webview messaging. Tests use actual fixture files, JSON-RPC streams, the local debug adapter and the emitted storyboard player. The SDK fixture supplies retained failures, disconnected operations and expired receipts at the request boundary. The installed SDK tests cover starter admission and real Gradle preparation.
+
 === Editor verification
 
 Delivery verifies the tested archive in local VS Code and exercises LotusRing. The explicit `verifyVsix` task checks a supplied archive in an isolated editor profile during authorized release verification. Editor checks cover activation, grammar selection and the scope of a dialect change. The runtime view checks reopen a current receipt, inspect an observed entity at its exact checkpoint, and reject captures when a reviewable SDK checkpoint is missing. Those checks use fixed SDK replies at the request boundary.

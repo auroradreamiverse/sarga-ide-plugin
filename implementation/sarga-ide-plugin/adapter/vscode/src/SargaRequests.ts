@@ -9,7 +9,7 @@ export { diagnosticMessage } from "./WorkflowRequests";
 export class SargaRequests {
     private readonly active = new Map<string, { readonly id: string; readonly title: string; readonly stage: string }>();
     constructor(
-        private readonly client: LanguageClient,
+        private readonly client: Pick<LanguageClient, "sendRequest" | "onProgress">,
         private readonly output: vscode.LogOutputChannel,
     ) {}
 
