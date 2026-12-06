@@ -49,12 +49,23 @@ internal class PipelineSourceScopes(
         }
     }
 
-    fun isCurrent(
+    fun recheck(
         previous: PipelineSourceBinding,
         source: PipelineSourceSelection,
-    ): Boolean =
-        binding(source, previous.path) == previous &&
-            (previous.project == null || workspaces.current(previous.project) is Result.Success)
+    ): Result<Unit> =
+        when (val current = resolve(source, previous.workspace)) {
+            is Result.Failure -> {
+                current
+            }
+
+            is Result.Success -> {
+                if (current.value != previous || previous.project?.let(workspaces::current) is Result.Failure) {
+                    stalePipelineWorkspace()
+                } else {
+                    Result.success(Unit)
+                }
+            }
+        }
 
     private fun binding(
         source: PipelineSourceSelection,

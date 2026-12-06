@@ -28,14 +28,19 @@ internal class PipelineDefinitionDispatch(
                     return@useScope changedPipelineSource()
                 }
             val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
-            if (digest != query.source.contentDigest || !scopes.isCurrent(binding, query.source)) {
-                changedPipelineSource()
-            } else {
-                try {
-                    val text = bytes.decodeToString(throwOnInvalidSequence = true)
-                    Result.success(PipelineSourceInspection(query.source, binding.workspace, text))
-                } catch (_: IOException) {
-                    workspaceFailure("pipeline.source-format", "Inspect a saved UTF-8 pipeline source definition.")
+            if (digest != query.source.contentDigest) return@useScope changedPipelineSource()
+            when (val current = scopes.recheck(binding, query.source)) {
+                is Result.Failure -> {
+                    current
+                }
+
+                is Result.Success -> {
+                    try {
+                        val text = bytes.decodeToString(throwOnInvalidSequence = true)
+                        Result.success(PipelineSourceInspection(query.source, binding.workspace, text))
+                    } catch (_: IOException) {
+                        workspaceFailure("pipeline.source-format", "Inspect a saved UTF-8 pipeline source definition.")
+                    }
                 }
             }
         }
@@ -47,7 +52,10 @@ internal class PipelineDefinitionDispatch(
                     is Result.Failure -> selected
                     is Result.Success -> selected.value.validatePipelineSource(query.source)
                 }
-            if (scopes.isCurrent(binding, query.source)) result else stalePipelineWorkspace()
+            when (val current = scopes.recheck(binding, query.source)) {
+                is Result.Failure -> current
+                is Result.Success -> result
+            }
         }
 
     fun previewConversion(selection: PipelineConversionSelection): Result<PipelineConversionReview> =
@@ -90,12 +98,18 @@ internal class PipelineDefinitionDispatch(
                         )
                     }
 
-                    !scopes.isCurrent(binding, selection.source) -> {
-                        stalePipelineWorkspace()
-                    }
-
                     else -> {
-                        Result.success(PipelineConversionReview(selection, binding.sdk, selection.approvalFingerprint))
+                        when (val current = scopes.recheck(binding, selection.source)) {
+                            is Result.Failure -> {
+                                current
+                            }
+
+                            is Result.Success -> {
+                                Result.success(
+                                    PipelineConversionReview(selection, binding.sdk, selection.approvalFingerprint),
+                                )
+                            }
+                        }
                     }
                 }
             }

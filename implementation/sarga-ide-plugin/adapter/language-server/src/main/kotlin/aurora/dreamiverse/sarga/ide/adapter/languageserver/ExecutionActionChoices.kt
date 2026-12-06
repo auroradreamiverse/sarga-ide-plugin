@@ -55,10 +55,16 @@ internal class ExecutionActionChoices(
     fun builds(
         target: TargetModel,
         project: ProjectSnapshot?,
-    ): List<ContextualActionCandidate> =
-        when {
-            workspaces.requireTarget(target.ref) is Result.Failure && project?.let(::gradleProject) == true -> {
+    ): List<ContextualActionCandidate> {
+        val current = workspaces.requireTarget(target.ref)
+        return when {
+            current is Result.Failure && project?.let(::gradleProject) == true -> {
                 listOf(candidate(target, requiresPreparation = true))
+            }
+
+            current is Result.Failure -> {
+                val issue = current.diagnostics.firstOrNull() ?: noSelection("a current project target")
+                listOf(candidate(target, diagnostic = issue))
             }
 
             "build.actions.list" in target.capabilities.available -> {
@@ -87,6 +93,7 @@ internal class ExecutionActionChoices(
                 listOf(candidate(target, diagnostic = capabilityDiagnostic(target, "build.actions.list")))
             }
         }
+    }
 
     fun requiresPreparation(
         target: TargetModel,

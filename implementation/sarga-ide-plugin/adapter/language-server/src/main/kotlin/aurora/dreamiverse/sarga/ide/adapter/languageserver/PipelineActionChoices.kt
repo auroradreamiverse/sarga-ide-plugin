@@ -108,12 +108,17 @@ internal class PipelineActionChoices(
             is Result.Success -> {
                 val binding = scoped.value
                 val availability = clients.pipelineSourceActions(binding.workspace, binding.sdk)
-                val options = standaloneChoices(source, binding, availability)
-                if (sources.isCurrent(binding, source)) {
-                    val scope = ActionContextScope(binding.project, source.uri, null, null, null, workflow = selection)
-                    Result.success(ActionContextResult(scope, options))
-                } else {
-                    stalePipelineWorkspace()
+                when (val current = sources.recheck(binding, source)) {
+                    is Result.Failure -> {
+                        current
+                    }
+
+                    is Result.Success -> {
+                        val scope =
+                            ActionContextScope(binding.project, source.uri, null, null, null, workflow = selection)
+                        val options = standaloneChoices(source, binding, availability)
+                        Result.success(ActionContextResult(scope, options))
+                    }
                 }
             }
         }

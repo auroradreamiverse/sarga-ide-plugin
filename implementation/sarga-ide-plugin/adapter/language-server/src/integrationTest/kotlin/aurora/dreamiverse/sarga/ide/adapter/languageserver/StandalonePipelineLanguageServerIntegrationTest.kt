@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineConversionSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceFormat
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import org.eclipse.lsp4j.InitializedParams
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -13,6 +14,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
@@ -122,6 +125,66 @@ class StandalonePipelineLanguageServerIntegrationTest {
             Files.writeString(Path.of(source.uri), "\n", APPEND)
             assertEquals("pipeline.source-changed", failure(server.convertPipelineSource(Confirmed(review, grant))))
             assertEquals(converted.identity, digest(output))
+        }
+    }
+
+    @Test
+    fun refusesARecheckWhenAnOwnedDefinitionMovesToAnotherWorkspaceRevision() {
+        val project = scaffoldAuthoringProject(sandbox).toRealPath()
+        val source = copyActingSource(project)
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project) {}.use { workspaces ->
+                val old = (workspaces.open(project.toUri()) as Result.Success).value.workspace
+                val scopes = PipelineSourceScopes(workspaces)
+                val binding = (scopes.resolve(source, old) as Result.Success).value
+                assertEquals(Result.success(Unit), scopes.recheck(binding, source))
+                workspaces.remove(project.toUri())
+                val opened = (workspaces.open(project.toUri()) as Result.Success).value.workspace
+                assertEquals(old.root, opened.root)
+                val replaced = scopes.recheck(binding, source) as Result.Failure
+                assertEquals("actions.workspace-stale", replaced.diagnostics.single().code)
+                val latest = (scopes.resolve(source, opened) as Result.Success).value
+                assertEquals(Result.success(Unit), scopes.recheck(latest, source))
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "rechecks the selected saved pipeline after it is {0}")
+    @ValueSource(strings = ["edited", "deleted", "replaced by a symlink", "replaced by a directory"])
+    fun rechecksTheSavedDefinitionAfterTheEditorChangesIt(input: String) {
+        val root = sandbox.toRealPath()
+        val source = copyActingSource(root)
+        val path = Path.of(source.uri)
+        val authored = Files.readAllBytes(path)
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project) {}.use { workspaces ->
+                val scopes = PipelineSourceScopes(workspaces)
+                val binding = (scopes.resolve(source, null) as Result.Success).value
+                when (input) {
+                    "edited" -> {
+                        Files.writeString(path, "\n# Save while validation is pending\n", APPEND)
+                    }
+
+                    "deleted" -> {
+                        Files.delete(path)
+                    }
+
+                    "replaced by a symlink" -> {
+                        val replacement = Files.move(path, path.resolveSibling("other-preview.yaml"))
+                        Files.createSymbolicLink(path, replacement)
+                    }
+
+                    "replaced by a directory" -> {
+                        Files.delete(path)
+                        Files.createDirectory(path)
+                    }
+                }
+                val expired = scopes.recheck(binding, source) as Result.Failure
+                assertEquals("pipeline.source-changed", expired.diagnostics.single().code)
+                Files.deleteIfExists(path)
+                Files.write(path, authored)
+                assertEquals(Result.success(Unit), scopes.recheck(binding, source))
+            }
         }
     }
 

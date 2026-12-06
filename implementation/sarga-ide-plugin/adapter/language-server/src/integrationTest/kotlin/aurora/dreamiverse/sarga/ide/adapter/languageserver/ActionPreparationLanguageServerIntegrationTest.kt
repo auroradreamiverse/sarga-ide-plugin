@@ -260,6 +260,47 @@ class ActionPreparationLanguageServerIntegrationTest {
     }
 
     @Test
+    fun keepsTheBuildDisabledUntilTheStaleTargetCanBePreparedAgain() {
+        val root = scaffoldAuthoringProject(sandbox).toRealPath()
+        Files.deleteIfExists(root.resolve("sarga.project.json"))
+        val inputs = listOf(root.resolve("settings.gradle.kts"), root.resolve("build.gradle.kts"))
+        val scripts = inputs.associateWith(Files::readString)
+        session { server, editor ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            val opened = checkNotNull(editor.changes.next().project)
+            val grant = ActionGrant(opened.workspace, "gradle.import", true, "", "Review the authored target")
+            val prepared = value(await(server.refresh(WorkflowRequest(grant))))
+            val target = prepared.targets.single { it.ref.target == "main" }.ref
+            val click = ActionContextSelection(ActionContextSubject(target = target), target.workspace)
+            val ready = value(await(server.actionContext(click))).actions.single { it.id == "build.target" }
+            assertTrue(ready.candidates.any { it.diagnostic == null && !it.requiresGradlePreparation })
+
+            val removed = inputs.map { FileEvent(it.toUri().toString(), FileChangeType.Deleted) }
+            inputs.forEach(Files::delete)
+            server.workspaceService.didChangeWatchedFiles(DidChangeWatchedFilesParams(removed))
+            val stale = generateSequence { editor.changes.next() }.first { it.root == root.toUri() && it.needsImport }
+            assertEquals(target.workspace, stale.project?.workspace)
+            val blocked = value(await(server.actionContext(click))).actions.single { it.id == "build.target" }
+            val diagnostic = checkNotNull(blocked.diagnostic)
+            assertEquals("workspace.graph-changed", diagnostic.code)
+            val candidate = blocked.candidates.single()
+            assertEquals(target, candidate.target)
+            assertEquals(diagnostic, candidate.diagnostic)
+            assertNull(candidate.buildAction)
+            assertFalse(candidate.requiresGradlePreparation)
+
+            for ((path, script) in scripts) Files.writeString(path, script)
+            val restored = inputs.map { FileEvent(it.toUri().toString(), FileChangeType.Created) }
+            server.workspaceService.didChangeWatchedFiles(DidChangeWatchedFilesParams(restored))
+            val recovered = value(await(server.actionContext(click))).actions.single { it.id == "build.target" }
+            assertNull(recovered.diagnostic)
+            assertTrue(recovered.candidates.single().requiresGradlePreparation)
+            assertFalse(Files.exists(root.resolve("build/sarga/targets/main/compiled/code.jar")))
+        }
+    }
+
+    @Test
     fun resolvesTheSameBuildOnThePreparedRevisionAndRequiresNewBuildReview() {
         val root = scaffoldAuthoringProject(sandbox).toRealPath()
         Files.deleteIfExists(root.resolve("sarga.project.json"))
