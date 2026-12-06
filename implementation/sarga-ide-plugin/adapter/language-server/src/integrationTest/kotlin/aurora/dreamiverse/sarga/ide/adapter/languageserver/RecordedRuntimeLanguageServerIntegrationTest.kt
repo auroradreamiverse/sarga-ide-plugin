@@ -1,14 +1,18 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import com.google.gson.GsonBuilder
 import org.eclipse.lsp4j.InitializedParams
+import org.eclipse.lsp4j.jsonrpc.json.adapters.EnumTypeAdapter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -22,11 +26,11 @@ import java.util.Properties
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
-@EnabledIfEnvironmentVariable(named = "SARGA_LSP_RUNTIME_RECORDING", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
 @Timeout(RECORDED_RUNTIME_TIMEOUT_SECONDS)
 class RecordedRuntimeLanguageServerIntegrationTest {
     @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_LSP_RUNTIME_RECORDING", matches = ".+")
     fun reopensTheExactLotusTraceAfterTheEditorSessionChanges() {
         val file = Path.of(checkNotNull(System.getenv("SARGA_LSP_RUNTIME_RECORDING")))
         val saved = Properties().apply { Files.newBufferedReader(file).use { load(it) } }
@@ -36,6 +40,56 @@ class RecordedRuntimeLanguageServerIntegrationTest {
             val trace = saved.output(target, "trace")
             val run = saved.run(target)
             inspectRecordedTrace(server, saved, trace, run, target)
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_LSP_RUNTIME_ROLE_OBSERVATION", matches = ".+")
+    fun retainsOnlyTheExactPreviouslyRecordedRoleAcrossEditorSessions() {
+        val observation = Path.of(checkNotNull(System.getenv("SARGA_LSP_RUNTIME_ROLE_OBSERVATION")))
+        val gson =
+            GsonBuilder()
+                .registerTypeAdapterFactory(
+                    EnumTypeAdapter.Factory(),
+                ).also(::configureSargaJson)
+                .create()
+        val saved = Files.newBufferedReader(observation).use { gson.fromJson(it, RuntimeObservation::class.java) }
+        val former = saved.run
+        assertTrue(checkNotNull(former.build.launch).destinationKinds.isEmpty())
+        val root = Path.of(checkNotNull(former.build.target?.moduleRoot)).toRealPath()
+
+        session { server, _ ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            val project = value(await(server.openProject(OpenProject(root.toUri()))))
+            val target = project.targets.single { it.ref.target == "component-cup" }.ref
+            val run = former.copy(build = former.build.copy(target = target))
+            val selection =
+                ActionContextSelection(
+                    ActionContextSubject(workflow = ActionWorkflowSelection(run = run)),
+                    target.workspace,
+                )
+
+            val actions = value(await(server.actionContext(selection))).actions
+            val choice = actions.single { it.id == "run.results" }.candidates.single()
+            assertEquals(listOf("run.results"), actions.map { it.id })
+            assertEquals(former.role, choice.label)
+            assertEquals(run, choice.workflow?.run)
+            assertEquals(former.nativeOperationId, choice.workflow?.runResults?.operationId)
+
+            val oldWorkspace =
+                selection.copy(
+                    workspace = target.workspace.copy(revision = target.workspace.revision + 1),
+                )
+            verifyFailure("actions.workspace-stale", await(server.actionContext(oldWorkspace)))
+            val receipt =
+                value(await(server.artefacts(ArtefactQuery(target, "sarga-run-output", null, null))))
+                    .items
+                    .single { it.ref.nativeOperationId == former.nativeOperationId }
+            val reopened = value(await(server.openArtefact(receipt.ref)))
+            assertEquals(receipt.ref, reopened.ref)
+            assertEquals(target, reopened.ref.target)
+            assertEquals(former.nativeOperationId, reopened.ref.nativeOperationId)
         }
     }
 
@@ -64,7 +118,13 @@ class RecordedRuntimeLanguageServerIntegrationTest {
                 ActionContextSubject(workflow = ActionWorkflowSelection(run = run)),
                 target.workspace,
             )
-        val selection = value(await(server.actionContext(context))).actions.single { it.id == "run.results" }.candidates.single()
+        val selection =
+            value(await(server.actionContext(context)))
+                .actions
+                .single {
+                    it.id == "run.results"
+                }.candidates
+                .single()
         val workflow = checkNotNull(selection.workflow)
         val results = checkNotNull(workflow.runResults)
         assertEquals(run, workflow.run)
