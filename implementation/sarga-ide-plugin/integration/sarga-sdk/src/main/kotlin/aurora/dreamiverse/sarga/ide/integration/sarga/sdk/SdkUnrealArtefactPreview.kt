@@ -107,6 +107,7 @@ internal object SdkUnrealArtefactPreview {
         val kind =
             when (extension) {
                 "unreal-project" -> "Unreal project bundle"
+                "unreal-content" -> "Unreal content bundle"
                 else -> packageFiles[extension] ?: "Unreal output directory".takeIf { nativeFormat } ?: return null
             }
         val members =

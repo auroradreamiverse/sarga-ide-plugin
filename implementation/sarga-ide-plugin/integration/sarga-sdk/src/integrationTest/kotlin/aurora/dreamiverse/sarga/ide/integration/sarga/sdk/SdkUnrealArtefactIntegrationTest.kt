@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
@@ -51,17 +52,11 @@ class SdkUnrealArtefactIntegrationTest {
                 val receipt = checkNotNull(stages[stage]).first()
                 val opened = courseValue(provider.open(receipt.ref))
                 assertEquals(receipt.ref, opened.ref)
-                assertEquals(kind, opened.metadata["nativeKind"])
-                assertEquals(receipt.ref.identity, sdkFixtureDigest(Path.of(opened.ref.uri)))
-                if (stage == "descriptor") {
-                    assertTrue(opened.representation.orEmpty().contains("PythonScriptPlugin"))
+                if (opened.metadata["directory"] == "true") {
+                    verifyRetainedBundle(provider, opened, stage)
+                } else {
+                    verifyRetainedFile(provider, opened, stage, kind)
                 }
-                val projectionQuery = ArtefactProjectionQuery(receipt.ref, "nativeInventory", limit = 1)
-                val inventory = courseValue(provider.project(projectionQuery))
-                val entry = checkNotNull(inventory.projection).items.single()
-                assertEquals(receipt.ref, inventory.ref)
-                assertEquals(opened.ref.identity, entry.digest)
-                assertEquals(Path.of(opened.ref.uri).fileName.toString(), entry.relativeLocator)
                 val unknownDigest = "0".repeat(receipt.ref.identity.length)
                 assertTrue(provider.open(receipt.ref.copy(identity = unknownDigest)) is Result.Failure)
             }
@@ -81,7 +76,8 @@ class SdkUnrealArtefactIntegrationTest {
             assertEquals(bundle.ref, opened.ref)
             assertEquals("true", opened.metadata["directory"])
             assertEquals("Unreal project bundle", opened.metadata["nativeKind"])
-            assertTrue(opened.representation.orEmpty().lines().any { it.endsWith(".uproject") })
+            val members = opened.representation.orEmpty()
+            assertTrue(members.lines().any { it.endsWith(".uproject") })
             assertTrue(provider.open(bundle.ref.copy(identity = "0".repeat(64))) is Result.Failure)
         }
     }
@@ -175,6 +171,56 @@ class SdkUnrealArtefactIntegrationTest {
             } finally {
                 handoffEditors(handoffs).filterNot(existing::contains).forEach(::closeHandoffEditor)
             }
+        }
+    }
+
+    private fun verifyRetainedFile(
+        provider: ArtefactProjectionAccess,
+        opened: ArtefactView,
+        stage: String,
+        kind: String,
+    ) {
+        val path = Path.of(opened.ref.uri)
+        assertEquals(kind, opened.metadata["nativeKind"])
+        assertEquals(opened.ref.identity, sdkFixtureDigest(path))
+        if (stage == "descriptor") {
+            assertTrue(opened.representation.orEmpty().contains("PythonScriptPlugin"))
+        }
+        val inventory = courseValue(provider.project(ArtefactProjectionQuery(opened.ref, "nativeInventory", limit = 1)))
+        val entry = checkNotNull(inventory.projection).items.single()
+        assertEquals(opened.ref, inventory.ref)
+        assertEquals(opened.ref.identity, entry.digest)
+        assertEquals(path.fileName.toString(), entry.relativeLocator)
+    }
+
+    private fun verifyRetainedBundle(
+        provider: ArtefactProjectionAccess,
+        opened: ArtefactView,
+        stage: String,
+    ) {
+        val (kind, memberSuffix) =
+            when (stage) {
+                "descriptor" -> "Unreal project bundle" to ".uproject"
+                "blender-import" -> "Unreal content bundle" to ".uasset"
+                else -> error("The $stage receipt must identify a native file.")
+            }
+        assertEquals(kind, opened.metadata["nativeKind"])
+        val projection = ArtefactProjectionQuery(opened.ref, "nativeInventory", limit = 100)
+        val inventory = courseValue(provider.project(projection))
+        assertEquals(opened.ref, inventory.ref)
+        val member =
+            checkNotNull(inventory.projection).items.single {
+                it.relativeLocator.orEmpty().endsWith(memberSuffix)
+            }
+        val locator = checkNotNull(member.relativeLocator)
+        val members = opened.representation.orEmpty()
+        assertTrue(members.lineSequence().any { it.replace('\\', '/') == locator })
+        val bundle = Path.of(opened.ref.uri)
+        val path = bundle.resolve(locator).toRealPath()
+        assertTrue(path.startsWith(bundle) && Files.isRegularFile(path))
+        assertEquals(member.digest, sdkFixtureDigest(path))
+        if (stage == "descriptor") {
+            assertTrue(Files.readString(path).contains("PythonScriptPlugin"))
         }
     }
 
