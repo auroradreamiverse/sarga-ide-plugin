@@ -8,7 +8,7 @@ import { ReadOnlyViews, escapeHtml } from "../src/ReadOnlyViews";
 import type { ArtefactRef, TargetRef } from "../src/SargaProtocol";
 import { VsCodeCreativeViews } from "../src/VsCodeCreativeViews";
 import { sdkReviews } from "./SdkReviewFixture";
-import { chooseQuickPickItem, dismissQuickInput } from "./WorkbenchSelection";
+import { chooseDialogButton, chooseQuickPickItem, dismissQuickInput } from "./WorkbenchSelection";
 
 export async function verifyEvidenceLinks(context: vscode.ExtensionContext, root: vscode.Uri): Promise<void> {
     const file = vscode.Uri.joinPath(root, "scene outputs", "Course.blend");
@@ -140,4 +140,121 @@ export async function verifyScopedResults(root: vscode.Uri, portFile: string): P
         await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
         views.dispose();
     }
+    await verifySourceProvenance(root, portFile, target, file, pipeline, receipt);
+    await verifyComparisonKinds(root, portFile, target, receipt);
+}
+
+async function verifySourceProvenance(root: vscode.Uri, port: string, target: TargetRef, sourceFile: vscode.Uri,
+    pipeline: ArtefactRef, receipt: ArtefactRef) {
+    const workspace = target.workspace;
+    const peer = vscode.Uri.joinPath(root, "BeaconLighting.sarga");
+    const text = "val lighting = 12\n";
+    await writeFile(peer.fsPath, text);
+    const source = { uri: sourceFile.toString(), range: { start: 0, end: 6 } };
+    const query = { target, source };
+    const primary = { pipelineId: "bake-beacon", target, stageId: "material", graphRevision: "beacon-graph-v2", relation: "PRODUCER", receipt };
+    const consumer = { pipelineId: "cast-light", target, stageId: "lighting", graphRevision: "lighting-graph", relation: "CONSUMER" };
+    const unsupported = { code: "MISSING_LIGHT_GRAPH", severity: "warning", message: "Earlier lighting graph is unavailable." };
+    const request = { method: "sarga/pipelines/sourceUses", input: { ...query, cursor: undefined },
+        result: { items: [primary], next: "lighting-page", diagnostics: [] } };
+    const next = { ...request, input: { ...query, cursor: "lighting-page" }, result: { items: [consumer], diagnostics: [unsupported] } };
+    const record = { ref: { ...receipt, source: undefined }, entries: [], diagnostics: [], reconstructed: false,
+        metadata: {}, sources: [sourceFile.toString(), peer.toString()], dependencyReceiptIds: [] };
+    const open = { method: "sarga/artefacts/open", input: receipt, result: record };
+    const sdk = sdkReviews(target, [
+        { ...request, result: { items: [], diagnostics: [unsupported] } },
+        request, { ...next, result: { ...next.result, next: "lighting-page" } },
+        request, next,
+        request, next,
+        request, next,
+        { method: "sarga/pipelines/discover", input: { target, term: consumer.pipelineId }, grantAction: "pipeline.discover",
+            result: { items: [], revision: "updated-catalogue" } },
+        { method: "sarga/artefacts/list", input: { target, stageId: undefined, cursor: undefined },
+            result: { items: [], revision: "no-outputs" } },
+        open, open, { ...open, result: { ...record, sources: [peer.toString()] } },
+        { ...open, result: { ...record, ref: { ...record.ref, uri: "file://untrusted-host/share/beacon.blend" } } },
+    ]);
+    const views = new ReadOnlyViews();
+    const creative = new VsCodeCreativeViews({ activeTarget: async () => target, workspaceFor: async () => workspace },
+        sdk.requests, views);
+    const published: ArtefactRef[] = [];
+    const handlers = new Map(creative.contextualHandlers(async ref => { published.push(ref); }));
+    const candidate = { label: "Bake Beacon", target, requiresGradlePreparation: false };
+    const invoke = async (id: string, choice?: ContextualActionInvocation["candidate"]) => handlers.get(id)!({
+        selection: { subject: { target } }, scope: { workspace },
+        action: { id, label: id, candidates: [] }, candidate: choice,
+    });
+    const uses = { ...candidate, workflow: { sourcePipelines: query, artefacts: [], logUris: [] } };
+    const exact = { ...candidate, evidence: { ref: receipt } };
+    try {
+        await assert.rejects(invoke("pipeline.source-uses", candidate), /producing or consuming source/u);
+        await assert.rejects(invoke("pipeline.results", candidate), /exact registered Sarga pipeline/u);
+        await assert.rejects(invoke("pipeline.view", { ...candidate, workflow: { artefacts: [], logUris: [], pipeline: {
+            target, pipeline, inputs: [], registration: { id: "another-pipeline", name: "Another pipeline", revision: "other",
+                runnable: false, ref: receipt },
+        } } }), /exact registered Sarga pipeline/u);
+        await invoke("pipeline.source-uses", uses);
+        assert.match(vscode.window.activeTextEditor?.document.getText() ?? "", /no related pipelines/u);
+        await assert.rejects(invoke("pipeline.source-uses", uses), /same source pipeline page twice/u);
+
+        const cancel = invoke("pipeline.source-uses", uses);
+        await dismissQuickInput(port, "Pipelines for the selected source");
+        await cancel;
+        const related = invoke("pipeline.source-uses", uses);
+        await chooseQuickPickItem(port, "Pipelines for the selected source", primary.pipelineId);
+        await related;
+        assert.deepEqual(published, [receipt]);
+        const missing = assert.rejects(invoke("pipeline.source-uses", uses), /cannot find the selected pipeline registration/u);
+        await chooseQuickPickItem(port, "Pipelines for the selected source", consumer.pipelineId);
+        await chooseDialogButton(port, "Read the SDK pipeline catalogue?", "Approve");
+        await missing;
+        await invoke("pipeline.results", { ...candidate, workflow: { artefacts: [], logUris: [], pipeline: {
+            target, pipeline, inputs: [], registration: { id: "bake-beacon", name: "Bake Beacon", revision: "recipe-v1", runnable: true, ref: pipeline },
+        } } });
+        assert.match(vscode.window.activeTextEditor?.document.getText() ?? "", /no saved receipt lineage/u);
+        const noSource = invoke("results.source", exact);
+        await dismissQuickInput(port, "Producing source");
+        await noSource;
+        const selected = invoke("results.source", exact);
+        await chooseQuickPickItem(port, "Producing source", peer.toString());
+        await selected;
+        assert.equal(vscode.window.activeTextEditor?.document.getText(), text);
+        await invoke("results.source", exact);
+        assert.equal(vscode.window.activeTextEditor?.document.uri.toString(), peer.toString());
+        await assert.rejects(invoke("results.reveal", exact), /local file for this receipt/u);
+        sdk.verify();
+    } finally { views.dispose(); }
+}
+
+async function verifyComparisonKinds(root: vscode.Uri, port: string, target: TargetRef, ref: ArtefactRef) {
+    const candidates = [
+        { kind: "test", ref: { ...ref, format: "sarga-test-matrix", receiptId: "test-review" } },
+        { kind: "package", ref: { ...ref, format: "sarga.unreal.package", receiptId: "package-review",
+            launch: { entries: [":course-play"], roles: ["editor"], variant: "development", profile: "desktop" } } },
+    ];
+    const scenarios = candidates.map(({ kind, ref }) => {
+        const prior = { ...ref, uri: vscode.Uri.joinPath(root, `previous-${kind}.json`).toString(),
+            receiptId: `${kind}-prior`, identity: `${kind}-previous-digest` };
+        const view = { ref, entries: [], diagnostics: [], sources: [], dependencyReceiptIds: [], metadata: {}, reconstructed: false };
+        return { kind, ref, prior, view };
+    });
+    const sdk = sdkReviews(target, scenarios.flatMap(({ kind, ref, prior, view }) => [
+        { method: "sarga/artefacts/open", input: ref, result: view },
+        { method: "sarga/artefacts/list", input: { target, format: ref.format, cursor: undefined },
+            result: { revision: `comparison-${kind}`, items: [{ ref: prior, metadata: { availability: "replaced" } }] } },
+        { method: "sarga/tests/compare", input: { before: ref, after: prior, kind },
+            result: { before: ref, after: prior, differences: { Result: `${kind} comparison displayed` }, diagnostics: [] } },
+    ]));
+    const views = new ReadOnlyViews();
+    const creative = new VsCodeCreativeViews({ activeTarget: async () => target, workspaceFor: async () => target.workspace }, sdk.requests, views);
+    try {
+        for (const { kind, ref, prior } of scenarios) {
+            const comparison = creative.inspectSaved(ref);
+            await chooseQuickPickItem(port, "Inspect saved SDK receipt", "Compare saved results");
+            await chooseQuickPickItem(port, "Compare Sarga results with", prior.receiptId!);
+            await comparison;
+            assert.match(vscode.window.activeTextEditor?.document.getText() ?? "", new RegExp(`${kind} comparison displayed`, "u"));
+        }
+        sdk.verify();
+    } finally { views.dispose(); }
 }

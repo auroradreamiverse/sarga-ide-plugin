@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import * as vscode from "vscode";
 import type { ArtefactView } from "../src/CreativeProtocol";
 import { ReadOnlyViews } from "../src/ReadOnlyViews";
+import { OperationPhase } from "../src/SargaProtocol";
 import type { ArtefactRef, RunRef, RuntimeCapture, RuntimeObservation, TargetRef } from "../src/SargaProtocol";
 import { VsCodeRuntimeInspection } from "../src/VsCodeRuntimeInspection";
 import { sdkReviews, type ReviewReply } from "./SdkReviewFixture";
@@ -70,7 +71,17 @@ export async function verifyRuntimeCaptureReview(root: vscode.Uri, portFile: str
     const captureInventory = { ...inventory, result: { revision: "retained-captures", items: [
         { ref: savedClientTrace, metadata: captureMetadata("client") },
         { ref: savedServerTrace, metadata: captureMetadata("server") },
+        { ref: { ...savedServerTrace, receiptId: "malformed-capture" }, metadata: { availability: "current", runtimeCapture: "unreadable" } },
+        { ref: { ...savedServerTrace, receiptId: "missing-capture-owner" }, metadata: { availability: "current" } },
+        { ref: { ...savedServerTrace, receiptId: "obsolete-host-capture" }, metadata: { ...captureMetadata("client"),
+            runtimeCapture: JSON.stringify({ observation: { ownerGeneration: "old-generation", binding: captureBinding } }) } },
     ] } };
+    const frozen: RuntimeObservation = { ...checkpoint, captureKinds: ["unreal-frame"], gameRecords: [
+        { topic: "world", ordinal: 1, values: { loaded: "Course" } },
+        { topic: "entity", ordinal: 2, entity: "Beacon", values: { lit: "true" } },
+    ] };
+    const observationOfBeacon = { ...frozen, gameRecords: frozen.gameRecords?.slice(1) };
+    const exactFrame = { ...savedFrame, receiptId: "reviewed-frame-9", identity: "frame-9-digest" };
     const sdk = sdkReviews(target, [
         ...trace(first),
         ...trace(second),
@@ -102,6 +113,15 @@ export async function verifyRuntimeCaptureReview(root: vscode.Uri, portFile: str
         operationInventory,
         captureInventory,
         { method: "sarga/artefacts/open", input: written, result: output },
+        { method: "sarga/artefacts/open", input: savedClientTrace, result: { ...output, ref: savedClientTrace, representation: undefined } },
+        { ...operationInventory, result: undefined, failure: new Error("SDK operation inventory unavailable") },
+        { ...captureInventory, result: undefined, failure: new Error("Saved capture inventory unavailable") },
+        { method: "sarga/runtime/inspect", input: { run: pinnedRun, entity: "Beacon", topics,
+            observedAt: frozen.sequence, recordedReceiptId: undefined, world: frozen.world }, result: observationOfBeacon },
+        { method: "sarga/runtime/capture", input: { query: { run: pinnedRun, topics, observedAt: frozen.sequence, captureFrame: 9,
+            world: frozen.world }, kind: "unreal-frame", reviewedObservation: frozen }, grantAction: "inspection.capture",
+            result: { run: pinnedRun, kind: "unreal-frame", artefact: exactFrame } },
+        { method: "sarga/artefacts/open", input: exactFrame, result: { ...saved, ref: exactFrame } },
     ]);
     const views = new ReadOnlyViews();
     const inspection = new VsCodeRuntimeInspection(sdk.requests, views);
@@ -201,7 +221,8 @@ export async function verifyRuntimeCaptureReview(root: vscode.Uri, portFile: str
         await results;
         const report = vscode.window.activeTextEditor?.document.getText() ?? "";
         assert.ok(!report.includes("course-server-report") && !report.includes("course-dedicated-report") &&
-            !report.includes("retained-server-trace"));
+            !report.includes("retained-server-trace") && !report.includes("malformed-capture") &&
+            !report.includes("missing-capture-owner") && !report.includes("obsolete-host-capture"));
         await assertEvidence(liveLog, "course-match-report", "retained-client-trace");
         const reopened = freshInspection.showResults(pinnedRun, evidence);
         await chooseQuickPickItem(portFile, "Open retained Sarga run result", written.format);
@@ -211,6 +232,42 @@ export async function verifyRuntimeCaptureReview(root: vscode.Uri, portFile: str
             outputs: [], logs: [], liveLogs: [], sharedLogs: true,
         });
         await assertEvidence("without a link to this role", "no retained outputs or logs for this role");
+
+        await assert.rejects(freshInspection.showResults(pinnedRun, undefined), /exact recorded Sarga run and role/u);
+        await assert.rejects(freshInspection.showResults({ ...pinnedRun, build: { ...build, target: undefined } }, evidence),
+            /exact recorded Sarga run and role/u);
+        const traceResult = freshInspection.showResults({ ...pinnedRun, nativeRunId: undefined }, { ...evidence, operationId: "other-operation",
+            outputs: [savedClientTrace, { ...written, receiptId: undefined }, { ...foreign, target: { ...target, target: "other" } }] });
+        await chooseQuickPickItem(portFile, "Open retained Sarga run result", savedClientTrace.format);
+        await traceResult;
+        await assertEvidence(savedClientTrace.receiptId!, savedClientTrace.identity);
+        const downstream: ArtefactRef[] = [];
+        const partial = freshInspection.showResults(pinnedRun, { ...evidence, outputs: [written],
+            logs: [{ ...written, uri: liveLog }], phase: OperationPhase.Failed }, async ref => { downstream.push(ref); });
+        await chooseQuickPickItem(portFile, "Open retained Sarga run result", written.format);
+        await partial;
+        assert.deepEqual(downstream, [written]);
+        const partialText = vscode.window.activeTextEditor?.document.getText() ?? "";
+        assert.equal(partialText.split(liveLog).length - 1, 1);
+        await assertEvidence("SDK operation inventory unavailable", "Saved capture inventory unavailable", written.receiptId!);
+
+        const observed = freshInspection.showContext(pinnedRun, frozen);
+        await chooseQuickPickItem(portFile, "Inspect an observed SDK entity", "Beacon");
+        await observed;
+        await assertEvidence('"entity": "Beacon"');
+        await assert.rejects(freshInspection.captureContext({ ...pinnedRun, sdkReview: undefined }, frozen), /managed SDK run/u);
+        await assert.rejects(freshInspection.captureContext(pinnedRun, expired, expired.captureOptions?.[0]), /Frame 8 expired/u);
+        await assert.rejects(freshInspection.captureContext(pinnedRun, expired, {
+            id: "unreal-frame", state: "unavailable", prerequisites: [],
+        }), /cannot perform the selected capture/u);
+        await vscode.workspace.fs.writeFile(frameUri, Buffer.from(png, "base64"));
+        try {
+            const frame = freshInspection.captureContext(pinnedRun, frozen, { id: "unreal-frame", state: "supported", prerequisites: [], frame: 9 });
+            await chooseDialogButton(portFile, "Save this SDK runtime capture?", "Approve");
+            await frame;
+            assert.ok(vscode.window.tabGroups.all.some(group => group.tabs.some(tab => tab.label === "course-frame.png")));
+            await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+        } finally { await vscode.workspace.fs.delete(frameUri); }
         sdk.verify();
     } finally {
         views.dispose();

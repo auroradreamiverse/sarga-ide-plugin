@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import * as vscode from "vscode";
 import type {
     ArtefactView, AssetRecipe, AssetView, MediaHandoffPlan, MediaRenderChoice, MediaView,
-    PipelineEntry, PipelineGraph, PipelineRun, RenderResult, StoryboardAction, StoryboardView,
+    PipelineEntry, PipelineGraph, PipelineRun, RenderResult, SavedStoryboardPreview, StoryboardAction, StoryboardView,
 } from "../src/CreativeProtocol";
 import { ReadOnlyViews } from "../src/ReadOnlyViews";
 import type { ArtefactRef, ArtefactSummary, Diagnostic, Page, TargetRef } from "../src/SargaProtocol";
@@ -29,8 +29,103 @@ export async function verifyCreativeReviews(root: vscode.Uri, portFile: string, 
     await verifyAsset(target, portFile, mesh, content);
     await verifyStoryboard(target, portFile);
     await verifyStoryboardPlayback(target, portFile, extension);
+    await verifyStoryboardSavedVariants(target, portFile, extension);
     await verifyMedia(target, portFile);
     await verifyCancelledTargetSelection(target);
+}
+
+async function verifyStoryboardSavedVariants(target: TargetRef, port: string, extension: vscode.Uri) {
+    const ref = receipt(target, "arrival-variants.json", "sdk-storyboard", "arrival-variants");
+    const sheet = { ...receipt(target, "arrival-contact-sheet.png", "png", "arrival-sheet"), receiptId: undefined };
+    const audio = { ...receipt(target, "arrival-practice.wav", "audio/wav", "arrival-practice"), receiptId: undefined };
+    const clip = receipt(target, "arrival-directors-cut", "unreal.storyboard.media", "arrival-director");
+    const remote = { ...sheet, uri: "file://untrusted-host/share/arrival-contact-sheet.png" };
+    const stale = receipt(target, "arrival-older.wav", "audio/wav", "arrival-older");
+    const title = "Arrival saved variants";
+    const pin = (source: ArtefactRef): SavedStoryboardPreview => ({
+        boardId: ref.receiptId!, boardRevision: ref.identity, entryId: ref.receiptId!, availability: "current",
+        profileId: "unreal-editor", profileRevision: "qualified", operationId: "arrival-preview",
+        actionRevision: "arrival-action-1", sourceRefs: [ref.uri],
+        content: { uri: source.uri, receiptId: source.receiptId, digest: source.identity, format: source.format },
+    });
+    const board: StoryboardView = { board: ref, revision: ref.identity, title, groups: [], shots: [],
+        outputs: [clip, audio, sheet, remote, stale], diagnostics: [],
+        savedPreviews: [pin(clip), pin(audio), pin(sheet), pin(remote), { ...pin(stale), boardRevision: "previous-board" }] };
+    const unavailable: MediaView = { source: clip, kind: "media", capabilities: { revision: "media-1", available: [], unavailable: {} },
+        metadata: { mediaAvailability: "unavailable" }, diagnostics: [{ severity: "warning", code: "MISSING_RENDER",
+            message: "The selected Unreal render is offline." }], settings: {}, variants: [] };
+    const open = { method: "sarga/storyboards/open", input: ref, result: board };
+    const preview = { method: "sarga/media/preview", input: { target, source: clip } };
+    const sheetUri = vscode.Uri.parse(sheet.uri);
+    const audioUri = vscode.Uri.parse(audio.uri);
+    await vscode.workspace.fs.writeFile(sheetUri, Buffer.from(framePng, "base64"));
+    await vscode.workspace.fs.writeFile(audioUri, arrivalAudio());
+    try {
+        await withReviews(target, [
+            open, open, { ...preview, result: unavailable },
+            open, { ...preview, result: { ...unavailable, source: { ...clip, identity: "other-cinematic-receipt" } } },
+            { ...open, result: { ...board, outputs: [audio, sheet], savedPreviews: [pin(audio), pin(sheet)] } },
+            { ...open, result: { ...board, outputs: [stale], savedPreviews: [{ ...pin(stale), availability: "stale" }] } },
+        ], async creative => {
+            const handlers = new Map(creative.contextualHandlers(async () => {}));
+            const invoke = async () => handlers.get("storyboard.saved-media")!({
+                selection: { subject: { evidence: { storyboard: { board: ref } } } }, scope: {},
+                action: { id: "storyboard.saved-media", label: "Saved storyboard media", candidates: [] },
+                candidate: { label: title, evidence: { ref }, target, requiresGradlePreparation: false },
+            });
+            const cancelled = invoke();
+            await dismissQuickInput(port, "Saved storyboard media");
+            await cancelled;
+            const archived = invoke();
+            await chooseQuickPickItem(port, "Saved storyboard media", clip.receiptId!);
+            await archived;
+            await assertWebview(port, title, `
+                document.querySelector('[role=status]')?.textContent === 'The selected Unreal render is offline.' &&
+                document.querySelectorAll('[aria-label="Saved storyboard sheets"] img').length === 1 &&
+                document.querySelector('[aria-label="Saved storyboard sheets"] img')?.alt === 'arrival-contact-sheet.png' &&
+                !document.body.textContent.includes('arrival-older') && !document.querySelector('[data-play]')
+            `);
+            const inconsistent = invoke();
+            await chooseQuickPickItem(port, "Saved storyboard media", clip.receiptId!);
+            await inconsistent;
+            await assertWebview(port, title, "document.querySelector('[role=status]')?.textContent === 'Sarga returned a different media source.'");
+            await invoke();
+            await assertWebview(port, title, `
+                document.querySelector('audio')?.getAttribute('src')?.endsWith('/arrival-practice.wav') &&
+                document.querySelector('[data-seek]')?.max === '2' && !document.querySelector('[data-seek]')?.disabled
+            `);
+            await invoke();
+            await assertWebview(port, title, `
+                document.querySelector('[role=status]')?.textContent.includes('No current playable media') &&
+                !document.querySelector('audio, [data-play], [aria-label="Saved storyboard sheets"]')
+            `);
+        }, extension);
+    } finally {
+        await vscode.workspace.fs.delete(audioUri);
+        await vscode.workspace.fs.delete(sheetUri);
+    }
+
+    const frameClock = { timelineId: "arrival-clock", unit: "frames", numerator: 1, denominator: 24 };
+    const valid = [{ unit: "frames", start: 4, endExclusive: 6 }, { unit: "frames", start: 6, endExclusive: 8 }];
+    const timeline = playbackTimeline(frameClock, valid);
+    assert.ok(timeline);
+    assert.equal(timeline.start, 4);
+    assert.equal(timeline.endExclusive, 8);
+    for (const clock of [undefined, { ...frameClock, unit: "seconds" }, { ...frameClock, numerator: 0 },
+        { ...frameClock, numerator: 0.5 }, { ...frameClock, denominator: NaN }]) {
+        assert.equal(playbackTimeline(clock, valid), undefined);
+    }
+    for (const ranges of [undefined, [], [{ unit: "seconds", start: 4, endExclusive: 6 }],
+        [{ unit: "frames", start: 4.5, endExclusive: 6 }], [{ unit: "frames", start: 4, endExclusive: 6.5 }],
+        [{ unit: "frames", start: Number.MIN_SAFE_INTEGER, endExclusive: Number.MAX_SAFE_INTEGER }]]) {
+        assert.equal(playbackTimeline(frameClock, ranges), undefined);
+    }
+    const accepted = { type: "storyboard.frame.open", request: 9, frame: 6 };
+    assert.deepEqual(playbackFrameRequest(accepted, timeline), accepted);
+    for (const invalid of [null, 1, { ...accepted, type: "storyboard.frame.result" }, { ...accepted, request: "9" },
+        { ...accepted, request: 1.5 }, { ...accepted, frame: "6" }, { ...accepted, frame: 6.5 }, { ...accepted, frame: 8 }]) {
+        assert.equal(playbackFrameRequest(invalid, timeline), undefined);
+    }
 }
 
 async function verifyStoryboardPlayback(target: TargetRef, portFile: string, extension: vscode.Uri): Promise<void> {
@@ -749,6 +844,57 @@ async function verifyAsset(target: TargetRef, portFile: string, mesh: ArtefactRe
     } finally {
         await vscode.workspace.fs.delete(previewUri);
     }
+    const root = vscode.Uri.parse(target.workspace.root);
+    const material = vscode.Uri.joinPath(root, "BeaconMaterial.sarga");
+    const surface = vscode.Uri.joinPath(root, "BeaconSurface.sarga");
+    const authored = "val material = 12\n";
+    await vscode.workspace.fs.writeFile(material, Buffer.from(authored));
+    await vscode.workspace.fs.writeFile(surface, Buffer.from("val surface = 5\n"));
+    const authoredLocation = { uri: material.toString(), range: { start: 4, end: 12 },
+        contentDigest: createHash("sha256").update(authored).digest("hex") };
+    const recorded = { ...asset, asset: { ...content, source: authoredLocation } };
+    const multiple = { ...asset, provenance: { ...asset.provenance!, sources: [material.toString(), surface.toString()] } };
+    try {
+        await withReviews(target, [
+            { ...inspect, result: { ...asset, provenance: undefined } },
+            { ...inspect, result: multiple },
+            { ...inspect, result: multiple },
+            { ...inspect, result: recorded },
+        ], async creative => {
+            const handlers = new Map(creative.contextualHandlers(async () => {}));
+            const selected: ContextualActionCandidate = { label: "Beacon", target, requiresGradlePreparation: false, evidence: { ref: content } };
+            const invoke = async (id: string, candidate: ContextualActionCandidate = selected) => handlers.get(id)!({
+                selection: { subject: { target } }, scope: {}, action: { id, label: id, candidates: [] }, candidate,
+            });
+            await assert.rejects(invoke("asset.source", { ...selected, evidence: undefined }), /exact saved Sarga result/u);
+            await assert.rejects(invoke("asset.reimport"), /exact SDK recipe/u);
+            await assert.rejects(invoke("results.open-native"), /exact verified native media receipt/u);
+            await assert.rejects(invoke("results.render"), /SDK-supported media action/u);
+            await assert.rejects(invoke("asset.source"), /did not report a source/u);
+            const cancel = invoke("asset.source");
+            await dismissQuickInput(portFile, "Sarga asset source");
+            await cancel;
+            const choice = invoke("asset.source");
+            await chooseQuickPickItem(portFile, "Sarga asset source", surface.toString());
+            await choice;
+            assert.equal(vscode.window.activeTextEditor?.document.uri.toString(), surface.toString());
+            await invoke("asset.source");
+            const editor = vscode.window.activeTextEditor;
+            assert.ok(editor);
+            assert.equal(editor.document.uri.toString(), material.toString());
+            assert.equal(editor.document.getText(editor.selection), "material");
+            const native = invoke("asset.open-native");
+            await chooseDialogButton(portFile, "Open this output in its configured native tool?", "Cancel");
+            await native;
+        });
+    } finally {
+        for (const tab of vscode.window.tabGroups.all.flatMap(group => group.tabs)
+            .filter(item => item.label === "BeaconMaterial.sarga" || item.label === "BeaconSurface.sarga")) {
+            await vscode.window.tabGroups.close(tab);
+        }
+        await vscode.workspace.fs.delete(material);
+        await vscode.workspace.fs.delete(surface);
+    }
 }
 
 async function verifyStoryboard(target: TargetRef, portFile: string) {
@@ -939,6 +1085,30 @@ async function verifyStoryboard(target: TargetRef, portFile: string) {
         await chooseQuickPickItem(portFile, "Preview a storyboard", shot.title);
         await authoredShot;
         await expectTab(board.title);
+    });
+    await withReviews(target, [
+        { ...discover, result: page([resolved], "repeated-arrival-page") },
+        { ...discover, input: { target, cursor: "repeated-arrival-page" }, result: page([], "repeated-arrival-page") },
+        open,
+        open,
+        open,
+        { ...galleryPage, result: { ...page([]), targetDiagnostics: [] } },
+    ], async creative => {
+        const handlers = new Map(creative.contextualHandlers(async () => {}));
+        const invoke = async (id: string, shotId?: string, action?: StoryboardAction) => handlers.get(id)!({
+            scope: { workspace: target.workspace }, selection: { subject: { target } },
+            action: { id, label: id, candidates: [] },
+            candidate: { label: "Arrival", target, requiresGradlePreparation: false, evidence: { ref, shotId, storyboardAction: action } },
+        });
+        await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.openStoryboard")), /same storyboard page twice/u);
+        await assert.rejects(invoke("storyboard.open-shot"), /exact shot/u);
+        await assert.rejects(invoke("storyboard.open-shot", "removed"), /shot is no longer in this board revision/u);
+        await assert.rejects(invoke("storyboard.timeline", "removed"), /shot is no longer in this board revision/u);
+        await assert.rejects(invoke("storyboard.produce"), /exact SDK storyboard action/u);
+        await assert.rejects(invoke("storyboard.produce", "removed", action), /storyboard or selected shot changed/u);
+        await handlers.get("storyboard.gallery")!({ scope: { workspace: target.workspace }, selection: { subject: { target } },
+            action: { id: "storyboard.gallery", label: "Storyboard Gallery", candidates: [] } });
+        await assertWebview(portFile, "Sarga storyboards", "document.body.textContent.includes('Sarga reported no storyboards for this selection.')");
     });
 }
 
