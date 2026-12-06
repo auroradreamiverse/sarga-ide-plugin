@@ -1,12 +1,17 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineConversionSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceFormat
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceRelation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -132,6 +137,69 @@ class SdkAuthoredSourceDeclarationTest {
         }
     }
 
+    @Test
+    fun keepsStandaloneActionsUnavailableWhenTheSelectedSdkDoesNotAdvertiseThem() {
+        val course = course()
+        val selection = reviewedPipeline(course)
+        connection(course).use { sdk ->
+            val pipelines = SdkPipelineSourceOperations(sdk, SdkResultMapper())
+            assertTrue(pipelines.sourceActions.isEmpty())
+            assertDiagnostic("sdk.unsupported", pipelines.validateSource(selection.source))
+            assertDiagnostic("sdk.unsupported", pipelines.convertSource(selection, approve(selection)))
+            assertFalse(Files.exists(Path.of(selection.output)))
+        }
+    }
+
+    @Test
+    fun rejectsTheExactConversionWhenThePipelineSourceWasMovedOrEdited() {
+        val course = course()
+        val selection = reviewedPipeline(course)
+        val file = Path.of(selection.source.uri)
+        Files.writeString(file, "schema_version: 2\n")
+        connection(course, setOf("validate --pipeline", "convert")).use { sdk ->
+            val pipelines = SdkPipelineSourceOperations(sdk, SdkResultMapper())
+            assertDiagnostic("pipeline.source-changed", pipelines.validateSource(selection.source))
+            assertDiagnostic("pipeline.source-changed", pipelines.convertSource(selection, approve(selection)))
+
+            Files.move(file, file.resolveSibling("moved-course.yaml"))
+            assertDiagnostic("pipeline.source-changed", pipelines.validateSource(selection.source))
+            assertFalse(Files.exists(Path.of(selection.output)))
+        }
+    }
+
+    @Test
+    fun rejectsAStandaloneConversionApprovedUnderAnotherWorkspaceRevision() {
+        val course = course()
+        val selection = reviewedPipeline(course)
+        val stale = selection.copy(workspace = selection.workspace.copy(revision = 2))
+        connection(course, setOf("convert")).use { sdk ->
+            val pipelines = SdkPipelineSourceOperations(sdk, SdkResultMapper())
+            assertDiagnostic("pipeline.unapproved", pipelines.convertSource(stale, approve(stale)))
+            assertFalse(Files.exists(Path.of(selection.output)))
+        }
+    }
+
+    private fun reviewedPipeline(target: TargetRef): PipelineConversionSelection {
+        val root = Path.of(target.workspace.root)
+        val authored = Files.writeString(root.resolve("course-artefacts.yaml"), "schema_version: 1\n")
+        val source = PipelineSourceSelection(authored.toUri(), artefactDigest(authored))
+        return PipelineConversionSelection(
+            target.workspace,
+            source,
+            PipelineSourceFormat.SARGA,
+            root.resolve("course-artefacts.sarga").toUri(),
+        )
+    }
+
+    private fun approve(selection: PipelineConversionSelection): ActionGrant =
+        ActionGrant(
+            selection.workspace,
+            "pipeline.convert",
+            true,
+            selection.approvalFingerprint,
+            "Review saved pipeline",
+        )
+
     private fun course(): TargetRef {
         val root = sandbox.toRealPath()
         val manifest = root.resolve("sarga.project.json")
@@ -179,8 +247,10 @@ class SdkAuthoredSourceDeclarationTest {
         }
         """.trimIndent()
 
-    private fun connection(target: TargetRef): SdkConnection =
-        SdkConnection(Path.of(target.sdk), target.workspace, "unstarted", emptySet(), emptySet())
+    private fun connection(
+        target: TargetRef,
+        commands: Set<String> = emptySet(),
+    ): SdkConnection = SdkConnection(Path.of(target.sdk), target.workspace, "unstarted", commands, emptySet())
 
     private fun <T> value(result: Result<T>): T = (result as Result.Success).value
 
