@@ -59,6 +59,18 @@ class RecordedRuntimeLanguageServerIntegrationTest {
         run: RunRef,
         target: TargetRef,
     ) {
+        val context =
+            ActionContextSelection(
+                ActionContextSubject(workflow = ActionWorkflowSelection(run = run)),
+                target.workspace,
+            )
+        val selection = value(await(server.actionContext(context))).actions.single { it.id == "run.results" }.candidates.single()
+        val workflow = checkNotNull(selection.workflow)
+        val results = checkNotNull(workflow.runResults)
+        assertEquals(run, workflow.run)
+        assertEquals(saved.required("runOperationId"), results.operationId)
+        assertTrue(results.outputs.isEmpty() && results.logs.isEmpty() && results.liveLogs.isEmpty())
+
         val sequence = saved.required("sequence").toLong()
         val query = InspectionQuery(run, null, null, setOf("boundary", "process", "source"), sequence, trace.receiptId)
         val observed = value(await(server.inspectRuntime(query)))

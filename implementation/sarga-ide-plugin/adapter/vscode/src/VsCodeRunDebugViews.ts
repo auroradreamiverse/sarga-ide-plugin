@@ -101,7 +101,7 @@ export class VsCodeRunDebugViews {
         ];
     }
 
-    contextualHandlers(): [string, ContextualActionHandler][] {
+    contextualHandlers(openResult?: (ref: ArtefactRef) => Promise<void>): [string, ContextualActionHandler][] {
         const build = this.contextual(choice => this.buildContext(choice));
         const buildAndRun = this.contextual((choice, invocation) => this.launchContext(choice, invocation, "build"));
         const saved = this.contextual((choice, invocation) => this.launchContext(choice, invocation, "saved"));
@@ -115,6 +115,8 @@ export class VsCodeRunDebugViews {
             ["game.debug", debug], ["source.debug-entry", debug],
             ["run.saved-build", saved], ["source.run-saved-build", saved], ["source.run-entry", saved],
             ["run.inspect", this.contextual(choice => this.inspection.showContext(this.runFrom(choice), choice.workflow?.runtime))],
+            ["run.results", this.contextual(choice => this.inspection.showResults(
+                this.runFrom(choice), choice.workflow?.runResults, openResult))],
             ["run.capture", this.contextual(choice => this.inspection.captureContext(
                 this.runFrom(choice), choice.workflow?.runtime, choice.workflow?.capture))],
             ["run.attach", this.contextual(choice => this.attachRun(this.runFrom(choice)))],

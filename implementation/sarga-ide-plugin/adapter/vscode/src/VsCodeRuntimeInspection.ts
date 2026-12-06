@@ -1,5 +1,7 @@
+import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
-import { readSavedArtefacts } from "./SavedArtefacts";
+import type { ContextualRunResults } from "./ActionContextProtocol";
+import { readSavedArtefacts, readScopedArtefacts } from "./SavedArtefacts";
 import { ArtefactView } from "./CreativeProtocol";
 import { ReadOnlyViews } from "./ReadOnlyViews";
 import { ArtefactRef, RunRef, RuntimeCapture, RuntimeCaptureOption, RuntimeObservation, TargetRef } from "./SargaProtocol";
@@ -14,6 +16,70 @@ export class VsCodeRuntimeInspection {
     private readonly recent = new Map<string, RuntimeCapture>();
 
     constructor(private readonly requests: Pick<SargaRequests, "read" | "run">, private readonly views: ReadOnlyViews) {}
+
+    async showResults(run: RunRef, evidence: ContextualRunResults | undefined,
+        open?: (ref: ArtefactRef) => Promise<void>): Promise<void> {
+        const target = run.build.target;
+        if (!target || !evidence) throw new Error("Select the exact recorded Sarga run and role.");
+        const operation = evidence.operationId === run.nativeOperationId ? evidence.operationId : undefined;
+        const notes: string[] = [];
+        const rows = new Map<string, { ref: ArtefactRef; state?: string }>();
+        const retain = (ref: ArtefactRef, state?: string) => {
+            if (ref.receiptId && isDeepStrictEqual(ref.target, target)) {
+                rows.set(JSON.stringify([ref.receiptId, ref.identity]), { ref, state });
+            }
+        };
+        for (const ref of evidence.outputs) retain(ref);
+        for (const item of this.recent.values()) {
+            if (item.run.id === run.id && item.run.role === run.role && item.run.nativeRunId === run.nativeRunId &&
+                isDeepStrictEqual(item.run.build, run.build)) retain(item.artefact);
+        }
+        if (operation) {
+            try {
+                const receipts = await readScopedArtefacts(this.requests, { target, operationId: operation });
+                for (const row of receipts) {
+                    if (row.ref.nativeOperationId === operation && (!row.metadata.roleId || row.metadata.roleId === run.role)) {
+                        retain(row.ref, row.metadata.availability);
+                    }
+                }
+            } catch (failure) {
+                notes.push(failure instanceof Error ? failure.message : String(failure));
+            }
+        } else {
+            notes.push("Sarga did not report a separate native operation for this role.");
+        }
+        if (run.nativeRunId && run.sdkReview) {
+            try {
+                for (const { ref, metadata } of await readSavedArtefacts(this.requests, target)) {
+                    if (formats.has(ref.format) && captureBelongsToRun(metadata.runtimeCapture, run)) {
+                        retain(ref, metadata.availability);
+                    }
+                }
+            } catch (failure) {
+                notes.push(failure instanceof Error ? failure.message : String(failure));
+            }
+        }
+        if (evidence.sharedLogs) notes.push("The run reported shared logs without a link to this role.");
+        const logs = [...new Set([...evidence.logs.map(ref => ref.uri), ...evidence.liveLogs])];
+        const results = [...rows.values()];
+        await this.views.open("Sarga run results", [
+            `${run.id} · ${run.role} · ${run.destinationId}`,
+            evidence.phase, operation && `SDK operation · ${operation}`,
+            ...results.flatMap(({ ref, state }) => [[ref.receiptId, ref.format, state].filter(Boolean).join(" · "), ref.uri]),
+            ...logs.map(uri => `Log · ${uri}`),
+            ...notes,
+            ...(results.length || logs.length ? [] : ["Sarga returned no retained outputs or logs for this role."]),
+        ].filter(Boolean).join("\n"));
+        if (!results.length) return;
+        const selected = await vscode.window.showQuickPick(results.map(({ ref, state }) => ({
+            label: ref.format, description: [ref.receiptId, state].filter(Boolean).join(" · "), detail: ref.uri, ref,
+        })), { title: "Open retained Sarga run result", matchOnDetail: true });
+        if (!selected) return;
+        if (formats.has(selected.ref.format)) return this.openCapture(selected.ref);
+        if (open) return open(selected.ref);
+        const retained = await this.requests.read<ArtefactView>("sarga/artefacts/open", selected.ref);
+        await this.views.open("Sarga retained run result", retained.representation ?? JSON.stringify(retained, null, 2));
+    }
 
     async show(run: RunRef | undefined, target: TargetRef, capture: boolean): Promise<void> {
         if (!vscode.workspace.isTrusted) throw new Error("Trust the workspace before inspecting Sarga runtime evidence.");
@@ -176,5 +242,21 @@ export class VsCodeRuntimeInspection {
         this.recent.set(evidence.artefact.receiptId, evidence);
         if (kind === "trace") await this.inspect(run, evidence.artefact.receiptId);
         else await this.openCapture(evidence.artefact);
+    }
+}
+
+function captureBelongsToRun(data: string | undefined, run: RunRef): boolean {
+    if (!data || !run.sdkReview || !run.nativeRunId) return false;
+    try {
+        const capture = JSON.parse(data) as { observation?: { ownerGeneration?: string; binding?: Partial<{
+            runId: string; roleId: string; destinationId: string; buildFingerprint: string;
+        }> } };
+        const observation = capture?.observation;
+        const binding = observation?.binding;
+        return observation?.ownerGeneration === run.sdkReview.hostGeneration && binding?.runId === run.nativeRunId &&
+            binding.roleId === run.role && binding.destinationId === run.destinationId &&
+            binding.buildFingerprint === (run.nativeBinding?.buildFingerprint ?? run.sdkReview.buildFingerprint);
+    } catch {
+        return false;
     }
 }

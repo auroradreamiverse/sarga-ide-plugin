@@ -128,6 +128,7 @@ interface ContextualWorkflowChoice {
     readonly test?: TestSelection;
     readonly testResult?: TestCaseResult;
     readonly run?: RunRef;
+    readonly runResults?: ContextualRunResults;
     readonly debugger?: { readonly run: RunRef; readonly sessionId: string };
     readonly active?: {
         readonly id: string;
@@ -147,6 +148,15 @@ interface ContextualWorkflowChoice {
     readonly capture?: RuntimeCaptureOption;
     readonly sourceReceipts?: ArtefactQuery & { readonly source: SourceSpan };
     readonly sourcePipelines?: { readonly target: TargetRef; readonly source: SourceSpan; readonly cursor?: string };
+}
+
+export interface ContextualRunResults {
+    readonly operationId?: string;
+    readonly phase?: OperationPhase;
+    readonly outputs: readonly ArtefactRef[];
+    readonly logs: readonly ArtefactRef[];
+    readonly liveLogs: readonly string[];
+    readonly sharedLogs: boolean;
 }
 
 export interface PipelineSelection {

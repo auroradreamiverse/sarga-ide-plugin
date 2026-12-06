@@ -24,6 +24,9 @@ internal class RuntimeActionChoices(
         if (session == null && observation == null &&
             local is Result.Failure
         ) {
+            if (run.nativeOperationId != null && run.nativeRunId != null) {
+                return Result.success(listOf(resultsAction(run, target, null)))
+            }
             return inspection as? Result.Failure ?: local
         }
         return Result.success(choices(run, target, session, inspection))
@@ -66,6 +69,7 @@ internal class RuntimeActionChoices(
                     ?: capabilityDiagnostic(target, "runtime.inspect")
                     ?: noSelection("a runtime inspection for this role").takeIf { observation == null }
             add(action("run.inspect", "Inspect Runtime", listOf(choice.copy(diagnostic = inspectProblem))))
+            add(resultsAction(run, target, session))
             if (observation?.captureOptions.orEmpty().isNotEmpty() ||
                 observation?.captureKinds.orEmpty().isNotEmpty()
             ) {
@@ -83,6 +87,34 @@ internal class RuntimeActionChoices(
             if (live) add(action("run.stop", "Stop", listOf(choice)))
             add(action("run.restart", "Restart", listOf(choice)))
         }
+
+    private fun resultsAction(
+        run: RunRef,
+        target: TargetModel,
+        session: RunSession?,
+    ): ContextualAction {
+        val singleRole = session?.roles?.singleOrNull() == run
+        val operation = run.nativeOperationId?.takeUnless { id ->
+            session?.roles.orEmpty().any { other -> other != run && other.nativeOperationId == id }
+        }
+        val outputs = session?.outputs.orEmpty().filter { singleRole || operation != null && it.nativeOperationId == operation }
+        val sharedLogs = !singleRole && (session?.logs.orEmpty().isNotEmpty() || session?.liveLogs.orEmpty().isNotEmpty())
+        val evidence =
+            ContextualRunResults(
+                operation,
+                session?.phase,
+                outputs,
+                session?.logs.orEmpty().takeIf { singleRole }.orEmpty(),
+                session?.liveLogs.orEmpty().takeIf { singleRole }.orEmpty(),
+                sharedLogs,
+            )
+        val choice =
+            candidate(target).copy(
+                label = run.role,
+                workflow = ContextualWorkflowChoice(run = run, runResults = evidence),
+            )
+        return action("run.results", "View Run Results", listOf(choice))
+    }
 
     private fun captureAction(
         target: TargetModel,

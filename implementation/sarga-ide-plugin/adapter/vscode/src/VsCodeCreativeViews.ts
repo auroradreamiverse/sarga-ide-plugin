@@ -65,11 +65,21 @@ export class VsCodeCreativeViews {
 
     private async pipelineResults(selection: PipelineSelection | undefined, open: (ref: ArtefactRef) => Promise<void>): Promise<void> {
         if (!selection?.registration) throw new Error("Select an exact registered Sarga pipeline.");
-        const rows = await readScopedArtefacts(this.requests, { target: selection.target, stageId: selection.stageId });
-        const results = rows.filter(({ metadata }) => metadata.pipelineRef === selection.registration?.id &&
-            (!selection.stageId || metadata.stageId === selection.stageId));
-        await this.presentResults(selection.stageId ? `Results for ${selection.stageId}` : `Results for ${selection.registration.name}`,
-            results, open);
+        const { target, stageId, graphRevision, registration } = selection;
+        const rows = await readScopedArtefacts(this.requests, { target, stageId });
+        const owned = rows.filter(({ metadata }) => metadata.pipelineRef === registration.id &&
+            (!stageId || metadata.stageId === stageId));
+        const results = owned.filter(({ metadata }) => !graphRevision || metadata.workflowGraphRevision === graphRevision);
+        const notes: string[] = [];
+        if (graphRevision) notes.push(`Selected graph · ${graphRevision}`);
+        if (owned.some(({ metadata }) => !metadata.workflowGraphRevision)) {
+            notes.push("Some receipts for this pipeline do not report a graph revision.");
+        }
+        if (results.some(({ metadata }) => !metadata.stageId || !metadata.workflowOutputId)) {
+            notes.push("Some receipts do not report a producing stage or its output.");
+        }
+        if (!results.length) notes.push("Sarga returned no saved receipt lineage for the selected pipeline and graph.");
+        await this.presentResults(stageId ? `Results for ${stageId}` : `Results for ${registration.name}`, results, open, notes);
     }
 
     private async scopedResults(title: string, query: ArtefactQuery, open: (ref: ArtefactRef) => Promise<void>): Promise<void> {
@@ -87,7 +97,8 @@ export class VsCodeCreativeViews {
         }
         const ordered = [...groups].sort(([left], [right]) => left === "current" ? -1 : right === "current" ? 1 : left.localeCompare(right));
         const text = ordered.flatMap(([state, results]) => [state, ...results.flatMap(({ ref, metadata }) => [
-            [ref.target?.module, ref.target?.target, metadata.stageId, metadata.producedOrReused, ref.format, ref.receiptId].filter(Boolean).join(" · "),
+            [ref.target?.module, ref.target?.target, metadata.workflowGraphRevision, metadata.stageId, metadata.workflowOutputId,
+                metadata.producedOrReused, ref.format, ref.receiptId].filter(Boolean).join(" · "),
             ref.uri,
         ]), ""]);
         await this.views.open(title, [...text, ...diagnostics, ...(rows.length ? [] : ["Sarga returned no results for this selection."])].join("\n"));
@@ -96,7 +107,8 @@ export class VsCodeCreativeViews {
             { label: state, kind: vscode.QuickPickItemKind.Separator },
             ...results.map(({ ref, metadata }) => ({
                 label: artefactName(ref),
-                description: [ref.target?.module, ref.target?.target, metadata.stageId, metadata.producedOrReused].filter(Boolean).join(" · "),
+                description: [ref.target?.module, ref.target?.target, metadata.stageId, metadata.workflowOutputId,
+                    metadata.producedOrReused].filter(Boolean).join(" · "),
                 detail: ref.receiptId ?? ref.identity, ref,
             })),
         ]), { title: "Sarga Results", matchOnDetail: true });
@@ -297,6 +309,10 @@ export class VsCodeCreativeViews {
             `${item.stageId} · ${item.outputId} · ${item.receipt.receiptId}`,
             ...item.dependencyReceiptIds.map(id => `  Input receipt · ${id}`),
         ].join("\n"));
+        const attributed = new Set(lineage.map(item => item.receipt.receiptId));
+        if (outputs.some(ref => ref.receiptId && !attributed.has(ref.receiptId))) {
+            links.push("Some retained outputs have no reported pipeline stage lineage.");
+        }
         await this.views.open("Sarga pipeline evidence", summary(pipeline, result.states, result.diagnostics,
             links.join("\n"), outputs), lineage.length > 0);
         if (!lineage.length) return;

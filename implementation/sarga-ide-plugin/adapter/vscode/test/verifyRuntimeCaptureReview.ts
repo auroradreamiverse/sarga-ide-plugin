@@ -46,6 +46,31 @@ export async function verifyRuntimeCaptureReview(root: vscode.Uri, portFile: str
     const inventory = { method: "sarga/artefacts/list", input: { target, format: undefined, cursor: undefined },
         result: { revision: "captures-1", items: [{ ref: insights, metadata: saved.metadata }] } };
     const traceObservation = { ...checkpoint, captureKinds: ["trace"] };
+    const pinnedRun = { ...client, nativeRunId: "course-client-sdk-run", nativeOperationId: "course-client-sdk-operation" };
+    const written = { ...receipt("course-match-report", "sarga.run.report"), nativeOperationId: pinnedRun.nativeOperationId };
+    const foreign = { ...receipt("course-server-report", written.format), nativeOperationId: "course-server-sdk-operation" };
+    const wrongRole = { ...written, receiptId: "course-dedicated-report" };
+    const output = { ...saved, ref: written, representation: "Retained client match report" };
+    const operationInventory = { method: "sarga/artefacts/list", input: { target, operationId: pinnedRun.nativeOperationId, cursor: undefined },
+        result: { revision: "run-results-1", items: [
+            { ref: written, metadata: { availability: "current" } },
+            { ref: foreign, metadata: { availability: "current" } },
+            { ref: wrongRole, metadata: { availability: "current", roleId: "server" } },
+        ] } };
+    const savedClientTrace = receipt("retained-client-trace", "sarga-runtime-trace");
+    const savedServerTrace = receipt("retained-server-trace", "sarga-runtime-trace");
+    const captureBinding = {
+        runId: pinnedRun.nativeRunId, buildFingerprint: build.identity, roleId: pinnedRun.role, destinationId: pinnedRun.destinationId,
+    };
+    const captureMetadata = (roleId: string) => ({
+        availability: "current",
+        runtimeCapture: JSON.stringify({ observation: { ownerGeneration: pinnedRun.sdkReview?.hostGeneration,
+            binding: { ...captureBinding, roleId } } }),
+    });
+    const captureInventory = { ...inventory, result: { revision: "retained-captures", items: [
+        { ref: savedClientTrace, metadata: captureMetadata("client") },
+        { ref: savedServerTrace, metadata: captureMetadata("server") },
+    ] } };
     const sdk = sdkReviews(target, [
         ...trace(first),
         ...trace(second),
@@ -72,6 +97,11 @@ export async function verifyRuntimeCaptureReview(root: vscode.Uri, portFile: str
         { ...inventory, result: { revision: "captures-2", items: [{ ref: insights, metadata: { availability: "stale" } }] } },
         { ...inventory, result: { revision: "captures-3", items: [{ ref: savedFrame, metadata: { availability: "current" } }] } },
         { method: "sarga/artefacts/open", input: savedFrame, result: { ...saved, ref: savedFrame } },
+        operationInventory,
+        captureInventory,
+        operationInventory,
+        captureInventory,
+        { method: "sarga/artefacts/open", input: written, result: output },
     ]);
     const views = new ReadOnlyViews();
     const inspection = new VsCodeRuntimeInspection(sdk.requests, views);
@@ -163,6 +193,24 @@ export async function verifyRuntimeCaptureReview(root: vscode.Uri, portFile: str
         } finally {
             await vscode.workspace.fs.delete(frameUri);
         }
+        const freshInspection = new VsCodeRuntimeInspection(sdk.requests, views);
+        const liveLog = vscode.Uri.joinPath(root, "course-client.log").toString();
+        const evidence = { operationId: pinnedRun.nativeOperationId, outputs: [], logs: [], liveLogs: [liveLog], sharedLogs: false };
+        const results = freshInspection.showResults(pinnedRun, evidence);
+        await dismissQuickInput(portFile, "Open retained Sarga run result");
+        await results;
+        const report = vscode.window.activeTextEditor?.document.getText() ?? "";
+        assert.ok(!report.includes("course-server-report") && !report.includes("course-dedicated-report") &&
+            !report.includes("retained-server-trace"));
+        await assertEvidence(liveLog, "course-match-report", "retained-client-trace");
+        const reopened = freshInspection.showResults(pinnedRun, evidence);
+        await chooseQuickPickItem(portFile, "Open retained Sarga run result", written.format);
+        await reopened;
+        await assertEvidence("Retained client match report");
+        await freshInspection.showResults({ ...pinnedRun, nativeRunId: undefined }, {
+            outputs: [], logs: [], liveLogs: [], sharedLogs: true,
+        });
+        await assertEvidence("without a link to this role", "no retained outputs or logs for this role");
         sdk.verify();
     } finally {
         views.dispose();

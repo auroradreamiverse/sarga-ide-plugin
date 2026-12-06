@@ -71,7 +71,7 @@ export class VsCodeAdapter {
             ["project.inspect", async ({ scope, candidate }) => {
                 await this.targetDetails.open(scope.resource && vscode.Uri.parse(scope.resource), candidate?.target);
             }],
-            ...this.execution.contextualHandlers(),
+            ...this.execution.contextualHandlers(ref => this.openResult(ref)),
             ...this.testing.contextualHandlers(),
             ...this.creative.contextualHandlers(ref => this.contextual.openSelection({
                 workspace: ref.target?.workspace, subject: { evidence: { result: ref } },

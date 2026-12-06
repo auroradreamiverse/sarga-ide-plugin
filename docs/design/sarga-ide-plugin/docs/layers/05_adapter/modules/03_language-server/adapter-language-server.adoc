@@ -251,8 +251,8 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAD2AAAAuiCAIAAACgJf/sAAAABmJ
 |Case and suite, build, catalogue revision, matrix receipt and cell identity.
 
 |`RuntimeActionChoices`, `WorkflowOperations`
-|Reads the exact role's status, debugger binding, provider inspection or latest operation event. Returns controls or diagnostics from that state.
-|Run, role, debugger connection, provider capture option or operation ID scoped to the current editor.
+|Reads the exact role's status, debugger binding, provider inspection or latest operation event. View Run Results carries `ContextualRunResults` with confirmed role outputs, role-specific logs and a distinct native operation ID when known. A retained native operation can still be queried when the editor has no live session.
+|Run, role, debugger connection, provider capture option or operation ID scoped to the current editor. Shared session logs stay unassigned unless the SDK reports a single role.
 
 |`SourceLineageReader`
 |Reads receipts with a source filter. Supplies the verified source fingerprint for project Results. Resolves published pipeline definitions and consumer bindings, then adds producing-pipeline links from filtered receipts. Rechecks workspace and source revisions before returning the page.

@@ -231,7 +231,7 @@ function showDiagnostic(diagnostic: Diagnostic): void {
 function candidateIdentity(candidate: ContextualActionCandidate): object {
     const { diagnostic, workflow, ...selection } = candidate;
     if (!workflow?.run && !workflow?.active) return { ...selection, workflow };
-    const { active, runtime, logUris, artefacts, ...subject } = workflow;
+    const { active, runtime, logUris, artefacts, runResults, ...subject } = workflow;
     return {
         ...selection,
         workflow: { ...subject, active: active && { id: active.id, workspace: active.workspace } },

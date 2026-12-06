@@ -62,9 +62,11 @@ export async function verifyScopedResults(root: vscode.Uri, portFile: string): P
     };
     const prior = { ...receipt, uri: vscode.Uri.joinPath(root, "PreviousBeaconMaterial.blend").toString(),
         receiptId: "beacon-material-prior", identity: "beacon-material-v1" };
-    const current = { ref: receipt, metadata: { availability: "current", pipelineRef: "bake-beacon", stageId: "material", producedOrReused: "reused" } };
-    const historical = { ref: prior, metadata: { ...current.metadata, availability: "replaced" } };
+    const current = { ref: receipt, metadata: { availability: "current", pipelineRef: "bake-beacon", stageId: "material",
+        producedOrReused: "reused", workflowGraphRevision: "beacon-graph-v2", workflowOutputId: "material-blend" } };
+    const historical = { ref: prior, metadata: { ...current.metadata, availability: "replaced", workflowGraphRevision: "beacon-graph-v1" } };
     const unrelated = { ref: { ...receipt, receiptId: "unrelated-material" }, metadata: { ...current.metadata, pipelineRef: "bake-dock" } };
+    const noGraph = { ref: { ...receipt, receiptId: "unknown-graph" }, metadata: { ...current.metadata, workflowGraphRevision: undefined } };
     const sourceReceipts = { target, source };
     const projectPage = { revision: "course-results", items: [current], next: "older-page", targetDiagnostics: [] };
     const projectRequest = { method: "sarga/artefacts/projectResults", input: { workspace: target.workspace, cursor: undefined }, result: projectPage };
@@ -78,7 +80,7 @@ export async function verifyScopedResults(root: vscode.Uri, portFile: string): P
         { method: "sarga/artefacts/list", input: { ...sourceReceipts, cursor: undefined },
             result: { revision: "source-results", items: [current] } },
         { method: "sarga/artefacts/list", input: { target, stageId: "material", cursor: undefined },
-            result: { revision: "stage-results", items: [current, historical, unrelated] } },
+            result: { revision: "stage-results", items: [current, historical, unrelated, noGraph] } },
         { method: "sarga/artefacts/open", input: receipt, result: opened },
         { method: "sarga/artefacts/open", input: receipt, result: opened },
         { method: "sarga/artefacts/list", input: { target, format: receipt.format, cursor: undefined },
@@ -108,7 +110,7 @@ export async function verifyScopedResults(root: vscode.Uri, portFile: string): P
         await scoped;
         const stage = invoke("pipeline.results", {
             ...choice, workflow: { artefacts: [], logUris: [], pipeline: {
-                target, pipeline, inputs: [], stageId: "material",
+                target, pipeline, inputs: [], stageId: "material", graphRevision: "beacon-graph-v2",
                 registration: { id: "bake-beacon", name: "Bake Beacon", ref: pipeline, revision: "recipe-v1", runnable: true },
             } },
         });
@@ -116,6 +118,9 @@ export async function verifyScopedResults(root: vscode.Uri, portFile: string): P
         await stage;
         const stageListing = vscode.window.activeTextEditor?.document.getText() ?? "";
         assert.ok(stageListing.includes("beacon-material-current") && !stageListing.includes("unrelated-material"));
+        assert.ok(stageListing.includes("Selected graph · beacon-graph-v2") && stageListing.includes("material-blend"));
+        assert.ok(stageListing.includes("do not report a graph revision") && !stageListing.includes("unknown-graph"));
+        assert.ok(!stageListing.includes("beacon-material-prior"));
         assert.deepEqual(openedReceipts, [prior, receipt]);
 
         await invoke("results.source", { ...choice, evidence: { ref: receipt } });

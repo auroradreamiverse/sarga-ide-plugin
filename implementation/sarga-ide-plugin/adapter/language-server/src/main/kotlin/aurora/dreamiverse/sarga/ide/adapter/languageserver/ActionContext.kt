@@ -12,6 +12,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffTool
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceFormat
@@ -151,6 +152,7 @@ internal data class ContextualWorkflowChoice(
     val test: TestContextSelection? = null,
     val testResult: TestCaseResult? = null,
     val run: RunRef? = null,
+    val runResults: ContextualRunResults? = null,
     val debugger: DebugSessionRef? = null,
     val active: ActiveWorkflowView? = null,
     val artefacts: List<ArtefactRef> = emptyList(),
@@ -159,4 +161,13 @@ internal data class ContextualWorkflowChoice(
     val capture: RuntimeCaptureOption? = null,
     val sourceReceipts: ArtefactQuery? = null,
     val sourcePipelines: SourcePipelineQuery? = null,
+)
+
+internal data class ContextualRunResults(
+    val operationId: String?,
+    val phase: OperationPhase?,
+    val outputs: List<ArtefactRef>,
+    val logs: List<ArtefactRef>,
+    val liveLogs: List<URI>,
+    val sharedLogs: Boolean,
 )
