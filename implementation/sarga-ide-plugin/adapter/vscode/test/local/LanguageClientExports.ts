@@ -1,5 +1,7 @@
 import { strict as assert } from "node:assert";
+import type * as vscode from "vscode";
 import type { MessageConnection } from "vscode-jsonrpc/node";
+import type { LanguageClientOptions } from "vscode-languageclient/node";
 
 export { ProgressType } from "vscode-jsonrpc/node";
 export { RenameRequest } from "vscode-languageserver-protocol/node";
@@ -17,6 +19,20 @@ export class LanguageClient {
     private readonly connection = connection;
     private started = false;
     private disposed = false;
+    readonly code2ProtocolConverter = {
+        asTextDocumentIdentifier: (document: vscode.TextDocument) => ({ uri: document.uri.toString() }),
+        asPosition: (position: vscode.Position) => ({ line: position.line, character: position.character }),
+    };
+
+    constructor(_id: string, _name: string, _server: unknown, private readonly options: LanguageClientOptions) {}
+
+    reviewRename(document: vscode.TextDocument, position: vscode.Position, name: string, token: vscode.CancellationToken) {
+        const middleware = this.options.middleware?.provideRenameEdits;
+        assert.ok(middleware, "The adapter must install a review step for native Rename.");
+        return middleware(document, position, name, token, () => {
+            throw new Error("The native Rename request bypassed review.");
+        });
+    }
 
     async start(): Promise<void> {
         assert.ok(this.connection, "The editor fixture needs a live language-server connection.");

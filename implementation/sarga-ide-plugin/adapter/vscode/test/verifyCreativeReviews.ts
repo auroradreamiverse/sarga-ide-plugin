@@ -221,6 +221,53 @@ async function verifyPipelineDefinition(target: TargetRef, portFile: string): Pr
             await vscode.workspace.fs.delete(output);
         }
     });
+    const invalid: Diagnostic = { code: "PIPELINE_SYNTAX", severity: "error", message: "Stage 'preview' has no task" };
+    const directory = vscode.Uri.joinPath(root, "beacon-preview-directory");
+    await vscode.workspace.fs.createDirectory(directory);
+    try {
+        await withReviews(target, [
+            { method: "sarga/pipelines/validateSource", input: query, result: [invalid] },
+            { method: "sarga/pipelines/validateSource", input: query, result: undefined, failure: new Error("SDK validation unavailable") },
+            { ...prepare, result: { ...review, selection: { ...conversion, output: sourceFile.toString() } } },
+            prepare,
+        ], async creative => {
+            const handlers = new Map(creative.contextualHandlers(async () => {}));
+            const invoke = async (id: string, format: "SARGA" | null = "SARGA") => handlers.get(id)!({
+                selection: { subject: { workflow: { pipelineSource: source } } }, scope: {},
+                action: { id, label: id, candidates: [] },
+                candidate: { label: "Beacon Preview", requiresGradlePreparation: false,
+                    workflow: { pipelineSource: source, pipelineWorkspace: target.workspace,
+                        pipelineFormat: format ?? undefined, artefacts: [], logUris: [] } },
+            });
+            await assert.rejects(invoke("pipeline.convert", null), /format offered by the SDK/u);
+            await invoke("pipeline.validate");
+            await expectEvidence(source.uri, "PIPELINE_SYNTAX: Stage 'preview' has no task");
+            await invoke("pipeline.validate");
+            await expectEvidence(source.uri, "SDK validation unavailable");
+            const building = invoke("pipeline.convert");
+            await fillInputBox(portFile, "Converted pipeline path", "relative/path.sarga");
+            await assertInputValidation(portFile, "Converted pipeline path", "Choose an absolute path distinct from the source.");
+            await dismissQuickInput(portFile, "Converted pipeline path");
+            await building;
+            const folder = assert.rejects(invoke("pipeline.convert"), /Choose a local file/u);
+            await enter(portFile, "Converted pipeline path", directory.fsPath);
+            await folder;
+            const wrong = assert.rejects(invoke("pipeline.convert"), /review for another conversion/u);
+            await enter(portFile, "Converted pipeline path", output.fsPath);
+            await wrong;
+            const stale = assert.rejects(invoke("pipeline.convert"), /destination changed during review/u);
+            await enter(portFile, "Converted pipeline path", output.fsPath);
+            await assertDialog(portFile, "Convert this saved pipeline definition?", "beacon-preview-converted.sarga");
+            await vscode.workspace.fs.writeFile(output, Buffer.from("A different process published this file.\n"));
+            try {
+                await chooseDialogButton(portFile, "Convert this saved pipeline definition?", "Approve");
+                await stale;
+                assert.equal(Buffer.from(await vscode.workspace.fs.readFile(output)).toString(), "A different process published this file.\n");
+            } finally { await vscode.workspace.fs.delete(output); }
+        });
+    } finally {
+        await vscode.workspace.fs.delete(directory, { recursive: true });
+    }
 }
 
 async function verifyCancelledTargetSelection(target: TargetRef) {

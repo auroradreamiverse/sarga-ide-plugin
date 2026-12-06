@@ -8,6 +8,7 @@ import { dirname, join, sep } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import type * as vscode from "vscode";
 import { CancellationToken, CancellationTokenSource, createMessageConnection, type MessageConnection } from "vscode-jsonrpc/node";
 import { URI } from "vscode-uri";
 import type { CallHierarchyIncomingCall, CallHierarchyItem, Position, Range, WorkspaceEdit } from "vscode-languageclient/node";
@@ -273,6 +274,7 @@ test("rechecks the versioned Kotlin Organize Imports preview and keeps it unavai
 
 test("keeps repeated Call Hierarchy ranges and versioned rename proposals scoped to unsaved callers", {
     skip: !installedSdk && "Set SARGA_SDK_EXECUTABLE to the installed SDK launcher.",
+    timeout: 60000,
 }, async () => {
     const review = await authoringProject("Kotlin Navigation Review", "kotlin", "example/Review.sarga",
         "example.Review", reviewFixture);
@@ -306,6 +308,50 @@ test("keeps repeated Call Hierarchy ranges and versioned rename proposals scoped
         assert.deepEqual(reviewed.sort((a, b) => a.uri.localeCompare(b.uri)), [
             { uri: peer.uri, version: overlay.version }, { uri: review.source.uri, version: review.source.version },
         ].sort((a, b) => a.uri.localeCompare(b.uri)));
+        registerEditorHost();
+        const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
+        const { VsCodeSourceFeatures } = require("../src/VsCodeSourceFeatures") as typeof import("../src/VsCodeSourceFeatures");
+        const bridge = require("./local/LanguageClientExports") as typeof import("./local/LanguageClientExports");
+        editor.resetEditor(URI.file(review.root));
+        bridge.useLanguageConnection(connection);
+        const feature = new VsCodeSourceFeatures({ asAbsolutePath: (path: string) => join(process.cwd(), path) } as vscode.ExtensionContext,
+            editor.window.createOutputChannel() as unknown as vscode.LogOutputChannel);
+        const token = new CancellationTokenSource();
+        try {
+            await feature.start();
+            const main = await editor.workspace.openTextDocument(URI.parse(review.source.uri));
+            const related = await editor.workspace.openTextDocument(URI.parse(peer.uri));
+            const end = related.positionAt(peerFixture.length);
+            related.apply([new editor.TextEdit(new editor.Range(end, end), unsaved.slice(peerFixture.length))]);
+            const client = feature.client as unknown as InstanceType<typeof bridge.LanguageClient>;
+            const position = new editor.Position(declaration.position.line, declaration.position.character) as unknown as vscode.Position;
+            const rename = (signal = CancellationToken.None) => Promise.resolve(client.reviewRename(
+                main as unknown as vscode.TextDocument, position, "toneShade", signal));
+            const local = "node-editor";
+            const modal = "Review Rename Sarga Symbol";
+            const cancelled = rename();
+            await assertDialog(local, modal, "Peer.sarga", 12000);
+            await chooseDialogButton(local, modal, "Cancel");
+            assert.equal(await cancelled, undefined);
+            const interrupted = rename(token.token);
+            await assertDialog(local, modal, "Before: reviewShade", 12000);
+            token.cancel();
+            await chooseDialogButton(local, modal, "Apply");
+            assert.equal(await interrupted, undefined);
+            const pending = rename();
+            await assertDialog(local, modal, "After: toneShade", 12000);
+            await chooseDialogButton(local, modal, "Apply");
+            const approved = await pending;
+            assert.ok(approved);
+            assert.ok(await editor.workspace.applyEdit(approved as unknown as InstanceType<typeof editor.WorkspaceEdit>));
+            assert.match(main.getText(), /fun toneShade/u);
+            assert.match(related.getText(), /unsavedShade\(\) = toneShade\(\)/u);
+        } finally {
+            token.dispose();
+            await feature.stop();
+            bridge.useLanguageConnection(undefined);
+            editor.resetEditor(URI.file(review.root));
+        }
         assert.equal(await readFile(review.file, "utf8"), reviewFixture);
         assert.equal(await readFile(peerPath, "utf8"), peerFixture);
     } finally {
