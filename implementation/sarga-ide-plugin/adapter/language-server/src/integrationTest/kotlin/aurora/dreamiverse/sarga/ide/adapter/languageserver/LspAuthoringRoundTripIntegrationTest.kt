@@ -328,18 +328,25 @@ class LspAuthoringRoundTripIntegrationTest {
                         .single { it.method == "workspace/symbol" }
                 assertEquals("sarga-workspace-symbols", registration.id)
 
-                val workspace = server.workspaceService
-                val results = await(workspace.symbol(WorkspaceSymbolParams("LensExposure"))).left
-                assertEquals(listOf("savedLensExposure"), results.map { it.name })
+                fun search(): List<Pair<String, String>> =
+                    await(server.workspaceService.symbol(WorkspaceSymbolParams("LensExposure"))).map(
+                        { symbols -> symbols.map { it.name to it.location.uri } },
+                        { symbols ->
+                            symbols.map { symbol ->
+                                val uri = symbol.location.map({ it.uri }, { it.uri })
+                                symbol.name to uri
+                            }
+                        },
+                    )
+
                 val uri = authored.toUri().toString()
-                assertEquals(uri, results.single().location.uri)
+                assertEquals(listOf("savedLensExposure" to uri), search())
                 val buffer = saved.replace("savedLensExposure", "unsavedLensExposure")
                 server.textDocumentService.didOpen(
                     DidOpenTextDocumentParams(TextDocumentItem(uri, "sarga-kotlin", 1, buffer)),
                 )
                 editor.diagnostics.next()
-                val updated = await(workspace.symbol(WorkspaceSymbolParams("LensExposure"))).left
-                assertEquals(listOf("unsavedLensExposure"), updated.map { it.name })
+                assertEquals(listOf("unsavedLensExposure" to uri), search())
                 assertEquals(saved, Files.readString(authored))
             }
         }
