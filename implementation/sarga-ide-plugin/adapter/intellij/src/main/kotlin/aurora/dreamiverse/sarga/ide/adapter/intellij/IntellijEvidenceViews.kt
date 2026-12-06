@@ -42,6 +42,7 @@ import com.intellij.ui.jcef.JBCefBrowser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
+import java.awt.FlowLayout
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
@@ -56,12 +57,16 @@ internal class IntellijEvidenceViews(private val project: Project) {
         tab(title, JBScrollPane(textArea(text)))
     }
 
-    suspend fun show(title: String, text: String, label: String, action: suspend () -> Unit) =
+    suspend fun show(title: String, text: String, actions: Map<String, suspend () -> Unit>) =
         withContext(Dispatchers.EDT) {
             val requests = project.service<IntellijRequests>()
             val content = JPanel(BorderLayout())
             content.add(JBScrollPane(textArea(text)), BorderLayout.CENTER)
-            content.add(JButton(label).apply { addActionListener { requests.action { action() } } }, BorderLayout.SOUTH)
+            val controls = JPanel(FlowLayout(FlowLayout.LEADING))
+            for ((label, perform) in actions) {
+                controls.add(JButton(label).apply { addActionListener { requests.action { perform() } } })
+            }
+            content.add(controls, BorderLayout.SOUTH)
             tab(title, content)
         }
 

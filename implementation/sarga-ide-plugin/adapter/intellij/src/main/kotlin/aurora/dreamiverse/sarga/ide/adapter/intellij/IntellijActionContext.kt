@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -17,11 +18,17 @@ internal data class IntellijActionAnchor(
     val node: IntellijInventoryNode?,
     val workspace: WorkspaceRef?,
     val source: IntellijActionSource? = null,
+    val pipelineDefinition: PipelineSourceSelection? = null,
 ) {
     fun stillCurrent(): Boolean =
-        file?.isValid != false && (source == null || source.document.modificationStamp == source.stamp)
+        file?.isValid != false && (source == null || source.document.modificationStamp == source.stamp) &&
+            (pipelineDefinition == null || file?.let(::hasUnsavedChanges) == false)
 
     suspend fun request(requests: IntellijRequests): IntellijActionSelection? {
+        if (pipelineDefinition != null) {
+            val workflow = IntellijWorkflowSelection(pipelineSource = pipelineDefinition)
+            return IntellijActionSelection(IntellijActionSubject(workflow = workflow), workspace)
+        }
         val subject =
             if (node != null) {
                 node.actionSubject()
@@ -63,6 +70,11 @@ internal data class IntellijActionAnchor(
             return IntellijActionAnchor(file, null, workspace, source)
         }
     }
+}
+
+internal fun hasUnsavedChanges(file: VirtualFile): Boolean {
+    val documents = FileDocumentManager.getInstance()
+    return documents.getCachedDocument(file)?.let(documents::isDocumentUnsaved) == true
 }
 
 internal data class IntellijActionSource(

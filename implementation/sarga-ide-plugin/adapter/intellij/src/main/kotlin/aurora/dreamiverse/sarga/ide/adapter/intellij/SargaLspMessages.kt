@@ -165,6 +165,21 @@ interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/pipelines/graph")
     fun pipelineGraph(request: JsonElement): CompletableFuture<JsonObject>
 
+    @JsonRequest("sarga/pipelines/sourceUses")
+    fun sourcePipelines(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/pipelines/inspectSource")
+    fun inspectPipelineSource(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/pipelines/validateSource")
+    fun validatePipelineSource(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/pipelines/previewConversion")
+    fun previewPipelineConversion(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/pipelines/convertSource")
+    fun convertPipelineSource(request: JsonElement): CompletableFuture<JsonObject>
+
     @JsonRequest("sarga/pipelines/run")
     fun runPipeline(request: JsonElement): CompletableFuture<JsonObject>
 

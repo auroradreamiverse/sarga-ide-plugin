@@ -1,0 +1,87 @@
+# Contextual pipeline and asset actions
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+menu: "SargaContextMenu and IntellijMenuContext\nPipelineDefinitionActions" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ definition(file)": ""
+  "+ invoke(selection, actionId)": ""
+}
+
+anchor: "IntellijActionAnchor" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ pipelineDefinition": ""
+  "+ stillCurrent()": ""
+  "+ request(requests)": ""
+}
+
+action: "SargaWorkflowAction and IntellijCreativeAction" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ dispatchContextual(project, selection, action, scope, choice)": ""
+  "+ forId(id)": ""
+}
+
+creative: "IntellijCreativeViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ contextual(action, choice)": ""
+  "- openSelectedPipeline(selection, action)": ""
+  "- stageActions(selection, graph, stage)": ""
+  "- sourcePipelines(query)": ""
+  "- contextualAsset(action, choice)": ""
+}
+
+definitions: "IntellijPipelineDefinitions" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ savedSource(file)": ""
+  "+ inspect(query)": ""
+  "+ validate(query)": ""
+  "+ convert(query, format)": ""
+}
+
+records: "IntellijPipelineSourceQuery and Inspection\nIntellijPipelineConversionReview" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ workspace, source, text": ""
+  "+ selection, sdk, approvalFingerprint": ""
+}
+
+recipes: "IntellijAssetPipeline" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ reviewedRecipe(view, action, offered)": ""
+  "+ nativeAssetStages(asset, graph)": ""
+}
+
+source: "IntellijSourcePipelinePage" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ items, next, diagnostics": ""
+}
+
+server: "SargaWorkflowServer" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ inspectPipelineSource(query)": ""
+  "+ validatePipelineSource(query)": ""
+  "+ previewPipelineConversion(selection)": ""
+  "+ convertPipelineSource(review and grant)": ""
+  "+ pipelineGraph(request), runPipeline(request)": ""
+  "+ sourcePipelines(query), asset(ref), convert(request)": ""
+}
+
+menu -> anchor: "retains saved SHA-256"
+menu -> definitions: "reads saved source"
+menu -> action: "dispatches SDK action"
+action -> creative: "invokes selection"
+creative -> definitions: "routes saved definitions"
+creative -> recipes
+creative -> source
+creative -> server: "reviews graph, stage and asset"
+definitions -> records: "pins workspace, output and format"
+definitions -> server: "validates or applies review"

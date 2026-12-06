@@ -9,6 +9,7 @@ import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.VirtualFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -23,23 +24,37 @@ internal class SargaContextMenu : DefaultActionGroup() {
         val project = event?.project ?: return AnAction.EMPTY_ARRAY
         val anchor = IntellijActionAnchor.capture(event) ?: return AnAction.EMPTY_ARRAY
         val state = project.service<IntellijMenuContext>().cached(anchor)
-        return when (state) {
-            IntellijMenuState.Loading -> {
-                arrayOf(MenuStatus("Checking Sarga actions…"))
-            }
+        val contextual: List<AnAction> =
+            when (state) {
+                IntellijMenuState.Loading -> {
+                    listOf(MenuStatus("Checking Sarga actions…"))
+                }
 
-            is IntellijMenuState.Failure -> {
-                arrayOf(MenuStatus(state.message))
-            }
+                is IntellijMenuState.Failure -> {
+                    listOf(MenuStatus(state.message))
+                }
 
-            is IntellijMenuState.Ready -> {
-                state.context
-                    ?.actions
-                    .orEmpty()
-                    .filter { SargaWorkflowAction.supportsContextual(it.id) }
-                    .map { ContextItem(anchor, it, state.context?.scope?.wholeProjectResults(it.id, anchor) == true) }
-                    .toTypedArray()
+                is IntellijMenuState.Ready -> {
+                    val scope = state.context?.scope
+                    state.context
+                        ?.actions
+                        .orEmpty()
+                        .filter { SargaWorkflowAction.supportsContextual(it.id) }
+                        .map { ContextItem(anchor, it, scope?.wholeProjectResults(it.id, anchor) == true) }
+                }
             }
+        val definition = anchor.file?.takeIf(IntellijPipelineDefinitions::supports)
+        return (listOfNotNull(definition?.let(::PipelineDefinitionActions)) + contextual).toTypedArray()
+    }
+
+    private class PipelineDefinitionActions(
+        private val file: VirtualFile,
+    ) : AnAction("Pipeline Definition Actions") {
+        override fun getActionUpdateThread() = ActionUpdateThread.BGT
+
+        override fun actionPerformed(event: AnActionEvent) {
+            val project = event.project ?: return
+            project.service<IntellijRequests>().action { project.service<IntellijMenuContext>().definition(file) }
         }
     }
 
@@ -151,6 +166,18 @@ internal class IntellijMenuContext(
         SargaWorkflowAction.dispatchContextual(project, selection, ready.action.id, ready.scope, ready.candidate)
     }
 
+    suspend fun definition(file: VirtualFile) {
+        val source = IntellijPipelineDefinitions.savedSource(file)
+        val selection = IntellijActionAnchor(file, null, null, pipelineDefinition = source)
+        val resolved = checkNotNull(read(selection)) { "The saved definition changed. Open the actions again." }
+        val actions = resolved.context.actions.filter { SargaWorkflowAction.supportsContextual(it.id) }
+        val chosen =
+            requests.choose("Saved Pipeline Definition", actions) { action ->
+                listOfNotNull(action.label, action.unavailable()).joinToString(" · ")
+            } ?: return
+        invoke(selection, chosen.id)
+    }
+
     private suspend fun read(selection: IntellijActionAnchor): ResolvedContext? {
         if (!selection.stillCurrent()) return null
         val input = selection.request(requests) ?: return null
@@ -208,5 +235,8 @@ internal fun IntellijActionCandidate.menuLabel(): String =
 
 internal fun Diagnostic.description() = "$code: $message"
 
-private fun IntellijActionScope.wholeProjectResults(action: String, anchor: IntellijActionAnchor): Boolean =
+private fun IntellijActionScope.wholeProjectResults(
+    action: String,
+    anchor: IntellijActionAnchor,
+): Boolean =
     action == "results.project" && resource != null && resource == workspace?.root && anchor.node?.target == null
