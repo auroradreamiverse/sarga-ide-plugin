@@ -1,7 +1,9 @@
+import { isDeepStrictEqual } from "node:util";
 import { realpath } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import * as vscode from "vscode";
-import { LanguageClient, TransportKind } from "vscode-languageclient/node";
+import { LanguageClient, RenameRequest, TransportKind } from "vscode-languageclient/node";
+import { staleEdit, VsCodeEditReview } from "./VsCodeEditReview";
 import { serverCommand } from "./PackagedServers";
 import { ProjectChange, ProjectSnapshot, SourceDialect, WorkflowReply } from "./SargaProtocol";
 
@@ -28,8 +30,32 @@ export class VsCodeSourceFeatures {
                 documentSelector: [...managedLanguages].map(language => ({ language, scheme: "file", pattern: "**/*.sarga" })),
                 outputChannel: output,
                 synchronize: { configurationSection: "sarga" },
+                middleware: {
+                    provideRenameEdits: (document, position, name, token) => this.reviewRename(document, position, name, token),
+                },
             },
         );
+    }
+
+    private async reviewRename(document: vscode.TextDocument, position: vscode.Position, name: string,
+        token: vscode.CancellationToken): Promise<vscode.WorkspaceEdit | undefined> {
+        const version = document.version;
+        const converter = this.client.code2ProtocolConverter;
+        const request = {
+            textDocument: converter.asTextDocumentIdentifier(document),
+            position: converter.asPosition(position),
+            newName: name,
+        };
+        const result = await this.client.sendRequest(RenameRequest.type, request, token);
+        if (!result || token.isCancellationRequested) return undefined;
+        if (document.isClosed || document.version !== version) throw staleEdit();
+        const edits = VsCodeEditReview.from(result);
+        if (!await edits.approve("Rename Sarga Symbol", token)) return undefined;
+        if (document.isClosed || document.version !== version) throw staleEdit();
+        const current = await this.client.sendRequest(RenameRequest.type, request, token);
+        if (token.isCancellationRequested) return undefined;
+        if (document.isClosed || document.version !== version || !isDeepStrictEqual(current, result)) throw staleEdit();
+        return edits.workspaceEdit();
     }
 
     async start(): Promise<void> {

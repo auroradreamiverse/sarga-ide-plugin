@@ -7,22 +7,25 @@ import {
     assertQuickPickActions, assertSargaTreeItem, assertWorkbenchNotification, chooseDialogButton, chooseQuickPickItem, fillInputBox,
 } from "./WorkbenchSelection";
 import { verifyCreativeWorkflow } from "./verifyCreativeWorkflow";
+import { verifySourceActions } from "./verifySourceActions";
 
 export async function activate(): Promise<void> {
     const result = process.env.SARGA_TEST_AUTHORING_RESULT;
     if (!result) throw new Error("Missing isolated authoring test result path.");
     try {
-        const [project, preparation, lotus] = vscode.workspace.workspaceFolders ?? [];
+        const [project, preparation, java, lotus] = vscode.workspace.workspaceFolders ?? [];
         const authored = process.env.SARGA_TEST_AUTHORED_SOURCE;
+        const javaSource = process.env.SARGA_TEST_JAVA_SOURCE;
         const portFile = process.env.SARGA_TEST_EDITOR_PORT_FILE;
         const plugin = vscode.extensions.getExtension("auroradreamiverse.sarga-ide-plugin");
-        assert.ok(project && preparation && authored && portFile && plugin);
+        assert.ok(project && preparation && java && authored && javaSource && portFile && plugin);
         await plugin.activate();
         await verifyProjectTree(project.uri, portFile);
         await verifyTargetInspection(project.uri);
         await verifyContextualActions(project.uri, vscode.Uri.file(authored), portFile);
         await verifyModuleScaffolding(project.uri, portFile);
         await verifyActionPreparation(project.uri, preparation.uri, portFile);
+        await verifySourceActions(project.uri, vscode.Uri.file(javaSource), portFile);
         await verifySdkAuthoring(project.uri, vscode.Uri.file(authored), portFile);
         if (lotus) await verifyCreativeWorkflow(lotus.uri, portFile);
         await writeFile(result, JSON.stringify({ passed: true, creative: !!lotus }));

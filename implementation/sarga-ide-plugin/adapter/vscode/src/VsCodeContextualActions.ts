@@ -128,7 +128,11 @@ export class VsCodeContextualActions implements vscode.Disposable {
         })), { title: "Sarga Actions", matchOnDetail: true }, token);
         if (!selected) return;
 
-        const options = selected.action.diagnostic ? [] : selected.action.candidates;
+        const options = candidatesAtScope(selected.action, initial.scope);
+        if (selected.action.id.startsWith("source.") && !options.length && !selected.action.diagnostic) {
+            void vscode.window.showInformationMessage("Select the active Sarga target for this document before using its editing actions.");
+            return;
+        }
         const candidate = options.length > 1
             ? (await vscode.window.showQuickPick(options.map(choice => ({
                 ...choiceLabel(choice.label, choice.diagnostic), candidate: choice,
@@ -147,14 +151,15 @@ export class VsCodeContextualActions implements vscode.Disposable {
             showDiagnostic(action.diagnostic);
             return;
         }
-        const freshCandidate = candidate && action.candidates.find(item =>
+        const currentChoices = candidatesAtScope(action, refreshed.scope);
+        const freshCandidate = candidate && currentChoices.find(item =>
             isDeepStrictEqual(candidateIdentity(item), candidateIdentity(candidate)));
         if (freshCandidate?.diagnostic) {
             showDiagnostic(freshCandidate.diagnostic);
             return;
         }
         if (selected.action.diagnostic || candidate?.diagnostic ||
-            (candidate ? !freshCandidate : action.candidates.length > 0)) {
+            (candidate ? !freshCandidate : currentChoices.length > 0)) {
             showChangedSelection();
             return;
         }
@@ -167,6 +172,12 @@ export class VsCodeContextualActions implements vscode.Disposable {
     private read(selection: ActionContextSelection, token: vscode.CancellationToken): Promise<ActionContextResult> {
         return this.requests.read<ActionContextResult>("sarga/actions/context", selection, token);
     }
+}
+
+function candidatesAtScope(action: ContextualAction, scope: ActionContextScope): readonly ContextualActionCandidate[] {
+    if (action.diagnostic) return [];
+    if (!action.id.startsWith("source.") || action.candidates.length <= 1) return action.candidates;
+    return action.candidates.filter(choice => isDeepStrictEqual(choice.target, scope.preferredTarget));
 }
 
 function sourceSelection(editor?: vscode.TextEditor): ActionSource | undefined {

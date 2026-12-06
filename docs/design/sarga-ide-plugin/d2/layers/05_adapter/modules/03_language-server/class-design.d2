@@ -168,7 +168,7 @@ LspAuthoringEdits: "LspAuthoringEdits" {
   "+ resolveOrganize(source, document, reviewedRevision)": ""
 }
 SargaLanguageServer -> SargaAuthoringRequests: "versioned edit requests"
-SargaAuthoringRequests -> SargaTextDocumentService: "resolves the open document"
+SargaAuthoringRequests -> SargaTextDocumentService: "checks document version and target"
 SargaTextDocumentService -> LspAuthoringEdits: "projects SDK proposals"
 
 SargaMediaReviewRequests: "SargaMediaReviewRequests" {

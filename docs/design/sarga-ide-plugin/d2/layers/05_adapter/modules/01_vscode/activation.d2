@@ -19,6 +19,7 @@ VsCodeSourceFeatures: "VsCodeSourceFeatures" {
   "+ projectFor(resource)": ""
   "+ openProject(root)": ""
   "+ selectDialect(document, dialect)": ""
+  "- reviewRename(document, position, name, token)": ""
   "- captureFolders()": ""
   "- removeDetachedProjects(workspace)": ""
   "- applyChange(change)": ""
@@ -161,3 +162,33 @@ VsCodeContextualActions -> VsCodeActionPreparation: "prepares selected action"
 VsCodeActionPreparation -> SargaRequests: "observes Gradle preparation"
 VsCodeActionPreparation -> ActionPreparationSelection: "request"
 VsCodeActionPreparation -> PreparedActionContext: "reply"
+
+VsCodeSourceActions: "VsCodeSourceActions" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ handlers()": ""
+  "- edit(invocation, action)": ""
+  "- editSelection(action, source, target)": ""
+}
+
+VsCodeEditReview: "VsCodeEditReview" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ from(edit)": ""
+  "+ approve(title, token?)": ""
+  "+ workspaceEdit()": ""
+}
+
+PlannedFile: "PlannedFile" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ document: TextDocument": ""
+  "+ version: number": ""
+  "+ edits: TextEdit[]": ""
+}
+
+VsCodeContextualActions -> VsCodeSourceActions: "dispatches source actions"
+VsCodeSourceActions -> SargaRequests: "requests edit previews"
+VsCodeSourceActions -> VsCodeEditReview: "reviews a source edit"
+VsCodeSourceFeatures -> VsCodeEditReview: "reviews rename"
+VsCodeEditReview -> PlannedFile: "pins document versions"

@@ -15,6 +15,13 @@ interface ClickPoint {
 
 type Selection = true | ClickPoint | { readonly offset: number };
 
+export async function assertDialog(portFile: string, title: string, detail: string): Promise<void> {
+    const expression = `[...document.querySelectorAll('[role="dialog"]')].some(dialog =>
+        dialog.getBoundingClientRect().width && dialog.textContent.includes(${JSON.stringify(title)}) &&
+        dialog.textContent.includes(${JSON.stringify(detail)}))`;
+    await select(portFile, expression, `dialog "${title}" with "${detail}"`);
+}
+
 export async function chooseDialogButton(portFile: string, title: string, label: string): Promise<void> {
     const expression = `[...document.querySelectorAll('[role="dialog"]')].some(dialog => {
         if (!dialog.getBoundingClientRect().width || !dialog.textContent.includes(${JSON.stringify(title)})) return false;

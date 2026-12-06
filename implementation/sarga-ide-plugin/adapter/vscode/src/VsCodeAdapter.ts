@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
+import { VsCodeSourceActions } from "./VsCodeSourceActions";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
 import { SargaRequests } from "./SargaRequests";
 import { VsCodeRunDebugViews } from "./VsCodeRunDebugViews";
@@ -38,7 +39,7 @@ export class VsCodeAdapter {
         this.tree = new VsCodeProjectTree(this.source, new ProjectTreeInventory(requests, target => this.execution.activeRuns(target)));
         this.creative = new VsCodeCreativeViews(this.projects, requests, this.views);
         this.delivery = new VsCodeDeliveryViews(this.projects, requests, this.views, context.workspaceState);
-        this.contextual = new VsCodeContextualActions(this.source, requests, this.contextualHandlers(),
+        this.contextual = new VsCodeContextualActions(this.source, requests, this.contextualHandlers(new VsCodeSourceActions(requests, this.source)),
             () => this.execution.activeDebugRun(), new VsCodeActionPreparation(requests));
     }
 
@@ -50,7 +51,7 @@ export class VsCodeAdapter {
             ...this.delivery.bind(), this.contextual, ...this.contextual.bind());
     }
 
-    private contextualHandlers(): ReadonlyMap<string, ContextualActionHandler> {
+    private contextualHandlers(source: VsCodeSourceActions): ReadonlyMap<string, ContextualActionHandler> {
         const inspectSaved: ContextualActionHandler = async ({ candidate }) => {
             if (!candidate?.evidence) throw new Error("Select the exact saved result to open.");
             await this.creative.inspectSaved(candidate.evidence.ref);
@@ -71,7 +72,7 @@ export class VsCodeAdapter {
             ["build.owning-target", build],
             ["game.build", build],
             ["game.package", build],
-            ["source.definition", async () => { await vscode.commands.executeCommand("editor.action.revealDefinition"); }],
+            ...source.handlers(),
             ["results.open", inspectSaved],
             ["results.inspect", inspectSaved],
             ["run.inspect", async ({ candidate }) => {

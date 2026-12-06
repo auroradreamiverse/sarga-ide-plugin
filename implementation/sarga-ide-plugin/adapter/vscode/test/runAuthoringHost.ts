@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { copyFile, cp, mkdir, readFile, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { javaFixture, moveDestinationFixture, peerFixture, refactorFixture, reviewFixture } from "./AuthoringFixtures";
 import { promisify } from "node:util";
 
 const execute = promisify(execFile);
@@ -26,6 +27,12 @@ export async function verifyAuthoringHost(
             }],
         }],
     }));
+    await Promise.all([
+        writeFile(join(dirname(main), "Review.sarga"), reviewFixture),
+        writeFile(join(dirname(main), "Peer.sarga"), peerFixture),
+        writeFile(join(dirname(main), "Refactor.sarga"), refactorFixture),
+        writeFile(join(dirname(main), "Destination.sarga"), moveDestinationFixture),
+    ]);
     const reference = process.env.SARGA_REFERENCE_CHECKOUT;
     if (reference) {
         const pipelines = join(project, "pipelines");
@@ -45,7 +52,19 @@ export async function verifyAuthoringHost(
             sourceRoots: [{ id: "main", sargaRoot: "src/main/sarga", kotlinRoot: "src/main/kotlin" }],
         }],
     }));
-    const workspace = await authoringWorkspace(profile, project, preparation);
+    const java = join(profile, "SDK Java Authoring");
+    const javaSource = join(java, "src", "main", "sarga", "studio", "GearPreview.sarga");
+    await mkdir(dirname(javaSource), { recursive: true });
+    await Promise.all([
+        writeFile(javaSource, javaFixture),
+        writeFile(join(java, "sarga.project.json"), JSON.stringify({
+            schemaVersion: 1, dialect: "java",
+            projects: [{ projectPath: ":", directory: "" }],
+            targets: [{ id: ":main", kind: "MODEL", providerClass: "studio.GearPreview",
+                sourceRoots: [{ id: "main", sargaRoot: "src/main/sarga", kotlinRoot: "src/main/kotlin" }] }],
+        })),
+    ]);
+    const workspace = await authoringWorkspace(profile, project, preparation, java);
     const companion = join(profile, "authoring-test");
     const user = join(profile, "ui");
     const settings = join(user, "User");
@@ -65,7 +84,7 @@ export async function verifyAuthoringHost(
             "window.dialogStyle": "custom",
             "editor.wordBasedSuggestions": "off",
         })),
-        ...["AuthoringHostEntry.js", "WorkbenchSelection.js", "verifyCreativeWorkflow.js", "verifyBlenderRun.js",
+        ...["AuthoringHostEntry.js", "AuthoringFixtures.js", "WorkbenchSelection.js", "verifySourceActions.js", "verifyCreativeWorkflow.js", "verifyBlenderRun.js",
             "verifyDeliveryRoundTrip.js"].map(file =>
             copyFile(join(__dirname, file), join(companion, file)),
         ),
@@ -82,6 +101,7 @@ export async function verifyAuthoringHost(
         env: {
             ...process.env,
             SARGA_TEST_AUTHORED_SOURCE: main,
+            SARGA_TEST_JAVA_SOURCE: javaSource,
             SARGA_TEST_TREE_PIPELINE: reference ? ":acting-preview" : "",
             SARGA_TEST_EDITOR_PORT_FILE: join(user, "DevToolsActivePort"),
             SARGA_TEST_AUTHORING_RESULT: result,
@@ -97,8 +117,8 @@ export async function verifyAuthoringHost(
 }
 
 
-async function authoringWorkspace(profile: string, project: string, preparation: string): Promise<string> {
-    const paths = [project, preparation];
+async function authoringWorkspace(profile: string, project: string, preparation: string, java: string): Promise<string> {
+    const paths = [project, preparation, java];
     const source = process.env.SARGA_VSCODE_LOTUS_PROJECT;
     if (source) {
         const lotus = join(profile, "LotusRing");
