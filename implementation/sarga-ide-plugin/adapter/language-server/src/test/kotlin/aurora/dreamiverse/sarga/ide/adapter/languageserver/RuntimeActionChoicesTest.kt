@@ -1,0 +1,272 @@
+package aurora.dreamiverse.sarga.ide.adapter.languageserver
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ExecutionClientApi
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCaptureOption
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunReview
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRuntimeBinding
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+
+class RuntimeActionChoicesTest {
+    @TempDir
+    lateinit var workspace: Path
+
+    @Test
+    fun keepsResultsOnTheirExactRoleAndLeavesSharedLogsUnassigned() {
+        val course = CourseRuntime(workspace)
+        val clientOutput = course.output("client-frame.png", course.client)
+        val serverOutput = course.output("server-checkpoint.json", course.server)
+        val shared =
+            course
+                .session(
+                    listOf(course.client, course.server),
+                ).copy(outputs = listOf(clientOutput, serverOutput))
+        val choices = course.actions(course.client, Result.success(shared))
+
+        val evidence = checkNotNull(choices.workflow("run.results").runResults)
+        assertEquals(course.client.nativeOperationId, evidence.operationId)
+        assertEquals(listOf(clientOutput), evidence.outputs)
+        assertTrue(evidence.logs.isEmpty() && evidence.liveLogs.isEmpty())
+        assertTrue(evidence.sharedLogs)
+        val logs = choices.workflow("run.logs")
+        assertEquals(shared.logs, logs.artefacts)
+        assertEquals(shared.liveLogs, logs.logUris)
+
+        val linked = course.server.copy(nativeOperationId = course.client.nativeOperationId)
+        val ambiguous = shared.copy(roles = listOf(course.client, linked))
+        val sharedChoices = course.actions(course.client, Result.success(ambiguous))
+        val ambiguousEvidence = checkNotNull(sharedChoices.workflow("run.results").runResults)
+        assertNull(ambiguousEvidence.operationId)
+        assertTrue(ambiguousEvidence.outputs.isEmpty())
+    }
+
+    @Test
+    fun usesTheProviderReviewForEachLiveCaptureAndShowsTheExactDebuggerBinding() {
+        val course = CourseRuntime(workspace)
+        val unavailable = workspaceFailure("RUNTIME_TRACE_DISABLED", "Enable the Unreal Insights trace channel.")
+        val blocked = unavailable.diagnostics.single()
+        val trace =
+            RuntimeCaptureOption("trace", "sarga-runtime-trace", "live", "supported", "trace-review-7", emptyList())
+        val frame = RuntimeCaptureOption("frame", "image/png", "live", "unavailable", null, listOf(blocked))
+        val observation = course.observation.copy(captureOptions = listOf(trace, frame))
+        val attached = DebugSessionRef(course.client, "course-client-debug")
+        val session = course.session(listOf(course.client))
+        val choices =
+            course.actions(
+                course.client,
+                Result.success(session),
+                Result.success(observation),
+                Result.success(attached),
+            )
+
+        val capture = choices.getValue("run.capture")
+        val candidates = capture.candidates.associateBy { it.label }
+        assertNull(capture.diagnostic)
+        assertEquals(trace, candidates.getValue("trace").workflow?.capture)
+        assertNull(candidates.getValue("trace").diagnostic)
+        assertEquals(blocked, candidates.getValue("frame").diagnostic)
+        assertEquals(attached, choices.workflow("run.detach").debugger)
+        assertFalse("run.attach" in choices)
+        assertEquals(course.client, choices.workflow("run.stop").run)
+        assertEquals(observation, choices.workflow("run.inspect").runtime)
+
+        val evidence = checkNotNull(choices.workflow("run.results").runResults)
+        assertEquals(session.logs, evidence.logs)
+        assertEquals(session.liveLogs, evidence.liveLogs)
+        assertFalse(evidence.sharedLogs)
+    }
+
+    @Test
+    fun retainsCompletedOutputsWhenTheRuntimeProviderCannotInspectTheRole() {
+        val course = CourseRuntime(workspace)
+        val output = course.output("client-frame.png", course.client)
+        val session = course.session(listOf(course.client))
+        val finished = session.copy(phase = OperationPhase.COMPLETED, outputs = listOf(output))
+        val unavailable = workspaceFailure("RUNTIME_OBSERVATION_STALE", "The Course client has stopped.")
+        val choices = course.actions(course.client, Result.success(finished), unavailable)
+
+        assertEquals(unavailable.diagnostics.single(), choices.getValue("run.inspect").diagnostic)
+        val evidence = checkNotNull(choices.workflow("run.results").runResults)
+        assertEquals(OperationPhase.COMPLETED, evidence.phase)
+        assertEquals(listOf(output), evidence.outputs)
+        assertTrue("run.restart" in choices)
+        assertTrue(listOf("run.stop", "run.attach", "run.detach", "run.capture").none(choices::containsKey))
+    }
+
+    @Test
+    fun offersLiveControlsForAnExternallyOwnedRoleAndHonorsCaptureCapability() {
+        val course = CourseRuntime(workspace)
+        val live = course.observation.copy(captureKinds = listOf("trace"))
+        val missing = workspaceFailure("CAPTURE_PROFILE_REQUIRED", "Select an installed capture profile.")
+        val diagnostic = missing.diagnostics.single()
+        val capabilities = course.target.capabilities
+        val revised =
+            capabilities.copy(
+                available = capabilities.available - "runtime.capture",
+                unavailable = mapOf("runtime.capture" to diagnostic),
+            )
+        val target = course.target.copy(capabilities = revised)
+        val detached = workspaceFailure("run.unknown", "Use the owning editor.")
+        val choices = course.actions(course.client, detached, Result.success(live), target = target)
+
+        assertEquals(diagnostic, choices.getValue("run.capture").diagnostic)
+        assertEquals(course.client, choices.workflow("run.attach").run)
+        assertTrue("run.stop" in choices)
+        assertNull(choices.workflow("run.results").runResults?.phase)
+    }
+
+    private fun Map<String, ContextualAction>.workflow(id: String): ContextualWorkflowChoice =
+        checkNotNull(getValue(id).candidates.single().workflow)
+
+    private class CourseRuntime(
+        root: Path,
+    ) {
+        private val ref =
+            TargetRef(
+                WorkspaceRef("course", root.toUri(), 1),
+                ":",
+                "course",
+                "sarga",
+                "course-graph",
+                SourceDialect.KOTLIN,
+            )
+        private val capabilities =
+            CapabilitySet(setOf("runtime.inspect", "runtime.capture", "debug.attach"), emptyMap(), "course-profile")
+        val target = TargetModel(ref, emptyList(), emptyList(), emptyList(), emptyList(), capabilities)
+        private val build =
+            ArtefactRef(root.resolve("Course.pkg").toUri(), "sarga-unreal-package", "course-build", ref, null, null)
+        private val plan =
+            LaunchPlan(
+                LaunchRequest(
+                    ref,
+                    build,
+                    "desktop-packaged",
+                    "desktop",
+                    ":course-play",
+                    null,
+                    emptyList(),
+                    listOf("client", "server"),
+                    false,
+                    ActionGrant(ref.workspace, "run", true, ref.graphFingerprint, "Run Course"),
+                ),
+                RunDestination("desktop-packaged", "macos", "desktop", "1", "arm64", capabilities),
+                build,
+                emptyList(),
+            )
+        val client = role("client", "launch-client")
+        val server = role("server", "launch-server")
+        val observation = RuntimeObservation(client, "course-world", "live", 7, emptyList(), availability = "live")
+
+        private fun role(
+            id: String,
+            operation: String,
+        ) = RunRef(
+            "run-$id",
+            build,
+            plan.destination.id,
+            id,
+            "process-$id",
+            "native-$id",
+            operation,
+            ":course-play",
+            SdkRunReview(
+                "course-ide",
+                "owner",
+                "sdk",
+                ref.graphFingerprint,
+                "course-plan",
+                "launch-review",
+                build.identity,
+            ),
+            SdkRuntimeBinding(build.identity, plan.destination.id, id, "course-world"),
+        )
+
+        fun output(
+            name: String,
+            role: RunRef,
+        ): ArtefactRef =
+            ArtefactRef(
+                ref.workspace.root.resolve(name),
+                "sarga-run-output",
+                name,
+                ref,
+                role.nativeOperationId,
+                null,
+                nativeOperationId = role.nativeOperationId,
+            )
+
+        fun session(roles: List<RunRef>): RunSession =
+            RunSession(
+                "course-session",
+                plan,
+                roles,
+                OperationPhase.RUNNING,
+                listOf(
+                    ArtefactRef(
+                        ref.workspace.root.resolve("course.log"),
+                        "sarga-run-log",
+                        "course-log",
+                        ref,
+                        null,
+                        null,
+                    ),
+                ),
+                listOf(ref.workspace.root.resolve("course-live.log")),
+            )
+
+        fun actions(
+            run: RunRef,
+            status: Result<RunSession>,
+            observation: Result<RuntimeObservation> =
+                workspaceFailure("runtime.unavailable", "No observation was reported."),
+            debugger: Result<DebugSessionRef> = workspaceFailure("debug.not-attached", "The role has no debugger."),
+            target: TargetModel = this.target,
+        ): Map<String, ContextualAction> =
+            SargaClientComposition().use { clients ->
+                // Replay simultaneous role snapshots without launching a native game for a menu test.
+                val selected = run
+                val sdk =
+                    object : ExecutionClientApi by clients.execution {
+                        override fun runStatus(run: RunRef): Result<RunSession> {
+                            assertEquals(selected, run)
+                            return status
+                        }
+
+                        override fun inspect(query: InspectionQuery): Result<RuntimeObservation> {
+                            assertEquals(run, query.run)
+                            assertEquals(run.nativeBinding?.worldId, query.world)
+                            return observation
+                        }
+
+                        override fun debugSession(run: RunRef): Result<DebugSessionRef> = debugger
+                    }
+                (
+                    RuntimeActionChoices(
+                        sdk,
+                    ).resolve(run, target) as Result.Success
+                ).value.associateBy(ContextualAction::id)
+            }
+    }
+}
