@@ -126,8 +126,8 @@ class SdkPipelineAdmissionIntegrationTest {
 
     @Test
     @EnabledOnOs(OS.LINUX, OS.MAC)
-    fun reportsANativeInterruptedPipelineAsCancelledAndRetainsItsReceipt() {
-        val target = previewTarget()
+    fun reportsAnInterruptedCliPipelineAsCancelledAndRetainsItsReceipt() {
+        val target = previewTarget().copy(sdk = authoredConverter(root).toString())
         SargaSdkAdapter().use { adapter ->
             val pipelines = value(adapter.bind(target)).pipelines
             val run = request(pipelines, target).copy(grant = grant(target, "pipeline.run"))
