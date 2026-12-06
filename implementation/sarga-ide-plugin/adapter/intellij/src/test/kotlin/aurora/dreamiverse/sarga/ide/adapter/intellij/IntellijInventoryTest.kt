@@ -2,19 +2,59 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
+import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.nio.file.Files
 import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.TreePath
 
 internal class IntellijInventoryTest : IntellijSdkPlatformTestCase() {
+    fun testInspectTargetUsesTheSelectedOwnerAndOpensItsPublishedDeclaration() {
+        val root = environmentPath("SARGA_GROUPED_ARRIVAL_PROJECT")
+        val declaration = root.resolve("sarga.project.json")
+        val original = Files.readAllBytes(declaration)
+        val windows = ToolWindowManager.getInstance(project)
+        val window = windows.getToolWindow("Sarga") ?: windows.registerToolWindow("Sarga") { canCloseContent = true }
+        val snapshot = interact { requests.read { it.openProject(OpenProject(root.toUri())) } }
+        val target = snapshot.targets.single { it.ref.target == "boards" }
+        val selection = IntellijInventoryNode(target.ref.target, snapshot, target.ref.module, target.ref)
+        assertTrue(ActionManager.getInstance().getAction("Sarga.InspectTarget") is InspectSargaTarget)
+        select("Open Sarga Target Evidence") { choices ->
+            assertTrue(choices.contains("Project declaration"))
+            "Project declaration"
+        }
+        interact { project.service<IntellijProjectActions>().inspect(null, selection) }
+        val report = window.contentManager.contents.single { it.displayName == "Sarga target · boards" }
+        try {
+            val text = checkNotNull(UIUtil.findComponentOfType(report.component, JBTextArea::class.java))
+            assertFalse(text.isEditable)
+            assertTrue(text.text.contains("Dialect · ${snapshot.dialect.id}"))
+            assertTrue(text.text.contains("${target.ref.module} · ${target.ref.target}"))
+            assertTrue(text.text.contains("SDK · ${target.ref.sdk} · ${target.capabilities.revision}"))
+            assertEquals(
+                declaration,
+                FileEditorManager
+                    .getInstance(project)
+                    .selectedFiles
+                    .single()
+                    .toNioPath(),
+            )
+            assertTrue(original.contentEquals(Files.readAllBytes(declaration)))
+        } finally {
+            window.contentManager.removeContent(report, true)
+        }
+    }
+
     fun testToolWindowLoadsExactArrivalStoryboardUnderItsDeclaredTarget() {
         val root = environmentPath("SARGA_GROUPED_ARRIVAL_PROJECT")
         val windows = ToolWindowManager.getInstance(project)

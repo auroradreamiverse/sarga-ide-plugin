@@ -16,6 +16,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.intellij.platform.lsp.api.Lsp4jClient
@@ -70,6 +71,9 @@ internal // LSP4J declares each editor workflow request on this service.
 interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/project/open")
     fun openProject(request: OpenProject): CompletableFuture<SargaReply<ProjectSnapshot>>
+
+    @JsonRequest("sarga/project/current")
+    fun currentProject(request: WorkspaceRef): CompletableFuture<SargaReply<ProjectSnapshot>>
 
     @JsonRequest("sarga/project/select")
     fun selectTarget(request: TargetRef): CompletableFuture<SargaReply<TargetModel>>

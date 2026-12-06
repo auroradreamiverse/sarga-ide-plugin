@@ -32,6 +32,11 @@ internal class IntellijProjectActions(private val project: Project) {
         return snapshot.active ?: chooseTarget(snapshot)?.ref
     }
 
+    suspend fun inspect(file: VirtualFile?, node: IntellijInventoryNode?) {
+        val selected = node?.project ?: snapshot(file, acceptChanged = true)
+        IntellijTargetDetails(requests, project.service()).open(selected, node, file)
+    }
+
     suspend fun importProject(selected: VirtualFile?) {
         val root = selectedDirectory(selected)
         val imported = requests.read { it.openProject(OpenProject(root.toUri())) }

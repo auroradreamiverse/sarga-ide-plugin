@@ -34,6 +34,10 @@
             <action id="Sarga.NewSubmodule" class="aurora.dreamiverse.sarga.ide.adapter.intellij.NewSargaSubmodule" text="New Sarga Submodule"/>
             <action id="Sarga.ImportProject" class="aurora.dreamiverse.sarga.ide.adapter.intellij.ImportSargaProject" text="Import Sarga Project"/>
             <action id="Sarga.SelectTarget" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SelectSargaTarget" text="Select Sarga Target"/>
+            <action id="Sarga.InspectTarget" class="aurora.dreamiverse.sarga.ide.adapter.intellij.InspectSargaTarget" text="Inspect Target"/>
+        </group>
+        <group id="Sarga.InventoryInspect">
+            <reference ref="Sarga.InspectTarget"/>
         </group>
         <group id="Sarga.Workflows" text="Sarga Workflows" popup="true">
             <add-to-group group-id="ToolsMenu" anchor="last"/>

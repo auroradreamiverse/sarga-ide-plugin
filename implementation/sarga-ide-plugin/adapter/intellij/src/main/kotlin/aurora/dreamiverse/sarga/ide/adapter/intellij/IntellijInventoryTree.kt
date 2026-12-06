@@ -4,9 +4,13 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.ide.util.treeView.TreeState
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.DataSink
+import com.intellij.openapi.actionSystem.UiDataProvider
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
+import com.intellij.ui.PopupHandler
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.treeStructure.Tree
 import kotlinx.coroutines.CancellationException
@@ -17,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.awt.event.MouseEvent
 import java.net.URI
 import javax.swing.event.TreeExpansionEvent
 import javax.swing.event.TreeWillExpandListener
@@ -44,7 +49,17 @@ internal class IntellijInventoryTree(
     private val root = DefaultMutableTreeNode()
     private val model = DefaultTreeModel(root)
     private val tree =
-        Tree(model).apply {
+        object : Tree(model), UiDataProvider {
+            override fun uiDataSnapshot(sink: DataSink) {
+                val selected = lastSelectedPathComponent as? DefaultMutableTreeNode
+                selected?.selection()?.let { sink[inventoryNodeKey] = it }
+            }
+
+            override fun processMouseEvent(event: MouseEvent) {
+                if (event.isPopupTrigger) selectionPath = getPathForLocation(event.x, event.y)
+                super.processMouseEvent(event)
+            }
+        }.apply {
             isRootVisible = false
             showsRootHandles = true
             accessibleContext.accessibleName = "Sarga projects"
@@ -55,6 +70,7 @@ internal class IntellijInventoryTree(
     private val loaded = mutableSetOf<DefaultMutableTreeNode>()
 
     init {
+        PopupHandler.installPopupMenu(tree, "Sarga.InventoryInspect", ActionPlaces.TOOLWINDOW_POPUP)
         tree.addTreeWillExpandListener(
             object : TreeWillExpandListener {
                 override fun treeWillExpand(event: TreeExpansionEvent) {

@@ -13,10 +13,14 @@ import com.intellij.execution.ui.RunContentManager
 import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
+import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.JarFileSystem
+import com.intellij.openapi.vfs.VfsUtilCore
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.openapi.wm.ToolWindowManager
@@ -71,6 +75,32 @@ internal class IntellijEvidenceViews(private val project: Project) {
     suspend fun open(uri: URI) = withContext(Dispatchers.EDT) {
         check(uri.scheme == "file") { "The Sarga SDK did not return a local file." }
         openFile(uri)
+    }
+
+    suspend fun openDependencySource(uri: URI) {
+        require(uri.scheme == "file" && uri.authority == null) { "The Sarga SDK did not return a local source." }
+        if (!uri.path.endsWith(".jar", ignoreCase = true) && !uri.path.endsWith(".zip", ignoreCase = true)) {
+            open(uri)
+            return
+        }
+        val sources = withContext(Dispatchers.IO) {
+            val local = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(Path.of(uri))
+            val archive = local?.let(JarFileSystem.getInstance()::getJarRootForLocalFile)
+            checkNotNull(archive) { "The selected source archive is no longer available." }
+            val entries = mutableListOf<VirtualFile>()
+            val sourceTypes = setOf("kt", "java", "sarga")
+            VfsUtilCore.iterateChildrenRecursively(archive, null) { entry ->
+                if (!entry.isDirectory && entry.extension in sourceTypes) entries.add(entry)
+                true
+            }
+            entries.sortedBy { it.path }
+        }
+        val source = project.service<IntellijRequests>().choose("Open Attached Source", sources) {
+            it.path.substringAfter("!/")
+        } ?: return
+        withContext(Dispatchers.EDT) {
+            if (!project.isDisposed && source.isValid) FileEditorManager.getInstance(project).openFile(source, true)
+        }
     }
 
     suspend fun media(title: String, view: MediaView) {
