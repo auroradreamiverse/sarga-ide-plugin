@@ -3,7 +3,12 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditorActionSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceFormat
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
 import com.google.gson.Gson
 import org.eclipse.lsp4j.CallHierarchyPrepareParams
 import org.eclipse.lsp4j.ClientCapabilities
@@ -22,14 +27,153 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range as SourceRange
 
 @EnabledIfEnvironmentVariable(named = "SARGA_LSP_LEGACY_PROJECT", matches = ".+")
 class LegacySdkLanguageServerIntegrationTest {
+    @TempDir
+    lateinit var sandbox: Path
+
+    @Test
+    fun keepsGradleSmokeResultsAndRetriesBoundToTheDeclaredTestWithoutANativeMatrix() {
+        val root = Path.of(checkNotNull(System.getenv("SARGA_LSP_LEGACY_PROJECT"))).toRealPath()
+        session { server, editor ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            val workspace = checkNotNull(editor.changes.next().project).workspace
+            val review = ActionGrant(workspace, "gradle.import", true, "", "Review the declared smoke test")
+            val imported = await(server.refresh(WorkflowRequest(review)))
+            val graph = checkNotNull(imported.value) { imported.diagnostics.joinToString { it.message } }
+            val target = graph.targets.single { it.ref.target == "smoke" }.ref
+            val declared = await(server.tests(target))
+            val test =
+                checkNotNull(declared.value) { declared.diagnostics.joinToString { it.message } }
+                    .single { it.gradleTask == ":sargaTest__smoke" }
+            val choice = TestContextSelection(test)
+            val selection = ActionWorkflowSelection(test = choice)
+            val offered = checkNotNull(await(server.actionContext(workflow(selection, target))).value)
+            val runCase = offered.actions.single { it.id == "test.run-case" }
+            assertEquals(
+                choice,
+                runCase.candidates
+                    .single()
+                    .workflow
+                    ?.test,
+            )
+            val grant =
+                ActionGrant(
+                    graph.workspace,
+                    "testing.run",
+                    true,
+                    target.graphFingerprint,
+                    "Run the declared smoke test",
+                )
+            val request = TestRunRequest(listOf(test), null, emptyList(), grant)
+            val completed = server.runTests(WorkflowRequest(request)).get(120, TimeUnit.SECONDS)
+            val output = checkNotNull(completed.value) { completed.diagnostics.joinToString { it.message } }
+            assertEquals(OperationPhase.COMPLETED, completed.phase)
+            val result = output.cases.single()
+            assertEquals(test, result.test)
+            assertNull(result.native)
+            assertEquals("unreported", result.status)
+            assertTrue(result.taskPhase in setOf(OperationPhase.COMPLETED, OperationPhase.REUSED))
+            assertTrue(result.diagnostics.any { it.code == "testing.report-unavailable" })
+
+            val actions =
+                checkNotNull(
+                    await(server.actionContext(workflow(ActionWorkflowSelection(testResult = result), target))).value,
+                ).actions.associateBy { it.id }
+            val retained =
+                actions
+                    .getValue("test.results")
+                    .candidates
+                    .single()
+                    .workflow
+            assertEquals(result, retained?.testResult)
+            assertEquals(result.evidence, retained?.artefacts)
+            assertEquals(
+                result,
+                actions
+                    .getValue("test.retry")
+                    .candidates
+                    .single()
+                    .workflow
+                    ?.testResult,
+            )
+            assertEquals(result.evidence.isNotEmpty(), "test.compare" in actions)
+            val evidence = result.evidence.firstOrNull()
+            if (evidence != null && evidence.receiptId == null) {
+                val wrongBuild = selection.copy(test = choice.copy(build = TestBuildSelection(target, evidence)))
+                val diagnostic =
+                    checkNotNull(await(server.actionContext(workflow(wrongBuild, target))).value)
+                        .actions
+                        .single { it.id == "test.run-case" }
+                assertTrue(diagnostic.candidates.isEmpty())
+                assertEquals("testing.build", diagnostic.diagnostic?.code)
+            }
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
+    fun keepsPipelineInspectionAndConversionWhenTheSdkHasNoStandaloneValidation() {
+        val legacy = Path.of(checkNotNull(System.getenv("SARGA_LSP_LEGACY_PROJECT"))).toRealPath()
+        val root = sandbox.toRealPath()
+        Files.copy(legacy.resolve("sarga.build.json"), root.resolve("sarga.build.json"))
+        val reference = Path.of(checkNotNull(System.getenv("SARGA_REFERENCE_CHECKOUT")))
+        val source =
+            Files.copy(
+                reference.resolve("examples/blender/acting/pipelines/preview.yaml"),
+                root.resolve("preview.yaml"),
+            )
+        val bytes = Files.readAllBytes(source)
+        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+        val selection = PipelineSourceSelection(source.toUri(), digest)
+        session { server, _ ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            val subject = ActionContextSubject(workflow = ActionWorkflowSelection(pipelineSource = selection))
+            val offered = await(server.actionContext(ActionContextSelection(subject)))
+            val actions =
+                checkNotNull(offered.value) { offered.diagnostics.joinToString { it.message } }
+                    .actions
+                    .associateBy { it.id }
+            val inspection =
+                checkNotNull(
+                    actions
+                        .getValue("pipeline.open-definition")
+                        .candidates
+                        .single()
+                        .workflow,
+                )
+            val workspace = checkNotNull(inspection.pipelineWorkspace)
+            val query = PipelineSourceQuery(workspace, selection)
+            val inspected = checkNotNull(await(server.inspectPipelineSource(query)).value)
+            assertEquals(bytes.decodeToString(), inspected.text)
+            val validate = actions.getValue("pipeline.validate")
+            assertEquals("actions.prerequisite", validate.diagnostic?.code)
+            val rejected = await(server.validatePipelineSource(query))
+            assertNull(rejected.value)
+            assertEquals("sdk.unsupported", rejected.diagnostics.single().code)
+            val convert = actions.getValue("pipeline.convert")
+            assertNull(convert.diagnostic)
+            assertEquals(PipelineSourceFormat.entries, convert.candidates.map { it.workflow?.pipelineFormat })
+            assertTrue(Files.readAllBytes(source).contentEquals(bytes))
+        }
+    }
+
+    private fun workflow(
+        selection: ActionWorkflowSelection,
+        target: TargetRef,
+    ) = ActionContextSelection(ActionContextSubject(workflow = selection), target.workspace)
+
     @Test
     fun keepsSdkAuthoringUnavailableWhenAnOlderSdkDoesNotProvideIt() {
         val root = Path.of(checkNotNull(System.getenv("SARGA_LSP_LEGACY_PROJECT"))).toRealPath()
