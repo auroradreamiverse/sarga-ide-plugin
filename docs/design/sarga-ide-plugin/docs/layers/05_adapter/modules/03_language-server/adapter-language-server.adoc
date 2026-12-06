@@ -88,7 +88,7 @@ Standard declaration, definition, type definition, implementation, references, d
 |Versioned workspace edit and SDK import preview
 
 |`SargaWorkspaceService`
-|Discovers project roots inside the editor's workspace folders, publishes current revision and dialect, and resolves exact project and target context for both hosts.
+|Discovers project roots inside the editor's workspace folders, publishes current revision and dialect, and resolves exact project and target context for both hosts. Rechecks the workspace after the provider selects a target so the editor receives the current selection or the provider's stale workspace diagnostic.
 |`open(root)`, `discover(folder)`, `current(workspace)`, `select(ref)`, `projectFor(uri)`, `targetsFor(uri)`, `targetFor(uri)` +
 `accept(project)` +
 `didChangeWorkspaceFolders(params)` +

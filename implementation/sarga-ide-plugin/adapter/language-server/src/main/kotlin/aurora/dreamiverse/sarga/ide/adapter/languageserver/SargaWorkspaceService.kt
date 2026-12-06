@@ -187,11 +187,24 @@ internal class SargaWorkspaceService(
     fun select(ref: TargetRef): Result<TargetModel> {
         val checked = requireTarget(ref)
         if (checked is Result.Failure) return checked
-        val selected = projects.select(ref)
-        if (selected is Result.Success) {
-            (projects.current(ref.workspace) as? Result.Success)?.value?.let(::accept)
+        return when (val selected = projects.select(ref)) {
+            is Result.Failure -> {
+                selected
+            }
+
+            is Result.Success -> {
+                when (val current = projects.current(ref.workspace)) {
+                    is Result.Failure -> {
+                        current
+                    }
+
+                    is Result.Success -> {
+                        accept(current.value)
+                        selected
+                    }
+                }
+            }
         }
-        return selected
     }
 
     @Synchronized

@@ -5,11 +5,16 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceRelation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.google.gson.Gson
+import com.google.gson.JsonNull
+import com.google.gson.JsonParser
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidCloseTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
@@ -27,6 +32,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -39,6 +47,151 @@ import java.util.concurrent.TimeUnit
 class SourceLineageLanguageServerIntegrationTest {
     @TempDir
     lateinit var sandbox: Path
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    fun preservesTheAvailableResultsPageWhenPublishedPipelineLinksCannotBeRead() {
+        val retained = Path.of(checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_PROJECT"))).toRealPath()
+        val local = sandbox.toRealPath()
+        for (name in listOf("sarga.build.json", "sarga.project.json", "course-package-preview.yaml")) {
+            Files.copy(retained.resolve(name), local.resolve(name))
+        }
+        val source = savedSource(local.resolve("course-package-preview.yaml"))
+        val declarations = local.resolve("sarga.run.json")
+        val original = JsonParser.parseString(Files.readString(retained.resolve(declarations.fileName))).asJsonObject
+        val invalid = original.deepCopy()
+        invalid.getAsJsonArray("pipelines")[0].asJsonObject.addProperty("id", "")
+        Files.writeString(declarations, invalid.toString())
+
+        withCourseResults(local) { server, graph ->
+            val target = graph.targets.single { it.ref.target == "course" }.ref
+            val receiptQuery = ArtefactQuery(target, null, null, null, source = source)
+            assertTrue(value(server.artefacts(receiptQuery)).items.isEmpty())
+            val lineage = value(server.sourcePipelines(SourcePipelineQuery(target, source)))
+            assertTrue(lineage.items.isEmpty())
+            assertEquals("sdk.source-pipelines", lineage.diagnostics.single().code)
+            assertNull(lineage.next)
+        }
+
+        Files.writeString(declarations, original.toString())
+        withCourseResults(local) { server, graph ->
+            val target = graph.targets.single { it.ref.target == "course" }.ref
+            val recovered = value(server.sourcePipelines(SourcePipelineQuery(target, source)))
+            assertTrue(recovered.diagnostics.isEmpty())
+            val linked = recovered.items.single()
+            assertEquals(":course-package-preview", linked.pipelineId)
+            assertEquals(PipelineSourceRelation.DEFINITION, linked.relation)
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    fun requiresAnExactSourceInAnEditorLineageRequest() {
+        val project = Path.of(checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_PROJECT"))).toRealPath()
+        val saved = savedSource(project.resolve("course-package-preview.yaml"))
+        withCourseResults(project) { server, graph ->
+            val target = graph.targets.single { it.ref.target == "course" }.ref
+            val query = SourcePipelineQuery(target, saved)
+            val gson = Gson()
+            val wire = gson.toJsonTree(query).asJsonObject
+            for (missing in listOf(
+                wire.deepCopy().apply {
+                    remove("source")
+                },
+                wire.deepCopy().apply { add("source", JsonNull.INSTANCE) },
+            )) {
+                val request = gson.fromJson(missing, SourcePipelineQuery::class.java)
+                assertRefused("actions.source-stale", server.sourcePipelines(request))
+            }
+            val valid = value(server.sourcePipelines(query))
+            assertTrue(
+                valid.items.any {
+                    it.pipelineId == ":course-package-preview" &&
+                        it.relation == PipelineSourceRelation.DEFINITION
+                },
+            )
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_RECEIPT", matches = ".+")
+    fun refusesToPublishSourceReceiptsAfterTheWorkspaceClosesDuringTheRead() {
+        val project = Path.of(checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_PROJECT"))).toRealPath()
+        val path = project.resolve("src/main/sarga/example/Course.sarga")
+        val receipt = checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_RECEIPT"))
+        SargaClientComposition().use { clients ->
+            val provider = clients.project
+            var checksUntilClose: Int? = null
+            val lifecycle =
+                object : ProjectClientApi by provider {
+                    override fun current(workspace: WorkspaceRef): Result<ProjectSnapshot> {
+                        checksUntilClose = checksUntilClose?.minus(1)
+                        if (checksUntilClose == 0) provider.close(workspace)
+                        return provider.current(workspace)
+                    }
+                }
+            SargaWorkspaceService(lifecycle) {}.use { workspaces ->
+                val graph = (workspaces.open(project.toUri()) as Result.Success).value
+                val target = graph.targets.single { it.ref.target == "course" }.ref
+                val reader = SourceLineageReader(workspaces, LspActionSources(LspDocuments(), workspaces), clients)
+                val request = ArtefactQuery(target, null, null, null, source = savedSource(path), limit = 100)
+                val current = (reader.receipts(request) as Result.Success).value
+                assertTrue(current.items.any { it.ref.receiptId == receipt })
+
+                // The first check admits the read. The second runs after the real SDK receipt lookup.
+                checksUntilClose = 2
+                val stale = reader.receipts(request) as Result.Failure
+                assertEquals(0, checksUntilClose)
+                assertEquals("actions.source-stale", stale.diagnostics.single().code)
+                assertTrue(provider.current(target.workspace) is Result.Failure)
+            }
+        }
+    }
+
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_RECEIPT", matches = ".+")
+    @ParameterizedTest(name = "rejects a lineage reply when its editor buffer is {0}")
+    @ValueSource(strings = ["replaced", "closed"])
+    fun rechecksTheOpenSourceAfterReadingItsRealReceiptsAndDeclarations(change: String) {
+        val project = Path.of(checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_PROJECT"))).toRealPath()
+        val path = project.resolve("src/main/sarga/example/Course.sarga")
+        val saved = Files.readString(path)
+        val uri = path.toUri()
+        val receipt = checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_RECEIPT"))
+        val documents = LspDocuments()
+        documents.open(uri, 7, saved)
+        SargaClientComposition().use { clients ->
+            val provider = clients.project
+            var afterReceiptLookup: (() -> Unit)? = null
+            val duringProviderRead =
+                object : ProjectClientApi by provider {
+                    override fun forSource(
+                        workspace: WorkspaceRef,
+                        uri: URI,
+                    ) = provider.forSource(workspace, uri).also { afterReceiptLookup?.invoke() }
+                }
+            SargaWorkspaceService(duringProviderRead) {}.use { workspaces ->
+                val graph = (workspaces.open(project.toUri()) as Result.Success).value
+                val target = graph.targets.single { it.ref.target == "course" }.ref
+                val reader = SourceLineageReader(workspaces, LspActionSources(documents, workspaces), clients)
+                val request = SourcePipelineQuery(target, SourceSpan(uri, 7, Range(0, 0)))
+                val current = (reader.pipelines(request) as Result.Success).value
+                assertTrue(current.items.any { it.receipt?.receiptId == receipt })
+
+                afterReceiptLookup = {
+                    if (change == "replaced") {
+                        documents.open(uri, 8, "$saved\n// Changed while browsing receipts\n")
+                    } else {
+                        documents.close(uri)
+                    }
+                }
+                val refused = reader.pipelines(request) as Result.Failure
+                assertEquals("actions.source-stale", refused.diagnostics.single().code)
+                assertEquals(saved, Files.readString(path))
+            }
+        }
+    }
 
     @Test
     fun opensTheCourseSourceReceiptsAndReportsTheirExactProducingGraph() {

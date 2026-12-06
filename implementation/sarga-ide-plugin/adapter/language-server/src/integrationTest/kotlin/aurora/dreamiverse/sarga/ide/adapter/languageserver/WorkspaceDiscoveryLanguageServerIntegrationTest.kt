@@ -1,7 +1,9 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import org.eclipse.lsp4j.CallHierarchyCapabilities
 import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.DidChangeConfigurationParams
@@ -77,6 +79,35 @@ class WorkspaceDiscoveryLanguageServerIntegrationTest {
                 assertEquals(parent, workspace.targetFor(outerSource)?.ref)
                 assertTrue(workspace.requireTarget(child) is Result.Failure)
                 assertFalse(Files.exists(inner.resolve(".gradle")))
+            }
+        }
+    }
+
+    @Test
+    fun refusesToPublishATargetSelectionAfterItsProviderWorkspaceCloses() {
+        val project = publishedProject(sandbox, SourceDialect.KOTLIN)
+        val events = mutableListOf<ProjectChange>()
+        SargaClientComposition().use { clients ->
+            val provider = clients.project
+            val closesBeforeDelivery =
+                object : ProjectClientApi by provider {
+                    override fun select(target: TargetRef) =
+                        provider.select(target).also { selected ->
+                            // Deterministically close after the real selection and before the editor receives it.
+                            if (selected is Result.Success) provider.close(target.workspace)
+                        }
+                }
+            SargaWorkspaceService(closesBeforeDelivery, events::add).use { workspaces ->
+                val old = (workspaces.open(project.toUri()) as Result.Success).value
+                val selected = old.targets.single().ref
+                val refused = workspaces.select(selected) as Result.Failure
+                val providerClosed = provider.current(old.workspace) as Result.Failure
+                assertEquals(providerClosed.diagnostics, refused.diagnostics)
+                assertEquals(listOf(old), events.mapNotNull { it.project })
+                val reopened = (workspaces.open(project.toUri()) as Result.Success).value
+                assertTrue(old.workspace.id != reopened.workspace.id)
+                assertTrue(workspaces.current(reopened.workspace) is Result.Success)
+                assertTrue(workspaces.current(old.workspace) is Result.Failure)
             }
         }
     }
@@ -169,6 +200,44 @@ class WorkspaceDiscoveryLanguageServerIntegrationTest {
                 assertEquals(added.toUri(), changes.last().root)
                 assertNull(changes.last().project)
                 assertTrue(workspace.current(updated.workspace) is Result.Failure)
+            }
+        }
+    }
+
+    @Test
+    fun keepsAnOpenProjectWhenTheEditorRemovesUnregisteredFolders() {
+        val project = publishedProject(sandbox, SourceDialect.KOTLIN)
+        val notes = Files.createDirectory(sandbox.resolve("unregistered"))
+        val changes = mutableListOf<ProjectChange>()
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project, changes::add).use { workspace ->
+                workspace.discover(project.toUri())
+                val current = checkNotNull(changes.single().project)
+                val target = current.targets.single().ref
+                assertTrue(workspace.supports(target, "editor.navigate"))
+                val remote = WorkspaceFolder("vscode-remote://library/Unopened", "Remote")
+                val unknown = WorkspaceFolder(notes.toUri().toString(), "Notes")
+                val editorRemoval =
+                    DidChangeWorkspaceFoldersParams(WorkspaceFoldersChangeEvent(emptyList(), listOf(remote, unknown)))
+                workspace.didChangeWorkspaceFolders(editorRemoval)
+                assertEquals(listOf(current), changes.mapNotNull { it.project })
+                assertEquals(Result.success(current), workspace.current(current.workspace))
+
+                workspace.didChangeWorkspaceFolders(removed(project))
+                assertNull(changes.last().project)
+                assertFalse(workspace.supports(target, "editor.navigate"))
+                assertTrue(workspace.current(current.workspace) is Result.Failure)
+            }
+        }
+    }
+
+    @Test
+    fun returnsAnEmptySymbolPageWhenTheWorkspaceHasNoNavigationHandler() {
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project) {}.use { standalone ->
+                val page = standalone.symbol(WorkspaceSymbolParams("StudioShot")).get(20, TimeUnit.SECONDS)
+                assertTrue(page.isLeft)
+                assertTrue(page.left.isEmpty())
             }
         }
     }
