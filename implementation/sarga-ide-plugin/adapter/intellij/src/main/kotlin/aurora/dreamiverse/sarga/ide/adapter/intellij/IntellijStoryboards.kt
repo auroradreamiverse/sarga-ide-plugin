@@ -52,6 +52,11 @@ internal class IntellijStoryboards(
             "storyboard.open" -> open(evidence.ref)
             "storyboard.open-shot" -> open(evidence.ref, checkNotNull(evidence.shotId))
             "storyboard.produce" -> reviewProduction(evidence)
+            "storyboard.timeline", "storyboard.saved-media" -> {
+                val board = currentBoard(evidence.ref)
+                val selected = shot(board, evidence.shotId)
+                IntellijStoryboardPlayback(requests, views).open(board, selected, action == "storyboard.saved-media")
+            }
         }
     }
 
@@ -236,9 +241,22 @@ internal class IntellijStoryboards(
             if (location?.scheme == "file" && location.authority == null) {
                 put("Open Source") { views.source(location, source) }
             }
+            if (board.timing != null) {
+                put("View Timeline") { openPlayback(board, shot, chooseMedia = false) }
+            }
+            if (IntellijStoryboardPlayback.attachments(board, shot).isNotEmpty()) {
+                put("Preview Saved Media") { openPlayback(board, shot, chooseMedia = true) }
+            }
             put("Storyboard Production") { chooseProduction(board, shot?.id) }
             put("View Results") { results(board, shot?.id) }
         }
+
+    private suspend fun openPlayback(board: StoryboardView, shot: StoryboardShot?, chooseMedia: Boolean) {
+        val current = currentBoard(board.board)
+        check(current.revision == board.revision) { "The storyboard changed. Open the current revision." }
+        val selected = shot(current, shot?.id)
+        IntellijStoryboardPlayback(requests, views).open(current, selected, chooseMedia)
+    }
 
     private fun shotItem(
         board: StoryboardView,
@@ -410,7 +428,10 @@ internal class IntellijStoryboards(
         }
 
         private val actions =
-            setOf("storyboard.gallery", "storyboard.open", "storyboard.open-shot", "storyboard.produce")
+            setOf(
+                "storyboard.gallery", "storyboard.open", "storyboard.open-shot", "storyboard.produce",
+                "storyboard.timeline", "storyboard.saved-media",
+            )
         private val sourceExtensions = setOf("sarga", "json")
     }
 }

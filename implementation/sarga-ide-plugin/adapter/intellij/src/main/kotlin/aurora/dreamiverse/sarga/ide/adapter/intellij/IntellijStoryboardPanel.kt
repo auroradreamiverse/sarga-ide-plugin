@@ -47,9 +47,19 @@ internal class IntellijStoryboardPanel(
                 add(JBScrollPane(details), BorderLayout.CENTER)
                 add(controls, BorderLayout.SOUTH)
             }
+        val outlinePanel =
+            JPanel(BorderLayout()).apply {
+                add(JBScrollPane(tree), BorderLayout.CENTER)
+                if (root.childCount > 0) {
+                    val navigation = JPanel(FlowLayout(FlowLayout.LEADING))
+                    navigation.add(JButton("Previous").apply { addActionListener { navigate(-1) } })
+                    navigation.add(JButton("Next").apply { addActionListener { navigate(1) } })
+                    add(navigation, BorderLayout.SOUTH)
+                }
+            }
         val split =
             JBSplitter(false, 0.35f).apply {
-                firstComponent = JBScrollPane(tree)
+                firstComponent = outlinePanel
                 secondComponent = detail
             }
         add(split, BorderLayout.CENTER)
@@ -80,6 +90,12 @@ internal class IntellijStoryboardPanel(
 
     private fun selected(): IntellijStoryboardItem? =
         (tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject as? IntellijStoryboardItem
+
+    private fun navigate(step: Int) {
+        val row = (tree.leadSelectionRow + step).coerceIn(0, tree.rowCount - 1)
+        tree.setSelectionRow(row)
+        tree.scrollRowToVisible(row)
+    }
 
     private fun updateSelection() {
         val current = selected()

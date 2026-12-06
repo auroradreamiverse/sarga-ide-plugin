@@ -44,10 +44,12 @@ import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.Image
+import java.io.OutputStream
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.security.DigestInputStream
 import java.util.HexFormat
 import javax.swing.ImageIcon
 import javax.swing.JButton
@@ -98,16 +100,17 @@ internal class IntellijEvidenceViews(private val project: Project) {
             val requests = project.service<IntellijRequests>()
             val panel = IntellijStoryboardPanel(outline = outline, initial = initial, open = requests::action) { ref, accept ->
                 requests.action {
-                    val thumbnail = storyboardThumbnail(ref)
+                    val thumbnail = storyboardImage(ref)
                     withContext(Dispatchers.EDT) { accept(thumbnail) }
                 }
             }
             tab(title, panel)
         }
 
-    private suspend fun storyboardThumbnail(ref: ArtefactRef): ImageIcon? =
+    suspend fun storyboardImage(ref: ArtefactRef, thumbnail: Boolean = true): ImageIcon? =
         withContext(Dispatchers.IO) {
-            if (ref.format.lowercase() !in imageFormats || ref.uri.scheme != "file" || ref.uri.authority != null) {
+            val format = ref.format.lowercase().removePrefix("image/")
+            if (format !in imageFormats || ref.uri.scheme != "file" || ref.uri.authority != null) {
                 return@withContext null
             }
             val path = Path.of(ref.uri)
@@ -120,6 +123,7 @@ internal class IntellijEvidenceViews(private val project: Project) {
             if (digest != ref.identity) return@withContext null
             val image = ImageIcon(bytes, path.toString())
             if (image.iconWidth <= 0 || image.iconHeight <= 0) return@withContext null
+            if (!thumbnail) return@withContext image
             val ratio = minOf(1.0, 340.0 / image.iconWidth, 190.0 / image.iconHeight)
             if (ratio == 1.0) image else ImageIcon(
                 image.image.getScaledInstance(
@@ -130,6 +134,44 @@ internal class IntellijEvidenceViews(private val project: Project) {
                 path.toString(),
             )
         }
+
+    suspend fun storyboardPlayback(
+        title: String,
+        clock: IntellijPlaybackClock,
+        initial: Long,
+        notes: String,
+        shots: List<IntellijPlaybackMarker> = emptyList(),
+        handoff: (suspend (Long) -> Unit)? = null,
+        load: suspend (Long) -> IntellijPlaybackFrame,
+    ) = withContext(Dispatchers.EDT) {
+        if (project.isDisposed) return@withContext
+        val player = IntellijStoryboardPlayer(clock, initial, notes, shots, load, handoff)
+        tab(title, player, player)
+    }
+
+    suspend fun storyboardStream(
+        title: String,
+        file: Path,
+        notes: String,
+        handoff: (suspend () -> Unit)?,
+    ) = withContext(Dispatchers.EDT) {
+        if (project.isDisposed) return@withContext
+        val requests = project.service<IntellijRequests>()
+        val content = JPanel(BorderLayout())
+        val evidence = textArea(notes).apply { rows = 8 }
+        content.add(JBScrollPane(evidence), BorderLayout.SOUTH)
+        handoff?.let { open ->
+            content.add(JButton("Open in Native Tool").apply { addActionListener { requests.action { open() } } }, BorderLayout.NORTH)
+        }
+        val browser = if (JBCefApp.isSupported()) JBCefBrowser(file.toUri().toASCIIString()) else null
+        if (browser == null) {
+            content.add(JBLabel("Embedded playback is unavailable in this IDE session."), BorderLayout.CENTER)
+        } else {
+            browser.component.accessibleContext.accessibleName = "Saved storyboard audio or video"
+            content.add(browser.component, BorderLayout.CENTER)
+        }
+        tab(title, content, browser)
+    }
 
     suspend fun compare(before: ArtefactView, after: ArtefactView) = withContext(Dispatchers.EDT) {
         val texts = DiffContentFactory.getInstance()
@@ -333,6 +375,14 @@ internal class IntellijEvidenceViews(private val project: Project) {
 }
 
 private fun Path.extension(): String = fileName.toString().substringAfterLast('.', "").lowercase()
+
+internal fun storyboardFileDigest(path: Path): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    Files.newInputStream(path).use { input ->
+        DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream())
+    }
+    return HexFormat.of().formatHex(digest.digest())
+}
 
 internal class SargaToolWindow : ToolWindowFactory {
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {

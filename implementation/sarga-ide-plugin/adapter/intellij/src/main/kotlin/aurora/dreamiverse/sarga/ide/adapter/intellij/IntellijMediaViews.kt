@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffTool
@@ -11,14 +12,72 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaFrame
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.math.floor
 
 internal class IntellijMediaViews(
     private val requests: IntellijRequests,
     private val views: IntellijEvidenceViews,
 ) {
+    suspend fun savedStoryboardMedia(base: MediaRequest): MediaView =
+        requests.query<MediaView>(base, SargaWorkflowServer::preview).also {
+            check(it.source == base.source) { "Sarga returned a different storyboard media receipt." }
+        }
+
+    suspend fun savedStoryboardFrame(track: IntellijStoryboardFrameSource, position: Long): IntellijPlaybackFrame {
+        check(track.clock.available(position)) { "Frame $position is outside the saved intervals." }
+        val source = track.selection.source
+        val request =
+            if (source.format == "unreal.storyboard.media") {
+                track.selection.copy(firstFrame = position, lastFrame = position)
+            } else {
+                track.selection.copy(savedFrame = track.frame(position))
+            }
+        val view = savedStoryboardMedia(request)
+        val image = checkNotNull(view.preview?.takeIf { it.uri == view.resource }) {
+            view.diagnostics.orEmpty().firstOrNull()?.description() ?: "Frame $position has no saved image."
+        }
+        withContext(Dispatchers.IO) {
+            val bundle = checkNotNull(localPath(source.uri)).toRealPath()
+            val member = checkNotNull(localPath(image.uri)).toRealPath()
+            check(Files.isDirectory(bundle) && member != bundle && member.startsWith(bundle)) {
+                "The saved frame is outside its verified bundle."
+            }
+        }
+        val verified = checkNotNull(views.storyboardImage(image, thumbnail = false)) {
+            "Frame $position failed its saved image digest check."
+        }
+        return IntellijPlaybackFrame(verified, "Frame $position · ${image.identity}")
+    }
+
+    suspend fun storyboardHandoff(base: MediaRequest, frame: SavedMediaFrame? = null): MediaHandoffTool? {
+        val selected = MediaHandoffSelection(base.source, frame)
+        return try {
+            val plan = requests.query<MediaHandoffPlan>(selected, SargaWorkflowServer::mediaHandoff)
+            plan.tools.singleOrNull()?.takeIf {
+                plan.selection == selected && plan.review != null && plan.prerequisites.isEmpty()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: IllegalStateException) {
+            null
+        }
+    }
+
+    suspend fun verifiedStoryboardFile(ref: ArtefactRef): Path? =
+        withContext(Dispatchers.IO) {
+            val file = localPath(ref.uri) ?: return@withContext null
+            file.takeIf { Files.isRegularFile(it) && storyboardFileDigest(it) == ref.identity }
+        }
+
+    private fun localPath(uri: URI): Path? =
+        uri.takeIf { it.scheme == "file" && it.authority == null && it.query == null && it.fragment == null }?.let(Path::of)
+
     suspend fun preview(base: MediaRequest) {
         val view = requests.query<MediaView>(base, SargaWorkflowServer::preview)
         if (base.savedFrame == null && base.source.format in frameBundles) {
@@ -178,4 +237,27 @@ internal class IntellijMediaViews(
                 "sarga.blender.rendered-frame-files",
             )
     }
+}
+
+internal data class IntellijStoryboardFrameSource(
+    val selection: MediaRequest,
+    val clock: IntellijPlaybackClock,
+    val product: String?,
+    private val sequenceOrigin: Long?,
+    private val sequenceRate: Long?,
+) {
+    fun frame(position: Long): SavedMediaFrame =
+        SavedMediaFrame(
+            checkNotNull(selection.variant),
+            checkNotNull(selection.profile),
+            position - clock.start,
+            product,
+        )
+
+    fun timelinePosition(tick: Long, origin: Long, rate: Long): Long? =
+        if (sequenceOrigin == origin && sequenceRate == rate && rate > 0) {
+            floor((tick.toDouble() - origin) / rate / clock.secondsPerUnit).toLong()
+        } else {
+            null
+        }
 }
