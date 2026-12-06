@@ -91,6 +91,19 @@ class ActionContextLanguageServerIntegrationTest {
             assertTrue(context.actions.none { it.id.startsWith("game.") })
             assertFalse(Files.exists(project.resolve(".gradle")))
 
+            val unavailableSource =
+                listOf(
+                    source.copy(range = null),
+                    source.copy(range = Range(text.length + 1, text.length + 1)),
+                    source.copy(uri = resource.resolve("Closed.sarga")),
+                )
+            for (selection in unavailableSource) {
+                val review = request.copy(subject = ActionContextSubject(source = selection))
+                val refused = server.actionContext(review).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
+                assertNull(refused.value)
+                assertEquals("actions.source-stale", refused.diagnostics.single().code)
+            }
+
             documents.didChange(
                 DidChangeTextDocumentParams(
                     VersionedTextDocumentIdentifier(resource.toString(), 2),

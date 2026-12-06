@@ -354,6 +354,56 @@ class LspAuthoringRoundTripIntegrationTest {
         }
 
         @Test
+        fun returnsEveryStoryboardPreviewCallerAcrossSdkPages() {
+            val project = scaffoldAuthoringProject(sandbox)
+            val authored = project.resolve("src/main/sarga/example/Main.sarga").toRealPath()
+            val document = TextDocumentIdentifier(authored.toUri().toString())
+            val names = (1..55).map { "previewStoryboardShot$it" }
+            val renderer = "fun renderShotThumbnail() = 32"
+            val saved =
+                buildString {
+                    appendLine("package example")
+                    appendLine(renderer)
+                    for (name in names) appendLine("fun $name() = renderShotThumbnail()")
+                }
+            Files.writeString(authored, saved)
+            session { server, editor ->
+                val options = authoringCapabilities(supportsVersionedEdits = true)
+                options.textDocument.callHierarchy = org.eclipse.lsp4j.CallHierarchyCapabilities(true)
+                selectProject(server, editor, project, options)
+                val symbols =
+                    await(server.workspaceService.symbol(WorkspaceSymbolParams("previewStoryboardShot")))
+                        .map({ results -> results.map { it.name } }, { results -> results.map { it.name } })
+                assertEquals(names.size, symbols.size)
+                assertEquals(names.toSet(), symbols.toSet())
+
+                val service = server.textDocumentService
+                val overlay = saved.replace("renderShotThumbnail() = 32", "renderShotThumbnail() = 64")
+                val opened = TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, overlay)
+                service.didOpen(DidOpenTextDocumentParams(opened))
+                assertEquals(SOURCE_VERSION, editor.diagnostics.next().version)
+                val caret = position(overlay, overlay.indexOf("renderShotThumbnail") + 1)
+                val anchor = await(service.prepareCallHierarchy(CallHierarchyPrepareParams(document, caret))).single()
+                val incoming = await(service.callHierarchyIncomingCalls(CallHierarchyIncomingCallsParams(anchor)))
+                val calls = incoming.associateBy { it.from.name }
+                assertEquals(names.size, incoming.size)
+                assertEquals(names.toSet(), calls.keys)
+                for ((name, call) in calls) {
+                    val statement = "fun $name() = "
+                    val start = overlay.indexOf(statement) + statement.length
+                    val end = start + "renderShotThumbnail()".length
+                    val range = Range(position(overlay, start), position(overlay, end))
+                    assertEquals(listOf(range), call.fromRanges)
+                    assertEquals(document.uri, call.from.uri)
+                }
+                val beyondDocument = Position(overlay.lineSequence().count() + 1, 0)
+                val missing = CallHierarchyPrepareParams(document, beyondDocument)
+                assertTrue(await(service.prepareCallHierarchy(missing)).isEmpty())
+                assertEquals(saved, Files.readString(authored))
+            }
+        }
+
+        @Test
         fun expandsNativeTypeAndCallTreesAndRejectsAnOldAnchor() {
             val project = scaffoldAuthoringProject(sandbox)
             val authored = project.resolve("src/main/sarga/example/Main.sarga").toRealPath()
