@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { ActionContextResult, ActionContextSelection, ContextualActionCandidate } from "../src/ActionContextProtocol";
+import { isCurrentActionSource } from "../src/ActionSourceSelection";
 import { linkedUnrealAssetPipeline, nativeAssetStages } from "../src/AssetPipeline";
 import type { AssetRecipe, AssetView, PipelineGraph, PipelineSlot } from "../src/CreativeProtocol";
 import { OperationPhase } from "../src/SargaProtocol";
@@ -278,6 +279,21 @@ test("uses the SDK entry, role and source pin when populating native Run and Deb
         { ...saved, buildEnvironment: { platform: "macos", architecture: "arm64", profile: "editor", toolchain: "unreal" } },
         { ...saved, buildEnvironment: { platform: "windows", architecture: "x64", profile: "editor", toolchain: "unreal" } }), false);
 
+});
+
+test("keeps a contextual source action tied to the captured document, revision and caret", () => {
+    const source = {
+        uri: "file:///workspace/Course/src/main/sarga/example/Course.sarga", version: 3,
+        range: { start: 17, end: 17 },
+    };
+    assert.equal(isCurrentActionSource(undefined, source), true);
+    assert.equal(isCurrentActionSource(source, { ...source, range: { ...source.range } }), true);
+    assert.equal(isCurrentActionSource(source, undefined), false);
+    assert.equal(isCurrentActionSource(source, { ...source, uri: source.uri.replace("Course.sarga", "Support.sarga") }), false);
+    assert.equal(isCurrentActionSource(source, { ...source, version: 4 }), false);
+    assert.equal(isCurrentActionSource(source, { ...source, range: { start: 16, end: 17 } }), false);
+    assert.equal(isCurrentActionSource(source, { ...source, range: { start: 17, end: 18 } }), false);
+    assert.equal(isCurrentActionSource(source, { ...source, range: { start: 18, end: 18 } }), false);
 });
 
 test("keeps plan and operation entry choices in the requested run or debug mode", () => {

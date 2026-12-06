@@ -410,6 +410,8 @@ Use the editor's active source target when dispatching native commands. Native C
 
 The adapter's `test` and `integrationTest` tasks run locally under Node.js. Unit tests cover retained asset selection, receipt pagination, test outcomes and run configuration identity. Integration tests use the local Kotlin language server over stdio. They verify Kotlin and Java project discovery, clicked-resource ownership, refreshed dialects, and typed diagnostics for stale or invalid requests. The production request binding passes a single request object and adds the cancellation token only when one is present. The coverage gate uses these unit and integration suites and requires at least 90% line, branch, statement and function coverage.
 
+The published Course fixture exercises native entry discovery with the installed SDK. It verifies the exact source position, role and build revision offered for Run and Debug. A newer unsaved source revision invalidates the earlier choice. The editor uses the same source URI, version and UTF-16 range check when a user changes the caret while a contextual action is pending.
+
 === Editor verification
 
 Delivery verifies the tested archive in local VS Code and exercises LotusRing. The explicit `verifyVsix` task checks a supplied archive in an isolated editor profile during authorized release verification. Editor checks cover activation, grammar selection and the scope of a dialect change. The runtime view checks reopen a current receipt, inspect an observed entity at its exact checkpoint, and reject captures when a reviewable SDK checkpoint is missing. Those checks use fixed SDK replies at the request boundary.

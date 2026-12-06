@@ -5,6 +5,7 @@ import type {
     ActionContextResult, ActionContextScope, ActionContextSelection, ActionContextSubject, ActionSource,
     ContextualAction, ContextualActionCandidate,
 } from "./ActionContextProtocol";
+import { isCurrentActionSource } from "./ActionSourceSelection";
 import type { Diagnostic, RunRef } from "./SargaProtocol";
 import type { SargaRequests } from "./SargaRequests";
 import { ProjectTreeItem } from "./VsCodeProjectTree";
@@ -79,13 +80,10 @@ export class VsCodeContextualActions implements vscode.Disposable {
         const editor = origin === "editor" ? vscode.window.activeTextEditor : undefined;
         const uri = location instanceof vscode.Uri ? location : editor?.document.uri.scheme === "file" ? editor.document.uri : undefined;
         const captured = editor && uri?.toString() === editor.document.uri.toString() ? sourceSelection(editor) : undefined;
-        const range = captured && editor?.selection;
         const debugRun = origin === "debug" ? this.activeDebugRun() : undefined;
         const unchanged = () => {
             if (debugRun) return isDeepStrictEqual(this.activeDebugRun(), debugRun);
-            const current = vscode.window.activeTextEditor;
-            return !captured || !!current && !!range && current.selection.isEqual(range) &&
-                isDeepStrictEqual(sourceSelection(current), captured);
+            return isCurrentActionSource(captured, sourceSelection(vscode.window.activeTextEditor));
         };
         let selected = selection;
         let dispatch: (() => Promise<void>) | undefined;
