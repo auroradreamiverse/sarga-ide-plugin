@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaFrameOutcome
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRange
@@ -17,18 +18,26 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaFrame
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.JsonParser
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
+import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assume.assumeTrue
 import java.awt.GraphicsEnvironment
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.swing.ImageIcon
+import javax.swing.JButton
 import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.TreePath
 
@@ -105,6 +114,79 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
             assertTrue(retained.summary.contains("Frame outcomes  0–0 · produced"))
             assertTrue(retained.summary.contains("Operation status  cancelled"))
             assertTrue(retained.summary.contains(receipt.ref.identity))
+        }
+
+    fun testSavedImportOpensOnlyResultsForItsProducingStageAndGraph() =
+        withSavedCourseImport { studio, receipt ->
+            val id = checkNotNull(receipt.ref.receiptId)
+            val output = interact { requests.query<ArtefactView>(receipt.ref, SargaWorkflowServer::artefact) }
+            val stage = output.metadata["stageId"] ?: checkNotNull(output.ref.buildEvidence?.stageId)
+            val pipeline = output.metadata["pipelineRef"]
+            val graph = output.metadata["workflowGraphRevision"]
+            val results = project.service<IntellijScopedResults>()
+            withResultsWindow { window ->
+                interact { results.workspace(studio.workspace, receipt.ref.target) }
+                selectReceipt(window, id)
+                chooseResultAction(window, "View Producing Stage", "Results for $stage")
+                val stageResults = resultNodes(window).map { (it.userObject as IntellijResultRow).artefact }
+                assertTrue(stageResults.any { it.ref == receipt.ref })
+                assertTrue(stageResults.all { (it.metadata["stageId"] ?: it.ref.buildEvidence?.stageId) == stage })
+                if (pipeline != null) assertTrue(stageResults.all { it.metadata["pipelineRef"] == pipeline })
+                if (graph != null) assertTrue(stageResults.all { it.metadata["workflowGraphRevision"] == graph })
+            }
+        }
+
+    fun testRelatedInputsReopenTheExactDependenciesUsingTheProjectInventory() =
+        withSavedCourseImport { studio, receipt ->
+            val results = project.service<IntellijScopedResults>()
+            val dependencies = expectedDependencies(studio, receipt)
+            withResultsWindow { window ->
+                interact { results.present("Retained Course import", listOf(receipt)) }
+                chooseResultAction(window, "Open Related Input", "Inputs for ${receipt.ref.receiptId}")
+                assertEquals(dependencies.toSet(), displayedRefs(window).toSet())
+                assertFalse(receipt.ref in displayedRefs(window))
+            }
+        }
+
+    fun testRelatedInputsKeepTheExactReceiptWhenTheResultsAlreadyContainItsDependencies() =
+        withSavedCourseImport { studio, receipt ->
+            val results = project.service<IntellijScopedResults>()
+            val dependencies = expectedDependencies(studio, receipt)
+            val rows = interact { results.projectReceipts(studio.workspace) }.items
+            withResultsWindow { window ->
+                interact { results.present("Saved Course results", rows) }
+                selectReceipt(window, checkNotNull(receipt.ref.receiptId))
+                chooseResultAction(window, "Open Related Input", "Inputs for ${receipt.ref.receiptId}")
+                assertEquals(dependencies.toSet(), displayedRefs(window).toSet())
+                assertFalse(receipt.ref in displayedRefs(window))
+            }
+        }
+
+    fun testCompareDoesNotOfferTheSelectedReceiptOrAnInputOfAnotherFormat() =
+        withSavedFrame { studio, receipt ->
+            val results = project.service<IntellijScopedResults>()
+            val dependencies = expectedDependencies(studio, receipt)
+            val rows = interact { results.projectReceipts(studio.workspace) }.items
+            val different = rows.first { it.ref in dependencies && it.ref.format != receipt.ref.format }
+            withResultsWindow { window ->
+                interact { results.present("Compare Blender evidence", listOf(receipt, different)) }
+                selectReceipt(window, checkNotNull(receipt.ref.receiptId))
+                val selected = window.contentManager.selectedContent
+                val notices = mutableListOf<String>()
+                val original =
+                    TestDialogManager.setTestDialog { message ->
+                        notices.add(message)
+                        Messages.OK
+                    }
+                try {
+                    resultButton(window, "Compare…").doClick(0)
+                    awaitResult("the empty comparison prompt") { notices.isNotEmpty() }
+                    assertEquals(listOf("Sarga returned no eligible selections."), notices)
+                    assertSame(selected, window.contentManager.selectedContent)
+                } finally {
+                    TestDialogManager.setTestDialog(original)
+                }
+            }
         }
 
     fun testCurrentCourseStageExcludesAReceiptFromAnOlderGraph() {
@@ -206,6 +288,18 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
         verify(studio, receipt)
     }
 
+    private fun withSavedCourseImport(verify: (ProjectSnapshot, ArtefactView) -> Unit) {
+        val fixture = environmentPath("SARGA_INTELLIJ_NATIVE_RECIPE_EVIDENCE")
+        val record = JsonParser.parseString(Files.readString(fixture)).asJsonObject
+        val root = Path.of(record.get("workspace").asString)
+        val receiptId = record.getAsJsonObject("prior").get("receiptId").asString
+        val studio = interact { requests.read { it.openProject(OpenProject(root.toUri())) } }
+        val target = studio.targets.single { it.ref.target == "course" }.ref
+        val receipt = interact { readSavedArtefacts(requests, target) }.single { it.ref.receiptId == receiptId }
+        assertTrue(receipt.isAvailable())
+        verify(studio, receipt)
+    }
+
     private fun withResultsWindow(check: (ToolWindow) -> Unit) {
         val windows = ToolWindowManager.getInstance(project)
         val existing = windows.getToolWindow("Sarga")
@@ -215,6 +309,54 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
         } finally {
             if (existing == null) windows.unregisterToolWindow("Sarga")
         }
+    }
+
+    private fun expectedDependencies(
+        studio: ProjectSnapshot,
+        receipt: ArtefactView,
+    ): List<ArtefactRef> {
+        val complete = interact { requests.query<ArtefactView>(receipt.ref, SargaWorkflowServer::artefact) }
+        val ids = IntellijEvidenceViews.inputReceipts(complete).toSet()
+        assertTrue("The retained result must have input receipts.", ids.isNotEmpty())
+        val rows = interact { project.service<IntellijScopedResults>().projectReceipts(studio.workspace) }.items
+        val dependencies = rows.map(ArtefactView::ref).filter { it.receiptId in ids }
+        assertEquals(ids, dependencies.mapNotNull { it.receiptId }.toSet())
+        return dependencies
+    }
+
+    private fun displayedRefs(window: ToolWindow): List<ArtefactRef> =
+        resultNodes(window).map { (it.userObject as IntellijResultRow).artefact.ref }
+
+    private fun chooseResultAction(
+        window: ToolWindow,
+        label: String,
+        tab: String,
+    ) {
+        select("Sarga Result Actions") { labels -> labels.single { it == label } }
+        resultButton(window, "Result Actions…").doClick(0)
+        awaitResult("the $tab tool window tab") { window.contentManager.selectedContent?.displayName == tab }
+    }
+
+    private fun resultButton(
+        window: ToolWindow,
+        label: String,
+    ): JButton =
+        UIUtil
+            .findComponentsOfType(checkNotNull(window.contentManager.selectedContent).component, JButton::class.java)
+            .single { it.text == label }
+
+    private fun awaitResult(
+        label: String,
+        condition: () -> Boolean,
+    ) {
+        val shown =
+            interact(15_000) {
+                withTimeoutOrNull(12_000) {
+                    while (!withContext(Dispatchers.EDT) { condition() }) delay(20)
+                    true
+                }
+            }
+        assertTrue("Expected $label.", shown == true)
     }
 
     private fun selectReceipt(

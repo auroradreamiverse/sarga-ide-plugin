@@ -70,6 +70,114 @@ internal class IntellijContextualCreativeTest : IntellijSdkPlatformTestCase() {
     }
 
     fun testSelectedCourseStageUsesItsExactResolvedGraphAndTypedPorts() {
+        val (review, graph) = reviewedCourseStage()
+        val selection = checkNotNull(review.workflow?.pipeline)
+        val stage = graph.nodes.single { it.id == selection.stageId }
+        withWindow { window ->
+            val dialog =
+                TestDialogManager.setTestDialog { message ->
+                    assertTrue(message.contains(selection.pipeline.identity))
+                    Messages.YES
+                }
+            try {
+                interact {
+                    project.service<IntellijCreativeViews>().contextual(
+                        IntellijCreativeAction.PIPELINE_VIEW,
+                        review,
+                    )
+                }
+            } finally {
+                TestDialogManager.setTestDialog(dialog)
+            }
+            val description = text(window, stage.label)
+            assertTrue(description.contains("Selected stage · ${stage.id}"))
+            assertTrue(description.contains(graph.revision))
+            val ports = checkNotNull(stage.sdkStage).inputs
+            assertEquals(setOf("plan", "project", "asset", "prior"), ports.map { it.id }.toSet())
+            ports.forEach { assertTrue(description.contains("Input ${it.id} · ${it.type}")) }
+        }
+    }
+
+    fun testDecliningTheSelectedPipelineGraphKeepsTheExistingViewAndReceipts() {
+        val (review, _) = reviewedCourseStage()
+        val selection = checkNotNull(review.workflow?.pipeline)
+        val before = interact { readSavedArtefacts(requests, selection.target) }.map { it.ref }.toSet()
+        withWindow { window ->
+            val selected = window.contentManager.selectedContent
+            val reviews = mutableListOf<String>()
+            val original =
+                TestDialogManager.setTestDialog { message ->
+                    reviews.add(message)
+                    Messages.NO
+                }
+            try {
+                interact {
+                    project.service<IntellijCreativeViews>().contextual(
+                        IntellijCreativeAction.PIPELINE_VIEW,
+                        review,
+                    )
+                }
+                assertEquals(listOf("Open ${selection.registration?.name} at ${selection.pipeline.identity}?"), reviews)
+                assertSame(selected, window.contentManager.selectedContent)
+            } finally {
+                TestDialogManager.setTestDialog(original)
+            }
+        }
+        assertEquals(before, interact { readSavedArtefacts(requests, selection.target) }.map { it.ref }.toSet())
+    }
+
+    fun testPipelineStageRequiresItsRegisteredDefinitionAndOwningTarget() {
+        val (review, _) = reviewedCourseStage()
+        val workflow = checkNotNull(review.workflow)
+        val selection = checkNotNull(workflow.pipeline)
+        val creative = project.service<IntellijCreativeViews>()
+        val cases =
+            listOf(
+                review.copy(target = selection.target.copy(target = "preview")) to
+                    "The pipeline belongs to a different target.",
+                review.copy(workflow = workflow.copy(pipeline = selection.copy(registration = null))) to
+                    "Select the registered Sarga pipeline.",
+                review.copy(
+                    workflow =
+                        workflow.copy(
+                            pipeline =
+                                selection.copy(
+                                    pipeline = selection.pipeline.copy(identity = "superseded-definition"),
+                                ),
+                        ),
+                ) to "The pipeline registration changed. Open it again.",
+                review.copy(workflow = workflow.copy(pipeline = selection.copy(stageId = null))) to
+                    "Select a stage in the resolved pipeline graph.",
+            )
+        val never =
+            TestDialogManager.setTestDialog {
+                fail("The invalid selection asked for approval.")
+                Messages.NO
+            }
+        try {
+            for ((candidate, message) in cases) {
+                val failure =
+                    interact {
+                        runCatching { creative.contextual(IntellijCreativeAction.PIPELINE_STAGE, candidate) }
+                    }.exceptionOrNull()
+                assertEquals(message, failure?.message)
+            }
+        } finally {
+            TestDialogManager.setTestDialog(never)
+        }
+    }
+
+    fun testPipelineStageResultsRejectAMissingRecordedGraphRevision() {
+        val (review, _) = reviewedCourseStage()
+        val selection = checkNotNull(review.workflow?.pipeline).copy(graphRevision = null)
+        val failure =
+            interact {
+                runCatching { project.service<IntellijCreativeViews>().pipelineResults(selection) }
+            }.exceptionOrNull()
+        assertEquals("Select the stage from its recorded pipeline graph.", failure?.message)
+    }
+
+    private fun reviewedCourseStage(): Pair<IntellijActionCandidate, PipelineGraph> {
         assertTrue(GraphicsEnvironment.isHeadless())
         val evidence = environmentPath("SARGA_INTELLIJ_CREATIVE_EVIDENCE")
         val root = archivedProject(evidence.resolve("current/course-project.json")).workspace.root
@@ -103,29 +211,7 @@ internal class IntellijContextualCreativeTest : IntellijSdkPlatformTestCase() {
                 .single { it.id == "pipeline.view" }
                 .candidates
                 .single()
-        withWindow { window ->
-            val dialog =
-                TestDialogManager.setTestDialog { message ->
-                    assertTrue(message.contains(selection.pipeline.identity))
-                    Messages.YES
-                }
-            try {
-                interact {
-                    project.service<IntellijCreativeViews>().contextual(
-                        IntellijCreativeAction.PIPELINE_VIEW,
-                        review,
-                    )
-                }
-            } finally {
-                TestDialogManager.setTestDialog(dialog)
-            }
-            val description = text(window, stage.label)
-            assertTrue(description.contains("Selected stage · ${stage.id}"))
-            assertTrue(description.contains(graph.revision))
-            val ports = checkNotNull(stage.sdkStage).inputs
-            assertEquals(setOf("plan", "project", "asset", "prior"), ports.map { it.id }.toSet())
-            ports.forEach { assertTrue(description.contains("Input ${it.id} · ${it.type}")) }
-        }
+        return review to graph
     }
 
     fun testOlderUnrealReceiptReportsWhyReimportIsUnavailable() {
