@@ -129,6 +129,12 @@ interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/debug/launch")
     fun launchDebug(request: JsonElement): CompletableFuture<JsonObject>
 
+    @JsonRequest("sarga/debug/detach")
+    fun detachDebug(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/operations/cancel")
+    fun cancelOperation(request: JsonElement): CompletableFuture<JsonObject>
+
     @JsonRequest("sarga/runtime/inspect")
     fun inspect(request: JsonElement): CompletableFuture<JsonObject>
 

@@ -74,11 +74,9 @@ internal class SargaWorkflowAction : AnAction() {
             "project.add-module" to "module",
             "project.add-submodule" to "submodule",
         )
-        private val buildActions = setOf("build.target", "build.owning-target", "build.choose-action")
-
         fun supportsContextual(id: String): Boolean =
-            id in creationKinds || id in buildActions || id == "project.inspect" || id == RESOLVE_DEPENDENCIES_ACTION ||
-                IntellijSourceAction.forId(id) != null
+            id in creationKinds || id == "project.inspect" || id == RESOLVE_DEPENDENCIES_ACTION ||
+                IntellijSourceAction.forId(id) != null || IntellijExecutionAction.forId(id) != null
 
         suspend fun dispatchContextual(
             project: Project,
@@ -90,17 +88,16 @@ internal class SargaWorkflowAction : AnAction() {
             val actions = project.service<IntellijProjectActions>()
             val kind = creationKinds[actionId]
             val source = IntellijSourceAction.forId(actionId)
+            val execution = IntellijExecutionAction.forId(actionId)
             if (source != null) {
                 project.service<IntellijSourceActions>().perform(source, selection, choice?.target, scope.preferredTarget)
             } else if (kind != null) {
                 actions.create(kind, selection.file, selection.node)
             } else if (actionId == "project.inspect") {
                 actions.inspectActionContext(selection, scope, choice?.target)
-            } else if (actionId in buildActions) {
-                val candidate = checkNotNull(choice) { "Choose the current Sarga build target." }
-                check(!candidate.requiresGradlePreparation) { "This build target requires a current Gradle model." }
-                val target = checkNotNull(candidate.target) { "The SDK did not report a build target." }
-                project.service<IntellijRunDebugViews>().build(target, candidate.buildAction, candidate.role)
+            } else if (execution != null) {
+                val candidate = checkNotNull(choice) { "Choose the current Sarga execution action." }
+                project.service<IntellijRunDebugViews>().contextual(execution, scope, candidate, selection)
             }
         }
     }

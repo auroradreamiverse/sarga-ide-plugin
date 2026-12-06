@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionAdoption
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.execution.ui.ConsoleViewContentType
 import com.intellij.openapi.application.ApplicationManager
@@ -53,6 +54,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class SargaDebugProcess(
     session: XDebugSession,
     private val target: TargetRef,
+    private val run: RunRef,
     private val ownsRun: Boolean,
     private val startDebugging: (IDebugProtocolServer) -> CompletableFuture<Void>,
 ) : XDebugProcess(session),
@@ -60,6 +62,7 @@ internal class SargaDebugProcess(
     private val project = session.project
     private val executor = Executors.newVirtualThreadPerTaskExecutor()
     private val closed = AtomicBoolean()
+    private val detached = AtomicBoolean()
     private val breakpointLock = Any()
     private val breakpoints = linkedMapOf<String, MutableSet<XLineBreakpoint<SargaBreakpointProperties>>>()
     private var breakpointUpdate: CompletableFuture<Void> = CompletableFuture.completedFuture(null)
@@ -206,7 +209,7 @@ internal class SargaDebugProcess(
         val stop =
             if (server != null && process?.isAlive == true) {
                 server
-                    .disconnect(DisconnectArguments().apply { terminateDebuggee = ownsRun })
+                    .disconnect(DisconnectArguments().apply { terminateDebuggee = ownsRun && !detached.get() })
                     .orTimeout(DETACH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             } else {
                 CompletableFuture.completedFuture(null)
@@ -222,6 +225,15 @@ internal class SargaDebugProcess(
                 executor.shutdownNow()
             }
         }, executor)
+    }
+
+    private fun detachIfRunning(selected: RunRef): Boolean {
+        if (closed.get() || run.id != selected.id || run.role != selected.role ||
+            run.build != selected.build || run.processId != selected.processId
+        ) return false
+        detached.set(true)
+        session.stop()
+        return true
     }
 
     override fun getBreakpointHandlers(): Array<XBreakpointHandler<*>> =
@@ -312,7 +324,7 @@ internal class SargaDebugProcess(
             val run = selection.run
             val role = run.nativeBinding?.roleId ?: run.role
             val name = "Sarga ${target.target} · $role · process ${run.processId}"
-            open(project, target, name, ownsRun = false) { it.attach(mapOf("sarga" to selection)) }
+            open(project, target, run, name, ownsRun = false) { it.attach(mapOf("sarga" to selection)) }
         }
 
         suspend fun launch(
@@ -320,14 +332,22 @@ internal class SargaDebugProcess(
             target: TargetRef,
             request: DebugSessionAdoption,
         ) {
-            val role = request.snapshot.run.role
+            val run = request.snapshot.run
             val selection = mapOf("sarga" to request)
-            open(project, target, "Sarga ${target.target} · $role", ownsRun = true) { it.launch(selection) }
+            open(project, target, run, "Sarga ${target.target} · ${run.role}", ownsRun = true) { it.launch(selection) }
         }
+
+        suspend fun detach(project: Project, run: RunRef): Boolean =
+            withContext(Dispatchers.EDT) {
+                XDebuggerManager.getInstance(project).debugSessions.any {
+                    (it.debugProcess as? SargaDebugProcess)?.detachIfRunning(run) == true
+                }
+            }
 
         private suspend fun open(
             project: Project,
             target: TargetRef,
+            run: RunRef,
             name: String,
             ownsRun: Boolean,
             start: (IDebugProtocolServer) -> CompletableFuture<Void>,
@@ -335,7 +355,7 @@ internal class SargaDebugProcess(
             val starter =
                 object : XDebugProcessStarter() {
                     override fun start(session: XDebugSession): XDebugProcess =
-                        SargaDebugProcess(session, target, ownsRun, start)
+                        SargaDebugProcess(session, target, run, ownsRun, start)
                 }
             XDebuggerManager
                 .getInstance(project)

@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
@@ -20,6 +21,7 @@ internal class IntellijRunSelection(
         managedOnly: Boolean = false,
         entry: String? = null,
         role: String? = null,
+        preferredId: String? = null,
     ): RunDestination? {
         val options =
             requests
@@ -37,8 +39,18 @@ internal class IntellijRunSelection(
                     options.firstOrNull { it.id == id },
                 ) { "The configured Sarga run destination is unavailable." }
             } else {
-                val ordered = if (build == null && !managedOnly) packagedDesktopFirst(options) else options
-                requests.choose("Sarga Run Destination", ordered) { "${it.id} · ${it.platform} · ${it.architecture}" }
+                val preferred = options.firstOrNull { it.id == preferredId }
+                val ordered =
+                    when {
+                        preferred != null -> listOf(preferred) + options.filterNot { it === preferred }
+                        build == null -> packagedDesktopFirst(options)
+                        else -> options
+                    }
+                requests.choose("Sarga Run Destination", ordered) {
+                    listOf(it.id, it.platform, it.architecture, it.kind, it.version)
+                        .plus(it.prerequisites.map { problem -> problem.message })
+                        .joinToString(" · ")
+                }
             }
         val errors = selected?.prerequisites.orEmpty().filter { it.severity == "error" }
         check(errors.isEmpty()) { errors.joinToString("\n") { it.message } }
@@ -95,6 +107,64 @@ internal class IntellijRunSelection(
             return IntellijBuildChoices(requests).choose(target, destination, selected) { null }
         }
         return legacyBuildRequest(target, destination, configuredAction)
+    }
+
+    suspend fun contextualBuildAndLaunch(
+        target: TargetRef,
+        candidate: IntellijActionCandidate,
+        destinationId: String,
+        debug: Boolean,
+    ): BuildRunRequest? {
+        val inputs = launchInputs(null, candidate.role, candidate.buildAction, candidate.entryId) ?: return null
+        val selected =
+            destination(
+                target,
+                destinationId,
+                managedOnly = debug,
+                entry = inputs.entry,
+                role = inputs.role,
+            ) ?: return null
+        val builds = IntellijBuildChoices(requests)
+        val available =
+            builds.catalogue(target, selected).filter {
+                it.canLaunch(selected, inputs, candidate.buildAction)
+            }
+        check(available.isNotEmpty()) { "The selected Sarga entry and role have no matching build for ${selected.id}." }
+        val action =
+            available.singleOrNull() ?: requests.choose("Sarga Build Action", available, builds::label) ?: return null
+        val build =
+            builds.review(target, action, selected.id.takeIf { selected.usesNativeBuild }, inputs.role) ?: return null
+        val launch = launch(target, selected, action = action, inputs = inputs) ?: return null
+        return BuildRunRequest(build, launch)
+    }
+
+    suspend fun contextualSavedLaunch(
+        target: TargetRef,
+        candidate: IntellijActionCandidate,
+        destinationId: String,
+    ): LaunchRequest? {
+        val retained = candidate.evidence?.ref
+        val build =
+            if (retained != null) {
+                val opened = requests.query<ArtefactView>(retained, SargaWorkflowServer::artefact)
+                check(opened.ref == retained && opened.isAvailable() && retained.matchesLaunch(target, candidate)) {
+                    "The saved receipt does not match the selected Sarga build, entry and role."
+                }
+                retained
+            } else {
+                val builds =
+                    readSavedArtefacts(requests, target)
+                        .filter(ArtefactView::isAvailable)
+                        .map { it.ref }
+                        .filter { it.matchesLaunch(target, candidate) }
+                check(builds.isNotEmpty()) { "Build a launchable Sarga archive for the selected entry and role first." }
+                requests.choose("Exact Saved Build", builds) { "${it.format} · ${it.identity} · ${it.uri}" }
+                    ?: return null
+            }
+        val inputs = launchInputs(build, candidate.role, selectedEntry = candidate.entryId) ?: return null
+        val selected =
+            destination(target, destinationId, build, entry = inputs.entry, role = inputs.role) ?: return null
+        return launch(target, selected, build, inputs = inputs)
     }
 
     private suspend fun legacyBuildRequest(
@@ -214,6 +284,37 @@ internal val RunDestination.usesNativeBuild: Boolean
     get() = id != "local" && id != "local-desktop"
 
 internal fun packagedDesktopFirst(options: List<RunDestination>): List<RunDestination> {
-    val packaged = options.firstOrNull { it.id == "desktop-packaged" } ?: return options
+    val packaged =
+        options.firstOrNull { item ->
+            item.id == "desktop-packaged" && item.prerequisites.none { it.severity.equals("error", ignoreCase = true) }
+        } ?: return options
     return listOf(packaged) + options.filterNot { it === packaged }
+}
+
+private fun BuildAction.canLaunch(
+    destination: RunDestination,
+    inputs: IntellijRunSelection.LaunchInputs,
+    reviewed: BuildAction?,
+): Boolean {
+    val binding = native
+    val launchable =
+        if (binding != null) {
+            binding.role == inputs.role && inputs.entry in binding.entryIds
+        } else {
+            id == "plan-archive" && "sarga-plan-archive" in destination.launchFormats
+        }
+    val sameInputs =
+        if (binding == null) reviewed?.inputRevision == inputRevision else reviewed?.native?.engine == binding.engine
+    val sameAction = reviewed == null || (reviewed.id == id && reviewed.variant == variant && sameInputs)
+    return launchable && sameAction && inputs.role in roles
+}
+
+private fun ArtefactRef.matchesLaunch(
+    target: TargetRef,
+    candidate: IntellijActionCandidate,
+): Boolean {
+    if (this.target != target) return false
+    val metadata = launch ?: return candidate.entryId == null && receiptId == null && format in setOf("jar", "splan")
+    return (candidate.entryId == null || candidate.entryId in metadata.entries) &&
+        (candidate.role == null || candidate.role in metadata.roles)
 }

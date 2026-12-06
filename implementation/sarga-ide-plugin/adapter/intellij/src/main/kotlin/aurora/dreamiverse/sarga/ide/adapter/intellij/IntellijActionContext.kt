@@ -92,6 +92,10 @@ private fun IntellijInventoryNode.actionSubject(): IntellijActionSubject? =
             IntellijActionSubject(workflow = IntellijWorkflowSelection(run = choice.run))
         }
 
+        is IntellijInventorySelection.Operation -> {
+            IntellijActionSubject(workflow = IntellijWorkflowSelection(operationId = choice.id))
+        }
+
         is IntellijInventorySelection.Test -> {
             val test = IntellijContextTestSelection(choice.test, suite = choice.suite)
             IntellijActionSubject(workflow = IntellijWorkflowSelection(test = test))

@@ -49,6 +49,57 @@ internal class IntellijGameSelectionTest : IntellijSdkPlatformTestCase() {
         }
     }
 
+    fun testContextualCourseRunBindsTheExactSdkEntryAndPreselectedDesktopAcrossBothReviews() {
+        val source = environmentPath("SARGA_INTELLIJ_COURSE_PROJECT")
+        val scratch = Files.createTempDirectory("sarga-intellij-contextual-course-").toRealPath()
+        try {
+            copyCourseFixtureWithPlans(source, scratch)
+            val snapshot = importedProject(scratch, "course")
+            val target = snapshot.targets.single { it.ref.target == "course" }.ref
+            val selection = IntellijActionSelection(IntellijActionSubject(target = target), target.workspace)
+            val context = interact { requests.actionContext(selection) }
+            val run = context.actions.single { it.id == "game.run" }.candidates.single { it.entryId == ":course-play" }
+            val pack = context.actions.single { it.id == "game.package" }.candidates.single()
+            val role = checkNotNull(run.role)
+            assertEquals("unreal-package-course", run.buildAction?.id)
+            assertEquals("unreal-package-course", pack.buildAction?.id)
+            assertNull(pack.entryId)
+            val descriptor = generateCourseDescriptor(target)
+            val before = interact { readSavedArtefacts(requests, target) }.map { it.ref }.toSet()
+            intercept("Sarga Run Destination") { list ->
+                assertTrue(list.selectedValue.toString().startsWith("desktop-packaged ·"))
+                DialogWrapper.OK_EXIT_CODE
+            }
+            select("Sarga Build Input · project") { labels ->
+                labels.single { it.startsWith("${descriptor.receiptId} ·") && it.endsWith(descriptor.uri.toString()) }
+            }
+            val reviews = mutableListOf<String>()
+            val previous = TestDialogManager.setTestDialog { text ->
+                reviews += text
+                Messages.YES
+            }
+            val request =
+                try {
+                    checkNotNull(interact { IntellijRunSelection(requests).contextualBuildAndLaunch(target, run, "", false) })
+                } finally {
+                    TestDialogManager.setTestDialog(previous)
+                }
+            assertEquals(2, reviews.size)
+            assertTrue(reviews[0].contains("Destination · desktop-packaged"))
+            assertTrue(reviews[0].contains("Role · $role"))
+            assertTrue(reviews[1].contains(":course-play"))
+            assertEquals("desktop-packaged", request.build.destinationId)
+            assertEquals(request.build.destinationId, request.launch.destinationId)
+            assertEquals(listOf(role), request.launch.roles)
+            assertEquals(":course-play", request.launch.entry)
+            assertEquals(descriptor, request.build.inputReceipts?.get("project"))
+            assertEquals(request.build.approvalFingerprint, request.build.grant.selectionFingerprint)
+            assertEquals(before, interact { readSavedArtefacts(requests, target) }.map { it.ref }.toSet())
+        } finally {
+            scratch.toFile().deleteRecursively()
+        }
+    }
+
     private fun verifyConfiguredGameReview(target: TargetRef) {
         val descriptor = generateCourseDescriptor(target)
         val destination = "desktop-packaged"

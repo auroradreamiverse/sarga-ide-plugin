@@ -60,6 +60,8 @@ internal sealed interface IntellijInventorySelection {
     data class Run(
         val run: RunRef,
     ) : IntellijInventorySelection
+
+    data class Operation(val id: String) : IntellijInventorySelection
 }
 
 internal data class IntellijInventoryEntry(
@@ -125,7 +127,10 @@ internal class IntellijProjectInventory(
             }
 
             IntellijInventorySection.RUNS -> {
-                runs.activeRuns(target).map {
+                val operations = runs.activeOperations(target).map {
+                    IntellijInventoryEntry(it.title, it.id, IntellijInventorySelection.Operation(it.id))
+                }
+                operations + runs.activeRuns(target).map {
                     val detail = "${it.role} · ${it.destinationId} · process ${it.processId}"
                     IntellijInventoryEntry(it.entryId ?: it.role, detail, IntellijInventorySelection.Run(it))
                 }
