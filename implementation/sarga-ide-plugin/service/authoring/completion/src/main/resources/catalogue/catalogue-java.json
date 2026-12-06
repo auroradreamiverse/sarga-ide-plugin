@@ -19,7 +19,7 @@
     "modules" : [
       {
         "entries" : [ ],
-        "exportFingerprint" : "24036b925ec3552092fc4cc0006b5b3a5e9c0b721deed90c715d8538bfc2a0b5",
+        "exportFingerprint" : "b68490dc879cf0f1afdcb88ccc31b596dd016db728cf02db029553ca796f3584",
         "id" : ":authoring.unreal.core"
       },
       {
