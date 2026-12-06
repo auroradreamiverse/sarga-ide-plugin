@@ -671,6 +671,116 @@ internal class IntellijRunControlsTest : IntellijSdkPlatformTestCase() {
         assertTrue(rows[1].detail.orEmpty().contains("process 611"))
     }
 
+    fun testGlobalAttachWithoutASelectedRunReportsNoEligibleRuntime() {
+        val prompts = review(Messages.NO) { interact { controls.attach() } }
+        assertEquals(listOf("Sarga returned no eligible selections."), prompts)
+    }
+
+    fun testGlobalStopWithoutASelectedRunDoesNotSendAnSdkStop() {
+        val prompts = review(Messages.NO) { interact { controls.stop() } }
+        assertEquals(listOf("Sarga returned no eligible selections."), prompts)
+    }
+
+    fun testGlobalRerunWithoutASelectedRunDoesNotAskForApproval() {
+        val prompts = review(Messages.NO) { interact { controls.rerun() } }
+        assertEquals(listOf("Sarga returned no eligible selections."), prompts)
+    }
+
+    fun testGlobalRuntimeCaptureRequiresSelectingAReportedRun() {
+        val consoles = captureConsoles()
+        val prompts = review(Messages.NO) { interact { controls.inspect(null, capture = true) } }
+        assertEquals(listOf("Sarga returned no eligible selections."), prompts)
+        assertEmpty(consoles)
+    }
+
+    fun testGlobalAttachOffersTheSelectedRolesAndStopsWithoutApprovalWhenDismissed() {
+        val first = reviewedRun()
+        val second = first.copy(id = "course-server", role = "server", processId = "543")
+        val console = snapshotConsole()
+        val initial = runtimeSnapshot(listOf(first, second))
+        record(console, initial)
+        val consoles = captureConsoles()
+        select("Sarga Runtime Role", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            assertEquals(
+                listOf("editor · desktop-packaged · process 542", "server · desktop-packaged · process 543"),
+                labels,
+            )
+            labels.last()
+        }
+        val prompts = review(Messages.NO) { interact { snapshotControls.attach() } }
+        assertEmpty(prompts)
+        assertEquals(setOf(first, second), snapshotControls.activeRuns(target).toSet())
+        assertEmpty(consoles)
+    }
+
+    fun testGlobalRerunApprovesOnlyTheSelectedArchivedRole() {
+        val first = reviewedRun()
+        val second = first.copy(id = "course-server", role = "server", processId = "543")
+        val console = snapshotConsole()
+        record(console, runtimeSnapshot(listOf(first, second)))
+        select("Sarga Runtime Role") { labels ->
+            labels.single { it.startsWith("server ·") }
+        }
+        val prompts = review(Messages.NO) { interact { snapshotControls.rerun() } }
+        assertEquals(listOf("Rerun ${second.build.identity} on server · desktop-packaged · process 543?"), prompts)
+        assertEquals(setOf(first, second), snapshotControls.activeRuns(target).toSet())
+    }
+
+    fun testGlobalStopLeavesTheOtherRuntimeRolesAvailableWhenSelectionIsCancelled() {
+        val first = reviewedRun()
+        val second = first.copy(id = "course-server", role = "server", processId = "543")
+        val console = snapshotConsole()
+        record(console, runtimeSnapshot(listOf(first, second)))
+        select("Sarga Runtime Role", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            labels.single { it.startsWith("editor ·") }
+        }
+        val prompts = review(Messages.NO) { interact { snapshotControls.stop() } }
+        assertEmpty(prompts)
+        assertEquals(setOf(first, second), snapshotControls.activeRuns(target).toSet())
+    }
+
+    fun testGlobalInspectionDoesNotOpenViewsForAnUnselectedActiveRole() {
+        val run = reviewedRun()
+        val console = snapshotConsole()
+        record(console, runtimeSnapshot(listOf(run)))
+        val consoles = captureConsoles()
+        select("Sarga Runtime Role", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            labels.single { it.startsWith("editor ·") }
+        }
+        val prompts = review(Messages.NO) { interact { snapshotControls.inspect(null, capture = false) } }
+        assertEmpty(prompts)
+        assertEmpty(consoles)
+    }
+
+    fun testResultsRequiresAnExactRoleAndItsSdkEvidence() {
+        val consoles = captureConsoles()
+        val candidates =
+            listOf(
+                workflow() to "Select the exact Sarga run role.",
+                workflow(run = reviewedRun()) to "Sarga did not report Results for this run role.",
+            )
+        for ((request, message) in candidates) {
+            val issue = interact { runCatching { controls.results(request) }.exceptionOrNull() }
+            assertEquals(message, issue?.message)
+        }
+        assertEmpty(consoles)
+    }
+
+    fun testRuntimeCaptureRejectsAnUnboundActionBeforeInspectingOrPrompting() {
+        val consoles = captureConsoles()
+        val invalid = candidate()
+        val prompts =
+            review(Messages.NO) {
+                val issue =
+                    interact {
+                        runCatching { controls.runtime("game.capture", invalid) }.exceptionOrNull()
+                    }
+                assertEquals("Select the exact Sarga runtime action.", issue?.message)
+            }
+        assertEmpty(prompts)
+        assertEmpty(consoles)
+    }
+
     private fun snapshotConsole(): RunContentDescriptor {
         val consoles = captureConsoles()
         interact { project.service<IntellijEvidenceViews>().console("Archived Course Runtime") }

@@ -5,6 +5,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.codeInsight.daemon.LineMarkerInfo
+import com.intellij.execution.Location
+import com.intellij.execution.PsiLocation
 import com.intellij.execution.RunManager
 import com.intellij.execution.actions.ConfigurationContext
 import com.intellij.execution.executors.DefaultDebugExecutor
@@ -16,6 +18,7 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
@@ -25,6 +28,7 @@ import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.psi.PsiManager
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.CompletableDeferred
@@ -363,6 +367,264 @@ internal class IntellijNativeEntryTest : IntellijSdkPlatformTestCase() {
             }
         }
 
+    fun testAlreadyConfiguredCourseEntryMatchesOnlyItsPinnedSourceAndRole() =
+        withCourse { _, file, editor ->
+            val offered = awaitEntries(file, editor).single { !it.debug && it.entry.entry == ":course-play" }.entry
+            val offset = checkNotNull(offered.source).range.start
+            editor.caretModel.moveToOffset(offset)
+            val context = sourceContext(file, offset, editor)
+            val producer = SargaRunConfigurationProducer()
+            val result = checkNotNull(producer.createConfigurationFromContext(context))
+            val configuration = result.configurationSettings.configuration as SargaRunConfiguration
+            val binding = checkNotNull(configuration.options.selection().binding)
+            for (entry in listOf(
+                binding,
+                binding.copy(target = "retired-course"),
+                binding.copy(module = ":other-project"),
+                binding.copy(entry = ":alternate-entry"),
+                binding.copy(family = IntellijEntryFamily.PLAN),
+                binding.copy(root = URI("file:///other-sarga-workspace/")),
+                binding.copy(source = null),
+                binding.copy(source = offered.source.copy(uri = URI("file:///different/Course.sarga"))),
+                binding.copy(source = offered.source.copy(range = Range(offset + 1, offset + 1))),
+            )) {
+                configuration.options.bind(entry)
+                assertEquals(entry.label, entry == binding, producer.isConfigurationFromContext(configuration, context))
+            }
+            configuration.options.bind(binding)
+            configuration.options.role = "retired-test-role"
+            assertFalse(producer.isConfigurationFromContext(configuration, context))
+            configuration.options.role = ""
+            assertEquals("client", configuration.options.selection().role)
+            assertFalse(producer.isConfigurationFromContext(configuration, context))
+            configuration.options.entryBinding = null
+            assertFalse(producer.isConfigurationFromContext(configuration, context))
+        }
+
+    fun testProjectViewCanReuseTheOneAuthoredEntryWithoutAnEditorDataKey() =
+        withCourse { _, file, editor ->
+            val offered = awaitEntries(file, editor).single { !it.debug && it.entry.entry == ":course-play" }.entry
+            val pin = checkNotNull(offered.source)
+            val producer = SargaRunConfigurationProducer()
+            val context = sourceContext(file, pin.range.start)
+            val result = checkNotNull(producer.createConfigurationFromContext(context))
+            val configuration = result.configurationSettings.configuration as SargaRunConfiguration
+            assertEquals(
+                pin,
+                configuration.options
+                    .selection()
+                    .binding
+                    ?.source,
+            )
+            assertTrue(producer.isConfigurationFromContext(configuration, context))
+            val unrelatedPsi = myFixture.addFileToProject("Notes.txt", "Course planning notes")
+            val unrelated =
+                ConfigurationContext.getFromContext(
+                    SimpleDataContext
+                        .builder()
+                        .add(CommonDataKeys.PROJECT, project)
+                        .add(CommonDataKeys.PSI_ELEMENT, unrelatedPsi)
+                        .build(),
+                )
+            assertNull(producer.createConfigurationFromContext(unrelated))
+            assertFalse(producer.isConfigurationFromContext(configuration, unrelated))
+            val absent =
+                ConfigurationContext.getFromContext(
+                    SimpleDataContext.builder().add(CommonDataKeys.PROJECT, project).build(),
+                )
+            assertFalse(producer.isConfigurationFromContext(configuration, absent))
+        }
+
+    fun testAnUnrelatedEditorAndAnOffEntryCaretKeepOnlyTheSameSingleSdkChoice() =
+        withCourse { _, file, editor ->
+            val offered = awaitEntries(file, editor).single { !it.debug && it.entry.entry == ":course-play" }.entry
+            val pin = checkNotNull(offered.source)
+            val producer = SargaRunConfigurationProducer()
+            val factory = EditorFactory.getInstance()
+            val unrelated = factory.createEditor(factory.createDocument("Unrelated project file"), project)
+            try {
+                for (activeEditor in listOf(unrelated, editor)) {
+                    editor.caretModel.moveToOffset(0)
+                    val context = sourceContext(file, pin.range.start, activeEditor)
+                    val result = checkNotNull(producer.createConfigurationFromContext(context))
+                    val configuration = result.configurationSettings.configuration as SargaRunConfiguration
+                    val selected = configuration.options.selection()
+                    assertEquals(pin, selected.binding?.source)
+                    assertEquals(offered.entry, selected.entry)
+                    assertTrue(producer.isConfigurationFromContext(configuration, context))
+                }
+            } finally {
+                factory.releaseEditor(unrelated)
+            }
+        }
+
+    fun testContextualRunRejectsAnEditedAnchorBeforeFormingATemporaryConfiguration() =
+        withCourse { snapshot, file, editor ->
+            val owner = snapshot.targets.single { it.ref.target == "course" }.ref
+            val uri = Path.of(file.path).toUri()
+            val point = Range(0, 0)
+            val anchor =
+                IntellijActionAnchor(
+                    file,
+                    null,
+                    owner.workspace,
+                    IntellijActionSource(editor.document, editor.document.modificationStamp, point),
+                )
+            val scope = IntellijActionScope(owner.workspace, uri, SourceSpan(uri, 1, point), owner.module, owner)
+            val before = RunManager.getInstance(project).allSettings.toSet()
+            val original = editor.document.text
+            WriteCommandAction.runWriteCommandAction(
+                project,
+            ) { editor.document.insertString(0, "// edited analysis selection\n") }
+            try {
+                val failure =
+                    interact {
+                        runCatching {
+                            project.service<IntellijNativeEntries>().startFromContext(
+                                scope,
+                                IntellijExecutionAction.RUN_GAME,
+                                entryChoice(owner),
+                                anchor,
+                            )
+                        }.exceptionOrNull()
+                    }
+                assertEquals("Select the current Sarga entry in the editor.", failure?.message)
+                assertEquals(before, RunManager.getInstance(project).allSettings.toSet())
+            } finally {
+                WriteCommandAction.runWriteCommandAction(project) { editor.document.setText(original) }
+            }
+        }
+
+    fun testTargetActionsWithoutExactEntryIdentityNeverCreateConfigurations() =
+        withCourse { snapshot, file, editor ->
+            val owner = snapshot.targets.single { it.ref.target == "course" }.ref
+            val uri = Path.of(file.path).toUri()
+            val point = Range(0, 0)
+            val anchor = IntellijActionAnchor(file, null, owner.workspace)
+            val scope = IntellijActionScope(owner.workspace, uri, SourceSpan(uri, 1, point), owner.module, owner)
+            val before = RunManager.getInstance(project).allSettings.toSet()
+            val choice = entryChoice(owner)
+            assertFalse(
+                interact {
+                    project.service<IntellijNativeEntries>().startFromContext(
+                        scope,
+                        IntellijExecutionAction.RUN_GAME,
+                        choice.copy(entryId = null),
+                        anchor,
+                    )
+                },
+            )
+            assertFalse(
+                interact {
+                    project.service<IntellijNativeEntries>().startFromContext(
+                        scope.copy(source = null),
+                        IntellijExecutionAction.RUN_GAME,
+                        choice.copy(target = null),
+                        anchor,
+                    )
+                },
+            )
+            assertFalse(
+                interact {
+                    project.service<IntellijNativeEntries>().startFromContext(
+                        scope,
+                        IntellijExecutionAction.RUN_GAME,
+                        choice.copy(
+                            target = null,
+                            nativeEntryLocation = SourceSpan(uri, editor.document.modificationStamp, point),
+                        ),
+                        anchor,
+                    )
+                },
+            )
+            assertEquals(before, RunManager.getInstance(project).allSettings.toSet())
+        }
+
+    fun testUnsavedSourceEditAtLaunchApprovalStopsTheAuthoredRunBeforeSdkExecution() =
+        withCourse(publishedReceipts = true) { studio, file, editor ->
+            val offered = awaitEntries(file, editor).single { !it.debug && it.entry.entry == ":course-play" }.entry
+            val pin = checkNotNull(offered.source)
+            val target = studio.targets.single { it.ref.target == offered.target }.ref
+            val prepared =
+                interact {
+                    val source =
+                        requests.actionSource(
+                            file,
+                            IntellijActionSource(editor.document, editor.document.modificationStamp, pin.range),
+                        )
+                    val context =
+                        requests.actionContext(
+                            IntellijActionSelection(IntellijActionSubject(source = source), target.workspace),
+                        )
+                    val candidate =
+                        context.actions.single { it.id == "game.run" }.candidates.single {
+                            it.entryId ==
+                                offered.entry
+                        }
+                    checkNotNull(
+                        IntellijRunSelection(
+                            requests,
+                        ).prepareEntry(target, candidate, "desktop-packaged", debug = false),
+                    )
+                }
+            val configuration = configured(offered)
+            configuration.options.bind(offered, prepared)
+            val prompts = mutableListOf<String>()
+            val before = configuration.options.selection()
+            val receipts = interact { readSavedArtefacts(requests, target) }.map { it.ref }.toSet()
+            val exact = receipts.first { it.launch == null && it.receiptId != null }
+            select("Sarga Build Input · project") { labels ->
+                labels.single { it.startsWith("${exact.receiptId} ·") }
+            }
+            val previous =
+                TestDialogManager.setTestDialog { detail ->
+                    prompts += detail
+                    if (detail.startsWith("Run this Sarga selection?")) {
+                        WriteCommandAction.runWriteCommandAction(
+                            project,
+                        ) { editor.document.insertString(0, "// changed during approval\n") }
+                    } else {
+                        assertTrue(detail.contains("Destination · desktop-packaged"))
+                    }
+                    Messages.YES
+                }
+            try {
+                val failure =
+                    interact {
+                        runCatching {
+                            project.service<IntellijNativeEntries>().execute(
+                                configuration,
+                                debug = false,
+                                console = null,
+                            )
+                        }.exceptionOrNull()
+                    }
+                assertEquals("The authored Sarga entry changed during review.", failure?.message)
+                assertEquals(2, prompts.size)
+                assertEquals(before, configuration.options.selection())
+                assertEquals(receipts, interact { readSavedArtefacts(requests, target) }.map { it.ref }.toSet())
+            } finally {
+                TestDialogManager.setTestDialog(previous)
+                FileDocumentManager.getInstance().reloadFromDisk(editor.document)
+            }
+        }
+
+    private fun sourceContext(
+        file: VirtualFile,
+        offset: Int,
+        editor: Editor? = null,
+    ): ConfigurationContext {
+        val psi = checkNotNull(PsiManager.getInstance(project).findFile(file))
+        val data =
+            SimpleDataContext
+                .builder()
+                .add(CommonDataKeys.PROJECT, project)
+                .add(CommonDataKeys.PSI_ELEMENT, checkNotNull(psi.findElementAt(offset)))
+                .add(CommonDataKeys.VIRTUAL_FILE, file)
+        if (editor != null) data.add(CommonDataKeys.EDITOR, editor)
+        return ConfigurationContext.getFromContext(data.build())
+    }
+
     private fun nativeFailure(
         message: String,
         configuration: SargaRunConfiguration,
@@ -421,17 +683,27 @@ internal class IntellijNativeEntryTest : IntellijSdkPlatformTestCase() {
             }
         }
 
-    private fun withCourse(verify: (ProjectSnapshot, VirtualFile, Editor) -> Unit) {
+    private fun withCourse(
+        publishedReceipts: Boolean = false,
+        verify: (ProjectSnapshot, VirtualFile, Editor) -> Unit,
+    ) {
         assertTrue(GraphicsEnvironment.isHeadless())
         val source = environmentPath("SARGA_INTELLIJ_COURSE_PROJECT")
         val scratch = Files.createTempDirectory("sarga-intellij-native-entry-").toRealPath()
         try {
-            copyCourseFixtureWithPlans(source, scratch)
-            val snapshot = importedProject(scratch, "course")
-            val folder = checkNotNull(VfsUtil.findFile(scratch, true))
+            val root = if (publishedReceipts) source else scratch
+            if (publishedReceipts) VfsRootAccess.allowRootAccess(testRootDisposable, root.toString())
+            val snapshot =
+                if (publishedReceipts) {
+                    interact { requests.read { it.openProject(OpenProject(root.toUri())) } }
+                } else {
+                    copyCourseFixtureWithPlans(source, scratch)
+                    importedProject(scratch, "course")
+                }
+            val folder = checkNotNull(VfsUtil.findFile(root, true))
             val file =
                 checkNotNull(
-                    VfsUtil.findFile(scratch.resolve(Path.of("src", "main", "sarga", "example", "Course.sarga")), true),
+                    VfsUtil.findFile(root.resolve(Path.of("src", "main", "sarga", "example", "Course.sarga")), true),
                 )
             ModuleRootModificationUtil.addContentRoot(module, folder)
             try {
