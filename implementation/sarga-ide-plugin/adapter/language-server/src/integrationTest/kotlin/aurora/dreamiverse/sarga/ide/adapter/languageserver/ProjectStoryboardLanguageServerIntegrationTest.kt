@@ -9,6 +9,7 @@ import org.eclipse.lsp4j.InitializedParams
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -124,6 +125,62 @@ class ProjectStoryboardLanguageServerIntegrationTest {
             }
         }
     }
+
+    @Test
+    fun scopesProjectAndModuleMenusToThePublishedStoryboardOwners() {
+        val lotus = Path.of(checkNotNull(System.getenv("SARGA_LSP_LOTUS_PROJECT"))).toRealPath()
+        val designFolder = lotus.resolve("storyboards/art-a01-lotus-ring-design")
+        val productionFolder = lotus.resolve("storyboards/lotus-ring-production")
+        session { server, _ ->
+            server.initialize(initialize(lotus)).get(PROJECT_STORYBOARD_INIT_SECONDS, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+            val graph = value(server.openProject(OpenProject(lotus.toUri())))
+            val design = graph.selected(":art-a01-lotus-ring-design", "storyboards")
+            val production = graph.selected(":lotus-ring-production", "storyboards")
+            assertEquals(production, value(server.selectTarget(production)).ref)
+
+            fun menu(path: Path): ActionContextResult {
+                val subject = ActionContextSubject(resource = path.toUri())
+                return value(server.actionContext(ActionContextSelection(subject, graph.workspace)))
+            }
+
+            val root = menu(lotus)
+            assertEquals(graph.workspace, root.scope.workspace)
+            assertEquals(":", root.scope.module)
+            assertEquals(production, root.scope.preferredTarget)
+            assertEquals(setOf(design, production), storyboardTargets(root))
+            assertTrue(root.actions.any { it.id == "project.new" })
+            assertTrue(root.actions.any { it.id == "project.add-module" })
+
+            val declared = menu(lotus.resolve("sarga.project.json"))
+            assertEquals(setOf(design, production), storyboardTargets(declared))
+            assertFalse(declared.actions.any { it.id == "project.new" })
+
+            val productionMenu = menu(productionFolder)
+            assertEquals(production.module, productionMenu.scope.module)
+            assertEquals(production, productionMenu.scope.preferredTarget)
+            assertEquals(setOf(production), storyboardTargets(productionMenu))
+            assertTrue(productionMenu.actions.any { it.id == "project.add-submodule" })
+
+            val designMenu = menu(designFolder)
+            assertEquals(design.module, designMenu.scope.module)
+            assertNull(designMenu.scope.preferredTarget)
+            assertEquals(setOf(design), storyboardTargets(designMenu))
+            val inspect =
+                designMenu.actions
+                    .single { it.id == "project.inspect" }
+                    .candidates
+                    .single()
+            assertEquals(design, inspect.target)
+        }
+    }
+
+    private fun storyboardTargets(menu: ActionContextResult): Set<TargetRef> =
+        menu.actions
+            .single { it.id == "storyboard.gallery" }
+            .candidates
+            .mapNotNull { it.target }
+            .toSet()
 
     private fun ProjectSnapshot.selected(
         module: String,
