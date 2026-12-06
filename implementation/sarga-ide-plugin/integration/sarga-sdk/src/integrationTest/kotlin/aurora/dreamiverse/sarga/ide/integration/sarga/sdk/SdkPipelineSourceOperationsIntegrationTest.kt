@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineConversionSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceFormat
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -55,6 +56,10 @@ class SdkPipelineSourceOperationsIntegrationTest {
             assertNull(converted.receiptId)
             assertEquals(digest(output), converted.identity)
             assertTrue(Files.readString(output).contains("example.acting.preview"))
+            if (PipelineSourceAction.VALIDATE in sources.sourceActions) {
+                val convertedSource = PipelineSourceSelection(output.toUri(), converted.identity)
+                assertTrue(value(sources.validateSource(convertedSource)).none { it.severity == "error" })
+            }
             assertEquals(input.contentDigest, digest(source))
 
             Files.writeString(source, "\n", APPEND)
@@ -79,6 +84,14 @@ class SdkPipelineSourceOperationsIntegrationTest {
             val result = sources.validateSource(input)
             if (supportsValidation) {
                 assertTrue(value(result).none { it.severity == "error" })
+                val invalid = Files.writeString(source.resolveSibling("invalid.yaml"), "schema_version: [\n")
+                val selection = PipelineSourceSelection(invalid.toUri(), digest(invalid))
+                val rejected = sources.validateSource(selection) as Result.Failure
+                val diagnostic = rejected.diagnostics.single()
+                assertEquals("sdk.command", diagnostic.code)
+                assertTrue(diagnostic.message.contains("Invalid YAML"))
+                assertTrue(diagnostic.message.contains("invalid.yaml:2:1"))
+                assertEquals(selection.contentDigest, digest(invalid))
             } else {
                 assertEquals("sdk.unsupported", failure(result))
             }
