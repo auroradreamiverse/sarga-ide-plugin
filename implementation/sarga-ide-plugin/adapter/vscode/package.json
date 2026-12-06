@@ -162,7 +162,8 @@
   "scripts": {
     "compile": "tsc -p tsconfig.json",
     "test:unit": "node --test out/test/AdapterCoreUnitTest.js",
-    "test:host": "env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET XDG_SESSION_TYPE=x11 xvfb-run -a node out/test/runHost.js"
+    "test:integration": "node --test --test-timeout=30000 out/test/WorkflowRequestsIntegrationTest.js",
+    "verify:vsix": "env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET XDG_SESSION_TYPE=x11 xvfb-run -a node out/test/runHost.js"
   },
   "dependencies": {
     "vscode-languageclient": "9.0.1"
@@ -172,6 +173,7 @@
     "@types/vscode": "1.95.0",
     "@vscode/test-electron": "2.5.2",
     "@vscode/vsce": "3.9.2",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "vscode-jsonrpc": "8.2.0"
   }
 }

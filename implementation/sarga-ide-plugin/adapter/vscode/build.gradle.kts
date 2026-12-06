@@ -118,12 +118,22 @@ val test =
     }
 tasks.check { dependsOn(test) }
 tasks.register<Exec>("integrationTest") {
-    if (providers.environmentVariable("SARGA_VSCODE_VSIX").isPresent) {
-        dependsOn(compileTypeScript)
-    } else {
-        dependsOn(installExtensionDependencies)
-    }
+    group = "verification"
+    description = "Run local Node integration tests against the language server."
+    dependsOn(compileTypeScript, "${languageServer.path}:installDist")
+    environment(
+        "SARGA_TEST_LSP_LIB",
+        languageServer.layout.buildDirectory.dir("install/${languageServer.name}/lib").get().asFile,
+    )
     workingDir(adapterRoot)
-    commandLine(npm, "run", "test:host")
+    commandLine(npm, "run", "test:integration")
+}
+
+tasks.register<Exec>("verifyVsix") {
+    group = "verification"
+    description = "Install and verify a supplied VSIX in an isolated editor profile."
+    dependsOn(compileTypeScript)
+    workingDir(adapterRoot)
+    commandLine(npm, "run", "verify:vsix")
 }
 tasks.clean { delete("out") }

@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import { LanguageClient, ProgressType } from "vscode-languageclient/node";
-import { ActionGrant, Diagnostic, OperationProgress, WorkflowReply, WorkspaceRef } from "./SargaProtocol";
+import { ActionGrant, Diagnostic, OperationProgress, WorkspaceRef } from "./SargaProtocol";
+import { requestWorkflow } from "./WorkflowRequests";
+
+export { diagnosticMessage } from "./WorkflowRequests";
 
 export class SargaRequests {
     private readonly active = new Map<string, { readonly id: string; readonly title: string; readonly stage: string }>();
@@ -10,8 +13,8 @@ export class SargaRequests {
         private readonly output: vscode.LogOutputChannel,
     ) {}
 
-    async read<T>(method: string, selection: unknown, cancellation?: vscode.CancellationToken): Promise<T> {
-        return this.value(await this.client.sendRequest<WorkflowReply<T>>(method, selection, cancellation));
+    read<T>(method: string, selection: unknown, cancellation?: vscode.CancellationToken): Promise<T> {
+        return requestWorkflow(this.client, method, selection, diagnostics => this.log(diagnostics), cancellation);
     }
 
     run<T>(
@@ -41,8 +44,8 @@ export class SargaRequests {
                 observe?.(update);
             });
             try {
-                const reply = await this.client.sendRequest<WorkflowReply<T>>(method, { input: selection, progressToken }, combined.token);
-                return this.value(reply);
+                return await requestWorkflow<T>(this.client, method, { input: selection, progressToken },
+                    diagnostics => this.log(diagnostics), combined.token);
             } catch (failure) {
                 if (combined.token.isCancellationRequested) throw new vscode.CancellationError();
                 throw failure;
@@ -80,15 +83,6 @@ export class SargaRequests {
         });
     }
 
-    private value<T>(reply: WorkflowReply<T>): T {
-        this.log(reply.diagnostics);
-        if (reply.value === undefined || reply.value === null) {
-            throw new Error(diagnosticMessage(reply.diagnostics) ||
-                "The Sarga server returned no result.");
-        }
-        return reply.value;
-    }
-
     private log(diagnostics: readonly Diagnostic[]): void {
         for (const diagnostic of diagnostics) {
             const message = `${diagnostic.code}: ${diagnostic.message}`;
@@ -96,10 +90,6 @@ export class SargaRequests {
             else this.output.info(message);
         }
     }
-}
-
-export function diagnosticMessage(diagnostics: readonly Diagnostic[]): string {
-    return diagnostics.map(item => `${item.code}: ${item.message}`).join("\n");
 }
 
 export async function reviewGrant(

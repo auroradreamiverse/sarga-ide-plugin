@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
+import type { ActionContextResult, ActionContextSelection, ContextualActionCandidate } from "../src/ActionContextProtocol";
 import { linkedUnrealAssetPipeline, nativeAssetStages } from "../src/AssetPipeline";
 import type { AssetRecipe, AssetView, PipelineGraph, PipelineSlot } from "../src/CreativeProtocol";
 import { OperationPhase } from "../src/SargaProtocol";
@@ -277,6 +278,87 @@ test("uses the SDK entry, role and source pin when populating native Run and Deb
         { ...saved, buildEnvironment: { platform: "macos", architecture: "arm64", profile: "editor", toolchain: "unreal" } },
         { ...saved, buildEnvironment: { platform: "windows", architecture: "x64", profile: "editor", toolchain: "unreal" } }), false);
 
+});
+
+test("keeps plan and operation entry choices in the requested run or debug mode", () => {
+    const selection: ActionContextSelection = { workspace: target.workspace, subject: { target } };
+    const build: BuildAction = {
+        id: "plan-archive", variant: "development", roles: ["main"],
+        platform: "macos", architecture: "arm64", profile: "desktop", toolchain: "verified-jdk",
+        inputRevision: "beacon-source-reviewed", stages: ["compile"], prerequisites: [],
+        selectionFingerprint: "beacon-plan-review",
+    };
+    const plan: ContextualActionCandidate = {
+        label: "Preview the course plan", target, entryId: ":course-preview", role: "main",
+        buildAction: build, requiresGradlePreparation: false,
+    };
+    const operation: ContextualActionCandidate = {
+        label: "Render the preview frame", target, entryId: ":render-preview",
+        requiresGradlePreparation: false,
+    };
+    const issue = { code: "sdk.unavailable", message: "Editor target requires setup", severity: "error" };
+    const context: ActionContextResult = {
+        scope: { workspace: target.workspace },
+        actions: [
+            { id: "source.build-run-entry", label: "Build and Run This Entry", candidates: [
+                plan, { ...plan, target: undefined }, { ...plan, entryId: undefined },
+            ] },
+            { id: "source.debug-entry", label: "Debug This Entry", candidates: [plan] },
+            { id: "source.run-declared-operation", label: "Run Declared Operation", candidates: [operation] },
+            { id: "game.run", label: "Run Game", candidates: [plan], diagnostic: issue },
+        ],
+    };
+    const run = runEntries(context, selection, "run");
+    const debug = runEntries(context, selection, "debug");
+    assert.deepEqual(run.map(choice => [choice.reference.family, choice.reference.entry]), [
+        ["plan", ":course-preview"], ["operation", ":render-preview"],
+    ]);
+    assert.deepEqual(run[0].reference.buildEnvironment, {
+        platform: build.platform, architecture: build.architecture, profile: build.profile, toolchain: build.toolchain,
+    });
+    assert.equal(run[0].reference.action, build.id);
+    assert.equal(run[0].reference.variant, build.variant);
+    assert.equal(run[1].reference.buildEnvironment, undefined);
+    assert.deepEqual(debug.map(choice => choice.invocation.action.id), ["source.debug-entry"]);
+    assert.equal(debug[0].invocation.selection, selection);
+    assert.equal(debug[0].invocation.scope, context.scope);
+});
+
+test("saved entry reconciliation checks the owning module, route and native build action", () => {
+    const reference = {
+        root: target.workspace.root, module: ":level", target: target.target, entry: ":course-play",
+        role: "editor", action: "unreal-package-course", variant: "development", family: "game" as const,
+        buildEnvironment: { platform: "macos", architecture: "arm64", profile: "editor", toolchain: "unreal" },
+    };
+    assert.ok(sameRunEntry(reference, { ...reference, buildEnvironment: { ...reference.buildEnvironment } }));
+    for (const change of [
+        { module: ":menu" },
+        { target: "lighting" },
+        { family: "plan" as const },
+        { action: "unreal-compile-course" },
+        { buildEnvironment: { ...reference.buildEnvironment, profile: "standalone" } },
+    ]) {
+        assert.equal(sameRunEntry(reference, { ...reference, ...change }), false);
+    }
+});
+
+test("rechecks the reviewed input revision when choosing a local plan launch", () => {
+    const reviewed: BuildAction = {
+        id: "plan-archive", variant: "development", roles: ["main", "server"],
+        platform: "macos", architecture: "arm64", profile: "desktop", toolchain: "verified-jdk",
+        inputRevision: "beacon-source-reviewed", stages: ["compile"], prerequisites: [],
+        selectionFingerprint: "beacon-plan-review",
+    };
+    const local: RunDestination = {
+        id: "local-desktop", kind: "local-desktop", platform: "macos", version: "21", architecture: "arm64",
+        capabilities: { available: ["run"], unavailable: {}, revision: "desktop-jvm-21" },
+        launchFormats: ["sarga-plan-archive"], readiness: [], acceptsArguments: true, prerequisites: [],
+    };
+    const bound = { ...reviewed, selectionFingerprint: "beacon-plan-destination-review" };
+    assert.ok(matchesLaunchBuild(bound, local, { role: "server" }, reviewed));
+    assert.equal(matchesLaunchBuild(bound, local, { role: "editor" }, reviewed), false);
+    assert.equal(matchesLaunchBuild({ ...bound, inputRevision: "beacon-source-edited" }, local, { role: "server" }, reviewed), false);
+    assert.equal(selectRole({ label: "Server role", role: "server", requiresGradlePreparation: false }), "server");
 });
 
 test("keeps each SDK launch argument verbatim, including an argument containing spaces", () => {

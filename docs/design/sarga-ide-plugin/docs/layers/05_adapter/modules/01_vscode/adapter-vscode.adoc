@@ -406,9 +406,13 @@ Use the editor's active source target when dispatching native commands. Native C
 
 `extractGrammars` checks the manifest digests and extracts the Kotlin and Java TextMate grammars. `stageExtension` adds the compiled host, grammar licenses and both Kotlin server distributions. `packageVsix` uses the lockfile's production dependencies. `serverCommand` launches Java with explicit arguments and resolves it from the `sarga.javaHome` machine setting, `JAVA_HOME` or the executable search path.
 
-The adapter unit tests run under Node.js. They verify that import and reimport select the exact retained asset output, that receipt pagination rejects a changed inventory or repeated cursor, and that test reporting preserves assertions, evidence, and retry details while distinguishing failed assertions from infrastructure errors.
+=== Automated adapter testing
 
-The editor integration tests start VS Code on an isolated Xvfb display with a temporary profile and separate Kotlin and Java project folders. They check activation, initial grammar selection, and the scope of a dialect change. The runtime view checks use the real workbench to reopen a current receipt, inspect an observed entity at its exact checkpoint, and reject captures when a reviewable SDK checkpoint is missing. Those checks use fixed SDK replies at the request boundary.
+The adapter's `test` and `integrationTest` tasks run locally under Node.js. Unit tests cover retained asset selection, receipt pagination, test outcomes and run configuration identity. Integration tests use the local Kotlin language server over stdio. They verify Kotlin and Java project discovery, clicked-resource ownership, refreshed dialects, and typed diagnostics for stale or invalid requests. The production request binding passes a single request object and adds the cancellation token only when one is present. The coverage gate uses these unit and integration suites and requires at least 90% line, branch, statement and function coverage.
+
+=== Editor verification
+
+Delivery verifies the tested archive in local VS Code and exercises LotusRing. The explicit `verifyVsix` task checks a supplied archive in an isolated editor profile during authorized release verification. Editor checks cover activation, grammar selection and the scope of a dialect change. The runtime view checks reopen a current receipt, inspect an observed entity at its exact checkpoint, and reject captures when a reviewable SDK checkpoint is missing. Those checks use fixed SDK replies at the request boundary.
 
 The Test Explorer checks run in a normal isolated workbench on the same virtual display. They discover cases from a selected build receipt, approve the SDK-advertised test cell, display its failure, reopen its saved matrix through a fresh controller, and refresh the tree when the target revision changes. The run and debug checks verify the reviewed build, selected role, and destination. The packaged debugger receives the approved attach request, and the Stop command sends the exact selected run. The fixtures supply SDK replies at the request boundary.
 

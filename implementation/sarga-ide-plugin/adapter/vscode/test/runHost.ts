@@ -11,6 +11,9 @@ const execute = promisify(execFile);
 const supportedEditor = "1.145.3";
 
 async function main(): Promise<void> {
+    const vsix = process.env.SARGA_VSCODE_VSIX;
+    if (!vsix) throw new Error("Set SARGA_VSCODE_VSIX to the archive under verification.");
+    await access(vsix);
     const vscodeExecutablePath = process.env.SARGA_VSCODE_EXECUTABLE ?? await downloadedEditor();
     const profile = await realpath(await mkdtemp(join(tmpdir(), "sarga-vscode-host-")));
     try {
@@ -40,23 +43,19 @@ async function main(): Promise<void> {
             "workbench.startupEditor": "none",
         }));
         const isolated = ["--user-data-dir", user, "--extensions-dir", extensions];
-        const vsix = process.env.SARGA_VSCODE_VSIX;
-        let extension = resolve("build/extension");
-        if (vsix) {
-            const [cli, ...arguments_] = resolveCliArgsFromVSCodeExecutablePath(vscodeExecutablePath, {
-                reuseMachineInstall: true,
-            });
-            const outcome = await execute(cli, [...arguments_, ...isolated, "--install-extension", vsix, "--force"], {
-                env: { ...process.env, DONT_PROMPT_WSL_INSTALL: "1" },
-                timeout: 60_000,
-            });
-            console.log(outcome.stdout.trim());
-            const installed = (await readdir(extensions, { withFileTypes: true })).filter(
-                entry => entry.isDirectory() && entry.name.startsWith("auroradreamiverse.sarga-ide-plugin-")
-            );
-            if (installed.length !== 1) throw new Error("Expected one installed Sarga VSIX.");
-            extension = join(extensions, installed[0].name);
-        }
+        const [cli, ...arguments_] = resolveCliArgsFromVSCodeExecutablePath(vscodeExecutablePath, {
+            reuseMachineInstall: true,
+        });
+        const outcome = await execute(cli, [...arguments_, ...isolated, "--install-extension", vsix, "--force"], {
+            env: { ...process.env, DONT_PROMPT_WSL_INSTALL: "1" },
+            timeout: 60_000,
+        });
+        console.log(outcome.stdout.trim());
+        const installed = (await readdir(extensions, { withFileTypes: true })).filter(
+            entry => entry.isDirectory() && entry.name.startsWith("auroradreamiverse.sarga-ide-plugin-")
+        );
+        if (installed.length !== 1) throw new Error("Expected one installed Sarga VSIX.");
+        const extension = join(extensions, installed[0].name);
         await runTests({
             vscodeExecutablePath,
             extensionDevelopmentPath: extension,
