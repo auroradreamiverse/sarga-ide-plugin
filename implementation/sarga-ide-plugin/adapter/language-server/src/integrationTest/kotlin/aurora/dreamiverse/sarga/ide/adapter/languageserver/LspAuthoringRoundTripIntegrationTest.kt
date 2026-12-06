@@ -689,13 +689,26 @@ class LspAuthoringRoundTripIntegrationTest {
                 assertEquals(listOf("shadeValue"), called.map { it.to.name })
 
                 val original = selected.data
-                val withoutSymbol = Gson().toJsonTree(original).asJsonObject.apply { remove("symbolId") }
-                val withoutUri = Gson().toJsonTree(original).asJsonObject.apply { remove("uri") }
+                val anchor = Gson().toJsonTree(original).asJsonObject
+                val withoutSymbol = anchor.deepCopy().apply { remove("symbolId") }
+                val withoutUri = anchor.deepCopy().apply { remove("uri") }
+                val blankUri = anchor.deepCopy().apply { addProperty("uri", " ") }
+                val legacyAnchor = listOf("shadeValue", SOURCE_VERSION)
                 val incoming = CallHierarchyIncomingCallsParams(selected)
-                for (incomplete in listOf(withoutSymbol, withoutUri)) {
+                for (incomplete in listOf(withoutSymbol, withoutUri, blankUri, legacyAnchor)) {
                     selected.data = incomplete
                     assertTrue(await(service.callHierarchyIncomingCalls(incoming)).isEmpty())
                 }
+                selected.data =
+                    anchor.deepCopy().apply {
+                        getAsJsonObject("target").addProperty("graphFingerprint", "earlier-call-graph")
+                    }
+                val oldGraph =
+                    assertThrows(ExecutionException::class.java) {
+                        await(service.callHierarchyIncomingCalls(incoming))
+                    }
+                val graphError = assertInstanceOf(ResponseErrorException::class.java, oldGraph.cause)
+                assertEquals(ResponseErrorCode.ContentModified.value, graphError.responseError.code)
                 selected.data = original
 
                 val changed = TextDocumentContentChangeEvent(source + "\n")
@@ -935,15 +948,41 @@ class LspAuthoringRoundTripIntegrationTest {
             pending: CodeAction,
         ) {
             val review = Gson().toJsonTree(pending.data).asJsonObject
+            val foreign =
+                CodeAction("Import an external symbol").apply {
+                    kind = CodeActionKind.QuickFix
+                    data = review
+                }
+            val passedThrough = await(service.resolveCodeAction(foreign))
+            assertEquals(foreign.kind, passedThrough.kind)
+            assertEquals(review, Gson().toJsonTree(passedThrough.data))
+            assertNull(passedThrough.edit)
             for (field in listOf("uri", "previewRevision")) {
-                val incomplete = review.deepCopy().apply { remove(field) }
-                val request =
-                    CodeAction(pending.title).apply {
-                        kind = pending.kind
-                        data = incomplete
-                    }
-                assertNull(await(service.resolveCodeAction(request)).edit)
+                val missing = review.deepCopy().apply { remove(field) }
+                val blank = review.deepCopy().apply { addProperty(field, " ") }
+                for (incomplete in listOf(missing, blank)) {
+                    assertUnresolvedReview(service, pending, incomplete)
+                }
             }
+            assertUnresolvedReview(service, pending, listOf("externalCodeAction", SOURCE_VERSION))
+            val invalidUri = review.deepCopy().apply { addProperty("uri", "file:%") }
+            assertUnresolvedReview(service, pending, invalidUri)
+        }
+
+        private fun assertUnresolvedReview(
+            service: TextDocumentService,
+            pending: CodeAction,
+            review: Any,
+        ) {
+            val request =
+                CodeAction(pending.title).apply {
+                    kind = pending.kind
+                    data = review
+                }
+            val returned = await(service.resolveCodeAction(request))
+            assertEquals(request.kind, returned.kind)
+            assertEquals(Gson().toJsonTree(review), Gson().toJsonTree(returned.data))
+            assertNull(returned.edit)
         }
 
         private fun assertChangedReviewIsRefused(

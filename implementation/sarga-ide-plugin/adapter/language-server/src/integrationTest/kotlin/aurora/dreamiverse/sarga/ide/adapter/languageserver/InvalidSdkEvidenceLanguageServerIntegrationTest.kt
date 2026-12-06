@@ -141,6 +141,67 @@ class InvalidSdkEvidenceLanguageServerIntegrationTest {
         }
 
     @Test
+    fun dropsUnverifiableWorkspaceSymbolsAndRejectsAnInconsistentPageRevision() =
+        withNavigation { service, navigation, _, _ ->
+            val request = WorkspaceSymbolParams("reviewThumbnail")
+            navigation.change = { query, page ->
+                if (query.action == "workspaceSymbols") {
+                    val actual = page.items.single { it.label == "reviewThumbnail" }
+                    val missing = actual.source.copy(uri = actual.source.uri.resolve("UnlistedThumbnail.sarga"))
+                    page.copy(items = page.items + actual.copy(label = "previousShot", source = missing))
+                } else {
+                    page
+                }
+            }
+            val projected = service.workspaceSymbols(request).get(RESPONSE_SECONDS, TimeUnit.SECONDS)
+            val names = projected.map({ matches -> matches.map { it.name } }, { matches -> matches.map { it.name } })
+            assertEquals(listOf("reviewThumbnail"), names)
+
+            navigation.change = { query, page ->
+                if (query.action != "workspaceSymbols") {
+                    page
+                } else if (query.cursor == null) {
+                    page.copy(next = "another-workspace-symbol-page")
+                } else {
+                    page.copy(revision = "later-symbol-revision")
+                }
+            }
+            assertContentModified(service.workspaceSymbols(request))
+        }
+
+    @Test
+    fun rejectsWorkspaceSymbolsIfTheProjectClosesAfterTheSdkResponds() {
+        val project = scaffoldAuthoringProject(sandbox).toRealPath()
+        val path = project.resolve("src/main/sarga/example/Main.sarga")
+        val uri = path.toUri().toString()
+        val saved = Files.readString(path)
+        val source = "package example\nfun exposureForPreview() = 32\n"
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project) {}.use { workspaces ->
+                selectProject(project, clients, workspaces)
+                val editor = Editor()
+                val response = NavigationEvidence(clients.authoring)
+                response.change = { query, page ->
+                    if (query.action == "workspaceSymbols") {
+                        assertTrue(page.items.any { it.label == "exposureForPreview" })
+                        workspaces.remove(project.toUri())
+                    }
+                    page
+                }
+                SargaTextDocumentService(response, workspaces, Runnable::run) { editor }.use { service ->
+                    service.didOpen(DidOpenTextDocumentParams(TextDocumentItem(uri, "sarga-kotlin", 1, source)))
+                    assertEquals(1, editor.diagnostics.next().version)
+                    val request = WorkspaceSymbolParams("exposureForPreview")
+                    assertContentModified(service.workspaceSymbols(request))
+                    val closed = service.workspaceSymbols(request).get(RESPONSE_SECONDS, TimeUnit.SECONDS)
+                    assertTrue(closed.map({ it.isEmpty() }, { it.isEmpty() }))
+                    assertEquals(saved, Files.readString(path))
+                }
+            }
+        }
+    }
+
+    @Test
     fun rejectsCallLocationsOutsideTheSourceRevisionThatOwnsTheInvocation() =
         withNavigation { service, navigation, call, source ->
             val changes: List<(SourceSpan) -> SourceSpan> =

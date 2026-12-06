@@ -13,9 +13,11 @@ import com.google.gson.JsonObject
 import org.eclipse.lsp4j.CodeActionContext
 import org.eclipse.lsp4j.CodeActionKind
 import org.eclipse.lsp4j.CodeActionParams
+import org.eclipse.lsp4j.CompletionParams
 import org.eclipse.lsp4j.DidCloseTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.InitializedParams
+import org.eclipse.lsp4j.InsertTextFormat
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextDocumentIdentifier
@@ -32,6 +34,114 @@ import java.util.concurrent.TimeUnit
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range as SourceRange
 
 class CourseDeliveryLanguageServerIntegrationTest {
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    fun keepsQuickFixesOnTheSelectedUnrealDiagnostic() {
+        withPublishedCourse { server, editor, course ->
+            val file = course.resolve("src/main/sarga/example/Course.sarga")
+            val saved = Files.readString(file)
+            val source =
+                "package example\n\nfun makeTarget(): UnrealTargetSpec? = null\n" +
+                    "fun makeProject(): UnrealProjectApi? = null\n"
+            val document = TextDocumentIdentifier(file.toUri().toString())
+            val version = 21
+            server.textDocumentService.didOpen(
+                DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", version, source)),
+            )
+            assertEquals(version, editor.diagnostics.next().version)
+
+            for ((line, type) in listOf(2 to "UnrealTargetSpec", 3 to "UnrealProjectApi")) {
+                val column = source.lineSequence().elementAt(line).indexOf(type)
+                val selected = Range(Position(line, column), Position(line, column + type.length))
+                val onlyFixes = CodeActionContext(emptyList(), listOf(CodeActionKind.QuickFix))
+                val request = CodeActionParams(document, selected, onlyFixes)
+                val fix =
+                    server.textDocumentService
+                        .codeAction(
+                            request,
+                        ).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                        .single()
+                        .right
+                assertEquals(CodeActionKind.QuickFix, fix.kind)
+                assertEquals(selected, fix.diagnostics.single().range)
+                val edit =
+                    fix.edit.documentChanges
+                        .single()
+                        .left
+                assertEquals(version, edit.textDocument.version)
+                assertEquals(document.uri, edit.textDocument.uri)
+                val imports = edit.edits.map { it.left.newText }.joinToString("\n")
+                assertTrue("import aurora.dreamiverse.sarga.authoring.unreal.core.$type" in imports)
+                val other = if (line == 2) "UnrealProjectApi" else "UnrealTargetSpec"
+                assertTrue(other !in imports)
+            }
+            val clear = CodeActionContext(emptyList(), listOf(CodeActionKind.QuickFix))
+            val outside = CodeActionParams(document, Range(Position(0, 0), Position(0, 4)), clear)
+            assertTrue(
+                server.textDocumentService
+                    .codeAction(outside)
+                    .get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    .isEmpty(),
+            )
+            assertEquals(saved, Files.readString(file))
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    fun keepsNativeUnrealCompletionOnItsExactReceiverAndEditorRange() {
+        withPublishedCourse { server, editor, course ->
+            val file = course.resolve("src/main/sarga/example/Course.sarga")
+            val saved = Files.readString(file)
+            val name = "createMap"
+            val line = "fun makeWorld(world: UnrealWorldApi) = world.$name"
+            val worldImport = "import aurora.dreamiverse.sarga.authoring.unreal.core.UnrealWorldApi"
+            val source = "package example\n\n$worldImport\n\n$line\n"
+            val document = TextDocumentIdentifier(file.toUri().toString())
+            val service = server.textDocumentService
+            val open = TextDocumentItem(document.uri, "sarga-kotlin", 22, source)
+            service.didOpen(DidOpenTextDocumentParams(open))
+            assertEquals(open.version, editor.diagnostics.next().version)
+            val start = line.indexOf(name)
+            val location = Position(4, start + "crea".length)
+            val reply =
+                service
+                    .completion(
+                        CompletionParams(document, location),
+                    ).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val item =
+                reply.right.items.single {
+                    it.label == name && it.insertTextFormat == InsertTextFormat.PlainText
+                }
+            val replacement = checkNotNull(item.textEdit?.left)
+            assertEquals(Position(location.line, start), replacement.range.start)
+            assertEquals(location.line, replacement.range.end.line)
+            assertTrue(replacement.range.end.character in location.character..line.length)
+            assertTrue(replacement.newText.startsWith(name))
+            val resolved = service.resolveCompletionItem(item).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            assertEquals(replacement, resolved.textEdit?.left)
+            assertEquals(saved, Files.readString(file))
+        }
+    }
+
+    private fun withPublishedCourse(exercise: (TestServer, Editor, Path) -> Unit) {
+        val course = Path.of(checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_PROJECT"))).toRealPath()
+        session { server, editor ->
+            val parameters =
+                initialize(course).apply {
+                    capabilities =
+                        authoringCapabilities(supportsVersionedEdits = true)
+                }
+            server.initialize(parameters).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+            val opened =
+                value(server.openProject(OpenProject(course.toUri())).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            val target = opened.targets.single { it.ref.target == "course" }.ref
+            value(server.selectTarget(target).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            exercise(server, editor, course)
+        }
+    }
+
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_LSP_COURSE_PROJECT", matches = ".+")
     @EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
