@@ -2,6 +2,8 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.codeInsight.daemon.LineMarkerInfo
 import com.intellij.execution.RunManager
 import com.intellij.execution.actions.ConfigurationContext
@@ -30,6 +32,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.jdom.Element
 import java.awt.GraphicsEnvironment
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -169,6 +172,160 @@ internal class IntellijNativeEntryTest : IntellijSdkPlatformTestCase() {
             assertEquals(saved, reopened.options.selection())
             assertEquals(before, interact { readSavedArtefacts(requests, target) }.map { it.ref }.toSet())
         }
+
+    fun testChangingTheSavedTargetCannotReuseTheOriginalEntryBinding() {
+        val configuration = configured(courseReference(URI("file:///course/")))
+        configuration.options.target = "dedicated-server"
+        nativeFailure(
+            "Select the current Sarga entry. The saved configuration belongs to a different target or declaration.",
+            configuration,
+        )
+    }
+
+    fun testChangingTheSavedEntryCannotReuseAnOtherwiseMatchingBinding() {
+        val configuration = configured(courseReference(URI("file:///course/")))
+        configuration.options.entry = ":other-entry"
+        nativeFailure(
+            "Select the current Sarga entry. The saved configuration belongs to a different target or declaration.",
+            configuration,
+        )
+    }
+
+    fun testSavedRunRejectsARemoteWorkspaceUriBeforeRequestingTheSdk() {
+        val configuration = configured(courseReference(URI("sarga://projects/course")))
+        nativeFailure("Select a local Sarga workspace or source file.", configuration)
+    }
+
+    fun testSavedRunExplainsWhenItsWorkspaceDirectoryNoLongerExists() {
+        val directory = Files.createTempDirectory("sarga-intellij-removed-workspace-").toRealPath()
+        val path = directory.toUri()
+        Files.delete(directory)
+        val configuration = configured(courseReference(path))
+        nativeFailure("The saved Sarga source or workspace is unavailable.", configuration)
+    }
+
+    fun testSavedRunRejectsAnExistingWorkspaceOutsideTheOpenIntellijProject() {
+        val directory = Files.createTempDirectory("sarga-intellij-unopened-workspace-").toRealPath()
+        try {
+            val configuration = configured(courseReference(directory.toUri()))
+            nativeFailure("Open the IntelliJ project that owns this Sarga configuration.", configuration)
+        } finally {
+            Files.delete(directory)
+        }
+    }
+
+    fun testSavedRunReportsWhenTheInstalledSdkNoLongerListsItsTarget() =
+        withCourse { snapshot, _, _ ->
+            val owner = snapshot.targets.single { it.ref.target == "course" }.ref
+            val configuration = configured(courseReference(owner.workspace.root).copy(target = "retired-course"))
+            nativeFailure("The saved Sarga target is no longer available.", configuration)
+        }
+
+    fun testSavedRunRejectsSourceFromOutsideItsOwningWorkspace() =
+        withCourse { snapshot, _, _ ->
+            val owner = snapshot.targets.single { it.ref.target == "course" }.ref
+            val external = Files.createTempFile("sarga-intellij-other-project-", ".sarga").toRealPath()
+            val source = """val entry = "outside-course""""
+            Files.writeString(external, source)
+            try {
+                val pin = IntellijRunSourcePin.from(external.toUri(), source, Range(0, 0))
+                val configuration =
+                    configured(courseReference(owner.workspace.root).copy(module = owner.module, source = pin))
+                nativeFailure("The authored entry no longer belongs to the saved Sarga project.", configuration)
+            } finally {
+                Files.delete(external)
+            }
+        }
+
+    fun testSavedRunRequiresUnsavedAuthoredChangesToBeSavedBeforeReopening() =
+        withCourse { snapshot, file, editor ->
+            val owner = snapshot.targets.single { it.ref.target == "course" }.ref
+            val uri = Path.of(file.path).toUri()
+            val original = editor.document.text
+            val pin = IntellijRunSourcePin.from(uri, original, Range(0, 0))
+            val configuration =
+                configured(courseReference(owner.workspace.root).copy(module = owner.module, source = pin))
+            WriteCommandAction.runWriteCommandAction(project) { editor.document.insertString(0, "// unsaved change\n") }
+            try {
+                nativeFailure("Save the authored Sarga source first.", configuration)
+                assertEquals(original, Files.readString(Path.of(uri)))
+            } finally {
+                WriteCommandAction.runWriteCommandAction(project) { editor.document.setText(original) }
+            }
+        }
+
+    fun testSourceMenuRejectsAnUnsavedEntryBeforeCreatingARunConfiguration() =
+        withCourse { snapshot, file, editor ->
+            val owner = snapshot.targets.single { it.ref.target == "course" }.ref
+            val uri = Path.of(file.path).toUri()
+            val point = Range(0, 0)
+            val manager = RunManager.getInstance(project)
+            val configurations = manager.allSettings.toList()
+            val original = editor.document.text
+            WriteCommandAction.runWriteCommandAction(project) { editor.document.insertString(0, "// unsaved entry\n") }
+            try {
+                val source = IntellijActionSource(editor.document, editor.document.modificationStamp, point)
+                val anchor = IntellijActionAnchor(file, null, owner.workspace, source)
+                val scope = IntellijActionScope(owner.workspace, uri, SourceSpan(uri, 1, point), owner.module, owner)
+                val result =
+                    interact {
+                        runCatching {
+                            project.service<IntellijNativeEntries>().startFromContext(
+                                scope,
+                                IntellijExecutionAction.RUN_GAME,
+                                entryChoice(owner),
+                                anchor,
+                            )
+                        }.exceptionOrNull()
+                    }
+                assertEquals("Save the Sarga source before running or recording this entry.", result?.message)
+                assertEquals(configurations, manager.allSettings.toList())
+            } finally {
+                WriteCommandAction.runWriteCommandAction(project) { editor.document.setText(original) }
+            }
+        }
+
+    private fun nativeFailure(
+        message: String,
+        configuration: SargaRunConfiguration,
+    ) {
+        val failure =
+            interact {
+                runCatching {
+                    project.service<IntellijNativeEntries>().execute(configuration, debug = true, console = null)
+                }.exceptionOrNull()
+            }
+        assertEquals(message, failure?.message)
+    }
+
+    private fun configured(binding: IntellijRunEntry): SargaRunConfiguration {
+        val settings =
+            RunManager
+                .getInstance(
+                    project,
+                ).createConfiguration("Saved Course", SargaRunConfigurationType::class.java)
+        return (settings.configuration as SargaRunConfiguration).also { it.options.bind(binding) }
+    }
+
+    private fun courseReference(root: URI) =
+        IntellijRunEntry(root, ":", "course", ":course-play", IntellijEntryFamily.GAME, "editor", null, null)
+
+    private fun entryChoice(owner: TargetRef) =
+        IntellijActionCandidate(
+            "Run Course",
+            owner,
+            null,
+            null,
+            ":course-play",
+            null,
+            "editor",
+            false,
+            null,
+            null,
+            null,
+            null,
+            null,
+        )
 
     private fun awaitEntries(
         file: VirtualFile,

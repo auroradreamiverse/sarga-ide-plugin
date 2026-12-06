@@ -1,14 +1,19 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import com.google.gson.JsonParser
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
+import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.components.JBLabel
@@ -127,6 +132,222 @@ internal class IntellijStoryboardGalleryTest : IntellijSdkPlatformTestCase() {
             assertEquals(0, (tree(window).model.root as DefaultMutableTreeNode).childCount)
         }
     }
+
+    fun testGalleryUsesTheActionTargetWhenNoWorkspaceWasProvidedSeparately() {
+        val (snapshot, board) = liveArrival()
+        val target = checkNotNull(board.board.target)
+        val choice = storyboardChoice(board, withTarget = true)
+        val scope = IntellijActionScope(null, null, null, null, null)
+        withWindow { window ->
+            interact { storyboards.contextual("storyboard.gallery", scope, choice) }
+            assertEquals("Sarga Storyboards", window.contentManager.selectedContent?.displayName)
+            val root = tree(window).model.root as DefaultMutableTreeNode
+            assertEquals(1, root.childCount)
+            val selected = selectedItem(tree(window))
+            assertTrue(selected.label.contains(target.target))
+            assertTrue(details(window).text.contains(snapshot.workspace.root.toASCIIString()))
+        }
+    }
+
+    fun testGalleryReportsWhenNoProjectIsSelected() {
+        val scope = IntellijActionScope(null, null, null, null, null)
+        storyboardFailure("Select the storyboard project.") {
+            storyboards.contextual("storyboard.gallery", scope, null)
+        }
+    }
+
+    fun testOpeningAShotRequiresAnExactBoardSelection() {
+        val scope = IntellijActionScope(null, null, null, null, null)
+        storyboardFailure("Select the exact SDK storyboard or shot.") {
+            storyboards.contextual("storyboard.open-shot", scope, null)
+        }
+    }
+
+    fun testUnavailableStoryboardActionReportsTheSdkDiagnostic() {
+        val (_, board) = liveArrival()
+        val reason =
+            Diagnostic(
+                "STORYBOARD_PRODUCTION_STALE",
+                "error",
+                "Open the current storyboard revision.",
+                null,
+                null,
+                null,
+            )
+        val candidate = storyboardChoice(board).copy(diagnostic = reason)
+        val scope = IntellijActionScope(board.board.target?.workspace, null, null, null, null)
+        storyboardFailure(reason.description()) { storyboards.contextual("storyboard.produce", scope, candidate) }
+    }
+
+    fun testProductionRequiresTheSdkActionForTheSelectedBoard() {
+        val (_, board) = liveArrival()
+        val scope = IntellijActionScope(board.board.target?.workspace, null, null, null, null)
+        storyboardFailure("Select an exact SDK storyboard action.") {
+            storyboards.contextual("storyboard.produce", scope, storyboardChoice(board))
+        }
+    }
+
+    fun testProductionRejectsAStaleBoardBeforeRequestingApproval() {
+        val (_, board) = liveArrival()
+        val previous = board.copy(revision = "before-the-last-board-edit")
+        storyboardFailure("The selected storyboard changed. Open it again.") {
+            storyboards.chooseProduction(previous, null)
+        }
+    }
+
+    fun testGalleryWithSavedLocalSourceOpensItsExactBoardDirectly() {
+        val (snapshot, board) = liveArrival()
+        val source = checkNotNull(board.sdkIdentity?.source)
+        VfsRootAccess.allowRootAccess(testRootDisposable, Path.of(snapshot.workspace.root).toString())
+        val file = checkNotNull(VfsUtil.findFile(Path.of(source), true))
+        project.service<IntellijAdapter>().projectChanged(ProjectChange(snapshot.workspace.root, snapshot, false))
+        UIUtil.dispatchAllInvocationEvents()
+        withWindow { window ->
+            interact { storyboards.authored(file) }
+            assertEquals(board.title, window.contentManager.selectedContent?.displayName)
+            assertTrue(details(window).text.contains(board.revision))
+            assertTrue(details(window).text.contains(source.toASCIIString()))
+        }
+    }
+
+    fun testUnsavedStoryboardSourceIsRejectedBeforeProjectDiscovery() {
+        val directory = Files.createTempDirectory("sarga-intellij-storyboard-source-").toRealPath()
+        val source = directory.resolve("Route.sarga")
+        val authored = "val arrival = \"Course introduction\"\n"
+        Files.writeString(source, authored)
+        try {
+            val file = checkNotNull(VfsUtil.findFile(source, true))
+            val documents = FileDocumentManager.getInstance()
+            val document = checkNotNull(documents.getDocument(file))
+            WriteCommandAction.runWriteCommandAction(project) { document.insertString(0, "// unsaved edit\n") }
+            try {
+                storyboardFailure("Save the storyboard source before opening its board.") { storyboards.authored(file) }
+                assertEquals(authored, Files.readString(source))
+            } finally {
+                WriteCommandAction.runWriteCommandAction(project) { document.setText(authored) }
+            }
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    fun testStoryboardSourceActionOnlyAcceptsAuthoredFilesInTheStoryboardDirectory() {
+        val directory = Files.createTempDirectory("sarga-intellij-storyboard-context-").toRealPath()
+        try {
+            val folder = Files.createDirectories(directory.resolve("Storyboards"))
+            val declaration =
+                Files.writeString(
+                    folder.resolve("Arrival.SARGA"),
+                    """val arrival = "Course introduction"""",
+                )
+            val document = Files.writeString(folder.resolve("Arrival.json"), """{"title":"Arrival"}""")
+            val image = Files.writeString(folder.resolve("Cover.txt"), "preview")
+            val outside =
+                Files.writeString(
+                    directory.resolve("Arrival.sarga"),
+                    """val arrival = "Course introduction"""",
+                )
+            val paths = mapOf(declaration to true, document to true, image to false, outside to false, folder to false)
+            for ((path, expected) in paths) {
+                val file = checkNotNull(VfsUtil.findFile(path, true))
+                assertEquals(path.fileName.toString(), expected, IntellijStoryboards.supportsSource(file))
+            }
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    fun testOpeningALinkedPanelImageUsesItsExactShotAndLocalMedia() {
+        val (_, board) = liveArrival()
+        val shot = board.shots.single { it.id == "arrival-pickup" }
+        val panel = shot.media.single { it.format == "png" && it.receiptId == null }
+        withWindow { window ->
+            interact { storyboards.open(board.board, shot.id) }
+            val label = Path.of(panel.uri).fileName.toString()
+            val outline = tree(window)
+            val shotNode = outline.lastSelectedPathComponent as DefaultMutableTreeNode
+            assertTrue(shotNode.userObject.toString().contains(shot.id))
+            val imageNode =
+                shotNode
+                    .children()
+                    .asSequence()
+                    .filterIsInstance<DefaultMutableTreeNode>()
+                    .single { it.userObject.toString() == label }
+            outline.selectionPath = TreePath(imageNode.path)
+            val media = selectedItem(outline)
+            assertTrue(media.details.contains(shot.id))
+            interact { media.actions.getValue("Open Linked Media")() }
+            assertEquals(shot.title, window.contentManager.selectedContent?.displayName)
+            val image = checkNotNull(currentThumbnailOnEdt(window))
+            assertTrue(image.iconWidth > 0)
+            assertTrue(details(window).text.contains(panel.uri.toASCIIString()))
+        }
+    }
+
+    fun testStoryboardSummaryRetainsTheAuthoredGroupsLibraryAndReadingOrder() {
+        val (_, board) = liveArrival()
+        val identity = checkNotNull(board.sdkIdentity)
+        val summary = storyboardSummary(board)
+        assertTrue(summary.contains("Revision  ${board.revision}"))
+        assertTrue(summary.contains("Type · ${identity.kind}"))
+        assertTrue(summary.contains("Subject · ${identity.subject}"))
+        assertTrue(summary.contains("Library · ${identity.library}"))
+        assertTrue(summary.contains("Origin · ${identity.sourceKind}"))
+        for (group in board.groups) {
+            assertTrue(summary.contains("${group.title} · ${group.id} · ${group.entries.joinToString()}"))
+            assertTrue(summary.contains(group.description.orEmpty()))
+        }
+        val locations =
+            board.shots.sortedBy { it.position }.map {
+                summary.indexOf("${it.title} · ${it.id} · Reading order ${it.position}")
+            }
+        assertTrue(locations.all { it >= 0 })
+        assertEquals(locations.sorted(), locations)
+    }
+
+    private val storyboards get() = project.service<IntellijStoryboards>()
+
+    private fun liveArrival(): Pair<ProjectSnapshot, StoryboardView> {
+        val evidence = environmentPath("SARGA_INTELLIJ_STORYBOARD_EVIDENCE")
+        val archived = readEvidence<ProjectSnapshot>(evidence.resolve("arrival-project.json"))
+        val snapshot = interact { requests.read { it.openProject(OpenProject(archived.workspace.root)) } }
+        val ref =
+            interact { requests.projectStoryboards(IntellijProjectViewQuery(snapshot.workspace)) }
+                .items
+                .single { it.title == "Arrival" }
+                .board
+        return snapshot to interact { requests.query<StoryboardView>(ref, SargaWorkflowServer::storyboard) }
+    }
+
+    private fun currentThumbnailOnEdt(window: ToolWindow): ImageIcon? = interact { currentThumbnail(window) }
+
+    private fun storyboardFailure(
+        message: String,
+        execute: suspend () -> Unit,
+    ) {
+        val failure = interact { runCatching { execute() }.exceptionOrNull() }
+        assertEquals(message, failure?.message)
+    }
+
+    private fun storyboardChoice(
+        board: StoryboardView,
+        withTarget: Boolean = false,
+    ): IntellijActionCandidate =
+        IntellijActionCandidate(
+            board.title,
+            board.board.target.takeIf { withTarget },
+            null,
+            null,
+            null,
+            null,
+            null,
+            false,
+            null,
+            null,
+            IntellijEvidenceChoice(board.board, null, null, null, null, null, null, null, null, null),
+            null,
+            null,
+        )
 
     private fun verifyHarbourReview(snapshot: ProjectSnapshot) {
         val target = snapshot.targets.single { it.ref.target == "main" }.ref
