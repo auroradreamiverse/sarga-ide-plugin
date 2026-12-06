@@ -10,12 +10,13 @@ import { ReadOnlyViews } from "../src/ReadOnlyViews";
 import type { ArtefactRef, ArtefactSummary, Diagnostic, Page, TargetRef } from "../src/SargaProtocol";
 import { VsCodeCreativeViews } from "../src/VsCodeCreativeViews";
 import { sdkReviews, type ReviewReply } from "./SdkReviewFixture";
-import { assertDialog, assertInputValidation, chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox } from "./WorkbenchSelection";
+import { assertDialog, assertInputValidation, assertWebview, chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox } from "./WorkbenchSelection";
 import type { ActionContextSelection, ContextualActionCandidate } from "../src/ActionContextProtocol";
+import { playbackFrameRequest, playbackTimeline } from "../src/StoryboardPlayback";
 
 const framePng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQaFgAAAHUATFEKli4AAAAAElFTkSuQmCC";
 
-export async function verifyCreativeReviews(root: vscode.Uri, portFile: string): Promise<void> {
+export async function verifyCreativeReviews(root: vscode.Uri, portFile: string, extension: vscode.Uri): Promise<void> {
     const target: TargetRef = {
         workspace: { id: "course-creative", root: root.toString(), revision: 1 },
         module: ":", target: "course", sdk: "sarga", graphFingerprint: "course-creative-graph-1", dialect: "KOTLIN",
@@ -27,8 +28,141 @@ export async function verifyCreativeReviews(root: vscode.Uri, portFile: string):
     await verifyPipelineDefinition(target, portFile);
     await verifyAsset(target, portFile, mesh, content);
     await verifyStoryboard(target, portFile);
+    await verifyStoryboardPlayback(target, portFile, extension);
     await verifyMedia(target, portFile);
     await verifyCancelledTargetSelection(target);
+}
+
+async function verifyStoryboardPlayback(target: TargetRef, portFile: string, extension: vscode.Uri): Promise<void> {
+    const root = vscode.Uri.parse(target.workspace.root);
+    const bundle = receipt(target, "arrival-saved-animatic", "unreal.storyboard.media", "arrival-animatic");
+    const clip = receipt(target, "arrival-audio.wav", "wav", "arrival-score");
+    const mediaRoot = vscode.Uri.parse(bundle.uri);
+    const frame8 = { ...receipt(target, "arrival-saved-animatic/frame_00000000.png", "png", "8"), receiptId: undefined };
+    const frame11 = { ...receipt(target, "arrival-saved-animatic/frame_00000003.png", "png", "11"), receiptId: undefined };
+    const ref = receipt(target, "arrival-playback.json", "sdk-storyboard", "arrival-playback");
+    const revision = ref.identity;
+    const timebase = { timelineId: "arrival-clock", unit: "frames", numerator: 1, denominator: 24 };
+    const availableRanges = [{ unit: "frames", start: 8, endExclusive: 9 }, { unit: "frames", start: 11, endExclusive: 12 }];
+    const timeline = playbackTimeline(timebase, [...availableRanges].reverse());
+    assert.ok(timeline);
+    assert.deepEqual(timeline.available.map(range => range.start), [8, 11]);
+    assert.equal(playbackTimeline(timebase, [...availableRanges, availableRanges[0]]), undefined);
+    assert.equal(playbackFrameRequest({ type: "storyboard.frame.open", request: 1, frame: 9 }, timeline), undefined);
+    assert.equal(playbackFrameRequest({ type: "storyboard.frame.open", request: -1, frame: 8 }, timeline), undefined);
+
+    const selection = (source: ArtefactRef, shotId?: string) => ({
+        boardId: ref.receiptId!, boardRevision: revision, entryId: shotId ?? ref.receiptId!, shotId,
+        content: { uri: source.uri, digest: source.identity, receiptId: source.receiptId, format: source.format },
+        sourceRefs: [ref.uri], availability: "current", actionRevision: "arrival-review",
+        profileId: "unreal-editor", profileRevision: "recorded-unreal-editor", operationId: "arrival-production",
+    });
+    const board: StoryboardView = {
+        board: ref, revision, title: "Arrival audio board", outputs: [clip], diagnostics: [],
+        timing: { clock: { ticksPerSecond: 24, originTick: 0 } },
+        savedPreviews: [selection(clip)], groups: [{ id: "scene", title: "Arrival stage", entries: ["arrival", "beacon"] }],
+        shots: [{ id: "arrival", title: "Arrival animatic", annotations: [], cues: [], media: [bundle],
+            savedPreviews: [{ ...selection(bundle, "arrival"), timebase, ranges: availableRanges }],
+            resolvedRange: { start: 8, endExclusive: 12 }, resolvedCues: [{ cueId: "arrival-score", trackId: "music", tick: 8 }] },
+        { id: "beacon", title: "Beacon panel", annotations: [], cues: [], media: [] }],
+    };
+    const base = (source: ArtefactRef): MediaView => ({
+        source, kind: "media", capabilities: { available: [], unavailable: {}, revision },
+        metadata: {}, settings: {}, variants: [], diagnostics: [],
+    });
+    const frameView = { ...base(bundle), metadata: { pass: "main", mediaAvailability: "available" },
+        profile: "unreal-editor", timebase, availableRanges };
+    const open = { method: "sarga/storyboards/open", input: ref, result: board };
+    const read = { method: "sarga/media/preview", input: { target, source: bundle }, result: frameView };
+    const frame = (number: number, preview: ArtefactRef) => ({
+        ...read, input: { ...read.input, profile: "unreal-editor", variant: "main", firstFrame: number, lastFrame: number },
+        result: { ...frameView, resource: preview.uri, preview },
+    });
+
+    await vscode.workspace.fs.createDirectory(mediaRoot);
+    await vscode.workspace.fs.writeFile(vscode.Uri.parse(frame8.uri), Buffer.from(framePng, "base64"));
+    await vscode.workspace.fs.writeFile(vscode.Uri.parse(frame11.uri), Buffer.from(framePng, "base64"));
+    await vscode.workspace.fs.writeFile(vscode.Uri.parse(clip.uri), arrivalAudio());
+    try {
+        await withReviews(target, [open, read, frame(8, frame8), frame(11, frame11), frame(8, frame8), open,
+            open, { ...read, input: { target, source: clip }, result: { ...base(clip), resource: clip.uri, preview: clip } },
+        ], async creative => {
+            const handlers = new Map(creative.contextualHandlers(async () => {}));
+            const invoke = async (id: string, shotId?: string) => handlers.get(id)!({
+                selection: { subject: { evidence: { storyboard: { board: ref, shotId } } } }, scope: {},
+                action: { id, label: id, candidates: [] },
+                candidate: { label: board.title, target, requiresGradlePreparation: false, evidence: { ref, shotId } },
+            });
+            const title = board.shots[0].title;
+            await invoke("storyboard.timeline", "arrival");
+            await assertWebview(portFile, title, `
+                document.querySelector('[data-frame]')?.naturalWidth > 0 &&
+                document.querySelector('[data-timecode]')?.value === '00:00:00.333 · frame 8' &&
+                document.querySelector('[aria-label="Missing frames"]')?.textContent.includes('Frames 9–10 unavailable') &&
+                document.querySelector('[aria-label="Storyboard tracks"]')?.textContent.includes('music') &&
+                document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content.includes("default-src 'none'") &&
+                !!document.querySelector('script[src$="/storyboard-player.js"]')?.nonce &&
+                !!getComputedStyle(document.body).getPropertyValue('--vscode-editor-background').trim()
+            `);
+            const seek = (value: number) => `(() => {
+                const seek = document.querySelector('[data-seek]');
+                if (!seek || seek.disabled) return false;
+                seek.value = '${value}';
+                seek.dispatchEvent(new Event('input'));
+                return true;
+            })()`;
+            await assertWebview(portFile, title, seek(9));
+            await assertWebview(portFile, title, `document.querySelector('[data-status]')?.textContent === 'Frame 9 is unavailable.'`);
+            await assertWebview(portFile, title, seek(11));
+            await assertWebview(portFile, title, `document.querySelector('[data-frame]')?.alt === 'Frame 11'`);
+            await assertWebview(portFile, title, `(() => {
+                const play = document.querySelector('[data-play]');
+                if (!play) return false;
+                play.click();
+                if (play.textContent !== 'Pause') return false;
+                play.click();
+                return play.textContent === 'Play';
+            })()`);
+            await assertWebview(portFile, title, `document.querySelector('[data-frame]')?.alt === 'Frame 8'`);
+
+            await invoke("storyboard.timeline", "beacon");
+            await assertWebview(portFile, "Beacon panel", `!!document.querySelector('article') && !document.querySelector('[data-play]')`);
+            const audio = invoke("storyboard.saved-media");
+            await chooseQuickPickItem(portFile, "Saved storyboard media", board.title);
+            await audio;
+            await assertWebview(portFile, board.title, `!!document.querySelector('audio') &&
+                document.querySelector('[aria-label="Storyboard entries"] a')?.getAttribute('href') === '#shot-0' &&
+                document.querySelector('[aria-label="Storyboard tracks"]')?.textContent.includes('audio') &&
+                document.querySelector('[data-seek]')?.disabled === false`);
+            await assertWebview(portFile, board.title, seek(1));
+            await assertWebview(portFile, board.title, `document.querySelector('[data-timecode]')?.value === '00:00:01.000'`);
+        }, extension);
+    } finally {
+        await vscode.workspace.fs.delete(vscode.Uri.joinPath(root, "arrival-audio.wav"));
+        await vscode.workspace.fs.delete(mediaRoot, { recursive: true });
+    }
+}
+
+function arrivalAudio(): Buffer {
+    const rate = 8000;
+    const sampleCount = 2 * rate;
+    const audio = Buffer.alloc(44 + 2 * sampleCount);
+    audio.write("RIFF", 0);
+    audio.writeUInt32LE(audio.length - 8, 4);
+    audio.write("WAVEfmt ", 8);
+    audio.writeUInt32LE(16, 16);
+    audio.writeUInt16LE(1, 20);
+    audio.writeUInt16LE(1, 22);
+    audio.writeUInt32LE(rate, 24);
+    audio.writeUInt32LE(2 * rate, 28);
+    audio.writeUInt16LE(2, 32);
+    audio.writeUInt16LE(16, 34);
+    audio.write("data", 36);
+    audio.writeUInt32LE(2 * sampleCount, 40);
+    for (let sample = 0; sample < sampleCount; sample++) {
+        audio.writeInt16LE(Math.floor(2048 * Math.sin(2 * Math.PI * 440 * sample / rate)), 44 + 2 * sample);
+    }
+    return audio;
 }
 
 async function verifyPipelineDefinition(target: TargetRef, portFile: string): Promise<void> {
@@ -1026,12 +1160,13 @@ async function expectTab(title: string): Promise<vscode.Tab> {
     assert.fail(`The editor did not open "${title}".`);
 }
 
-async function withReviews(target: TargetRef, replies: readonly ReviewReply[], scenario: (creative: VsCodeCreativeViews) => Promise<void>) {
+async function withReviews(target: TargetRef, replies: readonly ReviewReply[], scenario: (creative: VsCodeCreativeViews) => Promise<void>,
+    extension?: vscode.Uri) {
     const sdk = sdkReviews(target, replies);
     const views = new ReadOnlyViews();
     const creative = new VsCodeCreativeViews({
         activeTarget: async () => target, workspaceFor: async () => target.workspace,
-    }, sdk.requests, views);
+    }, sdk.requests, views, extension);
     const bindings = creative.bind();
     try {
         await scenario(creative);

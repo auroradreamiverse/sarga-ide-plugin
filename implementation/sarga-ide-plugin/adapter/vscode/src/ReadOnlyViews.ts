@@ -61,17 +61,44 @@ export class ReadOnlyViews implements vscode.Disposable {
     panel(title: string, content: (webview: vscode.Webview) => string, resource?: vscode.Uri | readonly vscode.Uri[], preserveFocus = false): void {
         const sources = resource instanceof vscode.Uri ? [resource] : resource ?? [];
         const roots = sources.filter(uri => uri.scheme === "file" && !uri.authority).map(uri => uri.with({ path: posix.dirname(uri.path) }));
+        this.openPanel(title, content, roots, preserveFocus);
+    }
+
+    storyboardPlayer(title: string, content: (webview: vscode.Webview) => string,
+        roots: readonly vscode.Uri[], script: vscode.Uri,
+        receive?: (message: unknown, webview: vscode.Webview, cancellation: vscode.CancellationToken) => void): void {
+        this.openPanel(title, content, [...roots, script.with({ path: posix.dirname(script.path) })], false, { script, receive });
+    }
+
+    private openPanel(title: string, content: (webview: vscode.Webview) => string, roots: readonly vscode.Uri[], preserveFocus: boolean,
+        player?: {
+            readonly script: vscode.Uri;
+            readonly receive?: (message: unknown, webview: vscode.Webview, cancellation: vscode.CancellationToken) => void;
+        }): void {
         const localResourceRoots = [...new Map(roots.map(root => [root.toString(), root])).values()];
         const panel = vscode.window.createWebviewPanel("sarga.preview", title, { viewColumn: vscode.ViewColumn.Beside, preserveFocus }, {
-            enableScripts: false,
+            enableScripts: !!player,
             localResourceRoots,
         });
         this.panels.add(panel);
         panel.onDidDispose(() => this.panels.delete(panel));
+        const receive = player?.receive;
+        if (receive) {
+            const lifetime = new vscode.CancellationTokenSource();
+            const subscription = panel.webview.onDidReceiveMessage(message => receive(message, panel.webview, lifetime.token));
+            panel.onDidDispose(() => {
+                subscription.dispose();
+                lifetime.cancel();
+                lifetime.dispose();
+            });
+        }
         const source = escapeHtml(panel.webview.cspSource);
+        const nonce = player ? randomUUID().replaceAll("-", "") : undefined;
+        const scriptPolicy = nonce ? ` script-src 'nonce-${nonce}';` : "";
+        const scriptTag = player ? `<script nonce="${nonce}" src="${escapeHtml(panel.webview.asWebviewUri(player.script).toString())}"></script>` : "";
         panel.webview.html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${source}; media-src ${source}; style-src 'unsafe-inline';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${source}; media-src ${source}; style-src 'unsafe-inline';${scriptPolicy}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
 <style>
@@ -86,7 +113,14 @@ nav, ol { margin-bottom: 1rem; } article + article { margin-top: .75rem; }
 table { border-collapse: collapse; width: 100%; } code { overflow-wrap: anywhere; }
 img, video, audio { max-width: 100%; }
 .storyboard-thumbnail { width: min(100%, 30rem); height: auto; }
-</style></head><body><main><h1>${escapeHtml(title)}</h1>${content(panel.webview)}</main></body></html>`;
+.storyboard-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-block: 1rem; }
+.storyboard-controls button { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: 1px solid var(--vscode-button-border, transparent); padding: .3rem .6rem; font: inherit; }
+.storyboard-controls button:hover { background: var(--vscode-button-hoverBackground); }
+.storyboard-controls :focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.storyboard-controls input { flex: 1 1 12rem; accent-color: var(--vscode-button-background); }
+.storyboard-clock { font-variant-numeric: tabular-nums; }
+.storyboard-status { min-height: 1.4em; color: var(--vscode-descriptionForeground); }
+</style></head><body><main><h1>${escapeHtml(title)}</h1>${content(panel.webview)}</main>${scriptTag}</body></html>`;
     }
 
     dispose(): void {

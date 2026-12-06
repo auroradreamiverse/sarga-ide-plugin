@@ -15,6 +15,7 @@ import {
 import { escapeHtml, ReadOnlyViews } from "./ReadOnlyViews";
 import { ArtefactRef, ArtefactSummary, ComparisonView, Diagnostic, Page, TargetRef, WorkspaceRef } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
+import { StoryboardPlayback } from "./StoryboardPlayback";
 import type { ContextualActionHandler } from "./VsCodeContextualActions";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
 
@@ -42,11 +43,17 @@ type OpenActions = (selection: ActionContextSelection) => Promise<void>;
 type PipelineStageChoice = { readonly label: string; readonly stageId?: string; readonly anchorSlot?: string };
 
 export class VsCodeCreativeViews {
+    private readonly playback?: StoryboardPlayback;
+
     constructor(
         private readonly projects: Pick<VsCodeProjectActions, "activeTarget" | "workspaceFor">,
         private readonly requests: Pick<SargaRequests, "command" | "read" | "run">,
         private readonly views: ReadOnlyViews,
-    ) {}
+        extensionUri?: vscode.Uri,
+    ) {
+        if (extensionUri) this.playback = new StoryboardPlayback(requests, views,
+            vscode.Uri.joinPath(extensionUri, "out", "src", "webview", "storyboard-player.js"));
+    }
 
     bind(openActions?: OpenActions): vscode.Disposable[] {
         return [
@@ -85,7 +92,8 @@ export class VsCodeCreativeViews {
                 return this.openStoryboardEntry(savedResult(candidate), shotId, openActions);
             }],
             ["storyboard.produce", ({ candidate }) => this.contextualStoryboardProduction(candidate, open)],
-            ["storyboard.timeline", ({ candidate }) => this.openStoryboardEntry(savedResult(candidate), candidate?.evidence?.shotId)],
+            ["storyboard.timeline", ({ candidate }) => this.openStoryboardPlayback(savedResult(candidate), candidate?.evidence?.shotId, false)],
+            ["storyboard.saved-media", ({ candidate }) => this.openStoryboardPlayback(savedResult(candidate), candidate?.evidence?.shotId, true)],
             ["pipeline.open-definition", ({ candidate }) => this.inspectDefinition(pipelineDefinition(candidate))],
             ["pipeline.validate", ({ candidate }) => this.validateDefinition(pipelineDefinition(candidate))],
             ["pipeline.convert", ({ candidate }) => this.convertDefinition(pipelineDefinition(candidate), candidate?.workflow?.pipelineFormat)],
@@ -689,6 +697,10 @@ export class VsCodeCreativeViews {
                 { title: "Preview a storyboard", placeHolder: "Escape keeps the board open", ignoreFocusOut: true });
             if (!choice) return;
             const shot = choice.shot;
+            if (this.playback && (shot ? shot.savedPreviews?.length : board.savedPreviews?.length)) {
+                await this.presentStoryboardPlayback(board, shot?.id, true);
+                return;
+            }
             if (!shot) {
                 const source = board.outputs.length === 1 ? board.outputs[0] : await this.pick(board.outputs);
                 if (source) this.play(board.title, await this.requests.read<MediaView>("sarga/media/preview",
@@ -784,16 +796,36 @@ ${item.board.description ? `<p>${escapeHtml(item.board.description)}</p>` : ""}<
     }
 
     private showStoryboard(board: StoryboardView, shotId?: string, preserveFocus = false): void {
+        const { title, markup, images } = this.storyboardPresentation(board, shotId);
+        this.views.panel(title, markup, images, preserveFocus);
+    }
+
+    private async openStoryboardPlayback(ref: ArtefactRef, shotId: string | undefined, choose: boolean): Promise<void> {
+        const board = await this.requests.read<StoryboardView>("sarga/storyboards/open", ref);
+        await this.presentStoryboardPlayback(board, shotId, choose);
+    }
+
+    private async presentStoryboardPlayback(board: StoryboardView, shotId: string | undefined, choose: boolean): Promise<void> {
+        const shot = shotId ? board.shots.find(item => item.id === shotId) : undefined;
+        if (shotId && !shot) throw new Error("The selected shot is no longer in this board revision.");
+        const { title, markup, images } = this.storyboardPresentation(board, shotId);
+        if (this.playback) await this.playback.open(board, shot, markup, images, choose);
+        else this.views.panel(title, markup, images);
+    }
+
+    private storyboardPresentation(board: StoryboardView, shotId?: string) {
         const shots = shotId ? board.shots.filter(shot => shot.id === shotId) : board.shots;
         const cover = shotId ? undefined : storyboardImage(board.thumbnail);
         const thumbnails = new Map(shots.flatMap(shot => {
             const image = shot.media.map(storyboardImage).find(uri => uri !== undefined);
             return image ? [[shot.id, image] as const] : [];
         }));
-        this.views.panel((shotId && shots[0]?.title) || board.title,
-            webview => storyboardMarkup(board, shotId, (id, title) =>
+        return {
+            title: (shotId && shots[0]?.title) || board.title,
+            markup: (webview: vscode.Webview) => storyboardMarkup(board, shotId, (id, title) =>
                 storyboardThumbnail(webview, id ? thumbnails.get(id) : cover, title)),
-            [...(cover ? [cover] : []), ...thumbnails.values()], preserveFocus);
+            images: [...(cover ? [cover] : []), ...thumbnails.values()],
+        };
     }
 
     private async produceStoryboard(target: TargetRef, board: StoryboardView): Promise<void> {
@@ -1179,8 +1211,10 @@ ${[...facts, ...media].map(fact => `<p>${escapeHtml(fact)}</p>`).join("")}</arti
         return `<li>${index === undefined ? title : `<a href="#shot-${index}">${title}</a>`} · ${escapeHtml(entry)}</li>`;
     }).join("")}</ol>
 </article>`).join("");
+    const navigation = visible.length > 1 ? `<nav aria-label="Storyboard entries"><ol>${visible.map((shot, index) =>
+        `<li><a href="#shot-${index}">${escapeHtml(shot.title)}</a></li>`).join("")}</ol></nav>` : "";
     return `<p>${escapeHtml(context)}</p>${view.description ? `<p>${escapeHtml(view.description)}</p>` : ""}
-${thumbnail(undefined, view.title)}${groupsMarkup}<ol>${shots}</ol>${issues(view.diagnostics)}`;
+${thumbnail(undefined, view.title)}${navigation}${groupsMarkup}<ol>${shots}</ol>${issues(view.diagnostics)}`;
 }
 
 function issues(diagnostics: readonly Diagnostic[]): string {

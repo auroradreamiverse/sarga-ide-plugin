@@ -178,6 +178,61 @@ export async function assertSargaTreeItem(portFile: string, label: string, expan
     if (item !== true && "x" in item) await clickWorkbench(portFile, item);
 }
 
+export async function assertWebview(portFile: string, title: string, condition: string): Promise<void> {
+    const socket = new WebSocket(await workbenchDebugger(portFile));
+    const contexts = new Map<string, { readonly id: number; readonly session?: string }>();
+    const attached = new Set<string>();
+    const retainContext = (event: MessageEvent) => {
+        const reply = JSON.parse(String(event.data)) as {
+            readonly method?: string; readonly sessionId?: string;
+            readonly params?: { readonly context?: { readonly id: number }; readonly executionContextId?: number };
+        };
+        const session = reply.sessionId;
+        const context = reply.params?.context;
+        if (reply.method === "Runtime.executionContextCreated" && context) {
+            contexts.set(`${session}:${context.id}`, { id: context.id, session });
+        } else if (reply.method === "Runtime.executionContextDestroyed") {
+            contexts.delete(`${session}:${reply.params?.executionContextId}`);
+        } else if (reply.method === "Runtime.executionContextsCleared") {
+            for (const [key, value] of contexts) if (value.session === session) contexts.delete(key);
+        }
+    };
+    socket.addEventListener("message", retainContext);
+    try {
+        await new Promise<void>((complete, fail) => {
+            socket.addEventListener("open", () => complete(), { once: true });
+            socket.addEventListener("error", () => fail(new Error("Cannot connect to the isolated editor.")), { once: true });
+        });
+        let id = 0;
+        await request(socket, ++id, "Runtime.enable", {});
+        const expression = `document.title === ${JSON.stringify(title)} && Boolean(${condition})`;
+        const deadline = Date.now() + 30_000;
+        while (Date.now() < deadline) {
+            const targets = await request(socket, ++id, "Target.getTargets", {}) as {
+                readonly targetInfos: readonly { readonly targetId: string; readonly type: string }[];
+            };
+            for (const target of targets.targetInfos) {
+                if (target.type !== "iframe" || attached.has(target.targetId)) continue;
+                attached.add(target.targetId);
+                const session = await request(socket, ++id, "Target.attachToTarget", {
+                    targetId: target.targetId, flatten: true,
+                }).catch(() => undefined) as { readonly sessionId: string } | undefined;
+                if (session) await request(socket, ++id, "Runtime.enable", {}, session.sessionId).catch(() => undefined);
+            }
+            for (const context of contexts.values()) {
+                const reply = await request(socket, ++id, "Runtime.evaluate", {
+                    expression, contextId: context.id, returnByValue: true, userGesture: true,
+                }, context.session).catch(() => undefined) as { readonly result?: { readonly value?: unknown } } | undefined;
+                if (reply?.result?.value === true) return;
+            }
+            await delay(50);
+        }
+        throw new Error(`The isolated editor did not show the expected content in "${title}": ${condition}`);
+    } finally {
+        socket.close();
+    }
+}
+
 async function select(portFile: string, expression: string, selection: string): Promise<Selection> {
     const socketAddress = await workbenchDebugger(portFile);
     const socket = new WebSocket(socketAddress);
@@ -245,7 +300,7 @@ async function evaluate(socket: WebSocket, id: number, expression: string): Prom
     return (reply as { result?: { value?: unknown } })?.result?.value;
 }
 
-function request(socket: WebSocket, id: number, method: string, params: object): Promise<unknown> {
+function request(socket: WebSocket, id: number, method: string, params: object, sessionId?: string): Promise<unknown> {
     return new Promise((complete, fail) => {
         const timeout = setTimeout(() => {
             socket.removeEventListener("message", receive);
@@ -260,6 +315,6 @@ function request(socket: WebSocket, id: number, method: string, params: object):
             else complete(reply.result);
         }
         socket.addEventListener("message", receive);
-        socket.send(JSON.stringify({ id, method, params }));
+        socket.send(JSON.stringify({ id, method, params, sessionId }));
     });
 }

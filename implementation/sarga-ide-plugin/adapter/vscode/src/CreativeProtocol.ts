@@ -221,6 +221,8 @@ export interface SavedStoryboardPreview {
     readonly profileRevision: string;
     readonly operationId: string;
     readonly availability: string;
+    readonly timebase?: MediaTimebase;
+    readonly ranges?: readonly MediaRange[];
 }
 
 export interface StoryboardAction {
@@ -251,8 +253,24 @@ export interface MediaView {
     readonly metadata: Readonly<Record<string, string>>;
     readonly settings: Readonly<Record<string, string>>;
     readonly variants: readonly ArtefactRef[];
+    readonly preview?: ArtefactRef;
     readonly profile?: string;
+    readonly timebase?: MediaTimebase;
+    readonly availableRanges?: readonly MediaRange[];
     readonly diagnostics: readonly Diagnostic[];
+}
+
+export interface MediaTimebase {
+    readonly timelineId: string;
+    readonly unit: string;
+    readonly numerator: number;
+    readonly denominator: number;
+}
+
+export interface MediaRange {
+    readonly unit: string;
+    readonly start: number;
+    readonly endExclusive: number;
 }
 
 export interface MediaRequest {
