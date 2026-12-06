@@ -1,12 +1,19 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
+import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.treeStructure.Tree
@@ -16,6 +23,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.nio.file.Files
+import java.nio.file.Path
 import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.TreePath
 
@@ -110,6 +118,151 @@ internal class IntellijInventoryTest : IntellijSdkPlatformTestCase() {
         } finally {
             window.contentManager.removeContent(content, true)
         }
+    }
+
+    fun testProjectInspectionShowsAllTargetsInThePublishedWorkspace() {
+        val snapshot = openDistanceProject()
+        val node = IntellijInventoryNode(snapshot.workspace.id, snapshot)
+        withInspectionWindow { window ->
+            declineOpenEvidence()
+            interact { project.service<IntellijProjectActions>().inspect(null, node) }
+            val report = details(window, "Sarga targets · ${snapshot.workspace.id}")
+            assertTrue(report.contains("Dialect · ${snapshot.dialect.id}"))
+            assertTrue(report.contains("Project declaration ·"))
+            assertTrue(report.contains(": · main"))
+            assertTrue(report.contains(": · smoke"))
+        }
+    }
+
+    fun testTargetInspectionReportsItsSdkCapabilitiesWithoutOpeningAnotherTarget() {
+        val snapshot = openDistanceProject()
+        val expected = snapshot.targets.single { it.ref.target == "smoke" }
+        val selection = IntellijInventoryNode("smoke", snapshot, target = expected.ref)
+        withInspectionWindow { window ->
+            declineOpenEvidence()
+            interact { project.service<IntellijProjectActions>().inspect(null, selection) }
+            val report = details(window, "Sarga target · smoke")
+            assertTrue(report.contains("SDK · ${expected.ref.sdk} · ${expected.capabilities.revision}"))
+            assertTrue(report.contains("Available capabilities ·"))
+            assertFalse(report.contains(": · main"))
+        }
+    }
+
+    fun testTargetInspectionRejectsAnArchivedTargetRemovedFromItsModule() {
+        val snapshot = openDistanceProject()
+        val target =
+            snapshot.targets
+                .single { it.ref.target == "smoke" }
+                .ref
+                .copy(target = "retired-smoke")
+        val node = IntellijInventoryNode(target.target, snapshot, target.module, target)
+        val issue =
+            interact {
+                runCatching { project.service<IntellijProjectActions>().inspect(null, node) }.exceptionOrNull()
+            }
+        assertEquals("The selected Sarga target is no longer available.", issue?.message)
+    }
+
+    fun testTargetInspectionRejectsAnArchivedModuleBeforeOpeningEvidence() {
+        val snapshot = openDistanceProject()
+        val node = IntellijInventoryNode("Removed module", snapshot, module = ":retired")
+        val issue =
+            interact {
+                runCatching { project.service<IntellijProjectActions>().inspect(null, node) }.exceptionOrNull()
+            }
+        assertEquals("The selected Sarga module is no longer available.", issue?.message)
+    }
+
+    fun testInspectionFromAFileUsesItsDeepestDeclaredTargetlessModule() =
+        withEmptySubmodule { snapshot, file ->
+            withInspectionWindow { window ->
+                declineOpenEvidence()
+                interact { IntellijTargetDetails(requests, project.service()).open(snapshot, null, file) }
+                val report = details(window, "Sarga targets · :creative:notes")
+                assertTrue(report.contains("No targets are declared for this selection."))
+                assertTrue(report.contains(":creative:notes ·"))
+                assertFalse(report.contains(": · smoke"))
+            }
+        }
+
+    fun testContextualInspectionKeepsTheModulesScopeWhenTheNodeHasNoTarget() =
+        withEmptySubmodule { snapshot, file ->
+            val owner = ":creative:notes"
+            val scope = IntellijActionScope(snapshot.workspace, null, null, owner, null)
+            val anchor = IntellijActionAnchor(file, null, snapshot.workspace)
+            withInspectionWindow { window ->
+                declineOpenEvidence()
+                interact { project.service<IntellijProjectActions>().inspectActionContext(anchor, scope, null) }
+                val report = details(window, "Sarga targets · $owner")
+                assertTrue(report.contains("No targets are declared for this selection."))
+                assertFalse(report.contains(": · main"))
+            }
+        }
+
+    private fun openDistanceProject(): ProjectSnapshot {
+        val root = environmentPath("SARGA_LSP_DISTANCE_PROJECT")
+        return interact { requests.read { it.openProject(OpenProject(root.toUri())) } }
+    }
+
+    private fun withEmptySubmodule(exercise: (ProjectSnapshot, VirtualFile) -> Unit) {
+        val input = environmentPath("SARGA_LSP_DISTANCE_PROJECT")
+        val root = Files.createTempDirectory("sarga-intellij-target-details-").toRealPath()
+        try {
+            copyFixtureInputs(input, root)
+            val file = Files.createDirectories(root.resolve("creative/notes")).resolve("Notes.sarga")
+            Files.writeString(file, """val title = "Storyboard notes"""")
+            val declaration = root.resolve("sarga.project.json")
+            val json = JsonParser.parseString(Files.readString(declaration)).asJsonObject
+            val modules = json.getAsJsonArray("projects")
+            modules.add(declaredModule(":creative", "creative"))
+            modules.add(declaredModule(":creative:notes", "creative/notes"))
+            Files.writeString(declaration, wireJson.toJson(json))
+            val snapshot = interact { requests.read { it.openProject(OpenProject(root.toUri())) } }
+            assertEquals(
+                root.resolve("creative/notes"),
+                Path.of(checkNotNull(snapshot.declaredModules[":creative:notes"])),
+            )
+            assertTrue(snapshot.targets.none { it.ref.module == ":creative:notes" })
+            exercise(snapshot, checkNotNull(VfsUtil.findFile(file, true)))
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    private fun declaredModule(
+        path: String,
+        directory: String,
+    ): JsonObject =
+        JsonObject().apply {
+            addProperty("projectPath", path)
+            addProperty("directory", directory)
+        }
+
+    private fun declineOpenEvidence() =
+        select("Open Sarga Target Evidence", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            labels.single { it == "Project declaration" }
+        }
+
+    private fun withInspectionWindow(exercise: (ToolWindow) -> Unit) {
+        val windows = ToolWindowManager.getInstance(project)
+        val existing = windows.getToolWindow("Sarga")
+        val window = existing ?: windows.registerToolWindow("Sarga") { canCloseContent = true }
+        try {
+            exercise(window)
+        } finally {
+            if (existing == null) windows.unregisterToolWindow("Sarga")
+        }
+    }
+
+    private fun details(
+        window: ToolWindow,
+        heading: String,
+    ): String {
+        val tab = checkNotNull(window.contentManager.selectedContent)
+        assertEquals(heading, tab.displayName)
+        val text = checkNotNull(UIUtil.findComponentOfType(tab.component, JBTextArea::class.java))
+        assertFalse(text.isEditable)
+        return text.text
     }
 
     private fun awaitNode(

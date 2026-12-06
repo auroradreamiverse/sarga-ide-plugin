@@ -6,24 +6,21 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.execution.impl.ConsoleViewImpl
+import com.intellij.execution.ui.RunContentDescriptor
 import com.intellij.openapi.components.service
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
-import com.intellij.testFramework.PlatformTestUtil
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.UIUtil
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.future.future
+import kotlinx.coroutines.CompletableDeferred
 import java.net.URI
+import java.nio.file.Files
 import javax.swing.JButton
 import javax.swing.tree.DefaultMutableTreeNode
 
-class IntellijRuntimeResultsTest : BasePlatformTestCase() {
-    private val worker = CoroutineScope(Dispatchers.Default)
+internal class IntellijRuntimeResultsTest : IntellijSdkPlatformTestCase() {
     private val root = URI("file:///course/")
     private val target =
         TargetRef(
@@ -36,14 +33,6 @@ class IntellijRuntimeResultsTest : BasePlatformTestCase() {
         )
     private val build = receipt("Course.app", "desktop-packaged")
     private val run = RunRef("run-42", build, "desktop-packaged", "editor", "542", nativeOperationId = "operation-42")
-
-    override fun tearDown() {
-        try {
-            worker.cancel()
-        } finally {
-            super.tearDown()
-        }
-    }
 
     fun testRunResultsOnlyKeepExactTargetReceiptsAndDoNotFollowAForeignOperation() =
         withResults { window ->
@@ -128,6 +117,101 @@ class IntellijRuntimeResultsTest : BasePlatformTestCase() {
             assertSame(selected, window.contentManager.selectedContent)
         }
 
+    fun testRunLogButtonOpensOneConsoleWithOnlyTheSelectedRoleAndUniqueLogs() =
+        withResults { window ->
+            val log = Files.createTempFile("course-editor-run-", ".log").toRealPath()
+            try {
+                Files.writeString(log, "Beacon world is ready")
+                val local = log.toUri()
+                val native = URI("sarga://runtime/course-editor/log")
+                val captured = CompletableDeferred<RunContentDescriptor>()
+                captureRunConsoles { captured.complete(it) }
+                val evidence =
+                    IntellijContextRunResults(
+                        null,
+                        OperationPhase.RUNNING,
+                        emptyList(),
+                        emptyList(),
+                        listOf(local, native, local),
+                        false,
+                    )
+                present(run, evidence)
+                val panel = checkNotNull(window.contentManager.selectedContent).component
+                val button =
+                    UIUtil
+                        .findComponentsOfType(
+                            panel,
+                            JButton::class.java,
+                        ).single { it.text == "View Run Logs" }
+                button.doClick(0)
+                val descriptor = interact(8_000) { captured.await() }
+                assertEquals("Sarga run logs · editor", descriptor.displayName)
+                val console = descriptor.executionConsole as ConsoleViewImpl
+                console.flushDeferredText()
+                val text = checkNotNull(console.editor).document.text.trim()
+                assertEquals(listOf(local.toString(), native.toString()), text.lines())
+                assertEquals("Beacon world is ready", Files.readString(log))
+                assertEquals("Sarga Run Results · editor", window.contentManager.selectedContent?.displayName)
+            } finally {
+                Files.deleteIfExists(log)
+            }
+        }
+
+    fun testSavedRunReceiptsRemainVisibleWhenThereIsNoLiveLogAction() =
+        withResults { window ->
+            val partial = receipt("world.trace", "retained-trace")
+            val evidence =
+                IntellijContextRunResults(
+                    null,
+                    OperationPhase.COMPLETED,
+                    listOf(partial),
+                    emptyList(),
+                    emptyList(),
+                    false,
+                )
+            present(run, evidence)
+            assertEquals(listOf(partial), displayedReceipts(window))
+            assertTrue(description(window).contains("Status · completed"))
+            val panel = checkNotNull(window.contentManager.selectedContent).component
+            assertFalse(UIUtil.findComponentsOfType(panel, JButton::class.java).any { it.text == "View Run Logs" })
+        }
+
+    fun testRunReceiptsWithTheSameLocalIdButDifferentDigestsRemainDistinct() =
+        withResults { window ->
+            val earlier = receipt("world-earlier.trace", "retained-trace")
+            val later = earlier.copy(uri = root.resolve("build/world-later.trace"), identity = "new-trace-digest")
+            val evidence =
+                IntellijContextRunResults(
+                    null,
+                    OperationPhase.COMPLETED,
+                    listOf(earlier, later, earlier),
+                    emptyList(),
+                    emptyList(),
+                    false,
+                )
+            present(run, evidence)
+            assertEquals(listOf(earlier, later), displayedReceipts(window))
+        }
+
+    fun testRunResultsExcludeSameNamedTargetsFromADifferentWorkspace() =
+        withResults { window ->
+            val owned = receipt("world.trace", "retained-trace")
+            val other = target.copy(workspace = target.workspace.copy(root = URI("file:///other-course/")))
+            val foreign = owned.copy(target = other, identity = "other-workspace-trace")
+            val evidence =
+                IntellijContextRunResults(
+                    null,
+                    OperationPhase.FAILED,
+                    listOf(owned, foreign),
+                    emptyList(),
+                    emptyList(),
+                    false,
+                )
+            present(run, evidence)
+            assertEquals(listOf(owned), displayedReceipts(window))
+            assertFalse(description(window).contains(foreign.identity))
+        }
+
     private fun receipt(
         name: String,
         id: String,
@@ -147,10 +231,7 @@ class IntellijRuntimeResultsTest : BasePlatformTestCase() {
         evidence: IntellijContextRunResults,
     ) {
         val inspection = IntellijRuntimeInspection(project.service(), project.service())
-        PlatformTestUtil.waitForFuture(
-            worker.future { inspection.showResults(selected, evidence, project.service()) },
-            15_000,
-        )
+        interact(15_000) { inspection.showResults(selected, evidence, project.service()) }
     }
 
     private fun displayedReceipts(window: ToolWindow): List<ArtefactRef> {

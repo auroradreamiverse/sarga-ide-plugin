@@ -1,7 +1,9 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryChannel
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
@@ -219,6 +221,108 @@ internal class IntellijDeliveryReviewTest : IntellijSdkPlatformTestCase() {
         } finally {
             if (prior == null) windows.unregisterToolWindow("Sarga")
             scratch.toFile().deleteRecursively()
+        }
+    }
+
+    fun testContextualDeliveryRequiresAReviewedRequestBeforeShowingAnyProviderAction() {
+        val evidence = archiveSelection()
+        assertDeliveryRejected(evidence.copy(delivery = null), "Select the exact package and delivery destination.")
+    }
+
+    fun testContextualDeliveryRequiresACompatibleChannelForTheReviewedPackage() {
+        val evidence = archiveSelection()
+        assertDeliveryRejected(evidence.copy(deliveryChannel = null), "Select a compatible SDK channel.")
+    }
+
+    fun testContextualDeliveryRejectsARequestForADifferentPackage() {
+        val evidence = archiveSelection()
+        val previous = checkNotNull(evidence.delivery)
+        val other = evidence.ref.copy(identity = "superseded-package-digest")
+        assertDeliveryRejected(evidence.copy(delivery = previous.copy(outputs = listOf(other))))
+    }
+
+    fun testContextualDeliveryCannotSubmitAnotherTargetsPackage() {
+        val evidence = archiveSelection()
+        val request = checkNotNull(evidence.delivery)
+        val other = request.target.copy(target = "main")
+        assertDeliveryRejected(evidence.copy(delivery = request.copy(target = other)))
+    }
+
+    fun testContextualDeliveryRejectsAChannelOwnedByADifferentTarget() {
+        val evidence = archiveSelection()
+        val channel = checkNotNull(evidence.deliveryChannel)
+        assertDeliveryRejected(
+            evidence.copy(deliveryChannel = channel.copy(target = channel.target.copy(target = "main"))),
+        )
+    }
+
+    fun testContextualDeliveryRejectsASubstitutedDestinationChannel() {
+        val evidence = archiveSelection()
+        val channel = checkNotNull(evidence.deliveryChannel)
+        assertDeliveryRejected(evidence.copy(deliveryChannel = channel.copy(id = "alternate-export")))
+    }
+
+    fun testContextualDeliveryRejectsAnActionTheChannelDoesNotOffer() {
+        val evidence = archiveSelection()
+        val request = checkNotNull(evidence.delivery)
+        assertDeliveryRejected(evidence.copy(delivery = request.copy(actionId = "retired-export")))
+    }
+
+    fun testContextualDeliveryRejectsChannelsThatNoLongerAcceptThePackageFormat() {
+        val evidence = archiveSelection()
+        val channel = checkNotNull(evidence.deliveryChannel)
+        assertDeliveryRejected(evidence.copy(deliveryChannel = channel.copy(formats = setOf("sarga-plan-archive"))))
+    }
+
+    fun testContextualDeliveryRejectsTheExactFileWhenItHasLostItsVerifiedReceipt() {
+        val evidence = archiveSelection()
+        val archive = evidence.ref.copy(receiptId = null)
+        val request = checkNotNull(evidence.delivery)
+        assertDeliveryRejected(evidence.copy(ref = archive, delivery = request.copy(outputs = listOf(archive))))
+    }
+
+    private fun archiveSelection(): IntellijEvidenceChoice {
+        val root = environmentPath("SARGA_LSP_DISTANCE_PROJECT")
+        val snapshot = interact { requests.read { it.openProject(OpenProject(root.toUri())) } }
+        val target = snapshot.targets.single { it.ref.target == "smoke" }.ref
+        val archive =
+            interact {
+                readSavedArtefacts(
+                    requests,
+                    target,
+                    "jvm-class-archive",
+                )
+            }.first { it.isAvailable() }.ref
+        val destination = target.workspace.root.resolve("local-export/")
+        val channel =
+            DeliveryChannel(
+                id = "local-review",
+                kind = "local",
+                label = "Local archive export",
+                target = target,
+                capabilities = CapabilitySet(setOf("submit"), emptyMap(), target.graphFingerprint),
+                formats = setOf(archive.format),
+                destination = destination,
+                actions = listOf("export"),
+            )
+        val request = DeliveryRequest(target, channel.id, listOf(archive), channel.actions.single())
+        return IntellijEvidenceChoice(archive, null, null, null, null, null, null, null, request, channel)
+    }
+
+    private fun assertDeliveryRejected(
+        evidence: IntellijEvidenceChoice,
+        reason: String = "The saved package or delivery choice changed. Open the current Results action.",
+    ) {
+        val approval = TestDialogManager.setTestDialog { error("Unverified delivery requested approval: $it") }
+        val consoles = mutableListOf<RunContentDescriptor>()
+        captureRunConsoles { consoles += it }
+        try {
+            val result =
+                interact { runCatching { project.service<IntellijDelivery>().contextual(evidence) }.exceptionOrNull() }
+            assertEquals(reason, result?.message)
+            assertEmpty(consoles)
+        } finally {
+            TestDialogManager.setTestDialog(approval)
         }
     }
 
