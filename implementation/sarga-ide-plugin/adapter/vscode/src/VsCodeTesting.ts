@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
 import type { TestSelection } from "./ActionContextProtocol";
 import type { ReadOnlyViews } from "./ReadOnlyViews";
-import type { ArtefactRef, Diagnostic, TargetRef, TestCaseRef, TestCaseResult, TestRunResult } from "./SargaProtocol";
+import type { ArtefactRef, ComparisonView, TargetRef, TestCaseRef, TestCaseResult, TestRunResult } from "./SargaProtocol";
 import { readSavedArtefacts } from "./SavedArtefacts";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { testOutcome } from "./TestOutcome";
@@ -107,10 +107,7 @@ export class VsCodeTesting implements vscode.Disposable {
         if (!peers.length) throw new Error("No other saved Sarga test result is available for this target and format.");
         const after = await this.pickReceipt(peers, "Compare Sarga test results with");
         if (!after) return;
-        const comparison = await this.requests.read<{
-            differences: Readonly<Record<string, string>>;
-            diagnostics: readonly Diagnostic[];
-        }>("sarga/tests/compare", { before, after, kind: "test" });
+        const comparison = await this.requests.read<ComparisonView>("sarga/tests/compare", { before, after, kind: "test" });
         await this.views.open("Sarga test comparison", [
             `Before · ${before.receiptId ?? before.identity}`, before.uri,
             `After · ${after.receiptId ?? after.identity}`, after.uri, "",

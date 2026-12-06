@@ -6,6 +6,7 @@ import type {
     AssetRecipe, DeliveryChannel, DeliveryPlan, MediaHandoffPlan, MediaRequest, MediaView, PipelineEntry,
     PipelineGraph, SavedMediaFrame, StoryboardAction,
 } from "./CreativeProtocol";
+import type { ArtefactQuery } from "./SavedArtefacts";
 
 export interface ActionSource {
     readonly uri: string;
@@ -144,23 +145,11 @@ interface ContextualWorkflowChoice {
     readonly logUris: readonly string[];
     readonly runtime?: RuntimeObservation;
     readonly capture?: RuntimeCaptureOption;
-    readonly sourceReceipts?: {
-        readonly target: TargetRef;
-        readonly source: SourceSpan;
-        readonly cursor?: string;
-        readonly format?: string;
-        readonly producer?: string;
-        readonly operationId?: string;
-        readonly producerId?: string;
-        readonly stageId?: string;
-        readonly variantId?: string;
-        readonly toolchainId?: string;
-        readonly limit?: number;
-    };
+    readonly sourceReceipts?: ArtefactQuery & { readonly source: SourceSpan };
     readonly sourcePipelines?: { readonly target: TargetRef; readonly source: SourceSpan; readonly cursor?: string };
 }
 
-interface PipelineSelection {
+export interface PipelineSelection {
     readonly target: TargetRef;
     readonly pipeline: ArtefactRef;
     readonly registration?: PipelineEntry;

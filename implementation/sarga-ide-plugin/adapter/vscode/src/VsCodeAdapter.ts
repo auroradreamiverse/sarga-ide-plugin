@@ -15,6 +15,7 @@ import { VsCodeActionPreparation } from "./VsCodeActionPreparation";
 import { VsCodeRunConfigurations } from "./VsCodeRunConfigurations";
 import { VsCodeTesting } from "./VsCodeTesting";
 import type { ContextualActionHandler } from "./VsCodeContextualActions";
+import type { ArtefactRef } from "./SargaProtocol";
 
 export class VsCodeAdapter {
     readonly source: VsCodeSourceFeatures;
@@ -61,14 +62,7 @@ export class VsCodeAdapter {
     private contextualHandlers(source: VsCodeSourceActions): ReadonlyMap<string, ContextualActionHandler> {
         const inspectSaved: ContextualActionHandler = async ({ candidate }) => {
             if (!candidate?.evidence) throw new Error("Select the exact saved result to open.");
-            const { ref } = candidate.evidence;
-            if (ref.format === "sarga-test-matrix") {
-                await this.testing.openMatrix(ref, result => this.contextual.openSelection({
-                    workspace: result.test.target.workspace, subject: { workflow: { testResult: result } },
-                }));
-            } else {
-                await this.creative.inspectSaved(ref);
-            }
+            await this.openResult(candidate.evidence.ref);
         };
         return new Map<string, ContextualActionHandler>([
             ["project.new", async ({ scope }) => this.createFromScope("project", scope.resource)],
@@ -79,11 +73,22 @@ export class VsCodeAdapter {
             }],
             ...this.execution.contextualHandlers(),
             ...this.testing.contextualHandlers(),
+            ...this.creative.contextualHandlers(ref => this.contextual.openSelection({
+                workspace: ref.target?.workspace, subject: { evidence: { result: ref } },
+            })),
             ...source.handlers(),
             ["results.delivery", invocation => this.delivery.reviewSelection(invocation.candidate?.evidence?.delivery)],
             ["results.open", inspectSaved],
             ["results.inspect", inspectSaved],
         ]);
+    }
+
+    private openResult(ref: ArtefactRef): Promise<void> {
+        return ref.format === "sarga-test-matrix"
+            ? this.testing.openMatrix(ref, result => this.contextual.openSelection({
+                workspace: result.test.target.workspace, subject: { workflow: { testResult: result } },
+            }))
+            : this.creative.inspectSaved(ref);
     }
 
     private async createFromScope(kind: "project" | "module" | "submodule", resource?: string): Promise<void> {

@@ -1,3 +1,5 @@
+import type { SourceSpan } from "./ActionContextProtocol";
+
 export interface WorkspaceRef {
     readonly id: string;
     readonly root: string;
@@ -119,6 +121,7 @@ export interface ArtefactRef {
     readonly identity: string;
     readonly target?: TargetRef;
     readonly producer?: string;
+    readonly source?: SourceSpan;
     readonly receiptId?: string;
     readonly nativeOperationId?: string;
     readonly launch?: {
@@ -136,6 +139,13 @@ export interface ArtefactRef {
 export interface ArtefactSummary {
     readonly ref: ArtefactRef;
     readonly metadata: Readonly<Record<string, string>>;
+}
+
+export interface ComparisonView {
+    readonly before: ArtefactRef;
+    readonly after: ArtefactRef;
+    readonly differences: Readonly<Record<string, string>>;
+    readonly diagnostics: readonly Diagnostic[];
 }
 
 export interface BuildAction {

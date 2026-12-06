@@ -143,7 +143,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
         })), { title: "Sarga Actions", matchOnDetail: true }, token);
         if (!selected) return;
 
-        const options = candidatesAtScope(selected.action, initial.scope);
+        const options = candidatesAtScope(selected.action, initial.scope, selection.subject);
         if (isSourceEditorAction(selected.action.id) && !options.length && !selected.action.diagnostic) {
             void vscode.window.showInformationMessage("Select the active Sarga target for this document before using its editing actions.");
             return;
@@ -166,7 +166,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
             showDiagnostic(action.diagnostic);
             return;
         }
-        const currentChoices = candidatesAtScope(action, refreshed.scope);
+        const currentChoices = candidatesAtScope(action, refreshed.scope, selection.subject);
         const freshCandidate = candidate && currentChoices.find(item =>
             isDeepStrictEqual(candidateIdentity(item), candidateIdentity(candidate)));
         if (freshCandidate?.diagnostic) {
@@ -189,8 +189,10 @@ export class VsCodeContextualActions implements vscode.Disposable {
     }
 }
 
-function candidatesAtScope(action: ContextualAction, scope: ActionContextScope): readonly ContextualActionCandidate[] {
+function candidatesAtScope(action: ContextualAction, scope: ActionContextScope,
+    subject: ActionContextSubject): readonly ContextualActionCandidate[] {
     if (action.diagnostic) return [];
+    if (action.id === "results.project" && "resource" in subject && scope.workspace?.root === scope.resource) return [];
     if (!isSourceEditorAction(action.id) || action.candidates.length <= 1) return action.candidates;
     return action.candidates.filter(choice => isDeepStrictEqual(choice.target, scope.preferredTarget));
 }

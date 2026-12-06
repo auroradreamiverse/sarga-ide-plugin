@@ -618,6 +618,23 @@ async function verifyMedia(target: TargetRef, portFile: string) {
 
     const unavailable: Diagnostic = { code: "RENDER_FRAME_LOST", severity: "error", message: "The renderer lost frame 9.",
         sourceLocation: { file: "Beacon.sarga", line: 42, column: 8 }, logReferences: ["blender-review.log"] };
+    await withReviews(target, [
+        { method: "sarga/media/renderOptions", input: selection, result: [reviewed] },
+        { method: "sarga/media/render", input: { ...selection, renderChoice: reviewed, variant: choice.pass, profile: choice.profile },
+            grantAction: "media.render", result: undefined, progress: [output], failure: new vscode.CancellationError() },
+    ], async creative => {
+        const render = new Map(creative.contextualHandlers(async () => {})).get("results.render")!;
+        const cancelled = assert.rejects(render({
+            selection: { subject: { evidence: { result: scene } } }, scope: { workspace: target.workspace },
+            action: { id: "results.render", label: "Render Selected Frames", candidates: [] },
+            candidate: { label: "main", target, requiresGradlePreparation: false,
+                evidence: { ref: scene, media: { target, source: scene, renderChoice: choice } } },
+        }), vscode.CancellationError);
+        await enter(portFile, "Render frame range", "8:9");
+        await chooseDialogButton(portFile, "Render the selected range?", "Approve");
+        await cancelled;
+        await expectEvidence(output.uri, output.identity);
+    });
     const partial: RenderResult = { ...result, missingFrames: [9], frameOutcomes: [], diagnostics: [unavailable] };
     const legacyChoice = { ...choice, product: undefined, ranges: [{ unit: "frames" as const, start: 5, endExclusive: 10 }] };
     const selected = { ...selection, renderChoice: legacyChoice };
@@ -637,7 +654,7 @@ async function verifyMedia(target: TargetRef, portFile: string) {
         await enter(portFile, "Render frame range", "8:9");
         await chooseDialogButton(portFile, "Render the selected range?", "Approve");
         await render;
-        await expectEvidence("Frame outcomes: 9", unavailable.message, "At Beacon.sarga:42:8", "Native log · blender-review.log");
+        await expectEvidence("Missing frames: 9", unavailable.message, "At Beacon.sarga:42:8", "Native log · blender-review.log");
 
         const preview = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.previewMedia")), /saved render profile/u);
         await chooseQuickPickItem(portFile, "Exact Sarga output", output.format);
@@ -806,12 +823,13 @@ async function expectTab(title: string): Promise<vscode.Tab> {
     assert.fail(`The editor did not open "${title}".`);
 }
 
-async function withReviews(target: TargetRef, replies: readonly ReviewReply[], scenario: () => Promise<void>) {
+async function withReviews(target: TargetRef, replies: readonly ReviewReply[], scenario: (creative: VsCodeCreativeViews) => Promise<void>) {
     const sdk = sdkReviews(target, replies);
     const views = new ReadOnlyViews();
-    const bindings = new VsCodeCreativeViews({ activeTarget: async () => target }, sdk.requests, views).bind();
+    const creative = new VsCodeCreativeViews({ activeTarget: async () => target }, sdk.requests, views);
+    const bindings = creative.bind();
     try {
-        await scenario();
+        await scenario(creative);
         sdk.verify();
     } catch (failure) {
         const details = failure instanceof Error ? failure.stack ?? failure.message : String(failure);

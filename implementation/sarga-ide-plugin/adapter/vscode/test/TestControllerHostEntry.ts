@@ -11,7 +11,7 @@ import { assertTestExplorerItem, chooseDialogButton, chooseQuickPickItem } from 
 import { verifyCreativeReviews } from "./verifyCreativeReviews";
 import { verifyDeliveryReviews } from "./verifyDeliveryReviews";
 import { verifyDestinationBuild } from "./verifyDestinationBuild";
-import { verifyEvidenceLinks } from "./verifyEvidenceLinks";
+import { verifyEvidenceLinks, verifyScopedResults } from "./verifyEvidenceLinks";
 import { verifyProjectReviews } from "./verifyProjectReviews";
 import { verifyRunDebugHandoff } from "./verifyRunDebugHandoff";
 import { verifyRuntimeCaptureReview } from "./verifyRuntimeCaptureReview";
@@ -34,6 +34,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await verifyDeliveryReviews(context, root, portFile);
         await verifyWorkflowTransport(portFile);
         await verifyEvidenceLinks(context, root);
+        await verifyScopedResults(root, portFile);
         await writeFile(result, JSON.stringify({ passed: true }));
     } catch (failure) {
         const details = failure instanceof Error ? failure.stack ?? failure.message : String(failure);

@@ -1,6 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import * as vscode from "vscode";
+import type { SourceSpan } from "./ActionContextProtocol";
 
 export class ReadOnlyViews implements vscode.Disposable {
     private readonly text = new Map<string, string>();
@@ -42,6 +43,19 @@ export class ReadOnlyViews implements vscode.Disposable {
             this.text.delete(uri.toString());
             throw failure;
         }
+    }
+
+    async openSource(resource: string, source?: SourceSpan): Promise<void> {
+        const uri = vscode.Uri.parse(resource);
+        if (uri.scheme !== "file" || uri.authority) throw new Error("Sarga did not report a local producing source.");
+        const document = await vscode.workspace.openTextDocument(uri);
+        const digest = source?.contentDigest;
+        const current = !document.isDirty && (!digest ||
+            createHash("sha256").update(await vscode.workspace.fs.readFile(uri)).digest("hex") === digest);
+        const offsets = current ? source?.range : undefined;
+        const selection = offsets && new vscode.Range(document.positionAt(offsets.start), document.positionAt(offsets.end));
+        await vscode.window.showTextDocument(document, { selection });
+        if (source && !current) void vscode.window.showInformationMessage("The recorded producing range belongs to an earlier revision of this source.");
     }
 
     panel(title: string, content: (webview: vscode.Webview) => string, resource?: vscode.Uri, preserveFocus = false): void {

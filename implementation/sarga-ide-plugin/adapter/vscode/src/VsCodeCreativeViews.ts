@@ -1,13 +1,16 @@
 import * as vscode from "vscode";
+import type { ContextualActionCandidate, PipelineSelection } from "./ActionContextProtocol";
 import { linkedUnrealAssetPipeline, nativeAssetStages } from "./AssetPipeline";
-import { readSavedArtefacts } from "./SavedArtefacts";
+import { readProjectArtefacts, readSavedArtefacts, readScopedArtefacts } from "./SavedArtefacts";
+import type { ArtefactQuery } from "./SavedArtefacts";
 import {
     ArtefactView, AssetView, MediaHandoffPlan, MediaRenderChoice, MediaRequest, MediaView, SavedMediaFrame,
     PipelineEntry, PipelineGraph, PipelineRun, PipelineSlot, RenderResult, StoryboardAction, StoryboardView,
 } from "./CreativeProtocol";
 import { escapeHtml, ReadOnlyViews } from "./ReadOnlyViews";
-import { ArtefactRef, Diagnostic, Page, TargetRef } from "./SargaProtocol";
+import { ArtefactRef, ArtefactSummary, ComparisonView, Diagnostic, Page, TargetRef, WorkspaceRef } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
+import type { ContextualActionHandler } from "./VsCodeContextualActions";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
 
 export class VsCodeCreativeViews {
@@ -30,6 +33,89 @@ export class VsCodeCreativeViews {
             this.requests.command("sarga.renderMedia", location => this.media(location, true)),
             this.requests.command("sarga.openNative", location => this.openNative(location)),
         ];
+    }
+
+    contextualHandlers(open: (ref: ArtefactRef) => Promise<void>): [string, ContextualActionHandler][] {
+        return [
+            ["results.project", ({ scope, candidate }) => this.openResults(scope.workspace, candidate?.target, open)],
+            ["results.source", ({ candidate }) => {
+                const source = candidate?.workflow?.sourceReceipts;
+                return source ? this.scopedResults("Results from this source", source, open)
+                    : this.producingSource(savedResult(candidate));
+            }],
+            ["pipeline.results", ({ candidate }) => this.pipelineResults(candidate?.workflow?.pipeline, open)],
+            ["results.reveal", ({ candidate }) => this.reveal(savedResult(candidate))],
+            ["results.preview", ({ candidate }) => this.previewMedia(savedMedia(candidate))],
+            ["results.render", ({ candidate }) => this.renderMedia(savedMedia(candidate))],
+            ["results.open-native", ({ candidate }) => {
+                const selection = candidate?.evidence?.nativeMedia;
+                if (!selection?.source.target) throw new Error("Select the exact verified native media receipt.");
+                return this.openNativeMedia(selection.source.target, selection.source, selection.frame, candidate?.evidence?.nativeTool);
+            }],
+        ];
+    }
+
+    private async openResults(workspace: WorkspaceRef | undefined, target: TargetRef | undefined,
+        open: (ref: ArtefactRef) => Promise<void>): Promise<void> {
+        if (target) return this.scopedResults("Sarga target results", { target }, open);
+        if (!workspace) throw new Error("Select the current Sarga project.");
+        const { receipts, diagnostics } = await readProjectArtefacts(this.requests, workspace);
+        await this.presentResults("Sarga project results", receipts, open, diagnostics);
+    }
+
+    private async pipelineResults(selection: PipelineSelection | undefined, open: (ref: ArtefactRef) => Promise<void>): Promise<void> {
+        if (!selection?.registration) throw new Error("Select an exact registered Sarga pipeline.");
+        const rows = await readScopedArtefacts(this.requests, { target: selection.target, stageId: selection.stageId });
+        const results = rows.filter(({ metadata }) => metadata.pipelineRef === selection.registration?.id &&
+            (!selection.stageId || metadata.stageId === selection.stageId));
+        await this.presentResults(selection.stageId ? `Results for ${selection.stageId}` : `Results for ${selection.registration.name}`,
+            results, open);
+    }
+
+    private async scopedResults(title: string, query: ArtefactQuery, open: (ref: ArtefactRef) => Promise<void>): Promise<void> {
+        await this.presentResults(title, await readScopedArtefacts(this.requests, query), open);
+    }
+
+    private async presentResults(title: string, rows: readonly ArtefactSummary[], open: (ref: ArtefactRef) => Promise<void>,
+        diagnostics: readonly string[] = []): Promise<void> {
+        const groups = new Map<string, ArtefactSummary[]>();
+        for (const row of rows) {
+            const state = row.metadata.availability ?? "Availability unreported";
+            const group = groups.get(state) ?? [];
+            group.push(row);
+            groups.set(state, group);
+        }
+        const ordered = [...groups].sort(([left], [right]) => left === "current" ? -1 : right === "current" ? 1 : left.localeCompare(right));
+        const text = ordered.flatMap(([state, results]) => [state, ...results.flatMap(({ ref, metadata }) => [
+            [ref.target?.module, ref.target?.target, metadata.stageId, metadata.producedOrReused, ref.format, ref.receiptId].filter(Boolean).join(" · "),
+            ref.uri,
+        ]), ""]);
+        await this.views.open(title, [...text, ...diagnostics, ...(rows.length ? [] : ["Sarga returned no results for this selection."])].join("\n"));
+        if (!rows.length) return;
+        const selected = await vscode.window.showQuickPick(ordered.flatMap(([state, results]) => [
+            { label: state, kind: vscode.QuickPickItemKind.Separator },
+            ...results.map(({ ref, metadata }) => ({
+                label: artefactName(ref),
+                description: [ref.target?.module, ref.target?.target, metadata.stageId, metadata.producedOrReused].filter(Boolean).join(" · "),
+                detail: ref.receiptId ?? ref.identity, ref,
+            })),
+        ]), { title: "Sarga Results", matchOnDetail: true });
+        if (selected && "ref" in selected) await open(selected.ref);
+    }
+
+    private async producingSource(ref: ArtefactRef): Promise<void> {
+        const view = await this.requests.read<ArtefactView>("sarga/artefacts/open", ref);
+        const location = view.ref.source;
+        const uri = location?.uri ?? (view.sources.length === 1 ? view.sources[0] :
+            await vscode.window.showQuickPick([...view.sources], { title: "Producing source" }));
+        if (uri) await this.views.openSource(uri, location);
+    }
+
+    private async reveal(ref: ArtefactRef): Promise<void> {
+        const view = await this.requests.read<ArtefactView>("sarga/artefacts/open", ref);
+        const uri = vscode.Uri.parse(view.ref.uri);
+        if (uri.scheme !== "file" || uri.authority) throw new Error("Sarga did not report a local file for this receipt.");
+        await vscode.commands.executeCommand("revealFileInOS", uri);
     }
 
     private async inspect(location: unknown): Promise<void> {
@@ -71,8 +157,10 @@ export class VsCodeCreativeViews {
             kinds.unshift({ label: "Public JVM API", projectionKind: "jvmApi" });
         }
         if (artefact.entries.length) kinds.unshift({ label: "Open related package output", projectionKind: "related" });
+        if (ref.target) kinds.push({ label: "Compare saved results", projectionKind: "compare" });
         const selected = await vscode.window.showQuickPick(kinds, { title: "Inspect saved SDK receipt", ignoreFocusOut: true });
         if (!selected) return;
+        if (selected.projectionKind === "compare") return this.compareResults(ref);
         if (selected.projectionKind === "related") {
             const output = await vscode.window.showQuickPick(artefact.entries.map(item => ({
                 label: vscode.Uri.parse(item.uri).path.replace(/\/$/, "").split("/").pop() || item.format,
@@ -82,6 +170,8 @@ export class VsCodeCreativeViews {
             return;
         }
         let cursor: string | undefined;
+        let revision: string | undefined;
+        const seen = new Set<string>();
         do {
             const result = await this.requests.read<ArtefactView>("sarga/artefacts/project", {
                 ref, kind: selected.projectionKind, version: 1, cursor,
@@ -91,6 +181,11 @@ export class VsCodeCreativeViews {
                 await this.views.open(selected.label, summary(result.ref, result.metadata, result.diagnostics));
                 return;
             }
+            revision ??= view.revision;
+            if (view.revision !== revision || (view.nextCursor && seen.has(view.nextCursor))) {
+                throw new Error("The projected receipt changed. Open the selection again.");
+            }
+            if (view.nextCursor) seen.add(view.nextCursor);
             await this.views.open(selected.label, JSON.stringify(view, null, 2), true);
             const linked = view.items.flatMap(item => {
                 const child = inventory.find(row => row.receiptId === item.relatedReceiptId &&
@@ -105,6 +200,21 @@ export class VsCodeCreativeViews {
             if (next?.ref) await this.openProjectedReceipt(next.label, next.ref);
             cursor = next?.cursor;
         } while (cursor);
+    }
+
+    private async compareResults(before: ArtefactRef): Promise<void> {
+        if (!before.target) throw new Error("Select an output with its original Sarga target.");
+        const rows = await readSavedArtefacts(this.requests, before.target, before.format);
+        const matches = rows.map(row => row.ref).filter(ref => ref.receiptId && ref.receiptId !== before.receiptId);
+        if (!matches.length) throw new Error("No other receipt of this format is available for the selected target.");
+        const after = (await vscode.window.showQuickPick(matches.map(ref => ({
+            label: artefactName(ref), description: ref.format, detail: ref.receiptId, ref,
+        })), { title: "Compare Sarga results with" }))?.ref;
+        if (!after) return;
+        const kind = before.format.startsWith("sarga-test-") ? "test" : before.launch ? "package" : "build";
+        const result = await this.requests.read<ComparisonView>("sarga/tests/compare", { before, after, kind });
+        await this.views.open("Sarga result comparison", summary(before, result.differences, result.diagnostics,
+            `Compared receipt · ${after.receiptId}\n${after.uri}`));
     }
 
     private async openProjectedReceipt(title: string, ref: ArtefactRef): Promise<void> {
@@ -156,13 +266,25 @@ export class VsCodeCreativeViews {
             "Run this pipeline selection?", [`${entry.id} · ${stage.label}`, graph.revision, ...reviewed].join("\n"));
         if (!grant) return;
         let result: PipelineRun | undefined;
+        const observed = new Map<string, ArtefactRef>();
+        const diagnostics: Diagnostic[] = [];
         try {
             result = await this.requests.run<PipelineRun>("sarga/pipelines/run", {
                 ...selection, stageId, graphRevision: graph.inputRevision ? graph.revision : undefined, inputBindings, grant,
-            }, "Running Sarga pipeline", update => { result = update.snapshot ?? result; });
+            }, "Running Sarga pipeline", update => {
+                for (const ref of update.outputs) observed.set(ref.receiptId ?? ref.uri, ref);
+                diagnostics.push(...update.diagnostics);
+                result = update.snapshot ?? result;
+            });
         } finally {
-            if (result && (Object.keys(result.states).length || result.evidence.length || result.diagnostics.length)) {
-                await this.showPipelineEvidence(entry.ref, result);
+            const evidence = {
+                ...result,
+                states: result?.states ?? {},
+                diagnostics: result?.diagnostics.length ? result.diagnostics : diagnostics,
+                evidence: [...observed.values(), ...(result?.evidence ?? [])],
+            };
+            if (Object.keys(evidence.states).length || evidence.evidence.length || evidence.diagnostics.length) {
+                await this.showPipelineEvidence(entry.ref, evidence);
             }
         }
     }
@@ -394,26 +516,30 @@ export class VsCodeCreativeViews {
         const ref = target && await this.pickArtefact(target);
         if (!target || !ref) return;
         const base = { target, source: ref };
-        if (!render) {
-            const view = await this.requests.read<MediaView>("sarga/media/preview", base);
-            if (frameBundles.has(ref.format)) {
-                const savedFrame = await this.chooseSavedFrame(view);
-                if (!savedFrame) return;
-                this.play("Sarga media", await this.requests.read<MediaView>("sarga/media/preview", { ...base, savedFrame }));
-            } else {
-                this.play("Sarga media", view);
-            }
-            return;
+        return render ? this.renderMedia(base) : this.previewMedia(base);
+    }
+
+    private async previewMedia(selection: MediaRequest): Promise<void> {
+        const view = await this.requests.read<MediaView>("sarga/media/preview", selection);
+        if (!selection.savedFrame && frameBundles.has(selection.source.format)) {
+            const savedFrame = await this.chooseSavedFrame(view);
+            if (savedFrame) this.play("Sarga media", await this.requests.read<MediaView>("sarga/media/preview", { ...selection, savedFrame }));
+        } else {
+            this.play("Sarga media", view);
         }
-        const options = await this.requests.read<MediaRenderChoice[]>("sarga/media/renderOptions", base);
+    }
+
+    private async renderMedia(base: MediaRequest): Promise<void> {
+        const { target, source: ref } = base;
+        const options = base.renderChoice ? [base.renderChoice] :
+            await this.requests.read<MediaRenderChoice[]>("sarga/media/renderOptions", base);
         const available = options.filter(choice => choice.prerequisites.length === 0 && choice.ranges.length > 0);
         if (available.length === 0) throw new Error(options.flatMap(choice => choice.prerequisites)[0]?.message ??
             "The selected source has no declared render products.");
-        const selected = await vscode.window.showQuickPick(available.map(choice => ({
+        const choice = base.renderChoice ?? (await vscode.window.showQuickPick(available.map(choice => ({
             label: choice.product ?? choice.pass, description: choice.profile, detail: choice.planes.join(", "), choice,
-        })), { title: "Sarga render product and profile" });
-        if (!selected) return;
-        const choice = selected.choice;
+        })), { title: "Sarga render product and profile" }))?.choice;
+        if (!choice) return;
         const intervals = choice.ranges.map(interval => `${interval.start}:${interval.endExclusive - 1}`);
         const range = await vscode.window.showInputBox({
             title: "Render frame range", prompt: `Choose an interval within ${intervals.join(", ")}`, value: intervals[0],
@@ -426,7 +552,8 @@ export class VsCodeCreativeViews {
         const frames = range && frameRange(range);
         if (!frames) return;
         const selection = { ...base, firstFrame: frames[0], lastFrame: frames[1], renderChoice: choice };
-        const [reviewed] = await this.requests.read<MediaRenderChoice[]>("sarga/media/renderOptions", selection);
+        const reviews = await this.requests.read<MediaRenderChoice[]>("sarga/media/renderOptions", selection);
+        const reviewed = reviews.find(row => row.id === choice.id && row.revision === choice.revision);
         if (!reviewed?.review) throw new Error("Sarga did not return a review for the selected interval.");
         const grant = await reviewGrant(target.workspace, "media.render", target.graphFingerprint, "Render the selected range?",
             `${ref.identity} · ${range} · ${reviewed.product ?? reviewed.pass} · ${reviewed.profile}`);
@@ -435,16 +562,25 @@ export class VsCodeCreativeViews {
             ...selection, variant: reviewed.pass, profile: reviewed.profile, renderChoice: reviewed, grant,
         };
         let evidence: RenderResult | undefined;
+        const outputs = new Map<string, ArtefactRef>();
+        const diagnostics: Diagnostic[] = [];
+        const remember = (items: readonly ArtefactRef[]) =>
+            items.forEach(item => outputs.set(item.receiptId ?? item.uri, item));
         try {
             evidence = await this.requests.run<RenderResult>("sarga/media/render", request, "Rendering Sarga media", update => {
+                remember(update.outputs);
+                diagnostics.push(...update.diagnostics);
                 if (update.snapshot) evidence = update.snapshot;
             });
         } finally {
-            if (evidence) {
-                const frames = evidence.frameOutcomes.map(frame =>
-                    `${frame.range.start}–${frame.range.endExclusive - 1} · ${frame.state}`).join(", ");
-                await this.views.open("Sarga render evidence", summary(ref,
-                    { "Frame outcomes": frames || evidence.missingFrames.join(", ") }, evidence.diagnostics, undefined, evidence.outputs));
+            if (evidence) remember(evidence.outputs);
+            if (evidence || outputs.size || diagnostics.length) {
+                const frames = evidence?.frameOutcomes.map(frame =>
+                    [`${frame.range.start}–${frame.range.endExclusive - 1}`, frame.state, frame.receipt?.receiptId].filter(Boolean).join(" · ")).join(", ");
+                await this.views.open("Sarga render evidence", summary(ref, {
+                    ...(frames && { "Frame outcomes": frames }),
+                    ...(evidence?.missingFrames.length && { "Missing frames": evidence.missingFrames.join(", ") }),
+                }, evidence?.diagnostics.length ? evidence.diagnostics : diagnostics, undefined, [...outputs.values()]));
             }
         }
     }
@@ -479,9 +615,9 @@ export class VsCodeCreativeViews {
         await vscode.env.openExternal(vscode.Uri.parse(destination));
     }
 
-    private async openNativeMedia(target: TargetRef, source: ArtefactRef): Promise<void> {
-        let frame: SavedMediaFrame | undefined;
-        if (frameBundles.has(source.format)) {
+    private async openNativeMedia(target: TargetRef, source: ArtefactRef, frame?: SavedMediaFrame,
+        expected?: MediaHandoffPlan["tools"][number]): Promise<void> {
+        if (!frame && frameBundles.has(source.format)) {
             frame = await this.chooseSavedFrame(await this.requests.read<MediaView>("sarga/media/preview", { target, source }));
             if (!frame) return;
         }
@@ -489,6 +625,9 @@ export class VsCodeCreativeViews {
         const [tool] = plan.tools;
         if (!tool || plan.tools.length !== 1 || !plan.review || plan.prerequisites.length > 0) {
             throw new Error(plan.prerequisites[0]?.message ?? "Sarga has no qualified native application for this selection.");
+        }
+        if (expected && (tool.id !== expected.id || tool.profile !== expected.profile || tool.revision !== expected.revision)) {
+            throw new Error("The qualified native application changed. Open Sarga Actions again.");
         }
         const frameDetail = frame ? ` · ${frame.product ?? frame.pass} frame ordinal ${frame.ordinal}` : "";
         const grant = await reviewGrant(target.workspace, "media.open-native", target.graphFingerprint,
@@ -530,6 +669,22 @@ export class VsCodeCreativeViews {
 
 function option(ref: ArtefactRef) {
     return { label: ref.format, description: ref.uri, detail: ref.identity, ref };
+}
+
+function artefactName(ref: ArtefactRef): string {
+    return vscode.Uri.parse(ref.uri).path.replace(/\/$/u, "").split("/").pop() || ref.format;
+}
+
+function savedResult(candidate?: ContextualActionCandidate): ArtefactRef {
+    const ref = candidate?.evidence?.ref;
+    if (!ref) throw new Error("Select the exact saved Sarga result.");
+    return ref;
+}
+
+function savedMedia(candidate?: ContextualActionCandidate): MediaRequest {
+    const media = candidate?.evidence?.media;
+    if (!media) throw new Error("Select an SDK-supported media action for this receipt.");
+    return media;
 }
 
 function summary(ref: ArtefactRef, fields: Readonly<Record<string, string>>, diagnostics: readonly Diagnostic[],

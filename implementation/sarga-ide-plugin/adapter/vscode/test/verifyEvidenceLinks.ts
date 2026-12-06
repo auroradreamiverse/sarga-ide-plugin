@@ -1,8 +1,14 @@
 import { strict as assert } from "node:assert";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as vscode from "vscode";
+import type { ContextualActionInvocation } from "../src/VsCodeContextualActions";
 import { serverCommand } from "../src/PackagedServers";
 import { ReadOnlyViews, escapeHtml } from "../src/ReadOnlyViews";
+import type { ArtefactRef, TargetRef } from "../src/SargaProtocol";
+import { VsCodeCreativeViews } from "../src/VsCodeCreativeViews";
+import { sdkReviews } from "./SdkReviewFixture";
+import { chooseQuickPickItem, dismissQuickInput } from "./WorkbenchSelection";
 
 export async function verifyEvidenceLinks(context: vscode.ExtensionContext, root: vscode.Uri): Promise<void> {
     const file = vscode.Uri.joinPath(root, "scene outputs", "Course.blend");
@@ -32,6 +38,97 @@ export async function verifyEvidenceLinks(context: vscode.ExtensionContext, root
         } finally {
             if (home !== undefined) process.env.JAVA_HOME = home;
         }
+    } finally {
+        await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+        views.dispose();
+    }
+}
+
+export async function verifyScopedResults(root: vscode.Uri, portFile: string): Promise<void> {
+    const target: TargetRef = {
+        workspace: { id: "course-creative", root: root.toString(), revision: 1 },
+        module: ":course", target: "content", graphFingerprint: "course-content-v1", sdk: "sarga", dialect: "KOTLIN",
+    };
+    const file = vscode.Uri.joinPath(root, "BeaconMaterial.sarga");
+    const authored = "// Beacon material\nval colour = 5\n";
+    await writeFile(file.fsPath, authored);
+    const source = { uri: file.toString(), range: { start: authored.indexOf("colour"), end: authored.indexOf("colour") + 6 } };
+    const pipeline: ArtefactRef = {
+        target, uri: vscode.Uri.joinPath(root, "bake-beacon.sarga").toString(), format: "sarga-pipeline", identity: "bake-beacon-v1",
+    };
+    const receipt: ArtefactRef = {
+        target, source, uri: vscode.Uri.joinPath(root, "BeaconMaterial.blend").toString(),
+        receiptId: "beacon-material-current", format: "sarga.blender.workspace-blend", identity: "beacon-material-v2",
+    };
+    const prior = { ...receipt, uri: vscode.Uri.joinPath(root, "PreviousBeaconMaterial.blend").toString(),
+        receiptId: "beacon-material-prior", identity: "beacon-material-v1" };
+    const current = { ref: receipt, metadata: { availability: "current", pipelineRef: "bake-beacon", stageId: "material", producedOrReused: "reused" } };
+    const historical = { ref: prior, metadata: { ...current.metadata, availability: "replaced" } };
+    const unrelated = { ref: { ...receipt, receiptId: "unrelated-material" }, metadata: { ...current.metadata, pipelineRef: "bake-dock" } };
+    const sourceReceipts = { target, source };
+    const projectPage = { revision: "course-results", items: [current], next: "older-page", targetDiagnostics: [] };
+    const projectRequest = { method: "sarga/artefacts/projectResults", input: { workspace: target.workspace, cursor: undefined }, result: projectPage };
+    const opened = { ...current, entries: [], diagnostics: [], reconstructed: false, sources: [file.toString()], dependencyReceiptIds: [] };
+    const sdk = sdkReviews(target, [
+        projectRequest,
+        { ...projectRequest, input: { workspace: target.workspace, cursor: "older-page" }, result: {
+            ...projectPage, items: [historical], next: undefined,
+            targetDiagnostics: [{ target, diagnostics: [{ code: "MISSING_LOG", severity: "warning", message: "Earlier log unavailable." }] }],
+        } },
+        { method: "sarga/artefacts/list", input: { ...sourceReceipts, cursor: undefined },
+            result: { revision: "source-results", items: [current] } },
+        { method: "sarga/artefacts/list", input: { target, stageId: "material", cursor: undefined },
+            result: { revision: "stage-results", items: [current, historical, unrelated] } },
+        { method: "sarga/artefacts/open", input: receipt, result: opened },
+        { method: "sarga/artefacts/open", input: receipt, result: opened },
+        { method: "sarga/artefacts/list", input: { target, format: receipt.format, cursor: undefined },
+            result: { revision: "comparison-choices", items: [current, historical] } },
+        { method: "sarga/tests/compare", input: { before: receipt, after: prior, kind: "build" },
+            result: { before: receipt, after: prior, differences: { digest: "beacon-material-v2 → beacon-material-v1" }, diagnostics: [] } },
+    ]);
+    const views = new ReadOnlyViews();
+    const creative = new VsCodeCreativeViews({ activeTarget: async () => target }, sdk.requests, views);
+    const openedReceipts: ArtefactRef[] = [];
+    const handlers = new Map(creative.contextualHandlers(async ref => { openedReceipts.push(ref); }));
+    const invoke = (id: string, candidate?: ContextualActionInvocation["candidate"]) => handlers.get(id)!({
+        selection: { subject: { target } }, scope: { workspace: target.workspace },
+        action: { id, label: id, candidates: [] }, candidate,
+    });
+    const choice = { target, label: target.target, requiresGradlePreparation: false };
+    try {
+        const project = invoke("results.project");
+        await chooseQuickPickItem(portFile, "Sarga Results", "PreviousBeaconMaterial.blend");
+        await project;
+        const listing = vscode.window.activeTextEditor?.document.getText() ?? "";
+        assert.ok(listing.includes("current") && listing.includes("replaced") && listing.includes("Earlier log unavailable."));
+        const scoped = invoke("results.source", {
+            ...choice, workflow: { sourceReceipts, artefacts: [], logUris: [] },
+        });
+        await chooseQuickPickItem(portFile, "Sarga Results", "BeaconMaterial.blend");
+        await scoped;
+        const stage = invoke("pipeline.results", {
+            ...choice, workflow: { artefacts: [], logUris: [], pipeline: {
+                target, pipeline, inputs: [], stageId: "material",
+                registration: { id: "bake-beacon", name: "Bake Beacon", ref: pipeline, revision: "recipe-v1", runnable: true },
+            } },
+        });
+        await dismissQuickInput(portFile, "Sarga Results");
+        await stage;
+        const stageListing = vscode.window.activeTextEditor?.document.getText() ?? "";
+        assert.ok(stageListing.includes("beacon-material-current") && !stageListing.includes("unrelated-material"));
+        assert.deepEqual(openedReceipts, [prior, receipt]);
+
+        await invoke("results.source", { ...choice, evidence: { ref: receipt } });
+        const editor = vscode.window.activeTextEditor;
+        assert.equal(editor?.document.uri.toString(), file.toString());
+        assert.equal(editor?.document.getText(editor.selection), "colour");
+
+        const comparison = creative.inspectSaved(receipt);
+        await chooseQuickPickItem(portFile, "Inspect saved SDK receipt", "Compare saved results");
+        await chooseQuickPickItem(portFile, "Compare Sarga results with", "PreviousBeaconMaterial.blend");
+        await comparison;
+        assert.ok(vscode.window.activeTextEditor?.document.getText().includes("beacon-material-v2 → beacon-material-v1"));
+        sdk.verify();
     } finally {
         await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
         views.dispose();
