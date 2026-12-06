@@ -122,6 +122,10 @@ internal object IntellijDebuggerPeer {
                 }
 
                 "stackTrace" -> {
+                    if (scenario == "empty-stack") {
+                        respond(request, """{"stackFrames":[],"totalFrames":0}""")
+                        return true
+                    }
                     if (scenario == "reject-stack") {
                         respond(request, success = false, message = "The stopped frame expired.")
                         return true
@@ -133,7 +137,10 @@ internal object IntellijDebuggerPeer {
                             addProperty("name", "renderStep")
                             addProperty("line", 2)
                             addProperty("column", 1)
-                            add("source", JsonObject().apply { addProperty("path", source) })
+                            if (scenario != "source-unavailable") {
+                                val path = if (scenario == "source-moved") "file:///missing/Blueprint.sarga" else source
+                                add("source", JsonObject().apply { addProperty("path", path) })
+                            }
                         }
                     respond(request, """{"stackFrames":[$frame],"totalFrames":1}""")
                 }
@@ -145,6 +152,10 @@ internal object IntellijDebuggerPeer {
                             success = false,
                             message = "This runtime cannot pause at the current checkpoint.",
                         )
+                        return true
+                    }
+                    if (scenario == "reject-step" && command != "pause") {
+                        respond(request, success = false, message = "The current checkpoint cannot step.")
                         return true
                     }
                     respond(request)

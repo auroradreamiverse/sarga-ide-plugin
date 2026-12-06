@@ -6,12 +6,15 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InstallReceipt
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchArtefact
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRuntimeBinding
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
@@ -527,6 +530,188 @@ internal class IntellijRunControlsTest : IntellijSdkPlatformTestCase() {
                     "unreal-editor",
                 ),
         )
+
+    private val snapshotControls by lazy { IntellijRunDebugViews(project) }
+
+    fun testRuntimeSnapshotPinsNativeProcessesAndReportsReadinessOnTheExistingConsole() {
+        val console = snapshotConsole()
+        val native =
+            reviewedRun().copy(
+                nativeBinding = SdkRuntimeBinding("signed-build", "desktop-packaged", "client", "BeaconCourse"),
+            )
+        val running = runtimeSnapshot(listOf(native)).copy(nativeState = "launched", readiness = "world-ready")
+        record(console, running)
+        assertEquals(listOf(native), snapshotControls.activeRuns(target))
+        val text = console.output()
+        assertTrue(text.contains("Process started · client · desktop-packaged · BeaconCourse · process 542"))
+        assertTrue(text.contains("Runtime state · launched"))
+        assertTrue(text.contains("Runtime readiness · world-ready"))
+        assertTrue(text.contains("View Run Results · editor"))
+    }
+
+    fun testRepeatedRuntimeSnapshotsDoNotDuplicateAlreadyKnownProcessAndInstallReceipt() {
+        val console = snapshotConsole()
+        val live = reviewedRun()
+        val install =
+            InstallReceipt(
+                "course-install",
+                checkNotNull(live.build.receiptId),
+                live.build.identity,
+                ":course-play",
+                live.role,
+                live.destinationId,
+                "com.aurora.course",
+                "desktop-host",
+            )
+        val running = runtimeSnapshot(listOf(live)).copy(installReceiptId = install.receiptId, installation = install)
+        repeat(3) { record(console, running) }
+        val text = console.output()
+        assertEquals(1, text.lineSequence().count { it.startsWith("Process started") })
+        assertEquals(1, text.lineSequence().count { it.startsWith("Install receipt") })
+        assertTrue(
+            text.contains("Install receipt · course-install · com.aurora.course · desktop-host · desktop-packaged"),
+        )
+    }
+
+    fun testASeparateRuntimeInstallationDoesNotReplaceThePreviousConsoleEvidence() {
+        val console = snapshotConsole()
+        val running = runtimeSnapshot(listOf(reviewedRun()))
+        for (receipt in listOf("first-install", "reinstall-after-device-restart")) {
+            record(console, running.copy(installReceiptId = receipt))
+        }
+        val text = console.output()
+        assertTrue(
+            text.lines().containsAll(
+                listOf("Install receipt · first-install", "Install receipt · reinstall-after-device-restart"),
+            ),
+        )
+        assertEquals(1, text.lineSequence().count { it.startsWith("Process started") })
+    }
+
+    fun testRuntimeSnapshotDistinguishesOneRolesLogFromSharedSessionLogs() {
+        val client = reviewedRun().copy(role = "client")
+        val server = reviewedRun().copy(role = "dedicated-server", processId = "543")
+        val nativeLog = receipt("Course.log", "retained-course-log", "sarga-unreal-log")
+        val liveLog = URI("file:///course/logs/live.log")
+        val console = snapshotConsole()
+        record(console, runtimeSnapshot(listOf(client)).copy(logs = listOf(nativeLog)))
+        val single = console.output()
+        assertTrue(single.contains("Runtime logs · client"))
+        assertFalse(single.contains("Shared runtime logs"))
+        assertTrue(single.contains(nativeLog.identity))
+        record(console, runtimeSnapshot(listOf(client, server)).copy(liveLogs = listOf(liveLog)))
+        val shared = console.output()
+        assertTrue(shared.contains("Shared runtime logs · client, dedicated-server"))
+        assertTrue(shared.contains(liveLog.toString()))
+        assertEquals(listOf(client, server), snapshotControls.activeRuns(target))
+    }
+
+    fun testActiveRuntimeRolesAreScopedByWorkspaceModuleAndTargetAfterRefreshingTheOwner() {
+        val console = snapshotConsole()
+        val expected = reviewedRun()
+        val otherWorkspace = target.copy(workspace = target.workspace.copy(root = URI("file:///course-variant/")))
+        val otherModule = target.copy(module = ":tools")
+        val otherTarget = target.copy(target = "preview")
+        val distinct =
+            listOf(otherWorkspace, otherModule, otherTarget).mapIndexed { index, owner ->
+                expected.copy(
+                    id = "sibling-$index",
+                    build = expected.build.copy(target = owner),
+                    processId = "external-$index",
+                )
+            }
+        val unbound = expected.copy(id = "unknown", build = expected.build.copy(target = null))
+        record(console, runtimeSnapshot(listOf(expected, unbound) + distinct))
+        val refreshed =
+            target.copy(
+                workspace = target.workspace.copy(revision = target.workspace.revision + 1),
+                graphFingerprint = "r7",
+            )
+        assertEquals(listOf(expected), snapshotControls.activeRuns(refreshed))
+        for (run in distinct) assertEquals(listOf(run), snapshotControls.activeRuns(checkNotNull(run.build.target)))
+    }
+
+    fun testCompletedCancelledAndFailedRoleSnapshotsRemoveOnlyTheirExactActiveKey() {
+        val console = snapshotConsole()
+        val base = reviewedRun()
+        val surviving = base.copy(role = "dedicated-server", processId = "624")
+        val notices = mutableListOf<TargetRef>()
+        project.messageBus.connect(testRootDisposable).subscribe(
+            IntellijInventoryListener.TOPIC,
+            object : IntellijInventoryListener {
+                override fun activeRunsChanged(target: TargetRef) {
+                    notices += target
+                }
+            },
+        )
+        record(console, runtimeSnapshot(listOf(surviving)))
+        for (phase in listOf(OperationPhase.COMPLETED, OperationPhase.CANCELLED, OperationPhase.FAILED)) {
+            record(console, runtimeSnapshot(listOf(base)))
+            assertEquals(setOf(base, surviving), snapshotControls.activeRuns(target).toSet())
+            record(console, runtimeSnapshot(listOf(base)).copy(phase = phase))
+            assertEquals(listOf(surviving), snapshotControls.activeRuns(target))
+            val notifications = notices.size
+            record(console, runtimeSnapshot(listOf(base)).copy(phase = phase))
+            assertEquals(notifications, notices.size)
+        }
+        assertEquals(7, notices.size)
+        assertTrue(notices.all { it == target })
+    }
+
+    fun testRunInventoryShowsTheExactNativeEntryAndFallsBackToTheReportedRole() {
+        val console = snapshotConsole()
+        val withEntry = reviewedRun().copy(entryId = ":course-play", role = "client")
+        val server = reviewedRun().copy(role = "dedicated-server", processId = "611")
+        record(console, runtimeSnapshot(listOf(withEntry, server)))
+        val inventory = IntellijProjectInventory(requests, snapshotControls)
+        val rows = interact { inventory.entries(IntellijInventorySection.RUNS, target) }
+        assertEquals(listOf(":course-play", "dedicated-server"), rows.map { it.title })
+        assertEquals(listOf(withEntry, server), rows.map { (it.selection as IntellijInventorySelection.Run).run })
+        assertTrue(rows[0].detail.orEmpty().contains("process 542"))
+        assertTrue(rows[1].detail.orEmpty().contains("process 611"))
+    }
+
+    private fun snapshotConsole(): RunContentDescriptor {
+        val consoles = captureConsoles()
+        interact { project.service<IntellijEvidenceViews>().console("Archived Course Runtime") }
+        return consoles.single()
+    }
+
+    private fun record(
+        console: RunContentDescriptor,
+        event: RunSession,
+    ) {
+        val view = console.executionConsole as ConsoleViewImpl
+        snapshotControls.recordSession(view, event)
+    }
+
+    private fun runtimeSnapshot(roles: List<RunRef>): RunSession {
+        val run = roles.first()
+        val destination =
+            RunDestination(
+                run.destinationId,
+                "macos",
+                "local",
+                "5.8.4",
+                "arm64",
+                CapabilitySet(emptySet(), emptyMap(), "course"),
+            )
+        val launch =
+            LaunchRequest(
+                target,
+                run.build,
+                run.destinationId,
+                "development",
+                run.entryId,
+                null,
+                emptyList(),
+                roles.map { it.role },
+                false,
+                ActionGrant(target.workspace, "run", true, target.graphFingerprint, "reviewed course launch"),
+            )
+        val plan = LaunchPlan(launch, destination, run.build, emptyList())
+        return RunSession(run.id, plan, roles, OperationPhase.RUNNING, emptyList())
+    }
 
     private fun declineDebugReview(
         mode: DebugStartup,

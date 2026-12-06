@@ -326,7 +326,9 @@ internal class IntellijContextualVerificationTest : IntellijSdkPlatformTestCase(
         val matrix = retainedDistanceMatrix()
         val opened = activateMatrixTarget(matrix)
         val native = checkNotNull(matrix.failed.native)
-        select("Saved Sarga Test Matrix") { labels -> labels.single { it.startsWith("${matrix.receipt.receiptId} ·") } }
+        select("Saved Sarga Test Matrix") { labels ->
+            labels.single { it.startsWith("${matrix.receipt.receiptId} ·") }
+        }
         select("Retry Sarga Test Cell") { labels ->
             assertTrue(labels.none { it.startsWith("correct-distance ·") })
             labels.single { it.startsWith("${matrix.failed.test.id} · ${matrix.failed.destination.id}") }
@@ -407,6 +409,227 @@ internal class IntellijContextualVerificationTest : IntellijSdkPlatformTestCase(
             interact { testActions.run(opened) }
         } finally {
             TestDialogManager.setTestDialog(reject)
+        }
+    }
+
+    fun testSavedBuildDiscoveryListsExactlyItsOwnCasesBeforeReviewingAnyCell() {
+        val matrix = retainedDistanceMatrix()
+        val file = activateMatrixTarget(matrix)
+        val build = checkNotNull(matrix.failed.build)
+        val own = interact { IntellijTestSelection(requests).catalogue(matrix.target, build) }
+        assertTrue(own.isNotEmpty())
+        select("Sarga Test Discovery Source") { labels -> labels.single { it.endsWith(build.uri.toString()) } }
+        select("Sarga Test Case", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            assertEquals(own.map { "${it.suite} · ${it.id}" }, labels)
+            labels.single { it.endsWith(" · ${matrix.failed.test.id}") }
+        }
+        noApproval { interact { testActions.run(file) } }
+    }
+
+    fun testDirectTestDiscoveryUsesTheWorkspaceCatalogueInsteadOfTheSavedBuild() {
+        val matrix = retainedDistanceMatrix()
+        val file = activateMatrixTarget(matrix)
+        val registered = interact { IntellijTestSelection(requests).catalogue(matrix.target, null) }
+        assertTrue("The retained Distance workspace declares tests", registered.isNotEmpty())
+        select("Sarga Test Discovery Source") { labels -> labels.single { it == "Project tests" } }
+        select("Sarga Test Case", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            assertEquals(registered.map { "${it.suite} · ${it.id}" }, labels)
+            labels.first()
+        }
+        noApproval { interact { testActions.run(file) } }
+    }
+
+    fun testPreparingASavedCellPreservesTheExactPublishedRequestParts() {
+        val matrix = retainedDistanceMatrix()
+        val build = checkNotNull(matrix.failed.build)
+        val selected = checkNotNull(reviewedDistanceCase(matrix).workflow?.test).test
+        val native = checkNotNull(selected.native)
+        val current = native.cellChoices.filter { it.availability == "supported" && it.prerequisites.isEmpty() }
+        assertTrue(current.isNotEmpty())
+        val service = IntellijTestSelection(requests)
+        for (admitted in current) {
+            val label =
+                "${admitted.toolchainId} · ${admitted.evidenceMode} · ${admitted.roleIds.joinToString()} · " +
+                    "${admitted.destinationId} · ${admitted.abi}"
+            select("Review Sarga Test Cell") { labels -> labels.single { it == label } }
+            val reviewed = checkNotNull(interact { service.prepare(selected, build) })
+            assertEquals(selected, reviewed.test)
+            assertEquals(build, reviewed.build)
+            assertEquals(admitted, reviewed.choice)
+            assertEquals(listOf(native.destinations.single { it.id == admitted.destinationId }), reviewed.destinations)
+        }
+    }
+
+    fun testNativeChoiceWithoutASupportedCellReportsTheExactSdkPrerequisite() {
+        val matrix = retainedDistanceMatrix()
+        val build = checkNotNull(matrix.failed.build)
+        val selected = checkNotNull(reviewedDistanceCase(matrix).workflow?.test).test
+        val native = checkNotNull(selected.native)
+        val choice = native.cellChoices.first { it.availability == "supported" }
+        val issues =
+            listOf(
+                Diagnostic(
+                    "TEST_TOOLCHAIN_UNAVAILABLE",
+                    "error",
+                    "The reviewed SDK toolchain revision is unavailable.",
+                    null,
+                    null,
+                    null,
+                ),
+                Diagnostic("TEST_STALE_BUILD", "error", "The selected archive has been replaced.", null, null, null),
+                Diagnostic(
+                    "TEST_DESTINATION_MOVED",
+                    "error",
+                    "The reviewed device is no longer connected.",
+                    null,
+                    null,
+                    null,
+                ),
+                Diagnostic(
+                    "TEST_ROLE_UNAVAILABLE",
+                    "error",
+                    "The selected runtime role is unavailable.",
+                    null,
+                    null,
+                    null,
+                ),
+            )
+        for (issue in issues) {
+            for (state in listOf("supported", "missingPrerequisites", "unsupported")) {
+                val changed =
+                    selected.copy(
+                        native =
+                            native.copy(
+                                cellChoices = listOf(choice.copy(availability = state, prerequisites = listOf(issue))),
+                            ),
+                    )
+                verifyFailure(issue.message) { IntellijTestSelection(requests).prepare(changed, build) }
+            }
+        }
+        for (choices in listOf(
+            emptyList(),
+            listOf(choice.copy(availability = "unsupported", prerequisites = emptyList())),
+        )) {
+            val changed = selected.copy(native = native.copy(cellChoices = choices))
+            verifyFailure("Sarga reported no qualified cell for this test and build.") {
+                IntellijTestSelection(requests).prepare(changed, build)
+            }
+        }
+    }
+
+    fun testNativePickerExcludesABlockedCellEvenWhenAnotherCellIsSupported() {
+        val matrix = retainedDistanceMatrix()
+        val build = checkNotNull(matrix.failed.build)
+        val selected = checkNotNull(reviewedDistanceCase(matrix).workflow?.test).test
+        val native = checkNotNull(selected.native)
+        val supported = native.cellChoices.first { it.availability == "supported" && it.prerequisites.isEmpty() }
+        val blocked =
+            supported.copy(
+                choiceId = "retired-cell",
+                toolchainId = "prior-toolchain",
+                availability = "missingPrerequisites",
+                prerequisites =
+                    listOf(
+                        Diagnostic("TEST_STALE_TOOLCHAIN", "error", "Use the installed toolchain.", null, null, null),
+                    ),
+            )
+        val pick = selected.copy(native = native.copy(cellChoices = listOf(blocked, supported)))
+        select("Review Sarga Test Cell") { labels ->
+            assertFalse(labels.any { it.contains(blocked.toolchainId) })
+            labels.single()
+        }
+        val reviewed = checkNotNull(interact { IntellijTestSelection(requests).prepare(pick, build) })
+        assertEquals(supported, reviewed.choice)
+        assertEquals(build, reviewed.build)
+    }
+
+    fun testNativeCaseRequiresItsCatalogueDataWhenASavedBuildWasSelected() {
+        val matrix = retainedDistanceMatrix()
+        val build = checkNotNull(matrix.failed.build)
+        val selected = checkNotNull(reviewedDistanceCase(matrix).workflow?.test).test
+        verifyFailure("The selected build does not declare this test case.") {
+            IntellijTestSelection(requests).prepare(selected.copy(native = null), build)
+        }
+    }
+
+    fun testEligibleBuildPickerDoesNotOfferAnUnrelatedArchiveOrAStaleReceipt() {
+        val matrix = retainedDistanceMatrix()
+        val build = checkNotNull(matrix.failed.build)
+        val selected = checkNotNull(reviewedDistanceCase(matrix).workflow?.test).test
+        val native = checkNotNull(selected.native)
+        val service = IntellijTestSelection(requests)
+        val eligible = selected.copy(native = native.copy(eligibleBuildIds = listOf(checkNotNull(build.receiptId))))
+        select("Sarga Test Build", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            assertEquals(listOf("${build.receiptId} · ${build.identity}"), labels)
+            labels.single()
+        }
+        noApproval { assertNull(interact { service.prepare(eligible, null) }) }
+        for (stale in listOf(
+            "previous-distance-build",
+            "other-workspace-build",
+            matrix.receipt.receiptId.orEmpty() + ".invalid",
+        )) {
+            val unrelated = selected.copy(native = native.copy(eligibleBuildIds = listOf(stale)))
+            verifyFailure(
+                "Sarga reported no current build receipt eligible for this test.",
+            ) { service.prepare(unrelated, null) }
+        }
+    }
+
+    fun testChoosingAnEligibleBuildRefreshesItsCaseBeforeOpeningTheNativeCellPicker() {
+        val matrix = retainedDistanceMatrix()
+        val build = checkNotNull(matrix.failed.build)
+        val selected = checkNotNull(reviewedDistanceCase(matrix).workflow?.test).test
+        val native = checkNotNull(selected.native)
+        val eligibility = listOf(checkNotNull(build.receiptId))
+        val selectedFromWorkspace = selected.copy(native = native.copy(eligibleBuildIds = eligibility))
+        select("Sarga Test Build") { labels -> labels.single { it.startsWith("${build.receiptId} ·") } }
+        select("Review Sarga Test Cell") { labels -> labels.first() }
+        val reviewed = checkNotNull(interact { IntellijTestSelection(requests).prepare(selectedFromWorkspace, null) })
+        assertEquals(selected, reviewed.test)
+        assertEquals(build, reviewed.build)
+        assertNotNull(reviewed.choice)
+    }
+
+    fun testChoosingABuildThatNeverDeclaredTheCaseReportsTheCurrentCatalogue() {
+        val matrix = retainedDistanceMatrix()
+        val build = checkNotNull(matrix.failed.build)
+        val selected = checkNotNull(reviewedDistanceCase(matrix).workflow?.test).test
+        val native = checkNotNull(selected.native)
+        for ((id, suite) in listOf("retired-case" to selected.suite, selected.id to "old-suite")) {
+            val removed =
+                selected.copy(
+                    id = id,
+                    suite = suite,
+                    native = native.copy(eligibleBuildIds = listOf(checkNotNull(build.receiptId))),
+                )
+            select("Sarga Test Build") { labels -> labels.single { it.startsWith("${build.receiptId} ·") } }
+            verifyFailure("The selected build does not declare this test case.") {
+                IntellijTestSelection(requests).prepare(removed, null)
+            }
+        }
+    }
+
+    fun testDeclaredGradleCaseDoesNotChooseANativeBuild() {
+        val matrix = retainedDistanceMatrix()
+        val sample = matrix.failed.test.copy(native = null)
+        val service = IntellijTestSelection(requests)
+        for (task in listOf(":smokeTest", ":course:verifyDistances", ":course:smoke", ":check")) {
+            val case = sample.copy(gradleTask = task)
+            val reviewed = checkNotNull(interact { service.prepare(case, null) })
+            assertEquals(case, reviewed.test)
+            assertNull(reviewed.build)
+            assertNull(reviewed.choice)
+            assertEmpty(reviewed.destinations)
+        }
+    }
+
+    private fun noApproval(action: () -> Unit) {
+        val prior = TestDialogManager.setTestDialog { detail -> error("Unexpected review or action: $detail") }
+        try {
+            action()
+        } finally {
+            TestDialogManager.setTestDialog(prior)
         }
     }
 

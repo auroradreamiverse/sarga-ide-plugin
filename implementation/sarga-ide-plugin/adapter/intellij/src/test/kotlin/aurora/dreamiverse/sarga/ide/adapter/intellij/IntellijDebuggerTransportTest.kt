@@ -301,6 +301,88 @@ internal class IntellijDebuggerTransportTest : IntellijSdkPlatformTestCase() {
             assertFalse("continue" in fixture.commands())
         }
 
+    fun testEmptyStackKeepsTheStoppedThreadAvailableToResume() =
+        withDebugger("empty-stack") { fixture ->
+            val session = open(fixture)
+            fixture.awaitCommand("configurationDone")
+            withContext(Dispatchers.EDT) { session.debugProcess.startPausing() }
+            fixture.awaitCommand("stackTrace")
+            await("the stopped thread without a frame") {
+                withContext(Dispatchers.EDT) { session.isSuspended }
+            }
+            withContext(Dispatchers.EDT) {
+                val current = session.suspendContext?.activeExecutionStack as SargaExecutionStack
+                assertEquals(7, current.threadId)
+                assertNull(session.currentStackFrame)
+                assertNull(session.currentPosition)
+                session.debugProcess.resume(session.suspendContext)
+            }
+            assertEquals(7, fixture.threadFor("continue"))
+            await("the frame-less runtime to resume") { withContext(Dispatchers.EDT) { !session.isSuspended } }
+        }
+
+    fun testFrameWithoutASourceLocationKeepsItsRuntimeIdentity() =
+        withDebugger("source-unavailable") { fixture ->
+            val session = open(fixture)
+            fixture.awaitCommand("configurationDone")
+            withContext(Dispatchers.EDT) { session.debugProcess.startPausing() }
+            await("the stack frame without an authored location") {
+                withContext(Dispatchers.EDT) { session.currentStackFrame != null }
+            }
+            withContext(Dispatchers.EDT) {
+                val frame = session.currentStackFrame as SargaStackFrame
+                assertEquals(7, frame.threadId)
+                assertNull(frame.getSourcePosition())
+                session.debugProcess.startStepOver(session.suspendContext)
+            }
+            assertEquals(7, fixture.threadFor("next"))
+        }
+
+    fun testFrameFromAnUnavailableFileDoesNotOpenAnyLocalEditor() =
+        withDebugger("source-moved") { fixture ->
+            val session = open(fixture)
+            fixture.awaitCommand("configurationDone")
+            withContext(Dispatchers.EDT) { session.debugProcess.startPausing() }
+            await("a stack frame whose source moved") {
+                withContext(Dispatchers.EDT) { session.currentStackFrame != null }
+            }
+            withContext(Dispatchers.EDT) {
+                assertNull(session.currentPosition)
+                assertEmpty(
+                    com.intellij.openapi.fileEditor.FileEditorManager
+                        .getInstance(project)
+                        .openFiles
+                        .toList(),
+                )
+            }
+            assertTrue(isActive(session))
+        }
+
+    fun testRejectedStepCommandsKeepTheSelectedStackAndReportThePeerDiagnostic() =
+        withDebugger("reject-step") { fixture ->
+            val session = open(fixture)
+            fixture.awaitCommand("configurationDone")
+            withContext(Dispatchers.EDT) { session.debugProcess.startPausing() }
+            await("the stopped runtime frame") {
+                withContext(Dispatchers.EDT) { session.isSuspended && session.currentPosition?.line == 1 }
+            }
+            withContext(Dispatchers.EDT) {
+                session.debugProcess.startStepInto(session.suspendContext)
+                session.debugProcess.startStepOut(session.suspendContext)
+                session.debugProcess.startStepOver(session.suspendContext)
+            }
+            for (command in listOf("stepIn", "stepOut", "next")) {
+                assertEquals(7, fixture.threadFor(command))
+            }
+            await("three retained step diagnostics") {
+                consoleText(session).lineSequence().count { it.contains("The current checkpoint cannot step.") } >= 3
+            }
+            withContext(Dispatchers.EDT) {
+                assertTrue(session.isSuspended)
+                assertEquals(1, session.currentPosition?.line)
+            }
+        }
+
     private suspend fun isActive(session: XDebugSession): Boolean =
         withContext(Dispatchers.EDT) { session in XDebuggerManager.getInstance(project).debugSessions }
 

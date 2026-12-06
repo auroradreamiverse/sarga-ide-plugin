@@ -28,11 +28,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
+import javax.sound.sampled.AudioFileFormat
+import javax.sound.sampled.AudioFormat
+import javax.sound.sampled.AudioInputStream
+import javax.sound.sampled.AudioSystem
 import javax.swing.ImageIcon
+import javax.swing.JButton
 import javax.swing.JComboBox
 import javax.swing.JComponent
 import javax.swing.JSlider
@@ -348,6 +354,115 @@ internal class IntellijStoryboardPresentationTest : IntellijSdkPlatformTestCase(
             awaitPresentation { icon.icon === entranceImage }
             assertTrue(label(panel, "Timecode").text.endsWith("ticks 8"))
         }
+
+    fun testVerifiedWavPreviewDisplaysItsExactSavedShotAndClockWithoutOpeningANativeTool() =
+        withWindow { window ->
+            val recording = wav("Entrance.WAV")
+            val entrance =
+                shot("entrance", "Beacon entrance", 24, 48).copy(
+                    media = listOf(recording),
+                    savedPreviews = listOf(pin(recording, "entrance-voice")),
+                )
+            val board = board(listOf(entrance), timing).copy(board = boardSource.copy(target = target()))
+            interact { playback.open(board, entrance, chooseMedia = true) }
+            val panel = selected(window, entrance.title)
+            val text = component<JBTextArea>(panel).text
+            assertTrue(text.contains("Arrival · arrival-r9"))
+            assertTrue(text.contains("Shot · entrance"))
+            assertTrue(text.contains("entrance-voice"))
+            assertTrue(text.contains(recording.uri.toASCIIString()))
+            assertEmpty(UIUtil.findComponentsOfType(panel, JButton::class.java))
+        }
+
+    fun testRejectedAudioPreviewFallsBackToTheExactShotSheet() =
+        withWindow { window ->
+            val path = mediaDir.resolve("Entrance.wav")
+            val known = wav(path.fileName.toString())
+            val cover = png("Beacon-cover.png", 30, 20)
+            val invalid =
+                listOf(
+                    known.copy(identity = "0".repeat(64)),
+                    known.copy(uri = known.uri.resolve("missing.wav")),
+                    known.copy(uri = URI("file://remote/Entrance.wav")),
+                    known.copy(uri = URI("https://example.invalid/Entrance.wav")),
+                )
+            for (recording in invalid) {
+                val entrance =
+                    shot("entrance", "Beacon entrance", 24, 48).copy(
+                        media = listOf(recording, cover),
+                        savedPreviews = listOf(pin(recording, "entrance-voice")),
+                    )
+                val board = board(listOf(entrance), timing).copy(board = boardSource.copy(target = target()))
+                interact { playback.open(board, entrance, chooseMedia = true) }
+                val panel = selected(window, entrance.title)
+                val details = component<JBTextArea>(panel).text
+                assertTrue(details.contains("Select a saved sheet or a supported media track."))
+                assertTrue(details.contains("Shot · entrance"))
+                val tree = component<Tree>(panel)
+                val root = tree.model.root as DefaultMutableTreeNode
+                assertEquals(listOf("Beacon-cover.png"), children(root))
+            }
+        }
+
+    fun testVerifiedStreamDoesNotReuseAnotherShotsSavedAudioAfterSwitching() =
+        withWindow { window ->
+            val opening = wav("Opening.wav")
+            val entrance =
+                shot("entrance", "Opening shot", 0, 24).copy(
+                    media = listOf(opening),
+                    savedPreviews = listOf(pin(opening, "opening-audio")),
+                )
+            val harbour = shot("harbour", "Harbour shot", 24, 48).copy(media = listOf(png("harbour.png", 30, 20)))
+            val board = board(listOf(entrance, harbour), timing).copy(board = boardSource.copy(target = target()))
+            interact { playback.open(board, entrance, chooseMedia = true) }
+            assertTrue(component<JBTextArea>(selected(window, entrance.title)).text.contains("opening-audio"))
+            interact { playback.open(board, harbour, chooseMedia = true) }
+            val panel = selected(window, harbour.title)
+            val details = component<JBTextArea>(panel).text
+            assertTrue(details.contains("No current playable media was published for this selection."))
+            assertFalse(details.contains("opening-audio"))
+            val tree = component<Tree>(panel)
+            assertEquals(listOf("harbour.png"), children(tree.model.root as DefaultMutableTreeNode))
+        }
+
+    fun testSavedAudioAndStaticSheetRemainSeparateChoicesForTheSameShot() =
+        withWindow { window ->
+            val audio = wav("Opening.wav")
+            val panelRef = png("Opening.png", 30, 20)
+            val shot =
+                shot("entrance", "Opening shot", 0, 24).copy(
+                    media = listOf(audio, panelRef),
+                    savedPreviews = listOf(pin(audio, "opening-audio"), pin(panelRef, "opening-sheet")),
+                )
+            val board = board(listOf(shot), timing).copy(board = boardSource.copy(target = target()))
+            for (profile in listOf("opening-sheet", "opening-audio", "opening-sheet")) {
+                select("Saved Storyboard Media") { labels ->
+                    assertEquals(2, labels.size)
+                    assertTrue(labels.any { it.contains("opening-audio") })
+                    assertTrue(labels.any { it.contains("opening-sheet") })
+                    labels.single { it.contains(profile) }
+                }
+                interact { playback.open(board, shot, chooseMedia = true) }
+                val widget = selected(window, shot.title)
+                if (profile == "opening-audio") {
+                    assertTrue(component<JBTextArea>(widget).text.contains(audio.uri.toASCIIString()))
+                } else {
+                    val tree = component<Tree>(widget)
+                    assertEquals(listOf("Opening.png"), children(tree.model.root as DefaultMutableTreeNode))
+                }
+            }
+        }
+
+    private fun wav(name: String): ArtefactRef {
+        val path = mediaDir.resolve(name)
+        val format = AudioFormat(8000f, 16, 1, true, false)
+        val frames = 800
+        val samples = ByteArray(frames * format.frameSize)
+        AudioInputStream(ByteArrayInputStream(samples), format, frames.toLong()).use { samplesIn ->
+            assertTrue(AudioSystem.write(samplesIn, AudioFileFormat.Type.WAVE, path.toFile()) > samples.size)
+        }
+        return reference(path.toUri(), "audio/wav", storyboardFileDigest(path)).copy(target = target())
+    }
 
     private fun target(): TargetRef =
         TargetRef(

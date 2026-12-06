@@ -389,6 +389,162 @@ internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
             assertEquals(Position(3, 0), source.position(blank))
         }
 
+    fun testDeclinedExtractKindNeverRequestsANameOrTouchesTheBuffer() =
+        withSources(mapOf("Refactor.sarga" to REFACTOR_SOURCE)) { studio, directory ->
+            val source = open(directory.resolve("Refactor.sarga"))
+            selectText(source.editor, "3 + 4")
+            select("Extract Sarga Declaration", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(listOf("Variable", "Function"), labels)
+                labels.last()
+            }
+            val old = TestDialogManager.setTestInputDialog { detail -> error("Unexpected declaration name: $detail") }
+            try {
+                withoutReview(source, studio, IntellijSourceAction.EXTRACT)
+            } finally {
+                TestDialogManager.setTestInputDialog(old)
+            }
+            assertEquals(REFACTOR_SOURCE, source.editor.document.text)
+        }
+
+    fun testAnEmptyOrDismissedExtractNameLeavesTheSelectedExpressionUntouched() =
+        withSources(mapOf("Refactor.sarga" to REFACTOR_SOURCE)) { studio, directory ->
+            val source = open(directory.resolve("Refactor.sarga"))
+            selectText(source.editor, "3 + 4")
+            for (name in listOf(null, "", " ", "   ")) {
+                select("Extract Sarga Declaration") { labels -> labels.single { it == "Function" } }
+                val old =
+                    TestDialogManager.setTestInputDialog { detail ->
+                        assertEquals("New function name", detail)
+                        name
+                    }
+                try {
+                    withoutReview(source, studio, IntellijSourceAction.EXTRACT)
+                } finally {
+                    TestDialogManager.setTestInputDialog(old)
+                }
+                assertEquals("3 + 4", source.editor.selectionModel.selectedText)
+                assertEquals(REFACTOR_SOURCE, source.editor.document.text)
+                assertEquals(REFACTOR_SOURCE, Files.readString(source.file.toNioPath()))
+            }
+        }
+
+    fun testExtractFunctionUsesTheReviewedNameAndChangesOnlyTheAuthoredBuffer() =
+        withSources(mapOf("Refactor.sarga" to REFACTOR_SOURCE)) { studio, directory ->
+            val source = open(directory.resolve("Refactor.sarga"))
+            selectText(source.editor, "3 + 4")
+            select("Extract Sarga Declaration") { labels -> labels.single { it == "Function" } }
+            val old = TestDialogManager.setTestInputDialog { "  computeHeat  " }
+            try {
+                invoke(source, studio, IntellijSourceAction.EXTRACT, Messages.YES) {
+                    assertTrue(it.contains("computeHeat"))
+                }
+            } finally {
+                TestDialogManager.setTestInputDialog(old)
+            }
+            assertTrue(
+                source.editor.document.text
+                    .contains("fun computeHeat"),
+            )
+            assertTrue(
+                source.editor.document.text
+                    .contains("return computeHeat()"),
+            )
+            assertEquals(REFACTOR_SOURCE, Files.readString(source.file.toNioPath()))
+        }
+
+    fun testRenameWithDismissedOrWhitespaceNameDoesNotRequestAPreview() =
+        withSources(mapOf("Review.sarga" to REVIEW_SOURCE, "Peer.sarga" to PEER_SOURCE)) { studio, directory ->
+            val peer = open(directory.resolve("Peer.sarga"))
+            val source = open(directory.resolve("Review.sarga"))
+            moveCaret(source.editor, "reviewShade")
+            for (name in listOf(null, "", " ", "    ")) {
+                val old =
+                    TestDialogManager.setTestInputDialog { detail ->
+                        assertEquals("New declaration name", detail)
+                        name
+                    }
+                try {
+                    withoutReview(source, studio, IntellijSourceAction.RENAME)
+                } finally {
+                    TestDialogManager.setTestInputDialog(old)
+                }
+                assertEquals(PEER_SOURCE, peer.editor.document.text)
+                assertEquals(REVIEW_SOURCE, source.editor.document.text)
+            }
+        }
+
+    fun testDeclinedInlineScopeDoesNotTouchTheDeclarationOrAnyUse() =
+        withSources(mapOf("Refactor.sarga" to REFACTOR_SOURCE)) { studio, directory ->
+            val source = open(directory.resolve("Refactor.sarga"))
+            selectText(source.editor, "radius", last = true)
+            select("Inline Sarga Symbol", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(listOf("Selected use", "All uses in scope"), labels)
+                labels.first()
+            }
+            withoutReview(source, studio, IntellijSourceAction.INLINE)
+            assertEquals(REFACTOR_SOURCE, source.editor.document.text)
+        }
+
+    fun testSelectedInlineUseKeepsTheUnselectedUseAndItsLocalDeclaration() =
+        withSources(
+            mapOf(
+                "Refactor.sarga" to
+                    "package example\nfun angled(): String {\n    val radius = \"studio\"\n    return radius + radius\n}\n",
+            ),
+        ) { studio, directory ->
+            val source = open(directory.resolve("Refactor.sarga"))
+            selectText(source.editor, "radius", last = true)
+            select("Inline Sarga Symbol") { labels -> labels.single { it == "Selected use" } }
+            invoke(source, studio, IntellijSourceAction.INLINE, Messages.YES) {
+                assertTrue(it.contains("studio"))
+            }
+            val value = source.editor.document.text
+            assertTrue(value.contains("val radius = \"studio\""))
+            assertTrue(value.contains("return radius +"))
+            assertTrue(value.contains("as kotlin.String"))
+        }
+
+    fun testDeclinedGenerateMembersKeepsTheExistingClassDeclaration() =
+        withSources(mapOf("Members.sarga" to MEMBERS_SOURCE)) { studio, directory ->
+            val source = open(directory.resolve("Members.sarga"))
+            selectText(source.editor, "DefaultLighting")
+            select("Generate Sarga Members", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                labels.single { it.contains("shade") }
+            }
+            withoutReview(source, studio, IntellijSourceAction.GENERATE_MEMBERS)
+            assertEquals(MEMBERS_SOURCE, source.editor.document.text)
+            assertEquals(MEMBERS_SOURCE, Files.readString(source.file.toNioPath()))
+        }
+
+    fun testDeclinedMoveDestinationRetainsBothDocumentsWithTheirOriginalDeclarations() =
+        withSources(
+            mapOf("Refactor.sarga" to REFACTOR_SOURCE, "Destination.sarga" to DESTINATION_SOURCE),
+        ) { studio, directory ->
+            val destination = open(directory.resolve("Destination.sarga"))
+            val source = open(directory.resolve("Refactor.sarga"))
+            selectText(source.editor, "movableShade")
+            select("Move Sarga Declaration", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                labels.single { it.endsWith("/Destination.sarga") }
+            }
+            withoutReview(source, studio, IntellijSourceAction.MOVE)
+            assertEquals(REFACTOR_SOURCE, source.editor.document.text)
+            assertEquals(DESTINATION_SOURCE, destination.editor.document.text)
+        }
+
+    private fun withoutReview(
+        source: OpenSource,
+        studio: ProjectSnapshot,
+        action: IntellijSourceAction,
+    ) {
+        val (anchor) = awaitContext(source, studio, action)
+        val old = TestDialogManager.setTestDialog { detail -> error("Unexpected edit review: $detail") }
+        try {
+            interact { project.service<IntellijMenuContext>().invoke(anchor, action.id) }
+        } finally {
+            TestDialogManager.setTestDialog(old)
+        }
+    }
+
     private fun awaitContext(
         source: OpenSource,
         studio: ProjectSnapshot,
