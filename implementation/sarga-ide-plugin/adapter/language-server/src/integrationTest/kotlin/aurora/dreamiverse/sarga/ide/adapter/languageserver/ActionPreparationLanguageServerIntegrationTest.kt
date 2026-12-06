@@ -119,6 +119,49 @@ class ActionPreparationLanguageServerIntegrationTest {
     }
 
     @Test
+    fun cancelsTheExactGradlePreparationWithoutPublishingANewProjectRevision() {
+        val root = scaffoldAuthoringProject(sandbox).toRealPath()
+        publishTargets(root)
+        val configuration = root.resolve("build.gradle.kts")
+        val entered = root.resolve("cancel-preparation-entered")
+        val resume = root.resolve("cancel-preparation-release")
+        val gate =
+            """
+            file("cancel-preparation-entered").writeText("configuring")
+            val stopAt = System.currentTimeMillis() + 60_000
+            while (!file("cancel-preparation-release").isFile && System.currentTimeMillis() < stopAt) Thread.sleep(25)
+            """.trimIndent()
+        Files.writeString(configuration, "\n$gate\n", APPEND)
+        session { server, editor ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            val before = checkNotNull(editor.changes.next().project)
+            val target = before.targets.single { it.ref.target == "main" }.ref
+            val selected = selection(server, target, "project.resolve-dependencies")
+            val token = "cancel-preparing-studio"
+            val pending = server.prepareAction(work(selected, approve(selected), token))
+            val reply =
+                try {
+                    waitForGradlePreparation(entered, pending)
+                    val progress = editor.untilToken(token).value.right as JsonObject
+                    val operation = progress.get("operationId").asString
+                    val cancel = await(server.cancel(CancelOperation(operation)))
+                    assertTrue(cancel.diagnostics.isEmpty())
+                    await(pending).also { assertEquals(operation, it.operationId) }
+                } finally {
+                    Files.writeString(resume, "continue after cancellation")
+                }
+            assertEquals(OperationPhase.CANCELLED, reply.phase)
+            assertNull(reply.value)
+            assertEquals("gradle.cancelled", reply.diagnostics.single().code)
+            val after = value(await(server.currentProject(before.workspace)))
+            assertEquals(before.workspace, after.workspace)
+            assertEquals(before.targets, after.targets)
+            assertFalse(Files.exists(root.resolve("build/sarga/targets/main/compiled/code.jar")))
+        }
+    }
+
+    @Test
     fun keepsTheCurrentWorkspaceWhenGradlePreparationFailsBeforeBuildReview() {
         val root = scaffoldAuthoringProject(sandbox).toRealPath()
         publishTargets(root)
@@ -182,6 +225,47 @@ class ActionPreparationLanguageServerIntegrationTest {
             assertTrue(prepared.reviewRequired)
             assertTrue(prepared.diagnostics.isEmpty())
             assertEquals("workspace.revision", failure(server.prepareAction(work(preparation, grant))))
+            assertFalse(Files.exists(root.resolve("build/sarga/targets/main/compiled/code.jar")))
+        }
+    }
+
+    @Test
+    fun reoffersTheOwningBuildWithTheSameSourceAndTheRefreshedProjectRevision() {
+        val root = scaffoldAuthoringProject(sandbox).toRealPath()
+        Files.deleteIfExists(root.resolve("sarga.project.json"))
+        val source = root.resolve("src/main/sarga/example/Main.sarga")
+        val original = Files.readString(source)
+        session { server, editor ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            val opened = value(await(server.openProject(OpenProject(root.toUri()))))
+            val import =
+                ActionGrant(opened.workspace, ProjectClientApi.PREPARE_ACTION, true, "", "Review the scene model")
+            val imported = value(await(server.refresh(WorkflowRequest(import))))
+            val buildFile = root.resolve("build.gradle.kts")
+            Files.writeString(buildFile, "\n// Refresh the scene model prerequisites.\n", APPEND)
+            val fileEvent = FileEvent(buildFile.toUri().toString(), FileChangeType.Changed)
+            server.workspaceService.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(fileEvent)))
+            val change = generateSequence { editor.changes.next() }.first { it.root == root.toUri() && it.needsImport }
+            val target = checkNotNull(change.project).targets.single { it.ref.target == "main" }.ref
+            val subject = ActionContextSubject(resource = source.toUri())
+            val selected = selection(server, target, "build.owning-target", subject)
+            val reviewed = checkNotNull(selected.source)
+            assertEquals(source.toUri(), reviewed.uri)
+            val prepared = value(await(server.prepareAction(work(selected, approve(selected)))))
+            val current = checkNotNull(prepared.target).ref
+            assertEquals(target.target, current.target)
+            assertEquals(imported.workspace.revision + 1, current.workspace.revision)
+            assertEquals(prepared.project.workspace, current.workspace)
+            val context = checkNotNull(prepared.context)
+            assertEquals(reviewed, context.scope.source)
+            val build = context.actions.single()
+            assertEquals(selected.actionId, build.id)
+            assertTrue(build.candidates.isNotEmpty())
+            assertTrue(build.candidates.all { it.target == current && !it.requiresGradlePreparation })
+            assertTrue(prepared.reviewRequired)
+            assertTrue(prepared.diagnostics.isEmpty())
+            assertEquals(original, Files.readString(source))
             assertFalse(Files.exists(root.resolve("build/sarga/targets/main/compiled/code.jar")))
         }
     }

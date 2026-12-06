@@ -86,6 +86,51 @@ class SourceLineageLanguageServerIntegrationTest {
     }
 
     @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_RECEIPT", matches = ".+")
+    fun combinesTheCoursePipelineDefinitionWithItsVerifiedProducingReceipts() {
+        val project = Path.of(checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_PROJECT"))).toRealPath()
+        val expected = checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_RECEIPT"))
+        val pipeline = savedSource(project.resolve("course-package-preview.yaml"))
+        val authored = savedSource(project.resolve("src/main/sarga/example/Course.sarga"))
+        withCourseResults(project) { server, graph ->
+            val target = graph.targets.single { it.ref.target == "course" }.ref
+            val receipts = ArtefactQuery(target, null, null, null, source = pipeline, limit = 100)
+            val inventory = value(server.artefacts(receipts)).items
+            val packaged = inventory.single { it.ref.receiptId == expected }
+            val first = value(server.sourcePipelines(SourcePipelineQuery(target, pipeline)))
+            val definition = first.items.single { it.relation == PipelineSourceRelation.DEFINITION }
+            assertEquals(":course-package-preview", definition.pipelineId)
+            assertEquals(target, definition.target)
+            assertNull(definition.receipt)
+
+            val producers = first.items.filter { it.relation == PipelineSourceRelation.PRODUCER }.toMutableList()
+            val continuations = mutableSetOf<String>()
+            var next = first.next
+            while (next != null) {
+                assertTrue(continuations.add(next), "The SDK repeated a lineage continuation.")
+                val page = value(server.sourcePipelines(SourcePipelineQuery(target, pipeline, next)))
+                assertTrue(page.items.all { it.relation == PipelineSourceRelation.PRODUCER })
+                producers.addAll(page.items)
+                next = page.next
+            }
+            val producer = producers.single { it.receipt?.receiptId == expected }
+            assertEquals(packaged.ref, producer.receipt)
+            assertEquals(packaged.metadata.getValue("workflowGraphRevision"), producer.graphRevision)
+            assertEquals(packaged.metadata.getValue("stageId"), producer.stageId)
+            assertEquals(":course-package-preview", producer.pipelineId)
+            assertEquals(producers.size, producers.map { it.receipt?.receiptId }.toSet().size)
+
+            val firstReceipt = value(server.artefacts(receipts.copy(limit = 1)))
+            val cursor = checkNotNull(firstReceipt.next)
+            assertRefused(
+                "artefact.source-cursor",
+                server.sourcePipelines(SourcePipelineQuery(target, authored, cursor)),
+            )
+        }
+    }
+
+    @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
     fun refusesToAttachAnotherProjectsSourceLineageToTheCourseTarget() {
         val course = Path.of(checkNotNull(System.getenv("SARGA_LSP_COURSE_SOURCE_LINEAGE_PROJECT"))).toRealPath()

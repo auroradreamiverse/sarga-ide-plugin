@@ -5,6 +5,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DestinationBuildQu
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import com.google.gson.JsonArray
+import com.google.gson.JsonParser
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.InitializedParams
@@ -19,6 +21,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -27,6 +30,106 @@ import java.util.concurrent.TimeUnit
 @Timeout(NATIVE_SOURCE_TEST_SECONDS)
 @EnabledIfEnvironmentVariable(named = "SARGA_LSP_V9_COURSE_PROJECT", matches = ".+")
 class NativeEntrySourceLanguageServerIntegrationTest {
+    @TempDir
+    lateinit var sandbox: Path
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    fun keepsCourseTargetTheOwnerWhenNoNativeBuildActionIsPublished() {
+        val project = copyPublishedCourse()
+        editNativeActions(project) { it.remove(0) }
+        session { server, _ ->
+            await(server.initialize(initialize(project)))
+            server.initialized(InitializedParams())
+            val snapshot = value(server.openProject(OpenProject(project.toUri())))
+            val target = snapshot.targets.single { it.ref.target == "course" }.ref
+            val catalogue = value(server.buildActions(target))
+            assertTrue(catalogue.none { it.native != null })
+            val menu = value(server.actionContext(ActionContextSelection(ActionContextSubject(target = target))))
+            val game = menu.actions.single { it.id == "game.build" }
+            assertTrue(game.candidates.isNotEmpty())
+            assertTrue(game.candidates.all { it.target == target })
+            assertEquals(catalogue, game.candidates.mapNotNull { it.buildAction })
+            val packages = menu.actions.single { it.id == "game.package" }
+            assertTrue(packages.candidates.isEmpty())
+            assertEquals("actions.prerequisite", packages.diagnostic?.code)
+            for (method in listOf("game.run", "game.debug")) {
+                val entry =
+                    menu.actions
+                        .single { it.id == method }
+                        .candidates
+                        .single()
+                assertEquals(target, entry.target)
+                assertNull(entry.entryId)
+                assertNotNull(entry.diagnostic)
+            }
+            assertTrue(
+                menu.actions
+                    .single { it.id == "game.results" }
+                    .candidates
+                    .any { it.target == target },
+            )
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    fun surfacesTheNativeBuildCatalogueErrorOnTheExactCourseTarget() {
+        val project = copyPublishedCourse()
+        editNativeActions(project) { it.add(it[0].deepCopy()) }
+        session { server, _ ->
+            await(server.initialize(initialize(project)))
+            server.initialized(InitializedParams())
+            val snapshot = value(server.openProject(OpenProject(project.toUri())))
+            val target = snapshot.targets.single { it.ref.target == "course" }.ref
+            val rejected = await(server.buildActions(target))
+            assertNull(rejected.value)
+            val problem = rejected.diagnostics.first()
+            assertTrue(problem.message.contains("unique", ignoreCase = true)) { problem.message }
+            val menu = value(server.actionContext(ActionContextSelection(ActionContextSubject(target = target))))
+            val build = menu.actions.single { it.id == "game.build" }
+            val candidate = build.candidates.single()
+            assertEquals(target, candidate.target)
+            assertEquals(problem, candidate.diagnostic)
+            assertNull(candidate.buildAction)
+            assertEquals(problem, build.diagnostic)
+            assertTrue(
+                menu.actions
+                    .single { it.id == "game.package" }
+                    .candidates
+                    .isEmpty(),
+            )
+        }
+    }
+
+    private fun copyPublishedCourse(): Path {
+        val retained = Path.of(checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_PROJECT"))).toRealPath()
+        val project = sandbox.toRealPath()
+        for (name in listOf(
+            "sarga.build.json",
+            "sarga.project.json",
+            "sarga.run.json",
+            "course-package-preview.yaml",
+        )) {
+            Files.copy(retained.resolve(name), project.resolve(name))
+        }
+        retained.resolve("src").toFile().copyRecursively(project.resolve("src").toFile())
+        val nativeProject = project.resolve("native/Course.uproject")
+        Files.createDirectories(nativeProject.parent)
+        Files.copy(retained.resolve("native/Course.uproject"), nativeProject)
+        return project
+    }
+
+    private fun editNativeActions(
+        project: Path,
+        change: (JsonArray) -> Unit,
+    ) {
+        val path = project.resolve("sarga.run.json")
+        val model = JsonParser.parseString(Files.readString(path)).asJsonObject
+        change(model.getAsJsonArray("nativeBuildActions"))
+        Files.writeString(path, model.toString())
+    }
+
     @Test
     fun bindsCourseRunAndDebugToTheSavedAuthoredPointBeforePackaging() {
         val project = Path.of(checkNotNull(System.getenv("SARGA_LSP_V9_COURSE_PROJECT"))).toRealPath()

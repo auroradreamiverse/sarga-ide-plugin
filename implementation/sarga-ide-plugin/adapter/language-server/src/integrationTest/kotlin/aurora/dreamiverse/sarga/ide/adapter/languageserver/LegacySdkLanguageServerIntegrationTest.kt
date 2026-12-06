@@ -5,7 +5,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditorActionSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceFormat
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceRelation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
@@ -30,6 +32,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption.COPY_ATTRIBUTES
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.concurrent.CompletableFuture
@@ -117,6 +120,77 @@ class LegacySdkLanguageServerIntegrationTest {
                         .single { it.id == "test.run-case" }
                 assertTrue(diagnostic.candidates.isEmpty())
                 assertEquals("testing.build", diagnostic.diagnostic?.code)
+            }
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
+    fun keepsPublishedSourceLinksWhenTheSdkCannotListLinkedReceipts() {
+        val legacy = Path.of(checkNotNull(System.getenv("SARGA_LSP_LEGACY_PROJECT"))).toRealPath()
+        val root = sandbox.toRealPath()
+        for (name in listOf(
+            "sarga.build.json",
+            "settings.gradle.kts",
+            "build.gradle.kts",
+            "gradle.properties",
+            "gradle.lockfile",
+            "settings-gradle.lockfile",
+            "gradlew",
+        )) {
+            Files.copy(legacy.resolve(name), root.resolve(name), COPY_ATTRIBUTES)
+        }
+        legacy.resolve("gradle").toFile().copyRecursively(root.resolve("gradle").toFile())
+        legacy.resolve("src").toFile().copyRecursively(root.resolve("src").toFile())
+        val reference = Path.of(checkNotNull(System.getenv("SARGA_REFERENCE_CHECKOUT")))
+        val definition =
+            Files.copy(
+                reference.resolve("examples/blender/acting/pipelines/preview.yaml"),
+                root.resolve("preview.yaml"),
+            )
+        val source = root.resolve("src/main/sarga/example/Main.sarga")
+        Files.writeString(
+            root.resolve("sarga.project.json"),
+            """
+            {
+              "schemaVersion": 1,
+              "projects": [{"projectPath":":","directory":""}],
+              "targets": [{"id":":main","kind":"MODEL","providerClass":"example.MainModel"}]
+            }
+            """.trimIndent(),
+        )
+        Files.writeString(
+            root.resolve("sarga.run.json"),
+            """
+            {"pipelines":[{"id":":acting-preview","source":"preview.yaml","inputs":[{"path":"src/main/sarga/example/Main.sarga"}]}]}
+            """.trimIndent(),
+        )
+        session { server, _ ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            val opened = checkNotNull(await(server.openProject(OpenProject(root.toUri()))).value)
+            val review =
+                ActionGrant(opened.workspace, "gradle.import", true, "", "Review the published pipeline sources")
+            val imported = await(server.refresh(WorkflowRequest(review)))
+            val graph = checkNotNull(imported.value) { imported.diagnostics.joinToString { it.message } }
+            val target = graph.targets.single { it.ref.target == "main" }
+            val prerequisite = checkNotNull(capabilityDiagnostic(target, "receipts.list"))
+            for ((file, relation) in listOf(
+                definition to PipelineSourceRelation.DEFINITION,
+                source to PipelineSourceRelation.CONSUMER,
+            )) {
+                val bytes = Files.readAllBytes(file)
+                val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+                val span = SourceSpan(file.toUri(), null, SourceRange(0, bytes.decodeToString().length), digest)
+                val reply = await(server.sourcePipelines(SourcePipelineQuery(target.ref, span)))
+                val lineage = checkNotNull(reply.value) { reply.diagnostics.joinToString { it.message } }
+                val link = lineage.items.single()
+                assertEquals(":acting-preview", link.pipelineId)
+                assertEquals(target.ref, link.target)
+                assertEquals(relation, link.relation)
+                assertNull(link.receipt)
+                assertEquals(listOf(prerequisite), lineage.diagnostics)
+                assertNull(lineage.next)
             }
         }
     }
