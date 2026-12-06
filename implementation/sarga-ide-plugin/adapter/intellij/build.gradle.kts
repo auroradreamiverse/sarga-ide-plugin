@@ -118,6 +118,8 @@ tasks.named<VerifyPluginTask>("verifyPlugin") {
 }
 tasks.withType<Test>().configureEach {
     systemProperty("java.awt.headless", "true")
+    // Match canonical SDK paths to the IntelliJ fixture's allowed temporary root.
+    systemProperty("java.io.tmpdir", temporaryDir.canonicalPath)
     extensions.configure<JacocoTaskExtension> {
         // The IntelliJ plugin loader may define classes without a code source in the platform fixture.
         isIncludeNoLocationClasses = true

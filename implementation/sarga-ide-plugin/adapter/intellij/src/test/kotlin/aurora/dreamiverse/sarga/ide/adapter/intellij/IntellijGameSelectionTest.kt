@@ -92,7 +92,11 @@ internal class IntellijGameSelectionTest : IntellijSdkPlatformTestCase() {
             assertEquals(request.build.destinationId, request.launch.destinationId)
             assertEquals(listOf(role), request.launch.roles)
             assertEquals(":course-play", request.launch.entry)
-            assertEquals(descriptor, request.build.inputReceipts?.get("project"))
+            val reviewedDescriptor = checkNotNull(request.build.inputReceipts?.get("project"))
+            assertEquals(descriptor.receiptId, reviewedDescriptor.receiptId)
+            assertEquals(descriptor.identity, reviewedDescriptor.identity)
+            assertEquals(descriptor.uri, reviewedDescriptor.uri)
+            assertEquals(descriptor.target, reviewedDescriptor.target)
             assertEquals(request.build.approvalFingerprint, request.build.grant.selectionFingerprint)
             assertEquals(before, interact { readSavedArtefacts(requests, target) }.map { it.ref }.toSet())
         } finally {

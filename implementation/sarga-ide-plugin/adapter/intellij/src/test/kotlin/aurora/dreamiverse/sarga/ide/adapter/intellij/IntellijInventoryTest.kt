@@ -6,6 +6,7 @@ import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.treeStructure.Tree
@@ -21,6 +22,7 @@ import javax.swing.tree.TreePath
 internal class IntellijInventoryTest : IntellijSdkPlatformTestCase() {
     fun testInspectTargetUsesTheSelectedOwnerAndOpensItsPublishedDeclaration() {
         val root = environmentPath("SARGA_GROUPED_ARRIVAL_PROJECT")
+        VfsRootAccess.allowRootAccess(testRootDisposable, root.toString())
         val declaration = root.resolve("sarga.project.json")
         val original = Files.readAllBytes(declaration)
         val windows = ToolWindowManager.getInstance(project)
