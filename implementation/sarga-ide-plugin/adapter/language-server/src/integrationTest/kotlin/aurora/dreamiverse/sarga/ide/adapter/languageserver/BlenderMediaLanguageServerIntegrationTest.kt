@@ -28,8 +28,11 @@ class BlenderMediaLanguageServerIntegrationTest {
     @Test
     fun keepsTheCurrentSceneRenderOptionsAndSavedFrameHandoffBoundToTheirReceipts() {
         val root = Path.of(checkNotNull(System.getenv("SARGA_BLENDER_RENDER_PROJECT"))).toRealPath()
-        session { server, editor ->
-            val target = importProject(server, editor, root)
+        session { server, _ ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            val project = value(server.openProject(OpenProject(root.toUri())))
+            val target = project.targets.single { it.ref.target == "main" }.ref
             val scene =
                 server.receipt(
                     target,
@@ -45,18 +48,6 @@ class BlenderMediaLanguageServerIntegrationTest {
             assertSavedFrameHandoff(server, target, bundle)
             assertRenderOptions(server, target, scene)
         }
-    }
-
-    private fun importProject(
-        server: TestServer,
-        editor: Editor,
-        root: Path,
-    ): TargetRef {
-        await(server.initialize(initialize(root)))
-        server.initialized(InitializedParams())
-        val workspace = checkNotNull(editor.changes.next().project).workspace
-        val grant = ActionGrant(workspace, "gradle.import", true, "", "Review the Blender frame project")
-        return value(server.refresh(WorkflowRequest(grant))).targets.single { it.ref.target == "main" }.ref
     }
 
     private fun TestServer.receipt(
