@@ -72,6 +72,27 @@ class SdkStoryboardRecordsTest {
         assertTrue(gallery.outputs.isEmpty())
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["omitted", "null", "unsupported"])
+    fun keepsTheShotPreviewAvailableWithoutABoardThumbnail(description: String) {
+        val (header, panel) = rows
+        val board = header.deepCopy<ObjectNode>()
+        when (description) {
+            "omitted" -> board.remove("savedPreview")
+            "null" -> board.putNull("savedPreview")
+            else -> (board.required("savedPreview") as ObjectNode).put("type", "image/tiff")
+        }
+
+        assertNull(records.board(board).thumbnail)
+        val opened = records.board(board, listOf(panel))
+        assertNull(opened.thumbnail)
+        val shot = opened.shots.single()
+        val still = shot.media.single()
+        assertEquals(image.toUri(), still.uri)
+        assertEquals(artefactDigest(image), still.identity)
+        assertTrue(opened.diagnostics.none { it.code == "storyboard.preview-unavailable" })
+    }
+
     @Test
     fun keepsAuthoredPresentationFieldsSeparateFromSavedOutputs() {
         val (header, panel) = rows.map { it.deepCopy<ObjectNode>() }
