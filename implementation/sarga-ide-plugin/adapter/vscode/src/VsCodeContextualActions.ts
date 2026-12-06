@@ -11,6 +11,7 @@ import { projectModuleRoots } from "./VsCodeSourceFeatures";
 import type { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
 import { resolveDependenciesAction } from "./VsCodeActionPreparation";
 import type { VsCodeActionPreparation } from "./VsCodeActionPreparation";
+import { isSourceEditorAction } from "./VsCodeSourceActions";
 
 export interface ContextualActionInvocation {
     readonly selection: ActionContextSelection;
@@ -129,7 +130,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
         if (!selected) return;
 
         const options = candidatesAtScope(selected.action, initial.scope);
-        if (selected.action.id.startsWith("source.") && !options.length && !selected.action.diagnostic) {
+        if (isSourceEditorAction(selected.action.id) && !options.length && !selected.action.diagnostic) {
             void vscode.window.showInformationMessage("Select the active Sarga target for this document before using its editing actions.");
             return;
         }
@@ -176,7 +177,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
 
 function candidatesAtScope(action: ContextualAction, scope: ActionContextScope): readonly ContextualActionCandidate[] {
     if (action.diagnostic) return [];
-    if (!action.id.startsWith("source.") || action.candidates.length <= 1) return action.candidates;
+    if (!isSourceEditorAction(action.id) || action.candidates.length <= 1) return action.candidates;
     return action.candidates.filter(choice => isDeepStrictEqual(choice.target, scope.preferredTarget));
 }
 

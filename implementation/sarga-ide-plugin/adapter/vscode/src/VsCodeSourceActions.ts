@@ -22,6 +22,18 @@ const commands = [
     ["source.rename", "editor.action.rename"],
 ] as const;
 
+const editActions = [
+    ["source.organize-imports", "organizeImports"],
+    ["source.extract", "extract"],
+    ["source.inline", "inline"],
+    ["source.move", "move"],
+    ["source.generate-members", "generateMembers"],
+] as const;
+
+export function isSourceEditorAction(id: string): boolean {
+    return id === "source.format" || commands.some(([action]) => action === id) || editActions.some(([action]) => action === id);
+}
+
 interface EditContext {
     readonly symbol?: { readonly symbolId?: string };
     readonly candidates: readonly { readonly kind: string; readonly id: string; readonly label: string; readonly symbolId: string }[];
@@ -63,16 +75,12 @@ export class VsCodeSourceActions {
                 const { editor } = currentEditor(invocation);
                 await vscode.commands.executeCommand(editor.selection.isEmpty ? "editor.action.formatDocument" : "editor.action.formatSelection");
             }],
-            ["source.organize-imports", invocation => this.edit(invocation, "organizeImports")],
-            ["source.extract", invocation => this.edit(invocation, "extract")],
-            ["source.inline", invocation => this.edit(invocation, "inline")],
-            ["source.move", invocation => this.edit(invocation, "move")],
-            ["source.generate-members", invocation => this.edit(invocation, "generateMembers")],
+            ...editActions.map(([id, action]): [string, ContextualActionHandler] => [id, invocation => this.edit(invocation, action)]),
         ];
     }
 
     private async edit(invocation: ContextualActionInvocation,
-        action: "organizeImports" | "extract" | "inline" | "move" | "generateMembers"): Promise<void> {
+        action: typeof editActions[number][1]): Promise<void> {
         const { editor, source } = currentEditor(invocation);
         const target = invocation.candidate?.target;
         if (!target) throw new Error("Select the active Sarga target for this document.");
