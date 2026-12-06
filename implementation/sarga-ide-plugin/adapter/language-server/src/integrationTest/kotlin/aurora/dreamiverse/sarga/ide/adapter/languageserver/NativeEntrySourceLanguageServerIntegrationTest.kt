@@ -1,7 +1,9 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DestinationBuildQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
@@ -10,6 +12,7 @@ import org.eclipse.lsp4j.TextDocumentContentChangeEvent
 import org.eclipse.lsp4j.TextDocumentItem
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -117,11 +120,17 @@ class NativeEntrySourceLanguageServerIntegrationTest {
                 assertEquals("editor", course.role)
             }
 
-            val destinations = value(server.destinations(target))
-            assertTrue(destinations.isNotEmpty())
+            val destinations = value(server.destinationOptions(RunDestinationQuery(target, role = "editor")))
             val options = context.actions.single { it.id == "game.destination" }.candidates
             assertEquals(destinations, options.map { it.destination })
-            assertTrue(options.all { it.target == target && it.label == it.destination?.id })
+            assertTrue(options.all { it.target == target && it.role == "editor" && it.label == it.destination?.id })
+            val desktop = destinations.single { it.id == "desktop-packaged" }
+            val reviewed = value(server.destinationBuildActions(DestinationBuildQuery(target, desktop.id)))
+            val packaged = reviewed.single { it.id == "unreal-package-course" }
+            assertEquals(listOf("editor"), packaged.roles)
+            assertTrue(":course-play" in checkNotNull(packaged.native).entryIds)
+            val generalBuild = catalogue.single { it.id == packaged.id }
+            assertNotEquals(generalBuild.selectionFingerprint, packaged.selectionFingerprint)
 
             val previous = opened.workspace.copy(revision = opened.workspace.revision - 1)
             val stale = await(server.actionContext(request.copy(workspace = previous)))

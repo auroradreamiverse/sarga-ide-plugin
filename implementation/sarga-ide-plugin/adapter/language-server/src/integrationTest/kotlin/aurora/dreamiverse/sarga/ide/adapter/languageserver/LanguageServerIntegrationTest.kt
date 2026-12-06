@@ -22,6 +22,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryChannel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryReceipt
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DestinationBuildQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
@@ -521,6 +522,9 @@ internal interface TestServer :
 
     @JsonRequest("sarga/build/actions")
     fun buildActions(target: TargetRef): CompletableFuture<WorkflowReply<List<BuildAction>>>
+
+    @JsonRequest("sarga/build/destinationActions")
+    fun destinationBuildActions(query: DestinationBuildQuery): CompletableFuture<WorkflowReply<List<BuildAction>>>
 
     @JsonRequest("sarga/build/start")
     fun build(request: WorkflowRequest<BuildRequest>): CompletableFuture<WorkflowReply<BuildOutput>>

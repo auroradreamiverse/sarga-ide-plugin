@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceRunEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 
@@ -240,7 +241,9 @@ internal class ExecutionActionChoices(
         return if (prerequisite != null) {
             listOf(candidate(target, diagnostic = prerequisite))
         } else {
-            when (val choices = execution.destinations(target.ref)) {
+            val role = target.gameTarget?.target?.role
+            val query = RunDestinationQuery(target.ref, role = role)
+            when (val choices = execution.runCatalogue.destinationOptions(query)) {
                 is Result.Failure -> {
                     listOf(candidate(target, diagnostic = choices.diagnostics.firstOrNull()))
                 }
@@ -250,6 +253,7 @@ internal class ExecutionActionChoices(
                         .map { destination ->
                             candidate(target, diagnostic = destination.prerequisites.firstOrNull()).copy(
                                 label = destination.id,
+                                role = role,
                                 destination = destination,
                             )
                         }.ifEmpty {
