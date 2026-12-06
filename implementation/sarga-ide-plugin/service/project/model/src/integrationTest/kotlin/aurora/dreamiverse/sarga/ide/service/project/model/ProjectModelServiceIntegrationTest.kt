@@ -96,6 +96,33 @@ class ProjectModelServiceIntegrationTest {
     }
 
     @Test
+    fun reopensTheProjectInItsNewDialectWhenTheSdkHasNoPublishedDeclarations() {
+        writeProject()
+        GradleAdapter().use { gradle ->
+            SargaSdkAdapter().use { sdk ->
+                val project = ProjectModelService(gradle, sdk, sdk)
+                val previous = success(project.open(root.toUri()))
+                val prepared = success(last(project.refresh(previous.workspace, grant(previous.workspace))))
+                val realTarget = prepared.targets.first().ref
+                assertInstanceOf(Result.Failure::class.java, project.select(realTarget.copy(target = "unknown")))
+                for (location in listOf(URI("urn:course:unsaved"), URI("file:relative.sarga"))) {
+                    val invalid = project.forSource(prepared.workspace, location) as Result.Failure
+                    assertEquals("project.source", invalid.diagnostics.single().code)
+                }
+
+                settings("java")
+                val updated = success(project.open(root.toUri()))
+
+                assertEquals(SourceDialect.JAVA, updated.dialect)
+                assertNotEquals(prepared.workspace.id, updated.workspace.id)
+                assertTrue(updated.targets.isEmpty())
+                assertInstanceOf(Result.Failure::class.java, project.current(prepared.workspace))
+                assertInstanceOf(Result.Failure::class.java, project.select(realTarget))
+            }
+        }
+    }
+
+    @Test
     fun keepsTheRealGradleTargetAvailableWhenItsSelectedSdkIsMissing() {
         val source = writeProject()
         val mapper = GradleResultMapper(root.resolve("missing-sdk").toString())
