@@ -75,7 +75,7 @@ export class VsCodeAdapter {
             ...this.testing.contextualHandlers(),
             ...this.creative.contextualHandlers(ref => this.contextual.openSelection({
                 workspace: ref.target?.workspace, subject: { evidence: { result: ref } },
-            })),
+            }), selection => this.contextual.openSelection(selection)),
             ...source.handlers(),
             ["results.delivery", invocation => this.delivery.reviewSelection(invocation.candidate?.evidence?.delivery)],
             ["results.open", inspectSaved],

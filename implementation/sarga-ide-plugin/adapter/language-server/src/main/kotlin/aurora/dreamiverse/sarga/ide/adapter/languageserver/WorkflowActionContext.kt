@@ -16,8 +16,16 @@ internal class WorkflowActionContext(
 
     fun resolve(
         workspace: WorkspaceRef?,
-        selection: ActionWorkflowSelection,
+        requested: ActionWorkflowSelection,
     ): Result<ActionContextResult> {
+        val pipeline = requested.pipeline
+        val selection =
+            if (pipeline == null) {
+                requested
+            } else {
+                val request = pipeline.request
+                requested.copy(pipeline = pipeline.copy(request = request.copy(inputBindings = request.inputBindings.orEmpty())))
+            }
         val subjects =
             listOfNotNull(
                 selection.pipeline,

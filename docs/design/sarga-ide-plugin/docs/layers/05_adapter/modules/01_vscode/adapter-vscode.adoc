@@ -235,7 +235,15 @@ The delivery picker shows the saved file name, format and receipt identity. The 
 |Binds the Results view, pipeline and asset views, project storyboard gallery, selected board or shot, timeline and saved media playback to shared workflows.
 |`bind()` +
 `pipeline(location, run)` +
+`openPipelineGraph(request, entry, run, asset, pinned, openActions)` +
+`pipelineInputs(target, pipeline, graph, stageId, fixed, pinned)` +
+`sourcePipelines(candidate, open, openActions)` +
+`inspectDefinition(query)` +
+`validateDefinition(query)` +
+`convertDefinition(query, format)` +
 `asset(location, convert)` +
+`contextualAsset(candidate, action)` +
+`applyAssetRecipe(target, asset, recipe)` +
 `storyboard(location, run)` +
 `projectStoryboards(workspace)` +
 `openResults(workspace, target, open)` +
@@ -366,7 +374,10 @@ Use the editor's active source target when dispatching native commands. Native C
 . For Debug Game, start the run through the language server and wait for the SDK to report the selected process. Open the packaged adapter as an attachment to that process. Use Stop Run in the editor to stop the language-server-owned game.
 . Display build, install, process start and game readiness from the SDK and present receipts for the selected destination and roles.
 . From Tests, re-resolve the selected case or suite through Verification. Use the exact build, role, toolchain, mode and destination for each approved cell. Report outcomes, timings, evidence and logs through Test Explorer. Opening a saved matrix in Results presents its cells, and a selected cell exposes the SDK's view, comparison and retry actions. Verified receipts can still be compared if the SDK reports that their original cell selection has changed. A retry retains unrelated cell outcomes.
-. Present stage dependencies and typed pipeline handoffs, storyboard shots, assets and media through themed views. Read previews from verified SDK outputs.
+. Use Pipeline Definition Actions on an exact saved YAML or Sarga file. Inspection reads the saved definition. Validation shows the SDK result. Conversion reviews the saved source digest, SDK, output format and destination before writing.
+. Open the selected registration and graph revision from a contextual action. Show the selected stage, typed ports, source and dependencies. Request current saved predecessor receipts with matching output identity, type and format version. Recheck any pinned predecessor before submitting a reviewed stage.
+. Resolve asset source, dependencies, uses and previews from the selected receipt. Import, reimport and convert recheck the SDK recipe. Present its destination, settings, typed ports and prior receipt where required.
+. Present storyboard shots, assets and media through themed views. Read previews from verified SDK outputs.
 . Open Results for the clicked project, target, pipeline stage or producing source. Keep receipt inventories and projected pages on one revision. Group the SDK's availability states and show stage, reuse, exact receipt and source or log links. Reopen an output through its receipt. Compare compatible receipts, reveal a verified local file or navigate to the reported producing range. Open media or request a reviewed render range for that saved result. Keep published partial outputs visible when an operation fails or is cancelled.
 . Pipeline Results uses the selected registration and any pinned graph or stage. Present the reported stage output and its dependency receipts when available. Run Results uses the selected role's native operation and confirms the receipt belongs to that operation before offering it. Display missing provenance and keep both actions read-only.
 . A package's contextual delivery action opens the configured destination with the exact receipt and digest. Request approval against the returned plan fingerprint before submission. Display the provider status and retain the exact receipt for Delivery Status after reconnecting.

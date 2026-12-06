@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert";
+import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import * as vscode from "vscode";
 import type {
@@ -9,7 +10,8 @@ import { ReadOnlyViews } from "../src/ReadOnlyViews";
 import type { ArtefactRef, ArtefactSummary, Diagnostic, Page, TargetRef } from "../src/SargaProtocol";
 import { VsCodeCreativeViews } from "../src/VsCodeCreativeViews";
 import { sdkReviews, type ReviewReply } from "./SdkReviewFixture";
-import { assertInputValidation, chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox } from "./WorkbenchSelection";
+import { assertDialog, assertInputValidation, chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox } from "./WorkbenchSelection";
+import type { ActionContextSelection, ContextualActionCandidate } from "../src/ActionContextProtocol";
 
 const framePng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQaFgAAAHUATFEKli4AAAAAElFTkSuQmCC";
 
@@ -22,10 +24,69 @@ export async function verifyCreativeReviews(root: vscode.Uri, portFile: string):
     const content = receipt(target, "beacon-content.json", "sarga.unreal.content", "beacon-content");
     await verifyArtefactProjection(target, portFile, content);
     await verifyPipeline(target, portFile, mesh, content);
+    await verifyPipelineDefinition(target, portFile);
     await verifyAsset(target, portFile, mesh, content);
     await verifyStoryboard(target, portFile);
     await verifyMedia(target, portFile);
     await verifyCancelledTargetSelection(target);
+}
+
+async function verifyPipelineDefinition(target: TargetRef, portFile: string): Promise<void> {
+    const root = vscode.Uri.parse(target.workspace.root);
+    const sourceFile = vscode.Uri.joinPath(root, "beacon-preview.yaml");
+    const output = vscode.Uri.joinPath(root, "beacon-preview-converted.sarga");
+    const text = "name: Beacon Preview\nstages: []\n";
+    const source = { uri: sourceFile.toString(), contentDigest: createHash("sha256").update(text).digest("hex") };
+    const query = { workspace: target.workspace, source };
+    const conversion = { ...query, output: output.toString(), format: "SARGA" };
+    const review = { selection: conversion, sdk: "sarga", approvalFingerprint: "beacon-preview-approval" };
+    const converted = { ...receipt(target, "beacon-preview-converted.sarga", "sarga", "beacon-preview"), target: undefined };
+    const prepare = { method: "sarga/pipelines/previewConversion", input: conversion, result: review };
+    await withReviews(target, [
+        { method: "sarga/pipelines/inspectSource", input: query, result: { ...query, text } },
+        { method: "sarga/pipelines/validateSource", input: query, result: [] },
+        prepare,
+        prepare,
+        { method: "sarga/pipelines/convertSource", input: { selection: review }, result: converted,
+            grantAction: "pipeline.convert", grantFingerprint: review.approvalFingerprint },
+        prepare,
+    ], async creative => {
+        const handlers = new Map(creative.contextualHandlers(async () => {}));
+        const invoke = (id: string) => handlers.get(id)!({
+            selection: { subject: { workflow: { pipelineSource: source } } }, scope: {},
+            action: { id, label: id, candidates: [] },
+            candidate: { label: "Beacon Preview", requiresGradlePreparation: false,
+                workflow: { pipelineSource: source, pipelineWorkspace: target.workspace,
+                    pipelineFormat: "SARGA", artefacts: [], logUris: [] } },
+        });
+        await invoke("pipeline.open-definition");
+        await expectEvidence("name: Beacon Preview");
+        await invoke("pipeline.validate");
+        await expectEvidence(source.uri, "Definition valid.");
+        const refused = invoke("pipeline.convert");
+        await fillInputBox(portFile, "Converted pipeline path", sourceFile.fsPath);
+        await assertInputValidation(portFile, "Converted pipeline path", "Choose an absolute path distinct from the source.");
+        await enter(portFile, "Converted pipeline path", output.fsPath);
+        await chooseDialogButton(portFile, "Convert this saved pipeline definition?", "Cancel");
+        await refused;
+        const approved = invoke("pipeline.convert");
+        await enter(portFile, "Converted pipeline path", output.fsPath);
+        await chooseDialogButton(portFile, "Convert this saved pipeline definition?", "Approve");
+        await approved;
+        await expectEvidence(output.toString(), converted.identity);
+
+        const existing = Buffer.from("Existing reviewed definition\n");
+        await vscode.workspace.fs.writeFile(output, existing);
+        try {
+            const replace = invoke("pipeline.convert");
+            await enter(portFile, "Converted pipeline path", output.fsPath);
+            await chooseDialogButton(portFile, "Replace the existing pipeline output?", "Cancel");
+            await replace;
+            assert.deepEqual(Buffer.from(await vscode.workspace.fs.readFile(output)), existing);
+        } finally {
+            await vscode.workspace.fs.delete(output);
+        }
+    });
 }
 
 async function verifyCancelledTargetSelection(target: TargetRef) {
@@ -125,7 +186,7 @@ async function verifyPipeline(target: TargetRef, portFile: string, mesh: Artefac
     const pipeline = receipt(target, "course-content.splan", "sarga-plan-archive", "course-content");
     const entry: PipelineEntry = { id: ":course-content", name: "Course content", runnable: true, revision: "pipeline-1", ref: pipeline };
     const graph: PipelineGraph = {
-        revision: "course-content-graph-1", inputRevision: "course-inputs-1", resolved: true, profile: "desktop",
+        pipeline, revision: "course-content-graph-1", inputRevision: "course-inputs-1", resolved: true, profile: "desktop",
         nodes: [
             { id: "export-mesh", label: "Export Beacon", inputTypes: {}, outputTypes: { mesh: mesh.format } },
             { id: "import-beacon", label: "Import Beacon", inputTypes: { asset: mesh.format }, outputTypes: { content: content.format },
@@ -150,6 +211,46 @@ async function verifyPipeline(target: TargetRef, portFile: string, mesh: Artefac
         diagnostics: [],
     };
     const graphSelection = { target, pipeline, registration: entry, inputs: [] };
+    const pinnedStage = { ...graphSelection, stageId: "import-beacon", graphRevision: graph.revision };
+    const inspectStage = { method: "sarga/pipelines/graph", input: pinnedStage,
+        grantAction: "pipeline.inspect", result: graph };
+    await withReviews(target, [
+        { method: "sarga/pipelines/graph", input: graphSelection, grantAction: "pipeline.inspect", result: graph },
+        { ...inspectStage, result: { ...graph, revision: "different-graph" } },
+        inspectStage,
+        artefacts(target, [staleInput, currentInput]),
+        { method: "sarga/pipelines/run", input: { ...pinnedStage, inputBindings: { asset: mesh } }, grantAction: "pipeline.stage", result: run },
+        { method: "sarga/artefacts/open", input: content, result: opened(content, "Saved Unreal asset") },
+    ], async creative => {
+        let picked: ActionContextSelection | undefined;
+        const handlers = new Map(creative.contextualHandlers(async () => {}, async selection => { picked = selection; }));
+        const invoke = (id: string, selection: typeof graphSelection) => handlers.get(id)!({
+            selection: { subject: { workflow: { pipeline: { request: selection } } } }, scope: {},
+            action: { id, label: id, candidates: [] },
+            candidate: { label: entry.name, target, requiresGradlePreparation: false,
+                workflow: { pipeline: selection, artefacts: [], logUris: [] } },
+        });
+        const view = invoke("pipeline.view", graphSelection);
+        await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
+        await chooseQuickPickItem(portFile, "Pipeline stage actions", "Import Beacon");
+        await view;
+        assert.deepEqual(picked, { workspace: target.workspace, subject: { workflow: { pipeline: {
+            request: { ...pinnedStage, grant: undefined }, graph,
+        } } } });
+
+        const stale = assert.rejects(invoke("pipeline.run-stage", pinnedStage), /selected graph or stage changed/u);
+        await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
+        await stale;
+
+        const exact = invoke("pipeline.run-stage", pinnedStage);
+        await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
+        await chooseQuickPickItem(portFile, "Saved input for asset", mesh.format);
+        await assertDialog(portFile, "Run this pipeline selection?", mesh.receiptId!);
+        await chooseDialogButton(portFile, "Run this pipeline selection?", "Approve");
+        await chooseQuickPickItem(portFile, "Open pipeline stage receipt", "import-beacon · content");
+        await exact;
+        await expectEvidence("Saved Unreal asset");
+    });
     await withReviews(target, [
         { method: "sarga/pipelines/discover", input: { target, term: undefined }, grantAction: "pipeline.discover", result: page([entry]) },
         { method: "sarga/pipelines/graph", input: graphSelection, grantAction: "pipeline.inspect", result: graph },
@@ -350,6 +451,32 @@ async function verifyAsset(target: TargetRef, portFile: string, mesh: ArtefactRe
     };
     const converted = { ...asset, asset: receipt(target, "beacon-reimported.json", content.format, "beacon-reimported") };
     const search = { target, text: "Beacon", locations: [] };
+    const inspect = { method: "sarga/assets/inspect", input: content, result: asset };
+    const changedRecipe = { ...recipe, native: { ...recipe.native!, prior: { ...sourcePin(content), digest: "replaced-beacon" } } };
+    await withReviews(target, [
+        inspect,
+        { ...inspect, result: { ...asset, recipes: [changedRecipe] } },
+        inspect,
+        { method: "sarga/assets/convert", input: { source: content, target, recipe: recipe.id, reviewedRecipe: recipe },
+            grantAction: "asset.convert", result: converted },
+    ], async creative => {
+        const handlers = new Map(creative.contextualHandlers(async () => {}));
+        const candidate: ContextualActionCandidate = { label: "Beacon", target, requiresGradlePreparation: false,
+            evidence: { ref: content, assetRecipe: recipe } };
+        const invoke = (id: string) => handlers.get(id)!({
+            selection: { subject: { evidence: { asset: content } } }, scope: {},
+            action: { id, label: id, candidates: [] }, candidate,
+        });
+        await invoke("asset.dependencies");
+        await expectEvidence(`Dependency · ${mesh.receiptId}`);
+        await assert.rejects(invoke("asset.reimport"), /asset receipt or recipe changed/u);
+        const exact = invoke("asset.reimport");
+        await assertDialog(portFile, "Apply this SDK asset recipe?", `Prior asset · ${content.receiptId} · ${content.identity}`);
+        await assertDialog(portFile, "Apply this SDK asset recipe?", "collision = preserve");
+        await chooseDialogButton(portFile, "Apply this SDK asset recipe?", "Approve");
+        await exact;
+        await expectEvidence(converted.asset.identity);
+    });
     await withReviews(target, [
         { method: "sarga/assets/search", input: { ...search, cursor: undefined }, result: page([], "asset-next") },
         { method: "sarga/assets/search", input: { ...search, cursor: "asset-next" }, result: page([asset]) },

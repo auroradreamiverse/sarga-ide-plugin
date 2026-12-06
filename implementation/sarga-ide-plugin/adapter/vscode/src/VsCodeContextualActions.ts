@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
 import type {
@@ -39,6 +40,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
         return [
             this.requests.command("sarga.actions", location => this.open(location, "editor")),
             this.requests.command("sarga.resourceActions", location => this.open(location, "resource")),
+            this.requests.command("sarga.pipelineSourceActions", location => this.openPipelineSource(location)),
             this.requests.command("sarga.debugActions", () => this.open(undefined, "debug")),
             this.requests.command("sarga.operationActions", async () => {
                 const selected = await this.pickOperation();
@@ -53,6 +55,19 @@ export class VsCodeContextualActions implements vscode.Disposable {
 
     openSelection(selection: ActionContextSelection): Promise<void> {
         return this.open(undefined, "workflow", selection);
+    }
+
+    private async openPipelineSource(location: unknown): Promise<void> {
+        const editor = vscode.window.activeTextEditor;
+        const uri = location instanceof vscode.Uri ? location : editor?.document.uri;
+        if (!uri || uri.scheme !== "file" || uri.authority || !/\.(?:sarga|ya?ml)$/iu.test(uri.path)) {
+            throw new Error("Select a saved Sarga or YAML pipeline definition.");
+        }
+        const opened = vscode.workspace.textDocuments.find(document => document.uri.toString() === uri.toString());
+        if (opened?.isDirty) throw new Error("Save the pipeline definition before opening its actions.");
+        const document = await vscode.workspace.fs.readFile(uri);
+        const source = { uri: uri.toString(), contentDigest: createHash("sha256").update(document).digest("hex") };
+        await this.openSelection({ subject: { workflow: { pipelineSource: source } } });
     }
 
     private async open(location: unknown, origin: "editor" | "resource" | "debug" | "operation" | "workflow",

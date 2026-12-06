@@ -13,6 +13,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import com.google.gson.Gson
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.InitializedParams
@@ -107,6 +108,15 @@ class LotusRingCreativeLanguageServerIntegrationTest {
             val actions = value(server.actionContext(selection)).actions
             val start = actions.single { it.id == "pipeline.run-stage" }.candidates.single()
             assertEquals(reviewed.copy(grant = null), start.workflow?.pipeline)
+            val gson = Gson()
+            val input = gson.toJsonTree(reviewed).asJsonObject.apply { remove("inputBindings") }
+            val withoutBindings = contextual.copy(request = gson.fromJson(input, PipelineRequest::class.java))
+            val unboundQuery =
+                selection.copy(
+                    subject = ActionContextSubject(workflow = ActionWorkflowSelection(pipeline = withoutBindings)),
+                )
+            val unbound = value(server.actionContext(unboundQuery)).actions.single { it.id == "pipeline.run-stage" }.candidates.single()
+            assertEquals(reviewed.copy(grant = null), unbound.workflow?.pipeline)
             val stale = contextual.copy(request = reviewed.copy(graphRevision = "previous-graph"))
             val staleQuery =
                 selection.copy(

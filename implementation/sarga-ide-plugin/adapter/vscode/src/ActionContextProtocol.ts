@@ -171,12 +171,12 @@ export interface PipelineSelection {
     readonly inputBindings?: Readonly<Record<string, ArtefactRef>>;
 }
 
-interface PipelineSourceSelection {
+export interface PipelineSourceSelection {
     readonly uri: string;
     readonly contentDigest: string;
 }
 
-type PipelineSourceFormat = "YAML" | "SARGA";
+export type PipelineSourceFormat = "YAML" | "SARGA";
 
 export interface TestSelection {
     readonly test: TestCaseRef;

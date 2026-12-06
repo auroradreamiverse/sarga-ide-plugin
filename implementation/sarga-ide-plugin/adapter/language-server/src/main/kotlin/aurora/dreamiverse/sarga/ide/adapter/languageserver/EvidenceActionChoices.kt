@@ -109,7 +109,9 @@ internal class EvidenceActionChoices(
             val selection = candidate(target).copy(evidence = ContextualEvidenceChoice(view.asset))
             add(action("asset.inspect", "Inspect Asset", listOf(selection)))
             if (view.previews.isNotEmpty()) add(action("asset.preview", "Preview Asset", listOf(selection)))
-            if (view.asset.source != null) add(action("asset.source", "Go to Source", listOf(selection)))
+            if (view.asset.source != null || view.provenance?.sources.orEmpty().isNotEmpty()) {
+                add(action("asset.source", "Go to Source", listOf(selection)))
+            }
             add(action("asset.dependencies", "View Dependencies and Uses", listOf(selection)))
             for ((kind, recipes) in view.recipes.groupBy { it.action.lowercase() }) {
                 val label =

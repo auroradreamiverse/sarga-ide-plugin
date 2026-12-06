@@ -49,6 +49,7 @@ export interface PipelineSlot {
 }
 
 export interface PipelineGraph {
+    readonly pipeline?: ArtefactRef;
     readonly revision: string;
     readonly resolved: boolean;
     readonly inputRevision?: string;
@@ -80,6 +81,19 @@ export interface PipelineGraph {
         readonly contract?: string;
     }[];
     readonly dependencies: Readonly<Record<string, readonly string[]>>;
+    readonly diagnostics: readonly Diagnostic[];
+}
+
+export interface SourcePipelineUsePage {
+    readonly items: readonly {
+        readonly pipelineId: string;
+        readonly target: TargetRef;
+        readonly relation: "DEFINITION" | "CONSUMER" | "PRODUCER";
+        readonly graphRevision?: string;
+        readonly stageId?: string;
+        readonly receipt?: ArtefactRef;
+    }[];
+    readonly next?: string;
     readonly diagnostics: readonly Diagnostic[];
 }
 
