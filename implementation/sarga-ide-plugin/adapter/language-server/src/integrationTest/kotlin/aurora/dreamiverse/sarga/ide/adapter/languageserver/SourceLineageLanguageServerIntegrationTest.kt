@@ -453,6 +453,9 @@ class SourceLineageLanguageServerIntegrationTest {
             val item = TextDocumentItem(document.uri, "sarga-kotlin", 4, saved)
             service.didOpen(DidOpenTextDocumentParams(item))
             assertEquals(4, editor.diagnostics.next().version)
+            val outOfBounds = current.copy(range = Range(saved.length, saved.length + 1))
+            assertRefused("actions.source-stale", server.sourcePipelines(lineage.copy(source = outOfBounds)))
+            assertRefused("actions.source-stale", server.artefacts(receipts.copy(source = outOfBounds)))
             val openedPage = value(server.sourcePipelines(lineage))
             val savedPage = value(server.sourcePipelines(lineage.copy(source = savedSource(path))))
             assertEquals(savedPage.items.filter { it.receipt != null }, openedPage.items.filter { it.receipt != null })
@@ -532,6 +535,45 @@ class SourceLineageLanguageServerIntegrationTest {
                 assertEquals(workflow.get("pipelineRef").asString, producer.pipelineId)
                 assertEquals(workflow.get("graphRevision").asString, producer.graphRevision)
                 assertEquals(view.ref, producer.receipt)
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "close before reading the native page: {0}")
+    @ValueSource(booleans = [false, true])
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    fun doesNotPublishAResultsPageAfterTheProjectCloses(closeBeforeRead: Boolean) {
+        val retained = Path.of(checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_PROJECT"))).toRealPath()
+        val authored = savedSource(retained.resolve("src/main/sarga/example/Course.sarga"))
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project) {}.use { workspaces ->
+                val opened = workspaces.open(retained.toUri())
+                check(opened is Result.Success)
+                val project = opened.value
+                val sources = LspActionSources(LspDocuments(), workspaces)
+                val reader = SourceLineageReader(workspaces, sources, clients)
+                val pages = ProjectViewPages(workspaces, reader)
+                val closingCheckpoint = if (closeBeforeRead) 1 else 2
+                var checkpoint = 0
+                var providerReads = 0
+                val result =
+                    pages.read(
+                        ProjectViewQuery(project.workspace, source = authored),
+                        ProjectViewKind.RESULTS,
+                        {
+                            checkpoint++
+                            if (checkpoint == closingCheckpoint) workspaces.remove(retained.toUri())
+                        },
+                    ) { target, cursor ->
+                        providerReads++
+                        val page = reader.receipts(ArtefactQuery(target, null, null, cursor, source = authored))
+                        check(page is Result.Success)
+                        assertTrue(page.value.items.isNotEmpty())
+                        page
+                    }
+                val rejected = assertInstanceOf(Result.Failure::class.java, result)
+                assertEquals("workspace.revision", rejected.diagnostics.single().code)
+                assertEquals(if (closeBeforeRead) 0 else 1, providerReads)
             }
         }
     }

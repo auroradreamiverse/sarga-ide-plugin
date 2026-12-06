@@ -10,9 +10,11 @@ import com.google.gson.JsonParser
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.InitializedParams
+import org.eclipse.lsp4j.SymbolKind
 import org.eclipse.lsp4j.TextDocumentContentChangeEvent
 import org.eclipse.lsp4j.TextDocumentItem
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
+import org.eclipse.lsp4j.WorkspaceSymbolParams
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -99,6 +101,90 @@ class NativeEntrySourceLanguageServerIntegrationTest {
                     .candidates
                     .isEmpty(),
             )
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    fun doesNotOfferANativeSourceEntryFromAnInvalidCatalogue() {
+        val project = copyPublishedCourse()
+        editNativeActions(project) { it.add(it[0].deepCopy()) }
+        val file = project.resolve("src/main/sarga/example/Course.sarga")
+        val authored = Files.readString(file)
+        val point = authored.indexOf("val calls").also { check(it >= 0) } + "val ".length
+        session { server, editor ->
+            await(server.initialize(initialize(project)))
+            server.initialized(InitializedParams())
+            val opened = value(server.openProject(OpenProject(project.toUri())))
+            val target = opened.targets.single { it.ref.target == "course" }.ref
+            val rejected = await(server.buildActions(target))
+            assertNull(rejected.value)
+            val item = TextDocumentItem(file.toUri().toString(), "sarga-kotlin", 1, authored)
+            server.textDocumentService.didOpen(DidOpenTextDocumentParams(item))
+            assertEquals(1, editor.diagnostics.next().version)
+            val context = ActionContextSource(file.toUri(), 1, Range(point, point))
+            val selection = ActionContextSelection(ActionContextSubject(source = context), opened.workspace)
+            val menu = value(server.actionContext(selection))
+            val owning =
+                menu.actions
+                    .single { it.id == "build.owning-target" }
+                    .candidates
+                    .single()
+            assertEquals(target, owning.target)
+            assertEquals(rejected.diagnostics.first(), owning.diagnostic)
+            assertTrue(menu.actions.none { it.id == "game.run" || it.id == "game.debug" })
+            assertEquals(authored, Files.readString(file))
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    fun locatesSavedSymbolsAcrossMissingAndEmptyDeclaredSourceRoots() {
+        val project = copyPublishedCourse()
+        val authored = project.resolve("src/main/sarga/example/Course.sarga")
+        val declaration = project.resolve("sarga.project.json")
+        val model = JsonParser.parseString(Files.readString(declaration)).asJsonObject
+        val row = model.getAsJsonArray("targets")[0].asJsonObject
+        val roots = row.getAsJsonArray("sourceRoots")
+        val template = roots[0].asJsonObject
+        val empty = Files.createDirectories(project.resolve("review/sarga"))
+        Files.writeString(empty.resolve("review-notes.md"), "# Course review")
+        roots.remove(0)
+        for ((key, location) in listOf("absent" to "removed", "empty" to "review")) {
+            roots.add(
+                template.deepCopy().apply {
+                    addProperty("id", key)
+                    addProperty("sargaRoot", "$location/sarga")
+                    addProperty("kotlinRoot", "$location/kotlin")
+                },
+            )
+        }
+        roots.add(template)
+        Files.writeString(declaration, model.toString())
+        session { server, _ ->
+            await(server.initialize(initialize(project)))
+            server.initialized(InitializedParams())
+            value(server.openProject(OpenProject(project.toUri())))
+            val symbols = await(server.workspaceService.symbol(WorkspaceSymbolParams("CoursePlan")))
+            val saved =
+                symbols.map(
+                    { entries -> entries.map { Triple(it.name, it.location.uri, it.kind) } },
+                    { entries ->
+                        entries.map {
+                            Triple(
+                                it.name,
+                                it.location.map({ ref -> ref.uri }, { ref -> ref.uri }),
+                                it.kind,
+                            )
+                        }
+                    },
+                )
+            val uri = authored.toUri().toString()
+            assertEquals(Triple("CoursePlan", uri, SymbolKind.Class), saved.single { it.third == SymbolKind.Class })
+            assertTrue(saved.all { it.first == "CoursePlan" && it.second == uri })
+            Files.move(authored, authored.resolveSibling("Course.sarga.backup"))
+            val missing = await(server.workspaceService.symbol(WorkspaceSymbolParams("CoursePlan")))
+            assertTrue(missing.map({ it.isEmpty() }, { it.isEmpty() }))
         }
     }
 

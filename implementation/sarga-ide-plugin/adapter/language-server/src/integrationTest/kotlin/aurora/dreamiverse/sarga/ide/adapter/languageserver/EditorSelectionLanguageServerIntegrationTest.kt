@@ -203,6 +203,8 @@ class EditorSelectionLanguageServerIntegrationTest {
             val current = ActionContextSource(uri, version, Range(0, 0))
             val exact = ActionContextSelection(ActionContextSubject(source = current), target.workspace)
             for (changed in listOf(
+                current.copy(range = null),
+                current.copy(version = null),
                 current.copy(version = version - 1),
                 current.copy(
                     range =
@@ -217,6 +219,8 @@ class EditorSelectionLanguageServerIntegrationTest {
                     server.actionContext(exact.copy(subject = ActionContextSubject(source = changed))),
                 )
             }
+            val missingResource = exact.copy(subject = ActionContextSubject(source = current.copy(uri = null)))
+            denied("actions.resource", server.actionContext(missingResource))
             val menu = value(server.actionContext(exact))
             assertEquals(version.toLong(), menu.scope.source?.revision)
             assertNotNull(menu.actions.singleOrNull { it.id == "build.owning-target" })

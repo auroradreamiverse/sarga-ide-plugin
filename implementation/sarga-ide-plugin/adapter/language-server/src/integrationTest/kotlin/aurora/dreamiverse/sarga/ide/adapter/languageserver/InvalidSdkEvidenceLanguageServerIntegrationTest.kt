@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AnalysisResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoringClientApi
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -14,6 +15,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import com.google.gson.Gson
 import org.eclipse.lsp4j.CallHierarchyIncomingCallsParams
 import org.eclipse.lsp4j.CallHierarchyItem
+import org.eclipse.lsp4j.CallHierarchyOutgoingCallsParams
 import org.eclipse.lsp4j.CallHierarchyPrepareParams
 import org.eclipse.lsp4j.CodeActionContext
 import org.eclipse.lsp4j.CodeActionKind
@@ -512,7 +514,7 @@ class InvalidSdkEvidenceLanguageServerIntegrationTest {
         }
 
     @ParameterizedTest(name = "later buffer event: {0}")
-    @ValueSource(strings = ["edit", "close"])
+    @ValueSource(strings = ["edit", "close", "close-project"])
     fun discardsQueuedDiagnosticsForAnOlderBuffer(event: String) {
         val root = scaffoldAuthoringProject(sandbox).toRealPath()
         val path = root.resolve("src/main/sarga/example/Main.sarga")
@@ -552,6 +554,15 @@ class InvalidSdkEvidenceLanguageServerIntegrationTest {
                         val diagnostics = editor.diagnostics.remove()
                         assertEquals(2, diagnostics.version)
                         assertTrue(diagnostics.diagnostics.isEmpty())
+                    } else if (event == "close-project") {
+                        workspaces.remove(root.toUri())
+                        service.projectChanged(root.toUri())
+                        repeat(2) { queued.removeFirst().run() }
+                        repeat(2) {
+                            val cleared = editor.diagnostics.remove()
+                            assertEquals(1, cleared.version)
+                            assertTrue(cleared.diagnostics.isEmpty())
+                        }
                     } else {
                         service.didClose(DidCloseTextDocumentParams(document))
                         assertTrue(
@@ -569,6 +580,160 @@ class InvalidSdkEvidenceLanguageServerIntegrationTest {
         }
         assertEquals(saved, Files.readString(path))
     }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    fun declinesQuickFixesForNonAttributableCompilerDiagnostics() {
+        val root = Path.of(checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_PROJECT"))).toRealPath()
+        val authored = root.resolve("src/main/sarga/example/Course.sarga")
+        val disk = Files.readString(authored)
+        val overlay =
+            "package example\nfun makeTarget(): UnrealTargetSpec? = null\n" +
+                "fun makeProject(): UnrealProjectApi? = null\n"
+        val document = TextDocumentIdentifier(authored.toUri().toString())
+        val editor = Editor()
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project) {}.use { workspaces ->
+                val opened = value(workspaces.open(root.toUri()))
+                val target = opened.targets.single { it.ref.target == "course" }.ref
+                value(workspaces.select(target))
+                val boundary = ReviewedEditBoundary(clients.authoring)
+                SargaTextDocumentService(boundary, workspaces, Runnable::run) { editor }.use { service ->
+                    service.versionedEdits = true
+                    service.didOpen(
+                        DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", 1, overlay)),
+                    )
+                    assertEquals(1, editor.diagnostics.remove().version)
+                    val declaration = "UnrealTargetSpec"
+                    val line = overlay.lineSequence().elementAt(1)
+                    val start = line.indexOf(declaration)
+                    val selected = Range(Position(1, start), Position(1, start + declaration.length))
+                    val request =
+                        CodeActionParams(
+                            document,
+                            selected,
+                            CodeActionContext(emptyList(), listOf(CodeActionKind.QuickFix)),
+                        )
+                    val valid =
+                        service
+                            .codeAction(request)
+                            .join()
+                            .single()
+                            .right
+                    assertEquals(selected, valid.diagnostics.single().range)
+                    val alterations: List<(Diagnostic) -> Diagnostic> =
+                        listOf(
+                            { it.copy(diagnosticId = null) },
+                            { it.copy(authored = null) },
+                            { diagnostic ->
+                                val span = checkNotNull(diagnostic.authored)
+                                diagnostic.copy(authored = span.copy(uri = span.uri.resolve("UnrelatedShot.sarga")))
+                            },
+                            { diagnostic ->
+                                val span = checkNotNull(diagnostic.authored)
+                                diagnostic.copy(authored = span.copy(range = SourceRange(0, 0)))
+                            },
+                            { it.copy(fixIds = emptyList()) },
+                        )
+                    for (hide in alterations) {
+                        boundary.alterContext = { analysis ->
+                            assertTrue(analysis.diagnostics.any { it.diagnosticId != null && it.fixIds.isNotEmpty() })
+                            analysis.copy(
+                                diagnostics = analysis.diagnostics.map { if (it.fixIds.isEmpty()) it else hide(it) },
+                            )
+                        }
+                        assertTrue(service.codeAction(request).join().isEmpty())
+                    }
+                    boundary.alterContext = null
+                    assertEquals(
+                        valid,
+                        service
+                            .codeAction(request)
+                            .join()
+                            .single()
+                            .right,
+                    )
+                }
+            }
+        }
+        assertEquals(disk, Files.readString(authored))
+    }
+
+    @Test
+    fun keepsNavigationUsableAfterTheSdkLosesAReadOnlyRequest() =
+        withNavigation { service, navigation, call, _ ->
+            val lookup = CallHierarchyPrepareParams(TextDocumentIdentifier(call.uri), call.selectionRange.start)
+            val symbols = WorkspaceSymbolParams("renderThumbnail")
+            navigation.interrupted = { it.action == "declaration" || it.action == "workspaceSymbols" }
+            assertTrue(service.prepareCallHierarchy(lookup).join().isEmpty())
+            assertTrue(service.workspaceSymbols(symbols).join().map({ it.isEmpty() }, { it.isEmpty() }))
+            navigation.interrupted = null
+            assertEquals(
+                call.name,
+                service
+                    .prepareCallHierarchy(lookup)
+                    .join()
+                    .single()
+                    .name,
+            )
+            val restored =
+                service.workspaceSymbols(symbols).join().map(
+                    { matches -> matches.map { it.name } },
+                    { matches -> matches.map { it.name } },
+                )
+            assertEquals(listOf(call.name), restored)
+        }
+
+    @Test
+    fun filtersUnavailableDiagnosticsFromAReviewedAuthoringContext() {
+        val text = "package example\nfun shotFallback() = unresolvedLightingRig()\n"
+        withReviewedEdits(text) { service, document, boundary ->
+            val name = "unresolvedLightingRig"
+            val start = text.indexOf(name)
+            val requested = SourceRange(start, start + name.length)
+            val edit = SargaAuthoringRequests(service)
+            val request = AuthoringEditContextRequest(document.uri, 1, requested)
+            val valid = checkNotNull(edit.context(request).join().value)
+            assertTrue(valid.diagnostics.any { it.authored?.range?.start == requested.start })
+            for (dropSpan in listOf(true, false)) {
+                boundary.alterContext = { analysis ->
+                    val diagnostics =
+                        analysis.diagnostics.map { record ->
+                            record.copy(
+                                authored = if (dropSpan) null else record.authored?.copy(range = SourceRange(0, 0)),
+                            )
+                        }
+                    analysis.copy(diagnostics = diagnostics)
+                }
+                val unlocated = checkNotNull(edit.context(request).join().value)
+                assertTrue(unlocated.diagnostics.isEmpty())
+            }
+            boundary.alterContext = null
+            assertEquals(valid, edit.context(request).join().value)
+        }
+    }
+
+    @Test
+    fun omitsAnOutgoingCallWhenItsCalleeLosesItsSdkSymbolIdentity() =
+        withNavigation { service, navigation, call, _ ->
+            val selectCaller = CallHierarchyPrepareParams(TextDocumentIdentifier(call.uri), Position(2, 7))
+            val caller = service.prepareCallHierarchy(selectCaller).join().single()
+            assertEquals("reviewThumbnail", caller.name)
+            val outgoing = CallHierarchyOutgoingCallsParams(caller)
+            val original = service.callHierarchyOutgoingCalls(outgoing).join().single()
+            assertEquals(call.name, original.to.name)
+            assertTrue(original.fromRanges.isNotEmpty())
+            navigation.change = { query, page ->
+                if (query.action == "callHierarchy") {
+                    page.copy(items = page.items.map { it.copy(symbolId = null) })
+                } else {
+                    page
+                }
+            }
+            assertTrue(service.callHierarchyOutgoingCalls(outgoing).join().isEmpty())
+            navigation.change = null
+            assertEquals(original, service.callHierarchyOutgoingCalls(outgoing).join().single())
+        }
 
     private fun withReviewedEdits(
         source: String,
@@ -727,6 +892,16 @@ private class ReviewedEditBoundary(
     private val authoring: AuthoringClientApi,
 ) : AuthoringClientApi by authoring {
     var alter: ((SourceQuery, EditPlan) -> Result<EditPlan>)? = null
+    var alterContext: ((AnalysisResult) -> AnalysisResult)? = null
+
+    override fun editContext(query: SourceQuery): Result<AnalysisResult> {
+        val context = authoring.editContext(query)
+        val change = alterContext ?: return context
+        return when (context) {
+            is Result.Failure -> context
+            is Result.Success -> Result.success(change(context.value))
+        }
+    }
 
     override fun edit(query: SourceQuery): Result<EditPlan> {
         val edit = authoring.edit(query)

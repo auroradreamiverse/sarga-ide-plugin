@@ -10,17 +10,23 @@ import org.eclipse.lsp4j.SymbolCapabilities
 import org.eclipse.lsp4j.TypeHierarchyCapabilities
 import org.eclipse.lsp4j.WorkspaceFolder
 import org.eclipse.lsp4j.WorkspaceFoldersChangeEvent
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletionException
 import java.util.concurrent.TimeUnit
 
 @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
@@ -242,6 +248,26 @@ class EditorRegistrationLanguageServerIntegrationTest {
                 assertTrue("textDocument/completion" in accepted)
                 assertTrue("textDocument/codeAction" in accepted)
                 assertTrue(editor.unregistrations.isEmpty())
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "initialized before repeated request: {0}")
+    @ValueSource(booleans = [false, true])
+    fun rejectsLateInitializationWithoutPublishingAnotherProject(initialized: Boolean) {
+        val project = course()
+        val editor = Editor()
+        val request = initialize(project).apply { capabilities = authoringCapabilities(supportsVersionedEdits = true) }
+        SargaClientComposition().use { clients ->
+            SargaLanguageServer(clients, Runnable::run) { }.use { server ->
+                server.connect(editor)
+                if (initialized) server.initialize(request).join() else server.shutdown().join()
+                val reason = assertThrows(CompletionException::class.java) { server.initialize(request).join() }
+                val response = assertInstanceOf(ResponseErrorException::class.java, reason.cause)
+                assertEquals(ResponseErrorCode.InvalidRequest.value, response.responseError.code)
+                server.initialized(InitializedParams())
+                val events = editor.changes.map { it.root }
+                assertEquals(if (initialized) listOf(project.toUri()) else emptyList(), events)
             }
         }
     }
