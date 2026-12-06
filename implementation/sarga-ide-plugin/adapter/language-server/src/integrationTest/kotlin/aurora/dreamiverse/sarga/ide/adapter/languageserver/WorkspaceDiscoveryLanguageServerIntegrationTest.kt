@@ -10,6 +10,7 @@ import org.eclipse.lsp4j.DidChangeWatchedFilesParams
 import org.eclipse.lsp4j.DidChangeWorkspaceFoldersParams
 import org.eclipse.lsp4j.DidCloseTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
+import org.eclipse.lsp4j.DidSaveTextDocumentParams
 import org.eclipse.lsp4j.FileChangeType
 import org.eclipse.lsp4j.FileEvent
 import org.eclipse.lsp4j.InitializedParams
@@ -254,6 +255,103 @@ class WorkspaceDiscoveryLanguageServerIntegrationTest {
                     requested.removeFirst().run()
                     assertTrue(editor.diagnostics.isEmpty())
                     assertTrue(requested.isEmpty())
+                    assertEquals(saved, Files.readString(authored))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun refreshesOnlyTheDocumentsAffectedByANestedWorkspaceChange() {
+        val outer = publishedProject(sandbox, SourceDialect.KOTLIN)
+        val nestedFolder = Files.createDirectories(outer.resolve("src/main/sarga/independent"))
+        val inner = publishedProject(nestedFolder, SourceDialect.KOTLIN)
+        val outerFile = outer.resolve("src/main/sarga/example/Main.sarga")
+        val innerFile = inner.resolve("src/main/sarga/example/Main.sarga")
+        val first = TextDocumentItem(outerFile.toUri().toString(), "sarga-kotlin", 1, "fun shot() = outerMissingLight")
+        val second = TextDocumentItem(innerFile.toUri().toString(), "sarga-kotlin", 2, "fun shot() = innerMissingLight")
+        val editor = Editor()
+
+        SargaClientComposition().use { clients ->
+            lateinit var documents: SargaTextDocumentService
+            val workspace = SargaWorkspaceService(clients.project) { change -> documents.projectChanged(change.root) }
+            workspace.use { workspaces ->
+                SargaTextDocumentService(clients.authoring, workspaces, Runnable::run) { editor }.use { service ->
+                    documents = service
+                    workspaces.open(outer.toUri())
+                    service.didOpen(DidOpenTextDocumentParams(first))
+                    service.didOpen(DidOpenTextDocumentParams(second))
+                    assertEquals(setOf(first.uri, second.uri), List(2) { editor.diagnostics.remove().uri }.toSet())
+                    workspaces.discover(inner.toUri())
+                    val innerRead = editor.diagnostics.remove()
+                    assertEquals(second.uri, innerRead.uri)
+                    assertEquals(2, innerRead.version)
+                    assertTrue(innerRead.diagnostics.any { "innerMissingLight" in it.message.toString() })
+                    assertTrue(editor.diagnostics.isEmpty())
+
+                    workspaces.remove(inner.toUri())
+                    val reassigned = editor.diagnostics.remove()
+                    assertEquals(second.uri, reassigned.uri)
+                    assertEquals(second.version, reassigned.version)
+                    assertTrue(editor.diagnostics.isEmpty())
+
+                    workspaces.remove(outer.toUri())
+                    val cleared = List(2) { editor.diagnostics.remove() }
+                    assertEquals(setOf(first.uri, second.uri), cleared.map { it.uri }.toSet())
+                    assertTrue(cleared.all { it.diagnostics.isEmpty() })
+                }
+            }
+        }
+    }
+
+    @Test
+    fun ignoresInvalidOrUnopenedDocumentNotificationsUntilAValidBufferOpens() {
+        val project = publishedProject(sandbox, SourceDialect.KOTLIN)
+        val authored = project.resolve("src/main/sarga/example/Main.sarga")
+        val uri = authored.toUri().toString()
+        val saved = Files.readString(authored)
+        val editor = Editor()
+
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project) {}.use { workspaces ->
+                workspaces.open(project.toUri())
+                SargaTextDocumentService(clients.authoring, workspaces, Runnable::run) { editor }.use { documents ->
+                    val unrelated =
+                        listOf(
+                            TextDocumentItem("file:%", "sarga-kotlin", 1, saved),
+                            TextDocumentItem("untitled:/Main.sarga", "sarga-kotlin", 1, saved),
+                            TextDocumentItem(project.resolve("notes.txt").toUri().toString(), "sarga-kotlin", 1, saved),
+                            TextDocumentItem(uri, "sarga-kotlin", -1, saved),
+                        )
+                    for (item in unrelated) documents.didOpen(DidOpenTextDocumentParams(item))
+                    for (identifier in listOf(TextDocumentIdentifier("file:%"), TextDocumentIdentifier(uri))) {
+                        documents.didSave(DidSaveTextDocumentParams(identifier))
+                        documents.didClose(DidCloseTextDocumentParams(identifier))
+                    }
+                    val invalid = VersionedTextDocumentIdentifier("file:%", 2)
+                    val unopened = VersionedTextDocumentIdentifier(uri, 2)
+                    for (identifier in listOf(invalid, unopened)) {
+                        documents.didChange(
+                            DidChangeTextDocumentParams(identifier, listOf(TextDocumentContentChangeEvent(saved))),
+                        )
+                    }
+                    assertTrue(editor.diagnostics.isEmpty())
+
+                    documents.didOpen(DidOpenTextDocumentParams(TextDocumentItem(uri, "sarga-kotlin", 1, saved)))
+                    val opened = editor.diagnostics.remove()
+                    assertEquals(uri, opened.uri)
+                    assertEquals(1, opened.version)
+                    documents.didSave(DidSaveTextDocumentParams(TextDocumentIdentifier(uri)))
+                    assertEquals(opened, editor.diagnostics.remove())
+                    documents.didClose(DidCloseTextDocumentParams(TextDocumentIdentifier(uri)))
+                    assertTrue(
+                        editor.diagnostics
+                            .remove()
+                            .diagnostics
+                            .isEmpty(),
+                    )
+                    documents.didSave(DidSaveTextDocumentParams(TextDocumentIdentifier(uri)))
+                    assertTrue(editor.diagnostics.isEmpty())
                     assertEquals(saved, Files.readString(authored))
                 }
             }

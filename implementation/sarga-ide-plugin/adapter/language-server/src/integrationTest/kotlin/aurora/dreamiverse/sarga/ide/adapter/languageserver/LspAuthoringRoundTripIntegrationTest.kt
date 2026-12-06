@@ -1340,6 +1340,13 @@ private fun assertTypedNavigation(
     val hint =
         await(service.inlayHint(InlayHintParams(document, Range(Position(0, 0), position(source, source.length)))))
     assertTrue(hint.any { it.label.left.contains("Int") })
+    val anchor = hint.first { it.label.left.contains("Int") }.position
+    val emptyWindow = Range(anchor, anchor)
+    assertTrue(await(service.inlayHint(InlayHintParams(document, emptyWindow))).isEmpty())
+    val lineStart = Position(anchor.line, 0)
+    val windowEnd = Position(anchor.line + 1, 0)
+    val retained = await(service.inlayHint(InlayHintParams(document, Range(lineStart, windowEnd))))
+    assertEquals(hint.filter { it.position.line == anchor.line }, retained)
 }
 
 private fun assertInvalidPositionIsRejected(

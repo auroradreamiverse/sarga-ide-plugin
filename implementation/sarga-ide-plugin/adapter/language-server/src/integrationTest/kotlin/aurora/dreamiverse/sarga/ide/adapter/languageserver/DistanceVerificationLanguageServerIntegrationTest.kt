@@ -1,9 +1,11 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
@@ -39,6 +41,59 @@ class DistanceVerificationLanguageServerIntegrationTest {
             .create()
 
     @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_LSP_RETAINED_DISTANCE_MATRIX", matches = ".+")
+    fun keepsEvidenceAndMenuActionsScopedToTheRetainedFailedTestCell() {
+        withRetainedFailedCell { server, _, retained ->
+            val menu = value(savedCellContext(server, retained))
+            val choices = menu.actions.associateBy { it.id }
+            assertEquals(setOf("test.results", "test.compare", "test.retry"), choices.keys)
+            for (action in choices.values) {
+                val choice = checkNotNull(action.candidates.single().workflow)
+                assertEquals(retained.evidence, choice.artefacts)
+                assertEquals(retained, choice.testResult)
+                assertEquals(retained.test.target.workspace, menu.scope.workspace)
+            }
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_LSP_RETAINED_DISTANCE_MATRIX", matches = ".+")
+    fun rejectsSavedCellSelectionsThatReferToAnotherOwnerOrToANonMatrixReceipt() {
+        withRetainedFailedCell { server, project, retained ->
+            val cell = checkNotNull(retained.native)
+            val receipt = checkNotNull(cell.matrixReceipt)
+            val other = project.targets.single { it.ref.target == "main" }.ref
+            val wrongOwner = cell.copy(matrixReceipt = receipt.copy(target = other))
+            val wrongType = cell.copy(matrixReceipt = retained.evidence.single())
+            for ((native, code) in listOf(wrongOwner to "actions.test-receipt", wrongType to "testing.matrix")) {
+                val rejected = savedCellContext(server, retained.copy(native = native))
+                assertNull(rejected.value)
+                assertEquals(code, rejected.diagnostics.single().code)
+            }
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_LSP_RETAINED_DISTANCE_MATRIX", matches = ".+")
+    fun rejectsBlankOrExpiredSavedCellSelectionsBeforeOfferingRetry() {
+        withRetainedFailedCell { server, _, retained ->
+            val cell = checkNotNull(retained.native)
+            val invalid =
+                listOf(
+                    cell.copy(cellId = " ") to "testing.matrix",
+                    cell.copy(matrixId = "replaced-matrix") to "actions.test-cell",
+                    cell.copy(selectionRevision = "earlier-catalogue") to "actions.test-cell",
+                )
+            for ((native, code) in invalid) {
+                val rejected = savedCellContext(server, retained.copy(native = native))
+                assertNull(rejected.value)
+                assertEquals(code, rejected.diagnostics.single().code)
+            }
+            assertTrue(value(savedCellContext(server, retained)).actions.any { it.id == "test.retry" })
+        }
+    }
+
+    @Test
     fun keepsNativeFailedCellEvidenceAndComparesTheRetriedReceiptOverLsp() {
         val root = Path.of(checkNotNull(System.getenv("SARGA_LSP_DISTANCE_PROJECT"))).toRealPath()
         session { server, editor ->
@@ -46,6 +101,29 @@ class DistanceVerificationLanguageServerIntegrationTest {
             val request = reviewedMatrix(server, target)
             verifyMatrix(server, editor, request)
         }
+    }
+
+    private fun withRetainedFailedCell(exercise: (TestServer, ProjectSnapshot, TestCaseResult) -> Unit) {
+        val root = Path.of(checkNotNull(System.getenv("SARGA_LSP_DISTANCE_PROJECT"))).toRealPath()
+        val receiptId = checkNotNull(System.getenv("SARGA_LSP_RETAINED_DISTANCE_MATRIX"))
+        session { server, editor ->
+            val owner = importDistanceAssertions(server, editor, root)
+            val graph = value(await(server.currentProject(owner.workspace)))
+            val query = ArtefactQuery(owner, "sarga-test-matrix", null, null, limit = 100)
+            val receipt = value(await(server.artefacts(query))).items.single { it.ref.receiptId == receiptId }.ref
+            val failed = value(await(server.retainedTests(receipt))).single { it.test.id == "incorrect-distance" }
+            assertEquals("failed", failed.status)
+            assertEquals(owner, failed.test.target)
+            exercise(server, graph, failed)
+        }
+    }
+
+    private fun savedCellContext(
+        server: TestServer,
+        selection: TestCaseResult,
+    ): WorkflowReply<ActionContextResult> {
+        val subject = ActionContextSubject(workflow = ActionWorkflowSelection(testResult = selection))
+        return await(server.actionContext(ActionContextSelection(subject, selection.test.target.workspace)))
     }
 
     private fun importDistanceAssertions(

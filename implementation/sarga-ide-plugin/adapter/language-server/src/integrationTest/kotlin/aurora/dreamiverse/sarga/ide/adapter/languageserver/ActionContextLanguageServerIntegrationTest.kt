@@ -378,6 +378,47 @@ class ActionContextLanguageServerIntegrationTest {
                     ?.pipeline,
             )
             assertEquals(ref.uri, result.scope.resource)
+            val whole = checkNotNull(menu(PipelineContextSelection(inspect)).value)
+            val runPipeline = whole.actions.single { it.id == "pipeline.run" }
+            assertNull(runPipeline.diagnostic)
+            assertEquals(
+                inspect.copy(grant = null),
+                runPipeline.candidates
+                    .single()
+                    .workflow
+                    ?.pipeline,
+            )
+            val unregistered = checkNotNull(menu(PipelineContextSelection(inspect.copy(registration = null))).value)
+            assertEquals(
+                "actions.prerequisite",
+                unregistered.actions
+                    .single { it.id == "pipeline.run" }
+                    .diagnostic
+                    ?.code,
+            )
+            val provisional = checkNotNull(menu(PipelineContextSelection(reviewed, graph.copy(resolved = false))).value)
+            assertEquals(
+                "actions.prerequisite",
+                provisional.actions
+                    .single { it.id == "pipeline.run-stage" }
+                    .diagnostic
+                    ?.code,
+            )
+
+            val foreignRef = ref.copy(target = target.copy(target = "former-owner"))
+            val mismatch = menu(PipelineContextSelection(inspect.copy(pipeline = foreignRef)))
+            assertNull(mismatch.value)
+            assertEquals("actions.pipeline", mismatch.diagnostics.single().code)
+            val previousSource = ref.copy(identity = "0".repeat(64))
+            val savedBeforeEdit =
+                inspect.copy(
+                    pipeline = previousSource,
+                    registration = entry.copy(ref = previousSource),
+                )
+            val changed = menu(PipelineContextSelection(savedBeforeEdit))
+            assertNull(changed.value)
+            assertEquals("pipeline.source-changed", changed.diagnostics.single().code)
+
             val stale = reviewed.copy(graphRevision = "earlier-course-packaging-graph")
             val denied = menu(PipelineContextSelection(stale, graph))
             assertNull(denied.value)
