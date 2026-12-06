@@ -4,16 +4,22 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import org.eclipse.lsp4j.CallHierarchyCapabilities
 import org.eclipse.lsp4j.DiagnosticSeverity
+import org.eclipse.lsp4j.DidChangeConfigurationParams
+import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidChangeWatchedFilesParams
 import org.eclipse.lsp4j.DidChangeWorkspaceFoldersParams
+import org.eclipse.lsp4j.DidCloseTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.FileChangeType
 import org.eclipse.lsp4j.FileEvent
 import org.eclipse.lsp4j.InitializedParams
 import org.eclipse.lsp4j.SymbolCapabilities
 import org.eclipse.lsp4j.TextDocumentClientCapabilities
+import org.eclipse.lsp4j.TextDocumentContentChangeEvent
+import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.eclipse.lsp4j.TextDocumentItem
 import org.eclipse.lsp4j.TypeHierarchyCapabilities
+import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.eclipse.lsp4j.WorkspaceFolder
 import org.eclipse.lsp4j.WorkspaceFoldersChangeEvent
 import org.eclipse.lsp4j.WorkspaceSymbolParams
@@ -27,6 +33,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
+import java.util.ArrayDeque
 import java.util.concurrent.TimeUnit
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
@@ -118,6 +125,94 @@ class WorkspaceDiscoveryLanguageServerIntegrationTest {
                 assertEquals(added.toUri(), changes.last().root)
                 assertNull(changes.last().project)
                 assertTrue(workspace.current(updated.workspace) is Result.Failure)
+            }
+        }
+    }
+
+    @Test
+    fun updatesThePublishedDialectOnConfigurationChangeAndDropsRefreshesAfterClose() {
+        val project = publishedProject(sandbox, SourceDialect.KOTLIN)
+        val source = project.resolve("src/main/sarga/example/Main.sarga")
+        val properties = project.resolve("gradle.properties")
+        val originalSettings = Files.readString(properties)
+        val notifications = ArrayDeque<Runnable>()
+        val changes = mutableListOf<ProjectChange>()
+        SargaClientComposition().use { clients ->
+            val workspace = SargaWorkspaceService(clients.project, notifications::add, changes::add)
+            workspace.use {
+                workspace.discover(source.toUri())
+                assertTrue(changes.isEmpty())
+                val badRoot = workspace.open(source.toUri()) as Result.Failure
+                assertEquals("workspace.root", badRoot.diagnostics.single().code)
+                workspace.discover(project.toUri())
+                val opened = checkNotNull(changes.single().project)
+                assertEquals(SourceDialect.KOTLIN, workspace.targetFor(source.toUri())?.ref?.dialect)
+                val javaSettings = originalSettings.replace("sarga.dialect=kotlin", "sarga.dialect=java")
+                Files.writeString(properties, javaSettings)
+                workspace.didChangeConfiguration(DidChangeConfigurationParams(emptyMap<String, Any>()))
+                assertEquals(opened.workspace, workspace.targetFor(source.toUri())?.ref?.workspace)
+                notifications.removeFirst().run()
+                val refreshed = checkNotNull(changes.last().project)
+                assertEquals(SourceDialect.JAVA, refreshed.dialect)
+                assertEquals(refreshed.workspace, workspace.targetFor(source.toUri())?.ref?.workspace)
+                assertEquals(opened.workspace.revision + 1, refreshed.workspace.revision)
+                assertTrue(workspace.current(opened.workspace) is Result.Failure)
+
+                Files.writeString(properties, originalSettings)
+                workspace.didChangeWatchedFiles(watched(properties))
+                workspace.close()
+                val beforeShutdown = changes.toList()
+                notifications.removeFirst().run()
+                workspace.discover(project.toUri())
+                workspace.didChangeConfiguration(DidChangeConfigurationParams(emptyMap<String, Any>()))
+                assertTrue(notifications.isEmpty())
+                assertEquals(beforeShutdown, changes)
+                assertTrue(workspace.current(refreshed.workspace) is Result.Failure)
+                val closed = workspace.open(project.toUri()) as Result.Failure
+                assertEquals("workspace.closed", closed.diagnostics.single().code)
+            }
+        }
+    }
+
+    @Test
+    fun publishesOnlyTheCurrentDocumentWhenEditorChangesQueueAheadOfAnalysis() {
+        val project = publishedProject(sandbox, SourceDialect.KOTLIN)
+        val authored = project.resolve("src/main/sarga/example/Main.sarga")
+        val saved = Files.readString(authored)
+        val requested = ArrayDeque<Runnable>()
+        val editor = Editor()
+        val id = TextDocumentIdentifier(authored.toUri().toString())
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project) {}.use { workspace ->
+                workspace.discover(project.toUri())
+                SargaTextDocumentService(clients.authoring, workspace, requested::add) { editor }.use { documents ->
+                    val old = "package example\nfun shotExposure() = priorShotExposure\n"
+                    val latest = "package example\nfun shotExposure() = missingStageExposure\n"
+                    documents.didOpen(DidOpenTextDocumentParams(TextDocumentItem(id.uri, "sarga-kotlin", 1, old)))
+                    val current = VersionedTextDocumentIdentifier(id.uri, 2)
+                    documents.didChange(
+                        DidChangeTextDocumentParams(current, listOf(TextDocumentContentChangeEvent(latest))),
+                    )
+                    assertEquals(2, requested.size)
+                    requested.removeFirst().run()
+                    assertTrue(editor.diagnostics.isEmpty())
+                    requested.removeFirst().run()
+                    val delivered = editor.diagnostics.next()
+                    assertEquals(2, delivered.version)
+                    assertEquals(id.uri, delivered.uri)
+                    assertTrue(delivered.diagnostics.any { "missingStageExposure" in it.message.toString() })
+                    assertFalse(delivered.diagnostics.any { "priorShotExposure" in it.message.toString() })
+
+                    documents.projectChanged(project.toUri())
+                    documents.didClose(DidCloseTextDocumentParams(id))
+                    val closed = editor.diagnostics.next()
+                    assertEquals(delivered.version, closed.version)
+                    assertTrue(closed.diagnostics.isEmpty())
+                    requested.removeFirst().run()
+                    assertTrue(editor.diagnostics.isEmpty())
+                    assertTrue(requested.isEmpty())
+                    assertEquals(saved, Files.readString(authored))
+                }
             }
         }
     }

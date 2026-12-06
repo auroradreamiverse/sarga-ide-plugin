@@ -156,6 +156,109 @@ class ActionContextLanguageServerIntegrationTest {
     }
 
     @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+    fun keepsOwningTargetBuildWhenSavedSourceCannotBeReadAndRecoversForAnOpenBuffer() {
+        val project = scaffoldAuthoringProject(sandbox).toRealPath()
+        writeTargetDeclaration(project)
+        val file = project.resolve("src/main/sarga/example/Main.sarga")
+        val original = Files.readString(file)
+        val unreadable = byteArrayOf(0xC3.toByte(), 0x28)
+        Files.write(file, unreadable)
+        val resource = file.toUri()
+        session { server, editor ->
+            server.initialize(initialize(project)).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+            val snapshot = checkNotNull(editor.changes.next().project)
+            val target = snapshot.targets.single { it.ref.target == "main" }.ref
+            val clicked = ActionContextSelection(ActionContextSubject(resource = resource), snapshot.workspace)
+            val disk = checkNotNull(server.actionContext(clicked).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS).value)
+            assertNull(disk.scope.source)
+            assertEquals(listOf("build.owning-target"), disk.actions.map { it.id })
+            assertEquals(
+                target,
+                disk.actions
+                    .single()
+                    .candidates
+                    .single()
+                    .target,
+            )
+
+            val trimmed = original.trimEnd() + "\nfun reviewStageLighting() = 32\n"
+            val document = TextDocumentItem(resource.toString(), "sarga-kotlin", 1, trimmed)
+            server.textDocumentService.didOpen(DidOpenTextDocumentParams(document))
+            assertEquals(document.version, editor.diagnostics.next().version)
+            val offset = trimmed.indexOf("reviewStageLighting")
+            val source = ActionContextSource(resource, 1, Range(offset, offset))
+            val selected = clicked.copy(subject = ActionContextSubject(source = source))
+            val open = checkNotNull(server.actionContext(selected).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS).value)
+            assertEquals(resource, open.scope.source?.uri)
+            assertEquals(1L, open.scope.source?.revision)
+            assertTrue(open.actions.any { it.id == "source.definition" })
+            val results =
+                open.actions
+                    .single { it.id == "results.source" }
+                    .candidates
+                    .single()
+            assertEquals(open.scope.source, results.workflow?.sourceReceipts?.source)
+            assertTrue(Files.readAllBytes(file).contentEquals(unreadable))
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+    fun scopesModuleCreationAndOmitsBuildActionsForSourceOutsideThePublishedRoots() {
+        val project = scaffoldAuthoringProject(sandbox).toRealPath()
+        val models = Files.createDirectories(project.resolve("scene"))
+        val authored = Files.writeString(models.resolve("Planning.sarga"), "package scene\n")
+        Files.writeString(
+            project.resolve("sarga.project.json"),
+            """
+            {
+              "schemaVersion": 1,
+              "projects": [{"projectPath":":","directory":""},{"projectPath":":scene","directory":"scene"}],
+              "targets": [{
+                "id": ":main",
+                "kind": "MODEL",
+                "providerClass": "example.MainModel",
+                "sourceRoots": [{"id":"main","sargaRoot":"src/main/sarga","kotlinRoot":"src/main/kotlin"}]
+              }]
+            }
+            """.trimIndent(),
+        )
+        session { server, editor ->
+            server.initialize(initialize(project)).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+            val snapshot = checkNotNull(editor.changes.next().project)
+
+            fun menu(path: Path): ActionContextResult {
+                val query = ActionContextSelection(ActionContextSubject(resource = path.toUri()), snapshot.workspace)
+                return checkNotNull(server.actionContext(query).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS).value)
+            }
+            val root = menu(project)
+            assertTrue(root.actions.any { it.id == "project.add-module" })
+            assertTrue(
+                root.actions
+                    .single { it.id == "build.target" }
+                    .candidates
+                    .isNotEmpty(),
+            )
+            val scene = menu(models)
+            assertEquals(":scene", scene.scope.module)
+            assertTrue(scene.actions.any { it.id == "project.add-submodule" })
+            assertTrue(
+                scene.actions
+                    .single { it.id == "build.target" }
+                    .candidates
+                    .isEmpty(),
+            )
+            val workFile = menu(authored)
+            assertEquals(":scene", workFile.scope.module)
+            assertNull(workFile.scope.source)
+            assertTrue(workFile.actions.isEmpty())
+        }
+    }
+
+    @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
     @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
     fun offersInstalledStandaloneActionsForTheExactSavedActingPreview() {
@@ -190,6 +293,64 @@ class ActionContextLanguageServerIntegrationTest {
             Files.writeString(local, "\n# Updated locally", APPEND)
             val old = server.actionContext(query).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
             assertEquals("pipeline.source-changed", old.diagnostics.single().code)
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    fun offersOnlyTheExactResolvedCoursePackagingStageForReview() {
+        val project = Path.of(checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_PROJECT"))).toRealPath()
+        session { server, editor ->
+            server.initialize(initialize(project)).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+            val workspace = checkNotNull(editor.changes.next().project).workspace
+            val snapshot = checkNotNull(server.currentProject(workspace).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS).value)
+            val target = snapshot.targets.single { it.ref.target == "course" }.ref
+            val grant =
+                ActionGrant(workspace, "pipeline.discover", true, target.graphFingerprint, "Review Course packaging")
+            val listed = server.pipelines(PipelineQuery(target, "course-package-preview", null, grant))
+            val entry = checkNotNull(listed.get(CONTEXT_TIMEOUT, TimeUnit.SECONDS).value).items.single()
+            val ref = checkNotNull(entry.ref)
+            val inspect =
+                PipelineRequest(
+                    target,
+                    ref,
+                    null,
+                    emptyList(),
+                    null,
+                    grant.copy(action = "pipeline.inspect"),
+                    registration = entry,
+                )
+            val response = server.pipelineGraph(inspect).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
+            val graph = checkNotNull(response.value) { response.diagnostics.joinToString { it.message } }
+            assertTrue(graph.resolved)
+            val stage = graph.nodes.single { it.id == "package" }
+            val reviewed = inspect.copy(graphRevision = graph.revision, stageId = stage.id)
+
+            fun menu(choose: PipelineContextSelection): WorkflowReply<ActionContextResult> {
+                val selection = ActionWorkflowSelection(pipeline = choose)
+                val context = ActionContextSelection(ActionContextSubject(workflow = selection), workspace)
+                return server.actionContext(context).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
+            }
+            val result = checkNotNull(menu(PipelineContextSelection(reviewed, graph)).value)
+            assertEquals(target, result.scope.preferredTarget)
+            assertEquals(
+                setOf("pipeline.view", "pipeline.results", "pipeline.run-stage"),
+                result.actions.map { it.id }.toSet(),
+            )
+            val run = result.actions.single { it.id == "pipeline.run-stage" }
+            assertNull(run.diagnostic)
+            assertEquals(
+                reviewed.copy(grant = null),
+                run.candidates
+                    .single()
+                    .workflow
+                    ?.pipeline,
+            )
+            val stale = reviewed.copy(graphRevision = "earlier-course-packaging-graph")
+            val denied = menu(PipelineContextSelection(stale, graph))
+            assertNull(denied.value)
+            assertEquals("actions.pipeline-graph", denied.diagnostics.single().code)
         }
     }
 
