@@ -1,6 +1,9 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import com.intellij.openapi.command.WriteCommandAction
@@ -9,19 +12,28 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.roots.ModuleRootModificationUtil
 import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.CompletableDeferred
 import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import javax.imageio.ImageIO
+import javax.sound.sampled.AudioFileFormat
+import javax.sound.sampled.AudioFormat
+import javax.sound.sampled.AudioInputStream
+import javax.sound.sampled.AudioSystem
+import javax.swing.ImageIcon
 import javax.swing.JButton
 
 internal class IntellijEvidenceNavigationTest : IntellijSdkPlatformTestCase() {
@@ -165,6 +177,178 @@ internal class IntellijEvidenceNavigationTest : IntellijSdkPlatformTestCase() {
             button.doClick()
             assertEquals("beacon-cook", interact(5_000) { selected.await() })
         }
+
+    fun testReopenLocalEvidenceUsesTheExactFileWithoutTreatingItsParentAsAFile() =
+        withSource { path, text ->
+            interact { views.open(path.parent.toUri()) }
+            assertEmpty(editors.openFiles.toList())
+            interact { views.open(path.toUri()) }
+            assertEquals(path, editors.openFiles.single().toNioPath())
+            assertEquals(text, checkNotNull(editors.selectedTextEditor).document.text)
+        }
+
+    fun testMissingOrRemoteOutputsNeverOpenTheNativeDesktopOrAnUnrelatedFile() =
+        withSource { path, _ ->
+            val missing = path.resolveSibling("Removed.sarga")
+            val missingError = interact { runCatching { views.open(missing.toUri()) }.exceptionOrNull() }
+            assertEquals("The selected Sarga output is no longer available.", missingError?.message)
+            val revealError = interact { runCatching { views.reveal(missing.toUri()) }.exceptionOrNull() }
+            assertEquals("The selected Sarga output is no longer available.", revealError?.message)
+            for (resource in listOf(
+                URI("sarga://results/beacon"),
+                URI("https://example.invalid/course/Beacon.sarga"),
+                URI("file://remote/course/Beacon.sarga"),
+            )) {
+                val error = interact { runCatching { views.reveal(resource) }.exceptionOrNull() }
+                assertEquals("The Sarga SDK did not return a local file.", error?.message)
+            }
+            assertEmpty(editors.openFiles.toList())
+        }
+
+    fun testDeletedAttachedArchiveKeepsTheEditorClearAndReportsTheUnavailableAttachment() =
+        withArchive { archive ->
+            Files.delete(archive)
+            val error = interact { runCatching { views.openDependencySource(archive.toUri()) }.exceptionOrNull() }
+            assertEquals("The selected source archive is no longer available.", error?.message)
+            assertEmpty(editors.openFiles.toList())
+        }
+
+    fun testArchiveWithOnlyManifestAndDataFilesShowsNoEligibleSource() {
+        val archive = Files.createTempFile("course-attachment-", ".zip").toRealPath()
+        try {
+            ZipOutputStream(Files.newOutputStream(archive)).use { zip ->
+                for (entry in listOf("META-INF/MANIFEST.MF", "course/Preview.json", "course/Beacon.class")) {
+                    zip.putNextEntry(ZipEntry(entry))
+                    zip.write("payload".encodeToByteArray())
+                    zip.closeEntry()
+                }
+            }
+            val notice = mutableListOf<String>()
+            val prior =
+                TestDialogManager.setTestDialog { detail ->
+                    notice += detail
+                    Messages.OK
+                }
+            try {
+                interact { views.openDependencySource(archive.toUri()) }
+            } finally {
+                TestDialogManager.setTestDialog(prior)
+            }
+            assertEquals(listOf("Sarga returned no eligible selections."), notice)
+            assertEmpty(editors.openFiles.toList())
+        } finally {
+            Files.deleteIfExists(archive)
+        }
+    }
+
+    fun testSavedImagePresentationUsesTheExactSdkPreviewMemberAndReadOnlyFacts() =
+        withImage { path, ref ->
+            withWindow { window ->
+                for ((kind, preview) in listOf("image/png" to null, "projected-preview" to ref.copy(format = "png"))) {
+                    val view = media(ref, path.toUri(), kind).copy(preview = preview)
+                    interact { views.media("Beacon reference frame", view) }
+                    val panel = checkNotNull(window.contentManager.selectedContent)
+                    assertEquals("Beacon reference frame", panel.displayName)
+                    val icon =
+                        UIUtil
+                            .findComponentsOfType(panel.component, JBLabel::class.java)
+                            .mapNotNull { it.icon as? ImageIcon }
+                            .single()
+                    assertEquals(path, Path.of(icon.description))
+                    val detail = checkNotNull(UIUtil.findComponentOfType(panel.component, JBTextArea::class.java))
+                    assertTrue(detail.text.contains(ref.identity))
+                    assertTrue(detail.text.contains("profile"))
+                    assertTrue(detail.text.contains("colour"))
+                    assertFalse(detail.isEditable)
+                }
+            }
+        }
+
+    fun testCorruptOrUnavailableMediaKeepsItsProviderDetailsWithoutOfferingPlayback() =
+        withImage { path, ref ->
+            Files.writeString(path, "The retained preview does not decode as a PNG.")
+            val notice =
+                Diagnostic(
+                    "MEDIA_PREVIEW_INVALID",
+                    "warning",
+                    "Saved preview bytes cannot be decoded.",
+                    null,
+                    null,
+                    null,
+                )
+            withWindow { window ->
+                for (uri in listOf(
+                    path.toUri(),
+                    path.resolveSibling("removed.png").toUri(),
+                    URI("https://example.invalid/preview.png"),
+                    null,
+                )) {
+                    val view = media(ref, uri, "image/png").copy(diagnostics = listOf(notice))
+                    interact { views.media("Unavailable frame", view) }
+                    val tab = checkNotNull(window.contentManager.selectedContent)
+                    val detail = checkNotNull(UIUtil.findComponentOfType(tab.component, JBTextArea::class.java))
+                    assertTrue(detail.text.contains("MEDIA_PREVIEW_INVALID"))
+                    assertTrue(detail.text.contains(ref.identity))
+                    assertTrue(
+                        UIUtil.findComponentsOfType(tab.component, JBLabel::class.java).none { it.icon is ImageIcon },
+                    )
+                    assertTrue(
+                        UIUtil.findComponentsOfType(tab.component, JButton::class.java).none {
+                            it.text ==
+                                "Play saved media"
+                        },
+                    )
+                }
+            }
+        }
+
+    fun testHeadlessSavedAudioViewUsesItsLocalSourceAndPreservesTheEvidence() {
+        val path = Files.createTempFile("arrival-recorded-", ".wav").toRealPath()
+        try {
+            val format = AudioFormat(8000f, 16, 1, true, false)
+            val frames = 800
+            AudioInputStream(ByteArrayInputStream(ByteArray(frames * format.frameSize)), format, frames.toLong()).use {
+                AudioSystem.write(it, AudioFileFormat.Type.WAVE, path.toFile())
+            }
+            val ref = ArtefactRef(path.toUri(), "audio/wav", storyboardFileDigest(path), null, "Arrival", null)
+            withWindow { window ->
+                interact { views.media("Arrival cue", media(ref, path.toUri(), "audio/wav")) }
+                val panel = checkNotNull(window.contentManager.selectedContent)
+                assertEquals("Arrival cue", panel.displayName)
+                val details = checkNotNull(UIUtil.findComponentOfType(panel.component, JBTextArea::class.java))
+                assertTrue(details.text.contains(ref.identity))
+                assertTrue(details.text.contains(ref.uri.toString()))
+                if (!com.intellij.ui.jcef.JBCefApp
+                        .isSupported()
+                ) {
+                    assertEquals(
+                        "Play saved media",
+                        UIUtil.findComponentsOfType(panel.component, JButton::class.java).single().text,
+                    )
+                }
+            }
+        } finally {
+            Files.deleteIfExists(path)
+        }
+    }
+
+    private fun media(
+        ref: ArtefactRef,
+        resource: URI?,
+        kind: String,
+    ): MediaView =
+        MediaView(
+            ref,
+            resource,
+            kind,
+            CapabilitySet(emptySet(), emptyMap(), "arrival-review"),
+            null,
+            null,
+            emptyList(),
+            emptyList(),
+            metadata = mapOf("profile" to "preview"),
+            settings = mapOf("colour" to "linear"),
+        )
 
     private fun sourceSpan(
         path: Path,

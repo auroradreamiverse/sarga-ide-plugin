@@ -14,6 +14,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourcePipelineUse
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.JsonParser
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ui.DialogWrapper
@@ -21,13 +22,19 @@ import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.nio.file.Files
 import java.nio.file.Path
+import javax.swing.JButton
 import javax.swing.tree.DefaultMutableTreeNode
 
 internal class IntellijCreativeSourceReviewTest : IntellijSdkPlatformTestCase() {
@@ -265,6 +272,68 @@ internal class IntellijCreativeSourceReviewTest : IntellijSdkPlatformTestCase() 
             assertSame(old, window.contentManager.selectedContent)
         }
 
+    fun testSavedPipelineResultOpensTheExplicitlySelectedProducingSource() =
+        withSourceCourse { course, _ ->
+            val editor = FileEditorManager.getInstance(project)
+            val authored = course.root.resolve("src/main/sarga/example/Course.sarga")
+            val definition = course.root.resolve("course-artefacts.yaml")
+            val (choice, scope, view) = course.producingSources(authored)
+            VfsRootAccess.allowRootAccess(testRootDisposable, course.root.toString())
+            assertEquals(setOf(authored.toUri(), definition.toUri()), IntellijEvidenceViews.sources(view).toSet())
+            for (requested in listOf(definition, authored)) {
+                select("Producing Source") { labels -> labels.single { it == requested.toUri().toString() } }
+                interact { results.contextual("results.source", scope, choice) }
+                val open = checkNotNull(editor.selectedTextEditor)
+                assertEquals(Files.readString(requested), open.document.text)
+                assertTrue(editor.openFiles.any { it.toNioPath() == requested })
+            }
+        }
+
+    fun testDeclinedProducingSourceDoesNotChooseTheFirstAuthoredFile() =
+        withSourceCourse { course, window ->
+            val authored = course.root.resolve("src/main/sarga/example/Course.sarga")
+            val (choice, scope, view) = course.producingSources(authored)
+            val editor = FileEditorManager.getInstance(project)
+            val before = editor.openFiles.toList()
+            val tab = window.contentManager.selectedContent
+            select("Producing Source", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(IntellijEvidenceViews.sources(view).map { it.toString() }, labels)
+                labels.last()
+            }
+            interact { results.contextual("results.source", scope, choice) }
+            assertEquals(before, editor.openFiles.toList())
+            assertSame(tab, window.contentManager.selectedContent)
+        }
+
+    fun testResultActionMenuRechecksTheSavedProducingSourceBeforeOpeningIt() =
+        withSourceCourse { course, window ->
+            val editor = FileEditorManager.getInstance(project)
+            val authored = course.root.resolve("src/main/sarga/example/Course.sarga")
+            val definition = course.root.resolve("course-artefacts.yaml")
+            val (_, _, view) = course.producingSources(authored)
+            VfsRootAccess.allowRootAccess(testRootDisposable, course.root.toString())
+            editor.openFiles.filter { it.toNioPath() == definition }.forEach(editor::closeFile)
+            interact { results.present("Course descriptor evidence", listOf(view)) }
+            select("Sarga Result Actions") { labels -> labels.single { it == "Go to Producing Source" } }
+            select("Producing Source") { labels -> labels.single { it == definition.toUri().toString() } }
+            val panel = checkNotNull(window.contentManager.selectedContent).component
+            val command =
+                UIUtil
+                    .findComponentsOfType(
+                        panel,
+                        JButton::class.java,
+                    ).single { it.text == "Result Actions…" }
+            command.doClick(0)
+            interact {
+                withTimeout(12_000) {
+                    while (!withContext(Dispatchers.EDT) { editor.openFiles.any { it.toNioPath() == definition } }) {
+                        delay(25)
+                    }
+                }
+            }
+            assertEquals(Files.readString(definition), checkNotNull(editor.selectedTextEditor).document.text)
+        }
+
     private fun withCourse(exercise: (Course, ToolWindow) -> Unit) {
         val evidence = environmentPath("SARGA_INTELLIJ_CREATIVE_EVIDENCE")
         val archived =
@@ -360,6 +429,22 @@ internal class IntellijCreativeSourceReviewTest : IntellijSdkPlatformTestCase() 
                     ),
                 nativeEntryLocation = null,
             )
+        }
+
+        fun producingSources(authored: Path): Triple<IntellijActionCandidate, IntellijActionScope, ArtefactView> {
+            val selection = context(authored, "pipeline.source-uses")
+            val query = checkNotNull(selection.workflow?.sourcePipelines)
+            val exact =
+                interact { requests.query<SourceUsePage>(query, SargaWorkflowServer::sourcePipelines) }
+                    .items
+                    .first { it.relation == PipelineSourceRelation.PRODUCER && it.stageId == "descriptor" }
+            val ref = checkNotNull(exact.receipt)
+            val view = interact { requests.query<ArtefactView>(ref, SargaWorkflowServer::artefact) }
+            assertNull(view.ref.source)
+            val subject = IntellijActionSubject(evidence = IntellijEvidenceSelection(result = view.ref))
+            val context = interact { requests.actionContext(IntellijActionSelection(subject, target.workspace)) }
+            val action = context.actions.single { it.id == "results.source" && it.diagnostic == null }
+            return Triple(action.candidates.single { it.evidence?.ref == view.ref }, context.scope, view)
         }
 
         fun asset(): ArtefactView =

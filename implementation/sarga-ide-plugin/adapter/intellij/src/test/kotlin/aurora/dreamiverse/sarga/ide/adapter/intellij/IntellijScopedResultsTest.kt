@@ -21,6 +21,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaFrame
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.JsonParser
+import com.intellij.execution.impl.ConsoleViewImpl
+import com.intellij.execution.ui.RunContentDescriptor
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
@@ -502,6 +504,100 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
                 assertEquals(expected, displayedRefs(window).toSet())
                 assertTrue(selectedText(window).contains("SDK operation · $operation"))
             }
+        }
+
+    fun testTheRunLogButtonOpensOnlyTheRecordedRoleLocations() =
+        withSavedCourseImport { _, receipt ->
+            val owner = checkNotNull(receipt.ref.target)
+            val role = RunRef("retained-course-run", receipt.ref, "desktop-packaged", "client", "1343")
+            val local = owner.workspace.root.resolve("reports/Beacon.log")
+            val remote = URI("sarga://reports/course/structured-events")
+            val evidence =
+                IntellijContextRunResults(
+                    null,
+                    OperationPhase.COMPLETED,
+                    emptyList(),
+                    emptyList(),
+                    listOf(local, remote, local),
+                    false,
+                )
+            val consoles = mutableListOf<RunContentDescriptor>()
+            captureRunConsoles { consoles += it }
+            withRoleResults(role, evidence) { window ->
+                assertTrue(consoles.isEmpty())
+                resultButton(window, "View Run Logs").doClick(0)
+                awaitResult("the role's run logs console") { consoles.size == 1 }
+                val captured = consoles.single()
+                assertEquals("Sarga run logs · client", captured.displayName)
+                val view = captured.executionConsole as ConsoleViewImpl
+                view.flushDeferredText()
+                val output = checkNotNull(view.editor).document.text
+                assertEquals(
+                    setOf(local.toString(), remote.toString()),
+                    output.lines().filter(String::isNotBlank).toSet(),
+                )
+                assertEquals(1, output.lines().count { it == local.toString() })
+                assertFalse(output.contains(receipt.ref.uri.toString()))
+            }
+        }
+
+    fun testArchivedBeaconRunLogsDoNotReuseCandidateEvidenceWhenTheSdkHasNoRoleLogs() {
+        val evidence = environmentPath("SARGA_INTELLIJ_RESULTS_EVIDENCE")
+        val snapshot = reopenRecordedProject(evidence.resolve("beacon-project.json"))
+        val target = snapshot.targets.single { it.ref.target == "beacon-package" }.ref
+        val archived = readEvidence<IntellijActionContext>(evidence.resolve("beacon-archived-run-actions.json"))
+        val previous =
+            checkNotNull(
+                archived.actions
+                    .single { it.id == "run.results" }
+                    .candidates
+                    .single()
+                    .workflow,
+            )
+        val run = checkNotNull(previous.run)
+        val rebound = run.copy(build = run.build.copy(target = target))
+        val unboundLogs = listOf(URI("file:///other-run/former-client.log"), URI("sarga://report/unrelated"))
+        val input = previous.copy(run = rebound, artefacts = listOf(rebound.build), logUris = unboundLogs)
+        val consoles = mutableListOf<RunContentDescriptor>()
+        captureRunConsoles { consoles += it }
+        interact { IntellijRuntimeInspection(requests, project.service()).showLogs(input) }
+        val descriptor = consoles.single()
+        assertTrue(descriptor.displayName.contains(rebound.role))
+        val output = descriptor.executionConsole as ConsoleViewImpl
+        output.flushDeferredText()
+        val text = checkNotNull(output.editor).document.text
+        assertTrue(text.contains("Sarga reported no current logs for the selected run role."))
+        assertTrue(unboundLogs.none { text.contains(it.toString()) })
+        assertFalse(text.contains(rebound.build.uri.toString()))
+    }
+
+    fun testReopeningProducingSourceCannotSilentlyUseAnUnrelatedWorkspace() =
+        withSavedCourseImport { studio, receipt ->
+            val previous =
+                com.intellij.openapi.fileEditor.FileEditorManager
+                    .getInstance(project)
+                    .openFiles
+                    .toSet()
+            val ref = receipt.ref.copy(target = checkNotNull(receipt.ref.target).copy(target = "retired-course"))
+            val scope = IntellijActionScope(studio.workspace, null, null, null, ref.target)
+            val failure =
+                interact {
+                    runCatching {
+                        scoped.contextual(
+                            "results.source",
+                            scope,
+                            resultCandidate(ref),
+                        )
+                    }.exceptionOrNull()
+                }
+            assertNotNull(failure)
+            assertEquals(
+                previous,
+                com.intellij.openapi.fileEditor.FileEditorManager
+                    .getInstance(project)
+                    .openFiles
+                    .toSet(),
+            )
         }
 
     private fun withRoleResults(

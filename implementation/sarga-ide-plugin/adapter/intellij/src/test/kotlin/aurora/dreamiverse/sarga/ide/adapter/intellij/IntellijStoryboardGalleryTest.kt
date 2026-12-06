@@ -12,9 +12,11 @@ import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
@@ -461,6 +463,80 @@ internal class IntellijStoryboardGalleryTest : IntellijSdkPlatformTestCase() {
             assertTrue(details(window).text.contains("Entry · ${pickup.id}"))
             assertTrue(details(window).text.contains("Sarga returned no results for this selection."))
         }
+    }
+
+    fun testStandaloneStoryboardPickerDeclineLeavesTheExistingStoryboardViewUntouched() =
+        withStandaloneArrival { file, board, window ->
+            interact { storyboards.open(board.board) }
+            val open = window.contentManager.selectedContent
+            select("Sarga Storyboard", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                labels.single { it == "${board.title} · ${board.revision}" }
+            }
+            interact { project.service<IntellijCreativeViews>().storyboard(file, run = false) }
+            assertSame(open, window.contentManager.selectedContent)
+        }
+
+    fun testStandaloneStoryboardProductionListsTheBoardAndItsExactShotOrderBeforeApproval() =
+        withStandaloneArrival { file, board, window ->
+            select("Sarga Storyboard") { labels -> labels.single { it == "${board.title} · ${board.revision}" } }
+            select("Storyboard Production Scope", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(listOf("Whole board") + board.shots.map { "${it.title} · ${it.id}" }, labels)
+                labels.last()
+            }
+            val previous =
+                TestDialogManager.setTestDialog { detail ->
+                    error("A dismissed scope unexpectedly requested approval: $detail")
+                }
+            try {
+                interact { project.service<IntellijCreativeViews>().storyboard(file, run = true) }
+            } finally {
+                TestDialogManager.setTestDialog(previous)
+            }
+            assertEquals(board.title, window.contentManager.selectedContent?.displayName)
+            assertTrue(details(window).text.contains(board.revision))
+        }
+
+    fun testStandaloneStoryboardPreviewSelectionCanBeDismissedWithoutOpeningAnyShotMedia() =
+        withStandaloneArrival { file, board, window ->
+            select("Sarga Storyboard") { labels -> labels.single { it == "${board.title} · ${board.revision}" } }
+            select("Preview Storyboard", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                val expected =
+                    board.shots.map { "${it.title} · ${it.id}" } +
+                        listOfNotNull("Whole-board outputs".takeIf { board.outputs.isNotEmpty() })
+                assertEquals(expected, labels)
+                labels.first()
+            }
+            interact { project.service<IntellijCreativeViews>().storyboard(file, run = false) }
+            assertEquals(board.title, window.contentManager.selectedContent?.displayName)
+            assertTrue(details(window).text.contains(board.revision))
+        }
+
+    fun testStandaloneStoryboardCanReadTheExactSavedPickupPanel() =
+        withStandaloneArrival { file, board, window ->
+            val shot = board.shots.single { it.id == "arrival-pickup" }
+            val image = shot.media.single { it.format in setOf("png", "image/png") }
+            select("Sarga Storyboard") { labels -> labels.single { it == "${board.title} · ${board.revision}" } }
+            select("Preview Storyboard") { labels ->
+                assertTrue(labels.contains("Arrival · arrival"))
+                labels.single { it == "${shot.title} · ${shot.id}" }
+            }
+            if (shot.media.size > 1) {
+                select("Shot Media") { labels -> labels.single { it.contains(image.uri.toString()) } }
+            }
+            interact { project.service<IntellijCreativeViews>().storyboard(file, run = false) }
+            assertEquals(shot.title, window.contentManager.selectedContent?.displayName)
+            assertTrue(details(window).text.contains(image.uri.toString()))
+        }
+
+    private fun withStandaloneArrival(use: (VirtualFile, StoryboardView, ToolWindow) -> Unit) {
+        val (snapshot, board) = liveArrival()
+        val target = checkNotNull(board.board.target)
+        project.service<IntellijAdapter>().projectChanged(
+            ProjectChange(snapshot.workspace.root, snapshot.copy(active = target), false),
+        )
+        UIUtil.dispatchAllInvocationEvents()
+        val file = checkNotNull(VfsUtil.findFile(Path.of(snapshot.workspace.root), true))
+        withWindow { window -> use(file, board, window) }
     }
 
     private fun productionActions(

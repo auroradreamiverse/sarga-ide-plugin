@@ -397,12 +397,12 @@ internal class IntellijCreativeViews(
         val board = requests.query<StoryboardView>(selection.board, SargaWorkflowServer::storyboard)
         views.show(board.title, storyboardSummary(board))
         if (run) {
-            val scopes = listOf(null to "Whole board") + board.shots.map { it.id to it.title }
+            val scopes = listOf(null to "Whole board") + board.shots.map { it.id to "${it.title} · ${it.id}" }
             val (shot, _) = requests.choose("Storyboard Production Scope", scopes) { it.second } ?: return
             project.service<IntellijStoryboards>().chooseProduction(board, shot)
         } else {
             val choices =
-                board.shots.map { it to it.title } +
+                board.shots.map { it to "${it.title} · ${it.id}" } +
                     if (board.outputs.isEmpty()) emptyList() else listOf(null to "Whole-board outputs")
             requests.choose("Preview Storyboard", choices) { it.second }?.let { (shot, _) ->
                 if (shot == null) {

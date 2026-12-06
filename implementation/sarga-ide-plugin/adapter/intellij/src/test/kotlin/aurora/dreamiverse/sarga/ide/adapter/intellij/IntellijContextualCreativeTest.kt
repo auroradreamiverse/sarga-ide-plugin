@@ -1,7 +1,9 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
@@ -349,6 +351,137 @@ internal class IntellijContextualCreativeTest : IntellijSdkPlatformTestCase() {
             interact(8_000) { intercepted.await() }
             assertSame(opened, window.contentManager.selectedContent)
             assertTrue(text(window, stage).contains(graph.revision))
+        }
+    }
+
+    fun testStageActionMenuDispatchesOnlyTheExactSelectedGraphResults() {
+        for (stage in listOf("descriptor", "blender-import", "blender-reimport")) {
+            val (choice, graph) = reviewedCourseStage(stageId = stage)
+            val selection = checkNotNull(choice.workflow?.pipeline)
+            val original = inventory(selection.target)
+            withWindow { window ->
+                pipelineDialogs({ Messages.YES }) { openPipeline(IntellijCreativeAction.PIPELINE_VIEW, choice) }
+                select("Actions for $stage") { labels ->
+                    assertTrue(labels.any { it.startsWith("View Pipeline") })
+                    labels.single { it == "View Pipeline Results" }
+                }
+                pipelineButtons(window).single { it.text == "Stage Actions" }.doClick()
+                val notes = awaitPipelineTab(window, "Results for $stage")
+                assertTrue(notes.contains(graph.revision))
+                val eligible = scopedStageReceipts(selection).map { it.ref }.toSet()
+                assertEquals(eligible, visibleReceipts(window))
+            }
+            assertEquals(original, inventory(selection.target))
+        }
+    }
+
+    fun testWholeGraphStageMenuCanOpenTheExactStageAndThenReturnToTheGraph() {
+        val (choice, graph) = reviewedCourseStage(stageId = "descriptor")
+        val selection = checkNotNull(choice.workflow?.pipeline)
+        val whole = replacePipeline(choice, selection.copy(stageId = null))
+        val registration = checkNotNull(selection.registration)
+        withWindow { window ->
+            pipelineDialogs({ Messages.YES }) { openPipeline(IntellijCreativeAction.PIPELINE_VIEW, whole) }
+            val graphText = text(window, registration.name)
+            assertFalse(graphText.contains("Selected stage ·"))
+            select("Pipeline Stage") { labels ->
+                assertEquals(graph.nodes.map { it.label }, labels)
+                labels.single { it == "descriptor" }
+            }
+            select("Actions for descriptor") { labels -> labels.single { it == "View Pipeline" } }
+            val reviewed = kotlinx.coroutines.CompletableDeferred<String>()
+            val previous =
+                TestDialogManager.setTestDialog { detail ->
+                    reviewed.complete(detail)
+                    Messages.YES
+                }
+            try {
+                pipelineButtons(window).single { it.text == "Stage Actions" }.doClick()
+                val approval = interact { reviewed.await() }
+                assertTrue(approval.contains(selection.pipeline.identity))
+                val detail = awaitPipelineTab(window, "descriptor")
+                assertTrue(detail.contains("Selected stage · descriptor"))
+                assertTrue(detail.contains(graph.revision))
+            } finally {
+                TestDialogManager.setTestDialog(previous)
+            }
+        }
+    }
+
+    fun testCancellingTheGraphStagePickerNeverRequestsAStageAction() {
+        val (choice, graph) = reviewedCourseStage(stageId = "descriptor")
+        val selection = checkNotNull(choice.workflow?.pipeline)
+        val whole = replacePipeline(choice, selection.copy(stageId = null))
+        val registration = checkNotNull(selection.registration)
+        withWindow { window ->
+            pipelineDialogs({ Messages.YES }) { openPipeline(IntellijCreativeAction.PIPELINE_VIEW, whole) }
+            val unchanged = window.contentManager.selectedContent
+            val visited = kotlinx.coroutines.CompletableDeferred<Unit>()
+            select("Pipeline Stage", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(graph.nodes.map { it.label }, labels)
+                visited.complete(Unit)
+                labels.first()
+            }
+            pipelineButtons(window).single { it.text == "Stage Actions" }.doClick()
+            interact { visited.await() }
+            assertSame(unchanged, window.contentManager.selectedContent)
+            assertEquals(registration.name, unchanged?.displayName)
+        }
+    }
+
+    fun testRunSelectedStageFromItsOwnMenuCanBeDeclinedBeforeExecution() {
+        val (choice, graph) = reviewedCourseStage(stageId = "descriptor")
+        val selection = checkNotNull(choice.workflow?.pipeline)
+        val before = inventory(selection.target)
+        withWindow { window ->
+            pipelineDialogs({ Messages.YES }) { openPipeline(IntellijCreativeAction.PIPELINE_VIEW, choice) }
+            select("Actions for descriptor") { labels -> labels.single { it == "Run Selected Stage" } }
+            val reviewed = kotlinx.coroutines.CompletableDeferred<List<String>>()
+            val approvals = mutableListOf<String>()
+            val previous =
+                TestDialogManager.setTestDialog { detail ->
+                    approvals += detail
+                    when {
+                        detail.startsWith("Run ") -> {
+                            reviewed.complete(approvals.toList())
+                            Messages.NO
+                        }
+
+                        detail.startsWith("Open ") -> {
+                            Messages.YES
+                        }
+
+                        else -> {
+                            error("Unexpected stage approval: $detail")
+                        }
+                    }
+                }
+            try {
+                pipelineButtons(window).single { it.text == "Stage Actions" }.doClick()
+                val evidence = interact { reviewed.await() }
+                assertTrue(evidence.last().startsWith("Run descriptor at ${graph.revision}?"))
+                assertTrue(evidence.last().contains(selection.pipeline.identity))
+                assertTrue(text(window, "descriptor").contains("Selected stage · descriptor"))
+            } finally {
+                TestDialogManager.setTestDialog(previous)
+            }
+        }
+        assertEquals(before, inventory(selection.target))
+    }
+
+    private fun scopedStageReceipts(selection: PipelineRequest): List<ArtefactView> {
+        val query =
+            ArtefactQuery(
+                selection.target,
+                null,
+                null,
+                null,
+                stageId = selection.stageId,
+            )
+        return interact { readScopedArtefacts(requests, query) }.filter { view ->
+            view.ref.receiptId != null &&
+                view.metadata["pipelineRef"] == selection.registration?.id &&
+                view.metadata["workflowGraphRevision"] == selection.graphRevision
         }
     }
 
