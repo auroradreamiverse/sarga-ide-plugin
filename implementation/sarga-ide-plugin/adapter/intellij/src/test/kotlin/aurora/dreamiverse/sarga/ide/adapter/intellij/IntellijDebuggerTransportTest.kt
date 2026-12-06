@@ -1,0 +1,400 @@
+package aurora.dreamiverse.sarga.ide.adapter.intellij
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.google.gson.Gson
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.intellij.execution.executors.DefaultDebugExecutor
+import com.intellij.execution.impl.ConsoleViewImpl
+import com.intellij.execution.ui.RunContentManager
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.WriteAction
+import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.util.PathUtil
+import com.intellij.xdebugger.XDebugProcess
+import com.intellij.xdebugger.XDebugProcessStarter
+import com.intellij.xdebugger.XDebugSession
+import com.intellij.xdebugger.XDebuggerManager
+import com.intellij.xdebugger.breakpoints.XBreakpointType
+import com.intellij.xdebugger.breakpoints.XLineBreakpoint
+import com.intellij.xdebugger.impl.XDebugSessionImpl
+import com.intellij.xdebugger.impl.ui.XDebugSessionTab
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import java.io.IOException
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+internal class IntellijDebuggerTransportTest : IntellijSdkPlatformTestCase() {
+    fun testAttachingUsesUriPositionsAndRoutesControlsToTheSuspendedThread() =
+        withDebugger { fixture ->
+            val session = open(fixture)
+            val initialized = fixture.awaitCommand("initialize").getAsJsonObject("arguments")
+            assertEquals("sarga", initialized.get("adapterID").asString)
+            assertEquals("uri", initialized.get("pathFormat").asString)
+            assertTrue(initialized.get("linesStartAt1").asBoolean)
+            assertTrue(initialized.get("columnsStartAt1").asBoolean)
+            val attach = fixture.awaitCommand("attach").getAsJsonObject("arguments").getAsJsonObject("run")
+            assertEquals(fixture.run.id, attach.get("id").asString)
+            assertEquals(fixture.run.role, attach.get("role").asString)
+            fixture.awaitCommand("configurationDone")
+            await("output from both protocol and stderr") {
+                val text = consoleText(session)
+                "Debugger configured." in text && "Debugger peer stderr." in text
+            }
+
+            withContext(Dispatchers.EDT) { session.debugProcess.startPausing() }
+            assertEquals(2, fixture.threadFor("pause"))
+            await("the stopped runtime frame") {
+                withContext(Dispatchers.EDT) {
+                    session.isSuspended && session.currentPosition?.line == 1
+                }
+            }
+            withContext(Dispatchers.EDT) {
+                val active = session.suspendContext?.activeExecutionStack as SargaExecutionStack
+                assertEquals(7, active.threadId)
+                assertEquals(fixture.source, session.currentPosition?.file)
+                assertEquals(
+                    listOf(2, 7),
+                    session.suspendContext?.executionStacks?.map { (it as SargaExecutionStack).threadId },
+                )
+                session.debugProcess.startStepOver(session.suspendContext)
+            }
+            assertEquals(7, fixture.threadFor("next"))
+            withContext(Dispatchers.EDT) { session.debugProcess.startStepInto(session.suspendContext) }
+            assertEquals(7, fixture.threadFor("stepIn"))
+            withContext(Dispatchers.EDT) { session.debugProcess.startStepOut(session.suspendContext) }
+            assertEquals(7, fixture.threadFor("stepOut"))
+            withContext(Dispatchers.EDT) { session.debugProcess.resume(session.suspendContext) }
+            assertEquals(7, fixture.threadFor("continue"))
+            await("the editor to resume") { withContext(Dispatchers.EDT) { !session.isSuspended } }
+            withContext(Dispatchers.EDT) { session.stop() }
+            assertFalse(fixture.terminatesDebuggee())
+        }
+
+    fun testLaunchRegistersConditionalBreakpointsBeforeConfiguringAndKeepsMutingInSync() =
+        withDebugger { fixture ->
+            val manager = XDebuggerManager.getInstance(project).breakpointManager
+            val type = checkNotNull(XBreakpointType.EXTENSION_POINT_NAME.findExtension(SargaBreakpointType::class.java))
+            val breakpoint =
+                withContext(Dispatchers.EDT) {
+                    WriteAction.compute<XLineBreakpoint<SargaBreakpointProperties>, RuntimeException> {
+                        manager.addLineBreakpoint(type, fixture.source.url, 1, SargaBreakpointProperties()).also {
+                            it.setCondition("visible")
+                            it.setLogExpression("frameName")
+                        }
+                    }
+                }
+            try {
+                val session = open(fixture, ownsRun = true)
+                fixture.awaitCommand("launch")
+                val args = fixture.awaitCommand("setBreakpoints").getAsJsonObject("arguments")
+                assertEquals(fixture.file, Path.of(URI(args.getAsJsonObject("source").get("path").asString)))
+                val installed = args.getAsJsonArray("breakpoints").single().asJsonObject
+                assertEquals(2, installed.get("line").asInt)
+                assertEquals("visible", installed.get("condition").asString)
+                assertEquals("frameName", installed.get("logMessage").asString)
+                fixture.awaitCommand("configurationDone")
+                val initial = fixture.commands()
+                assertTrue(initial.indexOf("setBreakpoints") < initial.indexOf("configurationDone"))
+
+                withContext(Dispatchers.EDT) { session.setBreakpointMuted(true) }
+                fixture.awaitBreakpoints { it.isEmpty }
+                withContext(Dispatchers.EDT) { session.setBreakpointMuted(false) }
+                fixture.awaitBreakpoints { !it.isEmpty }
+                withContext(Dispatchers.EDT) {
+                    WriteAction.run<RuntimeException> { manager.removeBreakpoint(breakpoint) }
+                }
+                fixture.awaitBreakpoints { it.isEmpty }
+                withContext(Dispatchers.EDT) { session.stop() }
+                assertTrue(fixture.terminatesDebuggee())
+            } finally {
+                withContext(NonCancellable + Dispatchers.EDT) {
+                    WriteAction.run<RuntimeException> {
+                        if (breakpoint in manager.allBreakpoints) manager.removeBreakpoint(breakpoint)
+                    }
+                }
+            }
+        }
+
+    fun testOwnedRunDetachesOnlyForTheExactReceiptAndProcess() =
+        withDebugger { fixture ->
+            val session = open(fixture, ownsRun = true)
+            fixture.awaitCommand("configurationDone")
+            assertFalse(SargaDebugProcess.detach(project, fixture.run.copy(id = "other-run")))
+            assertFalse(SargaDebugProcess.detach(project, fixture.run.copy(role = "server")))
+            assertFalse(SargaDebugProcess.detach(project, fixture.run.copy(processId = "42")))
+            assertFalse(
+                SargaDebugProcess.detach(project, fixture.run.copy(build = fixture.run.build.copy(identity = "new"))),
+            )
+            assertFalse(fixture.commands().contains("disconnect"))
+            assertTrue(withContext(Dispatchers.EDT) { session in XDebuggerManager.getInstance(project).debugSessions })
+            assertTrue(SargaDebugProcess.detach(project, fixture.run))
+            assertFalse(fixture.terminatesDebuggee())
+            await("the detached session to close") { !isActive(session) }
+            assertFalse(SargaDebugProcess.detach(project, fixture.run))
+        }
+
+    fun testStoppedEventForAnUnknownThreadLoadsTheFirstAvailableStack() =
+        withDebugger("fallback") { fixture ->
+            val session = open(fixture)
+            fixture.awaitCommand("configurationDone")
+            withContext(Dispatchers.EDT) { session.debugProcess.startPausing() }
+            assertEquals(2, fixture.threadFor("stackTrace"))
+            await("the fallback stack to be presented") { withContext(Dispatchers.EDT) { session.isSuspended } }
+            assertEquals(
+                2,
+                withContext(Dispatchers.EDT) {
+                    (session.suspendContext?.activeExecutionStack as SargaExecutionStack).threadId
+                },
+            )
+        }
+
+    fun testEmptyThreadListExplainsWhyPauseCannotBeSent() =
+        withDebugger("empty") { fixture ->
+            val session = open(fixture)
+            fixture.awaitCommand("configurationDone")
+            withContext(Dispatchers.EDT) { session.debugProcess.startPausing() }
+            fixture.awaitCommand("threads")
+            await("the missing thread diagnostic") { "No runtime thread is available." in consoleText(session) }
+            assertFalse(fixture.commands().contains("pause"))
+            assertFalse(withContext(Dispatchers.EDT) { session.isSuspended })
+        }
+
+    fun testRejectedAttachClosesTheAdapterWithoutTerminatingTheRuntime() =
+        withDebugger("reject") { fixture ->
+            val session = open(fixture)
+            fixture.awaitCommand("attach")
+            assertFalse(fixture.terminatesDebuggee())
+            await("the rejected session to close") { !isActive(session) }
+            assertFalse(fixture.commands().contains("configurationDone"))
+        }
+
+    fun testAdapterExitClosesTheSessionWithoutSubmittingDisconnectToAClosedPeer() =
+        withDebugger("exit") { fixture ->
+            val session = open(fixture)
+            fixture.awaitCommand("configurationDone")
+            await("the process exit to close the debug session") { !isActive(session) }
+            assertEquals(17, fixture.child.get()?.exitValue())
+            assertFalse(fixture.commands().contains("disconnect"))
+        }
+
+    fun testFailureToStartTheAdapterRemovesTheInitialSession() =
+        withDebugger { fixture ->
+            val session = open(fixture, starter = { throw IOException("The debug adapter cannot be started.") })
+            await("the failed session to be removed") { !isActive(session) }
+            assertTrue(fixture.commands().isEmpty())
+        }
+
+    private suspend fun isActive(session: XDebugSession): Boolean =
+        withContext(Dispatchers.EDT) { session in XDebuggerManager.getInstance(project).debugSessions }
+
+    private suspend fun consoleText(session: XDebugSession): String =
+        withContext(Dispatchers.EDT) {
+            val console = session.consoleView as? ConsoleViewImpl ?: return@withContext ""
+            console.flushDeferredText()
+            console.editor
+                ?.document
+                ?.text
+                .orEmpty()
+        }
+
+    private suspend fun open(
+        fixture: DebuggerFixture,
+        ownsRun: Boolean = false,
+        starter: () -> Process = fixture::startPeer,
+    ): XDebugSession =
+        withContext(Dispatchers.EDT) {
+            val name = "Sarga transport · ${fixture.root.fileName}"
+            val manager = XDebuggerManager.getInstance(project)
+            val session =
+                manager
+                    .newSessionBuilder(
+                        object : XDebugProcessStarter() {
+                            override fun start(session: XDebugSession): XDebugProcess =
+                                SargaDebugProcess(
+                                    session,
+                                    fixture.target,
+                                    fixture.run,
+                                    ownsRun,
+                                    startDebugging = { server ->
+                                        val arguments = mapOf("run" to fixture.run)
+                                        if (ownsRun) server.launch(arguments) else server.attach(arguments)
+                                    },
+                                    startAdapter = starter,
+                                )
+                        },
+                    ).sessionName(name)
+                    .showTab(true)
+                    .startSession()
+                    .session
+            fixture.session = session
+            (session as XDebugSessionImpl).runWhenTabReady { fixture.tab = it }
+            session
+        }
+
+    private fun withDebugger(
+        scenario: String = "default",
+        exercise: suspend (DebuggerFixture) -> Unit,
+    ) {
+        val root = Files.createTempDirectory("sarga-debugger-transport-").toRealPath()
+        try {
+            val file = Files.writeString(root.resolve("Course.sarga"), "fun renderStep() {\n    println(42)\n}\n")
+            val fixture = DebuggerFixture(root, file, checkNotNull(VfsUtil.findFile(file, true)), scenario)
+            interact(30_000) {
+                try {
+                    exercise(fixture)
+                } catch (failure: Throwable) {
+                    fixture.session?.let { session ->
+                        val output = consoleText(session)
+                        val child =
+                            fixture.child.get()?.let {
+                                if (it.isAlive) "running" else "exited ${it.exitValue()}"
+                            }
+                        failure.addSuppressed(
+                            AssertionError("Debugger peer: $child. Requests: ${fixture.commands()}.\n$output"),
+                        )
+                    }
+                    throw failure
+                } finally {
+                    withContext(NonCancellable) {
+                        withContext(Dispatchers.EDT) {
+                            val session = fixture.session
+                            if (session != null) {
+                                if (session in XDebuggerManager.getInstance(project).debugSessions) session.stop()
+                            }
+                            fixture.tab?.let { tab ->
+                                val removed =
+                                    tab.runContentDescriptor?.let {
+                                        RunContentManager
+                                            .getInstance(project)
+                                            .removeRunContent(DefaultDebugExecutor.getDebugExecutorInstance(), it)
+                                    }
+                                if (removed != true) Disposer.dispose(tab)
+                            }
+                            val console = fixture.session?.consoleView as? ConsoleViewImpl
+                            if (console?.editor != null) Disposer.dispose(console)
+                        }
+                        withContext(Dispatchers.IO) {
+                            fixture.child.get()?.let { child ->
+                                if (!child.waitFor(5, TimeUnit.SECONDS)) {
+                                    child.destroyForcibly()
+                                    child.waitFor(5, TimeUnit.SECONDS)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    private class DebuggerFixture(
+        val root: Path,
+        val file: Path,
+        val source: VirtualFile,
+        private val scenario: String,
+    ) {
+        private val transcript = root.resolve("dap-requests.jsonl")
+        val child = AtomicReference<Process>()
+        var session: XDebugSession? = null
+        var tab: XDebugSessionTab? = null
+        val target =
+            TargetRef(WorkspaceRef("course", root.toUri(), 1), ":app", "course", "sdk", "graph", SourceDialect.KOTLIN)
+        private val build =
+            ArtefactRef(
+                root.resolve("Course.app").toUri(),
+                "unreal.game.archive",
+                "course-build",
+                target,
+                "Course",
+                null,
+                receiptId = "course-package",
+            )
+        val run = RunRef("course-run", build, "desktop-packaged", "editor", "37")
+        private var breakpointRequestCount = 0
+
+        fun startPeer(): Process {
+            val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
+            val classpath =
+                listOf(IntellijDebuggerPeer::class.java, Gson::class.java, Unit::class.java)
+                    .map(PathUtil::getJarPathForClass)
+                    .distinct()
+                    .joinToString(File.pathSeparator)
+            return ProcessBuilder(
+                java,
+                "-cp",
+                classpath,
+                IntellijDebuggerPeer::class.java.name,
+                transcript.toString(),
+                file.toUri().toASCIIString(),
+                scenario,
+            ).start().also(child::set)
+        }
+
+        fun commands(): List<String> = requests().map { it.get("command").asString }
+
+        suspend fun terminatesDebuggee(): Boolean =
+            awaitCommand("disconnect").getAsJsonObject("arguments").get("terminateDebuggee").asBoolean
+
+        suspend fun threadFor(command: String): Int =
+            awaitCommand(command).getAsJsonObject("arguments").get("threadId").asInt
+
+        suspend fun awaitCommand(command: String): JsonObject {
+            await("the $command request") { command in commands() }
+            return requests().first { it.get("command").asString == command }
+        }
+
+        suspend fun awaitBreakpoints(match: (com.google.gson.JsonArray) -> Boolean) {
+            await("updated breakpoint selection") {
+                val packets = requests().filter { it.get("command").asString == "setBreakpoints" }
+                val next =
+                    packets.drop(breakpointRequestCount).indexOfFirst {
+                        match(it.getAsJsonObject("arguments").getAsJsonArray("breakpoints"))
+                    }
+                if (next >= 0) breakpointRequestCount += next + 1
+                next >= 0
+            }
+        }
+
+        private fun requests(): List<JsonObject> {
+            if (!Files.exists(transcript)) return emptyList()
+            return Files
+                .readString(transcript)
+                .substringBeforeLast('\n', "")
+                .lineSequence()
+                .filter(String::isNotBlank)
+                .map { JsonParser.parseString(it).asJsonObject }
+                .toList()
+        }
+    }
+
+    private companion object {
+        suspend fun await(
+            label: String,
+            condition: suspend () -> Boolean,
+        ) {
+            val observed =
+                withTimeoutOrNull(8_000) {
+                    while (!condition()) delay(20)
+                    true
+                }
+            assertTrue("Expected $label.", observed == true)
+        }
+    }
+}

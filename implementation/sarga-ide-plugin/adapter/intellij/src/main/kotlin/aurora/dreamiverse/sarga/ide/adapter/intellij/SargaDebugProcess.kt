@@ -53,10 +53,18 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 internal class SargaDebugProcess(
     session: XDebugSession,
-    private val target: TargetRef,
+    target: TargetRef,
     private val run: RunRef,
     private val ownsRun: Boolean,
     private val startDebugging: (IDebugProtocolServer) -> CompletableFuture<Void>,
+    private val startAdapter: () -> Process = {
+        sargaServerCommand(
+            "debug-protocol",
+            "aurora.dreamiverse.sarga.ide.adapter.debugprotocol.DebugAdapterMain",
+            "--target",
+            wireJson.toJson(target),
+        ).createProcess()
+    },
 ) : XDebugProcess(session),
     IDebugProtocolClient {
     private val project = session.project
@@ -91,13 +99,7 @@ internal class SargaDebugProcess(
         )
         executor.execute {
             try {
-                val process =
-                    sargaServerCommand(
-                        "debug-protocol",
-                        "aurora.dreamiverse.sarga.ide.adapter.debugprotocol.DebugAdapterMain",
-                        "--target",
-                        wireJson.toJson(target),
-                    ).createProcess()
+                val process = startAdapter()
                 child = process
                 if (closed.get()) {
                     process.destroy()
