@@ -28,6 +28,7 @@ internal enum class IntellijResultCommand(
 internal class IntellijResultsPanel(
     receipts: List<ArtefactView>,
     private val notes: List<String>,
+    openLogs: (() -> Unit)? = null,
     private val action: (IntellijResultCommand, ArtefactView) -> Unit,
 ) : JPanel(BorderLayout()) {
     private val root = DefaultMutableTreeNode("Results")
@@ -75,7 +76,11 @@ internal class IntellijResultsPanel(
                 firstComponent = JBScrollPane(tree)
                 secondComponent = JBScrollPane(detail)
             }
-        val controls = JPanel(FlowLayout(FlowLayout.LEADING)).apply { buttons.values.forEach(::add) }
+        val controls =
+            JPanel(FlowLayout(FlowLayout.LEADING)).apply {
+                buttons.values.forEach(::add)
+                if (openLogs != null) add(JButton("View Run Logs").apply { addActionListener { openLogs() } })
+            }
         add(split, BorderLayout.CENTER)
         add(controls, BorderLayout.SOUTH)
         if (root.childCount > 0) {

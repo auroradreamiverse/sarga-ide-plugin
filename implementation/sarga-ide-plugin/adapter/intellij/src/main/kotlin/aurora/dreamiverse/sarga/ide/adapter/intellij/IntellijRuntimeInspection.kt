@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
@@ -9,6 +10,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import com.google.gson.JsonParser
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 
 /** Presents SDK observations and capture receipts using IntelliJ's normal runtime views. */
@@ -17,6 +20,101 @@ internal class IntellijRuntimeInspection(
     private val views: IntellijEvidenceViews,
 ) {
     private val recent = ConcurrentHashMap<String, RuntimeCapture>()
+
+    suspend fun showResults(
+        run: RunRef,
+        evidence: IntellijContextRunResults,
+        scoped: IntellijScopedResults,
+    ) {
+        val target = checkNotNull(run.build.target) { "Select the target that owns this run role." }
+        val operation = evidence.operationId?.takeIf { it == run.nativeOperationId }
+        val notes = mutableListOf("Run · ${run.id} · ${run.role} · ${run.destinationId}")
+        evidence.phase?.let { notes += "Status · ${it.name.lowercase()}" }
+        val receipts = linkedMapOf<Pair<String, String>, ArtefactView>()
+
+        fun retain(
+            ref: ArtefactRef,
+            view: ArtefactView? = null,
+        ) {
+            val id = ref.receiptId ?: return
+            if (ref.target != target) return
+            val key = id to ref.identity
+            if (view == null) {
+                receipts.putIfAbsent(
+                    key,
+                    ArtefactView(ref, emptyMap(), emptyList(), emptyList(), null, false, emptyList()),
+                )
+            } else {
+                receipts[key] = view
+            }
+        }
+        (evidence.outputs + evidence.logs).forEach { retain(it) }
+        recent.values.filter { it.run == run }.forEach { retain(it.artefact) }
+        if (operation == null) {
+            notes += "Sarga did not report a separate native operation for this role."
+        } else {
+            notes += "SDK operation · $operation"
+            val query = ArtefactQuery(target, null, null, null, operationId = operation)
+            for (row in resultRows(notes) { readScopedArtefacts(requests, query) }) {
+                val role = row.metadata["roleId"]
+                if (row.ref.nativeOperationId == operation && (role == null || role == run.role)) retain(row.ref, row)
+            }
+        }
+        if (run.nativeRunId != null && run.sdkReview != null) {
+            for (row in resultRows(notes) { readSavedArtefacts(requests, target) }) {
+                if (row.ref.format in formats &&
+                    belongsToRole(row.metadata["runtimeCapture"], run)
+                ) {
+                    retain(row.ref, row)
+                }
+            }
+        }
+        if (evidence.sharedLogs) notes += "Sarga reported shared logs without a link to this role."
+        val logs = evidence.liveLogs.distinct()
+        notes += logs.map { "Live log · $it" }
+        if (receipts.isEmpty() && logs.isEmpty()) notes += "Sarga returned no retained outputs or logs for this role."
+        val openLogs: (suspend () -> Unit)? =
+            if (logs.isEmpty()) {
+                null
+            } else {
+                suspend {
+                    val console = views.console("Sarga run logs · ${run.role}")
+                    logs.forEach { views.location(console, it) }
+                }
+            }
+        scoped.present("Sarga Run Results · ${run.role}", receipts.values.toList(), notes, openLogs)
+    }
+
+    private suspend fun resultRows(
+        notes: MutableList<String>,
+        read: suspend () -> List<ArtefactView>,
+    ): List<ArtefactView> =
+        try {
+            read()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            notes += error.message ?: "Sarga could not read retained run receipts."
+            emptyList()
+        }
+
+    private fun belongsToRole(
+        metadata: String?,
+        run: RunRef,
+    ): Boolean {
+        val revision = run.sdkReview ?: return false
+        if (metadata == null || run.nativeRunId == null) return false
+        return runCatching {
+            val observation = JsonParser.parseString(metadata).asJsonObject.getAsJsonObject("observation")
+            val binding = observation?.getAsJsonObject("binding") ?: return false
+            observation.get("ownerGeneration")?.asString == revision.hostGeneration &&
+                binding.get("runId")?.asString == run.nativeRunId &&
+                binding.get("roleId")?.asString == run.role &&
+                binding.get("destinationId")?.asString == run.destinationId &&
+                binding.get("buildFingerprint")?.asString ==
+                (run.nativeBinding?.buildFingerprint ?: revision.buildFingerprint)
+        }.getOrDefault(false)
+    }
 
     suspend fun show(
         run: RunRef?,

@@ -44,10 +44,11 @@ internal class IntellijScopedResults(
         title: String,
         receipts: List<ArtefactView>,
         notes: List<String> = emptyList(),
+        openLogs: (suspend () -> Unit)? = null,
     ) {
         val information =
             notes + listOfNotNull("Sarga returned no results for this selection.".takeIf { receipts.isEmpty() })
-        views.results(title, receipts, information) { command, row ->
+        views.results(title, receipts, information, openLogs) { command, row ->
             when (command) {
                 IntellijResultCommand.OPEN -> open(row.ref, receipts)
                 IntellijResultCommand.ACTIONS -> choices(row.ref, receipts)

@@ -15,6 +15,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import com.intellij.execution.filters.HyperlinkInfo
 import com.intellij.execution.ui.ConsoleView
 import com.intellij.execution.ui.ConsoleViewContentType
 import com.intellij.openapi.application.EDT
@@ -41,6 +42,27 @@ internal class IntellijRunDebugViews(private val project: Project) {
     private val installations = ConcurrentHashMap.newKeySet<String>()
     private val execution by lazy { IntellijExecutionProgress(project, requests) }
     private val inspection by lazy { IntellijRuntimeInspection(requests, views) }
+
+    suspend fun results(workflow: IntellijWorkflowChoice) {
+        val run = checkNotNull(workflow.run) { "Select the exact Sarga run role." }
+        val evidence = checkNotNull(workflow.runResults) { "Sarga did not report Results for this run role." }
+        inspection.showResults(run, evidence, project.service<IntellijScopedResults>())
+    }
+
+    private suspend fun results(run: RunRef) {
+        val target = checkNotNull(run.build.target) { "The run does not identify a Sarga target." }
+        val subject = IntellijActionSubject(workflow = IntellijWorkflowSelection(run = run))
+        val context = requests.actionContext(IntellijActionSelection(subject, target.workspace))
+        val action = checkNotNull(context.actions.singleOrNull { it.id == "run.results" }) {
+            "Sarga no longer offers Results for this run role."
+        }
+        action.diagnostic?.let { error(it.description()) }
+        val choice = checkNotNull(action.candidates.singleOrNull { it.workflow?.run == run }) {
+            "Sarga returned a different run selection."
+        }
+        choice.diagnostic?.let { error(it.description()) }
+        results(checkNotNull(choice.workflow))
+    }
 
     suspend fun build(file: VirtualFile?) {
         val target = projects.activeTarget(file) ?: return
@@ -457,6 +479,8 @@ internal class IntellijRunDebugViews(private val project: Project) {
             trackInventoryRun(role, session.phase == OperationPhase.RUNNING)
             if (runs.put(role.id to role.role, role) != role) {
                 console.print("Process started · ${runLabel(role)}\n", ConsoleViewContentType.SYSTEM_OUTPUT)
+                console.printHyperlink("View Run Results · ${role.role}", HyperlinkInfo { requests.action { results(role) } })
+                console.print("\n", ConsoleViewContentType.SYSTEM_OUTPUT)
             }
         }
         session.installReceiptId?.takeIf(installations::add)?.let { id ->

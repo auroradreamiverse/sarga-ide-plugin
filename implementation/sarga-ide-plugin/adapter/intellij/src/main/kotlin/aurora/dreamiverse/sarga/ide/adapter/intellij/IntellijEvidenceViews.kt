@@ -46,6 +46,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.swing.ImageIcon
+import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JPanel
 
@@ -55,15 +56,28 @@ internal class IntellijEvidenceViews(private val project: Project) {
         tab(title, JBScrollPane(textArea(text)))
     }
 
+    suspend fun show(title: String, text: String, label: String, action: suspend () -> Unit) =
+        withContext(Dispatchers.EDT) {
+            val requests = project.service<IntellijRequests>()
+            val content = JPanel(BorderLayout())
+            content.add(JBScrollPane(textArea(text)), BorderLayout.CENTER)
+            content.add(JButton(label).apply { addActionListener { requests.action { action() } } }, BorderLayout.SOUTH)
+            tab(title, content)
+        }
+
     suspend fun results(
         title: String,
         receipts: List<ArtefactView>,
         notes: List<String> = emptyList(),
+        openLogs: (suspend () -> Unit)? = null,
         action: suspend (IntellijResultCommand, ArtefactView) -> Unit,
     ) = withContext(Dispatchers.EDT) {
         if (project.isDisposed) return@withContext
         val requests = project.service<IntellijRequests>()
-        val panel = IntellijResultsPanel(receipts, notes) { command, row -> requests.action { action(command, row) } }
+        val logs = openLogs?.let { showLogs ->
+            { requests.action { showLogs() } }
+        }
+        val panel = IntellijResultsPanel(receipts, notes, logs) { command, row -> requests.action { action(command, row) } }
         tab(title, panel)
     }
 

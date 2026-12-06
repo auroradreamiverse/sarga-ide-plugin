@@ -78,7 +78,7 @@ internal class SargaWorkflowAction : AnAction() {
         fun supportsContextual(id: String): Boolean =
             id in creationKinds || id == "project.inspect" || id == RESOLVE_DEPENDENCIES_ACTION ||
                 IntellijSourceAction.forId(id) != null || IntellijExecutionAction.forId(id) != null ||
-                IntellijScopedResults.supports(id)
+                IntellijScopedResults.supports(id) || id == "pipeline.results" || id == "run.results"
 
         suspend fun dispatchContextual(
             project: Project,
@@ -100,6 +100,12 @@ internal class SargaWorkflowAction : AnAction() {
             } else if (execution != null) {
                 val candidate = checkNotNull(choice) { "Choose the current Sarga execution action." }
                 project.service<IntellijRunDebugViews>().contextual(execution, scope, candidate, selection)
+            } else if (actionId == "pipeline.results") {
+                val pipeline = checkNotNull(choice?.workflow?.pipeline) { "Select the registered Sarga pipeline." }
+                project.service<IntellijCreativeViews>().pipelineResults(pipeline)
+            } else if (actionId == "run.results") {
+                val workflow = checkNotNull(choice?.workflow) { "Select the exact Sarga run role." }
+                project.service<IntellijRunDebugViews>().results(workflow)
             } else if (IntellijScopedResults.supports(actionId)) {
                 project.service<IntellijScopedResults>().contextual(actionId, scope, choice)
             }

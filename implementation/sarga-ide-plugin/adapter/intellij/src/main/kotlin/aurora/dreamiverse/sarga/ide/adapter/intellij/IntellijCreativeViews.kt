@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
@@ -83,8 +84,40 @@ internal class IntellijCreativeViews(
         val target = projects.activeTarget(file) ?: return
         val selection = selectPipeline(target) ?: return
         val graph = requests.query<PipelineGraph>(selection, SargaWorkflowServer::pipelineGraph)
-        views.show(checkNotNull(selection.registration).name, pipelineSummary(graph))
+        views.show(checkNotNull(selection.registration).name, pipelineSummary(graph), "View Pipeline Results") {
+            val stages =
+                listOf(IntellijAssetPipeline.StageChoice(null, "Whole pipeline")) +
+                    graph.nodes.map { IntellijAssetPipeline.StageChoice(it.id, it.label) }
+            val stage = requests.choose("Results Scope", stages) { it.label } ?: return@show
+            pipelineResults(selection.copy(stageId = stage.stageId, graphRevision = graph.revision, grant = null))
+        }
         if (run) runPipeline(selection, graph, requests, views)
+    }
+
+    suspend fun pipelineResults(selection: PipelineRequest) {
+        val registration = checkNotNull(selection.registration) { "Select the registered Sarga pipeline." }
+        check(registration.ref == selection.pipeline) { "Select the registered pipeline definition again." }
+        val stage = selection.stageId
+        val graph = selection.graphRevision
+        check(stage == null || !graph.isNullOrBlank()) { "Select the stage from its recorded pipeline graph." }
+        val query = ArtefactQuery(selection.target, null, null, null, stageId = stage)
+        val owned = readScopedArtefacts(requests, query).filter { view ->
+            view.ref.target == selection.target && view.ref.receiptId != null &&
+                view.metadata["pipelineRef"] == registration.id && (stage == null || view.metadata["stageId"] == stage)
+        }
+        val results = owned.filter { graph == null || it.metadata["workflowGraphRevision"] == graph }
+        val notes = buildList {
+            add("Pipeline · ${registration.name} · ${registration.id}")
+            add(if (graph == null) "Showing recorded graph revisions." else "Selected graph · $graph")
+            if (owned.any { it.metadata["workflowGraphRevision"].isNullOrBlank() }) {
+                add("Some pipeline receipts do not report a graph revision.")
+            }
+            if (results.any { it.metadata["stageId"].isNullOrBlank() || it.metadata["workflowOutputId"].isNullOrBlank() }) {
+                add("Some pipeline receipts do not report a producing stage or output ID.")
+            }
+            if (results.isEmpty()) add("Sarga returned no saved receipt lineage for this pipeline selection.")
+        }
+        project.service<IntellijScopedResults>().present("Results for ${stage ?: registration.name}", results, notes)
     }
 
     private suspend fun selectPipeline(

@@ -1,0 +1,64 @@
+# Pipeline and run Results
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+menu: "SargaWorkflowAction" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ dispatchContextual(project, selection, action, scope, choice)": ""
+}
+
+pipeline: "IntellijCreativeViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ pipeline(file, run)": ""
+  "+ pipelineResults(selection)": ""
+}
+
+run: "IntellijRunDebugViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ results(workflow)": ""
+  "- results(run)": ""
+}
+
+inspection: "IntellijRuntimeInspection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ showResults(run, evidence, scoped)": ""
+  "- belongsToRole(metadata, run)": ""
+}
+
+selection: "PipelineRequest and IntellijContextRunResults" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ target, registration, graphRevision, stageId": ""
+  "+ operationId, phase, outputs, logs, liveLogs, sharedLogs": ""
+}
+
+scope: "IntellijScopedResults" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ present(title, receipts, notes, openLogs?)": ""
+}
+
+server: "SargaWorkflowServer" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ actionContext(selection)": ""
+  "+ artefacts(query)": ""
+  "+ artefact(ref)": ""
+}
+
+menu -> pipeline: "View Pipeline Results"
+menu -> run: "View Run Results"
+run -> server: "refreshes the recorded run role"
+run -> inspection: "passes confirmed evidence"
+pipeline -> selection: "uses registration, graph and stage"
+inspection -> selection: "uses the selected role's operation"
+pipeline -> server: "reads stage receipts"
+inspection -> server: "reads role receipts"
+pipeline -> scope: "shows matching lineage"
+inspection -> scope: "shows matching receipts and logs"
+scope -> server: "reopens an exact receipt"
