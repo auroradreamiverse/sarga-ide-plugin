@@ -14,6 +14,7 @@ import org.eclipse.lsp4j.InitializedParams
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -222,15 +223,23 @@ class ActionPreparationLanguageServerIntegrationTest {
             assertEquals(source.toUri(), pinned.uri)
             val original = Files.readString(source)
             val edited = original + "\nfun storyboardReviewExposure() = 32\n"
-            val pending = server.prepareAction(work(preparation, approve(preparation)))
-            try {
-                waitForGradlePreparation(entered, pending)
-                Files.writeString(source, edited)
-            } finally {
-                Files.writeString(release, "continue")
-            }
+            val token = "prepare-review-source"
+            val pending = server.prepareAction(work(preparation, approve(preparation), token))
+            val operation =
+                try {
+                    waitForGradlePreparation(entered, pending)
+                    val progress = editor.untilToken(token).value.right as JsonObject
+                    val operationId = progress.get("operationId").asString
+                    verifyActivePreparation(server, target, operationId)
+                    Files.writeString(source, edited)
+                    operationId
+                } finally {
+                    Files.writeString(release, "continue")
+                }
 
-            val prepared = value(await(pending))
+            val reply = await(pending)
+            assertEquals(operation, reply.operationId)
+            val prepared = value(reply)
             assertEquals(before.workspace.revision + 1, prepared.project.workspace.revision)
             assertEquals("main", prepared.target?.ref?.target)
             assertEquals("actions.source-stale", prepared.diagnostics.single().code)
@@ -240,6 +249,45 @@ class ActionPreparationLanguageServerIntegrationTest {
             assertEquals(edited, Files.readString(source))
             assertFalse(Files.exists(root.resolve("build/sarga/targets/main/compiled/code.jar")))
         }
+    }
+
+    private fun verifyActivePreparation(
+        server: TestServer,
+        target: TargetRef,
+        operation: String,
+    ) {
+        val selected = operationSelection(operation, target)
+        val menu = value(await(server.actionContext(selected)))
+        assertEquals(target.workspace, menu.scope.workspace)
+        assertEquals(
+            setOf("operation.progress", "operation.logs", "operation.cancel"),
+            menu.actions.map { it.id }.toSet(),
+        )
+        val allowed =
+            menu.actions
+                .single { it.id == "operation.progress" }
+                .candidates
+                .single()
+        val review = checkNotNull(allowed.workflow?.active)
+        assertEquals(operation, review.id)
+        assertEquals(target.workspace, review.workspace)
+        assertNotNull(review.progress)
+
+        val inferred = value(await(server.actionContext(selected.copy(workspace = null))))
+        assertEquals(menu.scope, inferred.scope)
+        assertEquals(menu.actions.map { it.id }, inferred.actions.map { it.id })
+        val otherRevision = target.workspace.copy(revision = target.workspace.revision + 1)
+        val wrongEditor = await(server.actionContext(selected.copy(workspace = otherRevision)))
+        assertNull(wrongEditor.value)
+        assertEquals("operation.unavailable", wrongEditor.diagnostics.single().code)
+    }
+
+    private fun operationSelection(
+        operation: String,
+        target: TargetRef,
+    ): ActionContextSelection {
+        val subject = ActionContextSubject(workflow = ActionWorkflowSelection(operationId = operation))
+        return ActionContextSelection(subject, target.workspace)
     }
 
     private fun waitForGradlePreparation(

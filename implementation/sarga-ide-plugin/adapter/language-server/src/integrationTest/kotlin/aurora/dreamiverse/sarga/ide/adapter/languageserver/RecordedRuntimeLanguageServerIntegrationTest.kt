@@ -167,6 +167,17 @@ class RecordedRuntimeLanguageServerIntegrationTest {
         verifyFailure("sdk.unsupported", await(server.openRuntimeTool(handoff)))
         val insights = Confirmed(trace, handoff.grant.copy(selectionFingerprint = trace.identity))
         verifyFailure("inspection.unapproved", await(server.openSavedInsights(insights)))
+
+        val restartGrant = grant.copy(action = "run", trusted = false, confirmation = "")
+        val restart = WorkflowRequest(Confirmed(run, restartGrant))
+        verifyFailure("sdk.run-review", await(server.rerun(restart)))
+        val earlierTarget = target.copy(graphFingerprint = "earlier-runtime-graph")
+        val staleRun = run.copy(build = run.build.copy(target = earlierTarget))
+        verifyFailure("workspace.target", await(server.stopRun(staleRun)))
+        verifyFailure("workspace.target", await(server.inspectRuntime(query.copy(run = staleRun))))
+        val retained = value(await(server.openArtefact(trace)))
+        assertEquals(trace.receiptId, retained.ref.receiptId)
+        assertEquals(trace.identity, retained.ref.identity)
     }
 
     private fun Properties.run(target: TargetRef): RunRef {

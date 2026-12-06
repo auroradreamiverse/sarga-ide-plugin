@@ -3,10 +3,13 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceRelation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidCloseTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
@@ -16,6 +19,7 @@ import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.eclipse.lsp4j.TextDocumentItem
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -112,6 +116,62 @@ class SourceLineageLanguageServerIntegrationTest {
             assertRefused("actions.source-stale", server.sourcePipelines(sourceQuery.copy(target = foreign)))
             val crossProject = ArtefactQuery(target, null, null, null, source = otherSource)
             assertRefused("actions.source-stale", server.artefacts(crossProject))
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_RECEIPT", matches = ".+")
+    fun refusesToPublishCourseResultsWhenTheSourceChangesWhileTheProviderReads() {
+        val project = Path.of(checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_PROJECT"))).toRealPath()
+        val receipt = checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_RECEIPT"))
+        val file = project.resolve("src/main/sarga/example/Course.sarga")
+        val uri = file.toUri()
+        val saved = Files.readString(file)
+        val version = 14
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project) {}.use { workspaces ->
+                val current = checkNotNull(workspaces.open(project.toUri()).value())
+                val target = current.targets.single { it.ref.target == "course" }.ref
+                val documents = LspDocuments()
+                val scope = SourceSpan(uri, version.toLong(), Range(0, 0))
+                val view =
+                    ProjectViewPages(
+                        workspaces,
+                        SourceLineageReader(workspaces, LspActionSources(documents, workspaces), clients),
+                    )
+                val results = ProjectViewQuery(current.workspace, target, source = scope)
+
+                fun read(
+                    selected: TargetRef,
+                    cursor: String?,
+                ): Result<Page<ArtefactView>> =
+                    clients.useClients(
+                        selected,
+                    ) { it.creative.artefacts(ArtefactQuery(selected, null, null, cursor, limit = 100)) }
+
+                for ((code, change) in listOf(
+                    "project.view-cursor" to { documents.open(uri, version, "$saved\n// Review a different shot\n") },
+                    "actions.source-stale" to { documents.close(uri) },
+                )) {
+                    documents.open(uri, version, saved)
+                    val response =
+                        view.read(results, ProjectViewKind.RESULTS, {}) { selected, cursor ->
+                            assertEquals(target, selected)
+                            val read = read(selected, cursor)
+                            val page = checkNotNull(read.value())
+                            assertTrue(page.items.any { it.ref.receiptId == receipt })
+                            change()
+                            read
+                        }
+                    val refused = assertInstanceOf(Result.Failure::class.java, response)
+                    assertEquals(code, refused.diagnostics.single().code)
+                }
+                documents.open(uri, version, saved)
+                val recovered = view.read(results, ProjectViewKind.RESULTS, {}, ::read)
+                assertTrue(checkNotNull(recovered.value()).items.any { it.ref.receiptId == receipt })
+                assertEquals(saved, Files.readString(file))
+            }
         }
     }
 

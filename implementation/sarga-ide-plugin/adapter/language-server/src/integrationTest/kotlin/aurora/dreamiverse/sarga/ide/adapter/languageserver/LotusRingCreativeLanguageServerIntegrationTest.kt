@@ -14,6 +14,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.Gson
+import com.google.gson.JsonParser
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.InitializedParams
@@ -163,6 +164,81 @@ class LotusRingCreativeLanguageServerIntegrationTest {
             val afterMove = selected.copy(subject = ActionContextSubject(source = changed))
             assertTrue(value(server.actionContext(afterMove)).actions.none { it.id == "source.run-entry" })
         }
+
+    @Test
+    fun keepsBuildAndSavedLaunchSelectionsSeparateForTwoSelectedLotusPlans() =
+        withLotusAuthoredSources { server, graph ->
+            val band = graph.selected(":", "component-band")
+            val cup = graph.selected(":", "component-cup-petal")
+            val module = Path.of(band.moduleRoot ?: band.workspace.root)
+            val path = module.resolve("src/main/sarga/artwork/lotus/assembly/LotusRingModel.sarga")
+            val uri = path.toUri()
+            val text = Files.readString(path)
+            val firstPlan = text.indexOf("class LotusBandPlan")
+            val afterSecond = text.indexOf("class LotusShoulderPetalPlan")
+            val document = TextDocumentItem(uri.toString(), "sarga-kotlin", 1, text)
+            server.textDocumentService.didOpen(DidOpenTextDocumentParams(document))
+            val selected = ActionContextSource(uri, 1, Range(firstPlan, afterSecond))
+            val query = ActionContextSelection(ActionContextSubject(source = selected), graph.workspace)
+            val offered = value(server.actionContext(query)).actions
+            val run = offered.single { it.id == "source.run-entry" }.candidates.associateBy { it.target }
+            assertEquals(setOf(band, cup), run.keys)
+            assertEquals(":band", run.getValue(band).entryId)
+            assertEquals(":cup-petal", run.getValue(cup).entryId)
+            assertTrue(run.values.all { it.sourceEntry?.declaration?.revision == 1L })
+            for (method in listOf("source.build-run-entry", "source.debug-entry")) {
+                val choices = offered.single { it.id == method }.candidates
+                assertEquals(run.keys, choices.map { it.target }.toSet())
+                for (choice in choices) {
+                    assertEquals(run.getValue(choice.target).sourceEntry, choice.sourceEntry)
+                    if (choice.buildAction == null) {
+                        assertTrue(choice.requiresGradlePreparation || choice.diagnostic != null)
+                    } else {
+                        assertEquals("plan-archive", choice.buildAction.id)
+                    }
+                }
+            }
+            val saved = offered.single { it.id == "source.run-saved-build" }.candidates.associateBy { it.target }
+            assertEquals(run.mapValues { it.value.sourceEntry }, saved.mapValues { it.value.sourceEntry })
+            assertTrue(saved.values.all { it.buildAction == null })
+        }
+
+    @Test
+    fun keepsTheDeclaredLotusOperationVisibleWhileItsExecutablePlanIsMissing() {
+        val retained = Path.of(checkNotNull(System.getenv("SARGA_LSP_LOTUS_PROJECT"))).toRealPath()
+        val root = sandbox.resolve("assembly-review")
+        retained.resolve("lotus-ring").toFile().copyRecursively(root.toFile())
+        val declarations = root.resolve("sarga.run.json")
+        val report = JsonParser.parseString(Files.readString(declarations)).asJsonObject
+        val assembly =
+            report.getAsJsonArray("operations").map { it.asJsonObject }.single {
+                it
+                    .getAsJsonObject("declaration")
+                    .getAsJsonObject("task")
+                    .get("localId")
+                    .asString ==
+                    "lotus-ring-assembly-direct"
+            }
+        checkNotNull(assembly.remove("planEntry"))
+        Files.writeString(declarations, report.toString())
+        val authored = root.resolve("src/main/sarga/artwork/lotus/assembly/LotusRingAssembly.sarga")
+        session { server, _ ->
+            server.initialize(initialize(root)).get(INITIALIZE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+            val graph = value(server.openProject(OpenProject(root.toUri())))
+            val target = graph.selected(":", "direct-ring")
+            val selection = ActionContextSelection(ActionContextSubject(resource = authored.toUri()), graph.workspace)
+            val actions = value(server.actionContext(selection)).actions
+            val declared = actions.single { it.id == "source.run-declared-operation" }.candidates.single()
+            assertEquals(target, declared.target)
+            assertEquals(":lotus-ring-assembly-direct", declared.entryId)
+            assertEquals(false, declared.sourceEntry?.launchable)
+            assertEquals("actions.prerequisite", declared.diagnostic?.code)
+            assertTrue(checkNotNull(declared.diagnostic).message.contains("executable plan"))
+            assertTrue(actions.none { it.id == "source.run-entry" })
+            assertTrue(actions.single { it.id == "build.owning-target" }.candidates.any { it.target == target })
+        }
+    }
 
     @Test
     fun bindsTheLotusAssemblyOperationAndLeavesItsSchemaAsAuthoringSource() =
