@@ -188,6 +188,8 @@ internal class IntellijDeliveryReviewTest : IntellijSdkPlatformTestCase() {
             val steam = channels.single { it.id == "steam-review" }
             val delivery = project.service<IntellijDelivery>()
 
+            val contentsBefore = window.contentManager.contents.toList()
+            val activeBefore = window.contentManager.selectedContent
             select("Distribution Channel", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
                 assertTrue(labels.any { it.startsWith(steam.label + " ·") })
                 labels.single {
@@ -196,7 +198,8 @@ internal class IntellijDeliveryReviewTest : IntellijSdkPlatformTestCase() {
                 }
             }
             interact { delivery.open(file) }
-            assertNull(window.contentManager.selectedContent)
+            assertEquals(contentsBefore, window.contentManager.contents.toList())
+            assertSame(activeBefore, window.contentManager.selectedContent)
             Files.list(export).use { assertEquals(0L, it.count()) }
 
             val unavailable = steam.prerequisites.filter { it.severity == "error" }

@@ -35,40 +35,52 @@ internal class IntellijActionPreparationTest : IntellijSdkPlatformTestCase() {
             assertFalse(Files.exists(Path.of(studio.workspace.root).resolve(".gradle")))
         }
 
-    fun testBuildPreparationReturnsTheSameTargetForFreshReviewWithoutBuilding() =
+    fun testReviewedSdkBuildKeepsTheClickedTargetWithoutTriggeringGradle() =
         withStudio { studio ->
             val root = Path.of(studio.workspace.root)
             val target = studio.targets.single { it.ref.target == "main" }.ref
             val other = studio.targets.single { it.ref.target == "smoke" }.ref
             interact { requests.read { it.selectTarget(other) } }
             val (selection, invocation) = interact { offered(target, "build.target") }
-            val initial = checkNotNull(invocation.candidate)
-            assertTrue(initial.requiresGradlePreparation)
-            var reviews = 0
-            val resumed =
-                respondToReview {
-                    assertTrue(it.contains("Prepare Gradle for ${invocation.action.label}?"))
-                    assertTrue(it.contains("${target.module} · main"))
-                    reviews++
-                    Messages.YES
-                }.use {
-                    interact(120_000) { IntellijActionPreparation(requests).prepare(selection, invocation) { true } }
-                }
-            val ready = checkNotNull(resumed)
-            val candidate = checkNotNull(ready.candidate)
-            val refreshed = checkNotNull(candidate.target)
-            assertEquals(1, reviews)
-            assertEquals("build.target", ready.action.id)
-            assertEquals(target.module, refreshed.module)
-            assertEquals(target.target, refreshed.target)
-            assertEquals(target.workspace.id, refreshed.workspace.id)
-            assertTrue(refreshed.workspace.revision > studio.workspace.revision)
-            assertEquals(refreshed.workspace, ready.scope.workspace)
+            val candidate = checkNotNull(invocation.candidate)
             assertFalse(candidate.requiresGradlePreparation)
+            assertEquals(target, candidate.target)
+            val ready =
+                respondToReview {
+                    error("A current SDK build should reach review without Gradle preparation: $it")
+                }.use {
+                    interact { IntellijActionPreparation(requests).prepare(selection, invocation) { true } }
+                }
+            assertEquals(invocation, ready)
             assertEquals(
                 other.target,
-                interact { requests.read { it.currentProject(refreshed.workspace) } }.active?.target,
+                interact { requests.read { it.currentProject(studio.workspace) } }.active?.target,
             )
+            assertFalse(Files.exists(root.resolve(".gradle")))
+            assertFalse(Files.exists(root.resolve("build/sarga/targets/main/compiled/code.jar")))
+        }
+
+    fun testApprovedResolutionPreparesTheClickedTargetWithoutBuildingIt() =
+        withStudio { studio ->
+            val root = Path.of(studio.workspace.root)
+            val target = studio.targets.single { it.ref.target == "main" }.ref
+            val (selection, invocation) = interact { offered(target, RESOLVE_DEPENDENCIES_ACTION) }
+            val candidate = checkNotNull(invocation.candidate)
+            assertTrue(candidate.requiresGradlePreparation)
+            val reviews = mutableListOf<String>()
+            respondToReview { message ->
+                reviews += message
+                Messages.YES
+            }.use {
+                assertNull(interact(120_000) { IntellijActionPreparation(requests).prepare(selection, invocation) { true } })
+            }
+            assertTrue(reviews.first().startsWith("Resolve Gradle dependencies?"))
+            assertTrue(reviews.first().contains("${target.module} · main"))
+            val current = interact { requests.read { it.openProject(OpenProject(root.toUri())) } }
+            val refreshed = current.targets.single { it.ref.target == "main" }.ref
+            assertEquals(target.module, refreshed.module)
+            assertEquals(target.workspace.id, refreshed.workspace.id)
+            assertTrue(refreshed.workspace.revision > studio.workspace.revision)
             assertFalse(Files.exists(root.resolve("build/sarga/targets/main/compiled/code.jar")))
         }
 

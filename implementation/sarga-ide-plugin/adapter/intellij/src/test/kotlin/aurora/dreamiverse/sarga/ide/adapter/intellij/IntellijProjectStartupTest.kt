@@ -40,15 +40,8 @@ internal class IntellijProjectStartupTest : IntellijSdkPlatformTestCase() {
             assertEquals(selected, interact { requests.read { it.selectTarget(selected) } }.ref)
             val retained = awaitSnapshot(kotlin.source, SourceDialect.KOTLIN, selected)
             val client = manager.getClients(provider).single { it.state == LspServerState.Running }
-            assertTrue(
-                client.descriptor.createInitializeParams().workspaceFolders.any {
-                    it.uri ==
-                        kotlin.root
-                            .toNioPath()
-                            .toUri()
-                            .toString()
-                },
-            )
+            assertTrue(kotlin.root.toNioPath().toRealPath() in adapter.descriptor().workspaceRoots)
+            assertEquals(kotlin.root.toNioPath().toRealPath(), Path.of(retained.workspace.root))
 
             ModuleRootModificationUtil.addContentRoot(module, java.root)
             val javaSnapshot = awaitSnapshot(java.source, SourceDialect.JAVA)

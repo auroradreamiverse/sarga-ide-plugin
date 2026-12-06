@@ -44,7 +44,9 @@ internal class IntellijWorkflowReviewTest : IntellijSdkPlatformTestCase() {
 
             select("Sarga Starter") { "Empty project" }
             val empty = checkNotNull(interact { choices.starter(query) })
-            assertNull(empty.starter)
+            val offeredEmpty = starters.single { it.id == "empty" && it.wrapperMode == "verified" }
+            assertEquals(offeredEmpty, empty.starter)
+            assertTrue(offeredEmpty.targetIds.isEmpty())
             assertNull(empty.gameSelection)
 
             select("Sarga Starter", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels -> labels.first() }
@@ -89,17 +91,13 @@ internal class IntellijWorkflowReviewTest : IntellijSdkPlatformTestCase() {
         )
         UIUtil.dispatchAllInvocationEvents()
         val receipts = interact { readSavedArtefacts(requests, target, "sarga-test-matrix") }
-        val current =
-            receipts.filter { it.isAvailable() }.first { receipt ->
-                interact {
-                    requests
-                        .query<List<TestCaseResult>>(
-                            receipt.ref,
-                            SargaWorkflowServer::retainedTests,
-                        ).any { it.test.id == "incorrect-distance" && it.status == "failed" }
-                }
-            }
-        val retained = checkNotNull(current.ref.receiptId)
+        val retained = checkNotNull(System.getenv("SARGA_LSP_RETAINED_DISTANCE_MATRIX"))
+        val current = receipts.single { it.isAvailable() && it.ref.receiptId == retained }
+        val failed =
+            interact { requests.query<List<TestCaseResult>>(current.ref, SargaWorkflowServer::retainedTests) }
+                .single { it.test.id == "incorrect-distance" }
+        assertEquals("failed", failed.status)
+        assertEquals(retained, failed.native?.matrixReceipt?.receiptId)
         var reviewed = false
         val oldDialog =
             TestDialogManager.setTestDialog { message ->
