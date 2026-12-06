@@ -228,8 +228,10 @@ class SdkUnrealEditorIntegrationTest {
 
     private companion object {
         const val SAVED_VERSION = 8L
-        const val EXPORT_POLL_MILLIS = 1000L
-        const val EXPORT_TIMEOUT_SECONDS = 120L
+        const val EXPORT_POLL_MILLIS = 10000L
+
+        // The installed SDK serves the full Unreal inventory in pages of at most 100 exports.
+        const val EXPORT_TIMEOUT_SECONDS = 600L
         const val UNREAL_CORE = ":authoring.unreal.core"
         val workspaceDeclarations =
             """
