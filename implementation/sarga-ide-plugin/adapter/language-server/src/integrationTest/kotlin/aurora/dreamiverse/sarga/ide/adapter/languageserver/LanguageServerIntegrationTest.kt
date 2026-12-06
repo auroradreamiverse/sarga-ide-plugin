@@ -367,11 +367,30 @@ class LanguageServerIntegrationTest {
             val progress = editor.untilToken("playback-build")
             val payload = progress.value.right as JsonObject
             val operationId = payload.get("operationId").asString
+            val selected = ActionContextSubject(workflow = ActionWorkflowSelection(operationId = operationId))
+            val context = ActionContextSelection(selected, graph.workspace)
+            val snapshot = checkNotNull(protocolReply(server.actionContext(context)).value)
+            val choices = snapshot.actions.associateBy { it.id }
+            assertEquals(setOf("operation.progress", "operation.logs", "operation.cancel"), choices.keys)
+            val progressChoice = choices.getValue("operation.progress").candidates.single()
+            val active = checkNotNull(progressChoice.workflow?.active)
+            assertEquals(operationId, active.id)
+            assertEquals(graph.workspace, active.workspace)
+            val cancelChoice = choices.getValue("operation.cancel").candidates.single()
+            assertEquals(operationId, cancelChoice.workflow?.active?.id)
+            val stale = context.copy(workspace = graph.workspace.copy(revision = graph.workspace.revision - 1))
+            val unavailable = protocolReply(server.actionContext(stale))
+            assertNull(unavailable.value)
+            assertEquals("operation.unavailable", unavailable.diagnostics.single().code)
+
             val cancellation = server.cancel(CancelOperation(operationId)).get(20, TimeUnit.SECONDS)
             assertTrue(cancellation.diagnostics.isEmpty())
             val cancelled = build.get(30, TimeUnit.SECONDS)
             assertEquals(operationId, cancelled.operationId)
             assertEquals(OperationPhase.CANCELLED, cancelled.phase)
+            val finished = protocolReply(server.actionContext(context))
+            assertNull(finished.value)
+            assertEquals("operation.unavailable", finished.diagnostics.single().code)
             assertShutdownClosesPlayback(server, editor, request)
         }
     }
