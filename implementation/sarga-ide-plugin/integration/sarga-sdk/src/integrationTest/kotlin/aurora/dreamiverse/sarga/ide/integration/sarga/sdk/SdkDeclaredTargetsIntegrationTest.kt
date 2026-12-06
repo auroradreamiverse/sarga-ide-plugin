@@ -1,13 +1,18 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeclaredProjectTargets
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DependencyView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -15,6 +20,8 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
 
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
 class SdkDeclaredTargetsIntegrationTest {
@@ -130,6 +137,73 @@ class SdkDeclaredTargetsIntegrationTest {
             )
         }
         assertFalse(Files.exists(root.resolve(".gradle")))
+    }
+
+    @Test
+    fun exposesDeclaredLibraryAttachmentsOnlyWhileTheirArchiveMatchesThePublishedDigest() {
+        val workspace = publishedCourse()
+        val root = Path.of(workspace.root)
+        val archive = Files.createDirectories(root.resolve("libs")).resolve("scene-math.jar")
+        writeSceneLibrary(archive, "course-scene-math-v1")
+        val digest = sdkFixtureDigest(archive)
+        val json = ObjectMapper()
+        val manifest = json.readTree(courseManifest) as ObjectNode
+        val editor = manifest.withArray("targets").first() as ObjectNode
+        val coordinate =
+            json
+                .createObjectNode()
+                .put("group", "course.scenes")
+                .put("module", "math")
+                .put("version", "1")
+        editor
+            .withArray("apiLibraries")
+            .addObject()
+            .put("kind", "jvmModule")
+            .set<JsonNode>("coordinate", coordinate)
+        manifest
+            .putArray("libraries")
+            .addObject()
+            .put("path", "libs/scene-math.jar")
+            .put("sha256", digest)
+            .put("url", "https://example.invalid/course/scene-math.jar")
+            .set<JsonNode>("coordinate", coordinate)
+        json.writeValue(root.resolve("sarga.project.json").toFile(), manifest)
+
+        SargaSdkAdapter().use { adapter ->
+            val approved = sceneMathDependencies(discover(adapter, workspace).targets.first())
+            for (dependency in approved) {
+                val binary = checkNotNull(dependency.binary)
+                assertEquals(archive.toUri(), binary.uri)
+                assertEquals(digest, binary.identity)
+                assertEquals("jar", binary.format)
+            }
+
+            writeSceneLibrary(archive, "course-scene-math-v2")
+            sceneMathDependencies(discover(adapter, workspace).targets.first()).forEach { assertNull(it.binary) }
+
+            Files.delete(archive)
+            sceneMathDependencies(discover(adapter, workspace).targets.first()).forEach { assertNull(it.binary) }
+        }
+        assertFalse(Files.exists(root.resolve(".gradle")))
+        assertFalse(Files.exists(root.resolve("build")))
+    }
+
+    private fun sceneMathDependencies(target: TargetModel): List<DependencyView> {
+        val entries = target.dependencies.filter { it.coordinate == "course.scenes:math:1" }
+        assertEquals(listOf("compile", "runtime"), entries.map { it.scope })
+        assertTrue(entries.all { it.kind == "jvmModule" })
+        return entries
+    }
+
+    private fun writeSceneLibrary(
+        archive: Path,
+        content: String,
+    ) {
+        JarOutputStream(Files.newOutputStream(archive)).use { output ->
+            output.putNextEntry(JarEntry("course/scenes/math.version"))
+            output.write(content.toByteArray(Charsets.UTF_8))
+            output.closeEntry()
+        }
     }
 
     private fun verifySceneLibrary(
