@@ -77,7 +77,8 @@ internal class SargaWorkflowAction : AnAction() {
         private val buildActions = setOf("build.target", "build.owning-target", "build.choose-action")
 
         fun supportsContextual(id: String): Boolean =
-            id in creationKinds || id in buildActions || id == "project.inspect" || id == RESOLVE_DEPENDENCIES_ACTION
+            id in creationKinds || id in buildActions || id == "project.inspect" || id == RESOLVE_DEPENDENCIES_ACTION ||
+                IntellijSourceAction.forId(id) != null
 
         suspend fun dispatchContextual(
             project: Project,
@@ -88,7 +89,10 @@ internal class SargaWorkflowAction : AnAction() {
         ) {
             val actions = project.service<IntellijProjectActions>()
             val kind = creationKinds[actionId]
-            if (kind != null) {
+            val source = IntellijSourceAction.forId(actionId)
+            if (source != null) {
+                project.service<IntellijSourceActions>().perform(source, selection, choice?.target, scope.preferredTarget)
+            } else if (kind != null) {
                 actions.create(kind, selection.file, selection.node)
             } else if (actionId == "project.inspect") {
                 actions.inspectActionContext(selection, scope, choice?.target)

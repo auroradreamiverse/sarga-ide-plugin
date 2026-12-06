@@ -57,18 +57,8 @@ internal data class IntellijActionAnchor(
                 }
             val source =
                 editor?.let {
-                    val selection = it.selectionModel
                     val caret = it.caretModel.offset
-                    val range =
-                        if (selection.hasSelection()) {
-                            Range(
-                                selection.selectionStart,
-                                selection.selectionEnd,
-                            )
-                        } else {
-                            Range(caret, caret)
-                        }
-                    IntellijActionSource(it.document, it.document.modificationStamp, range)
+                    IntellijActionSource(it.document, it.document.modificationStamp, it.selectedRange(), caret)
                 }
             return IntellijActionAnchor(file, null, workspace, source)
         }
@@ -79,6 +69,7 @@ internal data class IntellijActionSource(
     val document: Document,
     val stamp: Long,
     val range: Range,
+    val caret: Int? = null,
 )
 
 private fun IntellijInventoryNode.actionSubject(): IntellijActionSubject? =

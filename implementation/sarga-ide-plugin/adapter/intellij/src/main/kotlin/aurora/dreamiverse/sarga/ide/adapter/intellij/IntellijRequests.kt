@@ -198,7 +198,7 @@ internal class IntellijRequests(private val project: Project, private val scope:
         )
     }
 
-    private suspend fun client(): LspClient {
+    suspend fun client(): LspClient {
         val manager = LspClientManager.getInstance(project)
         val provider = IntellijSourceFeatures::class.java
         manager.ensureClientStarted(provider, project.service<IntellijAdapter>().descriptor())

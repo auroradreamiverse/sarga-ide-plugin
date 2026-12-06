@@ -131,8 +131,8 @@ internal class IntellijScaffoldDiscoveryTest : IntellijSdkPlatformTestCase() {
 internal suspend fun seedPreviewStudio(
     requests: IntellijRequests,
     parent: Path,
+    dialect: SourceDialect = SourceDialect.KOTLIN,
 ): ProjectSnapshot {
-    val dialect = SourceDialect.KOTLIN
     val root = parent.toUri()
     val workspace = requests.read { it.openProject(OpenProject(root)) }.workspace
     val sdk = "sarga"
