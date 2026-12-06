@@ -128,8 +128,8 @@ class LotusRingCreativeLanguageServerIntegrationTest {
 
     @Test
     fun attributesTwoPublishedLotusPlansInOneFileToTheirOwnDeclarations() =
-        withLotusRing { server, graph ->
-            val target = graph.selected(":lotus-ring", "component-band")
+        withLotusAuthoredSources { server, graph ->
+            val target = graph.selected(":", "component-band")
             val module = Path.of(target.moduleRoot ?: target.workspace.root)
             val path = module.resolve("src/main/sarga/artwork/lotus/assembly/LotusRingModel.sarga")
             val uri = path.toUri()
@@ -166,8 +166,8 @@ class LotusRingCreativeLanguageServerIntegrationTest {
 
     @Test
     fun bindsTheLotusAssemblyOperationAndLeavesItsSchemaAsAuthoringSource() =
-        withLotusRing { server, graph ->
-            val target = graph.selected(":lotus-ring", "direct-ring")
+        withLotusAuthoredSources { server, graph ->
+            val target = graph.selected(":", "direct-ring")
             val module = Path.of(target.moduleRoot ?: target.workspace.root)
             val root = module.resolve("src/main/sarga/artwork/lotus/assembly")
             val file =
@@ -245,6 +245,16 @@ class LotusRingCreativeLanguageServerIntegrationTest {
         assertEquals("creative.unapproved", failure(server.openNative(mismatched)))
         val native = Confirmed(media, grant(target, "media.open-native"))
         assertEquals("sdk.unsupported", failure(server.openNative(native)))
+    }
+
+    private fun withLotusAuthoredSources(exercise: (TestServer, ProjectSnapshot) -> Unit) {
+        val retained = Path.of(checkNotNull(System.getenv("SARGA_LSP_LOTUS_PROJECT"))).toRealPath()
+        val authored = retained.resolve("lotus-ring").toRealPath()
+        session { server, _ ->
+            server.initialize(initialize(authored)).get(INITIALIZE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+            exercise(server, value(server.openProject(OpenProject(authored.toUri()))))
+        }
     }
 
     private fun withLotusRing(exercise: (TestServer, ProjectSnapshot) -> Unit) {
