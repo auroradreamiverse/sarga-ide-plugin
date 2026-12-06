@@ -73,17 +73,7 @@ class DistanceVerificationLanguageServerIntegrationTest {
         assertEquals("workspace.target", stale.diagnostics.single().code)
         val cases = value(await(server.testBuildChoices(selection))).filter { it.suite == "units" }
         assertEquals(setOf("correct-distance", "incorrect-distance"), cases.map { it.id }.toSet())
-        val selected = TestContextSelection(cases.first(), selection)
-        val query = ActionContextSelection(ActionContextSubject(workflow = ActionWorkflowSelection(test = selected)))
-        val available = value(await(server.actionContext(query))).actions.single()
-        assertEquals("test.run-case", available.id)
-        assertEquals(
-            selected,
-            available.candidates
-                .single()
-                .workflow
-                ?.test,
-        )
+        verifyCaseActions(server, TestContextSelection(cases.first(), selection))
         val destination = checkNotNull(cases.first().native).destinations.single { it.id == "local-desktop" }
         val choices =
             cases.map {
@@ -108,6 +98,34 @@ class DistanceVerificationLanguageServerIntegrationTest {
         assertNull(empty.value)
         assertEquals("workspace.target", empty.diagnostics.single().code)
         return request
+    }
+
+    private fun verifyCaseActions(
+        server: TestServer,
+        selected: TestContextSelection,
+    ) {
+        fun context(choice: TestContextSelection): WorkflowReply<ActionContextResult> {
+            val workflow = ActionWorkflowSelection(test = choice)
+            return await(server.actionContext(ActionContextSelection(ActionContextSubject(workflow = workflow))))
+        }
+
+        for (choice in listOf(selected, selected.copy(suite = true))) {
+            val available = value(context(choice)).actions.single()
+            assertEquals(if (choice.suite) "test.run-suite" else "test.run-case", available.id)
+            val offered = available.candidates.single()
+            assertEquals(choice, offered.workflow?.test)
+        }
+        val test = selected.test
+        val obsolete = checkNotNull(test.native).copy(catalogueRevision = "earlier-distance-catalogue")
+        val rejected = context(selected.copy(test = test.copy(native = obsolete)))
+        assertNull(rejected.value)
+        assertEquals("actions.test-revision", rejected.diagnostics.single().code)
+
+        val build = checkNotNull(selected.build)
+        val foreignBuild = build.copy(target = build.target.copy(graphFingerprint = "earlier-distance-graph"))
+        val foreign = context(selected.copy(build = foreignBuild))
+        assertNull(foreign.value)
+        assertEquals("actions.test-build", foreign.diagnostics.single().code)
     }
 
     private fun compileDistanceAssertions(
@@ -162,6 +180,7 @@ class DistanceVerificationLanguageServerIntegrationTest {
         assertEquals(native.assertions, retained.native?.assertions)
         verifyResultActions(server, failed, retryEligible = true)
         verifyResultActions(server, initial.cases.single { it.test.id == "correct-distance" }, retryEligible = false)
+        verifyRetainedCellRejections(server, failed)
         val retryToken = "distance-retry"
         val retry = await(server.rerunTest(WorkflowRequest(Confirmed(retained, request.grant), retryToken)))
         val repeated = failedSnapshot(retry, editor, retryToken).cases.single()
@@ -176,6 +195,26 @@ class DistanceVerificationLanguageServerIntegrationTest {
         assertEquals(before, compared.before)
         assertEquals(after, compared.after)
         assertTrue("test-cell-elapsed" in compared.differences)
+    }
+
+    private fun verifyRetainedCellRejections(
+        server: TestServer,
+        result: TestCaseResult,
+    ) {
+        val cell = checkNotNull(result.native)
+        val invalid =
+            listOf(
+                cell.copy(matrixReceipt = null) to "actions.test-receipt",
+                cell.copy(matrixId = "earlier-distance-matrix") to "actions.test-cell",
+                cell.copy(selectionRevision = "earlier-distance-selection") to "actions.test-cell",
+            )
+        for ((stale, diagnostic) in invalid) {
+            val workflow = ActionWorkflowSelection(testResult = result.copy(native = stale))
+            val input = ActionContextSelection(ActionContextSubject(workflow = workflow))
+            val rejected = await(server.actionContext(input))
+            assertNull(rejected.value)
+            assertEquals(diagnostic, rejected.diagnostics.single().code)
+        }
     }
 
     private fun verifyResultActions(

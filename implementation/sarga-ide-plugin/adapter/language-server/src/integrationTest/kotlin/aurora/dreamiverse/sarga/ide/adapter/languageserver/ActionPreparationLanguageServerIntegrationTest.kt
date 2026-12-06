@@ -3,6 +3,8 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectClientApi
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.JsonObject
 import org.eclipse.lsp4j.DidChangeWatchedFilesParams
@@ -61,6 +63,15 @@ class ActionPreparationLanguageServerIntegrationTest {
             )
             val altered = preparation.copy(actionId = "project.inspect")
             assertEquals("actions.preparation", failure(server.prepareAction(work(altered, grant))))
+            val unscoped = preparation.copy(candidate = preparation.candidate.copy(target = null))
+            assertEquals("actions.preparation", failure(server.prepareAction(work(unscoped, grant))))
+            val source = root.resolve("src/main/sarga/example/Main.sarga").toUri()
+            val injectedSource = preparation.copy(source = SourceSpan(source, 1, Range(0, 0)))
+            assertEquals("actions.preparation", failure(server.prepareAction(work(injectedSource, grant))))
+            val previous = opened.workspace.copy(revision = opened.workspace.revision - 1)
+            val earlier = preparation.context.copy(workspace = previous)
+            val stale = preparation.copy(context = earlier)
+            assertEquals("actions.workspace-stale", failure(server.prepareAction(work(stale, grant))))
             assertFalse(Files.exists(root.resolve(".gradle")))
 
             val token = "prepare-missing-target"
