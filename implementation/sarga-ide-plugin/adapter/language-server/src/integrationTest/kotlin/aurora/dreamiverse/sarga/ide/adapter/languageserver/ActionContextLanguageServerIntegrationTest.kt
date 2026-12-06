@@ -1,5 +1,8 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceFormat
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
@@ -152,6 +155,94 @@ class ActionContextLanguageServerIntegrationTest {
             Files.writeString(local, "\n# Updated locally", APPEND)
             val old = server.actionContext(query).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
             assertEquals("pipeline.source-changed", old.diagnostics.single().code)
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+    fun bindsPipelineActionsToTheExactSourceRegistrationAndStage() {
+        val project = scaffoldAuthoringProject(sandbox).toRealPath()
+        writeTargetDeclaration(project)
+        val reference = Path.of(checkNotNull(System.getenv("SARGA_REFERENCE_CHECKOUT")))
+        val definition = reference.resolve("examples/blender/acting/pipelines/preview.yaml")
+        val saved = Files.copy(definition, project.resolve("preview.yaml"))
+        Files.writeString(
+            project.resolve("sarga.run.json"),
+            """{"pipelines":[{"id":":acting-preview","source":"preview.yaml"}]}""",
+        )
+
+        session { server, _ ->
+            server.initialize(initialize(project)).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+            val opened =
+                checkNotNull(
+                    server.openProject(OpenProject(project.toUri())).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS).value,
+                )
+            val target = opened.targets.single { it.ref.target == "main" }.ref
+            val grant =
+                ActionGrant(
+                    opened.workspace,
+                    "pipeline.discover",
+                    true,
+                    target.graphFingerprint,
+                    "Review Acting Preview",
+                )
+            val discovered =
+                server
+                    .pipelines(
+                        PipelineQuery(target, "acting", null, grant),
+                    ).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
+            val registered = checkNotNull(discovered.value).items.single()
+            val pipeline = checkNotNull(registered.ref)
+            val inspect =
+                PipelineRequest(target, pipeline, null, emptyList(), null, grant.copy(action = "pipeline.inspect"))
+            val graph = checkNotNull(server.pipelineGraph(inspect).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS).value)
+            assertFalse(graph.resolved)
+            val request = inspect.copy(graphRevision = graph.revision, registration = registered)
+            val prepared = PipelineContextSelection(request, graph)
+
+            fun actions(selection: PipelineContextSelection): WorkflowReply<ActionContextResult> {
+                val workflow = ActionWorkflowSelection(pipeline = selection)
+                val context = ActionContextSelection(ActionContextSubject(workflow = workflow), opened.workspace)
+                return server.actionContext(context).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
+            }
+
+            val whole = checkNotNull(actions(prepared).value).actions.associateBy { it.id }
+            val run = whole.getValue("pipeline.run").candidates.single()
+            assertEquals(request.copy(grant = null), run.workflow?.pipeline)
+            val viewOnly = checkNotNull(actions(prepared.copy(request = request.copy(registration = null))).value)
+            assertTrue(viewOnly.actions.single { it.id == "pipeline.run" }.diagnostic != null)
+            val stage = prepared.copy(request = request.copy(stageId = "preview"))
+            val unresolved = checkNotNull(actions(stage).value).actions.single { it.id == "pipeline.run-stage" }
+            assertTrue(unresolved.diagnostic != null)
+            assertEquals(
+                stage.request.copy(grant = null),
+                unresolved.candidates
+                    .single()
+                    .workflow
+                    ?.pipeline,
+            )
+            val foreignPipeline = pipeline.copy(identity = "previous-definition")
+            val denied =
+                listOf(
+                    prepared.copy(request = request.copy(registration = registered.copy(ref = foreignPipeline))) to
+                        "actions.pipeline",
+                    prepared.copy(graph = graph.copy(pipeline = foreignPipeline)) to "actions.pipeline-graph",
+                    stage.copy(request = stage.request.copy(graphRevision = null)) to "actions.pipeline-stage",
+                    stage.copy(request = stage.request.copy(stageId = "deleted-stage")) to "actions.pipeline-stage",
+                )
+            for ((selection, code) in denied) {
+                val rejected = actions(selection)
+                assertNull(rejected.value)
+                assertEquals(code, rejected.diagnostics.single().code)
+            }
+            Files.writeString(saved, "\n# A newer Acting Preview definition", APPEND)
+            val stale = actions(prepared)
+            assertNull(stale.value)
+            assertEquals("pipeline.source-changed", stale.diagnostics.single().code)
+            assertFalse(Files.exists(project.resolve(".gradle")))
+            assertFalse(Files.exists(project.resolve("build/sarga/ide")))
         }
     }
 
