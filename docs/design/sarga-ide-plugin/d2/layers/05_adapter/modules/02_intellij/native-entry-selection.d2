@@ -1,0 +1,107 @@
+# Native Run and Debug entry selection
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+gutter: "IntellijRunLineMarkers" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ collectSlowLineMarkers(elements, result)": ""
+}
+
+cached: "IntellijEntryGutter" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ entries(file, document)": ""
+  "- discover(file, document, snapshot, pending)": ""
+}
+
+gutterSelection: "«records»\nIntellijGutterEntry and CachedEntries" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ entry, debug, title": ""
+  "+ stamp, workspace, completeAt, entries": ""
+}
+
+producer: "SargaRunConfigurationProducer" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ setupConfigurationFromContext(configuration, context, sourceElement)": ""
+  "+ isConfigurationFromContext(configuration, context)": ""
+}
+
+configuration: "SargaRunConfiguration and SargaRunOptions" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ getState(executor, environment)": ""
+  "+ selection()": ""
+  "+ bind(entry, prepared?)": ""
+}
+
+runner: "SargaProgramRunner and SargaRunState" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ doExecute(state, environment)": ""
+  "+ execute(executor, runner)": ""
+}
+
+native: "IntellijNativeEntries" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ start(entry, debug, destinationId?)": ""
+  "+ startFromContext(scope, action, candidate, anchor)": ""
+  "+ execute(configuration, debug, console)": ""
+  "- resolve(entry, saved, debug)": ""
+  "- requireCurrent(resolved)": ""
+}
+
+pin: "«records»\nIntellijRunEntry and IntellijRunSourcePin" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ root, module, target, entry, family, role, build, source, debugEligible": ""
+  "+ uri, range, digest, lineDigest, column, selectedDigest": ""
+  "+ restore(text)": ""
+}
+
+metadata: "IntellijEntryFamily, IntellijEntryBuild\nand IntellijEntryRevision" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ supports(action, debug)": ""
+  "+ sameSelection(other)": ""
+  "+ changes(latest)": ""
+}
+
+resolved: "«records»\nIntellijOpenedRunSource and IntellijResolvedEntry" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ file, document, stamp, pin": ""
+  "+ reference, selection, invocation, opened": ""
+}
+
+selection: "IntellijRunSelection and IntellijPreparedEntry" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ prepareEntry(target, candidate, destinationId, debug)": ""
+  "+ reviewEntry(prepared, arguments)": ""
+}
+
+runtime: "IntellijRunDebugViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ runPrepared(request, console)": ""
+  "+ debugEntry(selection, mode, validate)": ""
+}
+
+gutter -> cached: "reads eligible entries"
+cached -> gutterSelection: "publishes the accepted range"
+producer -> cached: "selects the current entry"
+producer -> configuration: "sets the native context"
+gutter -> native: "starts a temporary configuration"
+native -> configuration: "reopens saved settings"
+configuration -> pin: "persists the authored selection"
+configuration -> runner: "provides the platform run state"
+runner -> native: "executes the chosen mode"
+native -> resolved: "refreshes the SDK context"
+native -> metadata: "reviews changed revisions"
+native -> selection: "reviews build and launch"
+native -> runtime: "runs or opens XDebugger"

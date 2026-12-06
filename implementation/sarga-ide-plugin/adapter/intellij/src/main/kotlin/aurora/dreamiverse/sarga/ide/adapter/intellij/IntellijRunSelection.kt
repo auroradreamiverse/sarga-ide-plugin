@@ -114,7 +114,15 @@ internal class IntellijRunSelection(
         candidate: IntellijActionCandidate,
         destinationId: String,
         debug: Boolean,
-    ): BuildRunRequest? {
+    ): BuildRunRequest? =
+        prepareEntry(target, candidate, destinationId, debug)?.let { reviewEntry(it) }
+
+    suspend fun prepareEntry(
+        target: TargetRef,
+        candidate: IntellijActionCandidate,
+        destinationId: String,
+        debug: Boolean,
+    ): IntellijPreparedEntry? {
         val inputs = launchInputs(null, candidate.role, candidate.buildAction, candidate.entryId) ?: return null
         val selected =
             destination(
@@ -132,9 +140,16 @@ internal class IntellijRunSelection(
         check(available.isNotEmpty()) { "The selected Sarga entry and role have no matching build for ${selected.id}." }
         val action =
             available.singleOrNull() ?: requests.choose("Sarga Build Action", available, builds::label) ?: return null
+        return IntellijPreparedEntry(target, action, selected, inputs)
+    }
+
+    suspend fun reviewEntry(prepared: IntellijPreparedEntry, arguments: List<String> = emptyList()): BuildRunRequest? {
+        val (target, action, destination, inputs) = prepared
+        check(arguments.isEmpty() || destination.acceptsArguments) { "The selected Sarga destination does not accept launch arguments." }
+        val builds = IntellijBuildChoices(requests)
         val build =
-            builds.review(target, action, selected.id.takeIf { selected.usesNativeBuild }, inputs.role) ?: return null
-        val launch = launch(target, selected, action = action, inputs = inputs) ?: return null
+            builds.review(target, action, destination.id.takeIf { destination.usesNativeBuild }, inputs.role) ?: return null
+        val launch = launch(target, destination, action = action, inputs = inputs, arguments = arguments) ?: return null
         return BuildRunRequest(build, launch)
     }
 
@@ -195,10 +210,12 @@ internal class IntellijRunSelection(
         ref: ArtefactRef? = null,
         action: BuildAction? = null,
         inputs: LaunchInputs? = null,
+        arguments: List<String> = emptyList(),
     ): LaunchRequest? {
         val choice = inputs ?: launchInputs(ref, action = action) ?: return null
         val selection =
-            listOfNotNull(target.target, destination.id, choice.role, choice.entry, ref?.identity)
+            listOfNotNull(target.target, destination.id, choice.role, choice.entry, ref?.identity,
+                arguments.takeIf { it.isNotEmpty() }?.let { "Arguments · ${wireJson.toJson(it)}" })
                 .joinToString("\n")
         val grant =
             requests.review(
@@ -215,7 +232,7 @@ internal class IntellijRunSelection(
                 ref?.launch?.variant ?: action?.variant ?: target.target,
                 choice.entry,
                 null,
-                emptyList(),
+                arguments,
                 listOf(choice.role),
                 false,
                 it,
@@ -279,6 +296,13 @@ internal class IntellijRunSelection(
         val entry: String?,
     )
 }
+
+internal data class IntellijPreparedEntry(
+    val target: TargetRef,
+    val action: BuildAction,
+    val destination: RunDestination,
+    val inputs: IntellijRunSelection.LaunchInputs,
+)
 
 internal val RunDestination.usesNativeBuild: Boolean
     get() = id != "local" && id != "local-desktop"

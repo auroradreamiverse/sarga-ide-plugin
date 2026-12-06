@@ -15,6 +15,9 @@
         <lang.parserDefinition language="Sarga"
                                implementationClass="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaParserDefinition"/>
         <configurationType implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaRunConfigurationType"/>
+        <runConfigurationProducer implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaRunConfigurationProducer"/>
+        <codeInsight.lineMarkerProvider language="Sarga"
+                                       implementationClass="aurora.dreamiverse.sarga.ide.adapter.intellij.IntellijRunLineMarkers"/>
         <programRunner implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaProgramRunner"/>
         <xdebugger.breakpointType implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaBreakpointType"/>
         <toolWindow id="Sarga" anchor="right" canCloseContents="true"
