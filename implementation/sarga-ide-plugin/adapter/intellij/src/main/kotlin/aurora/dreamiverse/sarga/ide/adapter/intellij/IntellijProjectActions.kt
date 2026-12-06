@@ -45,6 +45,22 @@ internal class IntellijProjectActions(
         IntellijTargetDetails(requests, project.service()).open(selected, node, file)
     }
 
+    suspend fun inspectActionContext(
+        anchor: IntellijActionAnchor,
+        scope: IntellijActionScope,
+        target: TargetRef?,
+    ) {
+        val workspace = scope.workspace ?: return inspect(anchor.file, anchor.node)
+        val snapshot = requests.read { it.currentProject(workspace) }
+        val node = IntellijInventoryNode(
+            target?.target ?: snapshot.workspace.id,
+            snapshot,
+            target?.module ?: scope.module,
+            target,
+        )
+        IntellijTargetDetails(requests, project.service()).open(snapshot, node, anchor.file)
+    }
+
     suspend fun importProject(selected: VirtualFile?) {
         val root = selectedDirectory(selected)
         val imported = requests.read { it.openProject(OpenProject(root.toUri())) }

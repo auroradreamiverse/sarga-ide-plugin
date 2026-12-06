@@ -23,6 +23,7 @@ IntellijProjectActions: "IntellijProjectActions" {
   "+ currentProject(file)": ""
   "+ activeTarget(file)": ""
   "+ actionContext(selection)": ""
+  "+ inspectActionContext(anchor, scope, target)": ""
   "+ create(kind, location, node?)": ""
   "- discoverScaffold(selection, plan, destination)": ""
 }
@@ -57,7 +58,35 @@ SargaWorkflowAction: "SargaWorkflowAction" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ actionPerformed(event)": ""
   "+ update(event)": ""
+  "+ dispatchContextual(project, selection, actionId, scope, choice)": ""
 }
+
+SargaContextMenu: "SargaContextMenu" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ getChildren(event)": ""
+}
+
+IntellijMenuContext: "IntellijMenuContext" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ cached(selection)": ""
+  "+ invoke(selection, actionId)": ""
+}
+
+IntellijActionAnchor: "«record»\nIntellijActionAnchor" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ file, node, workspace, source": ""
+  "+ capture(event)": ""
+  "+ request(requests)": ""
+  "+ stillCurrent()": ""
+}
+
+SargaContextMenu -> IntellijActionAnchor: "captures clicked item or editor range"
+SargaContextMenu -> IntellijMenuContext: "presents cached SDK actions"
+IntellijMenuContext -> IntellijRequests: "reads current contextual actions"
+IntellijMenuContext -> SargaWorkflowAction: "dispatches the confirmed candidate"
 
 IntellijRunDebugViews: "IntellijRunDebugViews" {
   shape: class

@@ -18,7 +18,7 @@ internal class IntellijScaffoldDiscoveryTest : IntellijSdkPlatformTestCase() {
         environmentPath("SARGA_SDK_EXECUTABLE")
         val scratch = Files.createTempDirectory("sarga-intellij-reviewed-scaffold-").toRealPath()
         try {
-            val studio = interact { seedStudio(scratch) }
+            val studio = interact { seedPreviewStudio(requests, scratch) }
             val projectRoot = Path.of(studio.workspace.root)
             val initialTargets = studio.targets.map { it.ref.target }.toSet()
             assertEquals(setOf("main", "smoke"), initialTargets)
@@ -68,7 +68,7 @@ internal class IntellijScaffoldDiscoveryTest : IntellijSdkPlatformTestCase() {
         environmentPath("SARGA_SDK_EXECUTABLE")
         val scratch = Files.createTempDirectory("sarga-intellij-scaffold-discovery-error-").toRealPath()
         try {
-            val studio = interact { seedStudio(scratch) }
+            val studio = interact { seedPreviewStudio(requests, scratch) }
             val projectRoot = Path.of(studio.workspace.root)
             val declaration = projectRoot.resolve("sarga.project.json")
             val folder = checkNotNull(VfsUtil.findFile(projectRoot, true))
@@ -92,39 +92,6 @@ internal class IntellijScaffoldDiscoveryTest : IntellijSdkPlatformTestCase() {
         } finally {
             scratch.toFile().deleteRecursively()
         }
-    }
-
-    private suspend fun seedStudio(parent: Path): ProjectSnapshot {
-        val dialect = SourceDialect.KOTLIN
-        val root = parent.toUri()
-        val workspace = requests.read { it.openProject(OpenProject(root)) }.workspace
-        val sdk = "sarga"
-        val query = ScaffoldStarterQuery(workspace, root, "project", sdk, dialect)
-        val starter =
-            requests.read { it.projectStarters(query) }.single {
-                it.id == "model-test" &&
-                    it.wrapperMode == "verified"
-            }
-        val selection =
-            ScaffoldRequest(
-                workspace,
-                root,
-                "preview-studio",
-                "project",
-                sdk,
-                dialect,
-                null,
-                emptyList(),
-                emptySet(),
-                emptyList(),
-                true,
-                selectedStarter = starter,
-            )
-        val plan = requests.read { it.previewProject(selection) }
-        val approval =
-            ActionGrant(plan.workspace, "project.create", true, plan.fingerprint, "Create isolated preview studio")
-        val destination = requests.read { it.createProject(Confirmed(plan, approval)) }
-        return requests.read { it.openProject(OpenProject(destination)) }
     }
 
     private fun createEmpty(
@@ -159,4 +126,40 @@ internal class IntellijScaffoldDiscoveryTest : IntellijSdkPlatformTestCase() {
             TestDialogManager.setTestDialog(confirm)
         }
     }
+}
+
+internal suspend fun seedPreviewStudio(
+    requests: IntellijRequests,
+    parent: Path,
+): ProjectSnapshot {
+    val dialect = SourceDialect.KOTLIN
+    val root = parent.toUri()
+    val workspace = requests.read { it.openProject(OpenProject(root)) }.workspace
+    val sdk = "sarga"
+    val query = ScaffoldStarterQuery(workspace, root, "project", sdk, dialect)
+    val starter =
+        requests.read { it.projectStarters(query) }.single {
+            it.id == "model-test" &&
+                it.wrapperMode == "verified"
+        }
+    val selection =
+        ScaffoldRequest(
+            workspace,
+            root,
+            "preview-studio",
+            "project",
+            sdk,
+            dialect,
+            null,
+            emptyList(),
+            emptySet(),
+            emptyList(),
+            true,
+            selectedStarter = starter,
+        )
+    val plan = requests.read { it.previewProject(selection) }
+    val approval =
+        ActionGrant(plan.workspace, "project.create", true, plan.fingerprint, "Create isolated preview studio")
+    val destination = requests.read { it.createProject(Confirmed(plan, approval)) }
+    return requests.read { it.openProject(OpenProject(destination)) }
 }

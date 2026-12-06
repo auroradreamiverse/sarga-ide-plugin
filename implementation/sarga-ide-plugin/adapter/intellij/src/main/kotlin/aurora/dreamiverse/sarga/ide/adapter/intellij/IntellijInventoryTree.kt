@@ -70,7 +70,7 @@ internal class IntellijInventoryTree(
     private val loaded = mutableSetOf<DefaultMutableTreeNode>()
 
     init {
-        PopupHandler.installPopupMenu(tree, "Sarga.InventoryInspect", ActionPlaces.TOOLWINDOW_POPUP)
+        PopupHandler.installPopupMenu(tree, "Sarga.ProjectActions", ActionPlaces.TOOLWINDOW_POPUP)
         tree.addTreeWillExpandListener(
             object : TreeWillExpandListener {
                 override fun treeWillExpand(event: TreeExpansionEvent) {

@@ -69,6 +69,9 @@ internal interface SargaRuntimeServer : SargaWorkflowServer {
 @Suppress("TooManyFunctions")
 internal // LSP4J declares each editor workflow request on this service.
 interface SargaWorkflowServer : Lsp4jServer {
+    @JsonRequest("sarga/actions/context")
+    fun actionContext(request: JsonElement): CompletableFuture<JsonObject>
+
     @JsonRequest("sarga/project/open")
     fun openProject(request: OpenProject): CompletableFuture<SargaReply<ProjectSnapshot>>
 

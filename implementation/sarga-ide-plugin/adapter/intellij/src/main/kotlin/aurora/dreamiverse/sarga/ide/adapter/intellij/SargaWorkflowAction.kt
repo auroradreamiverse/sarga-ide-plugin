@@ -67,4 +67,36 @@ internal class SargaWorkflowAction : AnAction() {
         val result = requests.run<ProjectSnapshot>("Refresh Sarga Project", grant, send = SargaWorkflowServer::refreshProject)
         project.service<IntellijAdapter>().projectChanged(ProjectChange(result.workspace.root, result, false))
     }
+
+    companion object {
+        private val creationKinds = mapOf(
+            "project.new" to "project",
+            "project.add-module" to "module",
+            "project.add-submodule" to "submodule",
+        )
+        private val buildActions = setOf("build.target", "build.owning-target", "build.choose-action")
+
+        fun supportsContextual(id: String): Boolean = id in creationKinds || id in buildActions || id == "project.inspect"
+
+        suspend fun dispatchContextual(
+            project: Project,
+            selection: IntellijActionAnchor,
+            actionId: String,
+            scope: IntellijActionScope,
+            choice: IntellijActionCandidate?,
+        ) {
+            val actions = project.service<IntellijProjectActions>()
+            val kind = creationKinds[actionId]
+            if (kind != null) {
+                actions.create(kind, selection.file, selection.node)
+            } else if (actionId == "project.inspect") {
+                actions.inspectActionContext(selection, scope, choice?.target)
+            } else if (actionId in buildActions) {
+                val candidate = checkNotNull(choice) { "Choose the current Sarga build target." }
+                check(!candidate.requiresGradlePreparation) { "This build target requires a current Gradle model." }
+                val target = checkNotNull(candidate.target) { "The SDK did not report a build target." }
+                project.service<IntellijRunDebugViews>().build(target, candidate.buildAction, candidate.role)
+            }
+        }
+    }
 }

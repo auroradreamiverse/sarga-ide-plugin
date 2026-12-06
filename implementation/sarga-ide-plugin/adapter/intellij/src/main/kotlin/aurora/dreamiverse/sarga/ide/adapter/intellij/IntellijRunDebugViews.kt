@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
@@ -37,7 +38,15 @@ internal class IntellijRunDebugViews(private val project: Project) {
 
     suspend fun build(file: VirtualFile?) {
         val target = projects.activeTarget(file) ?: return
-        val selection = IntellijBuildChoices(requests).choose(target) { runInputs.buildRequest(target, null) } ?: return
+        build(target, action = null, role = null)
+    }
+
+    suspend fun build(target: TargetRef, action: BuildAction?, role: String?) {
+        val choices = IntellijBuildChoices(requests)
+        val selection =
+            if (action != null) choices.review(target, action, destinationId = null, role = role)
+            else choices.choose(target) { runInputs.buildRequest(target, null) }
+        if (selection == null) return
         val output = views.console("Build ${target.target}")
         val published = ConcurrentHashMap.newKeySet<ArtefactRef>()
         val result =

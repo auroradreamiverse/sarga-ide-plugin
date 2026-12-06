@@ -13,6 +13,7 @@ import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogBuilder
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.platform.lsp.api.LspClient
 import com.intellij.platform.lsp.api.LspClientManager
@@ -67,6 +68,15 @@ internal class IntellijRequests(private val project: Project, private val scope:
 
     suspend fun <T> read(send: (SargaWorkflowServer) -> CompletableFuture<SargaReply<T>>): T =
         value(client().sendRequest { server -> send(server as SargaWorkflowServer) })
+
+    suspend fun actionSource(file: VirtualFile, source: IntellijActionSource): Map<String, Any> {
+        val client = client()
+        return mapOf(
+            "uri" to client.getDocumentIdentifier(file).uri,
+            "version" to client.getDocumentVersion(source.document),
+            "range" to source.range,
+        )
+    }
 
     suspend inline fun <reified T> query(input: Any, crossinline send: SargaWorkflowServer.(JsonElement) -> CompletableFuture<JsonObject>): T =
         read { remote -> remote.send(wireJson.toJsonTree(input)).thenApply { decode<SargaReply<T>>(it) } }
