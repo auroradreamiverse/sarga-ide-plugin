@@ -16,9 +16,11 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.components.JBTextArea
+import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.UIUtil
 import java.nio.file.Files
 import java.nio.file.Path
+import javax.swing.tree.DefaultMutableTreeNode
 
 internal class IntellijCoursePipelineTest : IntellijSdkPlatformTestCase() {
     fun testReopensTheGeneratedDescriptorAndReviewsItAsThePackageInput() {
@@ -78,6 +80,36 @@ internal class IntellijCoursePipelineTest : IntellijSdkPlatformTestCase() {
             }
         try {
             val descriptor = generateAndOpenDescriptor(creative, root, pipeline, descriptorStage, target, window)
+            val stage = checkNotNull(descriptor.metadata["stageId"])
+            val revision = checkNotNull(descriptor.metadata["workflowGraphRevision"])
+            val selected =
+                PipelineRequest(
+                    target,
+                    checkNotNull(pipeline.ref),
+                    stage,
+                    emptyList(),
+                    null,
+                    null,
+                    pipeline,
+                    graphRevision = revision,
+                )
+            interact { creative.pipelineResults(selected) }
+            val results = checkNotNull(window.contentManager.selectedContent)
+            assertEquals("Results for $stage", results.displayName)
+            val tree = checkNotNull(UIUtil.findComponentOfType(results.component, Tree::class.java))
+            val nodes = tree.model.root as DefaultMutableTreeNode
+            val visible =
+                nodes.depthFirstEnumeration().toList().mapNotNull {
+                    (it as DefaultMutableTreeNode).userObject as? IntellijResultRow
+                }
+            assertEquals(listOf(descriptor.ref.receiptId), visible.map { it.artefact.ref.receiptId })
+            assertEquals(
+                descriptor.ref.identity,
+                visible
+                    .single()
+                    .artefact.ref.identity,
+            )
+            assertEquals(revision, visible.single().artefact.metadata["workflowGraphRevision"])
             val before = interact { readSavedArtefacts(requests, target) }.map { it.ref.receiptId }.toSet()
             selectStage(pipeline, packageStage)
             select("Saved input for project") { labels ->

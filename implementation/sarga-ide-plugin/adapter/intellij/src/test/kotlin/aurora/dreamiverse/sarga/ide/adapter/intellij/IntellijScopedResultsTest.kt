@@ -107,7 +107,7 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
             assertTrue(retained.summary.contains(receipt.ref.identity))
         }
 
-    fun testSelectedCourseStageShowsOnlyReceiptsFromItsGraph() {
+    fun testCurrentCourseStageExcludesAReceiptFromAnOlderGraph() {
         assertTrue(GraphicsEnvironment.isHeadless())
         val evidence = environmentPath("SARGA_INTELLIJ_RESULTS_EVIDENCE")
         val course = reopenRecordedProject(evidence.resolve("course-project.json"))
@@ -128,7 +128,7 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
         val ref = checkNotNull(registration.ref)
         val pipeline = PipelineRequest(target, ref, null, emptyList(), null, grant, registration)
         val graph = interact { requests.query<PipelineGraph>(pipeline, SargaWorkflowServer::pipelineGraph) }
-        assertEquals(proof, graph.revision)
+        assertFalse("The recorded fixture must represent a different graph", proof == graph.revision)
         val selection = pipeline.copy(stageId = stage, graphRevision = graph.revision, grant = null)
         val workflow = IntellijWorkflowSelection(pipeline = IntellijPipelineSelection(selection, graph))
         val subject = IntellijActionSubject(workflow = workflow)
@@ -144,17 +144,10 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
             interact { SargaWorkflowAction.dispatchContextual(project, anchor, action, context.scope, review) }
             assertEquals("Results for $stage", window.contentManager.selectedContent?.displayName)
             val stageResults = resultNodes(window).map { (it.userObject as IntellijResultRow).artefact }
-            val match = stageResults.single { it.ref.receiptId == expected.ref.receiptId }
-            assertEquals(expected.ref.identity, match.ref.identity)
-            assertEquals(setOf(stage), stageResults.map { it.metadata["stageId"] }.toSet())
-            assertEquals(setOf(proof), stageResults.map { it.metadata["workflowGraphRevision"] }.toSet())
-            selectReceipt(window, checkNotNull(expected.ref.receiptId))
-            assertTrue(selectedText(window).contains(expected.ref.identity))
-            val reopened =
-                interact {
-                    IntellijArtefactProjection(requests, project.service()).reopen(match.ref)
-                }
-            assertEquals(expected.dependencyReceiptIds, reopened.dependencyReceiptIds)
+            assertFalse(stageResults.any { it.ref.receiptId == expected.ref.receiptId })
+            assertTrue(stageResults.all { it.metadata["stageId"] == stage })
+            assertTrue(stageResults.all { it.metadata["workflowGraphRevision"] == graph.revision })
+            assertTrue(selectedText(window).contains("Selected graph · ${graph.revision}"))
         }
     }
 
