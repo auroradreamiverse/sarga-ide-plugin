@@ -465,6 +465,45 @@ class LspAuthoringRoundTripIntegrationTest {
         }
 
         @Test
+        fun reviewsOrganizeImportsForEditorsWithoutDeferredCodeActionResolution() {
+            val project = scaffoldAuthoringProject(sandbox)
+            val path = project.resolve("src/main/sarga/example/Main.sarga").toRealPath()
+            val saved = Files.readString(path)
+            val source =
+                """
+                package example
+                import java.io.File
+                import java.net.URI as Url
+                fun label(input: Url) = input.toString()
+                """.trimIndent()
+            val document = TextDocumentIdentifier(path.toUri().toString())
+            session { server, editor ->
+                selectProject(server, editor, project)
+                val service = server.textDocumentService
+                openSource(service, editor, document, source)
+                val caret = Position(3, 4)
+                val context = CodeActionContext(emptyList(), listOf(CodeActionKind.SourceOrganizeImports))
+                val request = CodeActionParams(document, Range(caret, caret), context)
+                val reviewed = await(service.codeAction(request)).single().right
+                val edit = reviewed.edit.documentChanges.single().left
+                assertNull(reviewed.data)
+                assertEquals(SOURCE_VERSION, edit.textDocument.version)
+                val removal = edit.edits.single().left
+                assertEquals(Range(Position(1, 0), Position(2, 0)), removal.range)
+                assertEquals("", removal.newText)
+                assertEquals(reviewed, await(service.resolveCodeAction(reviewed)))
+
+                val updated = source.lineSequence().filterIndexed { index, _ -> index != 1 }.joinToString("\n")
+                val next = VersionedTextDocumentIdentifier(document.uri, SOURCE_VERSION + 1)
+                service.didChange(DidChangeTextDocumentParams(next, listOf(TextDocumentContentChangeEvent(updated))))
+                assertEquals(next.version, editor.diagnostics.next().version)
+                val newCaret = Position(2, 4)
+                assertTrue(await(service.codeAction(CodeActionParams(document, Range(newCaret, newCaret), context))).isEmpty())
+                assertEquals(saved, Files.readString(path))
+            }
+        }
+
+        @Test
         fun mapsRepeatedAndUnsavedCrossFileCallsToTheirCallerDocuments() {
             val project = scaffoldAuthoringProject(sandbox)
             val directory = project.resolve("src/main/sarga/example").toRealPath()
