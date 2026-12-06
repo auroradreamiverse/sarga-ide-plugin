@@ -23,7 +23,7 @@ import java.nio.file.Path
 
 internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
     fun testOrganizeImportsReviewsTheExactRevisionAndKeepsTheUsedAlias() =
-        withSources { studio, directory ->
+        withSources(mapOf("Review.sarga" to REVIEW_SOURCE)) { studio, directory ->
             val source = open(directory.resolve("Review.sarga"))
             invoke(source, studio, IntellijSourceAction.ORGANIZE_IMPORTS, Messages.NO) {
                 assertTrue(it, it.contains("import java.io.File"))
@@ -66,7 +66,7 @@ internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
         }
 
     fun testNativeLspRetainsEveryCallSiteIncludingAnUnsavedCaller() =
-        withSources { studio, directory ->
+        withSources(mapOf("Review.sarga" to REVIEW_SOURCE, "Peer.sarga" to PEER_SOURCE)) { studio, directory ->
             val peer = open(directory.resolve("Peer.sarga"))
             append(peer.editor, "fun unsavedShade() = reviewShade()\n")
             val source = open(directory.resolve("Review.sarga"))
@@ -103,7 +103,7 @@ internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
         }
 
     fun testRenameReviewsBothOpenFilesAndAppliesAnUnsavedCrossFileEditTogether() =
-        withSources { studio, directory ->
+        withSources(mapOf("Review.sarga" to REVIEW_SOURCE, "Peer.sarga" to PEER_SOURCE)) { studio, directory ->
             val peer = open(directory.resolve("Peer.sarga"))
             append(peer.editor, "fun unsavedShade() = reviewShade()\n")
             val source = open(directory.resolve("Review.sarga"))
@@ -141,7 +141,7 @@ internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
         }
 
     fun testJavaSourceDoesNotOfferOrganizeImports() =
-        withSources(SourceDialect.JAVA) { studio, directory ->
+        withSources(mapOf("GearPreview.sarga" to JAVA_SOURCE), SourceDialect.JAVA) { studio, directory ->
             val source = open(directory.resolve("GearPreview.sarga"))
             val (_, context) = awaitContext(source, studio, IntellijSourceAction.DEFINITION)
             val organize = context.actions.single { it.id == IntellijSourceAction.ORGANIZE_IMPORTS.id }
@@ -150,7 +150,9 @@ internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
         }
 
     fun testExtractInlineAndMemberGenerationUseReviewedSdkChanges() =
-        withSources { studio, directory ->
+        withSources(
+            mapOf("Refactor.sarga" to REFACTOR_SOURCE, "Members.sarga" to MEMBERS_SOURCE),
+        ) { studio, directory ->
             val source = open(directory.resolve("Refactor.sarga"))
             selectText(source.editor, "3 + 4")
             select("Extract Sarga Declaration") { choices -> choices.single { it == "Variable" } }
@@ -190,7 +192,9 @@ internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
         }
 
     fun testMoveReviewsTheDestinationAlongsideTheOrigin() =
-        withSources { studio, directory ->
+        withSources(
+            mapOf("Refactor.sarga" to REFACTOR_SOURCE, "Destination.sarga" to DESTINATION_SOURCE),
+        ) { studio, directory ->
             val destination = open(directory.resolve("Destination.sarga"))
             val source = open(directory.resolve("Refactor.sarga"))
             selectText(source.editor, "movableShade")
@@ -226,7 +230,7 @@ internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
                 answer
             }
         try {
-            interact { project.service<IntellijMenuContext>().invoke(anchor, action.id) }
+            interact { runCatching { project.service<IntellijMenuContext>().invoke(anchor, action.id) } }.getOrThrow()
             assertEquals(1, approvals)
         } finally {
             TestDialogManager.setTestDialog(previous)
@@ -260,6 +264,7 @@ internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
     }
 
     private fun withSources(
+        files: Map<String, String>,
         dialect: SourceDialect = SourceDialect.KOTLIN,
         verify: (ProjectSnapshot, Path) -> Unit,
     ) {
@@ -275,15 +280,7 @@ internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
                 }
             val root = Path.of(studio.workspace.root)
             val directory = root.resolve("src/main/sarga/example")
-            if (dialect == SourceDialect.KOTLIN) {
-                Files.writeString(directory.resolve("Review.sarga"), REVIEW_SOURCE)
-                Files.writeString(directory.resolve("Peer.sarga"), PEER_SOURCE)
-                Files.writeString(directory.resolve("Refactor.sarga"), REFACTOR_SOURCE)
-                Files.writeString(directory.resolve("Destination.sarga"), DESTINATION_SOURCE)
-                Files.writeString(directory.resolve("Members.sarga"), MEMBERS_SOURCE)
-            } else {
-                Files.writeString(directory.resolve("GearPreview.sarga"), JAVA_SOURCE)
-            }
+            for ((name, content) in files) Files.writeString(directory.resolve(name), content)
             val folder = checkNotNull(VfsUtil.findFile(root, true))
             ModuleRootModificationUtil.addContentRoot(module, folder)
             try {

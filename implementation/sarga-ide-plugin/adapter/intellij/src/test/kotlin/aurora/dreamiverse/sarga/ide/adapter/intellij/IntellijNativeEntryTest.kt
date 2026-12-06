@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import com.intellij.codeInsight.daemon.LineMarkerInfo
 import com.intellij.execution.RunManager
 import com.intellij.execution.actions.ConfigurationContext
@@ -101,7 +102,15 @@ internal class IntellijNativeEntryTest : IntellijSdkPlatformTestCase() {
             val manager = RunManager.getInstance(project)
             val named = manager.createConfiguration("Course Desktop Review", SargaRunConfigurationType::class.java)
             val original = named.configuration as SargaRunConfiguration
-            original.options.bind(offered, prepared)
+            val inserted = "// Authored Course entry moved without changing the declaration.\n"
+            val earlierText = inserted + editor.document.text
+            val earlierRange =
+                Range(
+                    pin.range.start + inserted.length,
+                    pin.range.end + inserted.length,
+                )
+            val earlierPin = IntellijRunSourcePin.from(pin.uri, earlierText, earlierRange)
+            original.options.bind(offered.copy(source = earlierPin), prepared)
             original.options.argumentText = """["-log","-windowed"]"""
             original.options.debuggerStartup = DebugStartup.STOP_BEFORE_START.id
             manager.setTemporaryConfiguration(named)
@@ -119,10 +128,7 @@ internal class IntellijNativeEntryTest : IntellijSdkPlatformTestCase() {
             assertEquals(DebugStartup.STOP_BEFORE_START, saved.debugStartup)
             assertNull(parseRunArguments("""["-log",17]"""))
             val before = interact { readSavedArtefacts(requests, target) }.map { it.ref }.toSet()
-            val inserted = "// Authored Course entry moved without changing the declaration.\n"
-            WriteCommandAction.runWriteCommandAction(project) { editor.document.insertString(0, inserted) }
-            FileDocumentManager.getInstance().saveDocument(editor.document)
-            assertEquals(pin.range.start + inserted.length, pin.restore(editor.document.text)?.start)
+            assertEquals(pin.range, earlierPin.restore(editor.document.text))
             val previous =
                 TestDialogManager.setTestDialog { detail ->
                     assertTrue(detail.contains("Course Desktop Review"))
@@ -139,6 +145,22 @@ internal class IntellijNativeEntryTest : IntellijSdkPlatformTestCase() {
                             console = null,
                         )
                     },
+                )
+                WriteCommandAction.runWriteCommandAction(project) { editor.document.insertString(0, inserted) }
+                FileDocumentManager.getInstance().saveDocument(editor.document)
+                val failure =
+                    interact {
+                        runCatching {
+                            project.service<IntellijNativeEntries>().execute(
+                                reopened,
+                                debug = true,
+                                console = null,
+                            )
+                        }
+                    }.exceptionOrNull()
+                assertEquals(
+                    "The SDK could not identify the same eligible entry. Select it again in the editor.",
+                    failure?.message,
                 )
             } finally {
                 TestDialogManager.setTestDialog(previous)
