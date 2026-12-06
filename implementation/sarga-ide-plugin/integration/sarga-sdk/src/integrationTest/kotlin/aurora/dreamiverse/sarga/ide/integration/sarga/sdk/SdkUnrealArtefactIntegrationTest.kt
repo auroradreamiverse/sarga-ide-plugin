@@ -26,16 +26,7 @@ import java.util.concurrent.TimeoutException
 class SdkUnrealArtefactIntegrationTest {
     @Test
     fun opensTheRetainedProjectMapAndBlenderImportAcrossReceiptPages() {
-        val root = Path.of(checkNotNull(System.getenv("SARGA_UNREAL_ARTEFACT_PROJECT"))).toRealPath()
-        val target =
-            TargetRef(
-                WorkspaceRef("course-artefacts", root.toUri(), 1),
-                ":",
-                "course",
-                checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE")),
-                sdkFixtureDigest(root.resolve("sarga.project.json")),
-                SourceDialect.KOTLIN,
-            )
+        val target = target()
         SargaSdkAdapter().use { sdk ->
             val provider = courseValue(sdk.bind(target)).artefacts
             val query = ArtefactQuery(target, "sarga.artifact.uri", null, null, limit = 1)
@@ -74,6 +65,24 @@ class SdkUnrealArtefactIntegrationTest {
                 val unknownDigest = "0".repeat(receipt.ref.identity.length)
                 assertTrue(provider.open(receipt.ref.copy(identity = unknownDigest)) is Result.Failure)
             }
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_PROJECT_BUNDLE_RECEIPT", matches = ".+")
+    fun opensTheInstalledSdkProjectBundleAndListsItsRetainedDescriptor() {
+        val target = target()
+        val bundleId = checkNotNull(System.getenv("SARGA_UNREAL_PROJECT_BUNDLE_RECEIPT"))
+        SargaSdkAdapter().use { sdk ->
+            val provider = courseValue(sdk.bind(target)).artefacts
+            val query = ArtefactQuery(target, "sarga.artifact.uri", null, null, stageId = "descriptor")
+            val bundle = courseValue(provider.browse(query)).items.single { it.ref.receiptId == bundleId }
+            val opened = courseValue(provider.open(bundle.ref))
+            assertEquals(bundle.ref, opened.ref)
+            assertEquals("true", opened.metadata["directory"])
+            assertEquals("Unreal project bundle", opened.metadata["nativeKind"])
+            assertTrue(opened.representation.orEmpty().lines().any { it.endsWith(".uproject") })
+            assertTrue(provider.open(bundle.ref.copy(identity = "0".repeat(64))) is Result.Failure)
         }
     }
 
@@ -167,6 +176,18 @@ class SdkUnrealArtefactIntegrationTest {
                 handoffEditors(handoffs).filterNot(existing::contains).forEach(::closeHandoffEditor)
             }
         }
+    }
+
+    private fun target(): TargetRef {
+        val root = Path.of(checkNotNull(System.getenv("SARGA_UNREAL_ARTEFACT_PROJECT"))).toRealPath()
+        return TargetRef(
+            WorkspaceRef("course-artefacts", root.toUri(), 1),
+            ":",
+            "course",
+            checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE")),
+            sdkFixtureDigest(root.resolve("sarga.project.json")),
+            SourceDialect.KOTLIN,
+        )
     }
 
     private fun handoffEditors(directory: Path): List<ProcessHandle> =

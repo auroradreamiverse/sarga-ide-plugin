@@ -1,0 +1,122 @@
+package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
+
+import com.fasterxml.jackson.databind.node.ObjectNode
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.nio.file.Files
+import java.nio.file.Path
+
+class SdkPublishedProjectTest {
+    @TempDir
+    lateinit var temporary: Path
+
+    @Test
+    fun rejectsRunDeclarationsReplacedAfterTheCourseTargetWasResolved() {
+        val root = course()
+        val path = root.resolve("sarga.run.json")
+        val registered = """{"operations":[],"pipelines":[],"nativeBuildActions":[]}"""
+        Files.writeString(path, registered)
+        val project = checkNotNull(SdkPublishedProject.open(root))
+        assertEquals(sdkIdeJson.readTree(registered), project.runDeclarations())
+        assertTrue(project.isCurrent())
+
+        Files.writeString(path, """{"pipelines":[{"id":":course-artefacts","source":"course-artefacts.yaml"}]}""")
+        assertFalse(project.isCurrent())
+        val stale = assertThrows(IllegalArgumentException::class.java) { project.runDeclarations() }
+        assertEquals("Sarga changed its run declarations during discovery.", stale.message)
+        assertTrue(checkNotNull(SdkPublishedProject.open(root)).isCurrent())
+    }
+
+    @Test
+    fun repinsAnIdentityOnlyWorkspaceWhenItsRunDeclarationsArePublished() {
+        val root = course()
+        val project = checkNotNull(SdkPublishedProject.open(root))
+        assertNull(project.runDeclarations())
+        assertEquals(mapOf(":" to root, ":assets" to root.resolve("assets")), project.modules)
+
+        Files.writeString(root.resolve("sarga.run.json"), """{"pipelines":[]}""")
+        assertFalse(project.isCurrent())
+        assertEquals(
+            sdkIdeJson.readTree("""{"pipelines":[]}"""),
+            checkNotNull(SdkPublishedProject.open(root)).runDeclarations(),
+        )
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["sarga.build.json", "sarga.run.json"])
+    fun rejectsMetadataThatDoesNotDeclareAnObject(file: String) {
+        val root = course()
+        Files.writeString(root.resolve(file), "[]")
+
+        val rejected = assertThrows(IllegalArgumentException::class.java) { SdkPublishedProject.open(root) }
+
+        assertEquals("Sarga published an invalid $file declaration.", rejected.message)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["0", "2", "1.0", "null", "\"1\""])
+    fun rejectsAnUnsupportedProjectDeclarationVersion(version: String) {
+        val root = course()
+        change(root) { set<ObjectNode>("schemaVersion", sdkIdeJson.readTree(version)) }
+
+        val rejected = assertThrows(IllegalArgumentException::class.java) { SdkPublishedProject.open(root) }
+
+        assertEquals("Unsupported Sarga project declaration schema.", rejected.message)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["course", ":assets:", ":unregistered:course", ":editor"])
+    fun rejectsInvalidAndDuplicateCourseTargetIds(id: String) {
+        val root = course()
+        change(root) { withArray("targets").addObject().put("id", id) }
+
+        assertThrows(IllegalArgumentException::class.java) { SdkPublishedProject.open(root) }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun refusesToResolveAProjectModuleThroughASymbolicLink() {
+        val root = course()
+        Files.createSymbolicLink(root.resolve("alias"), root.resolve("assets"))
+        change(root) { withArray("projects").addObject().put("projectPath", ":alias").put("directory", "alias") }
+
+        val rejected = assertThrows(IllegalArgumentException::class.java) { SdkPublishedProject.open(root) }
+
+        assertTrue(rejected.message.orEmpty().contains("outside its canonical workspace"))
+    }
+
+    private fun course(): Path {
+        val root = temporary.toRealPath()
+        Files.createDirectory(root.resolve("assets"))
+        Files.writeString(
+            root.resolve("sarga.project.json"),
+            """
+            {
+              "schemaVersion":1,
+              "projects":[{"projectPath":":","directory":""},{"projectPath":":assets","directory":"assets"}],
+              "targets":[{"id":":editor"},{"id":":assets:court-library","resourceOnly":true}]
+            }
+            """.trimIndent(),
+        )
+        return root
+    }
+
+    private fun change(
+        root: Path,
+        update: ObjectNode.() -> Unit,
+    ) {
+        val path = root.resolve("sarga.project.json")
+        val manifest = sdkIdeJson.readTree(path.toFile()) as ObjectNode
+        manifest.update()
+        sdkIdeJson.writeValue(path.toFile(), manifest)
+    }
+}
