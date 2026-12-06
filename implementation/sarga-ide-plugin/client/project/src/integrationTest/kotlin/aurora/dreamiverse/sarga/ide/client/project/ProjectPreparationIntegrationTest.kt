@@ -31,8 +31,23 @@ class ProjectPreparationIntegrationTest {
             val review = preparationGrant(target)
             success(client.select(smoke))
 
+            assertEquals(location.resolve("boards").toUri(), opened.declaredModules[":boards"])
+            assertTrue(opened.targets.none { it.ref.module == ":boards" })
             assertEquals("project.unapproved", failure(client.prepare(smoke, review)))
-            assertEquals("project.unapproved", failure(client.prepare(target, review.copy(trusted = false))))
+            val deniedGrants =
+                listOf(
+                    review.copy(trusted = false),
+                    review.copy(action = "scaffold.apply"),
+                    review.copy(workspace = review.workspace.copy(revision = review.workspace.revision + 1)),
+                    review.copy(confirmation = " "),
+                )
+            for (denied in deniedGrants) {
+                val rejected = client.prepare(target, denied)
+                assertEquals(Result.Success(Unit), rejected.cancel())
+                assertEquals("project.unapproved", failure(rejected))
+            }
+            val unknown = target.copy(target = "unknown")
+            assertEquals("project.target", failure(client.prepare(unknown, preparationGrant(unknown))))
             assertFalse(Files.exists(location.resolve(".gradle")))
             assertEquals(opened.workspace, success(client.current(opened.workspace)).workspace)
 
