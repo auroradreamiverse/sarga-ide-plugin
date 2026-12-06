@@ -49,7 +49,7 @@ internal class SargaWorkflowAction : AnAction() {
                 "Sarga.RunPipeline" -> creative.pipeline(file, true)
                 "Sarga.Asset" -> creative.asset(file, false)
                 "Sarga.ConvertAsset" -> creative.asset(file, true)
-                "Sarga.Storyboard" -> creative.storyboard(file, false)
+                "Sarga.Storyboard" -> project.service<IntellijStoryboards>().gallery(file)
                 "Sarga.RunStoryboard" -> creative.storyboard(file, true)
                 "Sarga.Media" -> creative.media(file, false)
                 "Sarga.Render" -> creative.media(file, true)
@@ -79,6 +79,7 @@ internal class SargaWorkflowAction : AnAction() {
             id in creationKinds || id == "project.inspect" || id == RESOLVE_DEPENDENCIES_ACTION ||
                 IntellijSourceAction.forId(id) != null || IntellijExecutionAction.forId(id) != null ||
                 IntellijScopedResults.supports(id) || IntellijCreativeAction.forId(id) != null ||
+                IntellijStoryboards.supports(id) ||
                 id == "pipeline.results" || id == "run.results"
 
         suspend fun dispatchContextual(
@@ -108,6 +109,8 @@ internal class SargaWorkflowAction : AnAction() {
             } else if (actionId == "run.results") {
                 val workflow = checkNotNull(choice?.workflow) { "Select the exact Sarga run role." }
                 project.service<IntellijRunDebugViews>().results(workflow)
+            } else if (IntellijStoryboards.supports(actionId)) {
+                project.service<IntellijStoryboards>().contextual(actionId, scope, choice)
             } else if (creative != null) {
                 val candidate = checkNotNull(choice) { "Select the current Sarga workflow." }
                 project.service<IntellijCreativeViews>().contextual(creative, candidate)

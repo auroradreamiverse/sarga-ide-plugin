@@ -43,9 +43,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.FlowLayout
+import java.awt.Image
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
 import javax.swing.ImageIcon
 import javax.swing.JButton
 import javax.swing.JComponent
@@ -89,6 +92,44 @@ internal class IntellijEvidenceViews(private val project: Project) {
     suspend fun renderEvidence(evidence: IntellijRenderResults) {
         project.service<IntellijScopedResults>().present("Render Evidence", evidence.receipts, listOf(evidence.summary))
     }
+
+    suspend fun storyboard(title: String, outline: IntellijStoryboardItem, initial: IntellijStoryboardItem? = null) =
+        withContext(Dispatchers.EDT) {
+            val requests = project.service<IntellijRequests>()
+            val panel = IntellijStoryboardPanel(outline = outline, initial = initial, open = requests::action) { ref, accept ->
+                requests.action {
+                    val thumbnail = storyboardThumbnail(ref)
+                    withContext(Dispatchers.EDT) { accept(thumbnail) }
+                }
+            }
+            tab(title, panel)
+        }
+
+    private suspend fun storyboardThumbnail(ref: ArtefactRef): ImageIcon? =
+        withContext(Dispatchers.IO) {
+            if (ref.format.lowercase() !in imageFormats || ref.uri.scheme != "file" || ref.uri.authority != null) {
+                return@withContext null
+            }
+            val path = Path.of(ref.uri)
+            val bytes = try {
+                Files.readAllBytes(path)
+            } catch (_: java.io.IOException) {
+                return@withContext null
+            }
+            val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+            if (digest != ref.identity) return@withContext null
+            val image = ImageIcon(bytes, path.toString())
+            if (image.iconWidth <= 0 || image.iconHeight <= 0) return@withContext null
+            val ratio = minOf(1.0, 340.0 / image.iconWidth, 190.0 / image.iconHeight)
+            if (ratio == 1.0) image else ImageIcon(
+                image.image.getScaledInstance(
+                    (image.iconWidth * ratio).toInt().coerceAtLeast(1),
+                    (image.iconHeight * ratio).toInt().coerceAtLeast(1),
+                    Image.SCALE_SMOOTH,
+                ),
+                path.toString(),
+            )
+        }
 
     suspend fun compare(before: ArtefactView, after: ArtefactView) = withContext(Dispatchers.EDT) {
         val texts = DiffContentFactory.getInstance()

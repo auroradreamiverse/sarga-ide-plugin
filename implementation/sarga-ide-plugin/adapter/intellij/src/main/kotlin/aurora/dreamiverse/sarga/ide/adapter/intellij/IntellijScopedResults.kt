@@ -78,7 +78,7 @@ internal class IntellijScopedResults(
         dispatch(action, candidate, emptyList())
     }
 
-    private suspend fun projectReceipts(workspace: WorkspaceRef): IntellijProjectResults {
+    suspend fun projectReceipts(workspace: WorkspaceRef): IntellijProjectResults {
         val items = mutableListOf<ArtefactView>()
         val diagnostics = linkedSetOf<String>()
         val visited = mutableSetOf<String>()
@@ -347,7 +347,7 @@ internal class IntellijScopedResults(
     }
 }
 
-private data class IntellijProjectResults(
+internal data class IntellijProjectResults(
     val items: List<ArtefactView>,
     val diagnostics: List<String>,
 )

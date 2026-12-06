@@ -40,11 +40,14 @@ internal class SargaContextMenu : DefaultActionGroup() {
                         ?.actions
                         .orEmpty()
                         .filter { SargaWorkflowAction.supportsContextual(it.id) }
-                        .map { ContextItem(anchor, it, scope?.wholeProjectResults(it.id, anchor) == true) }
+                        .map { ContextItem(anchor, it, scope?.wholeProjectView(it.id, anchor) == true) }
                 }
             }
         val definition = anchor.file?.takeIf(IntellijPipelineDefinitions::supports)
-        return (listOfNotNull(definition?.let(::PipelineDefinitionActions)) + contextual).toTypedArray()
+        val storyboard = anchor.file?.takeIf(IntellijStoryboards::supportsSource)
+        val fileActions =
+            listOfNotNull(definition?.let(::PipelineDefinitionActions), storyboard?.let(::StoryboardSourceAction))
+        return (fileActions + contextual).toTypedArray()
     }
 
     private class PipelineDefinitionActions(
@@ -55,6 +58,17 @@ internal class SargaContextMenu : DefaultActionGroup() {
         override fun actionPerformed(event: AnActionEvent) {
             val project = event.project ?: return
             project.service<IntellijRequests>().action { project.service<IntellijMenuContext>().definition(file) }
+        }
+    }
+
+    private class StoryboardSourceAction(
+        private val file: VirtualFile,
+    ) : AnAction("Open This Storyboard") {
+        override fun getActionUpdateThread() = ActionUpdateThread.BGT
+
+        override fun actionPerformed(event: AnActionEvent) {
+            val project = event.project ?: return
+            project.service<IntellijRequests>().action { project.service<IntellijStoryboards>().authored(file) }
         }
     }
 
@@ -73,12 +87,12 @@ internal class SargaContextMenu : DefaultActionGroup() {
     private class ContextItem(
         private val anchor: IntellijActionAnchor,
         private val action: IntellijContextualAction,
-        private val wholeProjectResults: Boolean,
+        private val wholeProjectView: Boolean,
     ) : AnAction(action.label) {
         override fun getActionUpdateThread() = ActionUpdateThread.BGT
 
         override fun update(event: AnActionEvent) {
-            val unavailable = action.unavailable().takeUnless { wholeProjectResults }
+            val unavailable = action.unavailable().takeUnless { wholeProjectView }
             event.presentation.description = unavailable
             event.presentation.isEnabled = unavailable == null && anchor.stillCurrent()
         }
@@ -134,9 +148,9 @@ internal class IntellijMenuContext(
             checkNotNull(first.context.actions.singleOrNull { it.id == actionId }) {
                 "The selected Sarga action is no longer available."
             }
-        val wholeProjectResults = first.context.scope.wholeProjectResults(actionId, selection)
-        val candidates = if (wholeProjectResults) emptyList() else offered.candidates
-        if (!wholeProjectResults) offered.unavailable()?.let { error(it) }
+        val wholeProjectView = first.context.scope.wholeProjectView(actionId, selection)
+        val candidates = if (wholeProjectView) emptyList() else offered.candidates
+        if (!wholeProjectView) offered.unavailable()?.let { error(it) }
         val choice =
             when (candidates.size) {
                 0 -> null
@@ -154,7 +168,7 @@ internal class IntellijMenuContext(
             checkNotNull(current.context.actions.singleOrNull { it.id == actionId }) {
                 "The selected Sarga action is no longer available."
             }
-        if (!wholeProjectResults) applicable.unavailable()?.let { error(it) }
+        if (!wholeProjectView) applicable.unavailable()?.let { error(it) }
         val selected = choice?.let { original -> applicable.candidates.singleOrNull { it.sameSelection(original) } }
         check(current.context.scope == first.context.scope && (choice == null || selected != null)) {
             "The Sarga selection changed. Open the menu again."
@@ -235,8 +249,9 @@ internal fun IntellijActionCandidate.menuLabel(): String =
 
 internal fun Diagnostic.description() = "$code: $message"
 
-private fun IntellijActionScope.wholeProjectResults(
+private fun IntellijActionScope.wholeProjectView(
     action: String,
     anchor: IntellijActionAnchor,
 ): Boolean =
-    action == "results.project" && resource != null && resource == workspace?.root && anchor.node?.target == null
+    (action == "results.project" || action == "storyboard.gallery") &&
+        resource != null && resource == workspace?.root && anchor.node?.target == null

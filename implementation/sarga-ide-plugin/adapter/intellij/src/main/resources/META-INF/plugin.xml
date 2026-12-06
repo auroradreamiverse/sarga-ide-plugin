@@ -65,7 +65,7 @@
                 <action id="Sarga.RunPipeline" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Run Sarga Pipeline"/>
                 <action id="Sarga.Asset" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Inspect Sarga Asset"/>
                 <action id="Sarga.ConvertAsset" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Convert Sarga Asset"/>
-                <action id="Sarga.Storyboard" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="View Sarga Storyboard"/>
+                <action id="Sarga.Storyboard" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="View Storyboards"/>
                 <action id="Sarga.RunStoryboard" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Produce Sarga Storyboard"/>
                 <action id="Sarga.Media" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Preview Sarga Media"/>
                 <action id="Sarga.Render" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Render Sarga Frame Range"/>
