@@ -199,6 +199,41 @@ class SdkBuildCatalogueTest {
         assertThrows(IllegalArgumentException::class.java) { selection.bind(listOf(action)) }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["legacy action", "different native role"])
+    fun refusesToAttachASourceEntryToAnIneligibleBuildAction(reason: String) {
+        val action = collect(captured.items("all").toList()).single { it.id == "unreal-package-course" }
+        val source = courseSource()
+        val selection = SdkBuildSourceSelection(source, null, ":course", target.graphFingerprint)
+        val foreign =
+            if (reason == "legacy action") {
+                action.copy(native = null)
+            } else {
+                action.copy(roles = action.roles + "server", native = checkNotNull(action.native).copy(role = "server"))
+            }
+        selection.accept(sourcePage(source, action))
+
+        val diagnostic = assertThrows(IllegalArgumentException::class.java) { selection.bind(listOf(foreign)) }
+        assertEquals("Sarga returned an entry or role the selected build does not declare.", diagnostic.message)
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun retainsTheExactCourseEntryWhenItsOptionalLocationIsAbsent(explicitNull: Boolean) {
+        val action = collect(captured.items("all").toList()).single { it.id == "unreal-package-course" }
+        val source = courseSource()
+        val selection = SdkBuildSourceSelection(source, null, ":course", target.graphFingerprint)
+        val page = sourcePage(source, action)
+        if (explicitNull) (page.required("sourceSelection").required("entry") as ObjectNode).putNull("location")
+        selection.accept(page)
+
+        val entry = checkNotNull(selection.bind(listOf(action)))
+        assertEquals(action, entry.build)
+        assertEquals(checkNotNull(action.native).entryIds.single(), entry.entryId)
+        assertEquals(action.roles.single(), entry.role)
+        assertNull(entry.location)
+    }
+
     private fun courseSource(): SourceSnapshot =
         SourceSnapshot(
             target,

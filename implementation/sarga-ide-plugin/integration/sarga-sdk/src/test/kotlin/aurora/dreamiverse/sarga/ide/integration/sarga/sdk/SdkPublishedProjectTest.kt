@@ -1,5 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -136,6 +138,70 @@ class SdkPublishedProjectTest {
         Files.writeString(path, " ".repeat(4 * 1024 * 1024 + 1))
         val oversized = assertThrows(IllegalArgumentException::class.java) { SdkPublishedProject.open(root) }
         assertTrue(oversized.message.orEmpty().contains("Sarga declaration exceeds the SDK document limit"))
+    }
+
+    @ParameterizedTest
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    @ValueSource(strings = ["target", "workspace"])
+    fun preservesTheSdkDenialEvenWhenDiscoveringATargetlessWorkspace(scope: String) {
+        val root = course()
+        if (scope == "workspace") change(root) { putArray("targets") }
+        SdkRequestReplay(root, "editor").use { replay ->
+            replay.announceSession("recorded-project-discovery")
+            replay.fail("capabilities.list", "PROJECT_TARGET_NOT_AVAILABLE")
+
+            val result = SdkDeclaredTargets(replay.channel).read(SourceDialect.KOTLIN) as Result.Failure
+
+            assertEquals("PROJECT_TARGET_NOT_AVAILABLE", result.diagnostics.single().code)
+            assertEquals(1L, replay.requestCount())
+            val payload = replay.payload(0)
+            if (scope == "workspace") {
+                assertEquals(listOf("editor.analyze"), payload.strings("operationIds"))
+            } else {
+                assertFalse(payload.has("operationIds"))
+            }
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun rejectsADiscoveryResponseWithoutPublishedFactsForTheSelectedTarget() {
+        val root = course()
+        SdkRequestReplay(root, "editor").use { replay ->
+            replay.announceSession("recorded-project-discovery")
+            val requests = replay.channel.ide.projectRequests(replay.target)
+            val page = sdkIdeJson.createObjectNode().put("revision", "course-target-facts")
+            val operation =
+                page
+                    .putArray("items")
+                    .addObject()
+                    .put("operationId", "editor.analyze")
+                    .put("state", "supported")
+                    .put("contractVersion", SDK_IDE_SCHEMA)
+            val effective = operation.putObject("effectiveScope").put("revision", "course-target-facts")
+            requests.exportScope.second.forEach { (key, value) -> effective.put(key, value) }
+            replay.respond("capabilities.list", page)
+
+            val result = SdkDeclaredTargets(replay.channel).read(SourceDialect.KOTLIN) as Result.Failure
+
+            val diagnostic = result.diagnostics.single()
+            assertEquals("sdk.project-declarations", diagnostic.code)
+            assertTrue(diagnostic.message.contains("did not return published project facts for :editor"))
+            assertEquals(1L, replay.requestCount())
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun rejectsAnSdkThatCannotSupplyPublishedTargetFacts() {
+        val root = course()
+        SdkRequestReplay(root, "editor", commands = setOf("compile")).use { replay ->
+            val result = SdkDeclaredTargets(replay.channel).read(SourceDialect.KOTLIN) as Result.Failure
+
+            val diagnostic = result.diagnostics.single()
+            assertEquals("sdk.unsupported", diagnostic.code)
+            assertTrue(diagnostic.message.contains("published project target facts"))
+        }
     }
 
     private fun course(): Path {
