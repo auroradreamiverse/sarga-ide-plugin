@@ -93,6 +93,9 @@ interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/project/refresh")
     fun refreshProject(request: JsonElement): CompletableFuture<JsonObject>
 
+    @JsonRequest("sarga/project/prepareAction")
+    fun prepareAction(request: JsonElement): CompletableFuture<JsonObject>
+
     @JsonRequest("sarga/build/actions")
     fun buildActions(target: TargetRef): CompletableFuture<SargaReply<List<BuildAction>>>
 

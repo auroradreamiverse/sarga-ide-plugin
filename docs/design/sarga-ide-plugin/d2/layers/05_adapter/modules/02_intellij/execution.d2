@@ -8,6 +8,8 @@ IntellijRequests: "IntellijRequests" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ read(send)": ""
   "+ query(input, send)": ""
+  "+ review(workspace, action, fingerprint, detail)": ""
+  "+ run(title, input, observe, send)": ""
 }
 
 SargaWorkflowServer: "SargaWorkflowServer" {
@@ -15,6 +17,7 @@ SargaWorkflowServer: "SargaWorkflowServer" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ openProject(request)": ""
   "+ selectTarget(request)": ""
+  "+ prepareAction(request)": ""
 }
 
 IntellijProjectActions: "IntellijProjectActions" {
@@ -74,6 +77,32 @@ IntellijMenuContext: "IntellijMenuContext" {
   "+ invoke(selection, actionId)": ""
 }
 
+IntellijActionPreparation: "IntellijActionPreparation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ prepare(selection, invocation, stillCurrent)": ""
+  "- preparedTarget(prepared, target)": ""
+  "- resume(invocation, prepared, ready, stillCurrent)": ""
+}
+
+IntellijContextualInvocation: "«record»\nIntellijContextualInvocation" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ scope, action, candidate": ""
+}
+
+IntellijPreparationSelection: "«request»\nIntellijPreparationSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ context, actionId, candidate, source": ""
+}
+
+IntellijPreparedAction: "«response»\nIntellijPreparedAction" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ project, target, context, diagnostics, reviewRequired": ""
+}
+
 IntellijActionAnchor: "«record»\nIntellijActionAnchor" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
@@ -86,7 +115,13 @@ IntellijActionAnchor: "«record»\nIntellijActionAnchor" {
 SargaContextMenu -> IntellijActionAnchor: "captures clicked item or editor range"
 SargaContextMenu -> IntellijMenuContext: "presents cached SDK actions"
 IntellijMenuContext -> IntellijRequests: "reads current contextual actions"
-IntellijMenuContext -> SargaWorkflowAction: "dispatches the confirmed candidate"
+IntellijMenuContext -> IntellijActionPreparation: "prepares the selected target if required"
+IntellijActionPreparation -> IntellijRequests: "reviews and observes Gradle preparation"
+IntellijRequests -> SargaWorkflowServer: "sends the reviewed request"
+IntellijActionPreparation -> IntellijPreparationSelection: "binds the initiating selection"
+IntellijActionPreparation -> IntellijPreparedAction: "checks the refreshed target and context"
+IntellijActionPreparation -> IntellijContextualInvocation: "returns the refreshed action for review"
+IntellijMenuContext -> SargaWorkflowAction: "dispatches for workflow review"
 
 IntellijRunDebugViews: "IntellijRunDebugViews" {
   shape: class

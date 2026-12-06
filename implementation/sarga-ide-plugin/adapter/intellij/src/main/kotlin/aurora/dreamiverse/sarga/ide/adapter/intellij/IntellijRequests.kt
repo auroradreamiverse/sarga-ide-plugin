@@ -154,6 +154,11 @@ internal class IntellijRequests(private val project: Project, private val scope:
             Messages.showInputDialog(project, prompt, title, Messages.getQuestionIcon(), initial, null)
         }
 
+    suspend fun inform(message: String) =
+        withContext(Dispatchers.EDT) {
+            Messages.showInfoMessage(project, message, "Sarga")
+        }
+
     suspend fun <T> choose(title: String, values: List<T>, label: (T) -> String): T? =
         choose(title, values, ListSelectionModel.SINGLE_SELECTION, label).singleOrNull()
 

@@ -98,7 +98,7 @@ internal class IntellijMenuContext(
             scope.launch {
                 val resolved =
                     try {
-                        IntellijMenuState.Ready(read(selection))
+                        IntellijMenuState.Ready(read(selection)?.context)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
@@ -115,7 +115,7 @@ internal class IntellijMenuContext(
     ) {
         val first = checkNotNull(read(selection)) { "The Sarga selection changed. Open the menu again." }
         val offered =
-            checkNotNull(first.actions.singleOrNull { it.id == actionId }) {
+            checkNotNull(first.context.actions.singleOrNull { it.id == actionId }) {
                 "The selected Sarga action is no longer available."
             }
         offered.unavailable()?.let { error(it) }
@@ -123,7 +123,7 @@ internal class IntellijMenuContext(
             when (offered.candidates.size) {
                 0 -> null
                 1 -> offered.candidates.single()
-                else -> requests.choose(offered.label, offered.candidates) { candidateLabel(it) } ?: return
+                else -> requests.choose(offered.label, offered.candidates, IntellijActionCandidate::menuLabel) ?: return
             }
         choice?.diagnostic?.let { error(it.description()) }
         val current =
@@ -133,24 +133,27 @@ internal class IntellijMenuContext(
                 checkNotNull(read(selection)) { "The Sarga selection changed. Open the menu again." }
             }
         val applicable =
-            checkNotNull(current.actions.singleOrNull { it.id == actionId }) {
+            checkNotNull(current.context.actions.singleOrNull { it.id == actionId }) {
                 "The selected Sarga action is no longer available."
             }
         applicable.unavailable()?.let { error(it) }
         val selected = choice?.let { original -> applicable.candidates.singleOrNull { it.sameSelection(original) } }
-        check(current.scope == first.scope && (choice == null || selected != null)) {
+        check(current.context.scope == first.context.scope && (choice == null || selected != null)) {
             "The Sarga selection changed. Open the menu again."
         }
         selected?.diagnostic?.let { error(it.description()) }
-        SargaWorkflowAction.dispatchContextual(project, selection, actionId, current.scope, selected)
+        val invocation = IntellijContextualInvocation(current.context.scope, applicable, selected)
+        val ready =
+            IntellijActionPreparation(requests).prepare(current.request, invocation, selection::stillCurrent) ?: return
+        SargaWorkflowAction.dispatchContextual(project, selection, ready.action.id, ready.scope, ready.candidate)
     }
 
-    private suspend fun read(selection: IntellijActionAnchor): IntellijActionContext? {
+    private suspend fun read(selection: IntellijActionAnchor): ResolvedContext? {
         if (!selection.stillCurrent()) return null
         val input = selection.request(requests) ?: return null
         if (!selection.stillCurrent()) return null
         val result = requests.actionContext(input)
-        return result.takeIf { selection.stillCurrent() }
+        return ResolvedContext(input, result).takeIf { selection.stillCurrent() }
     }
 
     @Synchronized
@@ -164,16 +167,10 @@ internal class IntellijMenuContext(
         ActivityTracker.getInstance().inc()
     }
 
-    private fun candidateLabel(candidate: IntellijActionCandidate): String =
-        listOfNotNull(
-            candidate.label,
-            candidate.target?.let { "${it.module} · ${it.target}" },
-            candidate.entryId ?: candidate.sourceEntry?.className,
-            candidate.role,
-            candidate.destination?.id,
-            candidate.diagnostic?.description(),
-        ).distinct()
-            .joinToString(" · ")
+    private data class ResolvedContext(
+        val request: IntellijActionSelection,
+        val context: IntellijActionContext,
+    )
 }
 
 internal sealed interface IntellijMenuState {
@@ -195,4 +192,15 @@ private fun IntellijContextualAction.unavailable(): String? =
         ?.distinct()
         ?.joinToString("\n")
 
-private fun Diagnostic.description() = "$code: $message"
+internal fun IntellijActionCandidate.menuLabel(): String =
+    listOfNotNull(
+        label,
+        target?.let { "${it.module} · ${it.target}" },
+        entryId ?: sourceEntry?.className,
+        role,
+        destination?.id,
+        diagnostic?.description(),
+    ).distinct()
+        .joinToString(" · ")
+
+internal fun Diagnostic.description() = "$code: $message"

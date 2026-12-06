@@ -76,7 +76,8 @@ internal class SargaWorkflowAction : AnAction() {
         )
         private val buildActions = setOf("build.target", "build.owning-target", "build.choose-action")
 
-        fun supportsContextual(id: String): Boolean = id in creationKinds || id in buildActions || id == "project.inspect"
+        fun supportsContextual(id: String): Boolean =
+            id in creationKinds || id in buildActions || id == "project.inspect" || id == RESOLVE_DEPENDENCIES_ACTION
 
         suspend fun dispatchContextual(
             project: Project,
