@@ -15,6 +15,8 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
+import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.components.JBTextArea
@@ -293,6 +295,130 @@ internal class IntellijContextualVerificationTest : IntellijSdkPlatformTestCase(
     }
 
     private val testActions get() = project.service<IntellijTesting>()
+
+    fun testCancellingMatrixComparisonDoesNotReplaceTheSelectedSavedMatrix() {
+        val matrix = retainedDistanceMatrix()
+        withWindow { window ->
+            interact { testActions.matrix(matrix.receipt) }
+            val selected = window.contentManager.selectedContent
+            val intercepted = CompletableDeferred<Unit>()
+            select("Compare Sarga Test Results", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertFalse(labels.any { it.startsWith("${matrix.receipt.receiptId} ·") })
+                intercepted.complete(Unit)
+                labels.first()
+            }
+            checkNotNull(findButton(checkNotNull(selected).component, "Compare Saved Matrices")).doClick()
+            interact(8_000) { intercepted.await() }
+            assertSame(selected, window.contentManager.selectedContent)
+        }
+    }
+
+    fun testMatrixComparisonRequiresTheRetainedReceiptsOwningTarget() {
+        val matrix = retainedDistanceMatrix()
+        val native = checkNotNull(matrix.failed.native).copy(matrixReceipt = matrix.receipt.copy(target = null))
+        val cell = matrix.failed.copy(native = native)
+        verifyFailure("The saved test result does not identify a target.") {
+            testActions.contextual("test.compare", testCandidate(matrix.target, result = cell))
+        }
+    }
+
+    fun testDeclinedRetryFromTheSavedMatrixKeepsTheOriginalReceiptAndCell() {
+        val matrix = retainedDistanceMatrix()
+        val opened = activateMatrixTarget(matrix)
+        val native = checkNotNull(matrix.failed.native)
+        select("Saved Sarga Test Matrix") { labels -> labels.single { it.startsWith("${matrix.receipt.receiptId} ·") } }
+        select("Retry Sarga Test Cell") { labels ->
+            assertTrue(labels.none { it.startsWith("correct-distance ·") })
+            labels.single { it.startsWith("${matrix.failed.test.id} · ${matrix.failed.destination.id}") }
+        }
+        val prompts = mutableListOf<String>()
+        val dialog =
+            TestDialogManager.setTestDialog { message ->
+                prompts += message
+                Messages.NO
+            }
+        try {
+            interact { testActions.retry(opened) }
+        } finally {
+            TestDialogManager.setTestDialog(dialog)
+        }
+        val review = prompts.single()
+        assertTrue(review.startsWith("Retry this Sarga test cell?"))
+        assertTrue(review.contains(native.cellId))
+        assertTrue(review.contains("${matrix.receipt.receiptId} · ${matrix.receipt.identity}"))
+        assertTrue(review.contains(checkNotNull(matrix.failed.build).identity))
+    }
+
+    fun testCancellingAMatrixSelectionSkipsRetryCellAndApproval() {
+        val matrix = retainedDistanceMatrix()
+        val opened = activateMatrixTarget(matrix)
+        select("Saved Sarga Test Matrix", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            labels.single { it.startsWith("${matrix.receipt.receiptId} ·") }
+        }
+        val reject = TestDialogManager.setTestDialog { message -> error("Unexpected retry approval: $message") }
+        try {
+            interact { testActions.retry(opened) }
+        } finally {
+            TestDialogManager.setTestDialog(reject)
+        }
+    }
+
+    fun testSuiteReviewKeepsItsExactDeclaredCasesAndCanDeclineAllOfThem() {
+        val matrix = retainedDistanceMatrix()
+        val base = reviewedDistanceCase(matrix)
+        val selected = checkNotNull(base.workflow?.test)
+        val cases =
+            interact { IntellijTestSelection(requests).catalogue(matrix.target, checkNotNull(selected.build).build) }
+                .filter { it.suite == selected.test.suite }
+        assertTrue(cases.size >= 2)
+        for (case in cases) {
+            select("Review Sarga Test Cell") { labels ->
+                labels.single { it.contains(matrix.failed.destination.id) }
+            }
+        }
+        val prompts = mutableListOf<String>()
+        val original =
+            TestDialogManager.setTestDialog { message ->
+                prompts += message
+                Messages.NO
+            }
+        try {
+            val suite = testCandidate(matrix.target, test = selected.copy(suite = true))
+            interact { testActions.contextual("test.run-suite", suite) }
+        } finally {
+            TestDialogManager.setTestDialog(original)
+        }
+        assertEquals(cases.map { "${it.suite} · ${it.id}" }, prompts.map { it.lines()[1] })
+        for (prompt in prompts) {
+            assertTrue(prompt.contains(checkNotNull(matrix.failed.build).identity))
+            assertTrue(prompt.contains(matrix.failed.destination.id))
+        }
+    }
+
+    fun testCancellingTestDiscoverySourceDoesNotRequestAnyTestReview() {
+        val matrix = retainedDistanceMatrix()
+        val opened = activateMatrixTarget(matrix)
+        select("Sarga Test Discovery Source", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            assertTrue(labels.any { it.endsWith(checkNotNull(matrix.failed.build).uri.toString()) })
+            labels.single { it == "Project tests" }
+        }
+        val reject = TestDialogManager.setTestDialog { message -> error("Unexpected test approval: $message") }
+        try {
+            interact { testActions.run(opened) }
+        } finally {
+            TestDialogManager.setTestDialog(reject)
+        }
+    }
+
+    private fun activateMatrixTarget(matrix: RetainedDistanceMatrix): VirtualFile {
+        val root = matrix.target.workspace.root
+        val snapshot = interact { requests.read { it.openProject(OpenProject(root)) } }
+        project.service<IntellijAdapter>().projectChanged(
+            ProjectChange(root, snapshot.copy(active = matrix.target), false),
+        )
+        UIUtil.dispatchAllInvocationEvents()
+        return checkNotNull(VfsUtil.findFile(Path.of(root), true))
+    }
 
     private fun reviewedDistanceCase(matrix: RetainedDistanceMatrix): IntellijActionCandidate {
         val build = checkNotNull(matrix.failed.build)

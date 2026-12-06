@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import com.google.gson.JsonParser
@@ -10,6 +11,7 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.vfs.VfsUtil
@@ -304,6 +306,168 @@ internal class IntellijStoryboardGalleryTest : IntellijSdkPlatformTestCase() {
         assertTrue(locations.all { it >= 0 })
         assertEquals(locations.sorted(), locations)
     }
+
+    fun testContextualOpenUsesTheBoardAndKeepsItsWholeBoardActions() {
+        val (snapshot, board) = liveArrival()
+        val scope = IntellijActionScope(snapshot.workspace, null, null, null, null)
+        withWindow { window ->
+            interact { storyboards.contextual("storyboard.open", scope, storyboardChoice(board)) }
+            assertEquals(board.title, window.contentManager.selectedContent?.displayName)
+            val root = tree(window).model.root as DefaultMutableTreeNode
+            val selected = selectedItem(tree(window))
+            assertSame(root.userObject, selected)
+            assertTrue(
+                selected.actions.keys.containsAll(listOf("Open Source", "Storyboard Production", "View Results")),
+            )
+            assertFalse(selected.actions.containsKey("Open Selected Shot"))
+            assertTrue(details(window).text.contains(board.revision))
+        }
+    }
+
+    fun testProjectGalleryFromTheAuthoredFileUsesTheOwningWorkspace() {
+        val (snapshot, board) = liveArrival()
+        val source = Path.of(checkNotNull(board.sdkIdentity?.source))
+        VfsRootAccess.allowRootAccess(testRootDisposable, Path.of(snapshot.workspace.root).toString())
+        val file = checkNotNull(VfsUtil.findFile(source, true))
+        project.service<IntellijAdapter>().projectChanged(ProjectChange(snapshot.workspace.root, snapshot, false))
+        UIUtil.dispatchAllInvocationEvents()
+
+        withWindow { window ->
+            interact { storyboards.gallery(file) }
+            val selected = selectedItem(tree(window))
+            assertEquals("Sarga Storyboards", window.contentManager.selectedContent?.displayName)
+            assertTrue(selected.label.contains(board.title))
+            assertTrue(details(window).text.contains(snapshot.workspace.root.toASCIIString()))
+        }
+    }
+
+    fun testGalleryWithForeignSourceDoesNotSilentlyChooseTheCurrentBoard() {
+        val (snapshot, board) = liveArrival()
+        val foreign = snapshot.workspace.root.resolve("storyboards/Departure.sarga")
+        withWindow { window ->
+            interact { storyboards.gallery(snapshot.workspace, source = foreign) }
+            assertEquals("Sarga Storyboards", window.contentManager.selectedContent?.displayName)
+            val outline = tree(window).model.root as DefaultMutableTreeNode
+            assertEquals(0, outline.childCount)
+            val summary = details(window).text
+            assertFalse(summary.contains(board.revision))
+            assertTrue(summary.contains("Sarga reported no storyboards for this selection."))
+        }
+    }
+
+    fun testShotOutlineOpensOnlyTheSelectedPickupWithItsOwnActions() {
+        val (_, board) = liveArrival()
+        val pickup = board.shots.single { it.id == "arrival-pickup" }
+        withWindow { window ->
+            interact { storyboards.open(board.board, expectedRevision = board.revision) }
+            val outline = tree(window)
+            val shotNode =
+                selectTreeItem(outline, listOfNotNull(pickup.title, pickup.id, pickup.panelId).joinToString(" · "))
+            val item = shotNode.userObject as IntellijStoryboardItem
+            interact { item.actions.getValue("Open Selected Shot")() }
+
+            assertEquals(pickup.title, window.contentManager.selectedContent?.displayName)
+            val selected = selectedItem(tree(window))
+            assertEquals(item.label, selected.label)
+            assertTrue(selected.details.contains("Reading order ${pickup.position}"))
+            assertTrue(selected.actions.containsKey("Storyboard Production"))
+        }
+    }
+
+    fun testBoardSourceActionOpensTheExactPublishedSource() {
+        val (snapshot, board) = liveArrival()
+        val uri = checkNotNull(board.sdkIdentity?.source)
+        val file = checkNotNull(VfsUtil.findFile(Path.of(uri), true))
+        VfsRootAccess.allowRootAccess(testRootDisposable, Path.of(snapshot.workspace.root).toString())
+        val editors = FileEditorManager.getInstance(project)
+        val alreadyOpen = editors.isFileOpen(file)
+        withWindow { window ->
+            interact { storyboards.open(board.board, expectedRevision = board.revision) }
+            val source = selectedItem(tree(window)).actions.getValue("Open Source")
+            val previous = Files.readAllBytes(Path.of(uri))
+            try {
+                interact { source() }
+                assertTrue(editors.isFileOpen(file))
+                assertTrue(previous.contentEquals(Files.readAllBytes(Path.of(uri))))
+            } finally {
+                if (!alreadyOpen) editors.closeFile(file)
+            }
+        }
+    }
+
+    fun testWholeBoardWithoutPlaybackDoesNotOfferSavedMediaForAnUnpinnedCover() {
+        val (_, board) = liveArrival()
+        assertTrue(IntellijStoryboardPlayback.attachments(board, null).isEmpty())
+        assertNotNull(board.thumbnail)
+        withWindow { window ->
+            interact { storyboards.open(board.board) }
+            val selected = selectedItem(tree(window))
+            assertEquals(board.thumbnail, selected.cover)
+            assertFalse(selected.actions.containsKey("Preview Saved Media"))
+            assertTrue(selected.actions.containsKey("View Results"))
+        }
+    }
+
+    fun testPickupWithoutProductionPrerequisiteReportsTheExactSdkReason() {
+        val (_, board) = liveArrival()
+        val pickup = board.shots.single { it.id == "arrival-pickup" }
+        val choices = productionActions(board, pickup.id)
+        assertTrue(choices.none { it.prerequisites.isEmpty() })
+        val message =
+            choices
+                .flatMap { it.prerequisites }
+                .joinToString("\n") { it.description() }
+                .ifBlank { "The installed SDK has no production action for this storyboard selection." }
+
+        val review =
+            TestDialogManager.setTestDialog { error("Unavailable production must not request approval.") }
+        try {
+            storyboardFailure(message) { storyboards.chooseProduction(board, pickup.id) }
+        } finally {
+            TestDialogManager.setTestDialog(review)
+        }
+    }
+
+    fun testProductionRejectsADeletedShotBeforeReadingItsActions() {
+        val (_, board) = liveArrival()
+        storyboardFailure("The selected shot is no longer in this board.") {
+            storyboards.chooseProduction(board, "removed-pickup")
+        }
+    }
+
+    fun testArchivedUnrealProductionReportsTheSdkStageDiagnosticBeforeReview() {
+        val (_, board) = liveArrival()
+        val shot = board.shots.single { it.id == "arrival" }
+        val unexpected = TestDialogManager.setTestDialog { error("A stale stage cannot request production approval.") }
+        try {
+            storyboardFailure(
+                "STORYBOARD_PRODUCTION_STALE: The Unreal stage does not match the reviewed board, scope, or format.",
+            ) {
+                storyboards.chooseProduction(board, shot.id)
+            }
+        } finally {
+            TestDialogManager.setTestDialog(unexpected)
+        }
+    }
+
+    fun testPickupResultsDoNotTreatAnUnpublishedImageAsASavedReceipt() {
+        val (_, board) = liveArrival()
+        val pickup = board.shots.single { it.id == "arrival-pickup" }
+        assertTrue(pickup.media.none { it.receiptId != null })
+        withWindow { window ->
+            interact { storyboards.open(board.board, pickup.id) }
+            interact { selectedItem(tree(window)).actions.getValue("View Results")() }
+            assertEquals("Storyboard Results", window.contentManager.selectedContent?.displayName)
+            assertTrue(details(window).text.contains("Entry · ${pickup.id}"))
+            assertTrue(details(window).text.contains("Sarga returned no results for this selection."))
+        }
+    }
+
+    private fun productionActions(
+        board: StoryboardView,
+        shot: String?,
+    ): List<StoryboardAction> =
+        interact { requests.query(StoryboardActionQuery(board.board, shot), SargaWorkflowServer::storyboardActions) }
 
     private val storyboards get() = project.service<IntellijStoryboards>()
 

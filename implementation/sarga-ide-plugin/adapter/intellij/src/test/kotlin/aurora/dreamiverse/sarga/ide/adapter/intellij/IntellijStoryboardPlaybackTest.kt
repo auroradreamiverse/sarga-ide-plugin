@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRange
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaTimebase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
@@ -10,6 +11,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
+import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.components.JBLabel
@@ -27,6 +29,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.swing.ImageIcon
+import javax.swing.JSlider
 import javax.swing.tree.DefaultMutableTreeNode
 
 internal class IntellijStoryboardPlaybackTest : IntellijSdkPlatformTestCase() {
@@ -184,6 +187,92 @@ internal class IntellijStoryboardPlaybackTest : IntellijSdkPlatformTestCase() {
         assertFalse(clock.available(first.endExclusive))
         assertEquals(afterGap.start, clock.atSeconds(2 * clock.secondsPerUnit))
         assertEquals("00:00:00.041", clock.timecode(first.endExclusive))
+    }
+
+    fun testWholeBoardMediaPickerListsTheTwoExactSavedSequencesAndAllowsCancellation() {
+        val evidence = environmentPath("SARGA_INTELLIJ_PLAYBACK_EVIDENCE")
+        val (_, board) = savedArrival(evidence)
+        val expected = arrivalReceiptIds(evidence)
+        val storyboards = project.service<IntellijStoryboards>()
+        withWindow { window ->
+            interact { storyboards.open(board.board, expectedRevision = board.revision) }
+            val before = window.contentManager.selectedContent
+            val whole = selectedStoryboard(window)
+            select("Saved Storyboard Media", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(expected, expected.filter { id -> labels.count { id in it } == 1 }.toSet())
+                labels.single { expected.first() in it }
+            }
+            interact { whole.actions.getValue("Preview Saved Media")() }
+            assertSame(before, window.contentManager.selectedContent)
+        }
+    }
+
+    fun testStaleFrameDigestDoesNotPlayAnUnrelatedReceiptForTheSameShot() {
+        val evidence = environmentPath("SARGA_INTELLIJ_PLAYBACK_EVIDENCE")
+        val (_, board) = savedArrival(evidence)
+        val shot = board.shots.single { it.id == "arrival" }
+        val attached = IntellijStoryboardPlayback.attachments(board, shot).first()
+        val previous = attached.source.copy(identity = "superseded-saved-frame-digest")
+        val stalePin = attached.evidence.copy(content = attached.evidence.content.copy(digest = previous.identity))
+        val staleShot = shot.copy(media = listOf(previous), savedPreviews = listOf(stalePin))
+        val altered = board.copy(shots = listOf(staleShot))
+
+        withWindow { window ->
+            val playback = IntellijStoryboardPlayback(requests, project.service())
+            interact { playback.open(altered, staleShot, chooseMedia = true) }
+            val content = checkNotNull(window.contentManager.selectedContent)
+            assertEquals(shot.title, content.displayName)
+            assertNull(UIUtil.findComponentOfType(content.component, JSlider::class.java))
+            assertTrue(notes(window).contains(checkNotNull(previous.receiptId)))
+            assertTrue(notes(window).contains("Shot · ${shot.id}"))
+        }
+    }
+
+    fun testAFrameRequestOutsideTheSavedRangeNeverOpensAnotherMember() {
+        val evidence = environmentPath("SARGA_INTELLIJ_PLAYBACK_EVIDENCE")
+        val (_, board) = savedArrival(evidence)
+        val shot = board.shots.single { it.id == "arrival" }
+        val attachment = IntellijStoryboardPlayback.attachments(board, shot).first()
+        val published = wire(evidence.resolve("03-media.query.jsonl")).getAsJsonObject("result")
+        val item = published.getAsJsonArray("items").single().asJsonObject
+        val timebase = decode<MediaTimebase>(item.get("timebase"))
+        val range = decode<MediaRange>(item.getAsJsonArray("availableRanges").single())
+        val clock = checkNotNull(IntellijPlaybackClock.create(timebase, listOf(range)))
+        val request =
+            MediaRequest(
+                checkNotNull(attachment.source.target ?: board.board.target),
+                attachment.source,
+                "beauty",
+                null,
+                null,
+                null,
+                null,
+                profile = attachment.evidence.profileId,
+            )
+        val track = IntellijStoryboardFrameSource(request, clock, null, null, null)
+        val media = IntellijMediaViews(requests, project.service())
+        for (frame in listOf(range.start - 1, range.endExclusive)) {
+            val failure = interact { runCatching { media.savedStoryboardFrame(track, frame) }.exceptionOrNull() }
+            assertEquals("Frame $frame is outside the saved intervals.", failure?.message)
+        }
+    }
+
+    fun testLinkedAnimaticKeepsTheVerifiedSourceInsteadOfSelectingTheCutscene() {
+        val evidence = environmentPath("SARGA_INTELLIJ_PLAYBACK_EVIDENCE")
+        val (_, board) = savedArrival(evidence)
+        val shot = board.shots.single { it.id == "arrival" }
+        val frame = wire(evidence.resolve("04-media.frames.open.jsonl")).getAsJsonObject("result")
+        val animaticId = frame.getAsJsonObject("bundle").get("receiptId").asString
+        val selected = shot.media.single { it.receiptId == animaticId }
+        val storyboards = project.service<IntellijStoryboards>()
+        withWindow { window ->
+            interact { storyboards.open(board.board, shot.id, board.revision) }
+            val media = selectedStoryboard(window).children.single { it.details.contains(selected.identity) }
+            interact { media.actions.getValue("Open Linked Media")() }
+            assertEquals(listOf(selected), resultRefs(window))
+            assertEquals("Storyboard Linked Result", window.contentManager.selectedContent?.displayName)
+            assertTrue(notes(window).contains(shot.id))
+        }
     }
 
     private suspend fun playerLabel(

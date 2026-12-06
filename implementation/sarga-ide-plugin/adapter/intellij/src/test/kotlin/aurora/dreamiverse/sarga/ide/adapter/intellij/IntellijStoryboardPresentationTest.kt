@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedStoryboardPreview
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardClock
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardCuePosition
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardPreviewContent
@@ -11,6 +12,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTickRang
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTiming
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTimingSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
@@ -226,6 +229,135 @@ internal class IntellijStoryboardPresentationTest : IntellijSdkPlatformTestCase(
             assertNull(views.storyboardImage(source))
         }
     }
+
+    fun testSelectedStaticSheetStaysAttachedToTheReviewedShot() =
+        withWindow { window ->
+            val sameShot = png("arrival-review.png", 30, 18)
+            val anotherShot = png("departure-review.png", 40, 20)
+            val entrance =
+                shot("entrance", "Beacon entrance", 8, 10).copy(
+                    media = listOf(sameShot),
+                    savedPreviews = listOf(pin(sameShot, "animatic")),
+                )
+            val departure = shot("departure", "Departure", 12, 14).copy(media = listOf(anotherShot))
+            val current =
+                board(
+                    listOf(entrance, departure),
+                    timing,
+                ).let { it.copy(board = it.board.copy(target = target())) }
+            interact { playback.open(current, entrance, chooseMedia = true) }
+            val panel = selected(window, entrance.title)
+            val summary = component<JBTextArea>(panel)
+            assertTrue(summary.text.contains("Select a saved sheet or a supported media track."))
+            assertTrue(summary.text.contains(sameShot.uri.toASCIIString()))
+            assertFalse(summary.text.contains(anotherShot.uri.toASCIIString()))
+            val root = component<Tree>(panel).model.root as DefaultMutableTreeNode
+            assertEquals(listOf("arrival-review.png"), children(root))
+        }
+
+    fun testVerifiedStaticSheetWithoutAnOwningTargetRemainsReadable() =
+        withWindow { window ->
+            val image = png("unbound-board-sheet.png", 20, 12)
+            val entrance =
+                shot("entrance", "Beacon entrance", 8, 10).copy(
+                    media = listOf(image),
+                    savedPreviews = listOf(pin(image, "image-review")),
+                )
+            val current = board(listOf(entrance), timing)
+            interact { playback.open(current, entrance, chooseMedia = true) }
+            val panel = selected(window, entrance.title)
+            assertNull(UIUtil.findComponentOfType(panel, JSlider::class.java))
+            assertTrue(component<JBTextArea>(panel).text.contains(image.uri.toASCIIString()))
+            assertEquals(
+                listOf("unbound-board-sheet.png"),
+                children(component<Tree>(panel).model.root as DefaultMutableTreeNode),
+            )
+        }
+
+    fun testPreviewPickerOmitsAStaleRevisionAndKeepsTheCurrentSheet() =
+        withWindow { window ->
+            val exact = png("arrival-current.png", 31, 16)
+            val stale = png("arrival-previous.png", 26, 19)
+            val entrance =
+                shot("entrance", "Beacon entrance", 8, 10).copy(
+                    media = listOf(exact),
+                    savedPreviews =
+                        listOf(
+                            pin(exact, "animatic"),
+                            pin(stale, "old-cut").copy(boardRevision = "arrival-r8"),
+                        ),
+                )
+            val current = board(listOf(entrance), timing).let { it.copy(board = it.board.copy(target = target())) }
+            interact { playback.open(current, entrance, chooseMedia = true) }
+            val text = component<JBTextArea>(selected(window, entrance.title)).text
+            assertTrue(text.contains(exact.uri.toASCIIString()))
+            assertFalse(text.contains(stale.uri.toASCIIString()))
+            assertFalse(text.contains("No current playable media was published"))
+        }
+
+    fun testUnlistedBoardCoverStaysASeparateSheetFromTheShotPreview() =
+        withWindow { window ->
+            val cover = png("board-cover.png", 33, 15)
+            val sheet = png("prologue-sheet.png", 20, 15)
+            val entrance =
+                shot("entrance", "Beacon entrance", 8, 10).copy(
+                    media = listOf(sheet),
+                    savedPreviews = listOf(pin(sheet, "animatic")),
+                )
+            val current =
+                board(listOf(entrance), timing).let {
+                    it.copy(board = it.board.copy(target = target()), thumbnail = cover)
+                }
+            interact { playback.open(current, null, chooseMedia = true) }
+            val panel = selected(window, current.title)
+            val root = component<Tree>(panel).model.root as DefaultMutableTreeNode
+            assertEquals(listOf("prologue-sheet.png", "board-cover.png"), children(root))
+            component<Tree>(panel).setSelectionRow(2)
+            val details = component<JBTextArea>(panel).text
+            assertTrue(details.contains(cover.identity))
+        }
+
+    fun testSelectedTimelineMarkerWithoutRangeStartsAtFirstPublishedTick() =
+        withWindow { window ->
+            val incomplete = shot("entrance", "Pending entrance", 4, 8).copy(resolvedRange = null)
+            val complete = shot("end", "Published departure", 36, 39)
+            val current = board(listOf(incomplete, complete), timing)
+            interact { playback.open(current, incomplete, chooseMedia = false) }
+            val panel = selected(window, "Arrival Timeline") as IntellijStoryboardPlayer
+            val marker = component<JComboBox<*>>(panel)
+            assertEquals(1, marker.itemCount)
+            assertEquals("Published departure · end", marker.selectedItem.toString())
+            assertTrue(label(panel, "Timecode").text.endsWith("ticks 36"))
+        }
+
+    fun testTimelineRevisitingThePublishedCoverRestoresOnlyThatShotsPreview() =
+        withWindow { window ->
+            val first = png("arrival-entrance.png", 36, 20)
+            val second = png("departure-cover.png", 44, 20)
+            val entrance = shot("entrance", "Beacon entrance", 8, 11).copy(media = listOf(first))
+            val end = shot("end", "Departure", 12, 15).copy(media = listOf(second))
+            interact { playback.open(board(listOf(entrance, end), timing), entrance, chooseMedia = false) }
+            val panel = selected(window, "Arrival Timeline") as IntellijStoryboardPlayer
+            val markers = component<JComboBox<*>>(panel)
+            val icon = label(panel, "Saved storyboard frame")
+            awaitPresentation { (icon.icon as? ImageIcon)?.description == Path.of(first.uri).toString() }
+            val entranceImage = icon.icon
+            markers.selectedIndex = 1
+            awaitPresentation { (icon.icon as? ImageIcon)?.description == Path.of(second.uri).toString() }
+            markers.selectedIndex = 0
+            awaitPresentation { icon.icon === entranceImage }
+            assertTrue(label(panel, "Timecode").text.endsWith("ticks 8"))
+        }
+
+    private fun target(): TargetRef =
+        TargetRef(
+            WorkspaceRef("course", boardSource.uri.resolve(".."), 9),
+            ":course",
+            "storyboard",
+            "installed",
+            "arrival-board-r9",
+            SourceDialect.KOTLIN,
+        )
 
     private fun board(
         shots: List<StoryboardShot>,
