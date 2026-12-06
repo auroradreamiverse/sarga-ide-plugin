@@ -54,6 +54,64 @@ class SdkRetainedTestMatrixTest {
         assertEquals(fixture.build.receiptId, sdkIdeText(wire.payload(5), "buildReceiptId"))
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun opensTheExactRetainedCellAndKeepsItsPublishedEligibility(retryable: Boolean) {
+        val page = if (retryable) fixture.first else fixture.next
+        val id = sdkIdeText(page.items("cells").single(), "cellId")
+        wire.respond("receipts.open", fixture.matrixReply)
+        wire.respond("tests.matrices.open", page)
+        wire.respond("receipts.open", fixture.buildReply)
+        fixture.currentBuild()
+
+        val retained = value(fixture.testing.retainedCell(fixture.matrix, id))
+
+        assertEquals(id, retained.result.native?.cellId)
+        assertEquals(fixture.build, retained.result.build)
+        assertEquals(retryable, retained.retryEligible)
+        assertEquals(id, sdkIdeText(wire.payload(1), "cellId"))
+        assertFalse(wire.payload(1).has("cursor"))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["foreign cell", "malformed eligibility", "extra cell"])
+    fun refusesAnInconsistentExactCellReply(field: String) {
+        val page = fixture.first
+        val cell = page.items("cells").single() as ObjectNode
+        val id = sdkIdeText(cell, "cellId")
+        when (field) {
+            "foreign cell" -> cell.put("cellId", "a-cell-from-another-run")
+            "malformed eligibility" -> cell.put("retryEligible", "true")
+            "extra cell" -> page.withArray("cells").add(fixture.next.items("cells").single())
+        }
+        wire.respond("receipts.open", fixture.matrixReply)
+        wire.respond("tests.matrices.open", page)
+
+        assertEquals("testing.matrix", failure(fixture.testing.retainedCell(fixture.matrix, id)))
+        assertEquals(2L, wire.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun preservesTheSdkDiagnosticWhenTheExactCellOrItsBuildExpires(buildExpired: Boolean) {
+        val page = fixture.first
+        val id = sdkIdeText(page.items("cells").single(), "cellId")
+        wire.respond("receipts.open", fixture.matrixReply)
+        val diagnostic =
+            if (buildExpired) {
+                wire.respond("tests.matrices.open", page)
+                val code = "TEST_BUILD_CHANGED"
+                wire.fail("receipts.open", code)
+                code
+            } else {
+                val code = "TEST_MATRIX_STALE"
+                wire.fail("tests.matrices.open", code)
+                code
+            }
+
+        assertEquals(diagnostic, failure(fixture.testing.retainedCell(fixture.matrix, id)))
+    }
+
     @Test
     fun restoresTheNativeMatrixIdentityFromTheVerifiedReceiptWhenTheEditorOnlyHasTheReceiptId() {
         fixture.archived()
