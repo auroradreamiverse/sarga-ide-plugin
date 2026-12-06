@@ -172,6 +172,31 @@ class RetainedRuntimeContractsTest {
         assertTrue(stop.sources.isEmpty())
     }
 
+    @Test
+    fun distinguishesNativeFrameScopesAndGeneratedSourceAtTheCourseStop() {
+        val scopes =
+            arrayOf(DebugScope("524288", "Locals", "locals", "1"), DebugScope("524288", "Globals", "Globals", "2"))
+        val restoredScopes = wire.fromJson(wire.toJson(scopes), Array<DebugScope>::class.java)
+        val locals = restoredScopes.single { it.name == "Locals" }
+        val globals = restoredScopes.single { it.name == "Globals" }
+        assertEquals("524288", locals.frameId)
+        assertEquals(locals.frameId, globals.frameId)
+        assertEquals("locals", locals.category)
+        assertEquals("1", locals.reference)
+        assertEquals("2", globals.reference)
+        val evidence =
+            DebugSourceEvidence("139afc19-d4c1-429a-b560-b043672a31a7", "92774", null, 20, 20, null, null, null)
+        val restored = wire.fromJson(wire.toJson(evidence), DebugSourceEvidence::class.java)
+        assertEquals(evidence.unitId, restored.unitId)
+        assertEquals("92774", restored.nativeInputId)
+        assertEquals(20, restored.firstLine)
+        assertEquals(20, restored.lastLine)
+        assertNull(restored.generatedDigest)
+        assertNull(restored.authoredFile)
+        assertNull(restored.authoredLine)
+        assertNull(restored.authoredColumn)
+    }
+
     // Evidence from the SDK's retained Course Insights inspection and receipt.
     private fun courseRun(): RunRef {
         val nativeId = "95195c79-7440-4967-a3c2-12f61f1fa6b6"

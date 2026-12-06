@@ -101,6 +101,30 @@ class SourceSelectionContractsTest {
         assertNull(generate.diagnosticId)
     }
 
+    @Test
+    fun keepsTheNativeGenerateMembersCandidateOnItsExactAuthoredClass() {
+        val text = "package example\n\ninterface Lighting { fun shade(): Int }\nclass DefaultLighting : Lighting {\n}\n"
+        val source = Files.writeString(root.resolve("Members.sarga"), text)
+        val candidate =
+            EditorEditCandidate(
+                "generateMembers",
+                "ffbb194949357f16d1ed3270860a960ce5ad1244147bf37551e5821e92ddfa27",
+                "shade",
+                SourceSpan(source.toUri(), 1, Range(63, 78)),
+                "c03aca8b7562d3ec33342fba626fca625a4d4cb3dbfd0968a4e4f8a8023f4727",
+            )
+        val restored = wire.fromJson(wire.toJson(candidate), EditorEditCandidate::class.java)
+        val selection =
+            roundTrip(EditorActionSelection(typeSymbolId = restored.symbolId, memberIds = listOf(restored.id)))
+        assertEquals("generateMembers", restored.kind)
+        assertEquals("shade", restored.label)
+        assertEquals(source, Path.of(restored.source.uri))
+        assertEquals(1L, restored.source.revision)
+        assertEquals("DefaultLighting", text.substring(restored.source.range.start, restored.source.range.end))
+        assertEquals(restored.symbolId, selection.typeSymbolId)
+        assertEquals(listOf(restored.id), selection.memberIds)
+    }
+
     private fun roundTrip(value: EditorActionSelection): EditorActionSelection =
         wire.fromJson(wire.toJson(value), EditorActionSelection::class.java)
 }
