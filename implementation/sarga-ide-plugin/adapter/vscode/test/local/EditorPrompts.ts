@@ -59,8 +59,8 @@ function prompt(kind: PromptKind, options: PromptOptions, choices: readonly Choi
     });
 }
 
-export async function until<T>(check: () => T | undefined, description: string): Promise<T> {
-    const deadline = Date.now() + 3000;
+export async function until<T>(check: () => T | undefined, description: string, timeout = 3000): Promise<T> {
+    const deadline = Date.now() + timeout;
     do {
         const found = check();
         if (found !== undefined) return found;
@@ -69,9 +69,9 @@ export async function until<T>(check: () => T | undefined, description: string):
     throw new Error(`Timed out waiting for ${description}. Pending prompts: ${pending.map(item => item.title).join(", ")}`);
 }
 
-function find(kind: PromptKind, title?: string): Promise<Prompt> {
+function find(kind: PromptKind, title?: string, timeout?: number): Promise<Prompt> {
     return until(() => pending.find(item => item.kind === kind && (title === undefined || item.title === title)),
-        `${kind} ${title ?? ""}`);
+        `${kind} ${title ?? ""}`, timeout);
 }
 
 function matches(item: Choice, label: string): boolean {
@@ -86,8 +86,8 @@ export async function chooseQuickPickItem(_port: string, title: string | undefin
     else item.finish(choice);
 }
 
-export async function chooseDialogButton(_port: string, title: string, label: string): Promise<void> {
-    const item = await find("dialog", title);
+export async function chooseDialogButton(_port: string, title: string, label: string, timeout?: number): Promise<void> {
+    const item = await find("dialog", title, timeout);
     if (label === "Cancel") item.finish();
     else {
         assert.ok(item.choices.includes(label), `Missing ${label} in ${title}`);
@@ -116,8 +116,8 @@ export async function assertInputValidation(_port: string, title: string, messag
     assert.ok(typeof text === "string" && text.includes(message), `Expected ${message}; got ${String(text)}`);
 }
 
-export async function assertDialog(_port: string, title: string, detail: string): Promise<void> {
-    const item = await find("dialog", title);
+export async function assertDialog(_port: string, title: string, detail: string, timeout?: number): Promise<void> {
+    const item = await find("dialog", title, timeout);
     assert.ok(item.detail?.includes(detail), `Missing ${detail} in ${item.detail}`);
 }
 

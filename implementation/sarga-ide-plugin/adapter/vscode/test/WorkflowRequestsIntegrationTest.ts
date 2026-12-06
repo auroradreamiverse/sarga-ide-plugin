@@ -9,6 +9,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { CancellationToken, CancellationTokenSource, createMessageConnection, type MessageConnection } from "vscode-jsonrpc/node";
+import { URI } from "vscode-uri";
 import type { CallHierarchyIncomingCall, CallHierarchyItem, Position, Range, WorkspaceEdit } from "vscode-languageclient/node";
 import type { ActionContextResult, ActionContextSelection, ActionSource, PreparedActionContext, SourceEditContext, SourceEditSelection } from "../src/ActionContextProtocol";
 import { ProjectTreeInventory } from "../src/ProjectTreeInventory";
@@ -16,6 +17,8 @@ import { pinRunSource, runEntries, sourceDigest } from "../src/RunEntrySelection
 import type { ActionGrant, BuildAction, Diagnostic, ProjectSnapshot, ScaffoldPlan, ScaffoldRequest, ScaffoldStarter, ScaffoldStarterQuery, TargetRef } from "../src/SargaProtocol";
 import { requestWorkflow } from "../src/WorkflowRequests";
 import { javaFixture, memberFixture, moveDestinationFixture, peerFixture, refactorFixture, reviewFixture } from "./AuthoringFixtures";
+import { assertDialog, chooseDialogButton, chooseQuickPickItem, fillInputBox, until } from "./local/EditorPrompts";
+import { registerEditorHost } from "./local/registerEditorHost";
 
 let sandbox: string;
 let kotlin: string;
@@ -358,6 +361,161 @@ test("previews Kotlin refactors against the exact source, symbol and open destin
     } finally {
         await closeDocuments(refactor.source, destination, members);
     }
+});
+
+test("applies reviewed imports and refactors through the adapter using the installed SDK", {
+    skip: !installedSdk && "Set SARGA_SDK_EXECUTABLE to the installed SDK launcher.",
+    timeout: 60000,
+}, async () => {
+    registerEditorHost();
+    const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
+    const { VsCodeSourceActions } = require("../src/VsCodeSourceActions") as typeof import("../src/VsCodeSourceActions");
+    const scene = await authoringProject("Source Action Reviews", "kotlin", "example/Refactor.sarga", "example.Refactor", refactorFixture);
+    const destination = await openKotlinFixture(scene.root, "Destination.sarga", moveDestinationFixture);
+    const members = await openKotlinFixture(scene.root, "Members.sarga", memberFixture);
+    const imports = await authoringProject("Adapter Import Review", "kotlin", "example/Review.sarga", "example.Review", reviewFixture);
+    editor.resetEditor(URI.file(scene.root));
+    const project = await open(scene.root);
+    const actions = new Map(new VsCodeSourceActions({
+        read: (method, input, token) => requestWorkflow(connection, method, input, ignoreDiagnostics, token),
+    }, {
+        projectFor: async () => ({ root: project.workspace.root, project, needsImport: false, diagnostics: [] }),
+    }).handlers());
+    const local = "node-editor";
+    const sdkReviewTimeout = 12_000;
+    const openEditor = async (source: ActionSource) => {
+        const document = await editor.workspace.openTextDocument(URI.parse(source.uri));
+        await editor.window.showTextDocument(document);
+        return document;
+    };
+    const invoke = async (id: string, label: string, source: ActionSource, selection: string, atLast = false) => {
+        const document = await openEditor(source);
+        const offset = atLast ? document.getText().lastIndexOf(selection) : document.getText().indexOf(selection);
+        assert.ok(offset >= 0);
+        editor.selectRange(new editor.Range(document.positionAt(offset), document.positionAt(offset + selection.length)));
+        const selected = { ...source, version: document.version, range: { start: offset, end: offset + selection.length } };
+        const target = source.uri === imports.source.uri ? imports.target : scene.target;
+        const handler = actions.get(id);
+        assert.ok(handler);
+        await handler({
+            selection: { workspace: target.workspace, subject: { source: selected } },
+            scope: { workspace: target.workspace, preferredTarget: target },
+            action: { id, label, candidates: [] },
+            candidate: { label, target, requiresGradlePreparation: false },
+        });
+    };
+    const review = (operation: Promise<void>, title: string, detail: string) => Promise.race([
+        assertDialog(local, title, detail, sdkReviewTimeout),
+        operation.then(() => { throw new Error(`The SDK returned no review for ${title}.`); }),
+    ]);
+    try {
+        const importDoc = await openEditor(imports.source);
+        const cancelled = invoke("source.organize-imports", "Organize Imports", imports.source, "");
+        await review(cancelled, "Review Organize Imports", "import java.io.File");
+        await chooseDialogButton(local, "Review Organize Imports", "Cancel");
+        await cancelled;
+        assert.equal(importDoc.getText(), reviewFixture);
+        const remove = invoke("source.organize-imports", "Organize Imports", imports.source, "");
+        await review(remove, "Review Organize Imports", "import java.io.File");
+        await chooseDialogButton(local, "Review Organize Imports", "Apply", sdkReviewTimeout);
+        await remove;
+        assert.doesNotMatch(importDoc.getText(), /import java\.io\.File/u);
+        assert.match(importDoc.getText(), /import java\.net\.URI as Url/u);
+
+        const sourceDoc = await openEditor(scene.source);
+        const create = invoke("source.extract", "Extract", scene.source, "3 + 4");
+        await chooseQuickPickItem(local, "Extract Sarga Declaration", "Variable");
+        await fillInputBox(local, "Name the extracted variable", "totalHeat");
+        await editor.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+        await chooseDialogButton(local, "Review Extract", "Apply", sdkReviewTimeout);
+        await create;
+        assert.match(sourceDoc.getText(), /return totalHeat/u);
+        let current = await changeSource(scene.source, sourceDoc.getText());
+
+        const destDoc = await openEditor(destination);
+        const move = invoke("source.move", "Move", current, "movableShade");
+        await chooseQuickPickItem(local, "Move Sarga Declaration", destDoc.fileName);
+        await review(move, "Review Move", destDoc.fileName);
+        await chooseDialogButton(local, "Review Move", "Apply");
+        await move;
+        assert.doesNotMatch(sourceDoc.getText(), /fun movableShade/u);
+        assert.match(destDoc.getText(), /private fun movableShade\(\) = 9/u);
+        current = await changeSource(current, sourceDoc.getText());
+
+        const inline = invoke("source.inline", "Inline", current, "radius", true);
+        await chooseQuickPickItem(local, "Inline Sarga Symbol", "All uses in scope");
+        await chooseDialogButton(local, "Review Inline", "Apply", sdkReviewTimeout);
+        await inline;
+        assert.match(sourceDoc.getText(), /return \("studio" as kotlin\.String\)/u);
+
+        const memberDoc = await openEditor(members);
+        const generate = invoke("source.generate-members", "Generate Members", members, "DefaultLighting");
+        await chooseQuickPickItem(local, "Generate Sarga Members", "shade", true);
+        await editor.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+        await chooseDialogButton(local, "Review Generate Members", "Apply", sdkReviewTimeout);
+        await generate;
+        assert.match(memberDoc.getText(), /override fun shade\(\): Int/u);
+        assert.equal(await readFile(scene.file, "utf8"), refactorFixture);
+        assert.equal(await readFile(new URL(destination.uri), "utf8"), moveDestinationFixture);
+        assert.equal(await readFile(new URL(members.uri), "utf8"), memberFixture);
+        assert.equal(await readFile(imports.file, "utf8"), reviewFixture);
+    } finally {
+        editor.resetEditor(URI.file(scene.root));
+        await closeDocuments(scene.source, destination, members, imports.source);
+    }
+});
+
+test("binds the production extension to the live language server and clears detached workspaces", async () => {
+    registerEditorHost();
+    const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
+    const { useLanguageConnection } = require("./local/LanguageClientExports") as typeof import("./local/LanguageClientExports");
+    const plugin = require("../src/extension") as typeof import("../src/extension");
+    type EditorContext = Parameters<typeof plugin.activate>[0];
+    type ProjectTree = import("../src/VsCodeProjectTree").VsCodeProjectTree;
+    const [studio, tools] = await Promise.all([project("Adapter Studio", "kotlin"), project("Adapter Tools", "java")]);
+    const studioUri = URI.file(studio);
+    const toolsUri = URI.file(tools);
+    const kotlinFile = URI.file(join(studio, "Studio.sarga"));
+    const javaFile = URI.file(join(tools, "Tools.sarga"));
+    await Promise.all([writeFile(kotlinFile.fsPath, "val light = 3\n"), writeFile(javaFile.fsPath, "class Tools {}\n")]);
+    editor.resetEditor(studioUri);
+    editor.setFolders([studioUri, toolsUri]);
+    const kotlinDoc = await editor.workspace.openTextDocument(kotlinFile);
+    assert.equal(kotlinDoc.languageId, "sarga");
+    const context = {
+        extensionUri: URI.file(process.cwd()),
+        workspaceState: { get: (_name: string, value: unknown) => value, update: async () => {} },
+        asAbsolutePath: (path: string) => join(process.cwd(), path),
+    } as unknown as EditorContext;
+    useLanguageConnection(connection);
+    try {
+        await plugin.activate(context);
+        const tree = editor.registeredTree("sarga.projects") as ProjectTree | undefined;
+        assert.ok(tree);
+        assert.equal(editor.registeredCommand("sarga.importProject"), true);
+        assert.equal(editor.registeredCommand("sarga.pipelineSourceActions"), true);
+        assert.equal(editor.registeredCommand("sarga.debugGame"), true);
+        await open(studio);
+        await open(tools);
+        await until(() => kotlinDoc.languageId === "sarga-kotlin" ? true : undefined, "Kotlin project recognition");
+        const javaDoc = await editor.workspace.openTextDocument(javaFile);
+        await until(() => javaDoc.languageId === "sarga-java" ? true : undefined, "Java project recognition");
+        assert.deepEqual((await tree.getChildren()).map(item => item.label).sort(), ["Adapter Studio", "Adapter Tools"]);
+        editor.setFolders([toolsUri]);
+        await until(() => kotlinDoc.languageId === "sarga" ? true : undefined, "dialect cleared for detached workspace");
+        assert.equal(javaDoc.languageId, "sarga-java");
+        assert.deepEqual((await tree.getChildren()).map(item => item.label), ["Adapter Tools"]);
+        assert.equal(await readFile(kotlinFile.fsPath, "utf8"), "val light = 3\n");
+    } finally {
+        await plugin.deactivate();
+        useLanguageConnection(undefined);
+        editor.resetEditor(studioUri);
+    }
+    assert.equal(editor.registeredTree("sarga.projects"), undefined);
+    assert.equal(editor.registeredCommand("sarga.debugGame"), false);
+    await assert.rejects(plugin.activate(context), /needs a live language-server connection/u);
+    assert.equal(editor.registeredTree("sarga.projects"), undefined);
+    await plugin.deactivate();
 });
 
 async function openKotlinFixture(root: string, name: string, text: string): Promise<ActionSource> {

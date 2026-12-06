@@ -10,29 +10,18 @@ import { CancellationTokenSource, createMessageConnection, Emitter, ProgressType
 import { URI, Utils } from "vscode-uri";
 import type { ActionContextResult, ActionContextSelection, ContextualAction, PreparedActionContext } from "../src/ActionContextProtocol";
 import type { ContextualActionInvocation } from "../src/VsCodeContextualActions";
+import type { MediaView, StoryboardView } from "../src/CreativeProtocol";
 import { OperationPhase } from "../src/SargaProtocol";
 import type { ActionGrant, ArtefactRef, BuildAction, ProjectChange, ProjectSnapshot, RunDestination, TargetModel, TargetRef } from "../src/SargaProtocol";
 import type { SavedRunConfiguration } from "../src/RunEntrySelections";
 import type { PreparedEntryLaunch } from "../src/VsCodeRunDebugViews";
 import { acceptPrompt, assertDialog, assertQuickPickActions, assertWorkbenchNotification, chooseDialogButton, chooseQuickPickItem, fillInputBox } from "./local/EditorPrompts";
+import { registerEditorHost } from "./local/registerEditorHost";
+import { assertWebview } from "./local/EditorWebviews";
 
 // The native editor API is the only substituted host. The scenarios exercise the production
 // adapter classes, actual local files, message framing, the packaged DAP and emitted webview code.
-const registerHooks = (require("node:module") as {
-    registerHooks(hooks: { resolve(specifier: string, context: unknown,
-        next: (specifier: string, context: unknown) => unknown): unknown }): unknown;
-}).registerHooks;
-const fixture = (name: string) => ({ url: pathToFileURL(join(__dirname, "local", `${name}.js`)).href, shortCircuit: true });
-registerHooks({
-    resolve(specifier, context, next) {
-        switch (specifier) {
-            case "vscode": return fixture("EditorApi");
-            case "./WorkbenchSelection": return fixture("WorkbenchControls");
-            case "vscode-languageclient/node": return fixture("LanguageClientExports");
-            default: return next(specifier, context);
-        }
-    },
-});
+registerEditorHost();
 
 const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
 const { verifyCreativeReviews } = require("./verifyCreativeReviews") as typeof import("./verifyCreativeReviews");
@@ -52,6 +41,9 @@ const { VsCodeTargetDetails } = require("../src/VsCodeTargetDetails") as typeof 
 const { VsCodeRunConfigurations } = require("../src/VsCodeRunConfigurations") as typeof import("../src/VsCodeRunConfigurations");
 const { VsCodeContextualActions } = require("../src/VsCodeContextualActions") as typeof import("../src/VsCodeContextualActions");
 const { VsCodeEditReview } = require("../src/VsCodeEditReview") as typeof import("../src/VsCodeEditReview");
+const { ProjectTreeInventory } = require("../src/ProjectTreeInventory") as typeof import("../src/ProjectTreeInventory");
+const { VsCodeProjectTree } = require("../src/VsCodeProjectTree") as typeof import("../src/VsCodeProjectTree");
+const { StoryboardPlayback, playbackTimeline, playbackFrameRequest } = require("../src/StoryboardPlayback") as typeof import("../src/StoryboardPlayback");
 
 const local = "node-editor";
 const adapter = URI.file(process.cwd()) as vscode.Uri;
@@ -102,6 +94,66 @@ test("reviews runtime checkpoints, exact frame scope and saved trace handoffs", 
     await verifyRuntimeCaptureReview(root, local);
 });
 test("reviews creative inputs, lineage, storyboard media and playback", () => verifyCreativeReviews(root, local, adapter));
+
+test("plays a negative storyboard count-in and refuses an image outside the saved bundle", async () => {
+    const ref = target("course");
+    const declared: ArtefactRef = { target: ref, uri: Utils.joinPath(URI.file(directory), "counter").toString(),
+        identity: "count-in-digest", receiptId: "count-in", format: "unreal.storyboard.media" };
+    const outside: ArtefactRef = { target: ref, uri: Utils.joinPath(URI.file(directory), "archive.png").toString(),
+        identity: "other-frame", format: "png" };
+    const good: ArtefactRef = { ...outside, uri: Utils.joinPath(URI.parse(declared.uri), "frame-0000.png").toString() };
+    const timebase = { timelineId: "count-in-clock", unit: "frames", numerator: 1, denominator: 12 };
+    const ranges = [{ unit: "frames", start: -1, endExclusive: 1 }];
+    const media: MediaView = { source: declared, profile: "verified-unreal-editor", kind: "media", timebase, availableRanges: ranges,
+        capabilities: { revision: "desktop-12", available: [], unavailable: {} },
+        metadata: { pass: "main", mediaAvailability: "available" }, diagnostics: [], settings: {}, variants: [] };
+    const board: StoryboardView = { board: { ...declared, format: "sdk-storyboard" }, title: "Count-in and recovery", revision: "v2",
+        diagnostics: [], outputs: [declared], groups: [], shots: [], savedPreviews: [{
+            boardId: "board-course", boardRevision: "v2", entryId: "board-course",
+            content: { uri: declared.uri, digest: declared.identity, receiptId: declared.receiptId, format: declared.format },
+            sourceRefs: [declared.uri], availability: "current", actionRevision: "count-in-reviewed",
+            profileId: "verified-unreal-editor", profileRevision: "12", operationId: "captured", timebase, ranges,
+        }] };
+    const views = new ReadOnlyViews();
+    const seen: (number | undefined)[] = [];
+    const storyboard = new StoryboardPlayback({
+        async read<T>(method: string, value: unknown): Promise<T> {
+            const request = value as { source: ArtefactRef; target: TargetRef; firstFrame?: number; lastFrame?: number };
+            assert.equal(method, "sarga/media/preview");
+            assert.deepEqual(request.source, declared);
+            assert.deepEqual(request.target, ref);
+            assert.equal(request.firstFrame, request.lastFrame);
+            seen.push(request.firstFrame);
+            if (request.firstFrame === undefined) return media as T;
+            const preview = request.firstFrame < 0 ? outside : good;
+            return { ...media, resource: preview.uri, preview } as T;
+        },
+    }, views, Utils.joinPath(URI.parse(adapter.toString()), "out", "src", "webview", "storyboard-player.js") as vscode.Uri);
+    try {
+        const timeline = playbackTimeline(timebase, ranges);
+        assert.ok(timeline);
+        assert.equal(playbackTimeline({ ...timebase, denominator: 0 }, ranges), undefined);
+        assert.equal(playbackTimeline(timebase, [{ ...ranges[0], endExclusive: -1 }]), undefined);
+        assert.equal(playbackFrameRequest({ type: "storyboard.frame.open", request: 1, frame: 9 }, timeline), undefined);
+        await storyboard.open(board, undefined, () => "<h1>Count-in</h1>", [], false);
+        await assertWebview(local, board.title, `document.querySelector('[data-timecode]').value === '-00:00:00.083 · frame -1' &&
+            document.querySelector('[data-status]').textContent === 'Frame -1 is unavailable.'`);
+        await assertWebview(local, board.title, `(() => { document.querySelector('[data-play]').click(); return true; })()`);
+        await assertWebview(local, board.title, `document.querySelector('[data-play]').textContent === 'Play' &&
+            document.querySelector('[data-frame]').alt === 'Frame 0'`);
+        await assertWebview(local, board.title, `(() => {
+            const frame = document.querySelector('[data-frame]');
+            window.dispatchEvent(new MessageEvent('message', { data: { type: 'storyboard.frame.result', request: 1, frame: -1, uri: 'file:///archive.png' } }));
+            return frame.alt === 'Frame 0' && !frame.hidden;
+        })()`);
+        await assertWebview(local, board.title, `(() => {
+            const frame = document.querySelector('[data-frame]');
+            frame.dispatchEvent(new Event('error'));
+            return frame.hidden && document.querySelector('[data-status]').textContent.includes('could not be displayed');
+        })()`);
+        assert.deepEqual(seen, [undefined, -1, 0]);
+    } finally { views.dispose(); }
+});
 
 test("opens only the clicked target's verified dependency and source link", async () => {
     const first = target("lighting");
@@ -244,6 +296,69 @@ test("forwards operation progress and cancellation over real JSON-RPC streams", 
         inStream.destroy();
         out.destroy();
     }
+});
+
+test("refuses untrusted, stale or unavailable Gradle choices before forwarding a prepared action", async () => {
+    const ref = target("course");
+    const sourceFile = Utils.joinPath(URI.file(directory), "Course.sarga");
+    const source = { uri: sourceFile.toString(), revision: 1, range: { start: 5, end: 14 } };
+    const candidate = { label: "Course", target: ref, requiresGradlePreparation: true, preparationFingerprint: "prepare-course" };
+    const action = { id: "build.target", label: "Build Course", candidates: [candidate] };
+    const standalone = { id: "project.resolve-dependencies", label: "Resolve Gradle dependencies", candidates: [candidate] };
+    const selection = { workspace: ref.workspace, subject: { resource: sourceFile.toString() } };
+    const invocation = { selection, scope: { workspace: ref.workspace, source }, candidate, action };
+    const next = { ...ref, workspace: { ...ref.workspace, revision: 2 } };
+    const problem = { code: "gradle.unavailable", severity: "error" as const, message: "Selected profile is unavailable." };
+    const live = { ...candidate, target: next, requiresGradlePreparation: false };
+    const available = { ...live, label: "Development" };
+    const missing = { ...live, label: "Shipping", diagnostic: problem };
+    const refreshed = { scope: { workspace: next.workspace, source }, actions: [{ ...action, candidates: [available, missing] }] };
+    const ready = { target: info(next), context: refreshed, project: project(next), diagnostics: [], reviewRequired: true };
+    let response: PreparedActionContext = ready;
+    let requests = 0;
+    const preparation = new VsCodeActionPreparation({
+        async run<T>(_method: string, input: unknown): Promise<T> {
+            requests++;
+            const { selection: pin } = input as { selection: { context: ActionContextSelection; source: typeof source } };
+            assert.deepEqual(pin.context, selection);
+            assert.deepEqual(pin.source, source);
+            return response as T;
+        },
+    });
+    const review = async (label?: string) => {
+        const prepared = preparation.prepare(invocation);
+        void prepared.catch(() => {});
+        await assertDialog(local, "Prepare Gradle for Build Course?", "Course.sarga · 5–14");
+        await chooseDialogButton(local, "Prepare Gradle for Build Course?", "Approve");
+        if (label) await chooseQuickPickItem(local, "Review Build Course", label);
+        return prepared;
+    };
+    const alreadyCurrent = { ...invocation, candidate: live };
+    assert.equal(await preparation.prepare(alreadyCurrent), alreadyCurrent);
+    await assert.rejects(preparation.prepare({ ...invocation, action: standalone, candidate: undefined }), /Select the target/u);
+    await assert.rejects(preparation.prepare({ ...invocation, candidate: { ...candidate, preparationFingerprint: undefined } }), /fingerprint/u);
+    editor.workspace.isTrusted = false;
+    await assert.rejects(preparation.prepare(invocation), /Trust the workspace/u);
+    editor.workspace.isTrusted = true;
+    assert.equal(requests, 0);
+    await preparation.prepare({ ...invocation, action: standalone, candidate: live });
+    await assertWorkbenchNotification(local, "Gradle dependencies are current");
+    assert.equal(requests, 0);
+
+    response = { ...ready, reviewRequired: false };
+    await assert.rejects(review(), /review this target after Gradle preparation/u);
+    response = { ...ready, context: { ...refreshed, actions: [{ ...action, diagnostic: problem }] } };
+    await assert.rejects(review(), /gradle\.unavailable/u);
+    response = { ...ready, context: { ...refreshed, actions: [{ ...action, candidates: [{ ...available, target: ref }] }] } };
+    await assert.rejects(review(), /no current choice/u);
+    response = ready;
+    await assert.rejects(review("Shipping"), /Selected profile is unavailable/u);
+    assert.deepEqual((await review("Development"))?.candidate, available);
+    const resolve = preparation.prepare({ ...invocation, action: standalone });
+    await chooseDialogButton(local, "Resolve Gradle dependencies for the selected target?", "Approve");
+    assert.equal(await resolve, undefined);
+    await assertWorkbenchNotification(local, "Resolved Gradle dependencies");
+    assert.equal(requests, 6);
 });
 
 test("reopens a named run on the same destination and requires a new review after its source moves", async () => {
@@ -412,6 +527,96 @@ test("requires a fresh version and an explicit choice before applying multi-file
     await editor.commands.executeCommand("workbench.action.closeActiveEditor");
     assert.throws(() => review.workspaceEdit(), /selected Sarga source changed/u);
     assert.equal(first.getText(), "val beacon = 1\n");
+});
+
+test("keeps loaded inventory pages, errors and refresh scoped to the declaring project", async () => {
+    const course = target("course-editor");
+    const detached = { ...course, workspace: { root: pathToFileURL(join(directory, "Detached")).href, id: "detached", revision: 1 } };
+    const declaredModules = { ":": course.workspace.root, ":props": pathToFileURL(join(directory, "props")).href };
+    const snapshot = { ...project(course), declaredModules, active: course };
+    const changes = new Emitter<ProjectChange>();
+    let response: "page" | "changed" | "repeated" | "error" | "wait" = "page";
+    let unblock!: () => void;
+    const reading = new Promise<void>(resolve => { unblock = resolve; });
+    const inventory = new ProjectTreeInventory({
+        async read<T>(method: string, value: unknown, signal?: vscode.CancellationToken): Promise<T> {
+            assert.equal(method, "sarga/pipelines/list");
+            const scope = value as { target: TargetRef; cursor?: string };
+            assert.deepEqual(scope.target, course);
+            assert.equal(scope.cursor, response === "wait" ? undefined : scope.cursor && "next");
+            if (response === "error") throw new Error("SDK rejected the retained pipeline cursor");
+            if (response === "wait") {
+                assert.ok(signal);
+                unblock();
+                await new Promise<void>(resolve => signal.onCancellationRequested(resolve));
+                assert.equal(signal.isCancellationRequested, true);
+                return { revision: "inventory-1", items: [] } as T;
+            }
+            const last = !!scope.cursor;
+            return { revision: response === "changed" ? "inventory-2" : "inventory-1",
+                next: !last || response === "repeated" ? "next" : undefined,
+                items: last ? [{ id: "detached-pipeline", name: "Imported pipeline" }] :
+                    [{ id: "scenes", name: "Course Scenes", ref: {
+                        target: course, uri: pathToFileURL(join(directory, "scenes.yaml")).href, identity: "declared-scenes", format: "yaml",
+                    } }],
+            } as T;
+        },
+    }, () => [], uri => URI.parse(uri).path);
+    const tree = new VsCodeProjectTree({ onProjectChanged: changes.event }, inventory);
+    tree.bind();
+    const refreshes: (string | undefined)[] = [];
+    const refreshListener = tree.onDidChangeTreeData(item => refreshes.push(item?.label as string | undefined));
+    try {
+        assert.equal(editor.registeredTree("sarga.projects"), tree);
+        changes.fire({ root: course.workspace.root, project: snapshot, diagnostics: [], needsImport: false });
+        changes.fire({ root: detached.workspace.root,
+            diagnostics: [{ code: "MISSING_DIALECT", message: "Choose a project dialect", severity: "error" }], needsImport: true });
+        const [studio, missing] = await tree.getChildren();
+        assert.equal(missing.description, "Project unavailable");
+        assert.equal((await tree.getChildren(missing))[0].tooltip, "MISSING_DIALECT\nChoose a project dialect");
+        const [module, props] = await tree.getChildren(studio);
+        assert.equal(props.resourceUri?.toString(), declaredModules[":props"]);
+        assert.equal((await tree.getChildren(props))[0].label, "No declared targets");
+        const [courseItem] = await tree.getChildren(module);
+        assert.equal(tree.getTreeItem(courseItem).label, "course-editor");
+        assert.match(String(courseItem.description), /Selected/u);
+        assert.equal(courseItem.command?.command, "sarga.selectTarget");
+        const categories = await tree.getChildren(courseItem);
+        const pipelines = categories.find(item => item.label === "Pipelines")!;
+        const runs = categories.find(item => item.label === "Active Runs")!;
+        assert.equal((await tree.getChildren(runs))[0].label, "No active runs");
+        tree.runsChanged(course);
+        assert.equal(refreshes.at(-1), "Active Runs");
+        const [pipeline, next] = await tree.getChildren(pipelines);
+        assert.equal(pipeline.label, "Course Scenes");
+        assert.equal(pipeline.contextValue, "sarga.entry");
+        assert.ok(pipeline.selection.entry?.actionSubject);
+        const [last] = await tree.getChildren(next);
+        assert.equal(last.label, "Imported pipeline");
+        assert.equal(last.contextValue, "sarga.summary");
+        for (const invalid of ["repeated", "changed"] as const) {
+            response = invalid;
+            assert.match(String((await tree.getChildren(next))[0].label), /Refresh Sarga Projects/u);
+        }
+        response = "error";
+        assert.equal((await tree.getChildren(next))[0].label, "SDK rejected the retained pipeline cursor");
+        response = "wait";
+        const pending = tree.getChildren(pipelines);
+        await reading;
+        await editor.commands.executeCommand("sarga.refreshInventory");
+        assert.deepEqual(await pending, []);
+        changes.fire({ root: course.workspace.root, project: { ...snapshot, workspace: { ...course.workspace, revision: 2 },
+            targets: [info({ ...course, workspace: { ...course.workspace, revision: 2 } })] }, diagnostics: [], needsImport: false });
+        assert.deepEqual(await tree.getChildren(pipelines), []);
+        changes.fire({ root: course.workspace.root, diagnostics: [], needsImport: false });
+        assert.deepEqual((await tree.getChildren()).map(item => item.selection.root), [detached.workspace.root]);
+        assert.deepEqual(await tree.getChildren(studio), []);
+    } finally {
+        refreshListener.dispose();
+        tree.dispose();
+        changes.dispose();
+    }
+    assert.equal(editor.registeredTree("sarga.projects"), undefined);
 });
 
 function target(name: string): TargetRef {

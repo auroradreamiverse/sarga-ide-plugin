@@ -23,6 +23,9 @@ export class CancellationError extends Error {}
 export class TreeItem {
     constructor(readonly label: string, readonly collapsibleState = TreeItemCollapsibleState.None) {}
 }
+export class ThemeIcon {
+    constructor(readonly id: string) {}
+}
 
 export class Position {
     constructor(readonly line: number, readonly character: number) {}
@@ -40,6 +43,7 @@ export class Range {
         }
     }
     isEqual(other: Range): boolean { return this.start.isEqual(other.start) && this.end.isEqual(other.end); }
+    get isEmpty(): boolean { return this.start.isEqual(this.end); }
 }
 
 export class DocumentLink {
@@ -62,10 +66,13 @@ export class FileSystemError extends Error {
 }
 
 class Document {
-    readonly isDirty = false;
+    isDirty = false;
     isClosed = false;
-    readonly version = 1;
-    constructor(readonly uri: URI, private readonly text: string) {}
+    version = 1;
+    languageId: string;
+    constructor(readonly uri: URI, private text: string) {
+        this.languageId = uri.path.endsWith(".sarga") ? "sarga" : "plaintext";
+    }
     get fileName(): string { return this.uri.fsPath; }
     getText(range?: Range): string {
         return range ? this.text.slice(this.offsetAt(range.start), this.offsetAt(range.end)) : this.text;
@@ -85,6 +92,15 @@ class Document {
         };
         return new Range(clamp(range.start), clamp(range.end));
     }
+    apply(edits: readonly TextEdit[]): void {
+        const changes = edits.map(edit => ({
+            start: this.offsetAt(edit.range.start), end: this.offsetAt(edit.range.end), text: edit.newText,
+        })).sort((left, right) => right.start - left.start);
+        for (const change of changes) this.text = this.text.slice(0, change.start) + change.text + this.text.slice(change.end);
+        this.version++;
+        this.isDirty = true;
+        changedDocument.fire(this);
+    }
 }
 
 interface DocumentView { document: Document; selection: Range }
@@ -95,12 +111,23 @@ const documents = new Map<string, Document>();
 const textTabs = new Map<Document, { label: string; document: Document }>();
 const fileTabs: { label: string; resource: URI }[] = [];
 const handlers = new Map<string, (...args: unknown[]) => unknown>();
+const trees = new Map<string, unknown>();
+const opened = new Emitter<Document>();
 const closed = new Emitter<Document>();
 const changedFolders = new Emitter<unknown>();
 const changedEditor = new Emitter<DocumentView | undefined>();
 const changedSelection = new Emitter<DocumentView>();
 const changedDocument = new Emitter<Document>();
 let root: URI;
+let folders: readonly URI[] = [];
+
+export function setFolders(next: readonly URI[]): void {
+    folders = next;
+    changedFolders.fire(undefined);
+}
+
+export function registeredTree(id: string): unknown { return trees.get(id); }
+export function registeredCommand(id: string): boolean { return handlers.has(id); }
 
 function register<K, T>(map: Map<K, T>, key: K, value: T) {
     map.set(key, value);
@@ -126,15 +153,18 @@ async function fileStat(uri: URI) {
 
 export const workspace = {
     isTrusted: true,
-    get workspaceFolders() { return [{ uri: root, name: basename(root.fsPath), index: 0 }]; },
+    get workspaceFolders() { return folders.map((uri, index) => ({ uri, name: basename(uri.fsPath), index })); },
     get textDocuments() { return [...documents.values()]; },
     getWorkspaceFolder(uri: URI) {
         if (uri.scheme !== "file") return undefined;
-        const suffix = relative(root.fsPath, uri.fsPath);
-        return !isAbsolute(suffix) && suffix !== ".." && !suffix.startsWith(`..${sep}`) ? this.workspaceFolders[0] : undefined;
+        return this.workspaceFolders.filter(folder => {
+            const suffix = relative(folder.uri.fsPath, uri.fsPath);
+            return !isAbsolute(suffix) && suffix !== ".." && !suffix.startsWith(`..${sep}`);
+        }).sort((left, right) => right.uri.fsPath.length - left.uri.fsPath.length)[0];
     },
     getConfiguration: () => ({ get: (_name: string) => undefined }),
     registerTextDocumentContentProvider: (scheme: string, provider: Parameters<typeof providers.set>[1]) => register(providers, scheme, provider),
+    onDidOpenTextDocument: opened.event,
     onDidCloseTextDocument: closed.event,
     onDidChangeWorkspaceFolders: changedFolders.event,
     onDidChangeTextDocument: changedDocument.event,
@@ -146,7 +176,15 @@ export const workspace = {
         assert.notEqual(value, undefined, `Missing document provider for ${uri}`);
         const document = new Document(uri, value!);
         documents.set(key, document);
+        opened.fire(document);
         return document;
+    },
+    async applyEdit(edit: WorkspaceEdit): Promise<boolean> {
+        for (const document of documents.values()) {
+            const changes = edit.get(document.uri);
+            if (changes.length) document.apply(changes);
+        }
+        return true;
     },
     fs: {
         stat: fileStat,
@@ -163,6 +201,10 @@ export const workspace = {
 
 export const languages = {
     registerDocumentLinkProvider: ({ scheme }: { scheme: string }, provider: LinkProvider) => register(links, scheme, provider),
+    async setTextDocumentLanguage(document: Document, language: string) {
+        document.languageId = language;
+        return document;
+    },
 };
 
 export const window = {
@@ -170,6 +212,7 @@ export const window = {
     showQuickPick, showInputBox,
     showInformationMessage: showMessage, showWarningMessage: showMessage, showErrorMessage: showMessage,
     createOutputChannel: () => ({ info() {}, warn() {}, error() {}, appendLine() {}, show() {}, dispose() {} }),
+    createTreeView: (id: string, view: { treeDataProvider: unknown }) => register(trees, id, view.treeDataProvider),
     showWorkspaceFolderPick: async () => workspace.workspaceFolders[0],
     onDidChangeActiveTextEditor: changedEditor.event,
     onDidChangeTextEditorSelection: changedSelection.event,
@@ -312,6 +355,7 @@ export const commands = {
 
 export function resetEditor(folder: URI): void {
     root = folder;
+    folders = [folder];
     resetPrompts();
     closeWebviews();
     fileTabs.length = 0;
