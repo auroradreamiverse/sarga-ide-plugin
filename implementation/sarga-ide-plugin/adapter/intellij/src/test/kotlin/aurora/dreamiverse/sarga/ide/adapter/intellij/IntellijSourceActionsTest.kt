@@ -26,13 +26,13 @@ internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
         withSources { studio, directory ->
             val source = open(directory.resolve("Review.sarga"))
             invoke(source, studio, IntellijSourceAction.ORGANIZE_IMPORTS, Messages.NO) {
-                assertTrue(it.contains("import java.io.File"))
+                assertTrue(it, it.contains("import java.io.File"))
             }
             assertEquals(REVIEW_SOURCE, source.editor.document.text)
             val stale =
                 runCatching {
                     invoke(source, studio, IntellijSourceAction.ORGANIZE_IMPORTS, Messages.YES) {
-                        assertTrue(it.contains("import java.io.File"))
+                        assertTrue(it, it.contains("import java.io.File"))
                         append(source.editor, "// newer editor contents\n")
                     }
                 }
@@ -51,7 +51,7 @@ internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
             )
 
             invoke(source, studio, IntellijSourceAction.ORGANIZE_IMPORTS, Messages.YES) {
-                assertTrue(it.contains("import java.io.File"))
+                assertTrue(it, it.contains("import java.io.File"))
                 assertFalse(it.contains("Before: import java.net.URI as Url"))
             }
             assertFalse(
@@ -267,7 +267,12 @@ internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
         environmentPath("SARGA_SDK_EXECUTABLE")
         val scratch = Files.createTempDirectory("sarga-intellij-source-actions-").toRealPath()
         try {
-            val studio = interact { seedPreviewStudio(requests, scratch, dialect) }
+            val studio =
+                if (dialect == SourceDialect.JAVA) {
+                    openJavaWorkspace(scratch)
+                } else {
+                    interact { seedPreviewStudio(requests, scratch) }
+                }
             val root = Path.of(studio.workspace.root)
             val directory = root.resolve("src/main/sarga/example")
             if (dialect == SourceDialect.KOTLIN) {
@@ -293,6 +298,30 @@ internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
         } finally {
             scratch.toFile().deleteRecursively()
         }
+    }
+
+    private fun openJavaWorkspace(root: Path): ProjectSnapshot {
+        Files.createDirectories(root.resolve("src/main/sarga/example"))
+        Files.createDirectories(root.resolve("src/main/kotlin"))
+        Files.writeString(root.resolve("settings.gradle.kts"), "rootProject.name = \"gear-preview\"\n")
+        Files.writeString(root.resolve("gradle.properties"), "sarga.dialect=java\n")
+        Files.writeString(
+            root.resolve("sarga.project.json"),
+            """
+            {
+              "schemaVersion": 1,
+              "dialect": "java",
+              "projects": [{"projectPath":":","directory":""}],
+              "targets": [{
+                "id": ":main",
+                "kind": "MODEL",
+                "providerClass": "example.GearPreview",
+                "sourceRoots": [{"id":"main","sargaRoot":"src/main/sarga","kotlinRoot":"src/main/kotlin"}]
+              }]
+            }
+            """.trimIndent(),
+        )
+        return interact { requests.read { it.openProject(OpenProject(root.toUri())) } }
     }
 
     private fun open(path: Path): OpenSource {

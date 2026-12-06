@@ -16,7 +16,6 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.lsp.api.LspClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.eclipse.lsp4j.PrepareRenameParams
 import org.eclipse.lsp4j.RenameParams
 import java.net.URI
 import java.nio.file.Path
@@ -98,16 +97,9 @@ internal class IntellijSourceEdits(
                 source.position(source.caret)
             }
         val identifier = client.getDocumentIdentifier(source.file)
-        val admission =
-            client.sendRequest {
-                it.textDocumentService.prepareRename(
-                    PrepareRenameParams(identifier, position),
-                )
-            }
-        checkNotNull(admission) { "Select a renameable Sarga declaration." }
         val name =
             requests
-                .text("Rename Sarga Symbol", "New declaration name", admission.second?.placeholder)
+                .text("Rename Sarga Symbol", "New declaration name")
                 ?.trim()
                 ?.takeIf(String::isNotEmpty) ?: return
         val request = RenameParams(identifier, position, name)
