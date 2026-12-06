@@ -2,16 +2,18 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffTool
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRenderChoice
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaFrame
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.net.URI
-import java.util.concurrent.atomic.AtomicReference
 
 internal class IntellijMediaViews(
     private val requests: IntellijRequests,
@@ -19,7 +21,7 @@ internal class IntellijMediaViews(
 ) {
     suspend fun preview(base: MediaRequest) {
         val view = requests.query<MediaView>(base, SargaWorkflowServer::preview)
-        if (base.source.format in frameBundles) {
+        if (base.savedFrame == null && base.source.format in frameBundles) {
             val frame = chooseSavedFrame(view) ?: return
             views.media(
                 "Sarga Media",
@@ -30,22 +32,28 @@ internal class IntellijMediaViews(
         }
     }
 
-    suspend fun openNative(base: MediaRequest) {
+    suspend fun openNative(base: MediaRequest, expectedTool: MediaHandoffTool? = null) {
         val source = base.source
         val frame =
-            if (source.format in frameBundles) {
+            if (base.savedFrame != null) {
+                base.savedFrame
+            } else if (source.format in frameBundles) {
                 chooseSavedFrame(requests.query<MediaView>(base, SargaWorkflowServer::preview)) ?: return
             } else {
                 null
             }
+        val selection = MediaHandoffSelection(source, frame)
         val plan =
             requests.query<MediaHandoffPlan>(
-                MediaHandoffSelection(source, frame),
+                selection,
                 SargaWorkflowServer::mediaHandoff,
             )
         val tool = plan.tools.singleOrNull()
         check(tool != null && plan.review != null && plan.prerequisites.isEmpty()) {
             plan.prerequisites.firstOrNull()?.message ?: "Sarga has no qualified native application for this selection."
+        }
+        check(plan.selection == selection && (expectedTool == null || tool == expectedTool)) {
+            "The reviewed native media selection changed. Open the saved result again."
         }
         val frameDetail = frame?.let { ", frame ordinal ${it.ordinal} from ${it.product ?: it.pass}" }.orEmpty()
         val grant =
@@ -79,41 +87,36 @@ internal class IntellijMediaViews(
 
     suspend fun render(base: MediaRequest) {
         val selection = reviewedMediaRange(base) ?: return
-        val evidence = AtomicReference<RenderResult>()
+        val evidence = IntellijRenderEvidence()
         try {
-            evidence.set(
+            evidence.record(
                 requests.run<RenderResult>(
                     "Render Sarga Media",
                     selection,
-                    observe = { event -> event.snapshot?.let { evidence.set(decode<RenderResult>(it)) } },
+                    observe = evidence::progress,
                     send = SargaWorkflowServer::render,
                 ),
             )
+            evidence.finish(OperationPhase.COMPLETED)
+        } catch (cancelled: CancellationException) {
+            evidence.finish(OperationPhase.CANCELLED)
+            throw cancelled
+        } catch (failure: Exception) {
+            evidence.finish(OperationPhase.FAILED)
+            throw failure
         } finally {
-            evidence.get()?.let { output ->
-                withContext(NonCancellable) {
-                    val frames =
-                        output.frameOutcomes
-                            .joinToString { frame ->
-                                "${frame.range.start}–${frame.range.endExclusive - 1} · ${frame.state}"
-                            }.ifBlank { output.missingFrames.joinToString() }
-                    views.show(
-                        "Render Evidence",
-                        IntellijEvidenceViews.describe(
-                            base.source,
-                            mapOf("Frame outcomes" to frames),
-                            output.diagnostics,
-                            output.outputs,
-                        ),
-                    )
-                }
-            }
+            val result = evidence.snapshot(base.source)
+            withContext(NonCancellable) { views.renderEvidence(result) }
         }
     }
 
     private suspend fun reviewedMediaRange(base: MediaRequest): MediaRequest? {
         val selected = chooseRenderRange(base) ?: return null
         val reviewed = requests.query<List<MediaRenderChoice>>(selected, SargaWorkflowServer::renderOptions).single()
+        val offered = checkNotNull(selected.renderChoice)
+        check(
+            reviewed.review != null && reviewed.copy(review = null) == offered.copy(review = null),
+        ) { "Sarga returned a different render selection. Review the current product and frame range." }
         val grant =
             requests.review(
                 base.target.workspace,
@@ -128,23 +131,27 @@ internal class IntellijMediaViews(
     }
 
     private suspend fun chooseRenderRange(base: MediaRequest): MediaRequest? {
-        val options = requests.query<List<MediaRenderChoice>>(base, SargaWorkflowServer::renderOptions)
-        val available = options.filter { it.prerequisites.isEmpty() && it.ranges.isNotEmpty() }
+        val discovery = base.copy(firstFrame = null, lastFrame = null, renderChoice = null, grant = null)
+        val options = requests.query<List<MediaRenderChoice>>(discovery, SargaWorkflowServer::renderOptions)
+        val pinned = base.renderChoice
+        val available = options.filter {
+            it.prerequisites.isEmpty() && it.ranges.isNotEmpty() &&
+                (pinned == null || it.copy(review = null) == pinned.copy(review = null))
+        }
         check(available.isNotEmpty()) {
             options.firstNotNullOfOrNull { it.prerequisites.firstOrNull()?.message }
                 ?: "The selected source has no declared render products."
         }
         val choice =
-            requests.choose("Sarga Render Product and Profile", available) {
+            if (pinned != null) available.single() else requests.choose("Sarga Render Product and Profile", available) {
                 "${it.product ?: it.pass} · ${it.profile} · ${it.planes.joinToString()}"
             } ?: return null
         val intervals = choice.ranges.joinToString { "${it.start}:${it.endExclusive - 1}" }
-        val input =
-            requests.text(
-                "Render Frame Range",
-                "Choose an interval within $intervals",
-                intervals.substringBefore(','),
-            )
+        val input = if (base.firstFrame != null && base.lastFrame != null) {
+            "${base.firstFrame}:${base.lastFrame}"
+        } else {
+            requests.text("Render Frame Range", "Choose an interval within $intervals", intervals.substringBefore(','))
+        }
         return input?.let { parseSelectedRange(base, choice, it) }
     }
 

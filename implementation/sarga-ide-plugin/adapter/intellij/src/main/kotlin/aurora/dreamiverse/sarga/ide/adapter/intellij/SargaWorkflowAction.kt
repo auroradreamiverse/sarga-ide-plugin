@@ -44,6 +44,7 @@ internal class SargaWorkflowAction : AnAction() {
                 "Sarga.Tests" -> project.service<IntellijTesting>().run(file)
                 "Sarga.RetryTest" -> project.service<IntellijTesting>().retry(file)
                 "Sarga.Artefact" -> creative.artefact(file)
+                "Sarga.Results" -> creative.results(file)
                 "Sarga.Pipeline" -> creative.pipeline(file, false)
                 "Sarga.RunPipeline" -> creative.pipeline(file, true)
                 "Sarga.Asset" -> creative.asset(file, false)
@@ -76,7 +77,8 @@ internal class SargaWorkflowAction : AnAction() {
         )
         fun supportsContextual(id: String): Boolean =
             id in creationKinds || id == "project.inspect" || id == RESOLVE_DEPENDENCIES_ACTION ||
-                IntellijSourceAction.forId(id) != null || IntellijExecutionAction.forId(id) != null
+                IntellijSourceAction.forId(id) != null || IntellijExecutionAction.forId(id) != null ||
+                IntellijScopedResults.supports(id)
 
         suspend fun dispatchContextual(
             project: Project,
@@ -98,6 +100,8 @@ internal class SargaWorkflowAction : AnAction() {
             } else if (execution != null) {
                 val candidate = checkNotNull(choice) { "Choose the current Sarga execution action." }
                 project.service<IntellijRunDebugViews>().contextual(execution, scope, candidate, selection)
+            } else if (IntellijScopedResults.supports(actionId)) {
+                project.service<IntellijScopedResults>().contextual(actionId, scope, choice)
             }
         }
     }

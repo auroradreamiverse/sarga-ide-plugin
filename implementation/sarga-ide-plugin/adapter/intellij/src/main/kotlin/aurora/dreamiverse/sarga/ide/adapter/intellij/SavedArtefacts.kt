@@ -9,13 +9,16 @@ internal suspend fun readSavedArtefacts(
     requests: IntellijRequests,
     target: TargetRef,
     format: String? = null,
-): List<ArtefactView> =
+): List<ArtefactView> = readScopedArtefacts(requests, ArtefactQuery(target, format, null, null))
+
+internal suspend fun readScopedArtefacts(requests: IntellijRequests, selection: ArtefactQuery): List<ArtefactView> =
     buildList {
         val visited = mutableSetOf<String>()
         var revision: String? = null
-        var cursor: String? = null
+        var cursor = selection.cursor
+        cursor?.let(visited::add)
         do {
-            val query = ArtefactQuery(target, format, null, cursor)
+            val query = selection.copy(cursor = cursor)
             val page = requests.query<Page<ArtefactView>>(query, SargaWorkflowServer::artefacts)
             if (revision == null) revision = page.revision
             check(page.revision == revision) { "The Sarga receipt inventory changed. Open the selection again." }

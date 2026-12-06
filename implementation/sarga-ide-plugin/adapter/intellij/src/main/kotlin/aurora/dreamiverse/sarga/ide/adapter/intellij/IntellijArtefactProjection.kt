@@ -44,20 +44,32 @@ internal class IntellijArtefactProjection(
         inventory: List<ArtefactRef>,
     ) {
         var cursor: String? = null
+        var revision: String? = null
+        val seen = mutableSetOf<String>()
         do {
+            val query = ArtefactProjectionQuery(ref, kind, cursor = cursor)
             val result =
                 requests.query<ArtefactView>(
-                    ArtefactProjectionQuery(ref, kind, cursor = cursor),
+                    query,
                     SargaWorkflowServer::projectArtefact,
                 )
+            check(result.ref == ref) { "Sarga returned a different receipt. Open Results again." }
             val view = result.projection
             if (view == null) {
+                check(cursor == null) { "The saved projection changed. Open Results again." }
                 views.show(
                     title,
                     IntellijEvidenceViews.describe(result.ref, result.metadata, result.diagnostics, result.entries),
                 )
                 return
             }
+            check(
+                view.kind == query.kind && view.version == query.version &&
+                    (revision == null || revision == view.revision),
+            ) {
+                "The saved projection changed. Open Results again."
+            }
+            revision = view.revision
             views.show(title, wireJson.toJson(view))
             val nextPage = "Next page"
             val choices =
@@ -75,6 +87,7 @@ internal class IntellijArtefactProjection(
             val next = if (commands.isEmpty()) null else requests.choose("SDK Projection", commands) { it }
             choices[next]?.let { displayReceipt(next.orEmpty(), it) }
             cursor = view.nextCursor.takeIf { next == nextPage }
+            check(cursor == null || seen.add(cursor)) { "Sarga repeated a projection page. Open Results again." }
         } while (cursor != null)
     }
 
@@ -91,8 +104,12 @@ internal class IntellijArtefactProjection(
         title: String,
         ref: ArtefactRef,
     ) {
-        val detail = requests.query<ArtefactView>(ref, SargaWorkflowServer::artefact)
-        val summary = IntellijEvidenceViews.describe(detail.ref, detail.metadata, detail.diagnostics, detail.entries)
-        views.show(title, summary + "\n" + detail.representation.orEmpty())
+        val detail = reopen(ref)
+        views.show(title, IntellijEvidenceViews.describeReceipt(detail))
     }
+
+    suspend fun reopen(ref: ArtefactRef): ArtefactView =
+        requests.query<ArtefactView>(ref, SargaWorkflowServer::artefact).also { current ->
+            check(current.ref == ref) { "Sarga returned a different receipt. Open Results again." }
+        }
 }

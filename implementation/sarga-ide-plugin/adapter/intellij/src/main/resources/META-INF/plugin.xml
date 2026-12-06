@@ -59,6 +59,7 @@
                 <action id="Sarga.RetryTest" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Retry Sarga Test Cell"/>
             </group>
             <group id="Sarga.Workflows.Creative" text="Artefacts and Creative Workflows" popup="true">
+                <action id="Sarga.Results" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="View Results"/>
                 <action id="Sarga.Artefact" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Inspect Saved Sarga Artefact"/>
                 <action id="Sarga.Pipeline" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="View Sarga Pipeline"/>
                 <action id="Sarga.RunPipeline" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Run Sarga Pipeline"/>

@@ -1,8 +1,13 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import com.intellij.diff.DiffContentFactory
+import com.intellij.diff.DiffManager
+import com.intellij.diff.requests.SimpleDiffRequest
 import com.intellij.execution.executors.DefaultRunExecutor
 import com.intellij.execution.filters.HyperlinkInfo
 import com.intellij.execution.filters.TextConsoleBuilderFactory
@@ -11,11 +16,15 @@ import com.intellij.execution.ui.ConsoleViewContentType
 import com.intellij.execution.ui.RunContentDescriptor
 import com.intellij.execution.ui.RunContentManager
 import com.intellij.ide.BrowserUtil
+import com.intellij.ide.actions.RevealFileAction
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.JarFileSystem
@@ -28,6 +37,8 @@ import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.content.ContentFactory
+import com.intellij.ui.jcef.JBCefApp
+import com.intellij.ui.jcef.JBCefBrowser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
@@ -42,6 +53,62 @@ import javax.swing.JPanel
 internal class IntellijEvidenceViews(private val project: Project) {
     suspend fun show(title: String, text: String) = withContext(Dispatchers.EDT) {
         tab(title, JBScrollPane(textArea(text)))
+    }
+
+    suspend fun results(
+        title: String,
+        receipts: List<ArtefactView>,
+        notes: List<String> = emptyList(),
+        action: suspend (IntellijResultCommand, ArtefactView) -> Unit,
+    ) = withContext(Dispatchers.EDT) {
+        if (project.isDisposed) return@withContext
+        val requests = project.service<IntellijRequests>()
+        val panel = IntellijResultsPanel(receipts, notes) { command, row -> requests.action { action(command, row) } }
+        tab(title, panel)
+    }
+
+    suspend fun renderEvidence(evidence: IntellijRenderResults) {
+        project.service<IntellijScopedResults>().present("Render Evidence", evidence.receipts, listOf(evidence.summary))
+    }
+
+    suspend fun compare(before: ArtefactView, after: ArtefactView) = withContext(Dispatchers.EDT) {
+        val texts = DiffContentFactory.getInstance()
+        val comparison = SimpleDiffRequest(
+            "Compare Sarga Receipts",
+            texts.create(project, describeReceipt(before)),
+            texts.create(project, describeReceipt(after)),
+            before.ref.receiptId ?: before.ref.identity,
+            after.ref.receiptId ?: after.ref.identity,
+        )
+        DiffManager.getInstance().showDiff(project, comparison)
+    }
+
+    suspend fun reveal(uri: URI) = withContext(Dispatchers.EDT) {
+        check(uri.scheme == "file" && uri.authority == null) { "The Sarga SDK did not return a local file." }
+        val path = Path.of(uri)
+        check(Files.exists(path)) { "The selected Sarga output is no longer available." }
+        RevealFileAction.openFile(path)
+    }
+
+    suspend fun source(uri: URI, span: SourceSpan?) {
+        val offset = span?.takeIf { it.uri == uri }?.contentDigest?.let { digest ->
+            val matches = withContext(Dispatchers.IO) {
+                uri.scheme == "file" && uri.authority == null && Files.isRegularFile(Path.of(uri)) &&
+                    runSourceDigest(Files.readString(Path.of(uri))) == digest
+            }
+            if (matches) span.range.start else null
+        }
+        withContext(Dispatchers.EDT) {
+            check(uri.scheme == "file" && uri.authority == null) { "The Sarga SDK did not return a local source." }
+            val file = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(Path.of(uri))) {
+                "The producing source is no longer available."
+            }
+            val documents = FileDocumentManager.getInstance()
+            val dirty = documents.getCachedDocument(file)?.let(documents::isDocumentUnsaved) == true
+            val position = offset?.takeUnless { dirty }?.let { OpenFileDescriptor(project, file, it) }
+                ?: OpenFileDescriptor(project, file)
+            position.navigate(true)
+        }
     }
 
     suspend fun console(title: String): ConsoleView = withContext(Dispatchers.EDT) {
@@ -119,7 +186,14 @@ internal class IntellijEvidenceViews(private val project: Project) {
             if (image != null && image.iconWidth > 0) {
                 val label = JBLabel(image).apply { accessibleContext.accessibleName = title }
                 layout.add(JBScrollPane(label), BorderLayout.CENTER)
-            } else if (resource != null && Files.isRegularFile(resource)) {
+            } else if (resource != null && resource.extension() in embeddedMediaFormats &&
+                Files.isRegularFile(resource) && JBCefApp.isSupported()
+            ) {
+                val player = JBCefBrowser(resource.toUri().toASCIIString())
+                layout.add(player.component, BorderLayout.CENTER)
+                tab(title, layout, player)
+                return@withContext
+            } else if (resource != null && resource.extension() in embeddedMediaFormats && Files.isRegularFile(resource)) {
                 val open = javax.swing.JButton("Play saved media").apply {
                     addActionListener { BrowserUtil.browse(resource.toUri()) }
                 }
@@ -137,11 +211,12 @@ internal class IntellijEvidenceViews(private val project: Project) {
         FileEditorManager.getInstance(project).openFile(file, true)
     }
 
-    private fun tab(title: String, component: JComponent) {
+    private fun tab(title: String, component: JComponent, owner: Disposable? = null) {
         val window = checkNotNull(ToolWindowManager.getInstance(project).getToolWindow("Sarga")) {
             "The Sarga tool window is unavailable."
         }
         val content = ContentFactory.getInstance().createContent(component, title, false)
+        owner?.let(content::setDisposer)
         window.contentManager.addContent(content)
         window.contentManager.setSelectedContent(content)
         window.show()
@@ -154,6 +229,26 @@ internal class IntellijEvidenceViews(private val project: Project) {
 
     companion object {
         private val imageFormats = setOf("png", "jpg", "jpeg", "gif", "bmp")
+        private val embeddedMediaFormats = setOf("mp4", "webm", "mov", "mp3", "wav", "flac", "ogg", "m4a")
+
+        fun describeReceipt(view: ArtefactView): String = buildString {
+            append(describe(view.ref, view.metadata, view.diagnostics, view.entries))
+            view.ref.receiptId?.let { appendLine("Receipt · $it") }
+            view.ref.nativeOperationId?.let { appendLine("Operation · $it") }
+            view.ref.buildEvidence?.let {
+                appendLine("Stage · ${it.stageId}")
+                appendLine("Toolchain · ${it.toolchain}")
+            }
+            sources(view).forEach { appendLine("Source · $it") }
+            inputReceipts(view).forEach { appendLine("Input receipt · $it") }
+            view.representation?.let { appendLine(it) }
+        }
+
+        fun sources(view: ArtefactView): List<URI> =
+            (listOfNotNull(view.ref.source?.uri) + view.sources + view.ref.buildEvidence?.sources.orEmpty()).distinct()
+
+        fun inputReceipts(view: ArtefactView): List<String> =
+            (view.dependencyReceiptIds + view.ref.buildEvidence?.inputReceiptIds.orEmpty()).distinct()
 
         fun describe(
             ref: ArtefactRef,
@@ -171,10 +266,13 @@ internal class IntellijEvidenceViews(private val project: Project) {
                     appendLine("At " + listOfNotNull(source.file, source.line, source.column).joinToString(":"))
                 }
                 diagnostic.logReferences.forEach { appendLine("Native log · $it") }
+                diagnostic.log?.let { appendLine("Log receipt · ${it.uri}") }
             }
         }
     }
 }
+
+private fun Path.extension(): String = fileName.toString().substringAfterLast('.', "").lowercase()
 
 internal class SargaToolWindow : ToolWindowFactory {
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {

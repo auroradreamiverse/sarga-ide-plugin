@@ -37,7 +37,7 @@ internal class SargaContextMenu : DefaultActionGroup() {
                     ?.actions
                     .orEmpty()
                     .filter { SargaWorkflowAction.supportsContextual(it.id) }
-                    .map { ContextItem(anchor, it) }
+                    .map { ContextItem(anchor, it, state.context?.scope?.wholeProjectResults(it.id, anchor) == true) }
                     .toTypedArray()
             }
         }
@@ -58,11 +58,12 @@ internal class SargaContextMenu : DefaultActionGroup() {
     private class ContextItem(
         private val anchor: IntellijActionAnchor,
         private val action: IntellijContextualAction,
+        private val wholeProjectResults: Boolean,
     ) : AnAction(action.label) {
         override fun getActionUpdateThread() = ActionUpdateThread.BGT
 
         override fun update(event: AnActionEvent) {
-            val unavailable = action.unavailable()
+            val unavailable = action.unavailable().takeUnless { wholeProjectResults }
             event.presentation.description = unavailable
             event.presentation.isEnabled = unavailable == null && anchor.stillCurrent()
         }
@@ -118,16 +119,18 @@ internal class IntellijMenuContext(
             checkNotNull(first.context.actions.singleOrNull { it.id == actionId }) {
                 "The selected Sarga action is no longer available."
             }
-        offered.unavailable()?.let { error(it) }
+        val wholeProjectResults = first.context.scope.wholeProjectResults(actionId, selection)
+        val candidates = if (wholeProjectResults) emptyList() else offered.candidates
+        if (!wholeProjectResults) offered.unavailable()?.let { error(it) }
         val choice =
-            when (offered.candidates.size) {
+            when (candidates.size) {
                 0 -> null
-                1 -> offered.candidates.single()
-                else -> requests.choose(offered.label, offered.candidates, IntellijActionCandidate::menuLabel) ?: return
+                1 -> candidates.single()
+                else -> requests.choose(offered.label, candidates, IntellijActionCandidate::menuLabel) ?: return
             }
         choice?.diagnostic?.let { error(it.description()) }
         val current =
-            if (offered.candidates.size <= 1) {
+            if (candidates.size <= 1) {
                 first
             } else {
                 checkNotNull(read(selection)) { "The Sarga selection changed. Open the menu again." }
@@ -136,7 +139,7 @@ internal class IntellijMenuContext(
             checkNotNull(current.context.actions.singleOrNull { it.id == actionId }) {
                 "The selected Sarga action is no longer available."
             }
-        applicable.unavailable()?.let { error(it) }
+        if (!wholeProjectResults) applicable.unavailable()?.let { error(it) }
         val selected = choice?.let { original -> applicable.candidates.singleOrNull { it.sameSelection(original) } }
         check(current.context.scope == first.context.scope && (choice == null || selected != null)) {
             "The Sarga selection changed. Open the menu again."
@@ -204,3 +207,6 @@ internal fun IntellijActionCandidate.menuLabel(): String =
         .joinToString(" · ")
 
 internal fun Diagnostic.description() = "$code: $message"
+
+private fun IntellijActionScope.wholeProjectResults(action: String, anchor: IntellijActionAnchor): Boolean =
+    action == "results.project" && resource != null && resource == workspace?.root && anchor.node?.target == null

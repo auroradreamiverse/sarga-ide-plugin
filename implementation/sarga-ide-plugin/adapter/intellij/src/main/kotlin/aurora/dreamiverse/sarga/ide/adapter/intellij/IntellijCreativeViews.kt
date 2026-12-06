@@ -42,6 +42,11 @@ internal class IntellijCreativeViews(
     private val projects get() = project.service<IntellijProjectActions>()
     private val views get() = project.service<IntellijEvidenceViews>()
 
+    suspend fun results(file: VirtualFile?) {
+        val project = projects.currentProject(file)
+        this.project.service<IntellijScopedResults>().workspace(project.workspace, null)
+    }
+
     suspend fun artefact(file: VirtualFile?) {
         val target = projects.activeTarget(file) ?: return
         val inventory = readSavedArtefacts(requests, target)
