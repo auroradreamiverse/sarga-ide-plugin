@@ -44,7 +44,11 @@ internal object IntellijDebuggerPeer {
         ): Boolean {
             when (command) {
                 "initialize" -> {
-                    respond(request, """{"supportsConfigurationDoneRequest":true}""")
+                    if (scenario == "reject-initialize") {
+                        respond(request, success = false, message = "The adapter does not support this protocol.")
+                    } else {
+                        respond(request, """{"supportsConfigurationDoneRequest":true}""")
+                    }
                 }
 
                 "attach", "launch" -> {
@@ -58,10 +62,37 @@ internal object IntellijDebuggerPeer {
                 }
 
                 "configurationDone" -> {
+                    if (scenario == "reject-configuration") {
+                        respond(request, success = false, message = "The runtime configuration changed.")
+                        return true
+                    }
                     respond(request)
                     event("output", """{"category":"stdout","output":"Debugger configured.\n"}""")
                     System.err.println("Debugger peer stderr.")
-                    if (scenario == "exit") exitProcess(17)
+                    when (scenario) {
+                        "exit" -> {
+                            exitProcess(17)
+                        }
+
+                        "clean-exit" -> {
+                            return false
+                        }
+
+                        "terminated" -> {
+                            event("terminated", "{}")
+                        }
+
+                        "stderr-event" -> {
+                            event(
+                                "output",
+                                """{"category":"stderr","output":"Native breakpoint condition failed.\n"}""",
+                            )
+                        }
+
+                        "stopped-empty" -> {
+                            event("stopped", """{"reason":"entry","threadId":7}""")
+                        }
+                    }
                 }
 
                 "setBreakpoints" -> {
@@ -81,7 +112,7 @@ internal object IntellijDebuggerPeer {
                 "threads" -> {
                     val threads =
                         if (scenario ==
-                            "empty"
+                            "empty" || scenario == "stopped-empty"
                         ) {
                             "[]"
                         } else {
@@ -91,6 +122,10 @@ internal object IntellijDebuggerPeer {
                 }
 
                 "stackTrace" -> {
+                    if (scenario == "reject-stack") {
+                        respond(request, success = false, message = "The stopped frame expired.")
+                        return true
+                    }
                     val thread = arguments.get("threadId").asInt
                     val frame =
                         JsonObject().apply {
@@ -104,6 +139,14 @@ internal object IntellijDebuggerPeer {
                 }
 
                 "pause", "next", "stepIn", "stepOut" -> {
+                    if (scenario == "reject-control" && command == "pause") {
+                        respond(
+                            request,
+                            success = false,
+                            message = "This runtime cannot pause at the current checkpoint.",
+                        )
+                        return true
+                    }
                     respond(request)
                     val id =
                         when {

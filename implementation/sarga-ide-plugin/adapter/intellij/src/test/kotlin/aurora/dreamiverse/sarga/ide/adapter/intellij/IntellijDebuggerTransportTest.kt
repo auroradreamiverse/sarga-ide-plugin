@@ -199,6 +199,108 @@ internal class IntellijDebuggerTransportTest : IntellijSdkPlatformTestCase() {
             assertTrue(fixture.commands().isEmpty())
         }
 
+    fun testRejectedInitializeNeverAttachesToTheSelectedRuntime() =
+        withDebugger("reject-initialize") { fixture ->
+            val session = open(fixture)
+            fixture.awaitCommand("initialize")
+            await("the initialization failure to close its session") { !isActive(session) }
+            assertFalse("attach" in fixture.commands())
+            assertFalse("launch" in fixture.commands())
+            assertFalse(fixture.terminatesDebuggee())
+        }
+
+    fun testRejectedConfigurationClosesOnlyTheExternalAttach() =
+        withDebugger("reject-configuration") { fixture ->
+            val session = open(fixture)
+            fixture.awaitCommand("configurationDone")
+            await("the rejected configuration to stop its session") { !isActive(session) }
+            assertFalse(fixture.terminatesDebuggee())
+        }
+
+    fun testRejectedConfigurationShutsDownOnlyTheDebuggeeTheSessionOwns() =
+        withDebugger("reject-configuration") { fixture ->
+            val session = open(fixture, ownsRun = true)
+            fixture.awaitCommand("launch")
+            fixture.awaitCommand("configurationDone")
+            await("the rejected launch to close its debugger") { !isActive(session) }
+            assertTrue(fixture.terminatesDebuggee())
+        }
+
+    fun testTerminatedRuntimeClosesTheAdapterWithoutTerminatingAnAttachedRunAgain() =
+        withDebugger("terminated") { fixture ->
+            val session = open(fixture)
+            fixture.awaitCommand("attach")
+            await("DAP termination to close the external attach") { !isActive(session) }
+            assertFalse(fixture.terminatesDebuggee())
+        }
+
+    fun testSuccessfulAdapterExitDoesNotPostADisconnectToTheClosedPeer() =
+        withDebugger("clean-exit") { fixture ->
+            val session = open(fixture)
+            fixture.awaitCommand("configurationDone")
+            await("the successful adapter exit to close the session") { !isActive(session) }
+            assertEquals(0, checkNotNull(fixture.child.get()).exitValue())
+            assertFalse("disconnect" in fixture.commands())
+        }
+
+    fun testStderrProtocolEventRemainsVisibleAlongsideStandardAdapterOutput() =
+        withDebugger("stderr-event") { fixture ->
+            val session = open(fixture)
+            fixture.awaitCommand("configurationDone")
+            await("both DAP output channels") {
+                val text = consoleText(session)
+                text.contains("Debugger configured.") && text.contains("Native breakpoint condition failed.")
+            }
+            assertTrue(isActive(session))
+        }
+
+    fun testStoppedWithoutThreadsNeverCreatesAFictionalStackFrame() =
+        withDebugger("stopped-empty") { fixture ->
+            val session = open(fixture)
+            fixture.awaitCommand("threads")
+            assertFalse("stackTrace" in fixture.commands())
+            withContext(Dispatchers.EDT) {
+                assertNull(session.currentPosition)
+                assertFalse(session.isSuspended)
+            }
+        }
+
+    fun testFailureToReadTheStoppedStackReportsThePeerReasonWithoutDisplayingAFrame() =
+        withDebugger("reject-stack") { fixture ->
+            val session = open(fixture)
+            fixture.awaitCommand("configurationDone")
+            withContext(Dispatchers.EDT) { session.debugProcess.startPausing() }
+            fixture.awaitCommand("stackTrace")
+            await("the rejected stack diagnostic") { consoleText(session).contains("The stopped frame expired.") }
+            withContext(Dispatchers.EDT) { assertNull(session.currentPosition) }
+            assertTrue(isActive(session))
+        }
+
+    fun testUnavailablePauseDoesNotMoveTheCursorOrCloseTheDebugger() =
+        withDebugger("reject-control") { fixture ->
+            val session = open(fixture)
+            fixture.awaitCommand("configurationDone")
+            withContext(Dispatchers.EDT) { session.debugProcess.startPausing() }
+            assertEquals(2, fixture.threadFor("pause"))
+            await("the runtime's pause diagnostic") { consoleText(session).contains("This runtime cannot pause") }
+            assertFalse("stackTrace" in fixture.commands())
+            assertTrue(isActive(session))
+        }
+
+    fun testControlsAfterDetachCannotSendRequestsForAnOldThread() =
+        withDebugger { fixture ->
+            val session = open(fixture)
+            fixture.awaitCommand("configurationDone")
+            withContext(Dispatchers.EDT) { session.stop() }
+            assertFalse(fixture.terminatesDebuggee())
+            withContext(Dispatchers.EDT) {
+                session.debugProcess.startPausing()
+                session.debugProcess.resume(null)
+            }
+            assertFalse("pause" in fixture.commands())
+            assertFalse("continue" in fixture.commands())
+        }
+
     private suspend fun isActive(session: XDebugSession): Boolean =
         withContext(Dispatchers.EDT) { session in XDebuggerManager.getInstance(project).debugSessions }
 

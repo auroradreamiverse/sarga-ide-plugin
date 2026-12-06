@@ -4,10 +4,13 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchArtefact
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRuntimeBinding
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
@@ -305,6 +308,225 @@ internal class IntellijRunControlsTest : IntellijSdkPlatformTestCase() {
             assertEmpty(controls.activeOperations(owner))
             assertEmpty(controls.activeRuns(owner))
         }
+
+    fun testCancellingAnExpiredOperationReportsTheSdkSessionScope() {
+        val consoles = captureConsoles()
+        val expired = IntellijActiveWorkflow("expired-course-build", target.workspace, null)
+        val issue = failure(IntellijExecutionAction.CANCEL, candidate(workflow = workflow(active = expired)))
+        assertEquals("operation.unavailable: Select an active operation from this editor session.", issue)
+        assertEmpty(consoles)
+    }
+
+    fun testOperationProgressUsesItsOwnOperationIdWithoutAnOwningTarget() {
+        val consoles = captureConsoles()
+        val stage = IntellijActiveProgress(8, "resolving plan", OperationPhase.RUNNING, 0, emptyList(), emptyList())
+        val active = IntellijActiveWorkflow("course-plan-resolution", target.workspace, stage)
+        invoke(IntellijExecutionAction.PROGRESS, candidate(owner = null, workflow = workflow(active = active)))
+        val console = consoles.single()
+        assertEquals("Sarga operation course-plan-resolution", console.displayName)
+        assertEquals("resolving plan · 0%", console.output().trim())
+    }
+
+    fun testProgressCannotOpenAConsoleForAnUnboundActiveOperation() {
+        val consoles = captureConsoles()
+        assertNotNull(failure(IntellijExecutionAction.PROGRESS, candidate(workflow = workflow())))
+        assertEmpty(consoles)
+    }
+
+    fun testLogsWithoutASelectedRunRetainOnlyTheSelectedOperationsLocations() {
+        val consoles = captureConsoles()
+        val live = URI("sarga://operations/course-build/streams/compile")
+        val exported = receipt("beacon-build.txt", "compile-log", "text")
+        val active = IntellijActiveWorkflow("course-build", target.workspace, null)
+        invoke(
+            IntellijExecutionAction.OPERATION_LOGS,
+            candidate(
+                owner = null,
+                workflow = workflow(active = active, logs = listOf(live), artefacts = listOf(exported)),
+            ),
+        )
+        val console = consoles.single()
+        assertEquals("Sarga logs · course-build", console.displayName)
+        assertEquals(listOf(live.toString(), exported.uri.toString()), console.output().trim().lines())
+    }
+
+    fun testUnboundArchivedRunCannotStartAnAttachReview() {
+        val run = reviewedRun().let { it.copy(build = it.build.copy(target = null)) }
+        val messages =
+            review(Messages.NO) {
+                assertEquals(
+                    "The selected run belongs to a different Sarga target.",
+                    failure(IntellijExecutionAction.ATTACH, candidate(workflow = workflow(run = run))),
+                )
+            }
+        assertEmpty(messages)
+        assertEmpty(controls.activeRuns(target))
+    }
+
+    fun testRunSelectionKeepsLegacyCompileAndReviewedGradleTasksDistinct() {
+        val input = IntellijRunSelection(requests)
+        val device =
+            RunDestination(
+                "local-desktop",
+                "macos",
+                "local",
+                "current",
+                "arm64",
+                CapabilitySet(emptySet(), emptyMap(), "course-capabilities"),
+            )
+        for ((configured, action, platform, abi) in listOf(
+            listOf("", "compile", "jvm", "any"),
+            listOf("compile", "compile", "jvm", "any"),
+            listOf(":course:prepare", ":course:prepare", "macos", "arm64"),
+            listOf(":course:verify", ":course:verify", "macos", "arm64"),
+        )) {
+            var pending: BuildRequest? = null
+            val prompts =
+                review(Messages.YES) {
+                    pending = interact { input.buildRequest(target, device, configured) }
+                }
+            val reviewed = checkNotNull(pending)
+            assertEquals(action, reviewed.action)
+            assertEquals(platform, reviewed.platform)
+            assertEquals(abi, reviewed.architecture)
+            assertEquals(target, reviewed.target)
+            assertTrue(prompts.single().contains("$action for $platform · $abi?"))
+        }
+        for (invalid in listOf("assemble", "run :course", "./gradlew test", " Compile")) {
+            val failure = interact { runCatching { input.buildRequest(target, device, invalid) }.exceptionOrNull() }
+            assertEquals(invalid, "Enter compile or a declared Gradle task path.", failure?.message)
+        }
+    }
+
+    fun testRunSelectionValidatesTheRoleAndEntryFromAMultiEntryArchive() {
+        val selection = IntellijRunSelection(requests)
+        val archive = courseLaunchArchive()
+        for (role in listOf("editor", "client", "dedicated-server")) {
+            for (entry in listOf(":course-play", ":course-review")) {
+                assertEquals(
+                    IntellijRunSelection.LaunchInputs(role, entry),
+                    interact { selection.launchInputs(archive, role, selectedEntry = entry) },
+                )
+            }
+        }
+        for (role in listOf("console", "server", "editor-outdated")) {
+            val failure =
+                interact {
+                    runCatching {
+                        selection.launchInputs(
+                            archive,
+                            role,
+                            selectedEntry = ":course-play",
+                        )
+                    }.exceptionOrNull()
+                }
+            assertEquals(role, "Choose a role offered by the SDK build.", failure?.message)
+        }
+        for (entry in listOf(":removed-entry", ":untested", ":course-play/alternate")) {
+            val failure =
+                interact {
+                    runCatching {
+                        selection.launchInputs(
+                            archive,
+                            "editor",
+                            selectedEntry = entry,
+                        )
+                    }.exceptionOrNull()
+                }
+            assertEquals(entry, "Choose an entry offered by the saved SDK build.", failure?.message)
+        }
+    }
+
+    fun testRunSelectionKeepsRoleAndEntryPickerCancellationIndependent() {
+        val selection = IntellijRunSelection(requests)
+        val archive = courseLaunchArchive()
+        for (role in listOf("editor", "client", "dedicated-server")) {
+            select("Runtime Role", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels -> labels.single { it == role } }
+            assertNull(interact { selection.launchInputs(archive) })
+            select("Launch Entry", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels -> labels.last() }
+            assertNull(interact { selection.launchInputs(archive, role) })
+        }
+    }
+
+    fun testReviewedLaunchRequestKeepsItsArchiveAndExactArgumentsWithoutStartingIt() {
+        val selection = IntellijRunSelection(requests)
+        val archive = courseLaunchArchive()
+        val destination =
+            RunDestination(
+                "desktop-packaged",
+                "macos",
+                "local",
+                "5.8.4",
+                "arm64",
+                CapabilitySet(emptySet(), emptyMap(), "course-capabilities"),
+                acceptsArguments = true,
+            )
+        val args = listOf("-log", "-windowed", "-Name=Course Preview")
+        for (role in listOf("editor", "client", "dedicated-server")) {
+            for (entry in listOf(":course-play", ":course-review")) {
+                var reviewed: LaunchRequest? = null
+                val approvals =
+                    review(Messages.YES) {
+                        reviewed =
+                            interact {
+                                selection.launch(
+                                    target,
+                                    destination,
+                                    archive,
+                                    inputs = IntellijRunSelection.LaunchInputs(role, entry),
+                                    arguments = args,
+                                )
+                            }
+                    }
+                val request = checkNotNull(reviewed)
+                assertEquals(archive, request.build)
+                assertEquals(destination.id, request.destinationId)
+                assertEquals(entry, request.entry)
+                assertEquals(listOf(role), request.roles)
+                assertEquals(args, request.arguments)
+                val lines = approvals.single().lines()
+                assertTrue(lines.containsAll(listOf(entry, role, destination.id, archive.identity)))
+            }
+        }
+    }
+
+    fun testTypedLaunchWithoutASavedReceiptUsesTheSelectedTargetVariantAndDefaultRole() {
+        val destination =
+            RunDestination(
+                "local-desktop",
+                "macos",
+                "local",
+                "current",
+                "arm64",
+                CapabilitySet(emptySet(), emptyMap(), "course"),
+            )
+        val selection = IntellijRunSelection(requests)
+        val old = TestDialogManager.setTestInputDialog { "  client  " }
+        try {
+            var pending: LaunchRequest? = null
+            val approvals = review(Messages.YES) { pending = interact { selection.launch(target, destination) } }
+            val reviewed = checkNotNull(pending)
+            assertEquals(target.target, reviewed.variant)
+            assertEquals(listOf("client"), reviewed.roles)
+            assertEquals(destination.id, reviewed.destinationId)
+            assertNull(reviewed.build)
+            assertNull(reviewed.entry)
+            assertTrue(approvals.single().lines().contains("client"))
+        } finally {
+            TestDialogManager.setTestInputDialog(old)
+        }
+    }
+
+    private fun courseLaunchArchive(): ArtefactRef =
+        receipt("Course.app", "saved-course", "sarga.unreal.package").copy(
+            launch =
+                LaunchArtefact(
+                    listOf(":course-play", ":course-review"),
+                    listOf("editor", "client", "dedicated-server"),
+                    "development",
+                    "unreal-editor",
+                ),
+        )
 
     private fun declineDebugReview(
         mode: DebugStartup,

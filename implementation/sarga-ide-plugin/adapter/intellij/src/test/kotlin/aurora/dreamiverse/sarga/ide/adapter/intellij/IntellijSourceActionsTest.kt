@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
@@ -8,6 +9,7 @@ import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.roots.ModuleRootModificationUtil
+import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.vfs.VfsUtil
@@ -236,6 +238,156 @@ internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
             TestDialogManager.setTestDialog(previous)
         }
     }
+
+    fun testOneImplementationOpensTheExactAuthoredDeclaration() =
+        withSources(
+            mapOf(
+                "PreviewShape.sarga" to "package example\ninterface PreviewShape { fun render(): Int }\n",
+                "BeaconShape.sarga" to
+                    "package example\nclass BeaconShape : PreviewShape { override fun render() = 1 }\n",
+            ),
+        ) { studio, directory ->
+            val contract = open(directory.resolve("PreviewShape.sarga"))
+            moveCaret(contract.editor, "PreviewShape")
+            val (anchor, scope) = awaitContext(contract, studio, IntellijSourceAction.IMPLEMENTATION)
+            val chosen =
+                scope.actions
+                    .single { it.id == "source.implementation" }
+                    .candidates
+                    .single()
+            interact {
+                project
+                    .service<IntellijSourceActions>()
+                    .perform(IntellijSourceAction.IMPLEMENTATION, anchor, chosen.target, scope.scope.preferredTarget)
+            }
+            val current = checkNotNull(FileEditorManager.getInstance(project).selectedTextEditor)
+            assertTrue(current.document.text.contains("class BeaconShape : PreviewShape"))
+            assertEquals(1, current.document.getLineNumber(current.caretModel.offset))
+        }
+
+    fun testTwoImplementationsCanBeReviewedWithoutChoosingADeclaration() =
+        withSources(
+            mapOf(
+                "PreviewShape.sarga" to "package example\ninterface PreviewShape { fun render(): Int }\n",
+                "BeaconShape.sarga" to
+                    "package example\nclass BeaconShape : PreviewShape { override fun render() = 1 }\n",
+                "HarbourShape.sarga" to
+                    "package example\nclass HarbourShape : PreviewShape { override fun render() = 2 }\n",
+            ),
+        ) { studio, directory ->
+            val contract = open(directory.resolve("PreviewShape.sarga"))
+            moveCaret(contract.editor, "PreviewShape")
+            val (anchor, scope) = awaitContext(contract, studio, IntellijSourceAction.IMPLEMENTATION)
+            val chosen =
+                scope.actions
+                    .single { it.id == "source.implementation" }
+                    .candidates
+                    .single()
+            select("Go to Sarga Implementation", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(2, labels.size)
+                assertTrue(labels.any { it.contains("BeaconShape.sarga · line 2") })
+                labels.single { it.contains("HarbourShape.sarga · line 2") }
+            }
+            interact {
+                project
+                    .service<IntellijSourceActions>()
+                    .perform(IntellijSourceAction.IMPLEMENTATION, anchor, chosen.target, scope.scope.preferredTarget)
+            }
+            assertSame(contract.editor, FileEditorManager.getInstance(project).selectedTextEditor)
+        }
+
+    fun testMissingImplementationReportsTheSdkEmptyResultInsteadOfNavigatingElsewhere() =
+        withSources(mapOf("PreviewShape.sarga" to "package example\ninterface PreviewShape { fun render(): Int }\n")) {
+            studio,
+            directory,
+            ->
+            val contract = open(directory.resolve("PreviewShape.sarga"))
+            moveCaret(contract.editor, "PreviewShape")
+            val editor = contract.editor
+            val (anchor, scope) = awaitContext(contract, studio, IntellijSourceAction.IMPLEMENTATION)
+            val chosen =
+                scope.actions
+                    .single { it.id == "source.implementation" }
+                    .candidates
+                    .single()
+            val messages = mutableListOf<String>()
+            val dialog =
+                TestDialogManager.setTestDialog {
+                    messages += it
+                    Messages.OK
+                }
+            try {
+                interact {
+                    project.service<IntellijSourceActions>().perform(
+                        IntellijSourceAction.IMPLEMENTATION,
+                        anchor,
+                        chosen.target,
+                        scope.scope.preferredTarget,
+                    )
+                }
+            } finally {
+                TestDialogManager.setTestDialog(dialog)
+            }
+            assertEquals(listOf("Sarga found no implementation at the current selection."), messages)
+            assertSame(editor, FileEditorManager.getInstance(project).selectedTextEditor)
+        }
+
+    fun testSelectionChangeAndCaretChangeEachInvalidateTheSameReviewedSourceAction() =
+        withSources(mapOf("Review.sarga" to REVIEW_SOURCE)) { studio, directory ->
+            val opened = open(directory.resolve("Review.sarga"))
+            val editor = opened.editor
+            moveCaret(editor, "reviewShade")
+            val offset = editor.caretModel.offset
+            val openedAt =
+                IntellijActionSource(editor.document, editor.document.modificationStamp, editor.selectedRange(), offset)
+            val anchor = IntellijActionAnchor(opened.file, null, studio.workspace, openedAt)
+            val actions = project.service<IntellijSourceActions>()
+            assertEquals(offset, actions.currentSource(anchor).caret)
+            editor.selectionModel.setSelection(offset, offset + 1)
+            assertEquals(STALE_SARGA_EDIT, runCatching { actions.currentSource(anchor) }.exceptionOrNull()?.message)
+            editor.selectionModel.removeSelection()
+            editor.caretModel.moveToOffset(offset + 1)
+            assertEquals(STALE_SARGA_EDIT, runCatching { actions.currentSource(anchor) }.exceptionOrNull()?.message)
+            assertEquals(REVIEW_SOURCE, Files.readString(opened.file.toNioPath()))
+        }
+
+    fun testSourceActionWithoutASdkTargetCannotApplyAnythingToTheEditor() =
+        withSources(mapOf("Review.sarga" to REVIEW_SOURCE)) { studio, directory ->
+            val opened = open(directory.resolve("Review.sarga"))
+            val editor = opened.editor
+            val openedAt =
+                IntellijActionSource(
+                    editor.document,
+                    editor.document.modificationStamp,
+                    editor.selectedRange(),
+                    editor.caretModel.offset,
+                )
+            val anchor = IntellijActionAnchor(opened.file, null, studio.workspace, openedAt)
+            val failure =
+                interact {
+                    runCatching {
+                        project.service<IntellijSourceActions>().perform(
+                            IntellijSourceAction.ORGANIZE_IMPORTS,
+                            anchor,
+                            null,
+                            null,
+                        )
+                    }.exceptionOrNull()
+                }
+            assertEquals("Select the current Sarga target for this document.", failure?.message)
+            assertEquals(REVIEW_SOURCE, editor.document.text)
+        }
+
+    fun testUtf16CharacterPositionsKeepEmojiAndTrailingBlankLinesInTheAuthoredBuffer() =
+        withSources(mapOf("Review.sarga" to "package example\nval label = \"🪷 Beacon\"\n\n")) { _, directory ->
+            val opened = open(directory.resolve("Review.sarga"))
+            val text = opened.editor.document.text
+            val beacon = text.indexOf("Beacon")
+            val blank = text.length
+            val source = IntellijSourceEditor(opened.file, opened.editor, Range(beacon, beacon), beacon)
+            assertEquals(Position(1, "val label = \"🪷 ".length), source.position(beacon))
+            assertEquals(Position(3, 0), source.position(blank))
+        }
 
     private fun awaitContext(
         source: OpenSource,

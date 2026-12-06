@@ -5,6 +5,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCaptureOption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRuntimeBinding
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -250,6 +251,71 @@ internal class IntellijRuntimeReviewTest : IntellijSdkPlatformTestCase() {
         expectFailure("The selected runtime capture changed. Open the current capture action.") {
             service.runtime("run.capture", candidate(workflow(option = unrelated)))
         }
+    }
+
+    fun testManagedRoleOffersLiveAndSavedInspectionBeforeOpeningEitherSource() {
+        val inspection = IntellijRuntimeInspection(project.service(), project.service())
+        val pinned =
+            run.copy(
+                sdkReview =
+                    SdkRunReview(
+                        "course",
+                        "owner-9",
+                        "sdk-9",
+                        "graph-9",
+                        "run-plan",
+                        "revision-9",
+                        build.identity,
+                    ),
+            )
+        select("Sarga Runtime Inspection", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            assertEquals(listOf("Live checkpoint", "Saved evidence"), labels)
+            labels.first()
+        }
+        interact { inspection.show(pinned, target, capture = false) }
+    }
+
+    fun testCaptureChoiceCannotBeReusedWhenTheProviderOmittedItsOptions() {
+        val missing = checkpoint.copy(captureOptions = emptyList())
+        val unavailable = candidate(workflow(observation = missing, option = frame))
+        expectFailure("The selected runtime capture changed. Open the current capture action.") {
+            service.runtime("run.capture", unavailable)
+        }
+    }
+
+    fun testCompletedNonFrameCaptureKeepsTheReportedRoleAndRevisionAtApproval() {
+        val nativeRole = checkNotNull(run.nativeBinding)
+        val option =
+            RuntimeCaptureOption("unreal-log", "sarga-unreal-log", "retained", "supported", "log-review", emptyList())
+        val scope = checkpoint.copy(profile = null, captureOptions = listOf(option), captureKinds = listOf(option.id))
+        decline("Save unreal-log for ${nativeRole.roleId} · BeaconCourse, checkpoint 42?") {
+            service.runtime("run.capture", candidate(workflow(observation = scope)))
+        }
+    }
+
+    fun testCaptureDoesNotInventAFramePositionForAReviewedTrace() {
+        val noFrame =
+            TestDialogManager.setTestInputDialog {
+                error(
+                    "A trace capture requested an Unreal frame number.",
+                )
+            }
+        try {
+            val current = checkpoint.copy(captureKinds = listOf(trace.id), captureOptions = listOf(trace))
+            decline("Save trace for game-client · BeaconCourse · desktop-editor, checkpoint 42?") {
+                service.runtime("run.capture", candidate(workflow(observation = current, option = trace)))
+            }
+        } finally {
+            TestDialogManager.setTestInputDialog(noFrame)
+        }
+    }
+
+    fun testAnUnboundRoleDoesNotRequestLogsFromAnotherTarget() {
+        val inspection = IntellijRuntimeInspection(project.service(), project.service())
+        expectFailure("Select the exact Sarga run role.") { inspection.showLogs(workflow(run = null)) }
+        val loose = run.copy(build = build.copy(target = null))
+        val failure = interact { runCatching { inspection.showLogs(workflow(run = loose)) }.exceptionOrNull() }
+        assertTrue(failure is IllegalStateException)
     }
 
     private fun decline(

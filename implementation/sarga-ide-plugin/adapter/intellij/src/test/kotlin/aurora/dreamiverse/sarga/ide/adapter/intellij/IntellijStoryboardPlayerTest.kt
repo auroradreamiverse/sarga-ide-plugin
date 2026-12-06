@@ -148,6 +148,147 @@ class IntellijStoryboardPlayerTest : BasePlatformTestCase() {
         assertNull(IntellijPlaybackClock.timeline(24, listOf(Long.MIN_VALUE..-1L, 0L..Long.MAX_VALUE)))
     }
 
+    fun testPlayFromTheEndClampsBackToTheFirstPublishedFrameAndPauseStopsPlayback() {
+        val clock = checkNotNull(IntellijPlaybackClock.timeline(24, listOf(8L..16L)))
+        val player =
+            IntellijStoryboardPlayer(clock, 90, "Arrival", emptyList(), { tick ->
+                IntellijPlaybackFrame(image("frame-$tick"), "Frame $tick")
+            }, null)
+        try {
+            dispatch()
+            assertTrue(label(player, "Timecode").text.endsWith("ticks 16"))
+            val play = descendants(player).filterIsInstance<JButton>().single { it.text == "Play" }
+            play.doClick(0)
+            assertEquals("Pause", play.text)
+            assertTrue(label(player, "Timecode").text.endsWith("ticks 8"))
+            play.doClick(0)
+            assertEquals("Play", play.text)
+            dispatch()
+        } finally {
+            player.dispose()
+        }
+    }
+
+    fun testSliderSeekingPausesAndTracksTheExactPublishedOrdinal() {
+        val requested = mutableListOf<Long>()
+        val player =
+            player { frame ->
+                requested += frame
+                IntellijPlaybackFrame(image("frame-$frame"), "Current $frame")
+            }
+        try {
+            dispatch()
+            val play = descendants(player).filterIsInstance<JButton>().single { it.text == "Play" }
+            play.doClick(0)
+            component<JSlider>(player).value = 4
+            dispatch()
+            assertEquals("Play", play.text)
+            assertEquals(listOf(8L, 12L), requested)
+            assertEquals("Current 12", status(player))
+        } finally {
+            player.dispose()
+        }
+    }
+
+    fun testScaleForLongPublishedTimelinesMapsTheMidpointAndEndExactly() {
+        val clock = checkNotNull(IntellijPlaybackClock.timeline(24, listOf(12L..4_000_012L)))
+        val requested = mutableListOf<Long>()
+        val player =
+            IntellijStoryboardPlayer(clock, 12, "Long editorial timeline", emptyList(), { tick ->
+                requested += tick
+                IntellijPlaybackFrame(null, "Tick $tick")
+            }, null)
+        try {
+            dispatch()
+            val slider = component<JSlider>(player)
+            assertEquals(1_000_000, slider.maximum)
+            slider.value = 500_000
+            dispatch()
+            slider.value = slider.maximum
+            dispatch()
+            assertEquals(listOf(12L, 2_000_012L, 4_000_012L), requested)
+            assertTrue(label(player, "Timecode").text.endsWith("ticks 4000012"))
+        } finally {
+            player.dispose()
+        }
+    }
+
+    fun testMissingNativeFailureMessageUsesAnActionableFallback() {
+        val player =
+            player(native = { throw IllegalStateException() }) { frame ->
+                IntellijPlaybackFrame(image("frame-$frame"), "Saved $frame")
+            }
+        try {
+            dispatch()
+            descendants(player).filterIsInstance<JButton>().single { it.text == "Open in Native Tool" }.doClick(0)
+            dispatch()
+            assertEquals("Native media handoff is unavailable.", status(player))
+        } finally {
+            player.dispose()
+        }
+    }
+
+    fun testMissingFrameFailureMessageClearsTheOldImageAndKeepsTheExactPosition() {
+        val player =
+            player { frame ->
+                if (frame == 12L) throw IllegalArgumentException()
+                IntellijPlaybackFrame(image("frame-$frame"), "Saved $frame")
+            }
+        try {
+            dispatch()
+            assertNotNull(label(player, "Saved storyboard frame").icon)
+            component<JSlider>(player).value = 4
+            dispatch()
+            assertNull(label(player, "Saved storyboard frame").icon)
+            assertEquals("Saved position 12 is unavailable.", status(player))
+            assertTrue(label(player, "Timecode").text.endsWith("frames 12"))
+        } finally {
+            player.dispose()
+        }
+    }
+
+    fun testClockPresentsAudioSampleTimecodeUsingThePublishedRationalRate() {
+        val rate = MediaTimebase("arrival-dialogue", "samples", 1, 48_000)
+        val clock = checkNotNull(IntellijPlaybackClock.create(rate, listOf(MediaRange("samples", 96000, 192001))))
+        assertEquals(96_000L, clock.start)
+        assertEquals(192_000L, clock.last)
+        assertEquals(120_000L, clock.atSeconds(0.5))
+        assertEquals("00:00:00.500", clock.timecode(120_000))
+        assertEquals("00:00:02.000", clock.timecode(192_000))
+    }
+
+    fun testFrameRangeRetainsSignedPreRollBeforeTheAuthoredOrigin() {
+        val timebase = MediaTimebase("arrival-preroll", "frames", 1, 24)
+        val clock = checkNotNull(IntellijPlaybackClock.create(timebase, listOf(MediaRange("frames", -48, 1))))
+        assertEquals(-48L, clock.start)
+        assertEquals(0L, clock.last)
+        assertEquals(-24L, clock.atSeconds(1.0))
+        assertEquals("00:00:01.000", clock.timecode(-24))
+        assertTrue(clock.available(-1))
+        assertFalse(clock.available(1))
+    }
+
+    fun testChangingMarkerRemovesAnyPlayClockThatWasRunning() {
+        val positions = mutableListOf<Long>()
+        val player =
+            player { frame ->
+                positions += frame
+                IntellijPlaybackFrame(image("frame-$frame"), "Verified $frame")
+            }
+        try {
+            dispatch()
+            val playback = descendants(player).filterIsInstance<JButton>().single { it.text == "Play" }
+            playback.doClick(0)
+            component<JComboBox<*>>(player).selectedIndex = 1
+            dispatch()
+            assertEquals("Play", playback.text)
+            assertEquals(12L, positions.last())
+            assertEquals("Verified 12", status(player))
+        } finally {
+            player.dispose()
+        }
+    }
+
     private fun player(
         native: (suspend (Long) -> Unit)? = null,
         load: suspend (Long) -> IntellijPlaybackFrame,

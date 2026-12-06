@@ -3,12 +3,19 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryChannel
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryReceipt
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeDeliveryReceipt
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.intellij.execution.impl.ConsoleViewImpl
 import com.intellij.execution.ui.RunContentDescriptor
+import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
@@ -19,6 +26,7 @@ import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.UIUtil
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -279,6 +287,138 @@ internal class IntellijDeliveryReviewTest : IntellijSdkPlatformTestCase() {
         val archive = evidence.ref.copy(receiptId = null)
         val request = checkNotNull(evidence.delivery)
         assertDeliveryRejected(evidence.copy(ref = archive, delivery = request.copy(outputs = listOf(archive))))
+    }
+
+    fun testStatusUsesTheExactCurrentTargetAcrossWorkspaceRefreshes() =
+        withRetainedStatus { target, file ->
+            val previous =
+                target.copy(
+                    workspace = target.workspace.copy(revision = target.workspace.revision - 1),
+                    graphFingerprint = "earlier-course-graph",
+                )
+            val saved = receiptForStatus(previous, "first-local-export", "published")
+            val recent = receiptForStatus(target, "new-local-export", "accepted")
+            withStatusReceipts(listOf(saved, recent)) {
+                select("Retained Sarga Delivery", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                    assertEquals(2, labels.size)
+                    assertTrue(labels[0].contains("accepted") && labels[0].endsWith("new-local-export"))
+                    assertTrue(labels[1].contains("published") && labels[1].endsWith("first-local-export"))
+                    labels[0]
+                }
+                interact { project.service<IntellijDelivery>().status(file) }
+            }
+        }
+
+    fun testStatusNeverOffersExecutionOrDeliveryHistoryFromAnUnrelatedScope() =
+        withRetainedStatus { target, file ->
+            val different =
+                listOf(
+                    target.copy(workspace = target.workspace.copy(root = URI("file:///another-course/"))),
+                    target.copy(module = ":course-tools"),
+                    target.copy(target = "dedicated-server"),
+                    target.copy(sdk = "older-sdk-launcher"),
+                    target.copy(dialect = SourceDialect.JAVA),
+                    target.copy(moduleRoot = URI("file:///elsewhere/")),
+                )
+            val invalid =
+                different.mapIndexed {
+                    index,
+                    owner,
+                    ->
+                    receiptForStatus(owner, "foreign-$index", "published")
+                }
+            withStatusReceipts(invalid) {
+                assertNoRetainedReceipt(project.service(), file)
+            }
+        }
+
+    fun testStatusCancellationDoesNotQueryOrOverwriteTheSelectedLocalJournalEntry() =
+        withRetainedStatus { target, file ->
+            val retained = receiptForStatus(target, "course-local", "accepted")
+            val foreign = receiptForStatus(target.copy(target = "server"), "server-only", "accepted")
+            val saved = listOf(foreign, retained)
+            withStatusReceipts(saved) {
+                val before = PropertiesComponent.getInstance(project).getValue("sarga.deliveryReceipts")
+                select("Retained Sarga Delivery", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                    labels.single { it.contains("accepted") && it.endsWith("course-local") }
+                }
+                val consoles = mutableListOf<RunContentDescriptor>()
+                captureRunConsoles { consoles += it }
+                interact { project.service<IntellijDelivery>().status(file) }
+                assertEmpty(consoles)
+                assertEquals(before, PropertiesComponent.getInstance(project).getValue("sarga.deliveryReceipts"))
+            }
+        }
+
+    fun testContextualPackageCannotDeliverUnreviewedAdditionalOutputs() {
+        val exact = archiveSelection()
+        val request = checkNotNull(exact.delivery)
+        val unrelated =
+            exact.ref.copy(
+                uri =
+                    request.target.workspace.root
+                        .resolve("build/unrelated.jar"),
+            )
+        assertDeliveryRejected(exact.copy(delivery = request.copy(outputs = listOf(exact.ref, unrelated))))
+    }
+
+    fun testContextualPackageCannotBeSubmittedWithAnEmptyReview() {
+        val exact = archiveSelection()
+        assertDeliveryRejected(exact.copy(delivery = checkNotNull(exact.delivery).copy(outputs = emptyList())))
+    }
+
+    private fun withRetainedStatus(use: (TargetRef, VirtualFile) -> Unit) {
+        val evidence = environmentPath("SARGA_INTELLIJ_CREATIVE_EVIDENCE")
+        val archived =
+            decode<ProjectSnapshot>(
+                JsonParser
+                    .parseString(
+                        Files.readString(evidence.resolve("current/course-project.json")),
+                    ).asJsonObject
+                    .get("value"),
+            )
+        val snapshot = interact { requests.read { it.openProject(OpenProject(archived.workspace.root)) } }
+        val target = snapshot.targets.single { it.ref.target == "course" }.ref
+        val file = checkNotNull(VfsUtil.findFile(Path.of(snapshot.workspace.root), true))
+        project.service<IntellijAdapter>().projectChanged(
+            ProjectChange(snapshot.workspace.root, snapshot.copy(active = target), false),
+        )
+        UIUtil.dispatchAllInvocationEvents()
+        use(target, file)
+    }
+
+    private fun withStatusReceipts(
+        receipts: List<DeliveryReceipt>,
+        action: () -> Unit,
+    ) {
+        val properties = PropertiesComponent.getInstance(project)
+        val original = properties.getValue("sarga.deliveryReceipts")
+        properties.setValue("sarga.deliveryReceipts", wireJson.toJson(receipts))
+        try {
+            action()
+        } finally {
+            if (original == null) {
+                properties.unsetValue("sarga.deliveryReceipts")
+            } else {
+                properties.setValue("sarga.deliveryReceipts", original)
+            }
+        }
+    }
+
+    private fun receiptForStatus(
+        owner: TargetRef,
+        id: String,
+        status: String,
+    ): DeliveryReceipt {
+        val fixture = archiveSelection()
+        val ref = fixture.ref.copy(target = owner)
+        val original = checkNotNull(fixture.deliveryChannel)
+        val destination = owner.workspace.root.resolve("local-export/$id/")
+        val channel = original.copy(target = owner, destination = destination)
+        val request = DeliveryRequest(owner, channel.id, listOf(ref), checkNotNull(fixture.delivery).actionId)
+        val plan = DeliveryPlan(request, channel, "review-$id", emptyList())
+        val result = NativeDeliveryReceipt(id, "approved-$id", "local-$id", destination)
+        return DeliveryReceipt(plan, status, ref, emptyList(), emptyList(), result)
     }
 
     private fun archiveSelection(): IntellijEvidenceChoice {

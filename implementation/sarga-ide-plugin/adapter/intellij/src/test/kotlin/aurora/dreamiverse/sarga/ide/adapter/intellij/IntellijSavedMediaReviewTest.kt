@@ -3,11 +3,14 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRange
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRenderChoice
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaTimebase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaFrame
 import com.google.gson.JsonParser
 import com.intellij.openapi.components.service
+import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.wm.ToolWindow
@@ -200,6 +203,249 @@ internal class IntellijSavedMediaReviewTest : IntellijSdkPlatformTestCase() {
         withApproval({ error("Unavailable frame unexpectedly asked for approval: $it") }) {
             assertEquals(reason, failure { media.openNative(request.copy(savedFrame = missing)) })
         }
+    }
+
+    fun testCancellingRenderProductSelectionNeverRequestsAFrameInterval() {
+        val source = retainedScene()
+        withInput({ error("A dismissed product picker cannot request a frame range: $it") }) {
+            select("Sarga Render Product and Profile", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                labels.single { it.startsWith("main · sarga.blender.render-tool") }
+            }
+            withApproval({ error("A dismissed product picker cannot request approval: $it") }) {
+                interact { assertNull(media.selectRenderRange(source, listOf(renderChoice()))) }
+            }
+        }
+    }
+
+    fun testCancellingTheReviewedProductFrameRangeNeverStartsRendering() {
+        val source = retainedScene()
+        select("Sarga Render Product and Profile") { labels ->
+            labels.single { it.startsWith("main · sarga.blender.render-tool") }
+        }
+        var asked = false
+        withInput({ prompt ->
+            assertTrue(prompt.startsWith("Choose an interval within "))
+            asked = true
+            null
+        }) {
+            withApproval({ error("A dismissed range cannot request approval: $it") }) {
+                interact { assertNull(media.selectRenderRange(source, listOf(renderChoice()))) }
+            }
+        }
+        assertTrue(asked)
+    }
+
+    fun testRenderRejectsReversedAndUnpublishedFrameRangesBeforeApproval() {
+        val source = retainedScene()
+        val choice = renderChoice()
+        assertTrue(choice.ranges.any { it.start == 0L && it.endExclusive == 1L })
+        val cases = listOf(1L to 0L, 0L to 1L, -1L to 0L)
+        for ((first, last) in cases) {
+            val selection = source.copy(firstFrame = first, lastFrame = last)
+            select("Sarga Render Product and Profile") { labels ->
+                labels.single { it.startsWith("main · sarga.blender.render-tool") }
+            }
+            val failure =
+                interact { runCatching { media.selectRenderRange(selection, listOf(choice)) }.exceptionOrNull() }
+            assertEquals(
+                "Frame interval $first:$last",
+                "Enter a frame interval within the selected render product's ranges.",
+                failure?.message,
+            )
+        }
+    }
+
+    fun testUnparsableRenderRangeDoesNotBecomeAZeroFrameRequest() {
+        val source = retainedScene()
+        for (invalid in listOf("0", "0:0:1", "frame:0", "0:0.5", "9223372036854775808:0")) {
+            select("Sarga Render Product and Profile") { labels ->
+                labels.single { it.startsWith("main · sarga.blender.render-tool") }
+            }
+            withInput({ invalid }) {
+                val failure =
+                    interact {
+                        runCatching {
+                            media.selectRenderRange(
+                                source,
+                                listOf(renderChoice()),
+                            )
+                        }.exceptionOrNull()
+                    }
+                assertEquals(invalid, "Enter two whole frame numbers.", failure?.message)
+            }
+        }
+    }
+
+    fun testDeclinedFrameZeroRenderShowsProductProfileAndExactBuildIdentity() {
+        val source = retainedScene()
+        var review: String? = null
+        withApproval({ prompt ->
+            review = prompt
+            Messages.NO
+        }) {
+            val choice = renderChoice()
+            val selected = source.copy(firstFrame = 0, lastFrame = 0, renderChoice = choice)
+            val reviewed = choice.copy(review = MediaReview("render-review", choice.revision))
+            interact { assertNull(media.approveRenderRange(selected, reviewed)) }
+        }
+        val text = checkNotNull(review)
+        assertTrue(text.contains(source.source.identity))
+        assertTrue(text.contains("from 0 through 0"))
+        assertTrue(text.contains("product main, profile sarga.blender.render-tool"))
+    }
+
+    fun testAChangedRenderProductDoesNotSilentlyFallBackToTheCurrentBeautyPlane() {
+        val source = retainedScene()
+        val pinned = renderChoice().copy(id = "changed-render-product")
+        withInput({ error("A stale render pin selected a new frame range: $it") }) {
+            withApproval({ error("A stale render pin requested approval: $it") }) {
+                assertEquals(
+                    "The selected source has no declared render products.",
+                    failure { media.selectRenderRange(source.copy(renderChoice = pinned), listOf(renderChoice())) },
+                )
+            }
+        }
+    }
+
+    fun testUnreviewedAndChangedRenderOptionsCannotObtainAnApprovalGrant() {
+        val choice = renderChoice()
+        val source = retainedScene().copy(firstFrame = 0, lastFrame = 0, renderChoice = choice)
+        val reviewed = choice.copy(review = MediaReview("render-review", choice.revision))
+        val mismatches =
+            listOf(
+                choice,
+                reviewed.copy(revision = "later-option"),
+                reviewed.copy(graphRevision = "later-graph"),
+                reviewed.copy(inputRevision = "later-input"),
+                reviewed.copy(profileRevision = "another-profile-revision"),
+                reviewed.copy(product = "other-product"),
+                reviewed.copy(planes = listOf("depth")),
+                reviewed.copy(ranges = listOf(MediaRange("frames", 1, 2))),
+            )
+        withApproval({ error("A changed render selection requested approval: $it") }) {
+            for (changed in mismatches) {
+                assertEquals(
+                    "Sarga returned a different render selection. Review the current product and frame range.",
+                    failure { media.approveRenderRange(source, changed) },
+                )
+            }
+        }
+    }
+
+    fun testPinnedRenderProductSkipsPickerAndSendsOnlyItsExactRangeForReview() {
+        val source = retainedScene()
+        val choice = renderChoice()
+        val base = source.copy(firstFrame = 0, lastFrame = 0, renderChoice = choice)
+        val selected = interact { media.selectRenderRange(base, listOf(choice.copy(id = "another-choice"), choice)) }
+        assertEquals(base, selected)
+    }
+
+    fun testCancellingTheSavedProductsLeavesTheExistingToolWindowUntouched() {
+        val bundle = retainedBundle()
+        withWindow { window ->
+            interact { project.service<IntellijEvidenceViews>().show("Previous Evidence", "Saved viewport") }
+            val previous = window.contentManager.selectedContent
+            withInput({ prompt ->
+                assertTrue(prompt.contains("declared product ID"))
+                null
+            }) { interact { media.preview(bundle) } }
+            assertSame(previous, window.contentManager.selectedContent)
+        }
+    }
+
+    fun testInvalidFrameOrdinalDoesNotOpenAnyFrameBundleMember() {
+        val bundle = retainedBundle()
+        for (invalid in listOf("-1", "1.5", "not-a-frame", "9223372036854775808")) {
+            withInput({ prompt ->
+                if ("declared product ID" in prompt) {
+                    "main"
+                } else if ("frame ordinal" in prompt) {
+                    invalid
+                } else {
+                    error("Unexpected saved media query: $prompt")
+                }
+            }) {
+                assertEquals(invalid, "Enter a nonnegative frame ordinal.", failure { media.preview(bundle) })
+            }
+        }
+    }
+
+    fun testTheSelectedProductAndWhitespacePaddedOrdinalReopenTheSameVerifiedFrame() {
+        val bundle = retainedBundle()
+        val exact = interact { media.savedStoryboardMedia(bundle.copy(savedFrame = frame)) }
+        val expected = checkNotNull(exact.preview)
+        withWindow { window ->
+            withInput({ prompt ->
+                when {
+                    "declared product ID" in prompt -> "main"
+                    "frame ordinal" in prompt -> "  0  "
+                    else -> error("Unexpected saved media query: $prompt")
+                }
+            }) { interact { media.preview(bundle) } }
+            val content = checkNotNull(window.contentManager.selectedContent)
+            val image =
+                checkNotNull(
+                    UIUtil.findComponentOfType(content.component, JBLabel::class.java),
+                ).icon as ImageIcon
+            assertEquals(Path.of(expected.uri), Path.of(image.description))
+            assertEquals(expected.identity, storyboardFileDigest(Path.of(image.description)))
+        }
+    }
+
+    fun testNativeHandoffUnknownProductDoesNotRequestApprovalForTheFirstAvailableTool() {
+        val bundle = retainedBundle()
+        withInput({ prompt ->
+            when {
+                "declared product ID" in prompt -> "unknown-product"
+                "frame ordinal" in prompt -> "0"
+                else -> error("Unexpected native media query: $prompt")
+            }
+        }) {
+            withApproval({ error("An unknown product cannot request native handoff approval: $it") }) {
+                assertNotNull(failure { media.openNative(bundle) })
+            }
+        }
+    }
+
+    private fun renderChoice(): MediaRenderChoice {
+        val evidence = environmentPath("SARGA_INTELLIJ_MEDIA_EVIDENCE")
+        val wire = JsonParser.parseString(Files.readString(evidence.resolve("fresh-options.jsonl"))).asJsonObject
+        val choice =
+            wire
+                .getAsJsonObject("result")
+                .getAsJsonArray("items")
+                .single()
+                .asJsonObject
+        return MediaRenderChoice(
+            choice.get("optionId").asString,
+            choice.get("optionRevision").asString,
+            choice.get("graphRevision").asString,
+            choice.get("inputRevision").asString,
+            choice.get("passId").asString,
+            choice.get("productId").asString,
+            choice.getAsJsonArray("planes").map { it.asString },
+            choice.get("profileId").asString,
+            choice.get("profileRevision").asString,
+            decode(choice.get("clock")),
+            decode(choice.get("allowedRanges")),
+            choice.getAsJsonArray("formats").map { it.asString },
+            decode(choice.get("prerequisites")),
+            null,
+        )
+    }
+
+    private fun retainedScene(): MediaRequest {
+        val evidence = environmentPath("SARGA_INTELLIJ_MEDIA_EVIDENCE")
+        val record = JsonParser.parseString(Files.readString(evidence.resolve("fixture-receipts.json"))).asJsonObject
+        val root = Path.of(record.get("project").asString)
+        val snapshot = interact { requests.read { it.openProject(OpenProject(root.toUri())) } }
+        val owner = snapshot.targets.single { it.ref.target == "main" }.ref
+        val scene = record.getAsJsonObject("scene")
+        val ref =
+            interact { readSavedArtefacts(requests, owner, scene.get("format").asString) }
+                .single { it.ref.receiptId == scene.get("receiptId").asString }
+        assertTrue(ref.isAvailable())
+        return MediaRequest(owner, ref.ref, null, null, null, null, null)
     }
 
     private fun retainedBundle(): MediaRequest {

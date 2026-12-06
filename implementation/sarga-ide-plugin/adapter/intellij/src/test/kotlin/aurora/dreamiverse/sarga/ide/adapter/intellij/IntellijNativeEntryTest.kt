@@ -20,18 +20,21 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.roots.ModuleRootModificationUtil
+import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiManager
 import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.jdom.Element
 import java.awt.GraphicsEnvironment
+import java.awt.event.MouseEvent
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
@@ -75,6 +78,81 @@ internal class IntellijNativeEntryTest : IntellijSdkPlatformTestCase() {
             assertTrue(ProgramRunner.getRunner(DefaultRunExecutor.EXECUTOR_ID, configuration) is SargaProgramRunner)
             assertTrue(ProgramRunner.getRunner(DefaultDebugExecutor.EXECUTOR_ID, configuration) is SargaProgramRunner)
         }
+
+    fun testRunGutterPickerKeepsBothSdkActionsAndCancelsBeforeConfiguringEither() =
+        withCourse { _, file, editor ->
+            val entries = awaitEntries(file, editor)
+            val owner = entries.first { it.entry.entry == ":course-play" }
+            val label = "Run or Debug Sarga Entry"
+            val marker = courseMarker(file, checkNotNull(owner.entry.source).range.start)
+            val observed = CompletableDeferred<List<String>>()
+            select(label, exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                observed.complete(labels)
+                labels.first()
+            }
+            val settingsBefore = RunManager.getInstance(project).allSettings.toSet()
+            clickMarker(marker, editor)
+            val labels = interact { observed.await() }
+            for (entry in entries.filter { it.entry.source?.range == owner.entry.source?.range }) {
+                assertTrue(labels.contains(entry.label))
+            }
+            assertEquals(settingsBefore, RunManager.getInstance(project).allSettings.toSet())
+        }
+
+    fun testRunGutterReportsAnEditedSourceBeforeOfferingAStoredNativeEntry() =
+        withCourse { _, file, editor ->
+            val entry = awaitEntries(file, editor).first { it.entry.entry == ":course-play" }
+            val marker = courseMarker(file, checkNotNull(entry.entry.source).range.start)
+            WriteCommandAction.runWriteCommandAction(
+                project,
+            ) { editor.document.insertString(0, "// Unsaved entry move\n") }
+            val warning = CompletableDeferred<String>()
+            val previous =
+                TestDialogManager.setTestDialog { detail ->
+                    warning.complete(detail)
+                    0
+                }
+            try {
+                clickMarker(marker, editor)
+                assertEquals("Select the current Sarga entry in the editor.", interact { warning.await() })
+            } finally {
+                TestDialogManager.setTestDialog(previous)
+            }
+        }
+
+    fun testNativeGutterNeverReportsAnImmediateFastMarkerOrOneWithoutAnEditorElement() =
+        withCourse { _, file, _ ->
+            val provider = IntellijRunLineMarkers()
+            val source = checkNotNull(PsiManager.getInstance(project).findFile(file))
+            val result = ArrayList<LineMarkerInfo<*>>()
+            assertNull(provider.getLineMarkerInfo(source))
+            provider.collectSlowLineMarkers(emptyList(), result)
+            assertEmpty(result)
+        }
+
+    private fun courseMarker(
+        file: VirtualFile,
+        offset: Int,
+    ): LineMarkerInfo<*> {
+        val source = checkNotNull(PsiManager.getInstance(project).findFile(file))
+        val markers = ArrayList<LineMarkerInfo<*>>()
+        IntellijRunLineMarkers().collectSlowLineMarkers(listOf(source), markers)
+        return markers.single { it.startOffset == offset }
+    }
+
+    private fun clickMarker(
+        marker: LineMarkerInfo<*>,
+        editor: Editor,
+    ) {
+        val element = checkNotNull(marker.element)
+        val menu = checkNotNull(marker.navigationHandler)
+        val event = MouseEvent(editor.contentComponent, MouseEvent.MOUSE_CLICKED, 1, 0, 0, 0, 1, false)
+        @Suppress("UNCHECKED_CAST")
+        (menu as com.intellij.codeInsight.daemon.GutterIconNavigationHandler<com.intellij.psi.PsiElement>).navigate(
+            event,
+            element,
+        )
+    }
 
     fun testNamedCourseConfigurationReopensExactSettingsAndReviewsAMovedEntryBeforeBuild() =
         withCourse { studio, file, editor ->
