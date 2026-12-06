@@ -42,6 +42,11 @@ class PipelineServiceIntegrationTest {
             assertEquals(":acting-preview", entry.id)
             assertTrue(entry.runnable)
             assertEquals(entry, success(service.discover(query.copy(term = " acting "))).items.single())
+            assertEquals(entry, success(service.list(target, null)).items.single())
+            assertEquals(entry, success(service.discover(query.copy(term = " "))).items.single())
+            val refused =
+                service.discover(query.copy(grant = query.grant.copy(action = "pipeline.inspect"))) as Result.Failure
+            assertEquals("pipeline.unapproved", refused.diagnostics.single().code)
             val expired = service.discover(query.copy(cursor = "expired-acting-catalogue")) as Result.Failure
             assertEquals("pipeline.cursor", expired.diagnostics.single().code)
 
@@ -54,6 +59,19 @@ class PipelineServiceIntegrationTest {
             assertEquals(listOf(PipelineHandoff("performance", "animation", "preview", "animation", null)), graph.handoffs)
             assertEquals("sarga.blender.render-tool@1", graph.nodes.single { it.id == "preview" }.inputTypes["blender"])
             assertEquals("pipeline.authored-graph", graph.diagnostics.single().code)
+            val known = success(service.graph(request.copy(graphRevision = graph.revision)))
+            assertEquals(graph, known)
+            val stale = service.graph(request.copy(graphRevision = "older-acting-preview")) as Result.Failure
+            assertEquals("pipeline.graph-changed", stale.diagnostics.single().code)
+            val unapproved = service.graph(request.copy(grant = null)) as Result.Failure
+            assertEquals("pipeline.unapproved", unapproved.diagnostics.single().code)
+            val anotherTarget = target.copy(graphFingerprint = "another-preview")
+            val foreignPipeline = request.copy(pipeline = ref.copy(target = anotherTarget))
+            val wrongSelection = service.graph(foreignPipeline) as Result.Failure
+            assertEquals("pipeline.selection", wrongSelection.diagnostics.single().code)
+            Files.delete(source)
+            val deleted = service.graph(request) as Result.Failure
+            assertEquals("pipeline.source", deleted.diagnostics.single().code)
             assertFalse(Files.exists(root.resolve("build/sarga/ide")))
         }
     }
@@ -71,6 +89,40 @@ class PipelineServiceIntegrationTest {
             val entry = success(service.discover(query)).items.single()
             val request = PipelineRequest(target, checkNotNull(entry.ref), null, emptyList(), null,
                 grant(target, "pipeline.run"), entry)
+            val other = target.copy(graphFingerprint = "another-preview")
+            val reviewedStage = request.copy(stageId = "preview", grant = grant(target, "pipeline.stage"))
+            val invalidSelections =
+                listOf(
+                    request.copy(pipeline = request.pipeline.copy(target = other)),
+                    request.copy(pipeline = request.pipeline.copy(identity = "")),
+                    request.copy(graphRevision = " "),
+                    request.copy(inputs = listOf(request.pipeline.copy(target = other))),
+                    request.copy(inputs = listOf(request.pipeline.copy(identity = ""))),
+                    reviewedStage.copy(profile = " "),
+                    reviewedStage.copy(inputBindings = mapOf("" to request.pipeline)),
+                    reviewedStage.copy(stageId = " "),
+                )
+            for (selection in invalidSelections) {
+                val denied = service.run(selection).events().use { it.toList().single().terminal } as Result.Failure
+                assertEquals("pipeline.selection", denied.diagnostics.single().code)
+            }
+            val approval = checkNotNull(request.grant)
+            val unreviewedGrants =
+                listOf(
+                    approval.copy(trusted = false),
+                    approval.copy(action = "pipeline.stage"),
+                    approval.copy(workspace = target.workspace.copy(revision = target.workspace.revision + 1)),
+                    approval.copy(selectionFingerprint = " "),
+                    approval.copy(selectionFingerprint = other.graphFingerprint),
+                    approval.copy(confirmation = " "),
+                )
+            for (unreviewed in unreviewedGrants) {
+                val refused = service.run(request.copy(grant = unreviewed))
+                assertEquals(Result.Success(Unit), refused.cancel())
+                val denied = refused.events().use { it.toList().single().terminal } as Result.Failure
+                assertEquals("pipeline.unapproved", denied.diagnostics.single().code)
+            }
+            assertFalse(Files.exists(root.resolve("build/sarga/ide")))
             val operation = service.run(request)
             val events = operation.events().use { it.toList() }
             val terminal = events.last()
@@ -84,10 +136,6 @@ class PipelineServiceIntegrationTest {
             assertEquals(operation.id, receipt.producer)
             assertEquals(target, receipt.target)
             assertTrue(Files.readString(Path.of(receipt.uri)).contains("sarga.project.json"))
-
-            val unapproved = service.run(request.copy(grant = request.grant?.copy(trusted = false)))
-            val refused = unapproved.events().use { it.toList().single().terminal } as Result.Failure
-            assertEquals("pipeline.unapproved", refused.diagnostics.single().code)
 
             register(":updated")
             val stale = service.run(request)
