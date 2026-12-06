@@ -137,17 +137,19 @@ internal class IntellijMenuContext(
                 "The selected Sarga action is no longer available."
             }
         applicable.unavailable()?.let { error(it) }
-        check(current.scope == first.scope && (choice == null || choice in applicable.candidates)) {
+        val selected = choice?.let { original -> applicable.candidates.singleOrNull { it.sameSelection(original) } }
+        check(current.scope == first.scope && (choice == null || selected != null)) {
             "The Sarga selection changed. Open the menu again."
         }
-        SargaWorkflowAction.dispatchContextual(project, selection, actionId, current.scope, choice)
+        selected?.diagnostic?.let { error(it.description()) }
+        SargaWorkflowAction.dispatchContextual(project, selection, actionId, current.scope, selected)
     }
 
     private suspend fun read(selection: IntellijActionAnchor): IntellijActionContext? {
         if (!selection.stillCurrent()) return null
         val input = selection.request(requests) ?: return null
         if (!selection.stillCurrent()) return null
-        val result = requests.query<IntellijActionContext>(input, SargaWorkflowServer::actionContext)
+        val result = requests.actionContext(input)
         return result.takeIf { selection.stillCurrent() }
     }
 
@@ -166,7 +168,9 @@ internal class IntellijMenuContext(
         listOfNotNull(
             candidate.label,
             candidate.target?.let { "${it.module} · ${it.target}" },
+            candidate.entryId ?: candidate.sourceEntry?.className,
             candidate.role,
+            candidate.destination?.id,
             candidate.diagnostic?.description(),
         ).distinct()
             .joinToString(" · ")

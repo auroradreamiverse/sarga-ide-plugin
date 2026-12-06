@@ -132,6 +132,9 @@ interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/artefacts/list")
     fun artefacts(request: JsonElement): CompletableFuture<JsonObject>
 
+    @JsonRequest("sarga/artefacts/projectResults")
+    fun projectResults(request: JsonElement): CompletableFuture<JsonObject>
+
     @JsonRequest("sarga/artefacts/open")
     fun artefact(request: JsonElement): CompletableFuture<JsonObject>
 
@@ -161,6 +164,9 @@ interface SargaWorkflowServer : Lsp4jServer {
 
     @JsonRequest("sarga/storyboards/list")
     fun storyboards(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/storyboards/project")
+    fun projectStoryboards(request: JsonElement): CompletableFuture<JsonObject>
 
     @JsonRequest("sarga/storyboards/open")
     fun storyboard(request: JsonElement): CompletableFuture<JsonObject>

@@ -1,7 +1,9 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
@@ -32,6 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import java.net.URI
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -69,14 +72,23 @@ internal class IntellijRequests(private val project: Project, private val scope:
     suspend fun <T> read(send: (SargaWorkflowServer) -> CompletableFuture<SargaReply<T>>): T =
         value(client().sendRequest { server -> send(server as SargaWorkflowServer) })
 
-    suspend fun actionSource(file: VirtualFile, source: IntellijActionSource): Map<String, Any> {
+    suspend fun actionSource(file: VirtualFile, source: IntellijActionSource): IntellijSourceSelection {
         val client = client()
-        return mapOf(
-            "uri" to client.getDocumentIdentifier(file).uri,
-            "version" to client.getDocumentVersion(source.document),
-            "range" to source.range,
+        return IntellijSourceSelection(
+            URI(client.getDocumentIdentifier(file).uri),
+            client.getDocumentVersion(source.document),
+            source.range,
         )
     }
+
+    suspend fun actionContext(selection: IntellijActionSelection): IntellijActionContext =
+        query(selection, SargaWorkflowServer::actionContext)
+
+    suspend fun projectStoryboards(query: IntellijProjectViewQuery): IntellijProjectViewPage<StoryboardView> =
+        query(query, SargaWorkflowServer::projectStoryboards)
+
+    suspend fun projectResults(query: IntellijProjectViewQuery): IntellijProjectViewPage<ArtefactView> =
+        query(query, SargaWorkflowServer::projectResults)
 
     suspend inline fun <reified T> query(input: Any, crossinline send: SargaWorkflowServer.(JsonElement) -> CompletableFuture<JsonObject>): T =
         read { remote -> remote.send(wireJson.toJsonTree(input)).thenApply { decode<SargaReply<T>>(it) } }

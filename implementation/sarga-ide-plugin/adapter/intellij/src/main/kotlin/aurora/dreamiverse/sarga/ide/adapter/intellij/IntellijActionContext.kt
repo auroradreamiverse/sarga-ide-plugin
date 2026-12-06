@@ -1,11 +1,8 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -14,36 +11,6 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.vfs.VirtualFile
-import java.net.URI
-
-internal data class IntellijActionContext(
-    val scope: IntellijActionScope,
-    val actions: List<IntellijContextualAction>,
-)
-
-internal data class IntellijActionScope(
-    val workspace: WorkspaceRef?,
-    val resource: URI?,
-    val source: SourceSpan?,
-    val module: String?,
-    val preferredTarget: TargetRef?,
-)
-
-internal data class IntellijContextualAction(
-    val id: String,
-    val label: String,
-    val candidates: List<IntellijActionCandidate>,
-    val diagnostic: Diagnostic?,
-)
-
-internal data class IntellijActionCandidate(
-    val label: String,
-    val target: TargetRef?,
-    val buildAction: BuildAction?,
-    val role: String?,
-    val requiresGradlePreparation: Boolean,
-    val diagnostic: Diagnostic?,
-)
 
 internal data class IntellijActionAnchor(
     val file: VirtualFile?,
@@ -54,23 +21,20 @@ internal data class IntellijActionAnchor(
     fun stillCurrent(): Boolean =
         file?.isValid != false && (source == null || source.document.modificationStamp == source.stamp)
 
-    suspend fun request(requests: IntellijRequests): Map<String, Any>? {
+    suspend fun request(requests: IntellijRequests): IntellijActionSelection? {
         val subject =
             if (node != null) {
                 node.actionSubject()
             } else {
                 file?.localPathOrNull()?.toUri()?.let { uri ->
                     if (source == null) {
-                        mapOf("resource" to uri)
+                        IntellijActionSubject(resource = uri)
                     } else {
-                        mapOf("source" to requests.actionSource(file, source))
+                        IntellijActionSubject(source = requests.actionSource(file, source))
                     }
                 }
             } ?: return null
-        return buildMap {
-            put("subject", subject)
-            workspace?.let { put("workspace", it) }
-        }
+        return IntellijActionSelection(subject, workspace)
     }
 
     companion object {
@@ -117,26 +81,29 @@ internal data class IntellijActionSource(
     val range: Range,
 )
 
-private fun IntellijInventoryNode.actionSubject(): Map<String, Any>? =
+private fun IntellijInventoryNode.actionSubject(): IntellijActionSubject? =
     when (val choice = entry?.selection) {
         is IntellijInventorySelection.Storyboard -> {
-            mapOf("evidence" to mapOf("storyboard" to mapOf("board" to choice.board)))
+            IntellijActionSubject(
+                evidence = IntellijEvidenceSelection(storyboard = StoryboardActionQuery(choice.board)),
+            )
         }
 
         is IntellijInventorySelection.Asset -> {
-            mapOf("evidence" to mapOf("asset" to choice.ref))
+            IntellijActionSubject(evidence = IntellijEvidenceSelection(asset = choice.ref))
         }
 
         is IntellijInventorySelection.Result -> {
-            mapOf("evidence" to mapOf("result" to choice.ref))
+            IntellijActionSubject(evidence = IntellijEvidenceSelection(result = choice.ref))
         }
 
         is IntellijInventorySelection.Run -> {
-            mapOf("workflow" to mapOf("run" to choice.run))
+            IntellijActionSubject(workflow = IntellijWorkflowSelection(run = choice.run))
         }
 
         is IntellijInventorySelection.Test -> {
-            mapOf("workflow" to mapOf("test" to choice))
+            val test = IntellijContextTestSelection(choice.test, suite = choice.suite)
+            IntellijActionSubject(workflow = IntellijWorkflowSelection(test = test))
         }
 
         is IntellijInventorySelection.Pipeline -> {
@@ -146,15 +113,17 @@ private fun IntellijInventoryNode.actionSubject(): Map<String, Any>? =
                 null
             } else {
                 val request = PipelineRequest(ref, pipeline, null, emptyList(), null, null, choice.registration)
-                mapOf("workflow" to mapOf("pipeline" to mapOf("request" to request)))
+                IntellijActionSubject(
+                    workflow = IntellijWorkflowSelection(pipeline = IntellijPipelineSelection(request)),
+                )
             }
         }
 
         null -> {
             when {
-                target != null -> mapOf("target" to target)
-                module != null -> project.declaredModules[module]?.let { mapOf("resource" to it) }
-                else -> mapOf("resource" to project.workspace.root)
+                target != null -> IntellijActionSubject(target = target)
+                module != null -> project.declaredModules[module]?.let { IntellijActionSubject(resource = it) }
+                else -> IntellijActionSubject(resource = project.workspace.root)
             }
         }
     }
