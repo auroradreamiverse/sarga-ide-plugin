@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditorActionSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.Gson
 import org.eclipse.lsp4j.CallHierarchyIncomingCallsParams
@@ -45,6 +46,7 @@ import org.eclipse.lsp4j.RenameParams
 import org.eclipse.lsp4j.SemanticTokensParams
 import org.eclipse.lsp4j.SignatureHelpParams
 import org.eclipse.lsp4j.TextDocumentContentChangeEvent
+import org.eclipse.lsp4j.TextDocumentEdit
 import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.eclipse.lsp4j.TextDocumentItem
 import org.eclipse.lsp4j.TypeDefinitionParams
@@ -156,6 +158,160 @@ class LspAuthoringRoundTripIntegrationTest {
 
     @Nested
     inner class NativeCodeActions {
+        @Test
+        fun previewsExtractAndInlineWithoutChangingTheEditorBufferOrSavedSource() {
+            val project = scaffoldAuthoringProject(sandbox).toRealPath()
+            val path = project.resolve("src/main/sarga/example/Main.sarga")
+            val saved = Files.readString(path)
+            val source =
+                """
+                package example
+                fun shotLabel(): String {
+                    val label = "🎬"
+                    return label
+                }
+                """.trimIndent()
+            val document = TextDocumentIdentifier(path.toUri().toString())
+            session { server, editor ->
+                selectProject(server, editor, project)
+                openRefactoringSource(server, editor, document, SOURCE_VERSION, source)
+                val literal = authoredRange(source, "\"🎬\"")
+                val extract =
+                    AuthoringEditRequest(
+                        document.uri,
+                        SOURCE_VERSION,
+                        "extract",
+                        literal,
+                        EditorActionSelection(declarationKind = "variable", name = "shotMarker"),
+                    )
+                val extraction = previewEdits(server, extract).single()
+                assertEquals(SOURCE_VERSION, extraction.textDocument.version)
+                val inserted = extraction.edits.map { it.left }
+                assertTrue(inserted.any { "val shotMarker" in it.newText && "🎬" in it.newText })
+                assertTrue(inserted.any { it.newText == "shotMarker" && it.range == editorRange(source, literal) })
+
+                val use = authoredRange(source, "label", source.lastIndexOf("return"))
+                val symbol = refactoringSymbol(server, document, use)
+                val inline =
+                    extract.copy(
+                        action = "inline",
+                        range = use,
+                        selection = EditorActionSelection(symbolId = symbol, usage = "allInScope"),
+                    )
+                val inlined = previewEdits(server, inline).single()
+                assertEquals(document.uri, inlined.textDocument.uri)
+                assertEquals(SOURCE_VERSION, inlined.textDocument.version)
+                val replacements = inlined.edits.map { it.left }
+                assertTrue(replacements.any { "🎬" in it.newText && it.range == editorRange(source, use) })
+                assertTrue(replacements.any { it.newText.isEmpty() })
+                assertEquals(extraction, previewEdits(server, extract).single())
+                assertEquals(saved, Files.readString(path))
+            }
+        }
+
+        @Test
+        fun reviewsTheMoveAgainstBothOpenDocumentVersionsAndRejectsAnOldDestination() {
+            val project = scaffoldAuthoringProject(sandbox).toRealPath()
+            val path = project.resolve("src/main/sarga/example/Main.sarga")
+            val destination = path.resolveSibling("ShotLabels.sarga")
+            val saved = Files.readString(path)
+            val source = "package example\nprivate fun spareShot() = 2\nfun shotCount() = 4\n"
+            val peer = "package example\n"
+            val document = TextDocumentIdentifier(path.toUri().toString())
+            val other = TextDocumentIdentifier(destination.toUri().toString())
+            session { server, editor ->
+                selectProject(server, editor, project)
+                openRefactoringSource(server, editor, document, SOURCE_VERSION, source)
+                val peerVersion = SOURCE_VERSION + 1
+                openRefactoringSource(server, editor, other, peerVersion, peer)
+                val range = authoredRange(source, "spareShot")
+                val insertion =
+                    SourceSpan(destination.toUri(), peerVersion.toLong(), SourceRange(peer.length, peer.length))
+                val selection =
+                    EditorActionSelection(
+                        symbolId = refactoringSymbol(server, document, range),
+                        destination = insertion,
+                    )
+                val move = AuthoringEditRequest(document.uri, SOURCE_VERSION, "move", range, selection)
+                val edits = previewEdits(server, move).associateBy { it.textDocument.uri }
+                val removal = edits.getValue(document.uri)
+                assertEquals(SOURCE_VERSION, removal.textDocument.version)
+                assertEquals(
+                    "",
+                    removal.edits
+                        .single()
+                        .left.newText,
+                )
+                val added = edits.getValue(other.uri)
+                assertEquals(peerVersion, added.textDocument.version)
+                assertTrue(
+                    "private fun spareShot() = 2" in
+                        added.edits
+                            .single()
+                            .left.newText,
+                )
+                val span = insertion.copy(revision = peerVersion.toLong() - 1)
+                val stale =
+                    await(server.authoringEditPreview(move.copy(selection = selection.copy(destination = span))))
+                assertNull(stale.value)
+                assertEquals("sdk.editor-edits", stale.diagnostics.single().code)
+                assertEquals(saved, Files.readString(path))
+                assertFalse(Files.exists(destination))
+            }
+        }
+
+        private fun openRefactoringSource(
+            server: TestServer,
+            editor: Editor,
+            document: TextDocumentIdentifier,
+            version: Int,
+            text: String,
+        ) {
+            server.textDocumentService.didOpen(
+                DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", version, text)),
+            )
+            val diagnostic = editor.diagnostics.next()
+            assertEquals(document.uri, diagnostic.uri)
+            assertEquals(version, diagnostic.version)
+            assertFalse(diagnostic.diagnostics.any { it.severity == DiagnosticSeverity.Error })
+        }
+
+        private fun authoredRange(
+            source: String,
+            token: String,
+            from: Int = 0,
+        ): SourceRange {
+            val start = source.indexOf(token, from)
+            check(start >= 0)
+            return SourceRange(start, start + token.length)
+        }
+
+        private fun editorRange(
+            source: String,
+            range: SourceRange,
+        ) = Range(position(source, range.start), position(source, range.end))
+
+        private fun refactoringSymbol(
+            server: TestServer,
+            document: TextDocumentIdentifier,
+            range: SourceRange,
+        ): String {
+            val found =
+                await(server.authoringEditContext(AuthoringEditContextRequest(document.uri, SOURCE_VERSION, range)))
+            return checkNotNull(found.value?.symbol?.symbolId) { found.diagnostics.joinToString { it.message } }
+        }
+
+        private fun previewEdits(
+            server: TestServer,
+            request: AuthoringEditRequest,
+        ): List<TextDocumentEdit> {
+            val reply = await(server.authoringEditPreview(request))
+            val preview = checkNotNull(reply.value) { reply.diagnostics.joinToString { "${it.code}: ${it.message}" } }
+            assertTrue(preview.revision?.isNotEmpty() == true)
+            assertTrue(preview.diagnostics.none { it.severity == "error" })
+            return preview.edit.documentChanges.map { it.left }
+        }
+
         @Test
         fun returnsVersionedGeneratedMemberThroughStandardCodeAction() {
             val project = scaffoldAuthoringProject(sandbox).toRealPath()

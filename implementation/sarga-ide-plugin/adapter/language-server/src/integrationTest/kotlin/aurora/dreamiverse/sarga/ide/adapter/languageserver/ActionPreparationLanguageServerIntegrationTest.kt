@@ -92,6 +92,60 @@ class ActionPreparationLanguageServerIntegrationTest {
     }
 
     @Test
+    fun resolvesDeclaredDependenciesWithoutRequestingASecondReviewOrBuildingTheTarget() {
+        val root = scaffoldAuthoringProject(sandbox).toRealPath()
+        publishTargets(root)
+        session { server, editor ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            val opened = checkNotNull(editor.changes.next().project)
+            val target = opened.targets.single { it.ref.target == "main" }.ref
+            val selected = selection(server, target, "project.resolve-dependencies")
+            val prepared = value(await(server.prepareAction(work(selected, approve(selected)))))
+            val expected = checkNotNull(prepared.target).ref
+            assertEquals(target.target, expected.target)
+            assertEquals(target.workspace.revision + 1, expected.workspace.revision)
+            assertEquals(expected, prepared.context?.scope?.preferredTarget)
+            val refreshed = checkNotNull(prepared.context).actions.single()
+            assertEquals(selected.actionId, refreshed.id)
+            assertTrue(refreshed.candidates.isNotEmpty())
+            assertTrue(refreshed.candidates.all { it.target == expected && !it.requiresGradlePreparation })
+            assertTrue(prepared.diagnostics.isEmpty())
+            assertFalse(prepared.reviewRequired)
+            assertEquals(prepared.project, editor.changes.next().project)
+            assertFalse(Files.exists(root.resolve("build/sarga/targets/main/compiled/code.jar")))
+        }
+    }
+
+    @Test
+    fun keepsTheCurrentWorkspaceWhenGradlePreparationFailsBeforeBuildReview() {
+        val root = scaffoldAuthoringProject(sandbox).toRealPath()
+        publishTargets(root)
+        val buildFile = root.resolve("build.gradle.kts")
+        val failureMessage = "Studio credentials missing for the storyboard dependency"
+        Files.writeString(buildFile, "\nerror(\"$failureMessage\")\n", APPEND)
+        session { server, editor ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            val opened = checkNotNull(editor.changes.next().project)
+            val target = opened.targets.single { it.ref.target == "main" }.ref
+            val preparation = selection(server, target, "project.resolve-dependencies")
+            val reply = await(server.prepareAction(work(preparation, approve(preparation))))
+            assertEquals(OperationPhase.FAILED, reply.phase)
+            assertNull(reply.value)
+            val diagnostic = reply.diagnostics.single()
+            assertEquals("gradle.failed", diagnostic.code)
+            assertTrue(failureMessage in diagnostic.message) { diagnostic.message }
+            val current = value(await(server.currentProject(opened.workspace)))
+            assertEquals(opened, current.copy(problems = emptyList()))
+            val retainedProblem = current.problems.single()
+            assertEquals("project.refresh-failed", retainedProblem.code)
+            assertTrue(failureMessage in retainedProblem.message)
+            assertFalse(Files.exists(root.resolve("build/sarga/targets/main/compiled/code.jar")))
+        }
+    }
+
+    @Test
     fun resolvesTheSameBuildOnThePreparedRevisionAndRequiresNewBuildReview() {
         val root = scaffoldAuthoringProject(sandbox).toRealPath()
         Files.deleteIfExists(root.resolve("sarga.project.json"))

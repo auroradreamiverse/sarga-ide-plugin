@@ -7,6 +7,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
@@ -67,6 +68,7 @@ class DistanceVerificationLanguageServerIntegrationTest {
         val artifact = compileDistanceAssertions(server, target)
         val declared = value(await(server.tests(target))).filter { it.suite == "units" }
         assertEquals(setOf("correct-distance", "incorrect-distance"), declared.map { it.id }.toSet())
+        verifyDeclaredCaseActions(server, declared.single { it.id == "correct-distance" })
         val selection = TestBuildSelection(target, artifact)
         val stale = await(server.testBuildChoices(selection.copy(target = target.copy(graphFingerprint = "old-graph"))))
         assertNull(stale.value)
@@ -98,6 +100,42 @@ class DistanceVerificationLanguageServerIntegrationTest {
         assertNull(empty.value)
         assertEquals("workspace.target", empty.diagnostics.single().code)
         return request
+    }
+
+    private fun verifyDeclaredCaseActions(
+        server: TestServer,
+        declared: TestCaseRef,
+    ) {
+        fun actions(selection: TestContextSelection): WorkflowReply<ActionContextResult> {
+            val subject = ActionContextSubject(workflow = ActionWorkflowSelection(test = selection))
+            return await(server.actionContext(ActionContextSelection(subject)))
+        }
+        val original = TestContextSelection(declared)
+        val individual = value(actions(original)).actions.single()
+        assertEquals("test.run-case", individual.id)
+        assertEquals(declared.id, individual.candidates.single().label)
+        assertEquals(
+            original,
+            individual.candidates
+                .single()
+                .workflow
+                ?.test,
+        )
+
+        val selected = original.copy(suite = true)
+        val suite = value(actions(selected)).actions.single()
+        assertEquals("test.run-suite", suite.id)
+        assertEquals(declared.suite, suite.candidates.single().label)
+        assertEquals(
+            selected,
+            suite.candidates
+                .single()
+                .workflow
+                ?.test,
+        )
+        val changed = actions(selected.copy(test = declared.copy(suite = "former-units")))
+        assertNull(changed.value)
+        assertEquals("actions.test-revision", changed.diagnostics.single().code)
     }
 
     private fun verifyCaseActions(

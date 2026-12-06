@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
@@ -59,6 +60,16 @@ class ActionContextLanguageServerIntegrationTest {
             val malformed = ActionContextSubject(folder.toUri(), ActionContextSource(document.toUri(), 1, Range(0, 0)))
             val refused = server.actionContext(root.copy(subject = malformed)).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
             assertEquals("actions.subject", refused.diagnostics.single().code)
+            for (selection in listOf(null, ActionContextSubject())) {
+                val absent = server.actionContext(root.copy(subject = selection)).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
+                assertNull(absent.value)
+                assertEquals("actions.subject", absent.diagnostics.single().code)
+            }
+            val virtualDocument = URI.create("untitled:/gallery/Lighting.sarga")
+            val virtual = root.copy(subject = ActionContextSubject(resource = virtualDocument))
+            val unavailable = server.actionContext(virtual).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
+            assertNull(unavailable.value)
+            assertEquals("actions.resource", unavailable.diagnostics.single().code)
         }
     }
 
@@ -90,6 +101,17 @@ class ActionContextLanguageServerIntegrationTest {
             assertTrue(context.actions.any { it.id == "source.definition" })
             assertTrue(context.actions.none { it.id.startsWith("game.") })
             assertFalse(Files.exists(project.resolve(".gradle")))
+
+            val targetOnly = ActionContextSelection(ActionContextSubject(target = target))
+            val targetContext =
+                checkNotNull(server.actionContext(targetOnly).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS).value)
+            assertEquals(target, targetContext.scope.preferredTarget)
+            assertNull(targetContext.scope.source)
+            val olderTarget = target.copy(graphFingerprint = "earlier-declaration")
+            val mismatched = targetOnly.copy(subject = ActionContextSubject(target = olderTarget))
+            val wrongGraph = server.actionContext(mismatched).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
+            assertNull(wrongGraph.value)
+            assertEquals("workspace.target", wrongGraph.diagnostics.single().code)
 
             val unavailableSource =
                 listOf(
