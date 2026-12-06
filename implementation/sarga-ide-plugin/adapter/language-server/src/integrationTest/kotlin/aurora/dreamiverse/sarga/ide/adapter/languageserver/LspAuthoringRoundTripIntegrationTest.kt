@@ -21,6 +21,7 @@ import org.eclipse.lsp4j.DefinitionParams
 import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidChangeWatchedFilesParams
+import org.eclipse.lsp4j.DidChangeWorkspaceFoldersParams
 import org.eclipse.lsp4j.DidCloseTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.DidSaveTextDocumentParams
@@ -51,6 +52,8 @@ import org.eclipse.lsp4j.TypeHierarchyPrepareParams
 import org.eclipse.lsp4j.TypeHierarchySubtypesParams
 import org.eclipse.lsp4j.TypeHierarchySupertypesParams
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
+import org.eclipse.lsp4j.WorkspaceFolder
+import org.eclipse.lsp4j.WorkspaceFoldersChangeEvent
 import org.eclipse.lsp4j.WorkspaceSymbolParams
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
@@ -281,6 +284,84 @@ class LspAuthoringRoundTripIntegrationTest {
         }
     }
 
+    @Test
+    fun reanalyzesAnOpenStoryboardSourceWhenItsProjectAppearsAndDisappears() {
+        val template = scaffoldAuthoringProject(sandbox).toRealPath()
+        val root = Files.createDirectory(sandbox.resolve("canvas")).toRealPath()
+        val project = Files.createDirectory(root.resolve("storyboard-tools"))
+        val source = Files.createDirectories(project.resolve("src/main/sarga/example")).resolve("Main.sarga")
+        val disk = "package example\nfun posterExposure(): Int = 2\n"
+        Files.writeString(source, disk)
+        val overlay = disk.replace("= 2", "= missingPosterExposure")
+        val document = TextDocumentIdentifier(source.toUri().toString())
+        val missing = position(overlay, overlay.indexOf("missingPosterExposure"))
+
+        session { server, editor ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            editor.registrations.next()
+            val service = server.textDocumentService
+            val opened = TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, overlay)
+            service.didOpen(DidOpenTextDocumentParams(opened))
+            val unowned = editor.diagnostics.next()
+            assertTrue(unowned.diagnostics.isEmpty())
+
+            for (file in listOf("gradle.properties", "sarga.build.json")) {
+                Files.copy(template.resolve(file), project.resolve(file))
+            }
+            val declaration =
+                Files.writeString(
+                    project.resolve("sarga.project.json"),
+                    """
+                    {
+                      "schemaVersion": 1,
+                      "projects": [{"projectPath": ":", "directory": ""}],
+                      "targets": [{
+                        "id": ":main",
+                        "kind": "MODEL",
+                        "providerClass": "example.MainModel",
+                        "sourceRoots": [{"id": "main", "sargaRoot": "src/main/sarga", "kotlinRoot": "src/main/kotlin"}]
+                      }]
+                    }
+                    """.trimIndent(),
+                )
+            val declarationUri = declaration.toUri()
+            val published = FileEvent(declarationUri.toString(), FileChangeType.Created)
+            server.workspaceService.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(published)))
+            val discovered = checkNotNull(editor.changes.next().project)
+            assertEquals(project.toUri(), discovered.workspace.root)
+            val diagnostics = editor.diagnostics.next()
+            assertEquals(document.uri, diagnostics.uri)
+            assertEquals(SOURCE_VERSION, diagnostics.version)
+            assertTrue(
+                diagnostics.diagnostics.any { it.code?.left == "UNRESOLVED_REFERENCE" && it.range.start == missing },
+            )
+
+            val folder = WorkspaceFolder(root.toUri().toString(), root.fileName.toString())
+            val removed = WorkspaceFoldersChangeEvent(emptyList(), listOf(folder))
+            server.workspaceService.didChangeWorkspaceFolders(DidChangeWorkspaceFoldersParams(removed))
+            assertNull(editor.changes.next().project)
+            val withdrawn = editor.diagnostics.next()
+            assertEquals(document.uri, withdrawn.uri)
+            assertEquals(SOURCE_VERSION, withdrawn.version)
+            assertTrue(withdrawn.diagnostics.isEmpty())
+            val stale = await(server.currentProject(discovered.workspace))
+            assertEquals("workspace.revision", stale.diagnostics.single().code)
+
+            val added = WorkspaceFoldersChangeEvent(listOf(folder), emptyList())
+            server.workspaceService.didChangeWorkspaceFolders(DidChangeWorkspaceFoldersParams(added))
+            val rediscovered = checkNotNull(editor.changes.next().project)
+            assertEquals(project.toUri(), rediscovered.workspace.root)
+            val registered = editor.diagnostics.next()
+            assertEquals(SOURCE_VERSION, registered.version)
+            assertTrue(
+                registered.diagnostics.any { it.code?.left == "UNRESOLVED_REFERENCE" && it.range.start == missing },
+            )
+            assertEquals(disk, Files.readString(source))
+            assertFalse(Files.exists(project.resolve(".gradle")))
+        }
+    }
+
     private fun assertDetachedAliasIsIgnored(
         service: TextDocumentService,
         editor: Editor,
@@ -443,6 +524,16 @@ class LspAuthoringRoundTripIntegrationTest {
                     await(service.callHierarchyOutgoingCalls(CallHierarchyOutgoingCallsParams(callers.single().from)))
                 assertEquals(listOf("shadeValue"), called.map { it.to.name })
 
+                val original = selected.data
+                val withoutSymbol = Gson().toJsonTree(original).asJsonObject.apply { remove("symbolId") }
+                val withoutUri = Gson().toJsonTree(original).asJsonObject.apply { remove("uri") }
+                val incoming = CallHierarchyIncomingCallsParams(selected)
+                for (incomplete in listOf(withoutSymbol, withoutUri)) {
+                    selected.data = incomplete
+                    assertTrue(await(service.callHierarchyIncomingCalls(incoming)).isEmpty())
+                }
+                selected.data = original
+
                 val changed = TextDocumentContentChangeEvent(source + "\n")
                 val identifier = VersionedTextDocumentIdentifier(doc.uri, 2)
                 service.didChange(DidChangeTextDocumentParams(identifier, listOf(changed)))
@@ -498,6 +589,7 @@ class LspAuthoringRoundTripIntegrationTest {
                 val pending = await(service.codeAction(request)).single().right
                 assertNull(pending.edit)
                 assertIncompleteReviewDoesNotEdit(service, pending)
+                assertChangedReviewIsRefused(service, pending)
                 val reviewed = await(service.resolveCodeAction(pending))
                 val edit =
                     reviewed.edit.documentChanges
@@ -687,6 +779,35 @@ class LspAuthoringRoundTripIntegrationTest {
                         data = incomplete
                     }
                 assertNull(await(service.resolveCodeAction(request)).edit)
+            }
+        }
+
+        private fun assertChangedReviewIsRefused(
+            service: TextDocumentService,
+            pending: CodeAction,
+        ) {
+            val review = Gson().toJsonTree(pending.data).asJsonObject
+            val previousGraph =
+                review.deepCopy().apply {
+                    getAsJsonObject("target").addProperty("graphFingerprint", "previous-authoring-graph")
+                }
+            val previousPreview =
+                review.deepCopy().apply {
+                    addProperty("previewRevision", "previous-review-revision")
+                }
+            for (stale in listOf(previousGraph, previousPreview)) {
+                val request =
+                    CodeAction(pending.title).apply {
+                        kind = pending.kind
+                        data = stale
+                    }
+                val rejected =
+                    assertThrows(ExecutionException::class.java) {
+                        await(service.resolveCodeAction(request))
+                    }
+                val error = assertInstanceOf(ResponseErrorException::class.java, rejected.cause)
+                assertEquals(ResponseErrorCode.ContentModified.value, error.responseError.code)
+                assertNull(request.edit)
             }
         }
 

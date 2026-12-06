@@ -120,6 +120,64 @@ class StandalonePipelineLanguageServerIntegrationTest {
         }
     }
 
+    @Test
+    fun refusesOtherWorkspaceAndUnreadableSelectionsBeforeReviewingAConversion() {
+        val template = scaffoldAuthoringProject(sandbox)
+        val first = Files.createDirectory(sandbox.resolve("acting-studio")).toRealPath()
+        val second = Files.createDirectory(sandbox.resolve("review-studio")).toRealPath()
+        val identity = template.resolve("sarga.build.json")
+        for (root in listOf(first, second)) {
+            Files.copy(identity, root.resolve("sarga.build.json"))
+        }
+        val source = copyActingSource(first)
+        val otherSource = copyActingSource(second)
+        assertEquals(source.contentDigest, otherSource.contentDigest)
+
+        session { server, _ ->
+            await(server.initialize(initialize(first, second)))
+            server.initialized(InitializedParams())
+            val context = standalone(server, source)
+            val actual = sourceQuery(context)
+            val other = sourceQuery(standalone(server, otherSource))
+            assertEquals(first.toUri(), actual.workspace.root)
+            assertEquals(second.toUri(), other.workspace.root)
+            val subject = ActionContextSubject(workflow = ActionWorkflowSelection(pipelineSource = source))
+            val crossWorkspace = ActionContextSelection(subject, other.workspace)
+            assertEquals("actions.workspace-stale", failure(server.actionContext(crossWorkspace)))
+            val foreign = actual.copy(source = otherSource)
+            assertEquals("actions.workspace-stale", failure(server.validatePipelineSource(foreign)))
+
+            val sourcePath = Path.of(source.uri)
+            val alias = Files.createSymbolicLink(first.resolve("alias.yaml"), sourcePath)
+            val missing = first.resolve("missing.yaml")
+            val candidates = listOf(alias, missing)
+            for (candidate in candidates) {
+                val changed = actual.copy(source = source.copy(uri = candidate.toUri()))
+                assertEquals("pipeline.source-changed", failure(server.inspectPipelineSource(changed)))
+            }
+            val undecodable = Files.write(first.resolve("invalid-encoding.yaml"), byteArrayOf(0xC3.toByte(), 0x28))
+            val invalid = PipelineSourceSelection(undecodable.toUri(), digest(undecodable))
+            assertEquals("pipeline.source-format", failure(server.inspectPipelineSource(actual.copy(source = invalid))))
+
+            val output = first.resolve("ActingPreview.sarga")
+            val selection =
+                PipelineConversionSelection(actual.workspace, source, PipelineSourceFormat.SARGA, output.toUri())
+            val review = value(server.previewPipelineConversion(selection))
+            val grant =
+                ActionGrant(
+                    actual.workspace,
+                    PipelineConversionSelection.ACTION,
+                    true,
+                    review.approvalFingerprint,
+                    "Review the Acting Preview",
+                )
+            val staleSdk = review.copy(sdk = "another-sdk")
+            assertEquals("pipeline.unapproved", failure(server.convertPipelineSource(Confirmed(staleSdk, grant))))
+            assertFalse(Files.exists(output))
+            assertEquals(source.contentDigest, digest(sourcePath))
+        }
+    }
+
     private fun standalone(
         server: TestServer,
         source: PipelineSourceSelection,

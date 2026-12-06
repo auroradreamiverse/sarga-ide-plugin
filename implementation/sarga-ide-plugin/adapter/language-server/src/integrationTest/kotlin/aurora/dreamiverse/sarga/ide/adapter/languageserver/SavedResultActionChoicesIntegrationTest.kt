@@ -84,6 +84,20 @@ class SavedResultActionChoicesIntegrationTest {
             assertNull(actions(projection, current.copy(ref = build.copy(receiptId = null)))["results.delivery"])
             val remote = build.copy(uri = URI("sarga://packages/course"))
             assertNull(actions(projection, current.copy(ref = remote))["results.delivery"])
+            val prerequisite = rejected.diagnostics.single()
+            val warning = prerequisite.copy(severity = "warning")
+            val unrestricted = channel.copy(variantId = null, prerequisites = listOf(warning))
+            val allowed = savedActions(editor, channels = Result.success(listOf(unrestricted)))
+            val offered = actions(allowed, current).getValue("results.delivery")
+            assertTrue(offered.candidates.all { it.diagnostic == null })
+            assertEquals(selections, offered.candidates.map { it.evidence?.delivery })
+            val restricted = unrestricted.copy(prerequisites = listOf(warning, prerequisite))
+            val denied = savedActions(editor, channels = Result.success(listOf(restricted)))
+            val deniedChoices = actions(denied, current).getValue("results.delivery")
+            assertEquals(prerequisite, deniedChoices.diagnostic)
+            assertTrue(deniedChoices.candidates.all { it.diagnostic == prerequisite })
+            val noVariant = current.copy(metadata = mapOf("availability" to "current"))
+            assertNull(actions(allowed, noVariant)["results.delivery"])
         }
 
     @Test
@@ -162,6 +176,119 @@ class SavedResultActionChoicesIntegrationTest {
             assertNull(offered[0].evidence?.media?.grant)
             assertEquals("actions.prerequisite", offered[1].diagnostic?.code)
             assertEquals("beauty · ${frame.profile}", offered[1].label)
+        }
+
+    @Test
+    fun keepsTimelineAndVariantChoicesBoundToAPlayableSavedReceipt() =
+        withEditor { editor, target ->
+            val bundle = receipt(target, "arrival-frames", "sarga.blender.rendered-frame-files")
+            val image = receipt(target, "arrival-0008.png", "png")
+            val interval = MediaRange("frames", 8, 24)
+            val timeline =
+                MediaView(
+                    bundle,
+                    null,
+                    "frames",
+                    capabilities,
+                    null,
+                    null,
+                    emptyList(),
+                    emptyList(),
+                    timebase = MediaTimebase("arrival-clock", "frames", 1, 24),
+                    availableRanges = listOf(interval),
+                )
+            val byteOnly = timeline.copy(availableRanges = emptyList(), variants = listOf(image))
+            val variantsOnly = actions(savedActions(editor, preview = Result.success(byteOnly)), view(bundle))
+            val choice =
+                variantsOnly
+                    .getValue("results.preview")
+                    .candidates
+                    .single()
+                    .evidence
+            assertEquals(listOf(image), choice?.mediaView?.variants)
+            assertNull(variantsOnly["results.open-native"])
+
+            val withVariant = timeline.copy(variants = listOf(image))
+            val nativeTimeline = actions(savedActions(editor, preview = Result.success(withVariant)), view(bundle))
+            val selection =
+                nativeTimeline
+                    .getValue("results.open-native")
+                    .candidates
+                    .single()
+                    .evidence
+            assertEquals(MediaHandoffSelection(image, null), selection?.nativeMedia)
+            val unrelated = receipt(target, "arrival-0009.png", "png")
+            val ambiguous = timeline.copy(variants = listOf(image, unrelated))
+            val bundleChoice = actions(savedActions(editor, preview = Result.success(ambiguous)), view(bundle))
+            val fallback =
+                bundleChoice
+                    .getValue("results.open-native")
+                    .candidates
+                    .single()
+                    .evidence
+            assertEquals(MediaHandoffSelection(bundle, null), fallback?.nativeMedia)
+
+            val untimed = timeline.copy(timebase = null)
+            assertNull(
+                actions(savedActions(editor, preview = Result.success(untimed)), view(bundle))["results.open-native"],
+            )
+            val transient = timeline.copy(variants = listOf(image.copy(receiptId = null)))
+            val transientChoices = actions(savedActions(editor, preview = Result.success(transient)), view(bundle))
+            assertTrue("results.preview" in transientChoices)
+            assertNull(transientChoices["results.open-native"])
+        }
+
+    @Test
+    fun showsProviderPrerequisitesForSavedNativeHandoffAndRenderWithoutGrantingThem() =
+        withEditor { editor, target ->
+            val bundle = receipt(target, "arrival-frames", "sarga.blender.rendered-frame-files")
+            val png = receipt(target, "arrival-0008.png", "png")
+            val frame = SavedMediaFrame("main", "sarga.blender.render-tool", 8, "main")
+            val preview =
+                MediaView(bundle, png.uri, "image", capabilities, null, null, emptyList(), emptyList(), preview = png)
+            val selection = MediaHandoffSelection(bundle, frame)
+            val tool = MediaHandoffTool("preview", "png-review", "tool-revision")
+            val other = MediaHandoffTool("blender", "native-preview", "blender-tool-revision")
+            val review = MediaReview("native-plan", "native-plan-revision")
+            val ambiguous = MediaHandoffPlan(selection, "png", listOf(tool, other), emptyList(), review)
+            val unavailable = workspaceFailure("TOOL_PROFILE_REQUIRED", "Install an admitted preview tool.")
+            val problem = unavailable.diagnostics.single()
+            val unsupportedPreview = preview.copy(resource = null, preview = null, diagnostics = listOf(problem))
+            val withoutPreview =
+                actions(savedActions(editor, preview = Result.success(unsupportedPreview)), view(bundle), frame)
+            assertEquals(problem, withoutPreview.getValue("results.preview").diagnostic)
+            assertTrue(withoutPreview.getValue("results.preview").candidates.isEmpty())
+
+            val ambiguousChoice =
+                savedActions(editor, preview = Result.success(preview), handoff = Result.success(ambiguous))
+            val unavailableChoice = actions(ambiguousChoice, view(bundle), frame).getValue("results.open-native")
+            assertEquals("actions.prerequisite", unavailableChoice.diagnostic?.code)
+            assertNull(
+                unavailableChoice.candidates
+                    .single()
+                    .evidence
+                    ?.nativeTool,
+            )
+            val withProblem = ambiguous.copy(tools = listOf(tool), prerequisites = listOf(problem))
+            val prerequisite =
+                savedActions(editor, preview = Result.success(preview), handoff = Result.success(withProblem))
+            val native = actions(prerequisite, view(bundle), frame).getValue("results.open-native")
+            assertEquals(problem, native.diagnostic)
+            assertEquals(
+                tool,
+                native.candidates
+                    .single()
+                    .evidence
+                    ?.nativeTool,
+            )
+            val rejected = savedActions(editor, preview = Result.success(preview), handoff = unavailable)
+            assertEquals(problem, actions(rejected, view(bundle), frame).getValue("results.open-native").diagnostic)
+
+            val scene = receipt(target, "arrival.blend", "sarga.blender.native-asset-bundle")
+            val saved = view(scene, mapOf("workflowGraphRevision" to "arrival-graph"))
+            val disabled = actions(savedActions(editor, options = unavailable), saved).getValue("results.render")
+            assertTrue(disabled.candidates.isEmpty())
+            assertEquals(problem, disabled.diagnostic)
         }
 
     private fun savedActions(

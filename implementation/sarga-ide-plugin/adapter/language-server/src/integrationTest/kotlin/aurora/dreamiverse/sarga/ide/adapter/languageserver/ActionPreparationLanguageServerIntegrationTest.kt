@@ -131,12 +131,86 @@ class ActionPreparationLanguageServerIntegrationTest {
         }
     }
 
+    @Test
+    fun keepsTheRefreshedProjectButRejectsAnActionWhoseSourceChangesDuringGradlePreparation() {
+        val root = scaffoldAuthoringProject(sandbox).toRealPath()
+        Files.deleteIfExists(root.resolve("sarga.project.json"))
+        val source = root.resolve("src/main/sarga/example/Main.sarga")
+        val entered = root.resolve("preparation-entered")
+        val release = root.resolve("preparation-release")
+
+        session { server, editor ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            val opened = value(await(server.openProject(OpenProject(root.toUri()))))
+            val import =
+                ActionGrant(opened.workspace, ProjectClientApi.PREPARE_ACTION, true, "", "Inspect the authored model")
+            val before = value(await(server.refresh(WorkflowRequest(import))))
+            val buildFile = root.resolve("build.gradle.kts")
+            val gate =
+                """
+                file("preparation-entered").writeText("configuring")
+                val cutoff = System.currentTimeMillis() + 60_000
+                while (!file("preparation-release").isFile && System.currentTimeMillis() < cutoff) Thread.sleep(25)
+                check(file("preparation-release").isFile) { "The editor did not release Gradle preparation." }
+                """.trimIndent()
+            Files.writeString(buildFile, "\n$gate\n", APPEND)
+            val change = FileEvent(buildFile.toUri().toString(), FileChangeType.Changed)
+            server.workspaceService.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(change)))
+            val stale =
+                generateSequence { editor.changes.next() }
+                    .first { it.root == root.toUri() && it.needsImport }
+            val model = checkNotNull(stale.project)
+            val target = model.targets.single { it.ref.target == "main" }.ref
+            val subject = ActionContextSubject(resource = source.toUri())
+            val preparation = selection(server, target, "build.owning-target", subject)
+            val pinned = checkNotNull(preparation.source)
+            assertEquals(source.toUri(), pinned.uri)
+            val original = Files.readString(source)
+            val edited = original + "\nfun storyboardReviewExposure() = 32\n"
+            val pending = server.prepareAction(work(preparation, approve(preparation)))
+            try {
+                waitForGradlePreparation(entered, pending)
+                Files.writeString(source, edited)
+            } finally {
+                Files.writeString(release, "continue")
+            }
+
+            val prepared = value(await(pending))
+            assertEquals(before.workspace.revision + 1, prepared.project.workspace.revision)
+            assertEquals("main", prepared.target?.ref?.target)
+            assertEquals("actions.source-stale", prepared.diagnostics.single().code)
+            assertNull(prepared.context)
+            assertFalse(prepared.reviewRequired)
+            assertEquals(prepared.project, value(await(server.currentProject(prepared.project.workspace))))
+            assertEquals(edited, Files.readString(source))
+            assertFalse(Files.exists(root.resolve("build/sarga/targets/main/compiled/code.jar")))
+        }
+    }
+
+    private fun waitForGradlePreparation(
+        marker: Path,
+        pending: CompletableFuture<WorkflowReply<PreparedActionContext>>,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(PREPARATION_RPC_SECONDS / 2)
+        while (!Files.isRegularFile(marker) && !pending.isDone && System.nanoTime() < deadline) Thread.sleep(25)
+        assertTrue(Files.isRegularFile(marker)) {
+            if (pending.isDone) {
+                val diagnostics = await(pending).diagnostics
+                "Gradle preparation ended before the editor changed the source: $diagnostics"
+            } else {
+                "Gradle preparation did not reach the change boundary."
+            }
+        }
+    }
+
     private fun selection(
         server: TestServer,
         target: TargetRef,
         action: String,
+        subject: ActionContextSubject = ActionContextSubject(target = target),
     ): ActionPreparationSelection {
-        val context = ActionContextSelection(ActionContextSubject(target = target), target.workspace)
+        val context = ActionContextSelection(subject, target.workspace)
         val current = value(await(server.actionContext(context)))
         val candidate =
             current.actions
