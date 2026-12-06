@@ -284,6 +284,70 @@ class LanguageServerIntegrationTest {
     }
 
     @Test
+    fun publishesPendingProjectsOnceAndExitsCleanlyAfterShutdown() {
+        val studio = Files.createDirectory(root.resolve("recording-studio")).toRealPath()
+        Files.writeString(studio.resolve("gradle.properties"), "sarga.dialect=kotlin\n")
+        val editor = Editor()
+        val exits = mutableListOf<Int>()
+        SargaClientComposition().use { clients ->
+            SargaLanguageServer(clients, Runnable::run, exits::add).use { server ->
+                server.connect(editor)
+                server.initialized(InitializedParams())
+                assertTrue(editor.changes.isEmpty())
+                assertTrue(editor.registrations.isEmpty())
+                assertEquals("Sarga", protocolReply(server.initialize(initialize(studio))).serverInfo.name)
+                assertTrue(editor.changes.isEmpty())
+                protocolFailure(ResponseErrorCode.InvalidRequest, server.initialize(initialize(studio)))
+
+                server.initialized(InitializedParams())
+                assertEquals(studio.toUri(), editor.changes.remove().root)
+                val watcher =
+                    editor.registrations
+                        .remove()
+                        .registrations
+                        .single()
+                assertEquals("workspace/didChangeWatchedFiles", watcher.method)
+                server.initialized(InitializedParams())
+                assertTrue(editor.changes.isEmpty())
+                assertTrue(editor.registrations.isEmpty())
+
+                assertNull(protocolReply(server.shutdown()))
+                server.exit()
+                assertEquals(listOf(0), exits)
+            }
+        }
+    }
+
+    @Test
+    fun discardsPendingProjectChangesOnExitWithoutShutdown() {
+        val studio = Files.createDirectory(root.resolve("unsent-studio")).toRealPath()
+        Files.writeString(studio.resolve("gradle.properties"), "sarga.dialect=java\n")
+        val editor = Editor()
+        val exits = mutableListOf<Int>()
+        SargaClientComposition().use { clients ->
+            SargaLanguageServer(clients, Runnable::run, exits::add).use { server ->
+                server.connect(editor)
+                protocolReply(server.initialize(initialize(studio)))
+                server.exit()
+                server.initialized(InitializedParams())
+                assertEquals(listOf(1), exits)
+                assertTrue(editor.changes.isEmpty())
+                assertTrue(editor.registrations.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun rejectsTheFirstInitializeAfterShutdown() {
+        SargaClientComposition().use { clients ->
+            SargaLanguageServer(clients, Runnable::run) { }.use { server ->
+                assertNull(protocolReply(server.shutdown()))
+                protocolFailure(ResponseErrorCode.InvalidRequest, server.initialize(initialize(root)))
+            }
+        }
+    }
+
+    @Test
     fun retriesRegistrationAfterAnEditorRejectsTheFirstRequest() {
         val studio = Files.createDirectory(root.resolve("watcher-studio")).toRealPath()
         val settings = Files.writeString(studio.resolve("gradle.properties"), "sarga.dialect=kotlin\n")

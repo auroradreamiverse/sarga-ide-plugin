@@ -9,6 +9,7 @@ import org.eclipse.lsp4j.DidChangeWatchedFilesParams
 import org.eclipse.lsp4j.FileChangeType
 import org.eclipse.lsp4j.FileEvent
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -66,6 +67,7 @@ class WorkspaceRevisionLanguageServerIntegrationTest {
         val studio = scaffoldAuthoringProject(sandbox).toRealPath()
         val elsewhere = Files.createDirectory(sandbox.resolve("outside-studio"))
         val remote = URI.create("vscode-remote://workspace/studio/Main.sarga")
+        val authored = studio.resolve("src/main/sarga/example/Main.sarga").toUri()
         SargaClientComposition().use { clients ->
             val changes = mutableListOf<ProjectChange>()
             SargaWorkspaceService(clients.project, changes::add).use { workspace ->
@@ -76,6 +78,10 @@ class WorkspaceRevisionLanguageServerIntegrationTest {
                 val exact = graph.targets.single { it.ref.target == "main" }.ref
                 val other = exact.copy(target = "missing")
                 assertEquals("workspace.target", code(workspace.select(other)))
+                assertTrue(workspace.navigationTargets().isEmpty())
+                assertTrue(workspace.supports(exact, "gradle"))
+                assertFalse(workspace.supports(other, "gradle"))
+                assertFalse(workspace.supports(exact, "unreal.game.start"))
                 assertNull(workspace.targetFor(remote))
                 assertNull(workspace.targetFor(elsewhere.resolve("Main.sarga").toUri()))
                 assertEquals(remote, workspace.sourceUri(remote))
@@ -96,7 +102,10 @@ class WorkspaceRevisionLanguageServerIntegrationTest {
                 workspace.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(event(settings.toUri().toString()))))
                 assertTrue(changes.last().needsImport)
                 assertEquals("workspace.graph-changed", code(workspace.requireTarget(exact)))
-                assertNull(workspace.targetFor(studio.resolve("src/main/sarga/example/Main.sarga").toUri()))
+                assertNull(workspace.targetFor(authored))
+                assertEquals(listOf(exact), workspace.targetsFor(authored, includeUnprepared = true).map { it.ref })
+                assertFalse(workspace.supports(exact, "gradle"))
+                assertTrue(workspace.navigationTargets().isEmpty())
             }
         }
     }

@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
@@ -75,6 +76,48 @@ class WorkspaceDiscoveryLanguageServerIntegrationTest {
                 assertEquals(parent, workspace.targetFor(outerSource)?.ref)
                 assertTrue(workspace.requireTarget(child) is Result.Failure)
                 assertFalse(Files.exists(inner.resolve(".gradle")))
+            }
+        }
+    }
+
+    @Test
+    fun discoversIndependentNestedGradleProjectsAndIgnoresBuildOutputs() {
+        val workspaceFolder = sandbox.toRealPath()
+        val studio = Files.createDirectory(workspaceFolder.resolve("studio"))
+        Files.writeString(studio.resolve("gradle.properties"), "sarga.dialect=kotlin\n")
+        val module = Files.createDirectory(studio.resolve("lighting"))
+        Files.writeString(module.resolve("gradle.properties"), "sarga.dialect=kotlin\n")
+        val separate = Files.createDirectory(studio.resolve("storyboard-tools"))
+        Files.writeString(separate.resolve("gradle.properties"), "sarga.dialect=java\n")
+        Files.writeString(separate.resolve("settings.gradle"), "rootProject.name = 'storyboard-tools'\n")
+        for (generated in listOf("build", ".gradle", "node_modules")) {
+            val scratch = Files.createDirectories(studio.resolve("$generated/preview"))
+            Files.writeString(scratch.resolve("gradle.properties"), "sarga.dialect=kotlin\n")
+            Files.writeString(scratch.resolve("settings.gradle.kts"), "rootProject.name = \"preview\"\n")
+        }
+        val unrelated = Files.createDirectory(workspaceFolder.resolve("other-tools"))
+        Files.writeString(unrelated.resolve("gradle.properties"), "org.gradle.parallel=true\n")
+        Files.writeString(unrelated.resolve("build.gradle.kts"), "// id(\"aurora.dreamiverse.sarga\")\n")
+        val malformed = Files.createDirectory(workspaceFolder.resolve("unreadable-dialect"))
+        Files.writeString(malformed.resolve("gradle.properties"), "sarga.dialect=\\uXYZW\n")
+
+        SargaClientComposition().use { clients ->
+            val changes = mutableListOf<ProjectChange>()
+            SargaWorkspaceService(clients.project, changes::add).use { workspace ->
+                workspace.discover(URI.create("vscode-remote://studio/workspace"))
+                workspace.discover(workspaceFolder.resolve("missing").toUri())
+                workspace.discover(workspaceFolder.toUri())
+                workspace.discover(studio.toUri())
+                assertEquals(listOf(studio.toUri(), separate.toUri()), changes.map { it.root })
+                assertEquals(
+                    listOf(SourceDialect.KOTLIN, SourceDialect.JAVA),
+                    changes.map { checkNotNull(it.project).dialect },
+                )
+                assertEquals(
+                    studio.toUri(),
+                    workspace.projectFor(module.resolve("Lighting.sarga").toUri())?.workspace?.root,
+                )
+                assertNull(workspace.projectFor(malformed.resolve("Main.sarga").toUri()))
             }
         }
     }

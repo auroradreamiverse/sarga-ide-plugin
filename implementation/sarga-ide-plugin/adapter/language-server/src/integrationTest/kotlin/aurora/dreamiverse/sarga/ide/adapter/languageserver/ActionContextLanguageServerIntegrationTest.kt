@@ -74,6 +74,36 @@ class ActionContextLanguageServerIntegrationTest {
     }
 
     @Test
+    fun rejectsMissingConflictingAndUnrecognizedWorkflowSelections() {
+        val folder = Files.createDirectory(sandbox.resolve("cut-review")).toRealPath()
+        val definition = Files.writeString(folder.resolve("rehearsal.yaml"), "name: rehearsal\n")
+        val digest =
+            HexFormat.of().formatHex(
+                MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(definition)),
+            )
+        val source = PipelineSourceSelection(definition.toUri(), digest)
+        session { server, _ ->
+            server.initialize(initialize(folder)).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+
+            val previousOperation = "4a44b17e-84fc-4dcf-aa2d-97fb6279b0d1"
+            val cases =
+                listOf(
+                    ActionWorkflowSelection() to "actions.workflow",
+                    ActionWorkflowSelection(pipelineSource = source, operationId = previousOperation) to
+                        "actions.workflow",
+                    ActionWorkflowSelection(operationId = previousOperation) to "operation.unavailable",
+                )
+            for ((workflow, diagnostic) in cases) {
+                val request = ActionContextSelection(ActionContextSubject(workflow = workflow))
+                val denied = server.actionContext(request).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
+                assertNull(denied.value)
+                assertEquals(diagnostic, denied.diagnostics.single().code)
+            }
+        }
+    }
+
+    @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
     fun pinsTheClickedSourceAndRejectsOldDocumentAndWorkspaceRevisions() {
         val project = scaffoldAuthoringProject(sandbox).toRealPath()
@@ -347,10 +377,20 @@ class ActionContextLanguageServerIntegrationTest {
                     .workflow
                     ?.pipeline,
             )
+            assertEquals(ref.uri, result.scope.resource)
             val stale = reviewed.copy(graphRevision = "earlier-course-packaging-graph")
             val denied = menu(PipelineContextSelection(stale, graph))
             assertNull(denied.value)
             assertEquals("actions.pipeline-graph", denied.diagnostics.single().code)
+            for (selection in listOf(reviewed.copy(stageId = "removed-stage"), reviewed.copy(graphRevision = null))) {
+                val wrongStage = menu(PipelineContextSelection(selection, graph))
+                assertNull(wrongStage.value)
+                assertEquals("actions.pipeline-stage", wrongStage.diagnostics.single().code)
+            }
+            val disconnected =
+                menu(PipelineContextSelection(reviewed.copy(target = target.copy(target = "retired-course")), graph))
+            assertNull(disconnected.value)
+            assertEquals("workspace.target", disconnected.diagnostics.single().code)
         }
     }
 

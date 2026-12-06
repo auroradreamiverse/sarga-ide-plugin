@@ -118,8 +118,11 @@ class RecordedRuntimeLanguageServerIntegrationTest {
                 ActionContextSubject(workflow = ActionWorkflowSelection(run = run)),
                 target.workspace,
             )
+        val savedContext = value(await(server.actionContext(context)))
+        assertEquals(run.build.uri, savedContext.scope.resource)
+        assertEquals(target, savedContext.scope.preferredTarget)
         val selection =
-            value(await(server.actionContext(context)))
+            savedContext
                 .actions
                 .single {
                     it.id == "run.results"
@@ -130,6 +133,10 @@ class RecordedRuntimeLanguageServerIntegrationTest {
         assertEquals(run, workflow.run)
         assertEquals(saved.required("runOperationId"), results.operationId)
         assertTrue(results.outputs.isEmpty() && results.logs.isEmpty() && results.liveLogs.isEmpty())
+
+        val orphaned = run.copy(build = run.build.copy(target = null))
+        val unowned = context.copy(subject = ActionContextSubject(workflow = ActionWorkflowSelection(run = orphaned)))
+        verifyFailure("actions.workflow", await(server.actionContext(unowned)))
 
         val sequence = saved.required("sequence").toLong()
         val query = InspectionQuery(run, null, null, setOf("boundary", "process", "source"), sequence, trace.receiptId)
