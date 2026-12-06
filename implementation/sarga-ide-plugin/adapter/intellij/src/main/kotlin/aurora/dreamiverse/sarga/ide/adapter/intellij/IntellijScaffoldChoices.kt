@@ -10,9 +10,18 @@ import java.nio.file.Path
 internal class IntellijScaffoldChoices(
     private val requests: IntellijRequests,
 ) {
-    suspend fun starter(query: ScaffoldStarterQuery): Choice? {
+    suspend fun starter(
+        query: ScaffoldStarterQuery,
+        selectedParent: String? = null,
+    ): Choice? {
         val starters = requests.read { it.projectStarters(query) }
-        val options = starters.flatMap { starter -> choices(starter, query.kind) } + Choice("Empty ${query.kind}")
+        val wrapper = if (query.kind == "project") "verified" else "preserve"
+        val available =
+            starters.filter {
+                it.wrapperMode == wrapper && (selectedParent == null || selectedParent in it.parentModuleIds)
+            }
+        val options = available.flatMap { choices(it, query.kind) }.toMutableList()
+        if (starters.none { it.id == "empty" }) options.add(Choice("Empty ${query.kind}"))
         val choice = requests.choose("Sarga Starter", options) { it.label } ?: return null
         check(choice.prerequisites.isEmpty()) { choice.prerequisites.joinToString("\n") }
         return choice
@@ -32,7 +41,12 @@ internal class IntellijScaffoldChoices(
         val prerequisites = starter.prerequisites.map { it.message }
         if (starter.gameCombinations.isEmpty()) {
             val targets = if (kind == "project") starter.targetIds else emptyList()
-            val label = (detail + targets + prerequisites).joinToString(" · ")
+            val label =
+                if (starter.id == "empty" && prerequisites.isEmpty()) {
+                    "Empty $kind"
+                } else {
+                    (detail + targets + prerequisites).joinToString(" · ")
+                }
             return listOf(Choice(label, starter, prerequisites = prerequisites))
         }
         return starter.gameCombinations.map { combination ->
@@ -48,13 +62,18 @@ internal class IntellijScaffoldChoices(
     suspend fun parent(
         project: ProjectSnapshot,
         starter: ScaffoldStarter?,
+        selected: String?,
     ): String? {
         val modules =
-            starter?.parentModuleIds ?: project.targets
-                .map { it.ref.module }
-                .distinct()
-                .filterNot { it == ":" }
-        check(modules.isNotEmpty()) { "Select an existing Gradle module before creating a submodule." }
+            (
+                starter?.parentModuleIds ?: (
+                    project.declaredModules.keys +
+                        project.targets.map {
+                            it.ref.module
+                        }
+                ).toList()
+            ).filter { it != ":" && (selected == null || it == selected) }
+        check(modules.isNotEmpty()) { "Choose an eligible published parent module for this starter." }
         return requests.choose("Parent Gradle Module", modules) { it }
     }
 

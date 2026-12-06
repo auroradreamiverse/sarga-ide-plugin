@@ -38,6 +38,9 @@
         </group>
         <group id="Sarga.InventoryInspect">
             <reference ref="Sarga.InspectTarget"/>
+            <reference ref="Sarga.NewProject"/>
+            <reference ref="Sarga.NewModule"/>
+            <reference ref="Sarga.NewSubmodule"/>
         </group>
         <group id="Sarga.Workflows" text="Sarga Workflows" popup="true">
             <add-to-group group-id="ToolsMenu" anchor="last"/>

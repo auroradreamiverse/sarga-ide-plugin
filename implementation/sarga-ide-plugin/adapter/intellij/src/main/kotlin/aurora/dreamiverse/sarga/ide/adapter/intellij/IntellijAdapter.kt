@@ -148,20 +148,37 @@ internal class IntellijAdapter(
         val path = runCatching { Path.of(change.root).toAbsolutePath().normalize() }.getOrNull() ?: return
         ApplicationManager.getApplication().invokeLater {
             if (project.isDisposed) return@invokeLater
-            if (fromLanguageServer && removedRoots.any(path::startsWith) &&
-                roots.none(path::startsWith)
+            if (fromLanguageServer && closedRoot(path)) return@invokeLater
+            updateProject(path, change)
+        }
+    }
+
+    fun retainProjectAfterDiscoveryFailure(previous: ProjectSnapshot) {
+        val root = previous.workspace.root
+        val path = Path.of(root).toAbsolutePath().normalize()
+        ApplicationManager.getApplication().invokeLater {
+            if (project.isDisposed || closedRoot(path)) return@invokeLater
+            val current = projects[path]?.project
+            if (current != null &&
+                current.problems.none { it.severity.equals("error", ignoreCase = true) }
             ) {
                 return@invokeLater
             }
-            val previous = if (change.project == null) projects.remove(path) else projects.put(path, change)
-            if (previous?.project?.dialect != change.project?.dialect) refreshHighlighting(path)
-            if (previous?.project != change.project) {
-                val affected = checkNotNull(change.project ?: previous?.project)
-                project.messageBus
-                    .syncPublisher(
-                        IntellijInventoryListener.TOPIC,
-                    ).projectChanged(affected.workspace.root)
-            }
+            updateProject(path, ProjectChange(root, previous, true))
+        }
+    }
+
+    private fun closedRoot(path: Path) = removedRoots.any(path::startsWith) && roots.none(path::startsWith)
+
+    private fun updateProject(
+        path: Path,
+        change: ProjectChange,
+    ) {
+        val previous = if (change.project == null) projects.remove(path) else projects.put(path, change)
+        if (previous?.project?.dialect != change.project?.dialect) refreshHighlighting(path)
+        if (previous?.project != change.project) {
+            val affected = checkNotNull(change.project ?: previous?.project)
+            project.messageBus.syncPublisher(IntellijInventoryListener.TOPIC).projectChanged(affected.workspace.root)
         }
     }
 

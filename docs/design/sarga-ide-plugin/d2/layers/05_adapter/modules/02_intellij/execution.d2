@@ -23,14 +23,16 @@ IntellijProjectActions: "IntellijProjectActions" {
   "+ currentProject(file)": ""
   "+ activeTarget(file)": ""
   "+ actionContext(selection)": ""
+  "+ create(kind, location, node?)": ""
+  "- discoverScaffold(selection, plan, destination)": ""
 }
 
 IntellijScaffoldChoices: "IntellijScaffoldChoices" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ starter(query) → Choice?": ""
+  "+ starter(query, selectedParent?) → Choice?": ""
   "- choices(starter, kind) → List<Choice>": ""
-  "+ parent(project, starter) → String?": ""
+  "+ parent(project, starter, selected?) → String?": ""
   "+ detail(plan) → String": ""
 }
 
@@ -153,7 +155,7 @@ SargaProjectAction -> IntellijProjectActions: "selects context"
 SargaWorkflowAction -> IntellijProjectActions: "resolves clicked resource or source entry"
 SargaWorkflowAction -> IntellijRunDebugViews: "runs workflow"
 SargaWorkflowAction -> IntellijTesting: "presents test outcomes"
-IntellijProjectActions -> IntellijRequests: "previews and applies"
+IntellijProjectActions -> IntellijRequests: "previews, applies and reopens reviewed scaffolds"
 IntellijProjectActions -> IntellijScaffoldChoices: "presents starter, toolchain and file review"
 IntellijScaffoldChoices -> ScaffoldChoice: "presents choices"
 IntellijRequests -> SargaWorkflowServer: "sends typed requests"
