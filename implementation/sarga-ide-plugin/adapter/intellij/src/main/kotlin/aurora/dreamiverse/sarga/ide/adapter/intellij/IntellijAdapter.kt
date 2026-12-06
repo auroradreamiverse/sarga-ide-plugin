@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
@@ -37,6 +38,9 @@ internal class IntellijAdapter(
     private var notifiedRoots = emptySet<Path>()
 
     fun descriptor() = SargaLspClientDescriptor(project, projectRoots())
+
+    fun snapshots(): List<ProjectSnapshot> =
+        projects.values.mapNotNull(ProjectChange::project).sortedBy { it.workspace.root.toString() }
 
     fun observeProjectRoots() {
         ApplicationManager.getApplication().invokeLater {
@@ -78,8 +82,10 @@ internal class IntellijAdapter(
         removedRoots.addAll(removed)
         removedRoots.removeAll { path -> current.any(path::startsWith) }
         for (root in projects.keys) {
-            if (removed.any(root::startsWith) && current.none(root::startsWith) && projects.remove(root) != null) {
+            if (removed.any(root::startsWith) && current.none(root::startsWith)) {
+                val stale = projects.remove(root)?.project ?: continue
                 refreshHighlighting(root)
+                project.messageBus.syncPublisher(IntellijInventoryListener.TOPIC).projectChanged(stale.workspace.root)
             }
         }
 
@@ -149,6 +155,13 @@ internal class IntellijAdapter(
             }
             val previous = if (change.project == null) projects.remove(path) else projects.put(path, change)
             if (previous?.project?.dialect != change.project?.dialect) refreshHighlighting(path)
+            if (previous?.project != change.project) {
+                val affected = checkNotNull(change.project ?: previous?.project)
+                project.messageBus
+                    .syncPublisher(
+                        IntellijInventoryListener.TOPIC,
+                    ).projectChanged(affected.workspace.root)
+            }
         }
     }
 

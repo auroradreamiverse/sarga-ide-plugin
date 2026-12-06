@@ -31,6 +31,7 @@ internal class IntellijRunDebugViews(private val project: Project) {
     private val views get() = project.service<IntellijEvidenceViews>()
     private val runInputs get() = IntellijRunSelection(requests)
     private val runs = ConcurrentHashMap<Pair<String, String>, RunRef>()
+    private val inventoryRuns = ConcurrentHashMap<Pair<String, String>, RunRef>()
     private val installations = ConcurrentHashMap.newKeySet<String>()
     private val inspection by lazy { IntellijRuntimeInspection(requests, views) }
 
@@ -101,6 +102,7 @@ internal class IntellijRunDebugViews(private val project: Project) {
                         )
                     val run = stopped.run
                     runs[run.id to run.role] = run
+                    trackInventoryRun(run, true)
                     SargaDebugProcess.launch(project, target, DebugSessionAdoption(stopped, grant))
                 } else {
                     val run = startRunForDebugger(reviewed, role)
@@ -199,6 +201,7 @@ internal class IntellijRunDebugViews(private val project: Project) {
         val run = chooseRun() ?: return
         requests.query<Unit>(run, SargaWorkflowServer::stop)
         runs.remove(run.id to run.role)
+        trackInventoryRun(run, false)
     }
 
     suspend fun rerun() {
@@ -272,6 +275,7 @@ internal class IntellijRunDebugViews(private val project: Project) {
         session: RunSession,
     ) {
         for (role in session.roles) {
+            trackInventoryRun(role, session.phase == OperationPhase.RUNNING)
             if (runs.put(role.id to role.role, role) != role) {
                 console.print("${runLabel(role)}\n", ConsoleViewContentType.SYSTEM_OUTPUT)
             }
@@ -285,6 +289,21 @@ internal class IntellijRunDebugViews(private val project: Project) {
         session.readiness?.let { console.print("Runtime readiness · $it\n", ConsoleViewContentType.SYSTEM_OUTPUT) }
         session.liveLogs.forEach { views.location(console, it) }
         session.logs.forEach { views.receipt(console, it) }
+    }
+
+    fun activeRuns(target: TargetRef): List<RunRef> =
+        inventoryRuns.values.filter { run ->
+            val owner = run.build.target ?: return@filter false
+            owner.workspace.root == target.workspace.root && owner.module == target.module && owner.target == target.target
+        }.sortedBy(::runLabel)
+
+    private fun trackInventoryRun(run: RunRef, active: Boolean) {
+        val target = run.build.target ?: return
+        val key = run.id to run.role
+        val changed = if (active) inventoryRuns.put(key, run) != run else inventoryRuns.remove(key) != null
+        if (changed && !project.isDisposed) {
+            project.messageBus.syncPublisher(IntellijInventoryListener.TOPIC).activeRunsChanged(target)
+        }
     }
 
     private fun render(

@@ -147,5 +147,11 @@ internal class IntellijEvidenceViews(private val project: Project) {
 }
 
 internal class SargaToolWindow : ToolWindowFactory {
-    override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) = Unit
+    override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
+        val inventory = IntellijInventoryTree(project)
+        val content = ContentFactory.getInstance().createContent(inventory.component, "Projects", false)
+        content.isCloseable = false
+        content.setDisposer(inventory)
+        toolWindow.contentManager.addContent(content)
+    }
 }
