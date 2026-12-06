@@ -108,8 +108,7 @@ class BlenderMediaLanguageServerIntegrationTest {
         assertEquals(plan.prerequisites.firstOrNull(), handoff.diagnostic)
         assertTrue(context.actions.none { it.id in setOf("results.render", "results.delivery") })
 
-        val invalidFrame = savedResult(bundle, frame.copy(ordinal = -1))
-        assertFailure("actions.media-frame", server.actionContext(invalidFrame))
+        assertUnavailableFrameChoices(server, media, bundle, frame)
         assertFailure("workspace.target", server.mediaHandoff(selection.copy(source = bundle.copy(target = null))))
 
         val grant =
@@ -120,6 +119,40 @@ class BlenderMediaLanguageServerIntegrationTest {
             "media.handoff-review",
             server.openReviewedMedia(ReviewedMediaHandoff(incomplete, grant.copy(trusted = true))),
         )
+    }
+
+    private fun assertUnavailableFrameChoices(
+        server: TestServer,
+        request: MediaRequest,
+        bundle: ArtefactRef,
+        frame: SavedMediaFrame,
+    ) {
+        for (invalid in listOf(frame.copy(ordinal = -1), frame.copy(profile = ""), frame.copy(product = ""))) {
+            assertFailure("actions.media-frame", server.actionContext(savedResult(bundle, invalid)))
+        }
+        assertFailure("actions.media-frame", server.actionContext(savedResult(bundle.copy(receiptId = null), frame)))
+        val selected = savedResult(bundle, frame)
+        val oldWorkspace = request.target.workspace.copy(revision = request.target.workspace.revision - 1)
+        assertFailure("actions.workspace-stale", server.actionContext(selected.copy(workspace = oldWorkspace)))
+
+        val wrongProduct = frame.copy(pass = "beauty", product = "beauty")
+        val missingFrame = frame.copy(ordinal = 100_000)
+        for (unavailable in listOf(wrongProduct, missingFrame)) {
+            val rejected = await(server.previewMedia(request.copy(savedFrame = unavailable)))
+            assertNull(rejected.value)
+            val context = value(server.actionContext(savedResult(bundle, unavailable)))
+            val preview = context.actions.single { it.id == "results.preview" }
+            assertEquals(rejected.diagnostics.single(), preview.diagnostic)
+            assertTrue(preview.candidates.isEmpty())
+            assertTrue(context.actions.none { it.id in setOf("results.open-native", "results.render") })
+        }
+
+        val differentDigest = bundle.copy(identity = "0".repeat(bundle.identity.length))
+        val rejected = await(server.openArtefact(differentDigest))
+        assertNull(rejected.value)
+        val stale = await(server.actionContext(savedResult(differentDigest, frame)))
+        assertNull(stale.value)
+        assertEquals(rejected.diagnostics, stale.diagnostics)
     }
 
     private fun savedResult(
