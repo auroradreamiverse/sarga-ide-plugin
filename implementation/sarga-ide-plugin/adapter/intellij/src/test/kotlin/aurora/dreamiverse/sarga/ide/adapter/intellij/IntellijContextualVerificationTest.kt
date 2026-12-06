@@ -1,16 +1,25 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ComparisonView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import com.google.gson.JsonParser
 import com.intellij.execution.impl.ConsoleViewImpl
 import com.intellij.execution.ui.RunContentDescriptor
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
+import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -115,6 +124,282 @@ internal class IntellijContextualVerificationTest : IntellijSdkPlatformTestCase(
         assertTrue(text.contains("Sarga reported no current logs for the selected run role."))
         assertFalse(text.contains(run.build.uri.toString()))
     }
+
+    fun testSavedMatrixPresentsOnlyTheExactRetainedCellsAndTheirDestinations() {
+        val matrix = retainedDistanceMatrix()
+        withWindow { window ->
+            interact { testActions.matrix(matrix.receipt) }
+            val panel = testDetails(window, "Sarga Test Matrix")
+            assertTrue(panel.contains("Matrix · ${matrix.receipt.receiptId} · ${matrix.receipt.identity}"))
+            assertTrue(panel.contains("${matrix.failed.test.id} · ${matrix.failed.destination.id}"))
+            assertFalse(panel.contains("correct-distance · " + matrix.failed.destination.id + " · passed"))
+            assertNotNull(
+                findButton(checkNotNull(window.contentManager.selectedContent).component, "Test Cell Actions"),
+            )
+        }
+    }
+
+    fun testSelectingASavedCellCanOpenItsReportedAssertionsAndBuildReceipt() {
+        val matrix = retainedDistanceMatrix()
+        val picked = matrix.failed
+        val native = checkNotNull(picked.native)
+        withWindow { window ->
+            interact { testActions.matrix(matrix.receipt) }
+            select("Saved Sarga Test Cells") { labels ->
+                labels.single { it.contains(" · ${picked.test.id} · ") }
+            }
+            select("Actions for ${picked.test.id}") { labels ->
+                labels.single { it == "View Test Results" || it == "View Test Result" }
+            }
+            checkNotNull(
+                findButton(checkNotNull(window.contentManager.selectedContent).component, "Test Cell Actions"),
+            ).doClick()
+            val details = awaitTestDetails(window, "Sarga Test Result")
+            assertTrue(details.contains("Cell · ${native.cellId} · ${native.selectionRevision}"))
+            assertTrue(details.contains("Matrix · ${matrix.receipt.receiptId} · ${matrix.receipt.identity}"))
+            val build = checkNotNull(picked.build)
+            assertTrue(details.contains("Build · ${build.receiptId} · ${build.identity}"))
+            for (assertion in native.assertions) {
+                val status = if (assertion.passed) "Passed" else "Failed"
+                assertTrue(details.contains("$status · ${assertion.id} · ${assertion.message.orEmpty()}"))
+            }
+        }
+    }
+
+    fun testCancellingSavedCellSelectionPreservesTheCurrentMatrixTab() {
+        val matrix = retainedDistanceMatrix()
+        withWindow { window ->
+            interact { testActions.matrix(matrix.receipt) }
+            val tab = window.contentManager.selectedContent
+            val selected = CompletableDeferred<Unit>()
+            select("Saved Sarga Test Cells", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                selected.complete(Unit)
+                labels.single { it.contains(" · ${matrix.failed.test.id} · ") }
+            }
+            checkNotNull(findButton(checkNotNull(tab).component, "Test Cell Actions")).doClick()
+            interact(8_000) { selected.await() }
+            assertSame(tab, window.contentManager.selectedContent)
+        }
+    }
+
+    fun testSavedMatrixWithoutReceiptIsRejectedBeforeLookingUpCells() {
+        val matrix = retainedDistanceMatrix()
+        verifyFailure("Select the exact saved test matrix.") {
+            testActions.matrix(matrix.receipt.copy(receiptId = null))
+        }
+    }
+
+    fun testUnavailableSavedMatrixRetainsItsIdentityAndExplainsWhyCellsCannotOpen() {
+        val matrix = retainedDistanceMatrix()
+        val badDigest = matrix.receipt.copy(identity = "0".repeat(64))
+        withWindow { window ->
+            interact { testActions.matrix(badDigest) }
+            val details = testDetails(window, "Sarga Test Matrix")
+            assertTrue(details.contains("Matrix · ${badDigest.receiptId} · ${badDigest.identity}"))
+            assertTrue(details.trim().lineSequence().count() > 2)
+            val panel = checkNotNull(window.contentManager.selectedContent).component
+            assertNull(findButton(panel, "Test Cell Actions"))
+            assertNotNull(findButton(panel, "Compare Saved Matrices"))
+        }
+    }
+
+    fun testContextualSuiteRejectsACaseSelectionBeforeTestDiscovery() {
+        val matrix = retainedDistanceMatrix()
+        val context = IntellijContextTestSelection(matrix.failed.test, suite = false)
+        val choice = testCandidate(matrix.target, test = context)
+        verifyFailure("The selected test scope changed.") { testActions.contextual("test.run-suite", choice) }
+    }
+
+    fun testContextualCaseRejectsABuildFromAnotherTarget() {
+        val matrix = retainedDistanceMatrix()
+        val build = checkNotNull(matrix.failed.build)
+        val other = matrix.target.copy(target = "other-smoke")
+        val context =
+            IntellijContextTestSelection(matrix.failed.test, TestBuildSelection(other, build.copy(target = other)))
+        verifyFailure("The test build belongs to a different target.") {
+            testActions.contextual("test.run-case", testCandidate(matrix.target, test = context))
+        }
+    }
+
+    fun testContextualCaseRejectsASupersededSdkCatalogueRevision() {
+        val matrix = retainedDistanceMatrix()
+        val build = checkNotNull(matrix.failed.build)
+        val discovered =
+            interact { IntellijTestSelection(requests).catalogue(matrix.target, build) }
+                .single { it.id == matrix.failed.test.id }
+        val superseded =
+            discovered.copy(
+                native = checkNotNull(discovered.native).copy(catalogueRevision = "old-catalogue"),
+            )
+        val context = IntellijContextTestSelection(superseded, TestBuildSelection(matrix.target, build))
+        verifyFailure("The selected test catalogue changed. Discover its tests again.") {
+            testActions.contextual("test.run-case", testCandidate(matrix.target, test = context))
+        }
+    }
+
+    fun testCancellingNativeCellSelectionSkipsTheRunApproval() {
+        val matrix = retainedDistanceMatrix()
+        val choice = reviewedDistanceCase(matrix)
+        select("Review Sarga Test Cell", exit = DialogWrapper.CANCEL_EXIT_CODE) { it.first() }
+        val dialog = TestDialogManager.setTestDialog { message -> error("Unexpected approval: $message") }
+        try {
+            interact { testActions.contextual("test.run-case", choice) }
+        } finally {
+            TestDialogManager.setTestDialog(dialog)
+        }
+    }
+
+    fun testDeclinedRunReviewKeepsTheExactNativeCaseBuildAndDestination() {
+        val matrix = retainedDistanceMatrix()
+        val choice = reviewedDistanceCase(matrix)
+        val consoles = mutableListOf<RunContentDescriptor>()
+        captureRunConsoles { consoles += it }
+        select("Review Sarga Test Cell") { labels -> labels.single { it.contains(matrix.failed.destination.id) } }
+        val original =
+            TestDialogManager.setTestDialog { message ->
+                assertTrue(message.startsWith("Run this Sarga test?"))
+                assertTrue(message.contains("${matrix.failed.test.suite} · ${matrix.failed.test.id}"))
+                assertTrue(message.contains(checkNotNull(matrix.failed.build).identity))
+                assertTrue(message.contains(matrix.failed.destination.id))
+                Messages.NO
+            }
+        try {
+            interact { testActions.contextual("test.run-case", choice) }
+        } finally {
+            TestDialogManager.setTestDialog(original)
+        }
+        assertEmpty(consoles)
+    }
+
+    fun testCompareRejectsACellWithoutRetainedEvidence() {
+        val matrix = retainedDistanceMatrix()
+        val copied =
+            matrix.failed.copy(
+                native = checkNotNull(matrix.failed.native).copy(matrixReceipt = null),
+                evidence = emptyList(),
+            )
+        val choice = testCandidate(matrix.target, result = copied)
+        verifyFailure("This cell has no saved result to compare.") {
+            testActions.contextual("test.compare", choice)
+        }
+    }
+
+    fun testUnavailableTestActionSurfacesTheSdkReasonBeforeOpeningAPicker() {
+        val matrix = retainedDistanceMatrix()
+        val reason =
+            Diagnostic("TEST_BUILD_STALE", "error", "Compile the target again before testing.", null, null, null)
+        val choice = reviewedDistanceCase(matrix).copy(diagnostic = reason)
+        verifyFailure(reason.description()) { testActions.contextual("test.run-case", choice) }
+    }
+
+    private val testActions get() = project.service<IntellijTesting>()
+
+    private fun reviewedDistanceCase(matrix: RetainedDistanceMatrix): IntellijActionCandidate {
+        val build = checkNotNull(matrix.failed.build)
+        val discovered =
+            interact { IntellijTestSelection(requests).catalogue(matrix.target, build) }
+                .single { it.id == matrix.failed.test.id }
+        return testCandidate(
+            matrix.target,
+            test = IntellijContextTestSelection(discovered, TestBuildSelection(matrix.target, build)),
+        )
+    }
+
+    private fun testCandidate(
+        target: TargetRef,
+        test: IntellijContextTestSelection? = null,
+        result: TestCaseResult? = null,
+    ): IntellijActionCandidate {
+        val workflow =
+            IntellijWorkflowChoice(
+                null,
+                null,
+                null,
+                null,
+                test,
+                result,
+                null,
+                null,
+                null,
+                null,
+                emptyList(),
+                emptyList(),
+                null,
+                null,
+                null,
+                null,
+            )
+        return IntellijActionCandidate(
+            "Distance test",
+            target,
+            null,
+            null,
+            null,
+            null,
+            null,
+            false,
+            null,
+            null,
+            null,
+            workflow,
+            null,
+        )
+    }
+
+    private fun retainedDistanceMatrix(): RetainedDistanceMatrix {
+        val root = environmentPath("SARGA_LSP_DISTANCE_PROJECT")
+        val expected = checkNotNull(System.getenv("SARGA_LSP_RETAINED_DISTANCE_MATRIX"))
+        val snapshot = interact { requests.read { it.openProject(OpenProject(root.toUri())) } }
+        val target = snapshot.targets.single { it.ref.target == "smoke" }.ref
+        val receipt =
+            interact { readSavedArtefacts(requests, target, "sarga-test-matrix") }
+                .single { it.isAvailable() && it.ref.receiptId == expected }
+                .ref
+        val cells = interact { requests.query<List<TestCaseResult>>(receipt, SargaWorkflowServer::retainedTests) }
+        val failed = cells.single { it.test.id == "incorrect-distance" && it.status == "failed" }
+        return RetainedDistanceMatrix(target, receipt, failed)
+    }
+
+    private fun verifyFailure(
+        expected: String,
+        execute: suspend () -> Unit,
+    ) {
+        val actual = interact { runCatching { execute() }.exceptionOrNull() }
+        assertEquals(expected, actual?.message)
+    }
+
+    private fun awaitTestDetails(
+        window: ToolWindow,
+        heading: String,
+    ): String =
+        interact(15_000) {
+            withTimeout(12_000) {
+                while (withContext(
+                        Dispatchers.EDT,
+                    ) { window.contentManager.selectedContent?.displayName != heading }
+                ) {
+                    delay(25)
+                }
+                withContext(Dispatchers.EDT) { testDetails(window, heading) }
+            }
+        }
+
+    private fun testDetails(
+        window: ToolWindow,
+        heading: String,
+    ): String {
+        val tab = checkNotNull(window.contentManager.selectedContent)
+        assertEquals(heading, tab.displayName)
+        val text = checkNotNull(UIUtil.findComponentOfType(tab.component, JBTextArea::class.java))
+        assertFalse(text.isEditable)
+        return text.text
+    }
+
+    private data class RetainedDistanceMatrix(
+        val target: TargetRef,
+        val receipt: ArtefactRef,
+        val failed: TestCaseResult,
+    )
 
     private suspend fun currentComparison(window: ToolWindow): String? =
         withContext(Dispatchers.EDT) {

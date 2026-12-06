@@ -10,7 +10,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.JsonParser
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
+import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.vfs.VfsUtil
@@ -18,9 +20,14 @@ import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.awt.GraphicsEnvironment
 import java.nio.file.Files
 import java.nio.file.Path
+import javax.swing.JButton
 
 internal class IntellijContextualCreativeTest : IntellijSdkPlatformTestCase() {
     fun testSavedActingPreviewInspectsValidatesAndConvertsFromTheNativeMenu() {
@@ -175,6 +182,219 @@ internal class IntellijContextualCreativeTest : IntellijSdkPlatformTestCase() {
                 runCatching { project.service<IntellijCreativeViews>().pipelineResults(selection) }
             }.exceptionOrNull()
         assertEquals("Select the stage from its recorded pipeline graph.", failure?.message)
+    }
+
+    fun testTargetPipelineDiscoveryShowsTheRegisteredGraphAndItsActions() {
+        val (candidate, graph) = reviewedCourseStage()
+        val registration = checkNotNull(candidate.workflow?.pipeline?.registration)
+        select("Sarga Pipeline") { labels -> labels.single { it.startsWith(registration.name + " ·") } }
+        withWindow { window ->
+            val reviewed =
+                pipelineDialogs({ Messages.YES }) {
+                    openPipeline(IntellijCreativeAction.PIPELINE_VIEW, candidate.copy(workflow = null))
+                }
+            assertEquals(2, reviewed.size)
+            assertTrue(reviewed.first().contains("Discover the SDK pipelines"))
+            assertTrue(reviewed.last().contains(checkNotNull(registration.ref).identity))
+            val summary = text(window, registration.name)
+            assertTrue(summary.contains("Resolved graph · ${graph.revision}"))
+            assertTrue(summary.contains("Typed handoffs"))
+            assertTrue(summary.contains("descriptor.project → blender-import.project"))
+            assertEquals(
+                setOf("Stage Actions", "View Pipeline Results"),
+                pipelineButtons(window).map(JButton::getText).toSet(),
+            )
+        }
+    }
+
+    fun testDeclinedPipelineDiscoveryLeavesTheExistingToolWindowSelection() {
+        val (candidate, _) = reviewedCourseStage()
+        withWindow { window ->
+            val selected = window.contentManager.selectedContent
+            val reviewed =
+                pipelineDialogs({ Messages.NO }) {
+                    openPipeline(IntellijCreativeAction.PIPELINE_VIEW, candidate.copy(workflow = null))
+                }
+            assertTrue(reviewed.single().startsWith("Discover the SDK pipelines"))
+            assertSame(selected, window.contentManager.selectedContent)
+        }
+    }
+
+    fun testCancellingRegistrationSelectionDoesNotAskToOpenAGraph() {
+        val (candidate, _) = reviewedCourseStage()
+        select("Sarga Pipeline", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            labels.single { it.startsWith("course-artefacts ·") }
+        }
+        withWindow { window ->
+            val selected = window.contentManager.selectedContent
+            val reviewed =
+                pipelineDialogs({ Messages.YES }) {
+                    openPipeline(IntellijCreativeAction.PIPELINE_VIEW, candidate.copy(workflow = null))
+                }
+            assertTrue(reviewed.single().startsWith("Discover the SDK pipelines"))
+            assertSame(selected, window.contentManager.selectedContent)
+        }
+    }
+
+    fun testDecliningTheDiscoveredGraphLeavesTheExistingToolWindowSelection() {
+        val (candidate, _) = reviewedCourseStage()
+        select("Sarga Pipeline") { labels -> labels.single { it.startsWith("course-artefacts ·") } }
+        withWindow { window ->
+            val selected = window.contentManager.selectedContent
+            val reviewed =
+                pipelineDialogs({ message -> if (message.startsWith("Discover")) Messages.YES else Messages.NO }) {
+                    openPipeline(IntellijCreativeAction.PIPELINE_VIEW, candidate.copy(workflow = null))
+                }
+            assertEquals(2, reviewed.size)
+            assertTrue(reviewed.last().startsWith("Open course-artefacts at "))
+            assertSame(selected, window.contentManager.selectedContent)
+        }
+    }
+
+    fun testCancellingTheExecutionScopeLeavesTheResolvedGraphAndNoNewReceipts() {
+        val (candidate, graph) = reviewedCourseStage()
+        val owner = checkNotNull(candidate.target)
+        val before = inventory(owner)
+        select("Sarga Pipeline") { labels -> labels.single { it.startsWith("course-artefacts ·") } }
+        select("Pipeline Execution Scope", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            assertTrue(labels.containsAll(listOf("Whole pipeline", "blender-import", "descriptor")))
+            "blender-import"
+        }
+        withWindow { window ->
+            val reviewed =
+                pipelineDialogs({ Messages.YES }) {
+                    openPipeline(IntellijCreativeAction.PIPELINE_RUN, candidate.copy(workflow = null))
+                }
+            assertEquals(2, reviewed.size)
+            assertTrue(text(window, "course-artefacts").contains(graph.revision))
+        }
+        assertEquals(before, inventory(owner))
+    }
+
+    fun testDeclinedWholePipelineReviewPreservesExactGraphAndOutputs() {
+        val (candidate, graph) = reviewedCourseStage()
+        val selection = checkNotNull(candidate.workflow?.pipeline)
+        val whole = replacePipeline(candidate, selection.copy(stageId = null, graphRevision = graph.revision))
+        val before = inventory(selection.target)
+        withWindow { window ->
+            val reviewed =
+                pipelineDialogs({ message -> if (message.startsWith("Open ")) Messages.YES else Messages.NO }) {
+                    openPipeline(IntellijCreativeAction.PIPELINE_RUN, whole)
+                }
+            assertEquals(2, reviewed.size)
+            assertTrue(reviewed.last().startsWith("Run Whole pipeline at ${graph.revision}?"))
+            assertTrue(reviewed.last().contains(selection.pipeline.identity))
+            assertTrue(text(window, "course-artefacts").contains("Pipeline outputs"))
+        }
+        assertEquals(before, inventory(selection.target))
+    }
+
+    fun testDeclinedDescriptorStageShowsTheExactOperationAndNoNewReceipt() {
+        val (candidate, graph) = reviewedCourseStage()
+        val selection = checkNotNull(candidate.workflow?.pipeline)
+        val descriptor =
+            replacePipeline(candidate, selection.copy(stageId = "descriptor", graphRevision = graph.revision))
+        val before = inventory(selection.target)
+        withWindow { window ->
+            val reviewed =
+                pipelineDialogs({ message -> if (message.startsWith("Open ")) Messages.YES else Messages.NO }) {
+                    openPipeline(IntellijCreativeAction.PIPELINE_STAGE, descriptor)
+                }
+            assertEquals(2, reviewed.size)
+            assertTrue(reviewed.last().startsWith("Run descriptor at ${graph.revision}?"))
+            assertTrue(reviewed.last().contains("sarga.unreal.project"))
+            assertTrue(text(window, "descriptor").contains("Selected stage · descriptor"))
+        }
+        assertEquals(before, inventory(selection.target))
+    }
+
+    fun testStageResultsButtonUsesTheExactStageAndGraphWithoutAnotherScopePicker() {
+        val (candidate, graph) = reviewedCourseStage()
+        val selection = checkNotNull(candidate.workflow?.pipeline)
+        val stage = checkNotNull(selection.stageId)
+        withWindow { window ->
+            pipelineDialogs({ Messages.YES }) {
+                openPipeline(IntellijCreativeAction.PIPELINE_VIEW, candidate)
+            }
+            pipelineButtons(window).single { it.text == "View Pipeline Results" }.doClick()
+            val notes = awaitPipelineTab(window, "Results for $stage")
+            assertTrue(notes.contains("Selected graph · ${graph.revision}"))
+            assertTrue(notes.contains(checkNotNull(selection.registration).id))
+        }
+    }
+
+    fun testCancellingTheStageActionsPickerKeepsTheReviewedGraph() {
+        val (candidate, graph) = reviewedCourseStage()
+        val stage = checkNotNull(candidate.workflow?.pipeline?.stageId)
+        withWindow { window ->
+            pipelineDialogs({ Messages.YES }) {
+                openPipeline(IntellijCreativeAction.PIPELINE_VIEW, candidate)
+            }
+            val opened = window.contentManager.selectedContent
+            val intercepted = kotlinx.coroutines.CompletableDeferred<Unit>()
+            select("Actions for $stage", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertTrue(labels.any { it.startsWith("Run Selected Stage") })
+                assertTrue(labels.any { it.startsWith("View Pipeline Results") })
+                intercepted.complete(Unit)
+                labels.single { it.startsWith("View Pipeline Results") }
+            }
+            pipelineButtons(window).single { it.text == "Stage Actions" }.doClick()
+            interact(8_000) { intercepted.await() }
+            assertSame(opened, window.contentManager.selectedContent)
+            assertTrue(text(window, stage).contains(graph.revision))
+        }
+    }
+
+    private fun openPipeline(
+        action: IntellijCreativeAction,
+        choice: IntellijActionCandidate,
+    ) {
+        interact { project.service<IntellijCreativeViews>().contextual(action, choice) }
+    }
+
+    private fun replacePipeline(
+        candidate: IntellijActionCandidate,
+        selection: PipelineRequest,
+    ): IntellijActionCandidate = candidate.copy(workflow = checkNotNull(candidate.workflow).copy(pipeline = selection))
+
+    private fun inventory(target: TargetRef): Set<ArtefactRef> =
+        interact { readSavedArtefacts(requests, target) }.map { it.ref }.toSet()
+
+    private fun pipelineButtons(window: ToolWindow): Collection<JButton> =
+        UIUtil.findComponentsOfType(checkNotNull(window.contentManager.selectedContent).component, JButton::class.java)
+
+    private fun awaitPipelineTab(
+        window: ToolWindow,
+        label: String,
+    ): String =
+        interact(15_000) {
+            withTimeout(12_000) {
+                while (withContext(
+                        Dispatchers.EDT,
+                    ) { window.contentManager.selectedContent?.displayName != label }
+                ) {
+                    delay(25)
+                }
+                withContext(Dispatchers.EDT) { text(window, label) }
+            }
+        }
+
+    private fun pipelineDialogs(
+        answer: (String) -> Int,
+        execute: () -> Unit,
+    ): List<String> {
+        val messages = mutableListOf<String>()
+        val previous =
+            TestDialogManager.setTestDialog { message ->
+                messages += message
+                answer(message)
+            }
+        try {
+            execute()
+        } finally {
+            TestDialogManager.setTestDialog(previous)
+        }
+        return messages
     }
 
     private fun reviewedCourseStage(): Pair<IntellijActionCandidate, PipelineGraph> {
