@@ -1,7 +1,10 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import com.google.gson.JsonParser
 import org.eclipse.lsp4j.InitializedParams
@@ -110,6 +113,57 @@ class RetainedEvidenceLanguageServerIntegrationTest {
             val stale = await(server.actionContext(query.copy(workspace = earlier)))
             assertNull(stale.value)
             assertEquals("actions.workspace-stale", stale.diagnostics.single().code)
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_RECEIPT", matches = ".+")
+    fun refusesSavedGameLaunchUntilTheEditorSuppliesTheExactReceiptAndApproval() {
+        val project = Path.of(checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_PROJECT"))).toRealPath()
+        val receipt = checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_RECEIPT"))
+        session { server, _ ->
+            await(server.initialize(initialize(project)))
+            server.initialized(InitializedParams())
+            val opened = value(server.openProject(OpenProject(project.toUri())))
+            val target = opened.targets.single { it.ref.target == "course" }.ref
+            val page = value(server.artefacts(ArtefactQuery(target, null, null, null, limit = 100)))
+            val retained = page.items.single { it.ref.receiptId == receipt }.ref
+            val launch = checkNotNull(retained.launch)
+            val grant =
+                ActionGrant(target.workspace, "run", true, target.graphFingerprint, "Review the selected Course entry")
+            val selected =
+                LaunchRequest(
+                    target = target,
+                    build = retained,
+                    destinationId = "desktop-packaged",
+                    variant = launch.variant,
+                    entry = launch.entries.first(),
+                    map = null,
+                    arguments = emptyList(),
+                    roles = launch.roles,
+                    debug = false,
+                    grant = grant,
+                )
+            val oldGraph = target.copy(graphFingerprint = "earlier-course-graph")
+            val cases =
+                listOf(
+                    selected.copy(grant = grant.copy(trusted = false)) to "execution.unapproved",
+                    selected.copy(build = null) to "run.build-required",
+                    selected.copy(target = oldGraph) to "workspace.target",
+                )
+            for ((input, code) in cases) {
+                val denied = await(server.runExisting(WorkflowRequest(input)))
+                assertNull(denied.value)
+                assertEquals(if (input.target == target) OperationPhase.FAILED else null, denied.phase)
+                assertEquals(code, denied.diagnostics.single().code)
+            }
+            val selection = ActionEvidenceSelection(result = retained, asset = retained)
+            val ambiguous = ActionContextSubject(evidence = selection)
+            val rejected = await(server.actionContext(ActionContextSelection(ambiguous, opened.workspace)))
+            assertNull(rejected.value)
+            assertEquals("actions.evidence", rejected.diagnostics.single().code)
+            assertEquals(retained, value(server.openArtefact(retained)).ref)
         }
     }
 

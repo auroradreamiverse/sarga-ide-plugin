@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -32,6 +33,9 @@ import java.util.concurrent.TimeUnit
 @Timeout(SOURCE_LINEAGE_TEST_SECONDS)
 @EnabledIfEnvironmentVariable(named = "SARGA_LSP_COURSE_SOURCE_LINEAGE_PROJECT", matches = ".+")
 class SourceLineageLanguageServerIntegrationTest {
+    @TempDir
+    lateinit var sandbox: Path
+
     @Test
     fun opensTheCourseSourceReceiptsAndReportsTheirExactProducingGraph() {
         val project = Path.of(checkNotNull(System.getenv("SARGA_LSP_COURSE_SOURCE_LINEAGE_PROJECT"))).toRealPath()
@@ -74,6 +78,40 @@ class SourceLineageLanguageServerIntegrationTest {
             val rejected = await(server.artefacts(query.copy(source = unrelated, cursor = next, limit = 1)))
             assertEquals("artefact.source-cursor", rejected.diagnostics.single().code)
             assertNull(rejected.value)
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+    fun refusesToAttachAnotherProjectsSourceLineageToTheCourseTarget() {
+        val course = Path.of(checkNotNull(System.getenv("SARGA_LSP_COURSE_SOURCE_LINEAGE_PROJECT"))).toRealPath()
+        val other = scaffoldAuthoringProject(sandbox).toRealPath()
+        Files.writeString(
+            other.resolve("sarga.project.json"),
+            """
+            {
+              "schemaVersion": 1,
+              "projects": [{"projectPath":":","directory":""}],
+              "targets": [{"id":":main","kind":"MODEL","providerClass":"example.MainModel"}]
+            }
+            """.trimIndent(),
+        )
+        val courseSource = savedSource(course.resolve("src/main/sarga/example/Course.sarga"))
+        val otherSource = savedSource(other.resolve("src/main/sarga/example/Main.sarga"))
+        session { server, _ ->
+            await(server.initialize(initialize(course, other)))
+            server.initialized(InitializedParams())
+            val courseProject = value(server.openProject(OpenProject(course.toUri())))
+            val otherProject = value(server.openProject(OpenProject(other.toUri())))
+            val target = checkNotNull(courseProject.targets.find { it.ref.target == "course" }).ref
+            val foreign = checkNotNull(otherProject.targets.find { it.ref.target == "main" }).ref
+            val sourceQuery = SourcePipelineQuery(target, courseSource)
+            val ownLineage = value(server.sourcePipelines(sourceQuery))
+            assertTrue(ownLineage.items.all { it.target == target })
+            assertRefused("actions.source-stale", server.sourcePipelines(sourceQuery.copy(source = otherSource)))
+            assertRefused("actions.source-stale", server.sourcePipelines(sourceQuery.copy(target = foreign)))
+            val crossProject = ArtefactQuery(target, null, null, null, source = otherSource)
+            assertRefused("actions.source-stale", server.artefacts(crossProject))
         }
     }
 

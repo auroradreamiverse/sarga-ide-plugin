@@ -613,6 +613,9 @@ internal interface CreativeAssetRequests {
     @JsonRequest("sarga/pipelines/discover")
     fun pipelines(request: PipelineQuery): CompletableFuture<WorkflowReply<Page<PipelineEntry>>>
 
+    @JsonRequest("sarga/pipelines/list")
+    fun listPipelines(request: PipelineList): CompletableFuture<WorkflowReply<Page<PipelineEntry>>>
+
     @JsonRequest("sarga/pipelines/graph")
     fun pipelineGraph(request: PipelineRequest): CompletableFuture<WorkflowReply<PipelineGraph>>
 

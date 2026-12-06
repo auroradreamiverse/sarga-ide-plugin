@@ -230,6 +230,14 @@ class ActionContextLanguageServerIntegrationTest {
                     ).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
             val registered = checkNotNull(discovered.value).items.single()
             val pipeline = checkNotNull(registered.ref)
+            val listed = server.listPipelines(PipelineList(target)).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
+            val listedRegistration = checkNotNull(listed.value).items.single { it.id == registered.id }
+            assertEquals(pipeline.uri, listedRegistration.ref?.uri)
+            val oldTarget = target.copy(graphFingerprint = "older-acting-preview-graph")
+            val previousList = server.listPipelines(PipelineList(oldTarget)).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
+            assertNull(previousList.value)
+            assertEquals("workspace.target", previousList.diagnostics.single().code)
+
             val inspect =
                 PipelineRequest(target, pipeline, null, emptyList(), null, grant.copy(action = "pipeline.inspect"))
             val graph = checkNotNull(server.pipelineGraph(inspect).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS).value)

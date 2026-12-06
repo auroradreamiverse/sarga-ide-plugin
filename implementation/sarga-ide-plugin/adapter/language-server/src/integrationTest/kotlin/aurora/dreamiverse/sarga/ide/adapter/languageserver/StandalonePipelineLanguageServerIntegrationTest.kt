@@ -81,6 +81,11 @@ class StandalonePipelineLanguageServerIntegrationTest {
             val output = root.resolve("ActingPreview.sarga")
             val selection =
                 PipelineConversionSelection(query.workspace, source, PipelineSourceFormat.SARGA, output.toUri())
+            val olderProject = query.workspace.copy(revision = query.workspace.revision + 1)
+            assertEquals(
+                "actions.workspace-stale",
+                failure(server.previewPipelineConversion(selection.copy(workspace = olderProject))),
+            )
             val review = value(server.previewPipelineConversion(selection))
             assertEquals(selection, review.selection)
             assertEquals(selection.approvalFingerprint, review.approvalFingerprint)

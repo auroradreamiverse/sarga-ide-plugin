@@ -220,7 +220,7 @@ class LspAuthoringRoundTripIntegrationTest {
             val document = TextDocumentIdentifier(path.toUri().toString())
             val other = TextDocumentIdentifier(destination.toUri().toString())
             session { server, editor ->
-                selectProject(server, editor, project)
+                val target = selectProject(server, editor, project)
                 openRefactoringSource(server, editor, document, SOURCE_VERSION, source)
                 val peerVersion = SOURCE_VERSION + 1
                 openRefactoringSource(server, editor, other, peerVersion, peer)
@@ -232,7 +232,7 @@ class LspAuthoringRoundTripIntegrationTest {
                         symbolId = refactoringSymbol(server, document, range),
                         destination = insertion,
                     )
-                val move = AuthoringEditRequest(document.uri, SOURCE_VERSION, "move", range, selection)
+                val move = AuthoringEditRequest(document.uri, SOURCE_VERSION, "move", range, selection, target)
                 val edits = previewEdits(server, move).associateBy { it.textDocument.uri }
                 val removal = edits.getValue(document.uri)
                 assertEquals(SOURCE_VERSION, removal.textDocument.version)
@@ -255,6 +255,14 @@ class LspAuthoringRoundTripIntegrationTest {
                     await(server.authoringEditPreview(move.copy(selection = selection.copy(destination = span))))
                 assertNull(stale.value)
                 assertEquals("sdk.editor-edits", stale.diagnostics.single().code)
+                val otherGraph = target.copy(graphFingerprint = "earlier-shot-graph")
+                val wrongTarget = await(server.authoringEditPreview(move.copy(target = otherGraph)))
+                assertNull(wrongTarget.value)
+                assertEquals("authoring.edit-stale", wrongTarget.diagnostics.single().code)
+                val context = AuthoringEditContextRequest(document.uri, SOURCE_VERSION, range, otherGraph)
+                val noContext = await(server.authoringEditContext(context))
+                assertNull(noContext.value)
+                assertEquals("authoring.edit-stale", noContext.diagnostics.single().code)
                 assertEquals(saved, Files.readString(path))
                 assertFalse(Files.exists(destination))
             }
