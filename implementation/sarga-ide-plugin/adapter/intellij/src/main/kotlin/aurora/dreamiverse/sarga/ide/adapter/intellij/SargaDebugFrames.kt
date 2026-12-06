@@ -19,6 +19,7 @@ import org.eclipse.lsp4j.debug.StackTraceArguments
 import org.eclipse.lsp4j.debug.VariablesArguments
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
 
 internal class SargaExecutionStack(
     val threadId: Int, name: String, private val dap: IDebugProtocolServer,
@@ -103,4 +104,7 @@ internal class SargaDebugValue(
     }
 }
 
-private fun errorText(failure: Throwable): String = failure.cause?.message ?: failure.message ?: "Sarga debugger request failed."
+private fun errorText(failure: Throwable): String {
+    val problem = if (failure is CompletionException) failure.cause ?: failure else failure
+    return problem.cause?.message ?: problem.message ?: "Sarga debugger request failed."
+}

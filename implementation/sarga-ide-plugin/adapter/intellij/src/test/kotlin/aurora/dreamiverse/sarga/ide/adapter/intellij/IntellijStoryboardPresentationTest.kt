@@ -1,0 +1,322 @@
+package aurora.dreamiverse.sarga.ide.adapter.intellij
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedStoryboardPreview
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardClock
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardCuePosition
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardPreviewContent
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTickRange
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTiming
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTimingSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.components.service
+import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.wm.ToolWindow
+import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.ui.components.JBLabel
+import com.intellij.ui.components.JBTextArea
+import com.intellij.ui.treeStructure.Tree
+import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.awt.image.BufferedImage
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
+import javax.imageio.ImageIO
+import javax.swing.ImageIcon
+import javax.swing.JComboBox
+import javax.swing.JComponent
+import javax.swing.JSlider
+import javax.swing.tree.DefaultMutableTreeNode
+
+internal class IntellijStoryboardPresentationTest : IntellijSdkPlatformTestCase() {
+    private lateinit var mediaDir: Path
+    private val views get() = project.service<IntellijEvidenceViews>()
+    private val playback get() = IntellijStoryboardPlayback(requests, views)
+    private val boardSource =
+        reference(URI("file:///course/boards/Arrival.sarga"), "sarga.storyboard", "arrival-source")
+    private val timing =
+        StoryboardTiming(
+            StoryboardTimingSelection(
+                "arrival",
+                "arrival-r9",
+                "edit-r4",
+                "review",
+                "profile-r2",
+                "profile-digest",
+                "arrival-source",
+            ),
+            StoryboardClock(24, 0),
+        )
+
+    override fun setUp() {
+        super.setUp()
+        mediaDir = Files.createTempDirectory("sarga-intellij-playback-")
+    }
+
+    override fun tearDown() {
+        try {
+            if (::mediaDir.isInitialized) mediaDir.toFile().deleteRecursively()
+        } finally {
+            super.tearDown()
+        }
+    }
+
+    fun testResolvedTimelineUsesSelectedShotAndShowsMissingTicks() =
+        withWindow { window ->
+            val entrance = shot("entrance", "Beacon entrance", 8, 10)
+            val harbour =
+                shot("harbour", "Harbour pickup", 12, 14)
+                    .copy(resolvedCues = listOf(StoryboardCuePosition("harbour-horn", "Audio", 12)))
+            val board = board(listOf(harbour, entrance), timing)
+            interact { playback.open(board, harbour, chooseMedia = false) }
+
+            val panel = selected(window, "Arrival Timeline") as IntellijStoryboardPlayer
+            val markers = component<JComboBox<*>>(panel)
+            assertEquals("Beacon entrance · entrance", markers.getItemAt(0).toString())
+            assertEquals("Harbour pickup · harbour", markers.selectedItem.toString())
+            assertTrue(label(panel, "Timecode").text.endsWith("ticks 12"))
+            assertTrue(component<JBTextArea>(panel).text.contains("Audio · harbour-horn · tick 12"))
+            assertTrue(component<JBTextArea>(panel).text.contains("Timeline ticks 10–11 unavailable"))
+            component<JSlider>(panel).value = 2
+            assertEquals("Ticks 10 unavailable", label(panel, "Playback status").text)
+            assertNull(label(panel, "Saved storyboard frame").icon)
+        }
+
+    fun testTimelineShowsVerifiedCoverThenClearsItOnUnillustratedShot() =
+        withWindow { window ->
+            val cover = png("arrival-entrance.png", 36, 20)
+            val entrance = shot("entrance", "Beacon entrance", 8, 10).copy(media = listOf(cover))
+            val end = shot("end", "Departures", 12, 14)
+            val board = board(listOf(entrance, end), timing)
+            interact { playback.open(board, null, chooseMedia = false) }
+
+            val panel = selected(window, "Arrival Timeline") as IntellijStoryboardPlayer
+            val image = label(panel, "Saved storyboard frame")
+            awaitPresentation { image.icon != null }
+            assertEquals(Path.of(cover.uri).toString(), (image.icon as ImageIcon).description)
+            component<JComboBox<*>>(panel).selectedIndex = 1
+            awaitPresentation {
+                label(panel, "Playback status").text == "Departures · end · No current preview"
+            }
+            assertNull(image.icon)
+        }
+
+    fun testOverlappingPublishedRangesFallBackToReadOnlyBoardEvidence() =
+        withWindow { window ->
+            val entrance =
+                shot("entrance", "Beacon entrance", 8, 12)
+                    .copy(resolvedCues = listOf(StoryboardCuePosition("beacon-flash", "Lighting", 8)))
+            val harbour = shot("harbour", "Harbour pickup", 10, 14)
+            val diagnostic =
+                Diagnostic("EDIT_OVERLAP", "error", "The published shot intervals overlap.", null, null, null)
+            val board = board(listOf(entrance, harbour), timing).copy(diagnostics = listOf(diagnostic))
+            interact { playback.open(board, null, chooseMedia = false) }
+
+            val panel = selected(window, "Arrival")
+            val details = component<JBTextArea>(panel)
+            assertTrue(details.text.contains("No current playable media was published for this selection."))
+            assertTrue(details.text.contains("EDIT_OVERLAP"))
+            assertTrue(details.text.contains("Lighting · beacon-flash · tick 8"))
+            assertFalse(details.isEditable)
+            assertNull(UIUtil.findComponentOfType(panel, JSlider::class.java))
+        }
+
+    fun testMissingClockAndExplicitSavedMediaKeepTheExactStaticSheets() =
+        withWindow { window ->
+            val cover = png("board-cover.png", 35, 18)
+            val sheet = png("entrance-sheet.png", 28, 20)
+            val remote = reference(URI("https://media.example/entrance.mp4"), "mp4", "foreign-stream")
+            val entrance = shot("entrance", "Beacon entrance", 8, 10).copy(media = listOf(sheet, remote, sheet))
+            val other = shot("end", "Departures", 12, 14).copy(media = listOf(png("end-sheet.png", 16, 10)))
+            val current = board(listOf(entrance, other), timing.copy(clock = null)).copy(thumbnail = cover)
+
+            interact { playback.open(current, null, chooseMedia = false) }
+            val outline = component<Tree>(selected(window, "Arrival")).model.root as DefaultMutableTreeNode
+            assertEquals(listOf("entrance-sheet.png", "end-sheet.png", "board-cover.png"), children(outline))
+
+            interact { playback.open(current.copy(timing = timing), entrance, chooseMedia = true) }
+            val panel = selected(window, "Beacon entrance")
+            val shotOutline = component<Tree>(panel).model.root as DefaultMutableTreeNode
+            assertEquals(listOf("entrance-sheet.png"), children(shotOutline))
+            val details = component<JBTextArea>(panel).text
+            assertTrue(details.contains("Shot · entrance"))
+            assertTrue(details.contains(remote.uri.toString()))
+            assertFalse(details.contains("Departures"))
+        }
+
+    fun testDecliningTheTwoExactSavedPreviewsKeepsTheExistingBoardOpen() =
+        withWindow { window ->
+            val animatic = png("arrival-animatic.png", 30, 18)
+            val cutscene = png("arrival-cutscene.png", 31, 18)
+            val shotWithMedia =
+                shot("entrance", "Beacon entrance", 8, 10).copy(
+                    media = listOf(animatic, cutscene),
+                    savedPreviews = listOf(pin(animatic, "animatic"), pin(cutscene, "cutscene")),
+                )
+            val board = board(listOf(shotWithMedia), timing)
+            interact { playback.open(board, shotWithMedia, chooseMedia = false) }
+            val previous = selected(window, "Arrival Timeline")
+
+            select("Saved Storyboard Media", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(2, labels.size)
+                assertTrue(labels.any { "animatic · ${animatic.uri}" in it })
+                labels.single { "cutscene · ${cutscene.uri}" in it }
+            }
+            interact { playback.open(board, shotWithMedia, chooseMedia = true) }
+            assertSame(previous, selected(window, "Arrival Timeline"))
+        }
+
+    fun testAStoryboardWithNoResolvedShotsRetainsItsReviewDiagnostic() =
+        withWindow { window ->
+            val first = shot("entrance", "Beacon entrance", 8, 10).copy(resolvedRange = null)
+            val issue = Diagnostic("EDIT_UNRESOLVED", "warning", "Resolve the entrance timing.", null, null, null)
+            val board = board(listOf(first), timing).copy(diagnostics = listOf(issue))
+            interact { playback.open(board, null, chooseMedia = false) }
+            val panel = selected(window, "Arrival")
+            assertTrue(component<JBTextArea>(panel).text.contains("Resolve the entrance timing."))
+            assertNull(UIUtil.findComponentOfType(panel, JSlider::class.java))
+        }
+
+    fun testStoryboardFilesRejectChangedNonLocalAndNonFileReceipts() {
+        val source = png("saved-arrival.png", 13, 9)
+        val file = Path.of(source.uri)
+        val media = IntellijMediaViews(requests, views)
+        val foreign =
+            listOf(
+                URI("https://media.example/saved-arrival.png"),
+                URI("file://remote.invalid${file.toUri().rawPath}"),
+                URI("${file.toUri()}?preview=1"),
+                URI("${file.toUri()}#frame-8"),
+            )
+        interact {
+            assertEquals(file, media.verifiedStoryboardFile(source))
+            assertNull(media.verifiedStoryboardFile(source.copy(uri = file.parent.toUri())))
+            for (uri in foreign) assertNull(media.verifiedStoryboardFile(source.copy(uri = uri)))
+            assertNull(media.verifiedStoryboardFile(source.copy(identity = "previous-digest")))
+            Files.delete(file)
+            assertNull(media.verifiedStoryboardFile(source))
+        }
+    }
+
+    fun testStoryboardImageScalesOnlyThumbnailAndRejectsUnreadableEvidence() {
+        val source = png("published-hero.png", 680, 380)
+        val path = Path.of(source.uri)
+        val invalidImage = mediaDir.resolve("broken-preview.png")
+        Files.writeString(invalidImage, "A receipt can exist without PNG bytes.")
+        val unreadable = reference(invalidImage.toUri(), "image/png", storyboardFileDigest(invalidImage))
+        interact {
+            val thumbnail = checkNotNull(views.storyboardImage(source))
+            assertEquals(340, thumbnail.iconWidth)
+            assertEquals(190, thumbnail.iconHeight)
+            val full = checkNotNull(views.storyboardImage(source, thumbnail = false))
+            assertEquals(680, full.iconWidth)
+            assertEquals(380, full.iconHeight)
+            assertNull(views.storyboardImage(source.copy(format = "application/json")))
+            assertNull(views.storyboardImage(source.copy(uri = URI("https://media.example/hero.png"))))
+            assertNull(views.storyboardImage(source.copy(uri = URI("file://media.example/hero.png"))))
+            assertNull(views.storyboardImage(unreadable))
+            Files.delete(path)
+            assertNull(views.storyboardImage(source))
+        }
+    }
+
+    private fun board(
+        shots: List<StoryboardShot>,
+        resolved: StoryboardTiming,
+    ) = StoryboardView(boardSource, "Arrival", "arrival-r9", shots, emptyList(), timing = resolved)
+
+    private fun shot(
+        id: String,
+        title: String,
+        start: Long,
+        end: Long,
+    ) = StoryboardShot(
+        id,
+        title,
+        start.toInt(),
+        null,
+        null,
+        emptyList(),
+        emptyList(),
+        emptyList(),
+        null,
+        resolvedRange = StoryboardTickRange(start, end),
+    )
+
+    private fun png(
+        name: String,
+        width: Int,
+        height: Int,
+    ): ArtefactRef {
+        val file = mediaDir.resolve(name)
+        assertTrue(ImageIO.write(BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB), "png", file.toFile()))
+        return reference(file.toUri(), "image/png", storyboardFileDigest(file))
+    }
+
+    private fun reference(
+        uri: URI,
+        format: String,
+        digest: String,
+    ) = ArtefactRef(uri, format, digest, null, "Arrival", null)
+
+    private fun pin(
+        ref: ArtefactRef,
+        profile: String,
+    ) = SavedStoryboardPreview(
+        "arrival",
+        "arrival-r9",
+        "review-$profile",
+        "entrance",
+        listOf(boardSource.uri),
+        StoryboardPreviewContent(ref.uri, ref.identity, ref.receiptId, ref.format),
+        "reviewed-$profile-r9",
+        profile,
+        "profile-r2",
+        emptyMap(),
+        "playback-$profile",
+        "current",
+    )
+
+    private fun selected(
+        window: ToolWindow,
+        label: String,
+    ): JComponent =
+        checkNotNull(window.contentManager.selectedContent).also { assertEquals(label, it.displayName) }.component
+
+    private fun label(
+        panel: JComponent,
+        name: String,
+    ): JBLabel =
+        UIUtil.findComponentsOfType(panel, JBLabel::class.java).single { it.accessibleContext.accessibleName == name }
+
+    private inline fun <reified T : JComponent> component(panel: JComponent): T =
+        checkNotNull(UIUtil.findComponentOfType(panel, T::class.java))
+
+    private fun children(root: DefaultMutableTreeNode): List<String> = root.children().toList().map(Any::toString)
+
+    private fun awaitPresentation(ready: () -> Boolean) {
+        interact(10_000) {
+            withTimeout(5_000) {
+                while (!withContext(Dispatchers.EDT) { ready() }) delay(20)
+            }
+        }
+    }
+
+    private fun withWindow(exercise: (ToolWindow) -> Unit) {
+        val windows = ToolWindowManager.getInstance(project)
+        val previous = windows.getToolWindow("Sarga")
+        val window = previous ?: windows.registerToolWindow("Sarga") { canCloseContent = true }
+        try {
+            exercise(window)
+        } finally {
+            if (previous == null) windows.unregisterToolWindow("Sarga")
+        }
+    }
+}

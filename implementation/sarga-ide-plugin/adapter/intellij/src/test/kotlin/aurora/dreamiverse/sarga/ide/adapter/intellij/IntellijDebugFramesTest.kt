@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.ui.SimpleColoredComponent
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.xdebugger.evaluation.XDebuggerEvaluator
 import com.intellij.xdebugger.frame.XCompositeNode
@@ -9,6 +10,9 @@ import com.intellij.xdebugger.frame.XExecutionStack
 import com.intellij.xdebugger.frame.XStackFrame
 import com.intellij.xdebugger.frame.XValue
 import com.intellij.xdebugger.frame.XValueChildrenList
+import com.intellij.xdebugger.frame.XValueNode
+import com.intellij.xdebugger.frame.XValuePlace
+import com.intellij.xdebugger.frame.presentation.XValuePresentation
 import org.eclipse.lsp4j.debug.EvaluateArguments
 import org.eclipse.lsp4j.debug.EvaluateResponse
 import org.eclipse.lsp4j.debug.Scope
@@ -23,6 +27,7 @@ import org.eclipse.lsp4j.debug.VariablesArguments
 import org.eclipse.lsp4j.debug.VariablesResponse
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
 import javax.swing.Icon
 
 class IntellijDebugFramesTest : BasePlatformTestCase() {
@@ -156,6 +161,70 @@ class IntellijDebugFramesTest : BasePlatformTestCase() {
         assertNull(watch.value)
     }
 
+    fun testNativeLineZeroStillOpensTheFirstAuthoredLineAndKeepsTheFrameName() {
+        val source = myFixture.addFileToProject("Course.sarga", "fun drawBeacon() = Unit\n").virtualFile
+        val sdkFrame = frame(17, "drawBeacon", source.url).apply { line = 0 }
+        val frame = SargaStackFrame(2, sdkFrame, PausedDebugger())
+        val presentation = SimpleColoredComponent()
+        frame.customizePresentation(presentation)
+
+        assertEquals("drawBeacon", presentation.getCharSequence(false).toString())
+        assertEquals(source, frame.sourcePosition?.file)
+        assertEquals(0, frame.sourcePosition?.line)
+    }
+
+    fun testWatchPresentationDistinguishesAReadableScalarFromAnExpandableObject() {
+        val dap = PausedDebugger()
+        val scalar = ValuePresentation()
+        val objectValue = ValuePresentation()
+
+        SargaDebugValue("Float", "0.5", 0, dap).computePresentation(scalar, XValuePlace.TREE)
+        SargaDebugValue("Beacon", "Light", 369, dap).computePresentation(objectValue, XValuePlace.TREE)
+
+        assertEquals("Float" to false, scalar.result)
+        assertEquals("Beacon" to true, objectValue.result)
+        assertTrue(dap.variableRequests.isEmpty())
+    }
+
+    fun testAClosedVariablesNodeDiscardsTheOldNativeValueAndItsFailure() {
+        val dap = PausedDebugger()
+        val objectValue = SargaDebugValue("Beacon", "Light", 369, dap)
+        val closed = ChildPresentation()
+        objectValue.computeChildren(closed)
+        closed.closed = true
+        dap.variables.complete(
+            VariablesResponse().apply {
+                variables =
+                    arrayOf(
+                        Variable().apply {
+                            name = "intensity"
+                            value = "0.5"
+                            variablesReference = 0
+                        },
+                    )
+            },
+        )
+        assertEquals(0, closed.children.size())
+        assertNull(closed.problem)
+
+        dap.variables = CompletableFuture()
+        val stillOpen = ChildPresentation()
+        objectValue.computeChildren(stillOpen)
+        dap.variables.completeExceptionally(
+            CompletionException(IllegalStateException("Frame resumed while reading Beacon.")),
+        )
+        assertEquals("Frame resumed while reading Beacon.", stillOpen.problem)
+        assertEquals(listOf(369, 369), dap.variableRequests)
+    }
+
+    fun testAnUnspecifiedDebuggerFailureHasASafeVisibleMessage() {
+        val dap = PausedDebugger()
+        val display = StackPresentation()
+        SargaExecutionStack(4, "Game thread", dap).computeStackFrames(0, display)
+        dap.stack.completeExceptionally(IllegalStateException())
+        assertEquals("Sarga debugger request failed.", display.problem)
+    }
+
     private fun frame(
         identity: Int,
         method: String,
@@ -262,5 +331,31 @@ class IntellijDebugFramesTest : BasePlatformTestCase() {
         override fun errorOccurred(errorMessage: String) {
             problem = errorMessage
         }
+    }
+
+    private class ValuePresentation : XValueNode {
+        var result: Pair<String?, Boolean>? = null
+
+        override fun setPresentation(
+            icon: Icon?,
+            type: String?,
+            value: String,
+            hasChildren: Boolean,
+        ) {
+            result = type to hasChildren
+        }
+
+        override fun setPresentation(
+            icon: Icon?,
+            presentation: XValuePresentation,
+            hasChildren: Boolean,
+        ) {
+            result = presentation.type to hasChildren
+        }
+
+        override fun setFullValueEvaluator(fullValueEvaluator: com.intellij.xdebugger.frame.XFullValueEvaluator) =
+            error("Native variables should use their DAP children reference.")
+
+        override fun isObsolete() = false
     }
 }
