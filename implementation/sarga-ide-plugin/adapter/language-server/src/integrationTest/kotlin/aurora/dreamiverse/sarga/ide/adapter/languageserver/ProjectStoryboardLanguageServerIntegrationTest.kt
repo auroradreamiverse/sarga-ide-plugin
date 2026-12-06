@@ -1,13 +1,19 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import org.eclipse.lsp4j.InitializedParams
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
@@ -17,6 +23,9 @@ import java.util.concurrent.TimeUnit
 @EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
 @Timeout(PROJECT_STORYBOARD_TIMEOUT_SECONDS)
 class ProjectStoryboardLanguageServerIntegrationTest {
+    @TempDir
+    lateinit var sandbox: Path
+
     @Test
     fun pagesBothLotusRingStoryboardModulesAndReopensTheExactProductionShot() {
         val lotus = Path.of(checkNotNull(System.getenv("SARGA_LSP_LOTUS_PROJECT"))).toRealPath()
@@ -55,6 +64,64 @@ class ProjectStoryboardLanguageServerIntegrationTest {
 
             val previous = query.copy(workspace = graph.workspace.copy(revision = graph.workspace.revision - 1))
             assertEquals("workspace.revision", failure(server.projectStoryboards(previous)))
+        }
+    }
+
+    @Test
+    fun keepsTheHealthyTargetPageAndReportsTheInvalidCatalogueAtItsOwnTarget() {
+        val retained = Path.of(checkNotNull(System.getenv("SARGA_LSP_LOTUS_PROJECT"))).toRealPath()
+        val project = sandbox.toRealPath()
+        for (file in listOf("sarga.build.json", "sarga.project.json", "gradle.properties", "settings.gradle.kts")) {
+            Files.copy(retained.resolve(file), project.resolve(file))
+        }
+        Files.createDirectory(project.resolve("lotus-ring"))
+        for (module in listOf("art-a01-lotus-ring-design", "lotus-ring-production")) {
+            val root = retained.resolve("storyboards").resolve(module).resolve("src")
+            Files.walk(root).use { paths ->
+                paths.forEach { path ->
+                    val destination = project.resolve(retained.relativize(path))
+                    if (Files.isDirectory(path)) {
+                        Files.createDirectories(destination)
+                    } else {
+                        Files.copy(path, destination)
+                    }
+                }
+            }
+        }
+        val invalidCatalogue =
+            project.resolve("storyboards/art-a01-lotus-ring-design/src/main/storyboards/library.yaml")
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project, {}).use { workspaces ->
+                workspaces.discover(project.toUri())
+                val graph = (workspaces.open(project.toUri()) as Result.Success).value
+                val design = graph.selected(":art-a01-lotus-ring-design", "storyboards")
+                val production = graph.selected(":lotus-ring-production", "storyboards")
+                val healthy =
+                    clients.useClients(production) { it.creative.boards(production, null) } as Result.Success
+                Files.writeString(invalidCatalogue, "storyboards: [invalid")
+                val invalid = clients.useClients(design) { it.creative.boards(design, null) } as Result.Failure
+                val verified: Map<TargetRef, Result<Page<StoryboardView>>> =
+                    mapOf(
+                        design to invalid,
+                        production to healthy,
+                    )
+                val sources = LspActionSources(LspDocuments(), workspaces)
+                val pages = ProjectViewPages(workspaces, SourceLineageReader(workspaces, sources, clients))
+
+                val result =
+                    pages.read(ProjectViewQuery(graph.workspace), ProjectViewKind.STORYBOARDS, {}) { target, cursor ->
+                        assertNull(cursor)
+                        verified.getValue(target)
+                    } as Result.Success
+
+                val gallery = result.value
+                assertEquals(healthy.value.items, gallery.items)
+                val diagnostic = gallery.targetDiagnostics.single()
+                assertEquals(design, diagnostic.target)
+                assertEquals(invalid.diagnostics, diagnostic.diagnostics)
+                assertNull(gallery.next)
+                assertFalse(Files.exists(project.resolve(".gradle")))
+            }
         }
     }
 
