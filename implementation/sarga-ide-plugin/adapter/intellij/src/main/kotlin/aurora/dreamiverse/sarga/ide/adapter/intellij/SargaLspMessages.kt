@@ -54,7 +54,7 @@ internal class SargaLspClient(
     }
 }) {
     @JsonNotification("sarga/projectChanged")
-    fun projectChanged(change: ProjectChange) = adapter.projectChanged(change)
+    fun projectChanged(change: ProjectChange) = adapter.projectChanged(change, fromLanguageServer = true)
 }
 
 internal interface SargaRuntimeServer : SargaWorkflowServer {

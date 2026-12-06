@@ -8,6 +8,7 @@ import com.google.gson.JsonObject
 import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
+import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogBuilder
@@ -173,7 +174,7 @@ internal class IntellijRequests(private val project: Project, private val scope:
     private suspend fun client(): LspClient {
         val manager = LspClientManager.getInstance(project)
         val provider = IntellijSourceFeatures::class.java
-        manager.ensureClientStarted(provider, SargaLspClientDescriptor(project))
+        manager.ensureClientStarted(provider, project.service<IntellijAdapter>().descriptor())
         return checkNotNull(withTimeoutOrNull(12_000) {
             var client = manager.getClients(provider).firstOrNull { it.initializeResult != null }
             while (client == null) {

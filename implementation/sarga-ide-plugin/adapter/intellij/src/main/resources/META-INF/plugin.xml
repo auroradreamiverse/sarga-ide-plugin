@@ -8,6 +8,7 @@
     <depends>com.intellij.modules.lsp</depends>
 
     <extensions defaultExtensionNs="com.intellij">
+        <postStartupActivity implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaProjectStartup"/>
         <fileType name="Sarga" language="Sarga"
                   implementationClass="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaFileType"
                   fieldName="INSTANCE" extensions="sarga"/>
