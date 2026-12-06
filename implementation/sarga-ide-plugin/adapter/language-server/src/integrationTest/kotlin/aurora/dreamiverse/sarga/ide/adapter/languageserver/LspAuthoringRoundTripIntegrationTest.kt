@@ -321,6 +321,72 @@ class LspAuthoringRoundTripIntegrationTest {
         }
 
         @Test
+        fun scopesSdkDiagnosticsAndMemberEditsToTheSelectedDeclaration() {
+            val project = scaffoldAuthoringProject(sandbox).toRealPath()
+            val path = project.resolve("src/main/sarga/example/Main.sarga")
+            val saved = Files.readString(path)
+            val source =
+                """
+                package example
+                interface ShotTitle { fun title(): String }
+                class ReviewShot : ShotTitle { }
+                interface RenderSize { fun width(): Int }
+                class ReviewFrame : RenderSize { }
+                fun approvedFrame() = 24
+                """.trimIndent()
+            val document = TextDocumentIdentifier(path.toUri().toString())
+            session { server, editor ->
+                selectProject(server, editor, project)
+                val service = server.textDocumentService
+                service.didOpen(
+                    DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, source)),
+                )
+                assertEquals(SOURCE_VERSION, editor.diagnostics.next().version)
+                val refactor = CodeActionContext(emptyList(), listOf(CodeActionKind.RefactorRewrite))
+                val selections = mapOf("ReviewShot" to "title", "ReviewFrame" to "width", "approvedFrame" to null)
+                for ((name, required) in selections) {
+                    val start = source.indexOf(name)
+                    val range = SourceRange(start, start + name.length)
+                    val context =
+                        checkNotNull(
+                            await(
+                                server.authoringEditContext(
+                                    AuthoringEditContextRequest(document.uri, SOURCE_VERSION, range),
+                                ),
+                            ).value,
+                        )
+                    val selected = Range(position(source, range.start), position(source, range.end))
+                    val actions = await(service.codeAction(CodeActionParams(document, selected, refactor)))
+                    if (required == null) {
+                        assertTrue(context.diagnostics.isEmpty())
+                        assertTrue(context.candidates.isEmpty())
+                        assertTrue(actions.isEmpty())
+                    } else {
+                        assertTrue(context.diagnostics.isNotEmpty())
+                        assertTrue(
+                            context.diagnostics.all {
+                                val span = checkNotNull(it.authored)
+                                span.uri == path.toUri() && span.range.start <= range.end &&
+                                    span.range.end >= range.start
+                            },
+                        )
+                        assertEquals(listOf(required), context.candidates.map { it.label })
+                        val action = actions.single().right
+                        assertEquals("Generate $required", action.title)
+                        val edit =
+                            action.edit.documentChanges
+                                .single()
+                                .left
+                        assertEquals(SOURCE_VERSION, edit.textDocument.version)
+                        assertEquals(document.uri, edit.textDocument.uri)
+                        assertTrue(edit.edits.any { "override fun $required" in it.left.newText })
+                    }
+                }
+                assertEquals(saved, Files.readString(path))
+            }
+        }
+
+        @Test
         fun returnsVersionedGeneratedMemberThroughStandardCodeAction() {
             val project = scaffoldAuthoringProject(sandbox).toRealPath()
             val path = project.resolve("src/main/sarga/example/Main.sarga")

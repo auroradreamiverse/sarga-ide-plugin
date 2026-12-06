@@ -171,6 +171,77 @@ class WorkflowOperationBoundaryTest {
     }
 
     @Test
+    fun refusesToPublishAnOperationWithAnEmptyTransportStream() {
+        val operation = LostEventStream("preview-render", event = null)
+        WorkflowOperations(Runnable::run, { null }, { true }).use { workflows ->
+            val reply = workflows.run("preview") { Result.success(operation) }.join()
+            assertNull(reply.value)
+            assertEquals(operation.id, reply.operationId)
+            assertEquals(OperationPhase.FAILED, reply.phase)
+            assertEquals("operation.missing-result", reply.diagnostics.single().code)
+            assertTrue(operation.streamRead)
+            assertTrue(operation.cancelled)
+            val expired = assertInstanceOf(Result.Failure::class.java, workflows.active(operation.id, null))
+            assertEquals("operation.unavailable", expired.diagnostics.single().code)
+        }
+    }
+
+    @Test
+    fun cancelsTheQueuedProjectPageBeforeItsProviderIsCalled() {
+        val queued = LinkedBlockingQueue<Runnable>()
+        WorkflowOperations({ queued.add(it) }, { null }, { true }).use { workflows ->
+            var read = false
+            val response =
+                workflows.readCancellable {
+                    read = true
+                    Result.success("storyboard page")
+                }
+            assertTrue(response.cancel(false))
+            queued.remove().run()
+            assertTrue(response.isCancelled)
+            assertFalse(read)
+            assertTrue(queued.isEmpty())
+        }
+    }
+
+    @Test
+    fun cancelsAnActiveOperationWhenTheEditorClosesBeforeProgressArrives() {
+        val reading = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val nativeId = "reviewed-background-render"
+        val event =
+            OperationEvent<String>(nativeId, 1, "render", OperationPhase.RUNNING, 20, emptyList(), emptyList(), null)
+        val operation =
+            LostEventStream(nativeId, event, beforeEvent = {
+                reading.countDown()
+                check(release.await(OPERATION_TEST_SECONDS, TimeUnit.SECONDS))
+            })
+        Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+            WorkflowOperations(executor, { null }, { true }).use { workflows ->
+                val request = workflows.run("preview") { Result.success(operation) }
+                try {
+                    assertTrue(reading.await(OPERATION_TEST_SECONDS, TimeUnit.SECONDS))
+                    val view = workflows.active(nativeId, null) as Result.Success
+                    assertEquals(nativeId, view.value.id)
+                    assertNull(view.value.progress)
+                    workflows.close()
+                    assertTrue(operation.cancellation.await(OPERATION_TEST_SECONDS, TimeUnit.SECONDS))
+                } finally {
+                    release.countDown()
+                }
+                val failure =
+                    assertThrows(ExecutionException::class.java) {
+                        request.get(OPERATION_TEST_SECONDS, TimeUnit.SECONDS)
+                    }
+                val protocol = assertInstanceOf(ResponseErrorException::class.java, failure.cause)
+                assertEquals(ResponseErrorCode.RequestCancelled.value, protocol.responseError.code)
+                val expired = assertInstanceOf(Result.Failure::class.java, workflows.active(nativeId, null))
+                assertEquals("operation.unavailable", expired.diagnostics.single().code)
+            }
+        }
+    }
+
+    @Test
     fun refusesAQueuedPageWhenTheEditorClosesBeforeTheReadStarts() {
         val queue = LinkedBlockingQueue<Runnable>()
         WorkflowOperations({ queue.add(it) }, { null }, { true }).use { workflows ->
@@ -285,7 +356,7 @@ class WorkflowOperationBoundaryTest {
 // These streams exercise recovery when a transport ends early or delivers the wrong operation ID.
 private class LostEventStream(
     override val id: String,
-    private val event: OperationEvent<String>,
+    private val event: OperationEvent<String>?,
     private val failure: java.io.IOException? = null,
     private val beforeEvent: () -> Unit = {},
 ) : Operation<String> {
@@ -299,7 +370,7 @@ private class LostEventStream(
     override fun events(): Stream<OperationEvent<String>> {
         streamRead = true
         failure?.let { throw it }
-        return Stream.of(event).peek { beforeEvent() }
+        return event?.let { Stream.of(it).peek { beforeEvent() } } ?: Stream.empty()
     }
 
     override fun cancel(): Result<Unit> {

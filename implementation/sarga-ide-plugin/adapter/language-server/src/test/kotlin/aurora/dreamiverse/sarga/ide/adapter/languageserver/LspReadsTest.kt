@@ -9,6 +9,23 @@ import java.util.concurrent.CompletableFuture
 
 class LspReadsTest {
     @Test
+    fun closesPendingReadsAcrossDocumentsAndKeepsAlreadyCompletedReplies() {
+        val studio = URI.create("file:///studio/acting/Preview.sarga")
+        val desktop = URI.create("file:///studio/desktop/Main.sarga")
+        val reads = LspReads()
+        val alreadyReceived = reads.track(studio, CompletableFuture.completedFuture("Reviewed preview"))
+        val first = reads.track(studio, CompletableFuture<String>())
+        val second = reads.track(desktop, CompletableFuture<String>())
+        reads.cancel(URI.create("file:///studio/missing/Other.sarga"))
+        assertFalse(first.isDone)
+        assertFalse(second.isDone)
+        reads.close()
+        assertTrue(first.isCancelled)
+        assertTrue(second.isCancelled)
+        assertEquals("Reviewed preview", alreadyReceived.join())
+    }
+
+    @Test
     fun cancelsOnlyTheChangedDocumentAndAllowsItsNextRead() {
         val affected = URI.create("file:///studio/acting/Preview.sarga")
         val unrelated = URI.create("file:///studio/desktop/Main.sarga")

@@ -31,6 +31,34 @@ import java.util.concurrent.TimeUnit
 class RecordedRuntimeLanguageServerIntegrationTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_LSP_RUNTIME_RECORDING", matches = ".+")
+    fun keepsASavedPlanArchiveAvailableWithoutInventingANativeGameRole() {
+        val recording = Path.of(checkNotNull(System.getenv("SARGA_LSP_RUNTIME_RECORDING")))
+        val saved = Properties().apply { Files.newBufferedReader(recording).use { load(it) } }
+        val root = Path.of(URI.create(saved.required("workspaceUri"))).toRealPath()
+        session { server, editor ->
+            val chosen = importLotusCup(server, editor, root)
+            val catalogue = value(await(server.artefacts(ArtefactQuery(chosen, "sarga-plan-archive", null, null))))
+            val exact = catalogue.items.single { it.ref.receiptId == saved.required("build.receiptId") }.ref
+            assertEquals(saved.required("build.digest"), exact.identity)
+            val launch = checkNotNull(exact.launch)
+            assertEquals(listOf(":cup"), launch.entries)
+            assertEquals(listOf("main"), launch.roles)
+
+            val subject = ActionContextSubject(evidence = ActionEvidenceSelection(result = exact))
+            val menu = value(await(server.actionContext(ActionContextSelection(subject, chosen.workspace))))
+            val action = menu.actions.single { it.id == "run.saved-build" }
+            val candidate = action.candidates.single()
+            assertEquals(chosen, candidate.target)
+            assertEquals(exact, candidate.evidence?.ref)
+            assertNull(candidate.entryId)
+            assertNull(candidate.role)
+            assertNull(candidate.destination)
+            assertEquals(exact, value(await(server.openArtefact(exact))).ref)
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_LSP_RUNTIME_RECORDING", matches = ".+")
     fun reopensTheExactLotusTraceAfterTheEditorSessionChanges() {
         val file = Path.of(checkNotNull(System.getenv("SARGA_LSP_RUNTIME_RECORDING")))
         val saved = Properties().apply { Files.newBufferedReader(file).use { load(it) } }

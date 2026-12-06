@@ -15,7 +15,10 @@ import com.google.gson.Gson
 import org.eclipse.lsp4j.CallHierarchyPrepareParams
 import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.CompletionParams
+import org.eclipse.lsp4j.DidChangeWatchedFilesParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
+import org.eclipse.lsp4j.FileChangeType
+import org.eclipse.lsp4j.FileEvent
 import org.eclipse.lsp4j.InitializedParams
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.SemanticTokensParams
@@ -24,6 +27,7 @@ import org.eclipse.lsp4j.TextDocumentItem
 import org.eclipse.lsp4j.TypeHierarchyPrepareParams
 import org.eclipse.lsp4j.WorkspaceSymbolParams
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -33,6 +37,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.COPY_ATTRIBUTES
+import java.nio.file.StandardOpenOption.APPEND
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.concurrent.CompletableFuture
@@ -43,6 +48,62 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range as SourceRan
 class LegacySdkLanguageServerIntegrationTest {
     @TempDir
     lateinit var sandbox: Path
+
+    @Test
+    fun offersGradlePreparationForTheExactLegacyTestAfterItsInputsChange() {
+        val root = scaffoldAuthoringProject(sandbox).toRealPath()
+        session { server, editor ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            val opened = checkNotNull(editor.changes.next().project)
+            val approval = ActionGrant(opened.workspace, "gradle.import", true, "", "Review the declared smoke test")
+            val refreshed = await(server.refresh(WorkflowRequest(approval)))
+            val project = checkNotNull(refreshed.value) { refreshed.diagnostics.joinToString { it.message } }
+            val model = project.targets.single { it.ref.target == "main" }
+            val test = project.targets.single { it.ref.target == "smoke" }
+            assertTrue("gradle" in test.capabilities.available)
+            assertFalse("tests.discover" in test.capabilities.available)
+
+            val folder = ActionContextSelection(ActionContextSubject(resource = root.toUri()), project.workspace)
+            val target = ActionContextSelection(ActionContextSubject(target = test.ref), project.workspace)
+            val menu = checkNotNull(await(server.actionContext(folder)).value)
+            val choices =
+                menu.actions
+                    .single { it.id == "test.run" }
+                    .candidates
+                    .associateBy { it.target }
+            assertNotNull(choices.getValue(model.ref).diagnostic)
+            val before = choices.getValue(test.ref)
+            assertNull(before.diagnostic)
+            assertFalse(before.requiresGradlePreparation)
+
+            val build =
+                Files.writeString(
+                    root.resolve("build.gradle.kts"),
+                    "\n// Recheck the smoke target inputs\n",
+                    APPEND,
+                )
+            val event = FileEvent(build.toUri().toString(), FileChangeType.Changed)
+            server.workspaceService.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(event)))
+            val invalidated =
+                generateSequence { editor.changes.next() }.first {
+                    it.root == root.toUri() &&
+                        it.needsImport
+                }
+            assertEquals(project.workspace, invalidated.project?.workspace)
+            val stale = checkNotNull(await(server.actionContext(target)).value)
+            val after =
+                stale.actions
+                    .single { it.id == "test.run" }
+                    .candidates
+                    .single()
+            assertEquals(test.ref, after.target)
+            assertNull(after.diagnostic)
+            assertTrue(after.requiresGradlePreparation)
+            assertNotNull(after.preparationFingerprint)
+            assertFalse(Files.exists(root.resolve("build/sarga/targets/smoke/compiled/code.jar")))
+        }
+    }
 
     @Test
     fun keepsGradleSmokeResultsAndRetriesBoundToTheDeclaredTestWithoutANativeMatrix() {

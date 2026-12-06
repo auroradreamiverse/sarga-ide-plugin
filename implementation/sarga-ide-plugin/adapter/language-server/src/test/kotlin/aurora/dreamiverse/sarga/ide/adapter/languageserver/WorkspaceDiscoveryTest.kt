@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 class WorkspaceDiscoveryTest {
     @TempDir
@@ -29,6 +31,40 @@ class WorkspaceDiscoveryTest {
 
         assertEquals(listOf(studio, nested), WorkspaceDiscovery.projects(sandbox))
         assertTrue(listOf(studio, module, nested, scratch).none { Files.exists(it.resolve(".gradle")) })
+    }
+
+    @Test
+    fun stopsScanningNestedProjectsWhenTheDiscoveryThreadIsInterrupted() {
+        val root = sandbox.toRealPath()
+        Files.writeString(root.resolve("sarga.project.json"), "{\"schemaVersion\":1,\"projects\":[],\"targets\":[]}")
+        val child = Files.createDirectory(root.resolve("lighting"))
+        Files.writeString(child.resolve("sarga.project.json"), "{\"schemaVersion\":1,\"projects\":[],\"targets\":[]}")
+        val result = CompletableFuture<List<Path>>()
+        Thread.startVirtualThread {
+            Thread.currentThread().interrupt()
+            try {
+                result.complete(WorkspaceDiscovery.projects(root))
+            } catch (failure: Exception) {
+                result.completeExceptionally(failure)
+            }
+        }
+        assertEquals(listOf(root), result.get(5, TimeUnit.SECONDS))
+        assertEquals(listOf(root, child), WorkspaceDiscovery.projects(root))
+    }
+
+    @Test
+    fun ignoresInvalidGradleTextAndUnrelatedFilesInTheLockDirectory() {
+        val broken = Files.createDirectory(sandbox.resolve("damaged-studio"))
+        Files.write(broken.resolve("build.gradle.kts"), byteArrayOf(0xc3.toByte(), 0x28))
+        val studio = Files.createDirectory(sandbox.resolve("preview-studio"))
+        Files.writeString(studio.resolve("build.gradle.kts"), "plugins { id(\"aurora.dreamiverse.sarga\") }\n")
+        val locks = Files.createDirectories(studio.resolve("gradle/dependency-locks"))
+        val valid = Files.writeString(locks.resolve("editorRuntime.lockfile"), "empty=\n")
+        val unrelated = Files.writeString(locks.resolve("work-notes.txt"), "Review the editor runtime plan\n")
+        assertEquals(listOf(studio), WorkspaceDiscovery.projects(sandbox))
+        assertTrue(WorkspaceDiscovery.watches(valid))
+        assertFalse(WorkspaceDiscovery.watches(unrelated))
+        assertFalse(Files.exists(studio.resolve(".gradle")))
     }
 
     @Test
