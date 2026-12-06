@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditorActionSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.Gson
 import org.eclipse.lsp4j.CallHierarchyIncomingCallsParams
@@ -57,6 +58,7 @@ import org.eclipse.lsp4j.services.TextDocumentService
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -500,6 +502,67 @@ class LspAuthoringRoundTripIntegrationTest {
                 val newCaret = Position(2, 4)
                 assertTrue(await(service.codeAction(CodeActionParams(document, Range(newCaret, newCaret), context))).isEmpty())
                 assertEquals(saved, Files.readString(path))
+            }
+        }
+
+        @Test
+        fun keepsOrganizeImportsUnavailableForTheJavaProject() {
+            val project = scaffoldAuthoringProject(sandbox).toRealPath()
+            val path = project.resolve("src/main/sarga/example/Main.sarga")
+            val java =
+                """
+                package example;
+                import java.io.File;
+                record MainModel(int first, int last) {
+                    int count() { return last - first + 1; }
+                }
+                """.trimIndent()
+            Files.writeString(path, java)
+            Files.writeString(project.resolve("gradle.properties"), "\nsarga.dialect=java\n", StandardOpenOption.APPEND)
+            Files.writeString(
+                project.resolve("sarga.project.json"),
+                """
+                {
+                  "schemaVersion":1,
+                  "dialect":"java",
+                  "projects":[{"projectPath":":","directory":""}],
+                  "targets":[{
+                    "id":":main",
+                    "kind":"MODEL",
+                    "providerClass":"example.MainModel",
+                    "sourceRoots":[{"id":"main","sargaRoot":"src/main/sarga","kotlinRoot":"src/main/kotlin"}]
+                  }]
+                }
+                """.trimIndent(),
+            )
+            val document = TextDocumentIdentifier(path.toUri().toString())
+            session { server, editor ->
+                val options = authoringCapabilities(supportsVersionedEdits = true)
+                await(server.initialize(initialize(project).apply { capabilities = options }))
+                server.initialized(InitializedParams())
+                val snapshot = checkNotNull(await(server.openProject(OpenProject(project.toUri()))).value)
+                assertEquals(SourceDialect.JAVA, snapshot.dialect)
+                val target = snapshot.targets.single().ref
+                val selected = checkNotNull(await(server.selectTarget(target)).value)
+                assertFalse("editor.edits.preview.organizeImports" in selected.capabilities.available)
+                val service = server.textDocumentService
+                val opened = TextDocumentItem(document.uri, "sarga-java", SOURCE_VERSION, java)
+                service.didOpen(DidOpenTextDocumentParams(opened))
+                assertEquals(SOURCE_VERSION, editor.diagnostics.next().version)
+
+                val caret = Position(3, 10)
+                val context = CodeActionContext(emptyList(), listOf(CodeActionKind.SourceOrganizeImports))
+                val actions = await(service.codeAction(CodeActionParams(document, Range(caret, caret), context)))
+                assertTrue(actions.isEmpty())
+                val offset = java.indexOf("count")
+                val range = SourceRange(offset, offset)
+                val requested = AuthoringEditContextRequest(document.uri, SOURCE_VERSION, range, target)
+                assertNotNull(await(server.authoringEditContext(requested)).value)
+                val foreign = requested.copy(target = target.copy(graphFingerprint = "earlier-java-graph"))
+                val stale = await(server.authoringEditContext(foreign))
+                assertNull(stale.value)
+                assertEquals("authoring.edit-stale", stale.diagnostics.single().code)
+                assertEquals(java, Files.readString(path))
             }
         }
 
