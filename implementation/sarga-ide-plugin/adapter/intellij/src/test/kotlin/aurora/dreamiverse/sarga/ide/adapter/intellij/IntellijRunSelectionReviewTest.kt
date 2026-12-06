@@ -189,6 +189,110 @@ internal class IntellijRunSelectionReviewTest : IntellijSdkPlatformTestCase() {
         )
     }
 
+    fun testBlankSavedLegacyActionUsesSdkCompileWithoutRequestingAnotherAction() {
+        val messages = mutableListOf<String>()
+        val previous =
+            TestDialogManager.setTestDialog { description ->
+                messages += description
+                Messages.YES
+            }
+        try {
+            withInput({ error("Explicit compile action unexpectedly requested input: $it") }) {
+                val local = destination.copy(id = "local-desktop")
+                val build = checkNotNull(interact { selection.buildRequest(target, local, "") })
+                assertEquals("compile", build.action)
+                assertEquals("jvm", build.platform)
+                assertEquals("any", build.architecture)
+                assertEquals("client", build.role)
+                assertEquals(target.graphFingerprint, build.grant.selectionFingerprint)
+                assertEquals(listOf("Build :course · editor with compile for jvm · any?"), messages)
+            }
+        } finally {
+            TestDialogManager.setTestDialog(previous)
+        }
+    }
+
+    fun testDeclinedLegacyTaskReviewLeavesNoBuildRequestAndShowsItsLocalArchitecture() {
+        val messages = mutableListOf<String>()
+        val previous =
+            TestDialogManager.setTestDialog { description ->
+                messages += description
+                Messages.NO
+            }
+        try {
+            val local = destination.copy(id = "local-desktop")
+            assertNull(interact { selection.buildRequest(target, local, ":assemble") })
+            assertEquals(listOf("Build :course · editor with :assemble for macos · arm64?"), messages)
+        } finally {
+            TestDialogManager.setTestDialog(previous)
+        }
+    }
+
+    fun testCancellingTheLegacyActionPromptNeverRequestsBuildApproval() {
+        val previous = TestDialogManager.setTestDialog { error("Unselected build action requested approval: $it") }
+        var asked = false
+        try {
+            withInput({ prompt ->
+                assertTrue(prompt.contains("SDK compile or a declared Gradle task path"))
+                asked = true
+                null
+            }) {
+                assertNull(interact { selection.buildRequest(target, null) })
+            }
+            assertTrue(asked)
+        } finally {
+            TestDialogManager.setTestDialog(previous)
+        }
+    }
+
+    fun testBuildReviewDeclinePreventsAnOtherwiseValidLaunchApproval() {
+        val inputs = IntellijRunSelection.LaunchInputs("editor", ":course-play")
+        val prepared = IntellijPreparedEntry(target, action, destination, inputs)
+        val descriptions = mutableListOf<String>()
+        val previous =
+            TestDialogManager.setTestDialog { description ->
+                descriptions += description
+                Messages.NO
+            }
+        try {
+            assertNull(interact { selection.reviewEntry(prepared) })
+            val review = descriptions.single()
+            assertTrue(review.contains("Destination · desktop-packaged"))
+            assertTrue(review.contains("Role · editor · unreal-editor"))
+            assertTrue(review.contains(action.inputRevision))
+        } finally {
+            TestDialogManager.setTestDialog(previous)
+        }
+    }
+
+    fun testLaunchReviewDeclineDiscardsAnApprovedBuildSelection() {
+        val localAction = action.copy(variant = "desktop-editor")
+        val prepared =
+            IntellijPreparedEntry(
+                target,
+                localAction,
+                destination,
+                IntellijRunSelection.LaunchInputs("editor", ":course-play"),
+            )
+        val reviews = mutableListOf<String>()
+        val previous =
+            TestDialogManager.setTestDialog { description ->
+                reviews += description
+                if (description.startsWith("Run this Sarga selection?")) Messages.NO else Messages.YES
+            }
+        try {
+            assertNull(interact { selection.reviewEntry(prepared) })
+            assertEquals(2, reviews.size)
+            assertTrue(reviews.first().contains("unreal-package-course · desktop-editor"))
+            assertEquals(
+                listOf("Run this Sarga selection?", "editor", "desktop-packaged", "editor", ":course-play"),
+                reviews.last().lines(),
+            )
+        } finally {
+            TestDialogManager.setTestDialog(previous)
+        }
+    }
+
     private fun withReview(
         result: Int,
         check: (String) -> Unit,
@@ -208,7 +312,7 @@ internal class IntellijRunSelectionReviewTest : IntellijSdkPlatformTestCase() {
     }
 
     private fun withInput(
-        answer: (String) -> String,
+        answer: (String) -> String?,
         exercise: () -> Unit,
     ) {
         val previous = TestDialogManager.setTestInputDialog { prompt -> answer(prompt) }

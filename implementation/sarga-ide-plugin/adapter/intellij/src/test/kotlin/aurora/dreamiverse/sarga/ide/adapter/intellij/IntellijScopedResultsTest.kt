@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaFrameOutcome
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
@@ -20,6 +21,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.JsonParser
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
+import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.wm.ToolWindow
@@ -258,6 +260,142 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
             assertFalse(selectedText(window).contains(checkNotNull(run.build.receiptId)))
         }
     }
+
+    fun testGameResultsUsesTheExactCandidateTargetAndRetainsItsSavedImport() =
+        withSavedCourseImport { studio, receipt ->
+            val owner = checkNotNull(receipt.ref.target)
+            val action = resultCandidate(receipt.ref)
+            val scope = IntellijActionScope(null, null, null, null, null)
+            withResultsWindow { window ->
+                interact { scoped.contextual("game.results", scope, action) }
+                assertEquals(
+                    "Results for ${owner.module} · ${owner.target}",
+                    window.contentManager.selectedContent?.displayName,
+                )
+                val inventory = displayedRefs(window)
+                assertTrue(inventory.contains(receipt.ref))
+                assertTrue(inventory.all { it.target == owner })
+                assertEquals(studio.workspace, owner.workspace)
+            }
+        }
+
+    fun testResultsRequiresAnOpenProjectBeforeDiscoveringWorkspaceReceipts() {
+        val scope = IntellijActionScope(null, null, null, null, null)
+        val issue = interact { runCatching { scoped.contextual("results.project", scope, null) }.exceptionOrNull() }
+        assertEquals("Select the current Sarga project.", issue?.message)
+    }
+
+    fun testResultsInspectRequiresAnExactSelectedReceipt() {
+        val scope = IntellijActionScope(null, null, null, null, null)
+        val issue = interact { runCatching { scoped.contextual("results.inspect", scope, null) }.exceptionOrNull() }
+        assertEquals("Select the exact Sarga result.", issue?.message)
+    }
+
+    fun testAnUnavailableSavedResultSurfacesTheSdkReasonBeforeOpeningAnyView() =
+        withSavedCourseImport { studio, receipt ->
+            val reason =
+                Diagnostic(
+                    "RESULT_RECEIPT_SUPERSEDED",
+                    "error",
+                    "Discover the current asset receipt.",
+                    null,
+                    null,
+                    null,
+                )
+            val action = resultCandidate(receipt.ref).copy(diagnostic = reason)
+            val scope = IntellijActionScope(studio.workspace, null, null, null, null)
+            val issue =
+                interact { runCatching { scoped.contextual("results.inspect", scope, action) }.exceptionOrNull() }
+            assertEquals(reason.description(), issue?.message)
+        }
+
+    fun testInspectRetainedImportShowsExactReceiptAndLineageWhenProjectionIsDeclined() =
+        withSavedCourseImport { studio, receipt ->
+            val id = checkNotNull(receipt.ref.receiptId)
+            val actual = interact { requests.query<ArtefactView>(receipt.ref, SargaWorkflowServer::artefact) }
+            val scope = IntellijActionScope(studio.workspace, null, null, null, null)
+            select("Inspect Saved SDK Receipt", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertTrue(labels.contains("Native inventory"))
+                labels.single { it == "Preview capabilities" }
+            }
+            withResultsWindow { window ->
+                interact { scoped.contextual("results.inspect", scope, resultCandidate(receipt.ref)) }
+                assertEquals(
+                    actual.metadata["nativeKind"] ?: "Saved Artefact",
+                    window.contentManager.selectedContent?.displayName,
+                )
+                val details = selectedText(window)
+                assertTrue(details.contains("Receipt · $id"))
+                assertTrue(details.contains(receipt.ref.identity))
+                for (dependency in IntellijEvidenceViews.inputReceipts(actual)) {
+                    assertTrue(details.contains("Input receipt · $dependency"))
+                }
+            }
+        }
+
+    fun testStaleImportDigestCannotOpenAnotherVersionOfTheSameReceipt() =
+        withSavedCourseImport { studio, receipt ->
+            val scope = IntellijActionScope(studio.workspace, null, null, null, null)
+            val changed = resultCandidate(receipt.ref.copy(identity = "0".repeat(64)))
+            withResultsWindow { window ->
+                interact { project.service<IntellijEvidenceViews>().show("Previous Receipt", "Keep current selection") }
+                val previous = window.contentManager.selectedContent
+                val failure =
+                    interact { runCatching { scoped.contextual("results.inspect", scope, changed) }.exceptionOrNull() }
+                assertNotNull("A changed digest must fail before showing result evidence.", failure)
+                assertSame(previous, window.contentManager.selectedContent)
+            }
+        }
+
+    fun testNativeResultActionRequiresTheSdkReviewedMediaReceiptBeforeToolDiscovery() =
+        withSavedFrame { studio, receipt ->
+            val scope = IntellijActionScope(studio.workspace, null, null, null, null)
+            val candidate = resultCandidate(receipt.ref)
+            val failure =
+                interact {
+                    runCatching { scoped.contextual("results.open-native", scope, candidate) }.exceptionOrNull()
+                }
+            assertEquals("Select the verified native media receipt.", failure?.message)
+        }
+
+    fun testInspectingATestMatrixFromResultsKeepsItsExactFailedCellAndIdentity() {
+        val root = environmentPath("SARGA_LSP_DISTANCE_PROJECT")
+        val id = checkNotNull(System.getenv("SARGA_LSP_RETAINED_DISTANCE_MATRIX"))
+        val snapshot = interact { requests.read { it.openProject(OpenProject(root.toUri())) } }
+        val target = snapshot.targets.single { it.ref.target == "smoke" }.ref
+        val matrix =
+            interact { readSavedArtefacts(requests, target, "sarga-test-matrix") }
+                .single { it.ref.receiptId == id && it.isAvailable() }
+                .ref
+        val scope = IntellijActionScope(snapshot.workspace, null, null, null, null)
+        withResultsWindow { window ->
+            interact { scoped.contextual("results.inspect", scope, resultCandidate(matrix)) }
+            assertEquals("Sarga Test Matrix", window.contentManager.selectedContent?.displayName)
+            val details = selectedText(window)
+            assertTrue(details.contains("Matrix · $id · ${matrix.identity}"))
+            assertTrue(details.contains("incorrect-distance"))
+            assertTrue(details.contains("failed"))
+        }
+    }
+
+    private val scoped get() = project.service<IntellijScopedResults>()
+
+    private fun resultCandidate(ref: ArtefactRef): IntellijActionCandidate =
+        IntellijActionCandidate(
+            "Saved result",
+            ref.target,
+            null,
+            null,
+            null,
+            null,
+            null,
+            false,
+            null,
+            null,
+            IntellijEvidenceChoice(ref, null, null, null, null, null, null, null, null, null),
+            null,
+            null,
+        )
 
     private fun reopenRecordedProject(path: Path): ProjectSnapshot {
         val root = readEvidence<ProjectSnapshot>(path).workspace.root

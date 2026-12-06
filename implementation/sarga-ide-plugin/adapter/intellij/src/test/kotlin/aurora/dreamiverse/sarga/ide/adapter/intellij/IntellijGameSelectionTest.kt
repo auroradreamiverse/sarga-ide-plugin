@@ -58,8 +58,16 @@ internal class IntellijGameSelectionTest : IntellijSdkPlatformTestCase() {
             val target = snapshot.targets.single { it.ref.target == "course" }.ref
             val selection = IntellijActionSelection(IntellijActionSubject(target = target), target.workspace)
             val context = interact { requests.actionContext(selection) }
-            val run = context.actions.single { it.id == "game.run" }.candidates.single { it.entryId == ":course-play" }
-            val pack = context.actions.single { it.id == "game.package" }.candidates.single()
+            val run =
+                context.actions
+                    .single { it.id == "game.run" }
+                    .candidates
+                    .single { it.entryId == ":course-play" }
+            val pack =
+                context.actions
+                    .single { it.id == "game.package" }
+                    .candidates
+                    .single()
             val role = checkNotNull(run.role)
             assertEquals("unreal-package-course", run.buildAction?.id)
             assertEquals("unreal-package-course", pack.buildAction?.id)
@@ -74,13 +82,16 @@ internal class IntellijGameSelectionTest : IntellijSdkPlatformTestCase() {
                 labels.single { it.startsWith("${descriptor.receiptId} ·") && it.endsWith(descriptor.uri.toString()) }
             }
             val reviews = mutableListOf<String>()
-            val previous = TestDialogManager.setTestDialog { text ->
-                reviews += text
-                Messages.YES
-            }
+            val previous =
+                TestDialogManager.setTestDialog { text ->
+                    reviews += text
+                    Messages.YES
+                }
             val request =
                 try {
-                    checkNotNull(interact { IntellijRunSelection(requests).contextualBuildAndLaunch(target, run, "", false) })
+                    checkNotNull(
+                        interact { IntellijRunSelection(requests).contextualBuildAndLaunch(target, run, "", false) },
+                    )
                 } finally {
                     TestDialogManager.setTestDialog(previous)
                 }
@@ -187,6 +198,80 @@ internal class IntellijGameSelectionTest : IntellijSdkPlatformTestCase() {
             TestDialogManager.setTestDialog(previous)
         }
         assertEquals(before, interact { readSavedArtefacts(requests, target) }.map { it.ref }.toSet())
+    }
+
+    fun testSavedEditorEntryRejectsAChangedBuildVariantAtDestinationDiscovery() {
+        val (target, offered) = courseEntry()
+        val previous = checkNotNull(offered.buildAction)
+        val candidate = offered.copy(buildAction = previous.copy(variant = "older-editor-variant"))
+        val failure =
+            interact {
+                runCatching {
+                    IntellijRunSelection(
+                        requests,
+                    ).prepareEntry(target, candidate, "desktop-packaged", debug = false)
+                }.exceptionOrNull()
+            }
+        assertEquals(
+            "The selected Sarga entry and role have no matching build for desktop-packaged.",
+            failure?.message,
+        )
+    }
+
+    fun testSavedEditorEntryRejectsASupersededActionIdAtDestinationDiscovery() {
+        val (target, offered) = courseEntry()
+        val previous = checkNotNull(offered.buildAction)
+        val candidate = offered.copy(buildAction = previous.copy(id = "retired-course-package"))
+        val failure =
+            interact {
+                runCatching {
+                    IntellijRunSelection(
+                        requests,
+                    ).prepareEntry(target, candidate, "desktop-packaged", debug = false)
+                }.exceptionOrNull()
+            }
+        assertEquals(
+            "The selected Sarga entry and role have no matching build for desktop-packaged.",
+            failure?.message,
+        )
+    }
+
+    fun testCancellingTheManagedDestinationPickerLeavesNoDebugBuildSelection() {
+        val (target, offered) = courseEntry()
+        intercept("Sarga Run Destination") { list ->
+            val rows = (0 until list.model.size).map(list.model::getElementAt).map { it.toString() }
+            assertTrue(rows.any { it.startsWith("desktop-packaged ·") })
+            DialogWrapper.CANCEL_EXIT_CODE
+        }
+        assertNull(interact { IntellijRunSelection(requests).prepareEntry(target, offered, "", debug = true) })
+    }
+
+    fun testRunSavedEntryWithoutLaunchableReceiptsOffersAnExplicitBuildFirstDiagnostic() {
+        val (target, offered) = courseEntry()
+        val before = interact { readSavedArtefacts(requests, target) }.map { it.ref }.toSet()
+        assertTrue(before.none { it.launch != null && offered.entryId in checkNotNull(it.launch).entries })
+        val failure =
+            interact {
+                runCatching {
+                    IntellijRunSelection(
+                        requests,
+                    ).contextualSavedLaunch(target, offered, "desktop-packaged")
+                }.exceptionOrNull()
+            }
+        assertEquals("Build a launchable Sarga archive for the selected entry and role first.", failure?.message)
+        assertEquals(before, interact { readSavedArtefacts(requests, target) }.map { it.ref }.toSet())
+    }
+
+    private fun courseEntry(): Pair<TargetRef, IntellijActionCandidate> {
+        val (_, target) = imported("SARGA_INTELLIJ_COURSE_PROJECT", "course")
+        val selection = IntellijActionSelection(IntellijActionSubject(target = target), target.workspace)
+        val context = interact { requests.actionContext(selection) }
+        val entry =
+            context.actions
+                .single { it.id == "game.run" }
+                .candidates
+                .single { it.entryId == ":course-play" }
+        return target to entry
     }
 
     private fun generateCourseDescriptor(target: TargetRef): ArtefactRef {
