@@ -124,7 +124,43 @@ class RetainedAssetContractsTest {
                 emptyList(),
                 null,
             )
-        val restored = wire.fromJson(wire.toJson(report), NativeBuildReport::class.java)
+        val evidence =
+            BuildReceiptEvidence(
+                "package",
+                "unreal",
+                1,
+                listOf(
+                    root.resolve("src/main/sarga/example/Course.sarga").toUri(),
+                    root.resolve("course-package-preview.yaml").toUri(),
+                ),
+                emptyList(),
+                false,
+                report,
+            )
+        val receipt =
+            ArtefactRef(
+                root.resolve("course-package.json").toUri(),
+                "sarga.artifact.uri",
+                "2b4e596b882b93937abb2f2a4e5e52f457cabb7675c73be16f65f04021c7ecb2",
+                null,
+                null,
+                null,
+                receiptId = "424cfa1f-7709-4086-b0ba-6f5aea08b90c.stage.1",
+                nativeOperationId = "424cfa1f-7709-4086-b0ba-6f5aea08b90c",
+                buildEvidence = evidence,
+            )
+        val reopened = wire.fromJson(wire.toJson(receipt), ArtefactRef::class.java)
+        val observed = checkNotNull(reopened.buildEvidence)
+        val restored = checkNotNull(observed.report)
+        assertEquals(receipt.receiptId, reopened.receiptId)
+        assertEquals(receipt.identity, reopened.identity)
+        assertEquals("package", observed.stageId)
+        assertEquals("unreal", observed.toolchain)
+        assertEquals(1, observed.formatVersion)
+        assertEquals(evidence.sources, observed.sources)
+        assertTrue(observed.inputReceiptIds.isEmpty())
+        assertEquals(false, observed.directory)
+        assertNotEquals(reopened.identity, restored.buildDigest)
         assertEquals(report.buildDigest, restored.buildDigest)
         assertEquals("DEVELOPMENT", restored.packagingChannel)
         assertEquals(root.resolve("Staged"), Path.of(checkNotNull(restored.outputRoot)))
@@ -184,6 +220,104 @@ class RetainedAssetContractsTest {
         assertEquals(lineage.receipt.identity, link.receipt?.identity)
         assertEquals("content", lineage.outputId)
         assertEquals(originalInputs, lineage.dependencyReceiptIds)
+    }
+
+    @Test
+    fun keepsThePublishedLotusDeclarationLocationAtItsRecordedSourceRevision() {
+        val source = root.resolve("lotus-ring/src/main/sarga/artwork/lotus/assembly/LotusRingModel.sarga").toUri()
+        val span = ArtefactSourceRange(233, 6, 233, 19)
+        val authored =
+            ArtefactAuthoredReference(
+                source,
+                "5856ce79f0341eae146c711a0d6e09094b6e31d777035def35f430b8f795936a",
+                234,
+                7,
+                span,
+            )
+        val restored = wire.fromJson(wire.toJson(authored), ArtefactAuthoredReference::class.java)
+        val range = checkNotNull(restored.range)
+        assertEquals(source, restored.uri)
+        assertEquals(authored.revision, restored.revision)
+        assertEquals(restored.line, range.startLine + 1)
+        assertEquals(restored.column, range.startCharacter + 1)
+        assertEquals(range.startLine, range.endLine)
+        assertEquals("LotusBandPlan".length, range.endCharacter - range.startCharacter)
+    }
+
+    @Test
+    fun preservesTheBeaconDependenciesAndDerivedVariantAsSeparateReceiptLists() {
+        val project =
+            AssetReceiptLink(
+                "4a321774-9d22-45a9-b3e3-521b38fe0c98.stage.1",
+                "41d7df7f8dbb9783cf5b18025bb1796901f8e0bef68d0b532d9face530a774cd",
+                "current",
+            )
+        val source =
+            AssetReceiptLink(
+                "0cb18595-0621-48ab-9306-66e086f31957.stage.1",
+                "e34782d429881ce510579f1281da81dd3ca3d18bc7bc33219bbecdef07f05df2",
+                "current",
+            )
+        val reimport =
+            AssetReceiptLink(
+                "224accc1-1513-44d9-95d8-715f92ecf72a.stage.1",
+                "fdd94f49f16f738c94f7a0c3c16ae352bed1e99b368de4ab23724b9f3a3f07ba",
+                "current",
+            )
+        val original =
+            AssetProvenance(
+                emptyList(),
+                listOf(":course-artefacts"),
+                listOf(project, source),
+                listOf(reimport),
+                true,
+                true,
+            )
+        val restored = wire.fromJson(wire.toJson(original), AssetProvenance::class.java)
+        val target =
+            TargetRef(
+                WorkspaceRef("Course", root.toUri(), 1),
+                ":",
+                "course",
+                "sarga",
+                "13e64c5c7eb82cfdcb0666b750923a0f9f8b4e8afb6246edd08139952170f58b",
+                SourceDialect.KOTLIN,
+            )
+        val query =
+            AssetQuery(
+                target,
+                "Beacon",
+                "sarga.artifact.uri",
+                null,
+                null,
+                listOf(root.toUri()),
+                restored.graphUsages.single(),
+                "30588a18-514c-4144-bf69-549be45e06c5",
+                1,
+                null,
+                "orchestration.installed",
+            )
+        val filter = wire.fromJson(wire.toJson(query), AssetQuery::class.java)
+        assertEquals(target, filter.target)
+        assertEquals("Beacon", filter.text)
+        assertEquals("sarga.artifact.uri", filter.kind)
+        assertNull(filter.usedBy)
+        assertNull(filter.cursor)
+        assertEquals(listOf(root.toUri()), filter.locations)
+        assertEquals(":course-artefacts", filter.graphUsage)
+        assertEquals(query.operationId, filter.operationId)
+        assertEquals(1, filter.version)
+        assertNull(filter.profileId)
+        assertEquals("orchestration.installed", filter.producerId)
+        assertTrue(restored.sources.isEmpty())
+        assertTrue(restored.dependencyCatalogueAvailable)
+        assertTrue(restored.derivedVariantsComplete)
+        assertEquals(listOf(project, source), restored.dependencies)
+        val derived = restored.derivedVariants.single()
+        assertEquals(reimport.receiptId, derived.receiptId)
+        assertEquals(reimport.digest, derived.digest)
+        assertEquals("current", derived.availability)
+        assertTrue(restored.dependencies.none { it.receiptId == derived.receiptId })
     }
 
     private fun recipe(prior: AssetInputReceipt?): AssetRecipe {

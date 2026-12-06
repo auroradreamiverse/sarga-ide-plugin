@@ -140,12 +140,13 @@ class ReviewedMediaContractsTest {
         val revision = "bca8e3172b68c1a710fc904afb8b917a5317cb75c1b1d2c7ac06a88ea696b3f2"
         val boardRevision = "e687a3f4d73a2eba0820d5a08cecbff5fe9016989eb0ee2eae66f609fe219945"
         val workspace = WorkspaceRef("arrival-relocated", root.toUri(), 1)
+        val target = arrivalTarget(workspace)
         val board =
             ArtefactRef(
                 root.resolve("src/main/storyboards/route.json").toUri(),
                 "sdk-storyboard",
                 boardRevision,
-                null,
+                target,
                 null,
                 null,
             )
@@ -168,7 +169,7 @@ class ReviewedMediaContractsTest {
                 emptyList(),
                 plan,
             )
-        val grant = ActionGrant(workspace, "storyboard.run", true, revision, "Review Arrival cutscene")
+        val grant = ActionGrant(workspace, "storyboard.run", true, target.graphFingerprint, "Review Arrival cutscene")
         val request = StoryboardProductionRequest(board, action, grant)
         val wire = Gson()
         val restored = wire.fromJson(wire.toJson(request), StoryboardProductionRequest::class.java)
@@ -181,12 +182,126 @@ class ReviewedMediaContractsTest {
         assertEquals(":unreal", selected.producingTarget)
         assertTrue(selected.prerequisites.isEmpty())
         assertEquals(selected.revision, reviewed.planRevision)
-        assertEquals(restored.grant.selectionFingerprint, reviewed.planRevision)
+        assertEquals(target.graphFingerprint, restored.grant.selectionFingerprint)
+        assertNotEquals(restored.grant.selectionFingerprint, reviewed.planRevision)
         assertEquals(plan.planId, reviewed.planId)
         assertTrue(reviewed.shotIds.isEmpty())
         assertEquals(listOf("arrival"), reviewed.entryIds)
         assertEquals(reviewed.entryIds.single(), reviewed.sequenceId)
     }
+
+    @Test
+    fun keepsTheNativePreviewApprovalBoundToTheArrivalPngReceipt() {
+        val workspace = WorkspaceRef("arrival-relocated", root.toUri(), 1)
+        val target = arrivalTarget(workspace)
+        val png =
+            ArtefactRef(
+                root.resolve("arrival.png").toUri(),
+                "png",
+                "f71a35752ae71cab2ef3b9cff38146d2e1df195370d69121117e5df4c2792175",
+                target,
+                null,
+                null,
+                receiptId = "71659c21-c478-4138-a5cf-f857a5871606.unreal-frame",
+            )
+        val plan =
+            MediaHandoffPlan(
+                MediaHandoffSelection(png),
+                "png",
+                listOf(
+                    MediaHandoffTool(
+                        "macos-preview",
+                        "macos-preview",
+                        "6eb5d6af6826548679c1058c764474f6335a302a0edf487c6484b0acf112595b",
+                    ),
+                ),
+                emptyList(),
+                MediaReview(
+                    "media-open.fa2fb71245d9e836debae3bc180b92f093558952d3c8deb68403b633cf6d61e8",
+                    "fa2fb71245d9e836debae3bc180b92f093558952d3c8deb68403b633cf6d61e8",
+                ),
+            )
+        val grant = ActionGrant(workspace, "media.open-native", true, target.graphFingerprint, "Open Arrival frame")
+        val wire = Gson()
+        val approved = wire.fromJson(wire.toJson(ReviewedMediaHandoff(plan, grant)), ReviewedMediaHandoff::class.java)
+        val tool = approved.plan.tools.single()
+        val review = checkNotNull(approved.plan.review)
+        val selected = approved.plan.selection
+        assertEquals(png.receiptId, selected.source.receiptId)
+        assertEquals(png.identity, selected.source.identity)
+        assertNull(selected.frame)
+        assertEquals("png", approved.plan.format)
+        assertTrue(approved.plan.prerequisites.isEmpty())
+        assertEquals("macos-preview", tool.id)
+        assertEquals("macos-preview", tool.profile)
+        assertEquals(plan.tools.single().revision, tool.revision)
+        assertEquals(plan.review?.planId, review.planId)
+        assertEquals(plan.review?.planRevision, review.planRevision)
+        assertEquals(target.graphFingerprint, approved.grant.selectionFingerprint)
+        assertEquals("media.open-native", approved.grant.action)
+    }
+
+    @Test
+    fun preservesTheRelativeOrdinalOfTheBlenderReviewFrame() {
+        val bundle =
+            ArtefactRef(
+                root.resolve("review-frame").toUri(),
+                "sarga.blender.rendered-frame-files",
+                "1f3f34a86746199aebcb41ddf200a0518be0e89b2bb126096fd8ff26bd49430a",
+                null,
+                null,
+                null,
+                receiptId = "f1fcaae1-581e-45a5-8ae0-a0bcbf765e22.stage.4",
+            )
+        val request = MediaHandoffSelection(bundle, SavedMediaFrame("main", "sarga.blender.render-tool", 0, "main"))
+        val wire = Gson()
+        val restored = wire.fromJson(wire.toJson(request), MediaHandoffSelection::class.java)
+        val frame = checkNotNull(restored.frame)
+        assertEquals(bundle.receiptId, restored.source.receiptId)
+        assertEquals("main", frame.pass)
+        assertEquals("sarga.blender.render-tool", frame.profile)
+        assertEquals(0L, frame.ordinal)
+        assertEquals("main", frame.product)
+    }
+
+    @Test
+    fun keepsThePublishedArrivalIdentitySeparateFromItsAuthoredSourceRevision() {
+        val source = root.resolve("src/main/storyboards/route.json").toUri()
+        val identity =
+            StoryboardIdentity(
+                "storyboard:neutral-unreal-sequence@1:87e12e56721530ec6f5791bb9f664b43f81a9fcdf8d5d4ecc6c1851c1f2ce865",
+                "sarga.storyboard.narrative-sequence",
+                "beaconrun.replay:neutral-stage@1",
+                "qualification.boards",
+                "authored",
+                source,
+                "da249e56df9f74006ea0f85b1ab1ecfcb6ef100009d5fa00e19c475a25c5f7b6",
+                null,
+                null,
+            )
+        val wire = Gson()
+        val restored = wire.fromJson(wire.toJson(identity), StoryboardIdentity::class.java)
+        assertEquals(identity.id, restored.id)
+        assertEquals("sarga.storyboard.narrative-sequence", restored.kind)
+        assertEquals("beaconrun.replay:neutral-stage@1", restored.subject)
+        assertEquals("qualification.boards", restored.library)
+        assertEquals("authored", restored.sourceKind)
+        assertEquals(source, restored.source)
+        assertEquals(identity.sourceDigest, restored.sourceDigest)
+        assertNotEquals(restored.id, restored.sourceDigest)
+        assertNull(restored.timelineDigest)
+        assertNull(restored.profileDigest)
+    }
+
+    private fun arrivalTarget(workspace: WorkspaceRef): TargetRef =
+        TargetRef(
+            workspace,
+            ":",
+            "unreal",
+            "sarga",
+            "6d99747015bea0888ada8d2d7536c4c2759b12a4b0f079f08520a98f46d91acc",
+            SourceDialect.KOTLIN,
+        )
 
     private fun arrivalPreview(
         profile: String,
