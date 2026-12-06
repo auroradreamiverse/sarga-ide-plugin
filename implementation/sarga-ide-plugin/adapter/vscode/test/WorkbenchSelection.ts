@@ -34,10 +34,10 @@ export async function chooseDialogButton(portFile: string, title: string, label:
     await select(portFile, expression, `button "${label}" for "${title}"`);
 }
 
-export async function chooseQuickPickItem(portFile: string, title: string, label: string, check = false): Promise<void> {
+export async function chooseQuickPickItem(portFile: string, title: string | undefined, label: string, check = false): Promise<void> {
     const expression = `(() => {
         const widget = [...document.querySelectorAll('.quick-input-widget')].find(widget => widget.getBoundingClientRect().width &&
-            widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)}));
+            (${JSON.stringify(title)} === undefined || widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)})));
         if (!widget) return false;
         const rows = [...widget.querySelectorAll('[role="option"], .monaco-list-row')]
             .filter(row => row.getBoundingClientRect().width);
@@ -127,10 +127,11 @@ export async function assertQuickPickActions(
     await select(portFile, expression, `actions for "${title}"`);
 }
 
-export async function assertFocusedQuickPickItem(portFile: string, title: string, label: string): Promise<void> {
+export async function assertFocusedQuickPickItem(portFile: string, title: string | undefined, label: string): Promise<void> {
     const expression = `[...document.querySelectorAll('.quick-input-widget')].some(widget => {
         if (!widget.getBoundingClientRect().width ||
-            !widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)})) return false;
+            (${JSON.stringify(title)} !== undefined &&
+                !widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)}))) return false;
         const active = widget.querySelector('.monaco-list-row.focused');
         return active && [...active.querySelectorAll('.monaco-highlighted-label, .label-description')]
             .some(text => text.textContent.trim() === ${JSON.stringify(label)});
@@ -138,7 +139,7 @@ export async function assertFocusedQuickPickItem(portFile: string, title: string
     await select(portFile, expression, `focused item "${label}" for "${title}"`);
 }
 
-export async function acceptDefaultQuickPickItem(portFile: string, title: string, label: string): Promise<void> {
+export async function acceptDefaultQuickPickItem(portFile: string, title: string | undefined, label: string): Promise<void> {
     await assertFocusedQuickPickItem(portFile, title, label);
     await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
 }

@@ -24,6 +24,8 @@
     "onLanguage:sarga",
     "onLanguage:sarga-kotlin",
     "onLanguage:sarga-java",
+    "onDebugResolve:sarga",
+    "onDebugDynamicConfigurations:sarga",
     "workspaceContains:sarga.project.json",
     "workspaceContains:sarga.build.json",
     "workspaceContains:**/sarga.project.json",
@@ -58,6 +60,10 @@
       { "command": "sarga.build", "title": "Build Target", "category": "Sarga" },
       { "command": "sarga.buildAndRun", "title": "Build and Run", "category": "Sarga" },
       { "command": "sarga.runExisting", "title": "Run Saved Build", "category": "Sarga" },
+      { "command": "sarga.runEntry", "title": "Run Entry", "category": "Sarga", "icon": "$(play)" },
+      { "command": "sarga.debugEntry", "title": "Debug Entry", "category": "Sarga", "icon": "$(debug-alt)" },
+      { "command": "sarga.saveRunConfiguration", "title": "Save Run Configuration", "category": "Sarga" },
+      { "command": "sarga.runSavedConfiguration", "title": "Run Saved Configuration", "category": "Sarga" },
       { "command": "sarga.debugGame", "title": "Debug Game", "category": "Sarga" },
       { "command": "sarga.attachRuntime", "title": "Attach to Runtime", "category": "Sarga" },
       { "command": "sarga.stopRun", "title": "Stop Run", "category": "Sarga" },
@@ -102,6 +108,8 @@
       "view/title": [
         { "command": "sarga.refreshInventory", "when": "view == sarga.projects", "group": "navigation" },
         { "command": "sarga.actions", "when": "view == workbench.debug.welcome", "group": "navigation" },
+        { "command": "sarga.runSavedConfiguration", "when": "view == workbench.debug.welcome", "group": "sarga@1" },
+        { "command": "sarga.saveRunConfiguration", "when": "view == workbench.debug.welcome", "group": "sarga@2" },
         { "command": "sarga.debugActions", "when": "view == workbench.debug.callStackView && debugType == sarga", "group": "navigation" }
       ],
       "debug/toolBar": [
@@ -117,7 +125,9 @@
         { "submenu": "sarga.editorContext", "when": "resourceScheme == file && resourceExtname =~ /^\\.sarga$/i", "group": "sarga@1" }
       ],
       "editor/title": [
-        { "command": "sarga.actions", "when": "resourceScheme == file && resourceExtname =~ /^\\.sarga$/i", "group": "navigation" }
+        { "command": "sarga.runEntry", "when": "resourceScheme == file && resourceExtname =~ /^\\.sarga$/i", "group": "navigation@1" },
+        { "command": "sarga.debugEntry", "when": "resourceScheme == file && resourceExtname =~ /^\\.sarga$/i", "group": "navigation@2" },
+        { "command": "sarga.actions", "when": "resourceScheme == file && resourceExtname =~ /^\\.sarga$/i", "group": "navigation@3" }
       ],
       "sarga.resourceContext": [{ "command": "sarga.resourceActions" }],
       "sarga.editorContext": [{ "command": "sarga.actions" }]

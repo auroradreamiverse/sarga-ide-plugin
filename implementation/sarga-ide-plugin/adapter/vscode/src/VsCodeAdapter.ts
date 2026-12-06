@@ -12,6 +12,7 @@ import { VsCodeProjectTree } from "./VsCodeProjectTree";
 import { ReadOnlyViews } from "./ReadOnlyViews";
 import { VsCodeContextualActions } from "./VsCodeContextualActions";
 import { VsCodeActionPreparation } from "./VsCodeActionPreparation";
+import { VsCodeRunConfigurations } from "./VsCodeRunConfigurations";
 import type { ContextualActionHandler } from "./VsCodeContextualActions";
 
 export class VsCodeAdapter {
@@ -19,6 +20,7 @@ export class VsCodeAdapter {
     readonly projects: VsCodeProjectActions;
     private readonly tree: VsCodeProjectTree;
     private readonly execution: VsCodeRunDebugViews;
+    private readonly runConfigurations: VsCodeRunConfigurations;
     private readonly creative: VsCodeCreativeViews;
     private readonly delivery: VsCodeDeliveryViews;
     private readonly output: vscode.LogOutputChannel;
@@ -39,15 +41,17 @@ export class VsCodeAdapter {
         this.tree = new VsCodeProjectTree(this.source, new ProjectTreeInventory(requests, target => this.execution.activeRuns(target)));
         this.creative = new VsCodeCreativeViews(this.projects, requests, this.views);
         this.delivery = new VsCodeDeliveryViews(this.projects, requests, this.views, context.workspaceState);
+        const preparation = new VsCodeActionPreparation(requests);
+        this.runConfigurations = new VsCodeRunConfigurations(context.workspaceState, requests, this.source, preparation, this.execution);
         this.contextual = new VsCodeContextualActions(this.source, requests, this.contextualHandlers(new VsCodeSourceActions(requests, this.source)),
-            () => this.execution.activeDebugRun(), () => requests.pickOperation(), new VsCodeActionPreparation(requests));
+            () => this.execution.activeDebugRun(), () => requests.pickOperation(), preparation);
     }
 
     async activate(): Promise<void> {
         this.bindings.push(this.tree);
         this.tree.bind();
         await this.source.start();
-        this.bindings.push(...this.projects.bind(), this.targetDetails.bind(), ...this.execution.bind(), ...this.creative.bind(),
+        this.bindings.push(...this.projects.bind(), this.targetDetails.bind(), ...this.execution.bind(), ...this.runConfigurations.bind(), ...this.creative.bind(),
             ...this.delivery.bind(), this.contextual, ...this.contextual.bind());
     }
 

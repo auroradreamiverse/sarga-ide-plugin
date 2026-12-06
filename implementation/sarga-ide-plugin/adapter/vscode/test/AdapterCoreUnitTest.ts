@@ -6,6 +6,7 @@ import { OperationPhase } from "../src/SargaProtocol";
 import type { ArtefactSummary, BuildAction, Page, RunDestination, TargetRef, TestCaseResult } from "../src/SargaProtocol";
 import { readSavedArtefacts } from "../src/SavedArtefacts";
 import { testOutcome } from "../src/TestOutcome";
+import { parseRunArguments, pinRunSource, restoreRunRange, runEntries, sameRunEntry, sourceDigest } from "../src/RunEntrySelections";
 import { matchesLaunchBuild, matchesSavedLaunch, runDestinationKey, selectRole } from "../src/ContextualLaunchSelection";
 
 const target: TargetRef = {
@@ -236,4 +237,66 @@ test("accepts only a saved build for the selected target, entry and role", () =>
     assert.equal(selectRole({ ...select, role: undefined }, ["editor", "server"]), undefined);
     assert.equal(runDestinationKey(target), runDestinationKey({ ...target, workspace: { ...target.workspace, revision: 4 } }));
     assert.notEqual(runDestinationKey(target), runDestinationKey({ ...target, module: ":review" }));
+});
+
+test("uses the SDK entry, role and source pin when populating native Run and Debug", () => {
+    const declaration = "class CoursePlan";
+    const source = pinRunSource("file:///workspace/Course/src/main/sarga/example/Course.sarga",
+        declaration, { start: 6, end: 6 });
+    const selection = { workspace: target.workspace, subject: { source: {
+        uri: source.uri, range: source.range, version: 2,
+    } } };
+    const candidate = {
+        label: ":course-play · editor", target, entryId: ":course-play", role: "editor", requiresGradlePreparation: false,
+    };
+    const context = {
+        scope: { workspace: target.workspace },
+        actions: [
+            { id: "game.run", label: "Run Game", candidates: [candidate] },
+            { id: "game.debug", label: "Debug Game", candidates: [candidate,
+                { ...candidate, role: "server", diagnostic: { code: "sdk.unavailable", message: "No debugger", severity: "error" } }] },
+            { id: "build.target", label: "Build Target", candidates: [candidate] },
+        ],
+    };
+    const run = runEntries(context, selection, "run", source);
+    const debug = runEntries(context, selection, "debug", source);
+    assert.equal(run.length, 1);
+    assert.equal(debug.length, 1);
+    assert.equal(run[0].invocation.action.id, "game.run");
+    assert.equal(debug[0].invocation.action.id, "game.debug");
+    assert.equal(run[0].invocation.candidate, candidate);
+    const saved = run[0].reference;
+    assert.deepEqual(saved.source, source);
+    assert.equal(saved.role, "editor");
+    assert.ok(sameRunEntry(saved, { ...saved, source: { ...source, digest: sourceDigest("class CoursePlan // revised") } }));
+    assert.equal(sameRunEntry(saved, { ...saved, entry: ":course-spectate" }), false);
+    assert.equal(sameRunEntry(saved, { ...saved, role: "server" }), false);
+    assert.equal(sameRunEntry(saved, { ...saved, root: "file:///workspace/AnotherCourse" }), false);
+    assert.equal(sameRunEntry({ ...saved, variant: "development" }, { ...saved, variant: "shipping" }), false);
+    assert.equal(sameRunEntry(
+        { ...saved, buildEnvironment: { platform: "macos", architecture: "arm64", profile: "editor", toolchain: "unreal" } },
+        { ...saved, buildEnvironment: { platform: "windows", architecture: "x64", profile: "editor", toolchain: "unreal" } }), false);
+
+});
+
+test("keeps each SDK launch argument verbatim, including an argument containing spaces", () => {
+    assert.deepEqual(parseRunArguments('["-log","-saveDir=Course Saves",""]'), ["-log", "-saveDir=Course Saves", ""]);
+    assert.deepEqual(parseRunArguments("[]"), []);
+    assert.equal(parseRunArguments("-log -windowed"), undefined);
+    assert.equal(parseRunArguments('["-log",1]'), undefined);
+    assert.equal(parseRunArguments('{"args":["-log"]}'), undefined);
+});
+
+test("relocates a saved source selection only when the original authored anchor is unique", () => {
+    const original = 'package example\r\nclass LotusBandPlan : LotusPlanEntry("band")\r\n';
+    const start = original.indexOf("LotusBandPlan");
+    const pin = pinRunSource("file:///workspace/LotusRing/LotusRingModel.sarga",
+        original, { start, end: start + "LotusBandPlan".length });
+    assert.deepEqual(restoreRunRange(pin, original), pin.range);
+    const prefix = "// New production note\r\n";
+    assert.deepEqual(restoreRunRange(pin, prefix + original), {
+        start: pin.range.start + prefix.length, end: pin.range.end + prefix.length,
+    });
+    assert.equal(restoreRunRange(pin, original.replace("LotusBandPlan", "DifferentPlan")), undefined);
+    assert.equal(restoreRunRange(pin, original + original), undefined);
 });
