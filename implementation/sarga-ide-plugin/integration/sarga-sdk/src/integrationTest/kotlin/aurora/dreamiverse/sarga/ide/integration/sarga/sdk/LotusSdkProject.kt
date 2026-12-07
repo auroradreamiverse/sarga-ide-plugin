@@ -14,7 +14,11 @@ internal fun copyLotusProject(
     name: String,
 ): Path {
     val repository = Path.of(checkNotNull(System.getenv("SARGA_LOTUSRING_PROJECT")))
-    val original = repository.resolve("lotus-ring")
+    val candidates = listOf(repository, repository.resolve("kotlin"), repository.resolve("lotus-ring"))
+    val original =
+        requireNotNull(candidates.firstOrNull { Files.isRegularFile(it.resolve("sarga.project.json")) }) {
+            "No published LotusRing project found at $repository."
+        }
     val project = Files.createDirectory(root.resolve(name)).toRealPath()
     val files = listOf("sarga.build.json", "sarga.run.json", "sarga.project.json", "blender-package.local.properties")
     files.forEach { file -> Files.copy(original.resolve(file), project.resolve(file)) }
