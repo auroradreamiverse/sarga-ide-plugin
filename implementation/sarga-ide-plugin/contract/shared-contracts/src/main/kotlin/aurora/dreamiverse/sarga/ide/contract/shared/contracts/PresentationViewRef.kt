@@ -79,7 +79,7 @@ data class PresentationPlaybackRequest(
     }
 }
 
-internal fun requirePresentationViewUri(uri: Uri) {
+fun requirePresentationViewUri(uri: Uri) {
     require(uri.scheme == "http" && uri.host in setOf("127.0.0.1", "[::1]") &&
         uri.port in 1..65535 && uri.userInfo == null && uri.fragment == null) {
         "A Presentation view requires a literal loopback origin and an allocated port."

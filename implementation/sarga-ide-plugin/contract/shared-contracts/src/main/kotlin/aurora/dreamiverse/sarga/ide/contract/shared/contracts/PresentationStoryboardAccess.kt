@@ -7,7 +7,8 @@ interface PresentationStoryboardAccess : PresentationStoryboardCatalogue {
     fun controlPlayback(request: PresentationPlaybackRequest): Result<PresentationPlaybackSnapshot>
     fun exportPlan(selection: PresentationExportSelection): Result<PresentationExportPlan>
     fun export(review: PresentationExportReview): Operation<PresentationReceiptRef>
-    fun openReceipt(ref: PresentationReceiptRef): Result<PresentationReceiptView>
+    fun openReceipt(workspace: WorkspaceRef, ref: PresentationReceiptRef): Result<PresentationReceiptView>
+    fun nativeBindings(board: PresentationBoardRef): Result<Map<String, BoardCutBinding>>
 }
 
 data class PresentationViewSelection(
@@ -47,9 +48,11 @@ data class PresentationExportSelection(
     val timelineDigest: String,
     val selectedRange: StoryboardTickRange,
     val encoding: PresentationExportEncoding,
+    val destination: String,
 ) {
     init {
         require(isPresentationDigest(timelineDigest))
+        require(destination.isNotBlank())
     }
 }
 

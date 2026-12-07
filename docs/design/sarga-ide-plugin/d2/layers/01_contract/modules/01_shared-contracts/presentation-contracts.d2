@@ -16,7 +16,7 @@ controls: "PresentationPlaybackRequest · PresentationPlaybackCommand\nPresentat
 receipt: "PresentationReceiptRef · StoryboardPreviewContent\nIssuer, workspace, receipt ID and digest" {class: presentation}
 export: "PresentationExportSelection · PresentationExportEncoding\nPresentationExportPlan · PresentationExportReview" {class: presentation}
 receipt-view: "StoryboardReceiptOwner · PresentationReceiptView\nStable identity and fresh owner-issued view grant" {class: presentation}
-native: "SdkStoryboardNativeAccess · NativeStoryboardProductionRequest\nStoryboardNativeSelection · StoryboardActionReview" {class: native}
+native: "SDK retained receipt\nExact target, receipt identity and digest" {class: native}
 board-cut: "BoardCutBinding · BoardCutKey · BoardCutFile\nBoardCutPin · BoardCutEntry · BoardCutReceipt" {class: native}
 
 api -> session: "Scope"
@@ -28,4 +28,4 @@ timeline -> export: "Review animatic settings and destination"
 export -> receipt: "Return owned export"
 receipt -> receipt-view: "Reopen by issuer"
 board -> board-cut: "Select portable authored evidence"
-board-cut -> native: "Admit linked native work"
+receipt -> native: "Reopen linked SDK output"

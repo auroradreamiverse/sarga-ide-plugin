@@ -1,11 +1,5 @@
 package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
-/** Discovers and starts SDK-native production from a portable board cut. */
-interface SdkStoryboardNativeAccess {
-    fun actions(selection: StoryboardNativeSelection): Result<List<StoryboardAction>>
-    fun produce(request: NativeStoryboardProductionRequest): Operation<List<ArtefactRef>>
-}
-
 /** Reads authored editorial views and executes eligible board workflows. */
 interface SdkStoryboardAccess {
     fun boards(target: TargetRef, cursor: String?): Result<Page<StoryboardView>>

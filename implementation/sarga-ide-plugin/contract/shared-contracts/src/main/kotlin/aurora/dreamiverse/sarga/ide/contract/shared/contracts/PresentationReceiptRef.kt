@@ -23,9 +23,18 @@ data class PresentationReceiptRef(
 data class PresentationReceiptView(
     val receipt: PresentationReceiptRef,
     val viewUri: Uri?,
+    val availability: String,
     val diagnostics: List<Diagnostic> = emptyList(),
 ) {
     init {
         viewUri?.let(::requirePresentationViewUri)
+        require(availability in setOf("current", "missing", "stale"))
+        require((availability == "current") == (viewUri != null))
     }
 }
+
+data class PresentationPreviewLink(
+    val receipt: PresentationReceiptRef,
+    val board: PresentationBoardRef,
+    val entryId: String?,
+)

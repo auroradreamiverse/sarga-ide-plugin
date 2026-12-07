@@ -30,7 +30,7 @@ Integration and Service both depend on Contract. The Kotlin application wires pr
 
 Use the project's verified Presentation release when a workspace exposes its standalone board catalogue. Both editors use the shared language server to open a workspace-scoped Presentation session. The Presentation Gradle plugin provisions the selected release and provides the standalone tasks. Opening the IDE gallery reads the retained release and starts the host directly.
 
-Presentation owns the catalogue, board projections, exact timeline, view sessions, animatic exports and their receipts. Sarga SDK owns authoring, builds, linked native production and SDK receipts. A native storyboard action crosses the boundary with an exact `BoardCutBinding` and an acknowledged SDK target and review. A file-backed board and a Presentation receipt retain the issuing workspace and host identity.
+Presentation owns the catalogue, board projections, exact timeline, view sessions, animatic exports and their receipts. Sarga SDK owns project authoring, builds, execution and native receipts. A board can link to an existing SDK output by receipt ID and digest. The IDE reopens it using the selected SDK target and generic receipt API. A Presentation view is issued by the live host and its saved output remains addressable in a fresh host.
 
 == Game development workflows
 

@@ -4,7 +4,7 @@
 
 == Responsibility
 
-Expose the workspace's Presentation catalogue and exact board or entry context. Preserve provider ownership when the user opens a view, exports an animatic or reviews a linked native action.
+Expose the workspace's Presentation catalogue and exact board or entry context. Preserve provider ownership when the user opens a view, exports an animatic, or opens a linked native receipt.
 
 == Class diagrams
 
@@ -25,7 +25,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAB/wAAAbmCAIAAAA0b190AAAALWV
 |`select(board, id)`, `atTime(board, time)`
 
 |`StoryboardRunOperation`
-|Dispatch reviewed actions by owner. An export uses the Presentation review; a native action uses an admitted board cut and SDK grant. Observe and cancel through the operation issuer.
+|Dispatch animatic exports through the original Presentation plan. Observe and cancel through the operation issuer.
 |`produce(request)`; retain the originating board/entry, operation reference and typed receipts.
 
 |`StoryboardPort`
@@ -37,11 +37,11 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAB/wAAAbmCAIAAAA0b190AAAALWV
 
 . Read the selected workspace's Presentation catalogue once. Keep its filtered revision and continuation. Open the selected qualified board ID, then preserve its exact source digest, revision and ordered group and panel entries.
 . Request the host's projected view. Keep missing media visible at its authored position. When a board advertises timing, use the host's timeline selection and playback view. A static board uses its authored navigation.
-. Review an available Presentation export or a linked SDK-native action. Require the exact board/entry selection and distinguish host readiness from native target prerequisites. Bind approval to the plan and issuing generation.
+. Review available Presentation exports against the exact board and timeline. Bind approval to the plan and issuing generation.
 . Return each operation and produced receipt with its original owner. Reopen retained receipts through the owning provider and keep the original board or entry link.
 
 == Ownership rules
 
 * Presentation reads and migrates board documents, projects their hierarchy and media, and resolves timeline and playback. The IDE service uses the verified projection.
-* Sarga SDK handles only the admitted linked native work. It uses the portable board cut supplied with the exact linked selection.
+* The selected Sarga SDK verifies native output through its generic retained receipt API.
 * The existing IDE saved-board parser and compiled-target catalogue routes are retired when the Presentation provider replaces them.

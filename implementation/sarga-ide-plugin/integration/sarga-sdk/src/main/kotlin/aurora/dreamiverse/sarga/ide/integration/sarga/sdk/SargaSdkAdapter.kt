@@ -16,6 +16,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationReceiptRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationStoryboardAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
@@ -41,6 +43,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceRunEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StarterFile
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptOwner
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -59,10 +62,20 @@ class SargaSdkAdapter(
     SdkInspectionAccess,
     AutoCloseable {
     private val scaffolds = SdkNativeScaffolds(sessions)
+    private val presentationBindings = PresentationBindings()
+    val presentationStoryboards: PresentationStoryboardAccess = RoutedPresentationStoryboards(presentationBindings)
     override val nativeScaffolding: SdkScaffoldAccess get() = scaffolds
 
     /** Reports the installed CLI's bundled Gradle repository to the editor composition. */
     fun installedGradleHome(): Path? = sessions.installedGradleHome()
+
+    /** Reopens linked native output through the SDK's generic retained receipt API. */
+    fun openStoryboardSdkReceipt(target: TargetRef, ref: PresentationReceiptRef): Result<ArtefactRef> = presentationResult {
+        require(ref.ownerKind == StoryboardReceiptOwner.SDK && ref.workspace == target.workspace.root)
+        val saved = SdkSavedReceipts(sessions.open(target).presentationValue())
+        val scope = checkNotNull(saved.scope(target)) { "Select the SDK target that produced the saved output." }
+        saved.resolve(scope, ref.receiptId, ref.digest).presentationValue()
+    }
 
     override fun declaredTargets(
         workspace: WorkspaceRef,
@@ -290,11 +303,13 @@ class SargaSdkAdapter(
         }
 
     override fun close(workspace: WorkspaceRef) {
+        presentationBindings.release(workspace)
         scaffolds.release(workspace)
         sessions.release(workspace)
     }
 
     override fun close() {
+        presentationBindings.close()
         scaffolds.clear()
         sessions.close()
     }

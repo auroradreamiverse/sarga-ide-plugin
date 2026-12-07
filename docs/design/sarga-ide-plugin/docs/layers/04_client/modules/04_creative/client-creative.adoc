@@ -121,7 +121,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACkAAAA8WCAIAAADrOyUOAAAALWV
 
 . Resolve the visible catalogue, board and entry under the current workspace and Presentation pin. Forward its scoped view lease and capability diagnostics to the initiating editor.
 . Keep a linked saved source's issuer explicit. Reopen exact Presentation exports through the Presentation provider and SDK-native media through the existing Media and Artefact ports.
-. Forward reviewed animatic export or SDK-native production to the selected owner. Keep unsaved overlays, different board revisions and expired approvals from substituting for the reviewed source.
+. Forward reviewed animatic exports to Presentation and reopen native output through the receipt's SDK owner. Preserve the reviewed source revision and approval.
 
 === Check or convert a saved pipeline definition
 

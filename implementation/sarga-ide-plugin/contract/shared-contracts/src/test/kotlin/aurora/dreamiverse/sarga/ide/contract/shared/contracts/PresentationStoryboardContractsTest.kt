@@ -107,6 +107,7 @@ class PresentationStoryboardContractsTest {
         val selection = PresentationExportSelection(
             timing, timelineDigest, range,
             PresentationExportEncoding("mp4", "av1", 1920, 1080, 24, 1, "aac", 48_000),
+            "build/presentation/animatics/arrival.mp4",
         )
         val plan = PresentationExportPlan(
             selection, "arrival-export", sha("export plan"), sha(source),
@@ -120,7 +121,7 @@ class PresentationStoryboardContractsTest {
     }
 
     @Test
-    fun theNativeReviewKeepsThePortableBoardCutAndSelectedTarget() {
+    fun portableBoardCutsPreserveTheExactAuthoredInputWithoutHostState() {
         val binding = BoardCutBinding(
             BoardCutKey("workshop", "sequences", "arrival", "1"), requireNotNull(board.boardRevision),
             BoardCutFile("src/main/storyboards/library.yaml", BoardCutPin(sha("arrival index"), 13)),
@@ -128,17 +129,9 @@ class PresentationStoryboardContractsTest {
             listOf(BoardCutEntry("landing", requireNotNull(entry.entryRevision), "landing-shot")),
             mapOf("media/landing.png" to BoardCutPin(sha("landing concept"), 15)),
         )
-        val target = TargetRef(workspace, ":course", "editor", "sarga-main", sha("Course graph"), SourceDialect.KOTLIN)
-        val selection = StoryboardNativeSelection(target, binding, "render-cutscene")
-        val action = StoryboardAction(
-            selection.actionId, sha("reviewed action"), binding.boardRevision, "landing-shot",
-            "unreal-editor", "editor", emptyList(),
-        )
-        val grant = ActionGrant(workspace, "render-cutscene", true, action.revision, "Render Arrival")
-        assertEquals(1, NativeStoryboardProductionRequest(selection, action, grant).selection.binding.schemaVersion)
-        assertThrows<IllegalArgumentException> {
-            NativeStoryboardProductionRequest(selection, action.copy(boardRevision = sha("new cut")), grant)
-        }
+        assertEquals(1, binding.schemaVersion)
+        assertEquals(board.sourceDigest, binding.document.pin.sha256)
+        assertEquals(entry.entryRevision, binding.entries.single().entryRevision)
         assertThrows<IllegalArgumentException> { binding.copy(entries = binding.entries + binding.entries.single()) }
         assertThrows<IllegalArgumentException> {
             binding.copy(media = mapOf("media/../outside.png" to binding.media.values.single()))

@@ -25,6 +25,10 @@ data class StoryboardView(
     /** Workspace-scoped selection supplied by the standalone Presentation host. */
     val presentationBoard: PresentationBoardRef? = null,
     val presentationTiming: PresentationTimingSelection? = null,
+    /** Authored links whose bytes must be reacquired from the original owner. */
+    val presentationPreviews: List<PresentationPreviewLink> = emptyList(),
+    /** Action names declared on this board with their eligible entry identities. */
+    val nativeStoryboardActions: Map<String, List<String>> = emptyMap(),
 ) {
     init {
         require(presentationBoard?.boardRevision == null || presentationBoard.boardRevision == revision)
