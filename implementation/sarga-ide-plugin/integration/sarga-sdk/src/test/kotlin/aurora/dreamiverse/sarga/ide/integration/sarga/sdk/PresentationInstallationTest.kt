@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
@@ -42,6 +44,80 @@ class PresentationInstallationTest {
     fun refusesHostsWithoutAnAdmittedPresentationPackage(os: String, architecture: String) {
         val failure = assertThrows<IllegalArgumentException> { PresentationInstallation.presentationPlatform(os, architecture) }
         assertEquals("Presentation is unavailable on this host.", failure.message)
+    }
+
+    @Test
+    fun keepsOnlyReviewedLibraryJarsOnTheClasspathWhileVerifyingOtherApplicationFiles() {
+        val extras =
+            mapOf(
+                "application/lib/audio-codec.jar" to "audio-codec".encodeToByteArray(),
+                "application/lib/LICENSE.txt" to "licensed codec".encodeToByteArray(),
+                "application/tools/ffmpeg" to "publisher supplied binary".encodeToByteArray(),
+            )
+        val pin = provision("1.2.0", applicationFiles = extras)
+        val release = installer().discover(pin).presentationValue()
+        assertEquals(
+            listOf(
+                "sarga-presentation-core-1.2.0.jar",
+                "sarga-presentation-adapters-1.2.0.jar",
+                "sarga-presentation-contracts-1.2.0.jar",
+                "audio-codec.jar",
+            ),
+            release.jars.map { it.fileName.toString() },
+        )
+        val root = store().resolve("releases/${pin.version}/${pin.manifestDigest}")
+        val tool = root.resolve("application/tools/ffmpeg")
+        Files.writeString(tool, "different binary")
+        val failure = assertThrows<IllegalArgumentException> { installer().discover(pin) }
+        assertEquals("The retained Presentation file differs from its manifest: ffmpeg.", failure.message)
+    }
+
+    @ParameterizedTest
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    @ValueSource(strings = ["release directory", "application jar", "receipt file"])
+    fun rejectsReplacementsThatAliasAnOtherwiseIdenticalInstallation(location: String) {
+        val pin = provision("1.2.0")
+        val root = store().resolve("releases/${pin.version}/${pin.manifestDigest}")
+        val selected =
+            when (location) {
+                "application jar" -> root.resolve("application/lib/sarga-presentation-core-1.2.0.jar")
+                "receipt file" -> root.resolve("presentation-install.json")
+                else -> root.parent
+            }
+        val moved = Files.move(selected, selected.resolveSibling("archived-" + selected.fileName))
+        Files.createSymbolicLink(selected, moved)
+        if (location == "receipt file") {
+            val result = assertInstanceOf(Result.Failure::class.java, installer().discover(pin))
+            assertEquals("PRESENTATION_PIN_NOT_INSTALLED", result.diagnostics.single().code)
+        } else {
+            val failure = assertThrows<IllegalArgumentException> { installer().discover(pin) }
+            val message =
+                if (location == "application jar") {
+                    "The retained Presentation file differs from its manifest: sarga-presentation-core-1.2.0.jar."
+                } else {
+                    "The retained Presentation release must be a canonical directory."
+                }
+            assertEquals(message, failure.message)
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "linux-x64,XDG_DATA_HOME,.local/share/sarga/presentation",
+        "windows-x64,LOCALAPPDATA,AppData/Local/Sarga/Presentation",
+    )
+    fun usesTheHostStoreWhenEnvironmentOverridesAreBlank(
+        platform: String,
+        dataVariable: String,
+        relative: String,
+    ) {
+        val selected = PresentationSelection("1.2.0", "b".repeat(64))
+        val default = temp.toRealPath().resolve(relative)
+        write(default.resolve("active.json"), selection(selected))
+        val environment = mapOf("SARGA_PRESENTATION_HOME" to " ", dataVariable to " ")
+        val installer = PresentationInstallation(environment, temp.toRealPath(), platform)
+
+        assertEquals(selected, installer.selection(workspace()).presentationValue())
     }
 
     @Test
@@ -370,12 +446,13 @@ class PresentationInstallationTest {
         omitted: String? = null,
         javaMajor: Int = 21,
         manifestFields: Map<String, Any> = emptyMap(),
+        applicationFiles: Map<String, ByteArray> = emptyMap(),
     ): PresentationSelection {
         val host = "linux-x64"
         val names =
             (listOf("core", "adapters", "contracts") - listOfNotNull(omitted)).associate { module ->
                 "application/lib/sarga-presentation-$module-$version.jar" to "$module:$version".encodeToByteArray()
-            }
+            } + applicationFiles
         val manifest =
             sdkIdeJson.writeValueAsBytes(
                 mapOf(

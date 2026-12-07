@@ -304,6 +304,40 @@ class SdkRetainedTestMatrixTest {
 
     @ParameterizedTest
     @CsvSource(
+        "another cell,Sarga retried another test cell.",
+        "different prior matrix,Sarga reported a retry of another matrix.",
+        "missing cells,Sarga returned an incomplete or repeated matrix cell selection.",
+    )
+    fun refusesARetryResultThatCannotBeAssignedToTheOriginalCell(
+        scenario: String,
+        message: String,
+    ) {
+        val before = fixture.reopenFailedCell()
+        fixture.currentBuild()
+        wire.respond("tests.matrices.open", sdkTestFixture("distance-retry-review.json"))
+        val rows = sdkTestEvents("retry")
+        val matrix = rows.last().required("result") as ObjectNode
+        when (scenario) {
+            "another cell" -> (matrix.items("cells").single() as ObjectNode).put("cellId", "unselected-cell")
+            "different prior matrix" -> matrix.put("retryOf", "unselected-matrix")
+            else -> matrix.putArray("cells")
+        }
+        fixture.operation("tests.retry", sdkTestFixture("distance-retry-admission.json"), rows)
+
+        val events =
+            fixture.testing
+                .retry(fixture.retryRequest(before), before)
+                .events()
+                .use { it.toList() }
+        val terminal = events.last()
+        val result = checkNotNull(terminal.terminal) as Result.Failure
+        assertEquals(message, result.diagnostics.single().message)
+        assertTrue(events.all { it.outputs.isEmpty() })
+        assertEquals(OperationPhase.FAILED, terminal.phase)
+    }
+
+    @ParameterizedTest
+    @CsvSource(
         "matrix,matrixId",
         "matrix,selectionRevision",
         "receipt,receiptId",

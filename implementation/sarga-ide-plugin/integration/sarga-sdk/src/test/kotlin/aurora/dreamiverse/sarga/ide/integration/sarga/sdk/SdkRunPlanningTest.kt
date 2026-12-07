@@ -472,6 +472,62 @@ class SdkRunPlanningTest {
     }
 
     @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "current", "not tracked", "different role", "different process",
+            "different build", "native stop denied",
+        ],
+    )
+    fun routesStopOnlyForTheExactOwnedRun(scenario: String) {
+        val original = reviewed()
+        val run = recordedRun(original)
+        if (scenario != "not tracked") {
+            replay.channel.nativeRuns.launched
+                .record(run, original)
+        }
+        val selected =
+            when (scenario) {
+                "different role" -> run.copy(role = "server")
+                "different process" -> run.copy(processId = "207")
+                "different build" -> run.copy(build = run.build.copy(identity = "0".repeat(64)))
+                else -> run
+            }
+        when (scenario) {
+            "current" -> {
+                val stopped =
+                    sdkIdeJson
+                        .createObjectNode()
+                        .put("runId", run.nativeRunId)
+                        .put("roleId", run.role)
+                        .put("processRef", run.processId)
+                        .put("state", "stopped")
+                replay.respond("run.control", stopped)
+            }
+
+            "native stop denied" -> {
+                replay.fail("run.control", "RUN_CONTROL_STALE")
+            }
+        }
+
+        val result = replay.channel.runs.stop(selected)
+        if (scenario == "current") {
+            assertTrue(result is Result.Success)
+        } else {
+            val expected = if (scenario == "native stop denied") "RUN_CONTROL_STALE" else "sdk.run-review"
+            assertEquals(expected, failure(result))
+        }
+        if (scenario == "current" || scenario == "native stop denied") {
+            val payload = replay.payload(2)
+            assertEquals("stop", sdkIdeText(payload, "action"))
+            assertEquals(run.nativeRunId, sdkIdeText(payload, "runId"))
+            assertEquals(run.role, sdkIdeText(payload, "roleId"))
+            assertEquals(3L, replay.requestCount())
+        } else {
+            assertEquals(2L, replay.requestCount())
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = ["no selected build", "exact build", "legacy only", "standalone archive", "native denial"])
     fun offersOnlyTheDestinationsAvailableForTheCurrentCourseSelection(reason: String) {
         val selected =
