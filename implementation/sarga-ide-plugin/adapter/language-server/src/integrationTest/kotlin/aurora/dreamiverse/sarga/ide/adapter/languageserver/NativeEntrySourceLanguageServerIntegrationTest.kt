@@ -225,7 +225,7 @@ class NativeEntrySourceLanguageServerIntegrationTest {
             val documents = server.textDocumentService
             val document = TextDocumentItem(path.toUri().toString(), "sarga-kotlin", 1, source)
             documents.didOpen(DidOpenTextDocumentParams(document))
-            editor.diagnostics.next()
+            editor.diagnostics.next(NATIVE_SOURCE_RPC_SECONDS)
 
             val sourceSelection = ActionContextSource(path.toUri(), 1, Range(point, point))
             val selection = ActionContextSelection(ActionContextSubject(source = sourceSelection), opened.workspace)
@@ -266,7 +266,7 @@ class NativeEntrySourceLanguageServerIntegrationTest {
                     listOf(TextDocumentContentChangeEvent(changed)),
                 ),
             )
-            editor.diagnostics.next()
+            editor.diagnostics.next(NATIVE_SOURCE_RPC_SECONDS)
             val modified = selection.copy(subject = ActionContextSubject(source = sourceSelection.copy(version = 2)))
             assertOwningBuildOnly(value(server.actionContext(modified)), "unsaved source")
             assertEquals(source, Files.readString(path))

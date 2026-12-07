@@ -187,6 +187,8 @@ class RetainedEvidenceLanguageServerIntegrationTest {
         val record = Path.of(checkNotNull(System.getenv("SARGA_LSP_REGISTERED_STARTER_EVIDENCE")))
         val evidence = JsonParser.parseString(Files.readString(record)).asJsonObject
         val root = Path.of(URI(evidence.get("projectUri").asString)).toRealPath()
+        val declaration = root.resolve("sarga.project.json")
+        val reviewed = Files.readString(declaration)
         session { server, _ ->
             await(server.initialize(initialize(root)))
             server.initialized(InitializedParams())
@@ -206,6 +208,18 @@ class RetainedEvidenceLanguageServerIntegrationTest {
             assertTrue(contentBuild.candidates.isNotEmpty())
             assertTrue(contentBuild.candidates.all { it.target == content.ref })
 
+            for (game in live) {
+                val selection = ActionContextSelection(ActionContextSubject(target = game.ref), opened.workspace)
+                val menu = value(server.actionContext(selection))
+                assertEquals(game.ref, menu.scope.preferredTarget)
+                val actions = menu.actions.associateBy { it.id }
+                for (id in gameActionIds + setOf("game.build", "game.results")) {
+                    val choices = actions.getValue(id).candidates
+                    assertTrue(choices.isNotEmpty(), id)
+                    assertTrue(choices.all { it.target == game.ref }, id)
+                }
+            }
+
             val projectSubject = ActionContextSubject(resource = root.toUri())
             val rootMenu = value(server.actionContext(ActionContextSelection(projectSubject, opened.workspace)))
             val build = rootMenu.actions.single { it.id == "game.build" }
@@ -219,6 +233,7 @@ class RetainedEvidenceLanguageServerIntegrationTest {
                     }
                 }
             }
+            assertEquals(reviewed, Files.readString(declaration))
         }
     }
 
