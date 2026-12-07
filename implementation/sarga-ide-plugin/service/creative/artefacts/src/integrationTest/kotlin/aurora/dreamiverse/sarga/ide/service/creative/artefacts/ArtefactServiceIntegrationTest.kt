@@ -8,6 +8,10 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationReceiptRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptOutput
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptOwner
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
@@ -80,7 +84,7 @@ class ArtefactServiceIntegrationTest {
                 SourceDialect.KOTLIN,
             )
         SargaSdkAdapter().use { adapter ->
-            val service = ArtefactService(success(adapter.bind(target)).artefacts)
+            val service = ArtefactService(success(adapter.bind(target)).artefacts, sdkReceipts = adapter)
             val query = ArtefactQuery(target, "sarga.artifact.uri", null, null, limit = 1)
             val first = success(service.browse(query))
             val next = checkNotNull(first.next)
@@ -100,6 +104,14 @@ class ArtefactServiceIntegrationTest {
             assertEquals(scoped.ref, preview.ref)
             assertEquals("Unreal map", preview.metadata["nativeKind"])
             assertEquals(preview.ref.identity, digest(Path.of(preview.ref.uri)))
+            val link = PresentationReceiptRef(
+                StoryboardReceiptOwner.SDK, workspace.root, checkNotNull(scoped.ref.receiptId), scoped.ref.identity,
+            )
+            val linked = success(service.openStoryboardReceipt(StoryboardReceiptQuery(workspace, link, target)))
+            val retained = (linked as StoryboardReceiptOutput.Sdk).artefact
+            assertEquals(link, retained.storyboardReceipt)
+            assertEquals(scoped.ref.uri, retained.uri)
+            assertEquals(scoped.ref.identity, retained.identity)
 
             val request = ArtefactProjectionQuery(scoped.ref, "nativeInventory", limit = 1)
             val projected = success(service.project(request))

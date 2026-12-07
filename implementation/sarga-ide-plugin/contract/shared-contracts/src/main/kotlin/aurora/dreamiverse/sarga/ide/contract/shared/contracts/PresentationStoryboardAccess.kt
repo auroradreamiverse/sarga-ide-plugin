@@ -1,13 +1,12 @@
 package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
 /** Workspace-scoped editorial operations and receipts from the standalone Presentation host. */
-interface PresentationStoryboardAccess : PresentationStoryboardCatalogue {
+interface PresentationStoryboardAccess : PresentationStoryboardCatalogue, PresentationReceiptAccess {
     fun resolveTimeline(query: PresentationTimelineQuery): Result<PresentationTimeline>
     fun openView(selection: PresentationViewSelection): Result<PresentationViewRef>
     fun controlPlayback(request: PresentationPlaybackRequest): Result<PresentationPlaybackSnapshot>
     fun exportPlan(selection: PresentationExportSelection): Result<PresentationExportPlan>
     fun export(review: PresentationExportReview): Operation<PresentationReceiptRef>
-    fun openReceipt(workspace: WorkspaceRef, ref: PresentationReceiptRef): Result<PresentationReceiptView>
     fun nativeBindings(board: PresentationBoardRef): Result<Map<String, BoardCutBinding>>
 }
 

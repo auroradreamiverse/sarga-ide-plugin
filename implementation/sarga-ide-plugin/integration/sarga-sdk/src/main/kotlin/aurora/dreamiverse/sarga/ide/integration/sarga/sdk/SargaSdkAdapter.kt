@@ -36,6 +36,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkPipelineAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkProjectAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkScaffoldAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkStoryboardReceiptAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SemanticContext
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
@@ -61,6 +62,7 @@ class SargaSdkAdapter(
     SdkRunAccess,
     SdkDebugAccess by SdkDebugRoute(sessions),
     SdkInspectionAccess,
+    SdkStoryboardReceiptAccess,
     AutoCloseable {
     private val scaffolds = SdkNativeScaffolds(sessions)
     private val presentationBindings = PresentationBindings()
@@ -74,7 +76,7 @@ class SargaSdkAdapter(
         presentationBindings.inspect(workspace)
 
     /** Reopens linked native output through the SDK's generic retained receipt API. */
-    fun openStoryboardSdkReceipt(target: TargetRef, ref: PresentationReceiptRef): Result<ArtefactRef> = presentationResult {
+    override fun openStoryboardSdkReceipt(target: TargetRef, ref: PresentationReceiptRef): Result<ArtefactRef> = presentationResult {
         require(ref.ownerKind == StoryboardReceiptOwner.SDK && ref.workspace == target.workspace.root)
         val saved = SdkSavedReceipts(sessions.open(target).presentationValue())
         val scope = checkNotNull(saved.scope(target)) { "Select the SDK target that produced the saved output." }
