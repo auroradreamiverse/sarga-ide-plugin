@@ -131,7 +131,8 @@ class PresentationDistribution:
             self._extract(payload, destination / "bundle")
 
         subprocess.run([str(java_home / "bin/jlink"), "--add-modules",
-                        "java.desktop,java.instrument,java.management,java.net.http,java.sql,"
+                        "java.desktop,java.instrument,java.management,java.naming,java.net.http,"
+                        "java.security.jgss,java.sql,"
                         "jdk.crypto.ec,jdk.httpserver,jdk.management,jdk.net,jdk.unsupported,jdk.zipfs",
                         "--strip-debug", "--no-header-files", "--no-man-pages", "--output", str(destination / "java")],
                        check=True)
