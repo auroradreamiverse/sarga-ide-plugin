@@ -174,6 +174,50 @@ internal class IntellijRetainedRuntimeReviewReplyTest : IntellijNativeReplyTestC
             assertEquals("The trace receipt does not identify a Sarga target.", failure?.message)
         }
 
+    fun testCaptureMetadataWithoutAnOwnerGenerationCannotBeClaimedByTheCurrentRun() =
+        rejectsMissingAttribution("ownerGeneration", observationField = true)
+
+    fun testCaptureMetadataWithoutTheNativeRunIdCannotBeClaimedByItsMatchingRole() = rejectsMissingAttribution("runId")
+
+    fun testCaptureMetadataWithoutTheRoleCannotAppearInASiblingRun() = rejectsMissingAttribution("roleId")
+
+    fun testCaptureMetadataWithoutTheExactDestinationCannotBeReusedOnTheCurrentHost() =
+        rejectsMissingAttribution("destinationId")
+
+    fun testCaptureMetadataWithoutTheBuildFingerprintCannotBeReusedAfterARebuild() =
+        rejectsMissingAttribution("buildFingerprint")
+
+    fun testCancellingTheSavedCapturePickerPreservesTheCurrentEvidenceTab() =
+        withEvidenceWindow { window ->
+            inventory(listOf(row(trace)))
+            val previous = window.contentManager.selectedContent
+            select("Sarga Runtime Inspection") { it.single() }
+            select("Saved Sarga Runtime Receipt", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(listOf("sarga-unreal-insights · captured-trace"), labels)
+                labels.single()
+            }
+            interact { controls.show(null, target, capture = false) }
+            assertSame(previous, window.contentManager.selectedContent)
+        }
+
+    private fun rejectsMissingAttribution(
+        field: String,
+        observationField: Boolean = false,
+    ) = withEvidenceWindow { window ->
+        val verified = row(ref("verified-current"), attributes = attribution())
+        val beforeUpgrade =
+            com.google.gson.JsonParser
+                .parseString(attribution())
+                .asJsonObject
+        val observation = beforeUpgrade.getAsJsonObject("observation")
+        val scope = if (observationField) observation else observation.getAsJsonObject("binding")
+        scope.remove(field)
+        val incomplete = row(ref("unscoped-retained"), attributes = beforeUpgrade.toString())
+        inventory(listOf(incomplete, verified))
+        interact { controls.showResults(run, evidence, project.service<IntellijScopedResults>()) }
+        assertEquals(listOf(verified.ref), displayed(window))
+    }
+
     private fun chooseEvidence(selected: ArtefactRef) {
         select("Sarga Runtime Inspection") { labels ->
             assertEquals(listOf("Saved evidence"), labels)

@@ -1,7 +1,11 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DestinationBuildQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeBuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
@@ -12,11 +16,14 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.execution.RunManager
+import com.intellij.execution.filters.TextConsoleBuilderFactory
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.roots.ModuleRootModificationUtil
+import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.util.ui.UIUtil
 import java.net.URI
@@ -212,6 +219,116 @@ internal class IntellijSavedSourceReplyTest : IntellijNativeReplyTestCase() {
             )
         }
 
+    fun testSavedAuthoredEntryCannotRunWhenTheEditorChangesDuringItsFinalReview() =
+        withFile { fixture ->
+            val editor = checkNotNull(FileEditorManager.getInstance(project).selectedTextEditor)
+            val document = editor.document
+            val original = document.text
+            fixture.ready()
+            val options = fixture.configuration.options.selection()
+            try {
+                val failure =
+                    withReview({ note ->
+                        if (note.startsWith("Run this Sarga selection?")) {
+                            WriteCommandAction.runWriteCommandAction(
+                                project,
+                            ) { document.insertString(0, "// Unsaved edit\n") }
+                        }
+                        Messages.YES
+                    }) { fixture.failure() }
+                assertEquals("The authored Sarga entry changed during review.", failure)
+                assertEquals(options, fixture.configuration.options.selection())
+            } finally {
+                WriteCommandAction.runWriteCommandAction(project) { document.setText(original) }
+                com.intellij.openapi.fileEditor.FileDocumentManager
+                    .getInstance()
+                    .saveDocument(document)
+            }
+        }
+
+    fun testSavedAuthoredEntryRejectsEveryChangedOrRemovedContextAfterItsApprovedReviews() =
+        withFile { fixture ->
+            val selected = fixture.context.actions.single()
+            val candidate = selected.candidates.single()
+            val problem =
+                Diagnostic("SOURCE_OWNER_CHANGED", "error", "Read the current source selection.", null, null, null)
+            val alternatives =
+                listOf(
+                    fixture.context.copy(actions = emptyList()),
+                    fixture.context.copy(actions = listOf(selected, selected)),
+                    fixture.context.copy(actions = listOf(selected.copy(diagnostic = problem))),
+                    fixture.context.copy(actions = listOf(selected.copy(candidates = emptyList()))),
+                    fixture.context.copy(
+                        actions = listOf(selected.copy(candidates = listOf(candidate.copy(diagnostic = problem)))),
+                    ),
+                    fixture.context.copy(
+                        actions = listOf(selected.copy(candidates = listOf(candidate.copy(role = "server")))),
+                    ),
+                    fixture.context.copy(scope = fixture.context.scope.copy(source = null)),
+                )
+            for (context in alternatives) {
+                fixture.ready()
+                nativeReply("actionContext", context, fixture::checkPosition)
+                val failure = withReview({ Messages.YES }) { fixture.failure() }
+                assertEquals("The SDK entry changed during review. Select it again before running.", failure)
+                assertNull(
+                    fixture.configuration.options
+                        .selection()
+                        .revisions,
+                )
+            }
+        }
+
+    fun testReopeningASavedAuthoredEntryPreservesItsExactSourceAndDoesNotMaskASdkLaunchError() =
+        withFile { fixture ->
+            val file = checkNotNull(VfsUtil.findFile(fixture.path, true))
+            FileEditorManager.getInstance(project).closeFile(file)
+            fixture.ready()
+            nativeReply("actionContext", fixture.context, fixture::checkPosition)
+            val problem =
+                Diagnostic("COURSE_ROLE_UNAVAILABLE", "error", "Review the prepared native entry.", null, null, null)
+            nativeReject("buildAndRun", problem) {
+                val build = decode<WorkflowInput<BuildRunRequest>>(it).input
+                assertEquals(fixture.target, build.build.target)
+                assertEquals("retired-desktop", build.build.destinationId)
+                assertEquals("retired-desktop", build.launch.destinationId)
+                assertEquals(":course-play", build.launch.entry)
+                assertEquals(listOf("client"), build.launch.roles)
+            }
+            val console = TextConsoleBuilderFactory.getInstance().createBuilder(project).console
+            try {
+                val failure =
+                    withReview({ Messages.YES }) {
+                        interact {
+                            runCatching {
+                                controls.execute(
+                                    fixture.configuration,
+                                    false,
+                                    console,
+                                )
+                            }.exceptionOrNull()
+                        }
+                    }
+                assertEquals(problem.description(), failure?.message)
+                assertEquals(file, FileEditorManager.getInstance(project).selectedFiles.single())
+                assertEquals(
+                    fixture.path.toUri(),
+                    fixture.configuration.options
+                        .selection()
+                        .binding
+                        ?.source
+                        ?.uri,
+                )
+                assertNotNull(
+                    fixture.configuration.options
+                        .selection()
+                        .revisions,
+                )
+            } finally {
+                Disposer.dispose(console)
+            }
+        }
+
     private fun withFile(exercise: (SourceFixture) -> Unit) {
         val original =
             environmentPath("SARGA_INTELLIJ_COURSE_PROJECT")
@@ -311,6 +428,53 @@ internal class IntellijSavedSourceReplyTest : IntellijNativeReplyTestCase() {
                 "openProject",
                 snapshot,
             ) { assertEquals(OpenProject(target.workspace.root), decode<OpenProject>(it)) }
+        }
+
+        fun ready() {
+            reopened()
+            nativeReply("actionContext", context, ::checkPosition)
+            val desktop =
+                RunDestination(
+                    "retired-desktop",
+                    "macos",
+                    "desktop",
+                    "15.0",
+                    "arm64",
+                    capabilities,
+                    launchFormats = listOf("unreal.game.archive"),
+                )
+            nativeRead("destinationOptions", listOf(desktop)) {
+                assertEquals(
+                    RunDestinationQuery(target, null, entry = ":course-play", role = "client"),
+                    decode<RunDestinationQuery>(it),
+                )
+            }
+            val action =
+                BuildAction(
+                    "unreal-package-course",
+                    "development",
+                    listOf("client"),
+                    "macos",
+                    "arm64",
+                    "desktop",
+                    "unreal",
+                    "build-r9",
+                    listOf("package"),
+                    emptyList(),
+                    "native-r9",
+                    NativeBuildAction(
+                        "unreal",
+                        "unreal-desktop",
+                        "client",
+                        "tool-r9",
+                        listOf(":course-play"),
+                        emptyList(),
+                    ),
+                )
+            configuration.options.buildAction = action.id
+            nativeRead("destinationBuildActions", listOf(action)) {
+                assertEquals(DestinationBuildQuery(target, desktop.id), decode<DestinationBuildQuery>(it))
+            }
         }
 
         fun failure(): String? =

@@ -6,6 +6,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
@@ -21,6 +24,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSlot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSource
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineStageDetails
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
@@ -28,11 +32,13 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionRe
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.UIUtil
@@ -656,6 +662,326 @@ internal class IntellijNativeCreativeReplyTest : IntellijNativeReplyTestCase() {
             assertEquals("The saved projection changed. Open Results again.", failure?.message)
             assertNull(window.contentManager.selectedContent)
         }
+
+    fun testEmptyPipelineResultDoesNotReplaceTheInspectedGraphWithAnEmptyEvidenceTab() =
+        withEvidenceWindow { window ->
+            queueStageGraph()
+            val empty = PipelineRun(graph, pipeline, emptyMap(), emptyList(), emptyList())
+            nativeReply("runPipeline", empty) {
+                val request = decode<WorkflowInput<PipelineRequest>>(it).input
+                assertNull(request.stageId)
+                assertEquals("pipeline.run", request.grant?.action)
+            }
+            withReview({ Messages.YES }) {
+                interact { creative.contextual(IntellijCreativeAction.PIPELINE_RUN, pipelineChoice()) }
+            }
+            assertTrue(evidenceText(window, registration.name).contains(graph.revision))
+            assertTrue(window.contentManager.contents.none { it.displayName == "Pipeline Evidence" })
+        }
+
+    fun testPipelineResultWithOnlyDiagnosticStillDisplaysTheResultsAndExactGraphOwner() =
+        withEvidenceWindow { window ->
+            queueStageGraph()
+            val issue =
+                Diagnostic("COOK_SKIPPED", "warning", "Course did not produce an updated asset.", null, null, null)
+            nativeReply("runPipeline", PipelineRun(graph, pipeline, emptyMap(), emptyList(), listOf(issue)))
+            withReview({ Messages.YES }) {
+                interact { creative.contextual(IntellijCreativeAction.PIPELINE_RUN, pipelineChoice()) }
+            }
+            val facts = evidenceText(window, "Pipeline Evidence")
+            assertTrue(facts.contains(issue.message))
+            assertTrue(facts.contains(pipeline.identity))
+        }
+
+    fun testPipelineResultWithOnlySavedEvidenceKeepsDifferentUnreceiptedOutputUris() =
+        withEvidenceWindow { window ->
+            queueStageGraph()
+            val transient = input.copy(receiptId = null, identity = "unretained-input")
+            val another = output.copy(receiptId = null, identity = "unretained-output")
+            val result = PipelineRun(graph, pipeline, emptyMap(), listOf(transient, another, transient), emptyList())
+            nativeReply("runPipeline", result)
+            withReview({ Messages.YES }) {
+                interact { creative.contextual(IntellijCreativeAction.PIPELINE_RUN, pipelineChoice()) }
+            }
+            val shown = evidenceText(window, "Pipeline Evidence")
+            assertEquals(1, shown.lines().count { it.endsWith(" · ${transient.uri}") })
+            assertEquals(1, shown.lines().count { it.endsWith(" · ${another.uri}") })
+        }
+
+    fun testPipelineResultWithoutOptionalStageReceiptsOrLineageKeepsTheReportedState() =
+        withEvidenceWindow { window ->
+            queueStageGraph()
+            val result =
+                PipelineRun(graph, pipeline, mapOf("project" to OperationPhase.REUSED), emptyList(), emptyList())
+            val earlier =
+                wireJson.toJsonTree(result).asJsonObject.apply {
+                    remove("receiptLineage")
+                    remove("stageReceipts")
+                }
+            nativeReply("runPipeline", earlier)
+            withReview({ Messages.YES }) {
+                interact { creative.contextual(IntellijCreativeAction.PIPELINE_RUN, pipelineChoice()) }
+            }
+            val shown = evidenceText(window, "Pipeline Evidence")
+            assertTrue(shown.contains("project"))
+            assertTrue(shown.contains("REUSED"))
+        }
+
+    fun testFailedPipelineWithNoSnapshotKeepsTheCurrentGraphAndPreservesTheSdkReason() =
+        withEvidenceWindow { window ->
+            queueStageGraph()
+            val failure = Diagnostic("COURSE_GRAPH_FAILED", "error", "Review the pipeline input.", null, null, null)
+            nativeReject("runPipeline", failure)
+            val actual =
+                withReview({ Messages.YES }) {
+                    interact {
+                        runCatching { creative.contextual(IntellijCreativeAction.PIPELINE_RUN, pipelineChoice()) }
+                            .exceptionOrNull()
+                            ?.message
+                    }
+                }
+            assertEquals(failure.description(), actual)
+            assertTrue(evidenceText(window, registration.name).contains(graph.revision))
+            assertTrue(window.contentManager.contents.none { it.displayName == "Pipeline Evidence" })
+        }
+
+    fun testPlanAndJvmProjectionChoicesReflectEachPublishedReceiptFormat() =
+        withEvidenceWindow { window ->
+            val known =
+                listOf(
+                    "compiled-plan" to listOf("Plan declarations"),
+                    "sarga-plan" to listOf("Plan declarations"),
+                    "sarga-plan-archive" to listOf("Plan declarations", "Public JVM API"),
+                    "jvm-class-archive" to listOf("Public JVM API"),
+                    "unreal.game.archive" to emptyList(),
+                )
+            val base = listOf("Native inventory", "Preview capabilities")
+            val previous = window.contentManager.selectedContent
+            for ((format, extras) in known) {
+                val receipt = row(output.copy(format = format))
+                select("Inspect Saved SDK Receipt", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                    assertEquals(extras + base, labels)
+                    labels.last()
+                }
+                interact { projection.open(receipt, emptyList()) }
+                assertSame(previous, window.contentManager.selectedContent)
+            }
+        }
+
+    fun testPackageProjectionReopensOnlyTheExactChosenRelatedOutput() =
+        withEvidenceWindow { window ->
+            val member = input.copy(uri = workspace.root.resolve("products/Course.app/"))
+            val packageRow = row(output.copy(format = "sarga-plan-archive")).copy(entries = listOf(input, member))
+            select("Inspect Saved SDK Receipt") { labels ->
+                assertEquals(
+                    listOf(
+                        "Plan declarations",
+                        "Public JVM API",
+                        "Open related package output",
+                        "Native inventory",
+                        "Preview capabilities",
+                    ),
+                    labels,
+                )
+                labels[2]
+            }
+            select("Related Package Output") { labels ->
+                assertEquals(2, labels.size)
+                labels.single { it.contains("Course.app") }
+            }
+            val contents = row(member, expectedInputs)
+            nativeReply("artefact", contents) { assertEquals(member, decode<ArtefactRef>(it)) }
+            interact { projection.open(packageRow, listOf(input, member)) }
+            assertEquals(IntellijEvidenceViews.describeReceipt(contents), evidenceText(window, member.format))
+        }
+
+    fun testClosingRelatedPackageOutputSelectionDoesNotOpenAnyAssetOrProject() =
+        withEvidenceWindow { window ->
+            val packageRow = row(output).copy(entries = listOf(input))
+            select("Inspect Saved SDK Receipt") { labels -> labels.single { it == "Open related package output" } }
+            select("Related Package Output", DialogWrapper.CANCEL_EXIT_CODE) { labels -> labels.single() }
+            val previous = window.contentManager.selectedContent
+            interact { projection.open(packageRow, listOf(input)) }
+            assertSame(previous, window.contentManager.selectedContent)
+        }
+
+    fun testSelectedLinkedAssetCanReviewOnlyTheExactReimportStageAndKeepsTheProducerReceipt() =
+        withEvidenceWindow { window ->
+            val linked = linkedAsset()
+            val runGraph = assetGraph(linked)
+            selectLinkedAsset(linked)
+            linkedGraph(runGraph)
+            select("Unreal Asset Stage") { choices ->
+                assertEquals(listOf("Reimport · Replace Beacon"), choices)
+                choices.single()
+            }
+            nativeReply(
+                "artefacts",
+                Page(
+                    listOf(
+                        row(linked.asset, linked.metadata),
+                        row(linked.asset.copy(identity = "superseded", receiptId = "older-beacon"), linked.metadata),
+                    ),
+                    null,
+                    "inventory-r9",
+                ),
+            ) {
+                assertEquals(ArtefactQuery(target, null, null, null), decode<ArtefactQuery>(it))
+            }
+            val reviews = mutableListOf<String>()
+            withReview({ note ->
+                reviews += note
+                if (note.startsWith("Run ")) Messages.NO else Messages.YES
+            }) { browseLinked() }
+            assertEquals(3, reviews.size)
+            val operation = reviews.last()
+            assertTrue(operation.contains("Run Reimport · Replace Beacon at ${runGraph.revision}?"))
+            assertTrue(operation.contains("prior · ${linked.asset.receiptId} · ${linked.asset.identity}"))
+            assertTrue(evidenceText(window, "Sarga Asset").contains(linked.asset.identity))
+        }
+
+    fun testAssetConversionCannotReplaceARecordedAssetWithAnOutputFromAnOlderPipelineGraph() =
+        withEvidenceWindow { window ->
+            val linked = linkedAsset()
+            val valid = assetGraph(linked)
+            val alternatives =
+                listOf(
+                    valid.copy(revision = "pipeline-r8"),
+                    valid.copy(inputRevision = null),
+                    valid.copy(nodes = emptyList()),
+                    valid.copy(
+                        nodes =
+                            valid.nodes.map { node ->
+                                node.copy(
+                                    sdkStage =
+                                        node.sdkStage?.let { stage ->
+                                            stage.copy(inputs = stage.inputs.map { slot -> slot.copy(version = 3) })
+                                        },
+                                )
+                            },
+                    ),
+                )
+            for (current in alternatives) {
+                selectLinkedAsset(linked)
+                linkedGraph(current)
+                val failure = linkedResult()
+                assertEquals("The selected receipt has no current Unreal import or reimport stage.", failure)
+                assertTrue(evidenceText(window, "Sarga Asset").contains(linked.asset.identity))
+            }
+        }
+
+    fun testReimportWithStaleInputDigestNeverFallsBackToAnotherReceiptForTheSameOutput() =
+        withEvidenceWindow {
+            val linked = linkedAsset()
+            val available = row(linked.asset.copy(identity = "replacement"), linked.metadata)
+            selectLinkedAsset(linked)
+            linkedGraph(assetGraph(linked))
+            select("Unreal Asset Stage") { it.single() }
+            nativeReply("artefacts", Page(listOf(available), null, "inventory-r9"))
+            val failure = linkedResult()
+            assertEquals("The saved input for prior changed. Review the current pipeline.", failure)
+        }
+
+    fun testLinkedAssetCanDismissTheStageWithoutChoosingItsInputsOrRequestingOperations() =
+        withEvidenceWindow { window ->
+            val linked = linkedAsset()
+            selectLinkedAsset(linked)
+            linkedGraph(assetGraph(linked))
+            select("Unreal Asset Stage", DialogWrapper.CANCEL_EXIT_CODE) { it.single() }
+            withReview({ Messages.YES }) { browseLinked() }
+            assertTrue(evidenceText(window, "Sarga Asset").contains(linked.asset.identity))
+        }
+
+    fun testLinkedAssetMetadataKeepsTheReadOnlySummaryWhenTheRegistrationIsNoLongerOffered() =
+        withEvidenceWindow { window ->
+            val linked = linkedAsset()
+            for (offered in listOf(
+                emptyList(),
+                listOf(registration.copy(id = "different-pipeline")),
+                listOf(registration.copy(ref = null)),
+                listOf(registration, registration.copy(revision = "another-revision")),
+            )) {
+                selectLinkedAsset(linked)
+                nativeReply("pipelines", Page(offered, null, "catalogue-r9"))
+                assertEquals("The current SDK cannot find the asset’s declared pipeline.", linkedResult())
+                assertTrue(evidenceText(window, "Sarga Asset").contains(linked.asset.identity))
+            }
+        }
+
+    private fun linkedResult(): String? {
+        val restore = TestDialogManager.setTestInputDialog { "Beacon" }
+        return try {
+            withReview({ Messages.YES }) {
+                interact { runCatching { creative.asset(null, convert = true) }.exceptionOrNull()?.message }
+            }
+        } finally {
+            TestDialogManager.setTestInputDialog(restore)
+        }
+    }
+
+    private fun browseLinked() {
+        val restore = TestDialogManager.setTestInputDialog { "Beacon" }
+        try {
+            interact { creative.asset(null, convert = true) }
+        } finally {
+            TestDialogManager.setTestInputDialog(restore)
+        }
+    }
+
+    private fun linkedAsset() =
+        AssetView(
+            output,
+            emptyList(),
+            emptyList(),
+            emptyList(),
+            emptyList(),
+            emptyList(),
+            metadata =
+                mapOf(
+                    "name" to "Beacon",
+                    "availability" to "current",
+                    "pipelineRef" to registration.id,
+                    "workflowGraphRevision" to graph.revision,
+                    "stageId" to "import",
+                    "workflowOutputId" to "asset",
+                    "formatVersion" to "1",
+                ),
+        )
+
+    private fun assetGraph(linked: AssetView): PipelineGraph {
+        val original = checkNotNull(graph.nodes.last().sdkStage)
+        val slot = PipelineSlot("prior", linked.asset.format, 1, "single", PipelineProducer("stage", "import", "asset"))
+        val stage =
+            graph.nodes.last().copy(
+                id = "reimport",
+                label = "Replace Beacon",
+                sdkStage = original.copy(operation = "sarga.unreal.asset-reimport", inputs = listOf(slot)),
+            )
+        return graph.copy(nodes = graph.nodes + stage)
+    }
+
+    private fun selectLinkedAsset(linked: AssetView) {
+        val capability = CapabilitySet(emptySet(), emptyMap(), "registered")
+        val model = TargetModel(target, listOf(workspace.root), emptyList(), emptyList(), emptyList(), capability)
+        nativeRead("openProject", ProjectSnapshot(workspace, target.dialect, listOf(model), target, emptyList()))
+        nativeReply("assets", Page(listOf(linked), null, "catalogue-r9")) {
+            assertEquals(AssetQuery(target, "Beacon", null, null, null), decode<AssetQuery>(it))
+        }
+        select("Sarga Asset") { labels ->
+            assertEquals(listOf("Beacon · current · ${linked.asset.uri}"), labels)
+            labels.single()
+        }
+        nativeReply("asset", linked) { assertEquals(linked.asset, decode<ArtefactRef>(it)) }
+    }
+
+    private fun linkedGraph(value: PipelineGraph) {
+        nativeReply("pipelines", Page(listOf(registration), null, "catalogue-r9")) {
+            val request = it.asJsonObject
+            assertEquals(target, decode<TargetRef>(request.get("target")))
+            assertEquals(registration.id, request.get("term").asString)
+        }
+        queueStageGraph(value)
+    }
 
     private fun queueStageGraph(returned: PipelineGraph = graph) {
         nativeReply("pipelineGraph", returned) { payload ->

@@ -2,18 +2,23 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DestinationBuildQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchArtefact
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeBuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.execution.ui.RunContentDescriptor
@@ -21,10 +26,11 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import java.net.URI
+import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 
 internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() {
-    private val controls get() = project.service<IntellijRunDebugViews>()
+    private val controls by lazy { IntellijRunDebugViews(project) }
     private val workspace = WorkspaceRef("course", URI("file:///course/"), 9)
     private val target = TargetRef(workspace, ":course", "course", "sdk", "graph-r9", SourceDialect.KOTLIN)
     private val caps = CapabilitySet(emptySet(), emptyMap(), "registered")
@@ -217,6 +223,122 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
         }
         invoke(IntellijExecutionAction.LOGS, picked)
         assertEquals(listOf("Sarga logs · client · desktop-packaged"), consoles.map { it.displayName })
+    }
+
+    fun testStandaloneRunFromTheProjectUsesItsOwnActiveTargetAndSelectedDestination() {
+        val consoles = capture()
+        currentProject()
+        standaloneOptions()
+        nativeExchange("buildAndRun") {
+            val request = decode<WorkflowInput<BuildRunRequest>>(it).input
+            checkRun(request)
+            CompletableFuture.completedFuture(reply(session(request, listOf(run))))
+        }
+        withReview({ Messages.YES }) { interact { controls.buildAndRun(null, false) } }
+        assertEquals(listOf(run), controls.activeRuns(target))
+        assertEquals(listOf("Build and run course"), consoles.map { it.displayName })
+    }
+
+    fun testStandaloneDebugBeforeStartOnlyReviewsAnExactLaunchableProduct() {
+        val consoles = capture()
+        currentProject()
+        select("Sarga Debugger Startup") { labels -> labels.single { it == DebugStartup.STOP_BEFORE_START.label } }
+        nativeRead("buildActions", listOf(build)) { assertEquals(target, decode<TargetRef>(it)) }
+        select("Sarga Build Action") { labels -> labels.first() }
+        val playable =
+            receipt.copy(
+                launch = LaunchArtefact(listOf(":course-play"), listOf("client"), build.variant, build.profile),
+            )
+        nativeExchange("build") {
+            val request = decode<WorkflowInput<BuildRequest>>(it).input
+            assertEquals(target, request.target)
+            assertEquals(build, request.declaredAction)
+            assertNull(request.destinationId)
+            CompletableFuture.completedFuture(
+                reply(BuildOutput(request, playable, listOf(playable), false, emptyList())),
+            )
+        }
+        nativeRead("destinationOptions", listOf(destination)) {
+            assertEquals(
+                RunDestinationQuery(target, playable, entry = ":course-play", role = "client"),
+                decode<RunDestinationQuery>(it),
+            )
+        }
+        select("Sarga Run Destination") { labels -> labels.single().also { assertTrue(it.startsWith(destination.id)) } }
+        val approvals = mutableListOf<String>()
+        withReview({ note ->
+            approvals += note
+            if (note.startsWith("Stop before game starts?")) Messages.NO else Messages.YES
+        }) { interact { controls.buildAndRun(null, true) } }
+        assertEquals(3, approvals.size)
+        assertTrue(approvals.last().contains(playable.identity))
+        assertTrue(approvals.last().contains(":course-play"))
+        assertTrue(controls.activeRuns(target).isEmpty())
+        assertEquals(listOf("Build course"), consoles.map { it.displayName })
+    }
+
+    fun testStandaloneDebugAfterStartupPreservesTheExactAdmissionFailureWithoutAttaching() {
+        val consoles = capture()
+        currentProject()
+        select("Sarga Debugger Startup") { labels -> labels.single { it == DebugStartup.ATTACH_AFTER_START.label } }
+        standaloneOptions()
+        val failure = Diagnostic("RUN_NOT_ADMITTED", "error", "Review the prepared desktop target.", null, null, null)
+        nativeReject("buildAndRun", failure) {
+            val request = decode<WorkflowInput<BuildRunRequest>>(it).input
+            checkRun(request)
+            assertEquals(DebugStartup.ATTACH_AFTER_START.id, request.debugGrant?.action)
+        }
+        val error =
+            withReview({ Messages.YES }) {
+                interact { runCatching { controls.buildAndRun(null, true) }.exceptionOrNull() }
+            }
+        assertEquals(failure.description(), error?.message)
+        assertEquals(listOf("Start Sarga Game for Debugging"), consoles.map { it.displayName })
+        assertTrue(controls.activeRuns(target).isEmpty())
+    }
+
+    fun testStandaloneInspectionWhenNoRunIsActiveUsesTheExactSelectedTargetAndRetainedOnlyMode() {
+        currentProject()
+        select("Sarga Runtime Inspection", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            assertEquals(listOf("Saved evidence"), labels)
+            labels.single()
+        }
+        interact { controls.inspect(null, capture = false) }
+    }
+
+    fun testStandaloneInspectionCanCancelTargetSelectionWithoutQueryingRuntimeEvidence() {
+        currentProject(active = false)
+        select("Sarga Target", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels -> labels.single() }
+        interact { controls.inspect(null, capture = false) }
+    }
+
+    private fun currentProject(active: Boolean = true) {
+        val model = TargetModel(target, listOf(workspace.root), emptyList(), emptyList(), emptyList(), caps)
+        nativeRead(
+            "openProject",
+            ProjectSnapshot(
+                workspace,
+                target.dialect,
+                listOf(model),
+                target.takeIf {
+                    active
+                },
+                emptyList(),
+            ),
+        ) {
+            assertEquals(OpenProject(Path.of(checkNotNull(project.basePath)).toUri()), decode<OpenProject>(it))
+        }
+    }
+
+    private fun standaloneOptions() {
+        nativeRead("destinationOptions", listOf(destination)) {
+            assertEquals(RunDestinationQuery(target, null), decode<RunDestinationQuery>(it))
+        }
+        select("Sarga Run Destination") { labels -> labels.single().also { assertTrue(it.startsWith(destination.id)) } }
+        nativeRead("destinationBuildActions", listOf(build)) {
+            assertEquals(DestinationBuildQuery(target, destination.id), decode<DestinationBuildQuery>(it))
+        }
+        select("Sarga Build Action") { labels -> labels.single() }
     }
 
     private fun session(

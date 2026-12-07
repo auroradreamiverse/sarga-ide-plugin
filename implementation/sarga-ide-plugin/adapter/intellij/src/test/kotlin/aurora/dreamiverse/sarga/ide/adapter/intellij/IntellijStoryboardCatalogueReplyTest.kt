@@ -15,10 +15,13 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.openapi.components.service
+import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.wm.ToolWindow
+import com.intellij.testFramework.LightVirtualFile
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.UIUtil
 import java.net.URI
+import java.nio.file.Files
 import javax.swing.tree.DefaultMutableTreeNode
 
 internal class IntellijStoryboardCatalogueReplyTest : IntellijNativeReplyTestCase() {
@@ -234,6 +237,146 @@ internal class IntellijStoryboardCatalogueReplyTest : IntellijNativeReplyTestCas
                 assertEquals(first.title, window.title())
             }
         }
+
+    fun testBoardWithoutOptionalEditorialAndPlaybackFieldsStillShowsItsAuthoredShotAndReadableResults() =
+        withEvidenceWindow { window ->
+            val olderPayload =
+                wireJson.toJsonTree(board).asJsonObject.apply {
+                    listOf(
+                        "groups",
+                        "diagnostics",
+                        "savedPreviews",
+                        "timing",
+                        "thumbnail",
+                        "description",
+                    ).forEach(::remove)
+                    getAsJsonArray("shots").map { it.asJsonObject }.forEach { shot ->
+                        listOf(
+                            "notes",
+                            "dialogueLinkIds",
+                            "cueTiming",
+                            "resolvedCues",
+                            "savedPreviews",
+                        ).forEach(shot::remove)
+                    }
+                }
+            nativeReply("storyboard", olderPayload) { assertEquals(ref, decode<ArtefactRef>(it)) }
+            interact { controls.open(ref, first.id) }
+            val selected = item(window)
+            assertEquals(first.title, window.title())
+            assertTrue(selected.details.contains("Reading order ${first.position}"))
+            assertTrue(selected.details.contains("Source · $authored"))
+            assertFalse("View Timeline" in selected.actions)
+            assertFalse("Preview Saved Media" in selected.actions)
+            nativeReply("storyboard", olderPayload) { assertEquals(ref, decode<ArtefactRef>(it)) }
+            interact { selected.actions.getValue("View Results")() }
+            assertEquals("Storyboard Results", window.title())
+            val notes = evidenceText(window, "Storyboard Results")
+            assertTrue(notes.contains("Revision · ${board.revision}"))
+            assertTrue(notes.contains("Entry · ${first.id}"))
+        }
+
+    fun testStoryboardGalleryPreservesReadOnlyBoardWithoutAnInventedTargetAndOmitsRemoteSourceAction() =
+        withEvidenceWindow { window ->
+            val external = URI("https://course.invalid/Arrival.sarga")
+            val ownerless = ref.copy(target = null, source = span.copy(uri = external))
+            val record =
+                board.copy(
+                    board = ownerless,
+                    sdkIdentity = identity.copy(source = external),
+                    shots = listOf(first.copy(source = null)),
+                )
+            gallery(listOf(record))
+            interact { controls.gallery(workspace) }
+            val outline = (tree(window).model.root as DefaultMutableTreeNode).userObject as IntellijStoryboardItem
+            val choice = outline.children.single()
+            assertEquals("Arrival · typed", choice.label)
+            assertFalse(choice.details.contains("Owner ·"))
+            opened(record)
+            interact { choice.actions.getValue("Open Storyboard")() }
+            val current = item(window)
+            assertFalse("Open Source" in current.actions)
+            opened(record)
+            interact { current.actions.getValue("View Results")() }
+            assertTrue(evidenceText(window, "Storyboard Results").contains("Entry · Whole board"))
+        }
+
+    fun testLinkedStoryboardOutputLabelsUseTheExactFileNameOrTheProviderFormatForAnOpaqueReceipt() =
+        withEvidenceWindow { window ->
+            val outputs =
+                listOf(
+                    receipt("images/beacon.png", "beacon-digest").copy(format = "png"),
+                    receipt("clips/sequence/", "arrival-digest"),
+                    receipt("log", "log-digest").copy(uri = URI("sarga:production-log"), format = "log"),
+                    receipt("empty", "damaged-localizer").copy(uri = URI("file:///"), format = "unreal.archive"),
+                )
+            val value = board.copy(outputs = outputs)
+            opened(value)
+            interact { controls.open(ref) }
+            val rows = item(window).children.takeLast(outputs.size)
+            assertEquals(listOf("beacon.png", "sequence", "log", "unreal.archive"), rows.map { it.label })
+            assertEquals(listOf(outputs.first(), null, null, null), rows.map { it.cover })
+            assertTrue(rows.all { it.details.contains("Entry  Whole board") })
+        }
+
+    fun testGalleryPagingRejectsARepeatedCursorOrAChangedCatalogueRevisionBeforePublishingAView() =
+        withEvidenceWindow { window ->
+            val previous = window.contentManager.selectedContent
+            for ((revision, next, message) in listOf(
+                Triple("project-r10", null, "The storyboard catalogue changed. Open the gallery again."),
+                Triple("project-r9", "later", "Sarga repeated a storyboard catalogue page."),
+            )) {
+                nativeReply(
+                    "projectStoryboards",
+                    IntellijProjectViewPage(listOf(board), "later", "project-r9", emptyList()),
+                ) {
+                    assertEquals(IntellijProjectViewQuery(workspace), decode<IntellijProjectViewQuery>(it))
+                }
+                nativeReply(
+                    "projectStoryboards",
+                    IntellijProjectViewPage(
+                        emptyList<StoryboardView>(),
+                        next,
+                        revision,
+                        emptyList(),
+                    ),
+                ) {
+                    assertEquals(
+                        IntellijProjectViewQuery(workspace, cursor = "later"),
+                        decode<IntellijProjectViewQuery>(it),
+                    )
+                }
+                val failure = interact { runCatching { controls.gallery(workspace) }.exceptionOrNull() }
+                assertEquals(message, failure?.message)
+                assertSame(previous, window.contentManager.selectedContent)
+            }
+        }
+
+    fun testAuthoredStoryboardFileActionRecognizesOnlyLocalSavedFilesInStoryboardDirectories() {
+        val root = Files.createTempDirectory("sarga-storyboard-source-kinds-").toRealPath()
+        try {
+            val authored = Files.createDirectories(root.resolve("StoryBoards").resolve("Episode1"))
+            val ordinary = Files.createDirectory(root.resolve("StoryboardsArchive"))
+            val candidates =
+                listOf(
+                    authored.resolve("Arrival.SARGA") to true,
+                    authored.resolve("Departure.JSON") to true,
+                    authored.resolve("Preview.MP4") to false,
+                    ordinary.resolve("Arrival.sarga") to false,
+                    root.resolve("Arrival.sarga") to false,
+                )
+            for ((path, expected) in candidates) {
+                val file = checkNotNull(VfsUtil.findFile(Files.writeString(path, "Arrival"), true))
+                assertEquals(path.toString(), expected, IntellijStoryboards.supportsSource(file))
+            }
+            val directory =
+                checkNotNull(VfsUtil.findFile(Files.createDirectory(authored.resolve("Folder.sarga")), true))
+            assertFalse(IntellijStoryboards.supportsSource(directory))
+            assertFalse(IntellijStoryboards.supportsSource(LightVirtualFile("Arrival.sarga")))
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
 
     private fun gallery(
         boards: List<StoryboardView>,
