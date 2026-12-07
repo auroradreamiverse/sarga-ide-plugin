@@ -478,6 +478,67 @@ class StandalonePresentationIntegrationTest {
     }
 
     @Test
+    fun keepsOtherWorkspacesRunningWhenAWorkspaceLockBecomesInvalid() {
+        val project = workshop()
+        val release = application(project)
+        val otherDirectory = Files.createDirectory(temp.resolve("other-workspace"))
+        val sameIdElsewhere = project.copy(root = otherDirectory.toUri())
+        val sameDirectoryOtherId = project.copy(id = "arrival-second-window")
+        val lock = Path.of(project.root).resolve("gradle/presentation.lock.json")
+        writeLock(project, release.selection)
+        writeLock(sameIdElsewhere, release.selection)
+
+        PresentationBindings(resolveRelease = { pin ->
+            if (pin == release.selection) Result.success(release) else missingRelease(pin)
+        }).use { binding ->
+            val first = binding.open(project).verified()
+            val elsewhere = binding.open(sameIdElsewhere).verified()
+            val otherWindow = binding.open(sameDirectoryOtherId).verified()
+
+            Files.writeString(lock, "{}")
+            assertEquals("PRESENTATION_PIN_INVALID", binding.inspect(project).failureCode())
+            assertEquals("PRESENTATION_PIN_INVALID", binding.open(project).failureCode())
+            assertFalse(first.isAlive)
+            assertTrue(otherWindow.isAlive)
+            assertTrue(elsewhere.isAlive)
+            assertEquals(elsewhere.ref, binding.open(sameIdElsewhere).verified().ref)
+
+            writeLock(project, release.selection)
+            val reopened = binding.open(project).verified()
+            assertNotEquals(first.ref.hostGeneration, reopened.ref.hostGeneration)
+            assertEquals("OWNER_EXPIRED", binding.bound(first.ref).failureCode())
+            assertEquals(otherWindow.ref, binding.open(sameDirectoryOtherId).verified().ref)
+        }
+    }
+
+    @Test
+    fun rejectsADamagedInstallReceiptAndReportsTheLockedReleaseAsMissingAfterRemoval() {
+        val project = workshop()
+        val release = application(project)
+        writeLock(project, release.selection)
+        val store = temp.resolve("presentation-store")
+        val selected =
+            store
+                .resolve(
+                    "releases",
+                ).resolve(release.selection.version)
+                .resolve(release.selection.manifestDigest)
+        val receipt = Files.createDirectories(selected).resolve("presentation-install.json")
+        Files.writeString(receipt, "{")
+        val installer = PresentationInstallation(mapOf("SARGA_PRESENTATION_HOME" to store.toString()))
+
+        PresentationBindings(installer).use { binding ->
+            assertEquals("PRESENTATION_PIN_INVALID", binding.inspect(project).failureCode())
+            assertEquals("PRESENTATION_PIN_INVALID", binding.open(project).failureCode())
+            Files.delete(receipt)
+            val facts = binding.inspect(project).verified()
+            assertEquals(release.selection.manifestDigest, facts.manifestDigest)
+            assertFalse(facts.available)
+            assertEquals("PRESENTATION_PIN_NOT_INSTALLED", binding.open(project).failureCode())
+        }
+    }
+
+    @Test
     fun routesStaticViewsAndExactBoardBindingsThroughTheStandaloneHost() {
         val project = workshop()
         val root = Path.of(project.root).resolve("src/main/storyboards")
@@ -524,6 +585,47 @@ class StandalonePresentationIntegrationTest {
             assertEquals(
                 "PRESENTATION_RESPONSE_INVALID",
                 route.nativeBindings(exactPanel.copy(sourceDigest = "f".repeat(64))).failureCode(),
+            )
+        }
+    }
+
+    @Test
+    fun keepsTimelineContinuationBoundToTheSameAuthoredWindow() {
+        val project = workshop()
+        val document = Path.of(project.root).resolve("src/main/storyboards/arrival/storyboard.yaml")
+        val panels = (1..55).map { "panel-$it" }
+        val entries = panels.joinToString("\n") { "  - {id: $it, caption: Arrival $it}" }
+        val holds = panels.joinToString("\n") { "    - {panel: $it, seconds: \"1/240\"}" }
+        Files.writeString(
+            document,
+            "schemaVersion: 3\nmetadata: {id: arrival}\npanels:\n$entries\n" +
+                "timing:\n  mode: timed\n  ticksPerSecond: 240\n  holds:\n$holds\n",
+        )
+
+        isolatedBindings(project).use { binding ->
+            val route = RoutedPresentationStoryboards(binding)
+            val opened = route.open(boards(route, project)).verified()
+            val timing = checkNotNull(opened.presentationTiming)
+            val window = StoryboardTickRange(0, 55)
+            val first = route.resolveTimeline(PresentationTimelineQuery(timing, window)).verified()
+            val cursor = checkNotNull(first.items.next)
+            val next = route.resolveTimeline(PresentationTimelineQuery(timing, window, cursor)).verified()
+
+            assertEquals(50, first.items.items.size)
+            assertEquals(5, next.items.items.size)
+            assertEquals(null, next.items.next)
+            assertEquals(first.timelineDigest, next.timelineDigest)
+            assertEquals(first.items.revision, next.items.revision)
+            assertEquals(window, next.window)
+            val kept =
+                (first.items.items + next.items.items).map {
+                    (it as PresentationTimelineItem.Entry).entryId
+                }
+            assertEquals(panels, kept)
+            val otherWindow = StoryboardTickRange(1, 55)
+            assertEquals(
+                "CURSOR_EXPIRED",
+                route.resolveTimeline(PresentationTimelineQuery(timing, otherWindow, cursor)).failureCode(),
             )
         }
     }

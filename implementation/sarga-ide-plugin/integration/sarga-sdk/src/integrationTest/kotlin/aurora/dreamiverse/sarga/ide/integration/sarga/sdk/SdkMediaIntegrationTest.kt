@@ -3,14 +3,18 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationReceiptRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaFrame
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkArtefactAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkMediaAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptOwner
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -139,17 +143,9 @@ class SdkMediaIntegrationTest {
     @EnabledIfEnvironmentVariable(named = "SARGA_BLENDER_RENDER_SOURCE_RECEIPT", matches = ".+")
     fun rejectsRangeRenderingWithoutReviewOfTheSavedBlenderScene() {
         val target = blenderTarget("blender-scene-review")
-        val receiptId = checkNotNull(System.getenv("SARGA_BLENDER_RENDER_SOURCE_RECEIPT"))
         SargaSdkAdapter().use { adapter ->
             val providers = courseValue(adapter.bind(target))
-            val saved = ArtefactQuery(target, "sarga.blender.native-asset-bundle", null, null)
-            val scene = courseValue(providers.artefacts.browse(saved)).items.single { it.ref.receiptId == receiptId }
-            val grant = ActionGrant(target.workspace, "media.render", true, target.graphFingerprint, "reviewed scene")
-            val request = MediaRequest(target, scene.ref, "beauty", 0, 0, null, grant)
-
-            val opened = courseValue(providers.artefacts.open(scene.ref))
-            val graphRevision = opened.metadata.getValue("workflowGraphRevision")
-            verifyRangeDiscovery(providers.media, request, graphRevision)
+            val request = blenderRenderRequest(target, savedBlenderScene(providers.artefacts, target))
             val reversed = sdkTerminal(providers.media.render(request.copy(firstFrame = 1))) as Result.Failure
             assertEquals("media.range", reversed.diagnostics.single().code)
             val unreviewed =
@@ -160,6 +156,23 @@ class SdkMediaIntegrationTest {
             assertEquals(OperationPhase.FAILED, unreviewed.phase)
             assertEquals("media.render-settings", (unreviewed.terminal as Result.Failure).diagnostics.single().code)
             assertTrue(unreviewed.outputs.isEmpty())
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_BLENDER_RENDER_PROJECT", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_BLENDER_RENDER_SOURCE_RECEIPT", matches = ".+")
+    fun discoversAndReviewsTheExactSavedBlenderRenderRange() {
+        val target = blenderTarget("blender-range-review")
+        SargaSdkAdapter().use { adapter ->
+            val providers = courseValue(adapter.bind(target))
+            val scene = savedBlenderScene(providers.artefacts, target)
+            val opened = courseValue(providers.artefacts.open(scene))
+            verifyRangeDiscovery(
+                providers.media,
+                blenderRenderRequest(target, scene),
+                opened.metadata.getValue("workflowGraphRevision"),
+            )
         }
     }
 
@@ -176,6 +189,14 @@ class SdkMediaIntegrationTest {
                 courseValue(
                     providers.artefacts.browse(query),
                 ).items.single { it.ref.receiptId == receiptId }.ref
+            val link =
+                PresentationReceiptRef(StoryboardReceiptOwner.SDK, target.workspace.root, receiptId, source.identity)
+            val saved = courseValue(adapter.openStoryboardSdkReceipt(target, link))
+            assertEquals(source, saved)
+            val otherDigest = if (link.digest.startsWith("0")) "1".repeat(64) else "0".repeat(64)
+            val inventory = providers.artefacts.open(source.copy(identity = otherDigest)) as Result.Failure
+            val rejected = adapter.openStoryboardSdkReceipt(target, link.copy(digest = otherDigest)) as Result.Failure
+            assertEquals(inventory.diagnostics.map { it.code }, rejected.diagnostics.map { it.code })
             val frame = SavedMediaFrame("main", "sarga.blender.render-tool", 0, "main")
             val request = MediaRequest(target, source, null, null, null, null, null, savedFrame = frame)
             val view = courseValue(providers.media.preview(request))
@@ -232,7 +253,7 @@ class SdkMediaIntegrationTest {
 
             is Result.Failure -> {
                 val diagnostic = options.diagnostics.single()
-                assertTrue("eaa2383971fc" in request.target.sdk, diagnostic.message)
+                assertTrue("eaa2383971fc" in request.target.sdk, "${diagnostic.code}: ${diagnostic.message}")
                 assertEquals("RENDER_OPTIONS_UNAVAILABLE", diagnostic.code)
                 assertTrue(
                     diagnostic.message == "Render discovery cannot publish progress." ||
@@ -241,6 +262,23 @@ class SdkMediaIntegrationTest {
                 )
             }
         }
+    }
+
+    private fun savedBlenderScene(
+        artefacts: SdkArtefactAccess,
+        target: TargetRef,
+    ): ArtefactRef {
+        val receiptId = checkNotNull(System.getenv("SARGA_BLENDER_RENDER_SOURCE_RECEIPT"))
+        val saved = ArtefactQuery(target, "sarga.blender.native-asset-bundle", null, null)
+        return courseValue(artefacts.browse(saved)).items.single { it.ref.receiptId == receiptId }.ref
+    }
+
+    private fun blenderRenderRequest(
+        target: TargetRef,
+        scene: ArtefactRef,
+    ): MediaRequest {
+        val grant = ActionGrant(target.workspace, "media.render", true, target.graphFingerprint, "reviewed scene")
+        return MediaRequest(target, scene, "beauty", 0, 0, null, grant)
     }
 
     private fun blenderTarget(id: String): TargetRef {
