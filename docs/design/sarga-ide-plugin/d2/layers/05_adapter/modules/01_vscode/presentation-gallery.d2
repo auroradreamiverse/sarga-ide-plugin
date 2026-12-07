@@ -1,0 +1,21 @@
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+classes: {
+  internal: {style: {fill: "#dce8ff"; stroke: "#435d77"; border-radius: 12; font-size: 15}}
+  presentation: {style: {fill: "#d4f1e7"; stroke: "#45836c"; border-radius: 12; font-size: 15}}
+  native: {style: {fill: "#f0e9fb"; stroke: "#805ba4"; border-radius: 12; font-size: 15}}
+}
+
+workflow: "VsCodeCreativeViews\nWorkspace catalogue and current board selection" {class: internal}
+rpc: "SargaRequests\nRequest scoped view through shared server" {class: internal}
+host: "Presentation host\nVerified lease, viewer, clock and audio" {class: presentation}
+bridge: "VsCodePresentationView\nAdmit origin and release view on close" {class: internal}
+surface: "ReadOnlyViews\nNative gallery and embedded view" {class: internal}
+browser: "External browser\nSame leased Presentation view" {class: presentation}
+workflow -> rpc: "Select qualified board or entry"
+rpc -> host: "Open scoped Presentation view"
+host -> bridge: "Return verified lease"
+bridge -> surface: "Embed when available"
+bridge -> browser: "Fallback"
+bridge -> rpc: "Close view"

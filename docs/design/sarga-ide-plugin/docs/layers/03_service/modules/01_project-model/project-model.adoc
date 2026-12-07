@@ -112,6 +112,12 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACEcAAAe0CAIAAAA2sHk0AAAABmJ
 . Publish the successful result as one snapshot. Preserve the declared module roots and repin the active target if it still exists. On failure retain the declared snapshot and report the Gradle diagnostic in the initiating action.
 . Closing the workspace cancels its pending import and releases the provider connections. Reopening assigns a new workspace ID.
 
+=== Open a Presentation-only workspace
+
+Register an opened workspace with an eligible Presentation catalogue or lock even if no Sarga target is declared. Preserve the canonical root and workspace revision used by the language server. Expose workspace-level Presentation availability independently of the Sarga project model and its dialect, target and native toolchain. A native action resolves a current linked SDK target only when the user requests it.
+
+Close and invalidate the Presentation binding with the workspace. Its exact pin remains separate from the SDK revision and the Gradle graph.
+
 == Project dialect changes
 
 A project settings refresh publishes one project snapshot for the new dialect. Invalidate previous analysis, completion, highlighting and edit results for the project. Notify both host adapters so open documents rebind to the new grammar. A target selection within the same project refreshes target capabilities and visible symbols while retaining the project dialect. Report unresolved settings through the project model and defer dialect-specific suggestions until the settings resolve.

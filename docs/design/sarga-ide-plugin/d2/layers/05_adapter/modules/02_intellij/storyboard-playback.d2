@@ -1,63 +1,19 @@
-# Embedded storyboard playback
 vars: {d2-config: {layout-engine: elk; pad: 26}}
 style.fill: "#f8faff"
 direction: down
-
-board: "IntellijStoryboards" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
-  "- openPlayback(board, shot, chooseMedia)": ""
-  "+ contextual(action, scope, choice)": ""
+classes: {
+  internal: {style: {fill: "#dce8ff"; stroke: "#435d77"; border-radius: 12; font-size: 15}}
+  presentation: {style: {fill: "#d4f1e7"; stroke: "#45836c"; border-radius: 12; font-size: 15}}
+  native: {style: {fill: "#f0e9fb"; stroke: "#805ba4"; border-radius: 12; font-size: 15}}
 }
 
-playback: "IntellijStoryboardPlayback and IntellijStoryboardAttachment" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
-  "+ open(board, shot, chooseMedia)": ""
-  "+ attachments(board, shot)": ""
-  "- frameTrack(base, evidence, view)": ""
-  "+ source, evidence": ""
-}
-
-media: "IntellijMediaViews and IntellijStoryboardFrameSource" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
-  "+ savedStoryboardMedia(base)": ""
-  "+ savedStoryboardFrame(track, position)": ""
-  "+ verifiedStoryboardFile(ref)": ""
-  "+ storyboardHandoff(base, frame?)": ""
-  "+ frame(position), timelinePosition(tick, origin, rate)": ""
-}
-
-views: "IntellijEvidenceViews and IntellijStoryboardPanel" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
-  "+ storyboardPlayback(title, clock, initial, notes, shots, handoff, load)": ""
-  "+ storyboardStream(title, file, notes, handoff)": ""
-  "+ storyboardImage(ref, thumbnail?)": ""
-  "- navigate(step)": ""
-}
-
-player: "IntellijStoryboardPlayer" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
-  "- update(next, reset)": ""
-  "- pause()": ""
-  "+ dispose()": ""
-}
-
-clock: "IntellijPlaybackClock, IntellijPlaybackFrame\nIntellijPlaybackMarker" {
-  shape: class
-  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
-  "+ create(timebase, ranges)": ""
-  "+ available(position), timecode(position)": ""
-  "+ ranges, gaps": ""
-  "+ image, status, label, position": ""
-}
-
-board -> playback: "opens exact board or shot"
-playback -> media: "checks saved receipt, track and frame"
-playback -> views: "presents media and evidence"
-views -> player: "hosts timed transport"
-player -> clock: "seeks on the reported clock"
-player -> media: "loads only available positions"
+action: "IntellijStoryboards\nOpen selected board or entry" {class: internal}
+host: "Presentation host\nScoped URI, clock and audio state" {class: presentation}
+bridge: "IntellijPresentationView\nVerify lease, mount or open in browser" {class: internal}
+surface: "IntellijEvidenceViews\nThemed gallery and embedded view tab" {class: internal}
+browser: "External browser\nUses the same scoped view" {class: presentation}
+action -> host: "Open exact selection"
+host -> bridge: "Return scoped view lease"
+bridge -> surface: "Attach embedded view"
+bridge -> browser: "Open when embedding is unavailable"
+bridge -> host: "Close live playback lease"

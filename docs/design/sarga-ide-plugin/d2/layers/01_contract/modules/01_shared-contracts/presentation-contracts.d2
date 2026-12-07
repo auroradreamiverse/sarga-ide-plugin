@@ -1,0 +1,31 @@
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+classes: {
+  internal: {style: {fill: "#dce8ff"; stroke: "#435d77"; border-radius: 12; font-size: 15}}
+  presentation: {style: {fill: "#d4f1e7"; stroke: "#45836c"; border-radius: 12; font-size: 15}}
+  native: {style: {fill: "#f0e9fb"; stroke: "#805ba4"; border-radius: 12; font-size: 15}}
+}
+
+api: "PresentationStoryboardAccess · PresentationStoryboardCatalogue\nWorkspace catalogue, timing, view, export and receipts" {class: internal}
+session: "PresentationSessionRef\nWorkspace, installed revision, manifest and generation" {class: presentation}
+board: "PresentationBoardRef · StoryboardIdentity\nQualified board, source digest and ordered entry" {class: presentation}
+timeline: "PresentationTimingSelection · PresentationTimelineQuery\nPresentationTimeline · PresentationTimelineItem" {class: presentation}
+view: "PresentationViewSelection · PresentationViewRef\nPresentationPlaybackRef · PresentationPlaybackSnapshot" {class: presentation}
+controls: "PresentationPlaybackRequest · PresentationPlaybackCommand\nPresentationPlaybackState · PresentationActiveCue" {class: presentation}
+receipt: "PresentationReceiptRef · StoryboardPreviewContent\nIssuer, workspace, receipt ID and digest" {class: presentation}
+export: "PresentationExportSelection · PresentationExportEncoding\nPresentationExportPlan · PresentationExportReview" {class: presentation}
+receipt-view: "StoryboardReceiptOwner · PresentationReceiptView\nStable identity and fresh owner-issued view grant" {class: presentation}
+native: "SdkStoryboardNativeAccess · NativeStoryboardProductionRequest\nStoryboardNativeSelection · StoryboardActionReview" {class: native}
+board-cut: "BoardCutBinding · BoardCutKey · BoardCutFile\nBoardCutPin · BoardCutEntry · BoardCutReceipt" {class: native}
+
+api -> session: "Scope"
+session -> board: "Select qualified source"
+board -> timeline: "Resolve authored timing"
+timeline -> view: "Open scoped view"
+view -> controls: "Control observed playback state"
+timeline -> export: "Review animatic settings and destination"
+export -> receipt: "Return owned export"
+receipt -> receipt-view: "Reopen by issuer"
+board -> board-cut: "Select portable authored evidence"
+board-cut -> native: "Admit linked native work"

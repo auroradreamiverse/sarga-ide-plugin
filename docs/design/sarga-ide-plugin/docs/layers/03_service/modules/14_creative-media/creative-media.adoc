@@ -101,6 +101,10 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAEcwAAAw+CAIAAABAwhLIAAAALWV
 . Review the content and SDK-qualified application. Open through the SDK after confirming the plan.
 . Verify the opened snapshot against the saved digest and show its location.
 
+=== Media shown in a Presentation view
+
+A storyboard's projected images, audio, timeline and exported media grants come from Presentation. The IDE opens its scoped view and leaves clock and audio playback with that host. MediaService continues to inspect, preview, compare, render and hand off SDK-owned artefacts, including native frames linked from a storyboard. Resolve those links by the SDK issuer and receipt digest.
+
 == Ownership rules
 
 * Playback and comparison are read-only. The editor host owns playback and interaction for supported preview files.

@@ -1,0 +1,24 @@
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+classes: {
+  internal: {style: {fill: "#dce8ff"; stroke: "#435d77"; border-radius: 12; font-size: 15}}
+  presentation: {style: {fill: "#d4f1e7"; stroke: "#45836c"; border-radius: 12; font-size: 15}}
+  native: {style: {fill: "#f0e9fb"; stroke: "#805ba4"; border-radius: 12; font-size: 15}}
+}
+
+route: "RoutedPresentationStoryboards\nCatalogue, exact board and reviewed action" {class: internal}
+bindings: "PresentationBindings\nWorkspace and selected release" {class: internal}
+install: "PresentationInstallation\nProject lock and verified retained manifest" {class: presentation}
+host: "PresentationHost\nWorkspace session and protocol generation" {class: presentation}
+records: "PresentationStoryboardRecords\nBoard, clock, scoped view and receipt projections" {class: presentation}
+app: "Standalone Presentation application\nProvisioned by its Gradle plugin" {class: presentation}
+sdk: "SdkStoryboardProduction\nPortable BoardCutBinding and native review" {class: native}
+
+route -> bindings: "Select workspace owner"
+bindings -> install: "Resolve exact bundle"
+bindings -> host: "Bind verified workspace and generation"
+route -> records: "Project typed board records"
+records -> host: "Query, preview, export and reopen"
+host -> app: "Launch and correlate v1 requests"
+records -> sdk: "Explicit native binding"

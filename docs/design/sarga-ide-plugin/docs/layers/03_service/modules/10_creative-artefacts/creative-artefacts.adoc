@@ -58,6 +58,10 @@ Both editors follow the native continuation at the same inventory revision. The 
 . Open a selected receipt by verifying its workspace, file path and fingerprint. For a JAR, use the standard read-only archive listing. Opening a saved file has no execution side effects.
 . Present structured data only for a supported inspection schema. Show verified Unreal project and build receipt metadata, and label map and asset packages using their native signature. For opaque files or unknown formats, show the current receipt metadata and the diagnostic. When the CLI supplies structured plan operations, JVM signatures, native provenance or source links, retain them in the view and distinguish reconstructed text from authored source.
 
+=== Reopen a receipt by issuer
+
+A linked storyboard output carries its issuing workspace, owner kind, receipt ID and digest. An export reopens through the selected Presentation receipt provider. A retained SDK output reopens through the SDK provider and preserves its producing target when known. A prior host generation does not block a verified retained receipt; it does invalidate transient media grants. Show missing or stale results with the issuer's diagnostic.
+
 == Ownership rules
 
 * Unsupported versions return available metadata and a diagnostic. Opening a saved file has no execution side effects.
