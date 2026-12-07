@@ -17,6 +17,7 @@ internal class SdkBuildCatalogue {
         projectRoot: Path,
         variant: String? = null,
         destinationId: String? = null,
+        source: SdkBuildSourceSelection? = null,
     ): Result<List<BuildAction>> {
         var cursor: String? = null
         var revision: String? = null
@@ -28,7 +29,7 @@ internal class SdkBuildCatalogue {
                     variant?.let { "variantId" to it },
                     cursor?.let { "cursor" to it },
                     destinationId?.let { "destinationId" to it },
-                ).toMap()
+                ).toMap() + source?.payload.orEmpty()
             when (val reply = query("build.actions.list", payload)) {
                 is Result.Failure -> {
                     return reply
@@ -36,6 +37,7 @@ internal class SdkBuildCatalogue {
 
                 is Result.Success -> {
                     val page = reply.value
+                    source?.accept(page)
                     val pin = sdkIdeText(page, "revision")
                     require(
                         revision == null || revision == pin,

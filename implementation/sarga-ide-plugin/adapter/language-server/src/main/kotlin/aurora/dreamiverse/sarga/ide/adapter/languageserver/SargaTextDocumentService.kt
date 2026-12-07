@@ -10,7 +10,11 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import com.google.gson.Gson
+import org.eclipse.lsp4j.CallHierarchyIncomingCallsParams
+import org.eclipse.lsp4j.CallHierarchyOutgoingCallsParams
+import org.eclipse.lsp4j.CallHierarchyPrepareParams
 import org.eclipse.lsp4j.CodeAction
+import org.eclipse.lsp4j.CodeActionKind
 import org.eclipse.lsp4j.CodeActionParams
 import org.eclipse.lsp4j.Command
 import org.eclipse.lsp4j.CompletionItem
@@ -51,7 +55,11 @@ import org.eclipse.lsp4j.SymbolKind
 import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.TextDocumentPositionParams
 import org.eclipse.lsp4j.TypeDefinitionParams
+import org.eclipse.lsp4j.TypeHierarchyPrepareParams
+import org.eclipse.lsp4j.TypeHierarchySubtypesParams
+import org.eclipse.lsp4j.TypeHierarchySupertypesParams
 import org.eclipse.lsp4j.WorkspaceEdit
+import org.eclipse.lsp4j.WorkspaceSymbolParams
 import org.eclipse.lsp4j.jsonrpc.CompletableFutures
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
@@ -62,6 +70,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 
+@Suppress("TooManyFunctions") // Implements the LSP text-document protocol.
 internal class SargaTextDocumentService(
     private val authoring: AuthoringClientApi,
     private val workspaces: SargaWorkspaceService,
@@ -69,9 +78,13 @@ internal class SargaTextDocumentService(
     private val client: () -> LanguageClient?,
 ) : TextDocumentService, AutoCloseable {
     private val documents = LspDocuments()
+    val actionSources = LspActionSources(documents, workspaces)
     private val mapping = LspSourceMapping(documents)
+    private val hierarchies = LspHierarchies(authoring, mapping)
+    private val symbols = LspWorkspaceSymbols(authoring, workspaces, mapping, executor)
     val authoringEdits = LspAuthoringEdits(authoring, mapping)
     private val evaluations = ConcurrentHashMap<URI, Evaluation>()
+    private val activeReads = LspReads()
     private val gson = Gson()
 
     @Volatile
@@ -97,6 +110,7 @@ internal class SargaTextDocumentService(
     override fun didClose(params: DidCloseTextDocumentParams) {
         val resource = uri(params.textDocument.uri) ?: return
         val document = documents.close(resource) ?: return
+        activeReads.cancel(resource)
         clear(resource)
         publish(document, null)
     }
@@ -110,7 +124,15 @@ internal class SargaTextDocumentService(
 
     fun projectChanged(root: URI) {
         val folder = localPath(root) ?: return
-        documents.all().filter { localPath(it.sourceUri)?.startsWith(folder) == true }.forEach { document ->
+        val affected =
+            documents.all().filter { document ->
+                val owner = workspaces.projectFor(document.uri)?.workspace?.root
+                val evaluated = evaluations[document.uri]?.source
+                owner == root || evaluated?.target?.workspace?.root == root ||
+                    (owner == null && workspacePath(document.sourceUri)?.startsWith(folder) == true)
+            }
+        for (document in affected) {
+            activeReads.cancel(document.uri)
             executor.execute {
                 clear(document.uri)
                 refreshCurrent(document)
@@ -187,6 +209,9 @@ internal class SargaTextDocumentService(
             SignatureHelp(entries, null, null).takeIf { entries.isNotEmpty() }
         }
 
+    fun workspaceSymbols(params: WorkspaceSymbolParams) =
+        symbols.search(params.query) { documents.all().mapNotNull { evaluate(it)?.source } }
+
     override fun definition(params: DefinitionParams) = navigate(params, "definition")
 
     override fun declaration(params: DeclarationParams) = navigate(params, "declaration")
@@ -231,6 +256,57 @@ internal class SargaTextDocumentService(
                 Either.forRight(DocumentSymbol(symbol.label, kind, range, range, symbol.detail))
             }
         }
+
+    override fun prepareTypeHierarchy(params: TypeHierarchyPrepareParams) =
+        request(params.textDocument.uri, emptyList()) { document, evaluation ->
+            if (workspaces.supports(evaluation.source.target, "editor.navigate")) {
+                hierarchies.prepareType(document, evaluation.source, params.position)
+            } else {
+                emptyList()
+            }
+        }
+
+    override fun typeHierarchySupertypes(params: TypeHierarchySupertypesParams) =
+        hierarchy(params.item.data) { item, document, source -> hierarchies.types(item, document, source, "supertype") }
+
+    override fun typeHierarchySubtypes(params: TypeHierarchySubtypesParams) =
+        hierarchy(params.item.data) { item, document, source -> hierarchies.types(item, document, source, "subtype") }
+
+    override fun prepareCallHierarchy(params: CallHierarchyPrepareParams) =
+        request(params.textDocument.uri, emptyList()) { document, evaluation ->
+            if (workspaces.supports(evaluation.source.target, "editor.navigate")) {
+                hierarchies.prepareCall(document, evaluation.source, params.position)
+            } else {
+                emptyList()
+            }
+        }
+
+    override fun callHierarchyIncomingCalls(params: CallHierarchyIncomingCallsParams) =
+        hierarchy(params.item.data, hierarchies::incoming)
+
+    override fun callHierarchyOutgoingCalls(params: CallHierarchyOutgoingCallsParams) =
+        hierarchy(params.item.data, hierarchies::outgoing)
+
+    private fun <T> hierarchy(
+        data: Any?,
+        expand: (HierarchyAnchor, LspDocument, SourceSnapshot) -> List<T>,
+    ): CompletableFuture<List<T>> {
+        val anchor = runCatching { gson.fromJson(gson.toJsonTree(data), HierarchyAnchor::class.java) }.getOrNull()
+        val uri = anchor?.uri?.takeIf(String::isNotBlank) ?: return CompletableFuture.completedFuture(emptyList())
+        return request(uri, emptyList()) { document, evaluation ->
+            if (anchor.version != document.version || anchor.target != evaluation.source.target) {
+                throw protocolError(
+                    ResponseErrorCode.ContentModified,
+                    "Open the hierarchy again for the current source revision.",
+                )
+            }
+            if (workspaces.supports(evaluation.source.target, "editor.navigate")) {
+                expand(anchor, document, evaluation.source)
+            } else {
+                emptyList()
+            }
+        }
+    }
 
     override fun foldingRange(params: FoldingRangeRequestParams): CompletableFuture<List<FoldingRange>> =
         request(params.textDocument.uri, emptyList()) { document, evaluation ->
@@ -291,8 +367,47 @@ internal class SargaTextDocumentService(
         request(params.textDocument.uri, emptyList()) { document, evaluation ->
             val range = document.positions.offsets(params.range) ?: return@request emptyList()
             if (!versionedEdits) return@request emptyList()
-            authoringEdits.actions(evaluation.source, document, range, params.context.only.orEmpty())
+            val organize = workspaces.supports(evaluation.source.target, "editor.edits.preview.organizeImports")
+            authoringEdits.actions(evaluation.source, document, range, params.context.only.orEmpty(), organize)
         }
+
+    override fun resolveCodeAction(unresolved: CodeAction): CompletableFuture<CodeAction> {
+        if (unresolved.kind != CodeActionKind.SourceOrganizeImports || unresolved.edit != null) {
+            return CompletableFuture.completedFuture(unresolved)
+        }
+        val selection =
+            runCatching {
+                gson.fromJson(
+                    gson.toJsonTree(unresolved.data),
+                    OrganizeImportsReview::class.java,
+                )
+            }.getOrNull()
+        val uri = selection?.uri?.takeIf(String::isNotBlank)
+        val revision = selection?.previewRevision?.takeIf(String::isNotBlank)
+        return if (uri == null || revision == null) {
+            CompletableFuture.completedFuture(unresolved)
+        } else {
+            request(uri, unresolved) { document, evaluation ->
+                val source = evaluation.source
+                if (document.version != selection.version || source.target != selection.target ||
+                    !workspaces.supports(source.target, "editor.edits.preview.organizeImports")
+                ) {
+                    throw protocolError(
+                        ResponseErrorCode.ContentModified,
+                        "Review Organize Imports again for the current document.",
+                    )
+                }
+                when (val verified = authoringEdits.resolveOrganize(source, document, revision)) {
+                    is Result.Success -> unresolved.apply { edit = verified.value.edit }
+
+                    is Result.Failure -> throw protocolError(
+                        ResponseErrorCode.ContentModified,
+                        verified.diagnostics.joinToString("\n") { it.message },
+                    )
+                }
+            }
+        }
+    }
 
     private fun matches(
         evaluation: Evaluation,
@@ -326,22 +441,28 @@ internal class SargaTextDocumentService(
         rawUri: String,
         empty: T,
         reader: (LspDocument, Evaluation) -> T,
-    ): CompletableFuture<T> =
-        CompletableFutures.computeAsync(executor) { cancelled ->
-            val document = uri(rawUri)?.let(documents::get) ?: return@computeAsync empty
-            val evaluation = evaluate(document) ?: return@computeAsync empty
-            cancelled.checkCanceled()
-            val result = reader(document, evaluation)
-            cancelled.checkCanceled()
-            if (!stillCurrent(document, evaluation.source)) {
-                throw protocolError(ResponseErrorCode.ContentModified, "The selected source or project revision changed.")
+    ): CompletableFuture<T> {
+        val resource = uri(rawUri) ?: return CompletableFuture.completedFuture(empty)
+        val future =
+            CompletableFutures.computeAsync(executor) { cancelled ->
+                val document = documents.get(resource) ?: return@computeAsync empty
+                cancelled.checkCanceled()
+                val evaluation = evaluate(document) ?: return@computeAsync empty
+                cancelled.checkCanceled()
+                val result = reader(document, evaluation)
+                cancelled.checkCanceled()
+                if (!stillCurrent(document, evaluation.source)) {
+                    throw protocolError(ResponseErrorCode.ContentModified, "The selected source or project revision changed.")
+                }
+                result
             }
-            result
-        }
+        return activeReads.track(resource, future)
+    }
 
     private fun evaluate(document: LspDocument): Evaluation? {
         val target = workspaces.targetFor(document.uri)?.ref ?: return null
-        val source = SourceSnapshot(target, document.sourceUri, document.version.toLong(), document.text)
+        val uri = workspaces.sourceUri(document.uri)
+        val source = SourceSnapshot(target, uri, document.version.toLong(), document.text)
         return evaluations
             .compute(document.uri) { _, prior ->
                 when {
@@ -372,6 +493,7 @@ internal class SargaTextDocumentService(
     }
 
     override fun close() {
+        activeReads.close()
         documents.all().forEach { document ->
             documents.close(document.uri)
             clear(document.uri)

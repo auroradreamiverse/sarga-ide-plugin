@@ -1,16 +1,20 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import { LanguageClient, ProgressType } from "vscode-languageclient/node";
-import { ActionGrant, Diagnostic, OperationProgress, WorkflowReply, WorkspaceRef } from "./SargaProtocol";
+import { ActionGrant, Diagnostic, OperationProgress, WorkspaceRef } from "./SargaProtocol";
+import { requestWorkflow } from "./WorkflowRequests";
+
+export { diagnosticMessage } from "./WorkflowRequests";
 
 export class SargaRequests {
+    private readonly active = new Map<string, { readonly id: string; readonly title: string; readonly stage: string }>();
     constructor(
-        private readonly client: LanguageClient,
+        private readonly client: Pick<LanguageClient, "sendRequest" | "onProgress">,
         private readonly output: vscode.LogOutputChannel,
     ) {}
 
-    async read<T>(method: string, selection: unknown): Promise<T> {
-        return this.value(await this.client.sendRequest<WorkflowReply<T>>(method, selection));
+    read<T>(method: string, selection: unknown, cancellation?: vscode.CancellationToken): Promise<T> {
+        return requestWorkflow(this.client, method, selection, diagnostics => this.log(diagnostics), cancellation);
     }
 
     run<T>(
@@ -32,6 +36,7 @@ export class SargaRequests {
             });
             const subscription = this.client.onProgress(new ProgressType<OperationProgress<T>>(), progressToken, update => {
                 this.log(update.diagnostics);
+                this.active.set(progressToken, { id: update.operationId, title, stage: update.stage });
                 const percent = typeof update.progress === "number" ? update.progress : last;
                 const next = Math.max(last, Math.min(100, percent));
                 progress.report({ message: update.stage, increment: next - last });
@@ -39,17 +44,30 @@ export class SargaRequests {
                 observe?.(update);
             });
             try {
-                const reply = await this.client.sendRequest<WorkflowReply<T>>(method, { input: selection, progressToken }, combined.token);
-                return this.value(reply);
+                return await requestWorkflow<T>(this.client, method, { input: selection, progressToken },
+                    diagnostics => this.log(diagnostics), combined.token);
             } catch (failure) {
                 if (combined.token.isCancellationRequested) throw new vscode.CancellationError();
                 throw failure;
             } finally {
+                this.active.delete(progressToken);
                 subscription.dispose();
                 for (const source of sources) source.dispose();
                 combined.dispose();
             }
         }));
+    }
+
+    async pickOperation(): Promise<string | undefined> {
+        const operations = [...this.active.values()];
+        if (!operations.length) {
+            void vscode.window.showInformationMessage("There are no active Sarga operations.");
+            return undefined;
+        }
+        const selected = await vscode.window.showQuickPick(operations.map(operation => ({
+            label: operation.title, description: operation.stage, detail: operation.id,
+        })), { title: "Active Sarga operation" });
+        return selected?.detail;
     }
 
     command(name: string, callback: (...args: unknown[]) => Promise<void>): vscode.Disposable {
@@ -63,15 +81,6 @@ export class SargaRequests {
                 await vscode.window.showErrorMessage(message);
             }
         });
-    }
-
-    private value<T>(reply: WorkflowReply<T>): T {
-        this.log(reply.diagnostics);
-        if (reply.value === undefined || reply.value === null) {
-            throw new Error(reply.diagnostics.map(item => `${item.code}: ${item.message}`).join("\n") ||
-                "The Sarga server returned no result.");
-        }
-        return reply.value;
     }
 
     private log(diagnostics: readonly Diagnostic[]): void {

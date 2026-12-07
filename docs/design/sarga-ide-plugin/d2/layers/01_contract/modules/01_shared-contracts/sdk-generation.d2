@@ -16,6 +16,9 @@ SdkPipelineAccess: "«interface»\nSdkPipelineAccess" {
   "+ discover(query) → Result<Page<PipelineEntry>>": ""
   "+ graph(request) → Result<PipelineGraph>": ""
   "+ run(request) → Operation<PipelineRun>": ""
+  "+ validateSource(source) → Result<List<Diagnostic>>": ""
+  "+ convertSource(selection, grant) → Result<ArtefactRef>": ""
+  "+ sourceActions: Set<PipelineSourceAction>": ""
 }
 
 SdkAssetAccess: "«interface»\nSdkAssetAccess" {

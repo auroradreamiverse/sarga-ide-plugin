@@ -1,12 +1,16 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
 import com.google.gson.GsonBuilder
@@ -37,6 +41,59 @@ class DistanceVerificationLanguageServerIntegrationTest {
             .create()
 
     @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_LSP_RETAINED_DISTANCE_MATRIX", matches = ".+")
+    fun keepsEvidenceAndMenuActionsScopedToTheRetainedFailedTestCell() {
+        withRetainedFailedCell { server, _, retained ->
+            val menu = value(savedCellContext(server, retained))
+            val choices = menu.actions.associateBy { it.id }
+            assertEquals(setOf("test.results", "test.compare", "test.retry"), choices.keys)
+            for (action in choices.values) {
+                val choice = checkNotNull(action.candidates.single().workflow)
+                assertEquals(retained.evidence, choice.artefacts)
+                assertEquals(retained, choice.testResult)
+                assertEquals(retained.test.target.workspace, menu.scope.workspace)
+            }
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_LSP_RETAINED_DISTANCE_MATRIX", matches = ".+")
+    fun rejectsSavedCellSelectionsThatReferToAnotherOwnerOrToANonMatrixReceipt() {
+        withRetainedFailedCell { server, project, retained ->
+            val cell = checkNotNull(retained.native)
+            val receipt = checkNotNull(cell.matrixReceipt)
+            val other = project.targets.single { it.ref.target == "main" }.ref
+            val wrongOwner = cell.copy(matrixReceipt = receipt.copy(target = other))
+            val wrongType = cell.copy(matrixReceipt = retained.evidence.single())
+            for ((native, code) in listOf(wrongOwner to "actions.test-receipt", wrongType to "testing.matrix")) {
+                val rejected = savedCellContext(server, retained.copy(native = native))
+                assertNull(rejected.value)
+                assertEquals(code, rejected.diagnostics.single().code)
+            }
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_LSP_RETAINED_DISTANCE_MATRIX", matches = ".+")
+    fun rejectsBlankOrExpiredSavedCellSelectionsBeforeOfferingRetry() {
+        withRetainedFailedCell { server, _, retained ->
+            val cell = checkNotNull(retained.native)
+            val invalid =
+                listOf(
+                    cell.copy(cellId = " ") to "testing.matrix",
+                    cell.copy(matrixId = "replaced-matrix") to "actions.test-cell",
+                    cell.copy(selectionRevision = "earlier-catalogue") to "actions.test-cell",
+                )
+            for ((native, code) in invalid) {
+                val rejected = savedCellContext(server, retained.copy(native = native))
+                assertNull(rejected.value)
+                assertEquals(code, rejected.diagnostics.single().code)
+            }
+            assertTrue(value(savedCellContext(server, retained)).actions.any { it.id == "test.retry" })
+        }
+    }
+
+    @Test
     fun keepsNativeFailedCellEvidenceAndComparesTheRetriedReceiptOverLsp() {
         val root = Path.of(checkNotNull(System.getenv("SARGA_LSP_DISTANCE_PROJECT"))).toRealPath()
         session { server, editor ->
@@ -44,6 +101,29 @@ class DistanceVerificationLanguageServerIntegrationTest {
             val request = reviewedMatrix(server, target)
             verifyMatrix(server, editor, request)
         }
+    }
+
+    private fun withRetainedFailedCell(exercise: (TestServer, ProjectSnapshot, TestCaseResult) -> Unit) {
+        val root = Path.of(checkNotNull(System.getenv("SARGA_LSP_DISTANCE_PROJECT"))).toRealPath()
+        val receiptId = checkNotNull(System.getenv("SARGA_LSP_RETAINED_DISTANCE_MATRIX"))
+        session { server, editor ->
+            val owner = importDistanceAssertions(server, editor, root)
+            val graph = value(await(server.currentProject(owner.workspace)))
+            val query = ArtefactQuery(owner, "sarga-test-matrix", null, null, limit = 100)
+            val receipt = value(await(server.artefacts(query))).items.single { it.ref.receiptId == receiptId }.ref
+            val failed = value(await(server.retainedTests(receipt))).single { it.test.id == "incorrect-distance" }
+            assertEquals("failed", failed.status)
+            assertEquals(owner, failed.test.target)
+            exercise(server, graph, failed)
+        }
+    }
+
+    private fun savedCellContext(
+        server: TestServer,
+        selection: TestCaseResult,
+    ): WorkflowReply<ActionContextResult> {
+        val subject = ActionContextSubject(workflow = ActionWorkflowSelection(testResult = selection))
+        return await(server.actionContext(ActionContextSelection(subject, selection.test.target.workspace)))
     }
 
     private fun importDistanceAssertions(
@@ -66,12 +146,14 @@ class DistanceVerificationLanguageServerIntegrationTest {
         val artifact = compileDistanceAssertions(server, target)
         val declared = value(await(server.tests(target))).filter { it.suite == "units" }
         assertEquals(setOf("correct-distance", "incorrect-distance"), declared.map { it.id }.toSet())
+        verifyDeclaredCaseActions(server, declared.single { it.id == "correct-distance" })
         val selection = TestBuildSelection(target, artifact)
         val stale = await(server.testBuildChoices(selection.copy(target = target.copy(graphFingerprint = "old-graph"))))
         assertNull(stale.value)
         assertEquals("workspace.target", stale.diagnostics.single().code)
         val cases = value(await(server.testBuildChoices(selection))).filter { it.suite == "units" }
         assertEquals(setOf("correct-distance", "incorrect-distance"), cases.map { it.id }.toSet())
+        verifyCaseActions(server, TestContextSelection(cases.first(), selection))
         val destination = checkNotNull(cases.first().native).destinations.single { it.id == "local-desktop" }
         val choices =
             cases.map {
@@ -96,6 +178,70 @@ class DistanceVerificationLanguageServerIntegrationTest {
         assertNull(empty.value)
         assertEquals("workspace.target", empty.diagnostics.single().code)
         return request
+    }
+
+    private fun verifyDeclaredCaseActions(
+        server: TestServer,
+        declared: TestCaseRef,
+    ) {
+        fun actions(selection: TestContextSelection): WorkflowReply<ActionContextResult> {
+            val subject = ActionContextSubject(workflow = ActionWorkflowSelection(test = selection))
+            return await(server.actionContext(ActionContextSelection(subject)))
+        }
+        val original = TestContextSelection(declared)
+        val individual = value(actions(original)).actions.single()
+        assertEquals("test.run-case", individual.id)
+        assertEquals(declared.id, individual.candidates.single().label)
+        assertEquals(
+            original,
+            individual.candidates
+                .single()
+                .workflow
+                ?.test,
+        )
+
+        val selected = original.copy(suite = true)
+        val suite = value(actions(selected)).actions.single()
+        assertEquals("test.run-suite", suite.id)
+        assertEquals(declared.suite, suite.candidates.single().label)
+        assertEquals(
+            selected,
+            suite.candidates
+                .single()
+                .workflow
+                ?.test,
+        )
+        val changed = actions(selected.copy(test = declared.copy(suite = "former-units")))
+        assertNull(changed.value)
+        assertEquals("actions.test-revision", changed.diagnostics.single().code)
+    }
+
+    private fun verifyCaseActions(
+        server: TestServer,
+        selected: TestContextSelection,
+    ) {
+        fun context(choice: TestContextSelection): WorkflowReply<ActionContextResult> {
+            val workflow = ActionWorkflowSelection(test = choice)
+            return await(server.actionContext(ActionContextSelection(ActionContextSubject(workflow = workflow))))
+        }
+
+        for (choice in listOf(selected, selected.copy(suite = true))) {
+            val available = value(context(choice)).actions.single()
+            assertEquals(if (choice.suite) "test.run-suite" else "test.run-case", available.id)
+            val offered = available.candidates.single()
+            assertEquals(choice, offered.workflow?.test)
+        }
+        val test = selected.test
+        val obsolete = checkNotNull(test.native).copy(catalogueRevision = "earlier-distance-catalogue")
+        val rejected = context(selected.copy(test = test.copy(native = obsolete)))
+        assertNull(rejected.value)
+        assertEquals("actions.test-revision", rejected.diagnostics.single().code)
+
+        val build = checkNotNull(selected.build)
+        val foreignBuild = build.copy(target = build.target.copy(graphFingerprint = "earlier-distance-graph"))
+        val foreign = context(selected.copy(build = foreignBuild))
+        assertNull(foreign.value)
+        assertEquals("actions.test-build", foreign.diagnostics.single().code)
     }
 
     private fun compileDistanceAssertions(
@@ -148,6 +294,9 @@ class DistanceVerificationLanguageServerIntegrationTest {
         assertEquals(native.cellId, retained.native?.cellId)
         assertEquals(native.choice, retained.native?.choice)
         assertEquals(native.assertions, retained.native?.assertions)
+        verifyResultActions(server, failed, retryEligible = true)
+        verifyResultActions(server, initial.cases.single { it.test.id == "correct-distance" }, retryEligible = false)
+        verifyRetainedCellRejections(server, failed)
         val retryToken = "distance-retry"
         val retry = await(server.rerunTest(WorkflowRequest(Confirmed(retained, request.grant), retryToken)))
         val repeated = failedSnapshot(retry, editor, retryToken).cases.single()
@@ -162,6 +311,46 @@ class DistanceVerificationLanguageServerIntegrationTest {
         assertEquals(before, compared.before)
         assertEquals(after, compared.after)
         assertTrue("test-cell-elapsed" in compared.differences)
+    }
+
+    private fun verifyRetainedCellRejections(
+        server: TestServer,
+        result: TestCaseResult,
+    ) {
+        val cell = checkNotNull(result.native)
+        val invalid =
+            listOf(
+                cell.copy(matrixReceipt = null) to "actions.test-receipt",
+                cell.copy(matrixId = "earlier-distance-matrix") to "actions.test-cell",
+                cell.copy(selectionRevision = "earlier-distance-selection") to "actions.test-cell",
+            )
+        for ((stale, diagnostic) in invalid) {
+            val workflow = ActionWorkflowSelection(testResult = result.copy(native = stale))
+            val input = ActionContextSelection(ActionContextSubject(workflow = workflow))
+            val rejected = await(server.actionContext(input))
+            assertNull(rejected.value)
+            assertEquals(diagnostic, rejected.diagnostics.single().code)
+        }
+    }
+
+    private fun verifyResultActions(
+        server: TestServer,
+        result: TestCaseResult,
+        retryEligible: Boolean,
+    ) {
+        val input =
+            ActionContextSelection(ActionContextSubject(workflow = ActionWorkflowSelection(testResult = result)))
+        val choices = value(await(server.actionContext(input))).actions
+        val opened =
+            choices
+                .single { it.id == "test.results" }
+                .candidates
+                .single()
+                .workflow
+                ?.testResult
+        assertEquals(result.native?.cellId, opened?.native?.cellId)
+        assertEquals(result.status, opened?.status)
+        assertEquals(retryEligible, choices.any { it.id == "test.retry" })
     }
 
     private fun failedSnapshot(

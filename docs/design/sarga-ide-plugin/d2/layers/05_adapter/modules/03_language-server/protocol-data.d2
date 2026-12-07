@@ -72,22 +72,74 @@ ActionContextSelection: "ActionContextSelection" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ workspace: WorkspaceRef?": ""
-  "+ subject: resource, source range or exact workflow ref": ""
+  "+ subject: ActionContextSubject": ""
 }
 
 ActionContextResult: "ActionContextResult" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ scope": ""
-  "+ action IDs, typed candidates, availability and diagnostics": ""
+  "+ scope: ActionContextScope": ""
+  "+ actions: List<ContextualAction>": ""
 }
 
 ProjectViewQuery: "ProjectViewQuery" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ workspace: WorkspaceRef": ""
-  "+ target?, source?, cursor?": ""
+  "+ target: TargetRef?": ""
+  "+ cursor: String?": ""
+  "+ source: SourceSpan?": ""
 }
+
+ProjectViewKind: "«enum»\nProjectViewKind" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "STORYBOARDS": ""
+  "RESULTS": ""
+}
+ProjectViewPage: "ProjectViewPage<T>" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ items: List<T>": ""
+  "+ next: String?": ""
+  "+ revision: String": ""
+  "+ targetDiagnostics: List<ProjectViewDiagnostic>": ""
+}
+ProjectViewDiagnostic: "ProjectViewDiagnostic" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+ProjectViewSelection: "ProjectViewSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ kind: ProjectViewKind": ""
+  "+ query: ProjectViewQuery": ""
+  "+ sourceFingerprint: String?": ""
+  "+ projectTargets, targets: List<TargetRef>": ""
+}
+ProjectViewPosition: "ProjectViewPosition" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ targetIndex: Int": ""
+  "+ providerCursor, providerRevision: String?": ""
+  "+ issued: Set<String>": ""
+  "+ advance(read)": ""
+}
+ProjectViewContinuation: "ProjectViewContinuation" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ selection: ProjectViewSelection": ""
+  "+ position: ProjectViewPosition": ""
+  "+ revision: String": ""
+}
+ProjectViewQuery -> ProjectViewPage: "reads current project page"
+ProjectViewPage -> ProjectViewDiagnostic: "scope provider diagnostics"
+ProjectViewQuery -> ProjectViewSelection: "binds source and ordered targets"
+ProjectViewSelection -> ProjectViewKind
+ProjectViewContinuation -> ProjectViewSelection
+ProjectViewContinuation -> ProjectViewPosition
 
 ActionContextSelection -> ActionContextResult: "returns current editor actions"
 ProjectChange -> ProjectViewQuery: "pins project revision"
@@ -128,3 +180,217 @@ AuthoringEditPreview: "AuthoringEditPreview" {
 }
 AuthoringEditContextRequest -> AuthoringEditContext: "returns SDK edit candidates"
 AuthoringEditRequest -> AuthoringEditPreview: "returns a versioned workspace edit"
+
+ActionContextSubject: "ActionContextSubject" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resource: Uri?": ""
+  "+ source: ActionContextSource?": ""
+  "+ target: TargetRef?": ""
+  "+ evidence: ActionEvidenceSelection?": ""
+  "+ workflow: ActionWorkflowSelection?": ""
+}
+ActionContextSource: "ActionContextSource" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ uri: Uri": ""
+  "+ version: Int": ""
+  "+ range: Range": ""
+}
+ActionEvidenceSelection: "ActionEvidenceSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ storyboard: StoryboardActionQuery?": ""
+  "+ asset: ArtefactRef?": ""
+  "+ result: ArtefactRef?": ""
+  "+ frame: SavedMediaFrame?": ""
+}
+ActionContextScope: "ActionContextScope" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ workspace: WorkspaceRef?": ""
+  "+ resource: Uri?": ""
+  "+ source: SourceSpan?": ""
+  "+ module: String?": ""
+  "+ preferredTarget: TargetRef?": ""
+  "+ evidence: ActionEvidenceSelection?": ""
+  "+ workflow: ActionWorkflowSelection?": ""
+}
+ContextualAction: "ContextualAction" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ label: String": ""
+  "+ candidates: List<ContextualActionCandidate>": ""
+  "+ diagnostic: Diagnostic?": ""
+}
+ContextualActionCandidate: "ContextualActionCandidate" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ label: String": ""
+  "+ target: TargetRef?": ""
+  "+ buildAction: BuildAction?": ""
+  "+ destination: RunDestination?": ""
+  "+ entryId, role: String?": ""
+  "+ requiresGradlePreparation: Boolean": ""
+  "+ preparationFingerprint: String?": ""
+  "+ diagnostic: Diagnostic?": ""
+  "+ evidence: ContextualEvidenceChoice?": ""
+  "+ workflow: ContextualWorkflowChoice?": ""
+  "+ sourceEntry: SourceRunEntry?": ""
+  "+ nativeEntryLocation: SourceSpan?": ""
+}
+ActionPreparationSelection: "ActionPreparationSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ context: ActionContextSelection": ""
+  "+ actionId: String": ""
+  "+ candidate: ContextualActionCandidate": ""
+  "+ source: SourceSpan?": ""
+  "+ matches(prepared)": ""
+}
+PreparedActionContext: "PreparedActionContext" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ project: ProjectSnapshot": ""
+  "+ target: TargetModel?": ""
+  "+ context: ActionContextResult?": ""
+  "+ diagnostics: List<Diagnostic>": ""
+  "+ reviewRequired: Boolean": ""
+}
+ActionPreparationSelection -> ActionContextSelection
+ActionPreparationSelection -> ContextualActionCandidate
+ActionPreparationSelection -> PreparedActionContext: "returns the refreshed action"
+PreparedActionContext -> ActionContextResult
+
+ContextualEvidenceChoice: "ContextualEvidenceChoice" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ ref: ArtefactRef": ""
+  "+ shotId: String?": ""
+  "+ storyboardAction: StoryboardAction?": ""
+  "+ assetRecipe: AssetRecipe?": ""
+  "+ media: MediaRequest?": ""
+  "+ mediaView: MediaView?": ""
+  "+ nativeMedia: MediaHandoffSelection?": ""
+  "+ nativeTool: MediaHandoffTool?": ""
+  "+ delivery: DeliveryRequest?": ""
+  "+ deliveryChannel: DeliveryChannel?": ""
+}
+
+ActionContextSelection -> ActionContextSubject: "selects one subject"
+ActionContextSubject -> ActionContextSource: "versioned source"
+ActionContextSubject -> ActionEvidenceSelection: "exact creative reference"
+ActionContextResult -> ActionContextScope: "returns current ownership"
+ActionContextResult -> ContextualAction
+ContextualAction -> ContextualActionCandidate
+ContextualActionCandidate -> ContextualEvidenceChoice
+
+ActionWorkflowSelection: "ActionWorkflowSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ pipeline: PipelineContextSelection?": ""
+  "+ pipelineSource: PipelineSourceSelection?": ""
+  "+ test: TestContextSelection?": ""
+  "+ testResult: TestCaseResult?": ""
+  "+ run: RunRef?": ""
+  "+ operationId: String?": ""
+}
+
+PipelineContextSelection: "PipelineContextSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ request: PipelineRequest": ""
+  "+ graph: PipelineGraph?": ""
+}
+
+TestContextSelection: "TestContextSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ test: TestCaseRef": ""
+  "+ build: TestBuildSelection?": ""
+  "+ suite: Boolean": ""
+}
+
+PipelineSourceQuery: "PipelineSourceQuery" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ workspace: WorkspaceRef": ""
+  "+ source: PipelineSourceSelection": ""
+}
+PipelineSourceInspection: "PipelineSourceInspection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ source: PipelineSourceSelection": ""
+  "+ workspace: WorkspaceRef": ""
+  "+ text: String": ""
+}
+PipelineConversionReview: "PipelineConversionReview" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ selection: PipelineConversionSelection": ""
+  "+ sdk: String": ""
+  "+ approvalFingerprint: String": ""
+}
+PipelineSourceBinding: "PipelineSourceBinding" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ workspace: WorkspaceRef": ""
+  "+ project: WorkspaceRef?": ""
+  "+ path: Path": ""
+  "+ sdk: String": ""
+}
+PipelineSourceQuery -> PipelineSourceInspection: "reads selected bytes"
+PipelineSourceQuery -> PipelineSourceBinding: "resolves workspace and SDK"
+
+ContextualWorkflowChoice: "ContextualWorkflowChoice" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ pipeline, pipelineSource, pipelineFormat, pipelineWorkspace": ""
+  "+ test, testResult": ""
+  "+ run, debugger, runtime, capture": ""
+  "+ active, artefacts, logUris": ""
+  "+ sourceReceipts: ArtefactQuery?": ""
+  "+ sourcePipelines: SourcePipelineQuery?": ""
+}
+
+ActiveWorkflowView: "ActiveWorkflowView" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id: String": ""
+  "+ workspace: WorkspaceRef?": ""
+  "+ progress: ActiveWorkflowProgress?": ""
+}
+
+ActiveWorkflowProgress: "ActiveWorkflowProgress" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ sequence, stage, phase, percent": ""
+  "+ outputs, diagnostics": ""
+}
+
+ActionContextSubject -> ActionWorkflowSelection
+ActionWorkflowSelection -> PipelineContextSelection
+ActionWorkflowSelection -> TestContextSelection
+ContextualActionCandidate -> ContextualWorkflowChoice
+ContextualWorkflowChoice -> ActiveWorkflowView
+ActiveWorkflowView -> ActiveWorkflowProgress
+
+SourcePipelineQuery: "SourcePipelineQuery" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ source: SourceSpan": ""
+  "+ cursor: String?": ""
+}
+
+SourcePipelineUsePage: "SourcePipelineUsePage" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ items: List<SourcePipelineUse>": ""
+  "+ next: String?": ""
+  "+ diagnostics: List<Diagnostic>": ""
+}
+
+ContextualWorkflowChoice -> SourcePipelineQuery
+SourcePipelineQuery -> SourcePipelineUsePage

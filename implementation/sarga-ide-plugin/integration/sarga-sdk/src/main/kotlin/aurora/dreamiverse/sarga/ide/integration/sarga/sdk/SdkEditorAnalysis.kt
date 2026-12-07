@@ -28,6 +28,8 @@ internal class SdkEditorAnalysis(
         }
     }
 
+    fun outline(source: SourceSnapshot): Result<AnalysisResult> = analyse(source, emptyList(), listOf("outline"))
+
     private fun analyse(
         source: SourceSnapshot,
         peers: List<SourceSnapshot>,
@@ -83,6 +85,7 @@ internal class SdkEditorAnalysis(
                             item.sdkText("kind"),
                             snapshot.span(item.required("selection")),
                             null,
+                            declaration = snapshot.span(item.required("range")),
                         )
                     },
                     reply.sdkRecords("hints").map { item ->

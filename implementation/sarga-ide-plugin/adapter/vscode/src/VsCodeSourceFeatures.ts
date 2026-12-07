@@ -1,7 +1,9 @@
+import { isDeepStrictEqual } from "node:util";
 import { realpath } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import * as vscode from "vscode";
-import { LanguageClient, TransportKind } from "vscode-languageclient/node";
+import { LanguageClient, RenameRequest, TransportKind } from "vscode-languageclient/node";
+import { staleEdit, VsCodeEditReview } from "./VsCodeEditReview";
 import { serverCommand } from "./PackagedServers";
 import { ProjectChange, ProjectSnapshot, SourceDialect, WorkflowReply } from "./SargaProtocol";
 
@@ -15,6 +17,7 @@ export class VsCodeSourceFeatures {
     private readonly projects = new Map<string, ProjectChange>();
     private readonly changeEmitter = new vscode.EventEmitter<ProjectChange>();
     private serial = Promise.resolve();
+    private workspace = Promise.resolve<WorkspaceFolders>({ paths: new Map(), detached: new Set() });
     private stopped = false;
 
     readonly onProjectChanged = this.changeEmitter.event;
@@ -26,30 +29,62 @@ export class VsCodeSourceFeatures {
             {
                 documentSelector: [...managedLanguages].map(language => ({ language, scheme: "file", pattern: "**/*.sarga" })),
                 outputChannel: output,
+                synchronize: { configurationSection: "sarga" },
+                middleware: {
+                    provideRenameEdits: (document, position, name, token) => this.reviewRename(document, position, name, token),
+                },
             },
         );
     }
 
+    private async reviewRename(document: vscode.TextDocument, position: vscode.Position, name: string,
+        token: vscode.CancellationToken): Promise<vscode.WorkspaceEdit | undefined> {
+        const version = document.version;
+        const converter = this.client.code2ProtocolConverter;
+        const request = {
+            textDocument: converter.asTextDocumentIdentifier(document),
+            position: converter.asPosition(position),
+            newName: name,
+        };
+        const result = await this.client.sendRequest(RenameRequest.type, request, token);
+        if (!result || token.isCancellationRequested) return undefined;
+        if (document.isClosed || document.version !== version) throw staleEdit();
+        const edits = VsCodeEditReview.from(result);
+        if (!await edits.approve("Rename Sarga Symbol", token)) return undefined;
+        if (document.isClosed || document.version !== version) throw staleEdit();
+        const current = await this.client.sendRequest(RenameRequest.type, request, token);
+        if (token.isCancellationRequested) return undefined;
+        if (document.isClosed || document.version !== version || !isDeepStrictEqual(current, result)) throw staleEdit();
+        return edits.workspaceEdit();
+    }
+
     async start(): Promise<void> {
+        this.captureFolders();
         this.subscriptions.push(
             this.client.onNotification("sarga/projectChanged", (change: ProjectChange) =>
                 this.enqueue(() => this.applyChange(change))),
             vscode.workspace.onDidOpenTextDocument(document => this.enqueue(() => this.updateDocument(document))),
+            vscode.workspace.onDidChangeWorkspaceFolders(() => {
+                const workspace = this.captureFolders();
+                void this.enqueue(() => this.removeDetachedProjects(workspace));
+            }),
         );
         await this.client.start();
-        await this.enqueue(async () => {
-            for (const document of vscode.workspace.textDocuments) await this.updateDocument(document);
-        });
+        await this.enqueue(() => this.updateDocuments());
     }
 
     async projectFor(resource: vscode.Uri): Promise<ProjectChange | undefined> {
         if (resource.scheme !== "file") return undefined;
         const document = await canonical(resource.fsPath);
+        return this.nearestProject(document, await this.workspace);
+    }
+
+    private nearestProject(document: string, workspace: WorkspaceFolders): ProjectChange | undefined {
         let best: { root: string; change: ProjectChange } | undefined;
         for (const [root, change] of this.projects) {
-            const path = relative(root, document);
-            if (path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) continue;
-            if (!best || root.length > best.root.length) best = { root, change };
+            if (contains(root, document) && includesProject(root, workspace) && (!best || root.length > best.root.length)) {
+                best = { root, change };
+            }
         }
         return best?.change;
     }
@@ -82,21 +117,79 @@ export class VsCodeSourceFeatures {
         return this.serial;
     }
 
+    private captureFolders(): Promise<WorkspaceFolders> {
+        const folders = (vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri).filter(uri => uri.scheme === "file");
+        this.workspace = this.workspace.then(async previous => {
+            const paths = new Map(await Promise.all(folders.map(async uri =>
+                [uri.toString(), previous.paths.get(uri.toString()) ?? await canonical(uri.fsPath)] as const,
+            )));
+            const attached = [...paths.values()];
+            const detached = new Set([...previous.detached, ...previous.paths.values()].filter(path =>
+                !attached.some(folder => contains(folder, path)),
+            ));
+            return { paths, detached };
+        });
+        return this.workspace;
+    }
+
+    private async removeDetachedProjects(workspace: Promise<WorkspaceFolders>): Promise<void> {
+        const current = await workspace;
+        const removed: [string, ProjectChange][] = [];
+        for (const [root, change] of this.projects) {
+            if (includesProject(root, current)) continue;
+            this.projects.delete(root);
+            removed.push([root, { root: change.root, diagnostics: [], needsImport: false }]);
+        }
+        if (!removed.length) return;
+        await this.updateDocuments(removed.map(([root]) => root));
+        for (const [, change] of removed) this.changeEmitter.fire(change);
+    }
+
     private async applyChange(change: ProjectChange): Promise<void> {
-        const root = await canonical(vscode.Uri.parse(change.root).fsPath);
-        if (!change.project && change.diagnostics.length === 0) this.projects.delete(root);
-        else this.projects.set(root, change);
+        const uri = vscode.Uri.parse(change.root);
+        if (uri.scheme !== "file") return;
+        const root = await canonical(uri.fsPath);
+        if (!includesProject(root, await this.workspace)) return;
+        const previous = this.projects.get(root)?.project?.workspace;
+        const incoming = change.project?.workspace;
+        if (previous && incoming && previous.id === incoming.id && previous.revision > incoming.revision) return;
+        if (!incoming && change.diagnostics.length === 0) {
+            if (!this.projects.delete(root)) return;
+        } else {
+            this.projects.set(root, change);
+        }
         for (const diagnostic of change.diagnostics) this.output.warn(`${diagnostic.code} ${diagnostic.message}`);
-        for (const document of vscode.workspace.textDocuments) await this.updateDocument(document);
+        await this.updateDocuments([root]);
         this.changeEmitter.fire(change);
     }
 
-    private async updateDocument(document: vscode.TextDocument): Promise<void> {
+    private async updateDocuments(roots?: readonly string[]): Promise<void> {
+        for (const document of vscode.workspace.textDocuments) await this.updateDocument(document, roots);
+    }
+
+    private async updateDocument(document: vscode.TextDocument, roots?: readonly string[]): Promise<void> {
         if (document.uri.scheme !== "file" || !document.uri.path.endsWith(".sarga") ||
             !managedLanguages.has(document.languageId)) return;
-        const project = await this.projectFor(document.uri);
+        const path = await canonical(document.uri.fsPath);
+        if ((roots && !roots.some(root => contains(root, path))) || !managedLanguages.has(document.languageId)) return;
+        const project = this.nearestProject(path, await this.workspace);
         await this.selectDialect(document, project?.project?.dialect);
     }
+}
+
+interface WorkspaceFolders {
+    readonly paths: ReadonlyMap<string, string>;
+    readonly detached: ReadonlySet<string>;
+}
+
+function includesProject(root: string, workspace: WorkspaceFolders): boolean {
+    return ![...workspace.detached].some(folder => contains(folder, root)) ||
+        [...workspace.paths.values()].some(folder => contains(folder, root));
+}
+
+function contains(root: string, path: string): boolean {
+    const suffix = relative(root, path);
+    return suffix !== ".." && !suffix.startsWith(`..${sep}`) && !isAbsolute(suffix);
 }
 
 async function canonical(path: string): Promise<string> {
@@ -110,4 +203,25 @@ async function canonical(path: string): Promise<string> {
             return resolve(path);
         }
     }
+}
+
+/** Uses the backend's module directories, including modules that declare no targets. */
+export function projectModuleRoots(project: ProjectSnapshot): ReadonlyMap<string, string> {
+    const roots = new Map([[":", project.workspace.root], ...Object.entries(project.declaredModules ?? {})]);
+    for (const { ref } of project.targets) {
+        if (ref.moduleRoot && !roots.has(ref.module)) roots.set(ref.module, ref.moduleRoot);
+    }
+    return roots;
+}
+
+export async function owningProjectModule(resource: vscode.Uri, roots: ReadonlyMap<string, string>): Promise<string | undefined> {
+    if (resource.scheme !== "file") return undefined;
+    const path = await canonical(resource.fsPath);
+    let owner: { module: string; depth: number } | undefined;
+    for (const [module, uri] of roots) {
+        if (module === ":") continue;
+        const root = vscode.Uri.parse(uri).fsPath;
+        if (contains(root, path) && (!owner || root.length > owner.depth)) owner = { module, depth: root.length };
+    }
+    return owner?.module;
 }

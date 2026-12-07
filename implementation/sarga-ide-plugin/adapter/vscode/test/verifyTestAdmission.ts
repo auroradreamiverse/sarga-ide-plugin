@@ -1,7 +1,10 @@
+import { strict as assert } from "node:assert";
 import * as vscode from "vscode";
+import { ReadOnlyViews } from "../src/ReadOnlyViews";
 import type { ArtefactRef, NativeTestChoice, RunDestination, TargetRef, TestCaseRef } from "../src/SargaProtocol";
 import { OperationPhase } from "../src/SargaProtocol";
 import { VsCodeTesting } from "../src/VsCodeTesting";
+import type { ContextualActionCandidate } from "../src/ActionContextProtocol";
 import { sdkReviews } from "./SdkReviewFixture";
 import { assertTestExplorerItem, chooseDialogButton, chooseQuickPickItem, dismissQuickInput } from "./WorkbenchSelection";
 
@@ -53,6 +56,18 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
         grantAction: "testing.run",
     };
     const cell = { test: declared, destination, build, diagnostics: [], evidence: [] };
+    const cellResult = { ...cell, status: "failed", duration: "PT0.5S", evidence: [matrix], native: {
+        matrixId: "course-physics-matrix", matrixReceipt: matrix, cellId: "beacon-collision-main", roleId: "main",
+        mode: choice.evidenceMode, choice, assertions: [{ id: "collision", passed: false }], logs: [],
+    } };
+    const otherMatrix = { ...matrix, receiptId: "course-prior-matrix", identity: "prior-graph" };
+    const savedMatrices = { ...matrices, result: { revision: "two-matrices", items: [
+        { ref: matrix, metadata: { availability: "current" } }, { ref: otherMatrix, metadata: { availability: "current" } },
+    ] } };
+    const gradleTest: TestCaseRef = { target, id: "lighting-test", suite: "lighting", roles: [], gradleTask: ":course:testLighting" };
+    const reported = { ...cell, test: gradleTest, status: "failed", duration: "PT0.2S",
+        diagnostics: [{ code: "LIGHTING_ASSERTION", severity: "error", message: "Expected light output 12." }] };
+    const gradleSuite = { method: "sarga/tests/discover", input: target, result: [gradleTest] };
     const sdk = sdkReviews(target, [
         projectSource,
         projectSource,
@@ -79,9 +94,35 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
             { test: { ...declared, id: "course-gravity" }, destination, status: "failed", build, diagnostics: [], evidence: [] },
         ] },
         matrices,
+        { ...discoverBuild, result: [declared, nativeDiscovered] },
+        { ...discoverBuild, result: [declared, nativeDiscovered] },
+        { ...discoverBuild, result: [declared, nativeDiscovered] },
+        { ...submission, result: { id: "course-suite-run", diagnostics: [], cases: [cellResult] } },
+        { method: "sarga/tests/retained", input: matrix, result: [cellResult] },
+        savedMatrices,
+        { method: "sarga/tests/compare", input: { before: matrix, after: otherMatrix, kind: "test" },
+            result: { differences: { status: "failed → passed" }, diagnostics: [] } },
+        { method: "sarga/tests/rerun", input: { selection: cellResult }, grantAction: "testing.run",
+            result: { id: "course-cell-retry", diagnostics: [], cases: [{ ...cellResult, status: "passed" }] } },
+        { method: "sarga/tests/retained", input: matrix, result: undefined,
+            failure: new Error("TEST_RETRY_SELECTION_CHANGED: The original test build has changed.") },
+        savedMatrices,
+        { method: "sarga/tests/compare", input: { before: matrix, after: otherMatrix, kind: "test" },
+            result: { differences: {}, diagnostics: [] } },
+        { ...discoverBuild, result: [nativeDiscovered] },
+        matrices,
+        projectSource,
+        projectSource,
+        { ...gradleSuite, result: [] },
+        projectSource, gradleSuite,
+        projectSource, gradleSuite,
+        { method: "sarga/tests/run", input: { cases: [gradleTest], destinations: [] }, grantAction: "testing.run",
+            result: undefined, snapshot: { id: "retained-lighting-test", diagnostics: [], cases: [reported] },
+            failure: new Error("SDK test transport stopped after recording the assertion") },
     ]);
     const output = vscode.window.createOutputChannel("Sarga Test Explorer admission fixture", { log: true });
-    const testing = new VsCodeTesting({ activeTarget: async () => target }, sdk.requests, output);
+    const views = new ReadOnlyViews();
+    const testing = new VsCodeTesting({ activeTarget: async () => target }, sdk.requests, output, views);
     try {
         const cancelDiscovery = vscode.commands.executeCommand("sarga.discoverTests", root);
         await dismissQuickInput(portFile, "Sarga test discovery source");
@@ -153,9 +194,86 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
         } finally {
             retry.dispose();
         }
+        const handlers = new Map(testing.contextualHandlers());
+        const suiteSelection = { test: declared, build: { target, build }, suite: true };
+        const suite = { selection: { subject: { workflow: { test: suiteSelection } } }, scope: {},
+            action: { id: "test.run-suite", label: "Run Suite", candidates: [] },
+            candidate: { label: declared.suite, target, requiresGradlePreparation: false,
+                workflow: { test: suiteSelection, artefacts: [], logUris: [] } } };
+        const caseSelection = { ...suiteSelection, suite: false };
+        const runCase = handlers.get("test.run-case")!({
+            ...suite, action: { ...suite.action, id: "test.run-case" },
+            selection: { subject: { workflow: { test: caseSelection } } },
+            candidate: { ...suite.candidate, workflow: { ...suite.candidate.workflow, test: caseSelection } },
+        });
+        await chooseQuickPickItem(portFile, "Review Sarga test cell", "local-jvm · sarga-assertions");
+        await chooseDialogButton(portFile, "Run the selected Sarga test cell?", "Cancel");
+        await runCase;
+        const runSuite = handlers.get("test.run-suite")!(suite);
+        await chooseQuickPickItem(portFile, "Review Sarga test cell", "local-jvm · sarga-assertions");
+        await chooseDialogButton(portFile, "Run the selected Sarga test cell?", "Approve");
+        await runSuite;
+
+        const cellActions = { ...suite, candidate: { ...suite.candidate,
+            workflow: { testResult: cellResult, artefacts: [matrix], logUris: [] } } };
+        const openMatrix = testing.openMatrix(matrix, async selected => {
+            assert.deepEqual(selected, cellResult);
+            await handlers.get("test.results")!(cellActions);
+        });
+        await chooseQuickPickItem(portFile, "Sarga test matrix cells", declared.id);
+        await openMatrix;
+        assert.ok(vscode.window.activeTextEditor?.document.getText().includes("PT0.5S"));
+        assert.ok(vscode.window.activeTextEditor?.document.getText().includes("Failed · collision"));
+        const compare = handlers.get("test.compare")!(cellActions);
+        await chooseQuickPickItem(portFile, "Compare Sarga test results with", "course-prior-matrix");
+        await compare;
+        assert.ok(vscode.window.activeTextEditor?.document.getText().includes("status · failed → passed"));
+        const refusedRetry = handlers.get("test.retry")!(cellActions);
+        await chooseDialogButton(portFile, "Retry the selected Sarga test cell?", "Cancel");
+        await refusedRetry;
+        const approvedRetry = handlers.get("test.retry")!(cellActions);
+        await chooseDialogButton(portFile, "Retry the selected Sarga test cell?", "Approve");
+        await approvedRetry;
+        const historical = testing.openMatrix(matrix, async () => assert.fail("A changed retry selection must not offer a cell action."));
+        await chooseQuickPickItem(portFile, "Sarga test matrix cells", "Compare Saved Matrices");
+        assert.ok(vscode.window.activeTextEditor?.document.getText().includes("TEST_RETRY_SELECTION_CHANGED"));
+        await chooseQuickPickItem(portFile, "Compare Sarga test results with", "course-prior-matrix");
+        await historical;
+
+        const invoke = async (id: string, candidate?: ContextualActionCandidate) => handlers.get(id)!({
+            selection: { subject: { target } }, scope: {}, action: { id, label: id, candidates: [] }, candidate,
+        });
+        await assert.rejects(invoke("test.run"), /exact Sarga test target/u);
+        await assert.rejects(invoke("test.run-case", suite.candidate), /exact Sarga test case or suite/u);
+        await assert.rejects(invoke("test.results"), /exact retained Sarga test cell/u);
+        await assert.rejects(invoke("test.run-suite", suite.candidate), /suite changed/u);
+        await assert.rejects(invoke("test.compare", { ...cellActions.candidate, workflow: {
+            ...cellActions.candidate.workflow, testResult: { ...cellResult, native: undefined, evidence: [] },
+        } }), /no saved test result to compare/u);
+        await assert.rejects(invoke("test.compare", cellActions.candidate), /No other saved Sarga test result/u);
+        const targetChoice = { target, label: "Course tests", requiresGradlePreparation: false };
+        const cancelSource = invoke("test.run", targetChoice);
+        await dismissQuickInput(portFile, "Sarga test discovery source");
+        await cancelSource;
+        const noTests = assert.rejects(invoke("test.run", targetChoice), /no tests for the selected target/u);
+        await chooseQuickPickItem(portFile, "Sarga test discovery source", "Project tests");
+        await noTests;
+        const cancelSuite = invoke("test.run", targetChoice);
+        await chooseQuickPickItem(portFile, "Sarga test discovery source", "Project tests");
+        await dismissQuickInput(portFile, "Select a Sarga test case or suite");
+        await cancelSuite;
+        const preserved = invoke("test.run", targetChoice);
+        await chooseQuickPickItem(portFile, "Sarga test discovery source", "Project tests");
+        await chooseQuickPickItem(portFile, "Select a Sarga test case or suite", gradleTest.suite);
+        await chooseDialogButton(portFile, "Run the selected Sarga test?", "Approve");
+        await preserved;
+        await assertTestExplorerItem(portFile, gradleTest.id, "failed");
+        await invoke("test.results", { ...targetChoice, workflow: { testResult: reported, artefacts: [], logUris: [] } });
+        assert.ok(vscode.window.activeTextEditor?.document.getText().includes("Expected light output 12."));
         sdk.verify();
     } finally {
         testing.dispose();
+        views.dispose();
         output.dispose();
     }
 }

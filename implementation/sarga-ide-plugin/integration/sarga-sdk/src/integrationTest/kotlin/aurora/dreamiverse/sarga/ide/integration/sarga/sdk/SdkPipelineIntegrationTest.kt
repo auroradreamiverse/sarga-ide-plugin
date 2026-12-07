@@ -32,15 +32,17 @@ class SdkPipelineIntegrationTest {
     fun pagesNativeRegistrationsAndRejectsACursorAfterEditingTheCatalogue() {
         val project = InstalledSdkProject(root)
         val target = project.initialize()
-        val source = copyPreview(project.root)
+        val source = copyActingPipelinePreview(project.root)
         val ids = (1..REGISTRATION_COUNT).map { ":acting-preview-" + it.toString().padStart(2, '0') }
         register(project.root, ids)
 
         SargaSdkAdapter().use { adapter ->
             val pipelines = value(adapter.bind(target)).pipelines
             val query = PipelineQuery(target, null, null, grant(target, "pipeline.discover"))
-            val first = value(pipelines.discover(query))
+            val first = value(pipelines.list(target, null))
+            assertEquals(first, value(pipelines.discover(query)))
             val cursor = checkNotNull(first.next)
+            assertFalse(Files.exists(project.root.resolve("build/sarga/ide")))
             val last = value(pipelines.discover(query.copy(cursor = cursor)))
             assertEquals(ids, (first.items + last.items).map { it.id })
             assertEquals(ids.last(), last.items.single().id)
@@ -75,7 +77,7 @@ class SdkPipelineIntegrationTest {
     fun preservesTheNativeCatalogueDiagnosticAndRejectsAnUnavailableDeclaration() {
         val project = InstalledSdkProject(root)
         val target = project.initialize()
-        copyPreview(project.root)
+        copyActingPipelinePreview(project.root)
         val id = ":acting-preview"
         register(project.root, listOf(id))
 
@@ -121,7 +123,7 @@ class SdkPipelineIntegrationTest {
     fun convertsTheAuthoredPreviewAndKeepsItsTypedHandoff() {
         val project = InstalledSdkProject(root)
         val target = project.initialize().copy(sdk = authoredConverter(root).toString())
-        val source = copyPreview(project.root)
+        val source = copyActingPipelinePreview(project.root)
         register(project.root, listOf(":acting-preview"))
 
         SargaSdkAdapter().use { adapter ->
@@ -172,7 +174,7 @@ class SdkPipelineIntegrationTest {
     fun acceptsTheExactRegisteredPipelineForCompileValidation() {
         val project = InstalledSdkProject(root)
         val target = project.initialize().copy(target = "acting-preview")
-        copyPreview(project.root)
+        copyActingPipelinePreview(project.root)
         register(project.root, listOf(":acting-preview"))
 
         SargaSdkAdapter().use { adapter ->
@@ -200,7 +202,7 @@ class SdkPipelineIntegrationTest {
     fun keepsNativeFailureLogsAndRejectsAnEditedPipelineRegistration() {
         val project = InstalledSdkProject(root)
         val target = project.initialize()
-        copyPreview(project.root)
+        copyActingPipelinePreview(project.root)
         register(project.root, listOf(":acting-preview"))
 
         SargaSdkAdapter().use { adapter ->
@@ -236,15 +238,6 @@ class SdkPipelineIntegrationTest {
             assertEquals("pipeline.registration-changed", failure(terminal(rejected)))
             assertTrue(rejected.events().use { events -> events.allMatch { it.outputs.isEmpty() } })
         }
-    }
-
-    private fun copyPreview(project: Path): Path {
-        val reference = Path.of(checkNotNull(System.getenv("SARGA_REFERENCE_CHECKOUT")))
-        val pipelines = Files.createDirectory(project.resolve("pipelines"))
-        return Files.copy(
-            reference.resolve("examples/blender/acting/pipelines/preview.yaml"),
-            pipelines.resolve("preview.yaml"),
-        )
     }
 
     private fun register(

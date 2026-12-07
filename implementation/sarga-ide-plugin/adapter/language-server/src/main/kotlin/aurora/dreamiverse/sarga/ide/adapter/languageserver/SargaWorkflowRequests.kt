@@ -20,6 +20,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineConversionSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -41,14 +42,25 @@ import org.eclipse.lsp4j.jsonrpc.services.JsonRequest
 import org.eclipse.lsp4j.jsonrpc.services.JsonSegment
 import java.net.URI
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 
 /** JSON-RPC extension on the same connection as the standard LSP methods. */
+@Suppress("TooManyFunctions") // Exposes the typed workflow requests on one JSON-RPC endpoint.
 @JsonSegment("sarga")
 internal class SargaWorkflowRequests(
     private val clients: SargaClientComposition,
     private val workspaces: SargaWorkspaceService,
     private val operations: WorkflowOperations,
+    private val actionContext: WorkspaceActionContext,
+    private val sourceLineage: SourceLineageReader,
 ) {
+    private val projectViews = ProjectViewPages(workspaces, sourceLineage)
+    private val pipelineDefinitions = PipelineDefinitionDispatch(clients, PipelineSourceScopes(workspaces))
+    private val preparation = ActionPreparation(clients.project, workspaces, actionContext, sourceLineage)
+
+    @JsonRequest("actions/context")
+    fun actionContext(request: ActionContextSelection) = operations.read { actionContext.resolve(request) }
+
     @JsonRequest("project/open")
     fun openProject(request: OpenProject) = operations.read { workspaces.open(request.root) }
 
@@ -56,11 +68,25 @@ internal class SargaWorkflowRequests(
     fun currentProject(request: WorkspaceRef) = operations.read { workspaces.current(request) }
 
     @JsonRequest("project/refresh")
-    fun refreshProject(request: WorkflowRequest<ActionGrant>) = operations.run(request.progressToken, accepted = { imported ->
-        workspaces.accept(imported)
-        imported.active?.let(workspaces::select)
-    }) {
-        workspace(request.input.workspace) { Result.success(clients.project.refresh(request.input.workspace, request.input)) }
+    fun refreshProject(request: WorkflowRequest<ActionGrant>) =
+        operations.run(request.progressToken, workspace = request.input.workspace, accepted = { imported ->
+            workspaces.accept(imported)
+            imported.active?.let(workspaces::select)
+        }) {
+            workspace(
+                request.input.workspace,
+            ) { Result.success(clients.project.refresh(request.input.workspace, request.input)) }
+        }
+
+    @JsonRequest("project/prepareAction")
+    fun prepareAction(
+        request: WorkflowRequest<Confirmed<ActionPreparationSelection>>,
+    ): CompletableFuture<WorkflowReply<PreparedActionContext>> {
+        val selection = request.input.selection
+        val target = selection.candidate.target
+        return operations.run(request.progressToken, workspace = target?.workspace) {
+            preparation.start(selection, request.input.grant)
+        }
     }
 
     @JsonRequest("project/select")
@@ -164,7 +190,26 @@ internal class SargaWorkflowRequests(
         }
 
     @JsonRequest("artefacts/list")
-    fun artefacts(request: ArtefactQuery) = operations.read { creative(request.target) { it.artefacts(request) } }
+    fun artefacts(request: ArtefactQuery) =
+        operations.read {
+            if (request.source != null) {
+                sourceLineage.receipts(request)
+            } else {
+                creative(request.target) { it.artefacts(request) }
+            }
+        }
+
+    @JsonRequest("pipelines/sourceUses")
+    fun sourcePipelines(query: SourcePipelineQuery) = operations.read { sourceLineage.pipelines(query) }
+
+    @JsonRequest("artefacts/projectResults")
+    fun projectResults(query: ProjectViewQuery) =
+        operations.readCancellable { checkpoint ->
+            projectViews.read(query, ProjectViewKind.RESULTS, checkpoint) { target, cursor ->
+                val selected = ArtefactQuery(target, null, null, cursor, source = query.source)
+                clients.useClients(target) { it.creative.artefacts(selected) }
+            }
+        }
 
     @JsonRequest("artefacts/open")
     fun openArtefact(request: ArtefactRef) = operations.read { creative(request.target) { it.open(request) } }
@@ -173,6 +218,32 @@ internal class SargaWorkflowRequests(
     fun projectArtefact(request: ArtefactProjectionQuery) =
         operations.read { creative(request.ref.target) { it.project(request) } }
 
+    @JsonRequest("pipelines/inspectSource")
+    fun inspectPipelineSource(query: PipelineSourceQuery) =
+        operations.readCancellable { pipelineDefinitions.inspect(query) }
+
+    @JsonRequest("pipelines/validateSource")
+    fun validatePipelineSource(query: PipelineSourceQuery) =
+        operations.readCancellable { pipelineDefinitions.validate(query) }
+
+    @JsonRequest("pipelines/previewConversion")
+    fun previewPipelineConversion(selection: PipelineConversionSelection) =
+        operations.readCancellable { pipelineDefinitions.previewConversion(selection) }
+
+    @JsonRequest("pipelines/convertSource")
+    fun convertPipelineSource(request: Confirmed<PipelineConversionReview>) =
+        operations.readCancellable { pipelineDefinitions.convert(request.selection, request.grant) }
+
+    @JsonRequest("pipelines/list")
+    fun listPipelines(request: PipelineList) =
+        operations.readCancellable { checkpoint ->
+            creative(request.target) {
+                val result = it.listPipelines(request.target, request.cursor)
+                checkpoint()
+                result
+            }
+        }
+
     @JsonRequest("pipelines/discover")
     fun pipelines(request: PipelineQuery) = operations.read { creative(request.target) { it.discoverPipelines(request) } }
 
@@ -180,9 +251,10 @@ internal class SargaWorkflowRequests(
     fun pipelineGraph(request: PipelineRequest) = operations.read { creative(request.target) { it.pipeline(request) } }
 
     @JsonRequest("pipelines/run")
-    fun runPipeline(request: WorkflowRequest<PipelineRequest>) = operations.run(request.progressToken) {
-        creative(request.input.target) { Result.success(it.runPipeline(request.input)) }
-    }
+    fun runPipeline(request: WorkflowRequest<PipelineRequest>) =
+        operations.run(request.progressToken, workspace = request.input.target.workspace) {
+            creative(request.input.target) { Result.success(it.runPipeline(request.input)) }
+        }
 
     @JsonRequest("assets/search")
     fun assets(request: AssetQuery) = operations.read { creative(request.target) { it.assets(request) } }
@@ -191,9 +263,10 @@ internal class SargaWorkflowRequests(
     fun asset(request: ArtefactRef) = operations.read { creative(request.target) { it.asset(request) } }
 
     @JsonRequest("assets/convert")
-    fun convert(request: WorkflowRequest<AssetConversion>) = operations.run(request.progressToken) {
-        creative(request.input.target) { Result.success(it.convert(request.input)) }
-    }
+    fun convert(request: WorkflowRequest<AssetConversion>) =
+        operations.run(request.progressToken, workspace = request.input.target.workspace) {
+            creative(request.input.target) { Result.success(it.convert(request.input)) }
+        }
 
     @JsonRequest("assets/compare")
     fun compareAssets(request: Comparison<AssetView>) = operations.read {
@@ -202,6 +275,14 @@ internal class SargaWorkflowRequests(
 
     @JsonRequest("storyboards/list")
     fun storyboards(request: BoardList) = operations.read { creative(request.target) { it.boards(request.target, request.cursor) } }
+
+    @JsonRequest("storyboards/project")
+    fun projectStoryboards(query: ProjectViewQuery) =
+        operations.readCancellable { checkpoint ->
+            projectViews.read(query, ProjectViewKind.STORYBOARDS, checkpoint) { target, cursor ->
+                clients.useClients(target) { it.creative.boards(target, cursor) }
+            }
+        }
 
     @JsonRequest("storyboards/open")
     fun storyboard(request: ArtefactRef) = operations.read { creative(request.target) { it.board(request) } }
@@ -226,14 +307,19 @@ internal class SargaWorkflowRequests(
 
     @JsonRequest("storyboards/produce")
     fun produceBoard(request: WorkflowRequest<StoryboardProductionRequest>) =
-        operations.run(request.progressToken) {
-            creative(request.input.board.target) { Result.success(it.produceBoard(request.input)) }
+        request.input.board.target.let { selected ->
+            operations.run(request.progressToken, workspace = selected?.workspace) {
+                creative(selected) { Result.success(it.produceBoard(request.input)) }
+            }
         }
 
     @JsonRequest("storyboards/run")
-    fun runBoard(request: WorkflowRequest<Confirmed<ArtefactRef>>) = operations.run(request.progressToken) {
-        creative(request.input.selection.target) { Result.success(it.runBoard(request.input.selection, request.input.grant)) }
-    }
+    fun runBoard(request: WorkflowRequest<Confirmed<ArtefactRef>>) =
+        request.input.selection.target.let { selected ->
+            operations.run(request.progressToken, workspace = selected?.workspace) {
+                creative(selected) { Result.success(it.runBoard(request.input.selection, request.input.grant)) }
+            }
+        }
 
     @JsonRequest("media/preview")
     fun preview(request: MediaRequest) = operations.read { creative(request.target) { it.preview(request) } }
@@ -247,9 +333,10 @@ internal class SargaWorkflowRequests(
     }
 
     @JsonRequest("media/render")
-    fun render(request: WorkflowRequest<MediaRequest>) = operations.run(request.progressToken) {
-        creative(request.input.target) { Result.success(it.render(request.input)) }
-    }
+    fun render(request: WorkflowRequest<MediaRequest>) =
+        operations.run(request.progressToken, workspace = request.input.target.workspace) {
+            creative(request.input.target) { Result.success(it.render(request.input)) }
+        }
 
     @JsonRequest("creative/openNative")
     fun openNative(request: Confirmed<ArtefactRef>) = operations.read {
@@ -260,14 +347,20 @@ internal class SargaWorkflowRequests(
     fun tests(request: TargetRef) = operations.read { testing(request) { it.discover(request) } }
 
     @JsonRequest("tests/run")
-    fun runTests(request: WorkflowRequest<TestRunRequest>) = operations.run(request.progressToken) {
-        testing(request.input.cases.firstOrNull()?.target) { Result.success(it.run(request.input)) }
-    }
+    fun runTests(request: WorkflowRequest<TestRunRequest>) =
+        request.input.cases.firstOrNull()?.target.let { selected ->
+            operations.run(request.progressToken, workspace = selected?.workspace) {
+                testing(selected) { Result.success(it.run(request.input)) }
+            }
+        }
 
     @JsonRequest("tests/rerun")
-    fun rerunTest(request: WorkflowRequest<Confirmed<TestCaseResult>>) = operations.run(request.progressToken) {
-        testing(request.input.selection.test.target) { Result.success(it.rerun(request.input.selection, request.input.grant)) }
-    }
+    fun rerunTest(request: WorkflowRequest<Confirmed<TestCaseResult>>) =
+        operations.run(request.progressToken, workspace = request.input.selection.test.target.workspace) {
+            testing(
+                request.input.selection.test.target,
+            ) { Result.success(it.rerun(request.input.selection, request.input.grant)) }
+        }
 
     @JsonRequest("tests/compare")
     fun compareResults(request: ResultComparison) = operations.read {
@@ -277,8 +370,16 @@ internal class SargaWorkflowRequests(
     @JsonRequest("operations/cancel")
     fun cancel(request: CancelOperation) = operations.read { operations.cancel(request.id) }
 
-    private fun <R, T> launch(request: WorkflowRequest<R>, select: (R) -> TargetRef?, start: (R) -> Operation<T>) =
-        operations.run(request.progressToken) { target(select(request.input)) { Result.success(start(request.input)) } }
+    private fun <R, T> launch(
+        request: WorkflowRequest<R>,
+        select: (R) -> TargetRef?,
+        start: (R) -> Operation<T>,
+    ): CompletableFuture<WorkflowReply<T>> {
+        val selected = select(request.input)
+        return operations.run(request.progressToken, workspace = selected?.workspace) {
+            target(selected) { Result.success(start(request.input)) }
+        }
+    }
 
     private inline fun <T> workspace(ref: WorkspaceRef, work: () -> Result<T>): Result<T> =
         when (val current = workspaces.current(ref)) {
@@ -310,6 +411,12 @@ internal data class Confirmed<T>(val selection: T, val grant: ActionGrant)
 internal data class Comparison<T>(val before: T, val after: T)
 internal data class DebugLaunchSelection(val request: BuildRunRequest, val role: String)
 internal data class RuntimeToolSelection(val run: RunRef, val tool: String, val grant: ActionGrant)
+
+internal data class PipelineList(
+    val target: TargetRef,
+    val cursor: String? = null,
+)
+
 internal data class BoardList(val target: TargetRef, val cursor: String? = null)
 internal data class ShotSelection(val board: ArtefactRef, val id: String)
 internal data class BoardTime(val board: ArtefactRef, val time: Duration)

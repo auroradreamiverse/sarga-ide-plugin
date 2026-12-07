@@ -33,6 +33,66 @@ SargaToolWindow: "SargaToolWindow" {
 IntellijCreativeViews -> IntellijEvidenceViews: "shows receipts, storyboard and animatic player"
 IntellijEvidenceViews -> SargaToolWindow: "opens tab"
 
+IntellijInventoryTree: "IntellijInventoryTree" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- refresh(root)": ""
+  "- load(node)": ""
+  "- refreshRuns(target)": ""
+  "+ dispose()": ""
+}
+
+IntellijProjectInventory: "IntellijProjectInventory" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ entries(section, target)": ""
+}
+
+IntellijInventoryNode: "«record»\nIntellijInventoryNode" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ project, module, target, section": ""
+  "+ entry: IntellijInventoryEntry?": ""
+}
+
+IntellijInventoryEntry: "«record»\nIntellijInventoryEntry" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ title, detail": ""
+  "+ selection: IntellijInventorySelection": ""
+}
+
+IntellijInventoryListener: "«interface»\nIntellijInventoryListener" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ projectChanged(root)": ""
+  "+ activeRunsChanged(target)": ""
+}
+
+SargaToolWindow -> IntellijInventoryTree: "shows Projects tab"
+IntellijInventoryTree -> IntellijProjectInventory: "reads expanded section"
+IntellijInventoryTree -> IntellijInventoryNode: "retains owner and exact selection"
+IntellijInventoryNode -> IntellijInventoryEntry
+IntellijInventoryTree -> IntellijInventoryListener: "updates changed branch"
+IntellijProjectInventory -> IntellijInventoryEntry: "maps current SDK records"
+
+InspectSargaTarget: "InspectSargaTarget" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ actionPerformed(event)": ""
+}
+
+IntellijTargetDetails: "IntellijTargetDetails" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ open(project, node, file)": ""
+  "- report(project, targets, source)": ""
+}
+
+IntellijInventoryTree -> InspectSargaTarget: "passes clicked scope"
+InspectSargaTarget -> IntellijTargetDetails: "opens current target through project actions"
+IntellijTargetDetails -> IntellijEvidenceViews: "shows published facts and opens evidence"
+
 IntellijMediaViews: "IntellijMediaViews" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}

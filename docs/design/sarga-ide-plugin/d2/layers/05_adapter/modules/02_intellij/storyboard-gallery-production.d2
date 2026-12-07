@@ -1,0 +1,69 @@
+# Storyboard gallery and production
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+menu: "SargaWorkflowAction and SargaContextMenu\nStoryboardSourceAction" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ dispatchContextual(project, selection, action, scope, choice)": ""
+  "+ actionPerformed(event)": ""
+}
+
+boards: "IntellijStoryboards" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ gallery(workspace, target?, source?, digest?)": ""
+  "+ authored(file)": ""
+  "+ open(ref, shotId?, expectedRevision?)": ""
+  "+ contextual(action, scope, choice)": ""
+  "+ chooseProduction(board, shotId)": ""
+  "+ reviewProduction(choice)": ""
+  "- produce(board, shot, action)": ""
+  "- results(board, shotId)": ""
+}
+
+origin: "IntellijStoryboardOrigin" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ reference, revision, shotId": ""
+}
+
+views: "IntellijEvidenceViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ storyboard(title, outline, initial?)": ""
+  "- storyboardThumbnail(ref)": ""
+}
+
+panel: "IntellijStoryboardPanel and IntellijStoryboardItem" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ label, details, cover, children, actions": ""
+  "- updateSelection()": ""
+  "- treeNode(item)": ""
+}
+
+results: "IntellijScopedResults" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ projectReceipts(workspace)": ""
+  "+ present(title, receipts, notes, openLogs?)": ""
+}
+
+server: "SargaWorkflowServer" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ projectStoryboards(query)": ""
+  "+ storyboard(ref)": ""
+  "+ storyboardActions(query)": ""
+  "+ produceBoard(request)": ""
+  "+ shotPreview(selection)": ""
+}
+
+menu -> boards: "opens project, source or shot"
+boards -> origin: "keeps entry attribution"
+boards -> views: "presents ordered outline"
+views -> panel: "displays local verified cover"
+boards -> server: "reads and runs exact selections"
+boards -> results: "reopens retained outputs"

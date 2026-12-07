@@ -1,6 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
+import type { ActionContextResult, ContextualActionCandidate, SourceSpan } from "./ActionContextProtocol";
+import type { ContextualActionHandler, ContextualActionInvocation } from "./VsCodeContextualActions";
 import { readSavedArtefacts } from "./SavedArtefacts";
+import type { ArtefactView } from "./CreativeProtocol";
 import { serverCommand } from "./PackagedServers";
 import {
     ActionGrant, ArtefactRef, BuildAction, BuildOutput, BuildRequest, BuildRunRequest,
@@ -8,11 +12,11 @@ import {
 } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
-import { VsCodeTesting } from "./VsCodeTesting";
 import { ReadOnlyViews } from "./ReadOnlyViews";
+import { sameTreeTarget } from "./VsCodeProjectTree";
 import { VsCodeRuntimeInspection } from "./VsCodeRuntimeInspection";
-
-type LaunchInputs = { readonly role: string; readonly entry?: string };
+import { matchesLaunchBuild, matchesSavedLaunch, runDestinationKey, selectRole } from "./ContextualLaunchSelection";
+import type { LaunchInputs } from "./ContextualLaunchSelection";
 
 type DebugSelection = {
     readonly run: RunRef;
@@ -20,6 +24,27 @@ type DebugSelection = {
     readonly grant: ActionGrant;
     readonly world?: string;
 };
+
+export interface PreparedEntryLaunch {
+    readonly invocation: ContextualActionInvocation;
+    readonly target: TargetRef;
+    readonly inputs: LaunchInputs;
+    readonly destination: RunDestination;
+    readonly action: BuildAction;
+}
+
+const debugStartups = [
+    { label: "Stop before game starts", action: "debug.launch" },
+    { label: "Attach after startup", action: "debug.attach" },
+] as const;
+
+export type DebugStartup = typeof debugStartups[number]["action"];
+
+export interface EntryLaunchPreferences {
+    readonly role?: string;
+    readonly destinationId?: string;
+    readonly chooseDestination?: boolean;
+}
 
 type DebugSnapshot = { readonly run: RunRef };
 type DebugSessionAdoption = { readonly snapshot: DebugSnapshot; readonly grant: ActionGrant };
@@ -29,8 +54,13 @@ export class VsCodeRunDebugViews {
         target: TargetRef;
         selection: DebugSelection | DebugSessionAdoption;
         request: "launch" | "attach";
+        source?: SourceSpan;
     }>();
     private readonly observed = new Map<string, RunRef>();
+    private readonly debugRuns = new Map<string, { run: RunRef; session: vscode.DebugSession }>();
+    private readonly managedDebugRuns = new Map<string, RunRef>();
+    private readonly running = new Map<string, RunSession>();
+    private readonly runningOperations = new Map<string, string>();
     private readonly installs = new Set<string>();
     private readonly inspection: VsCodeRuntimeInspection;
 
@@ -39,7 +69,8 @@ export class VsCodeRunDebugViews {
         private readonly requests: Pick<SargaRequests, "command" | "read" | "run">,
         private readonly projects: Pick<VsCodeProjectActions, "activeTarget">,
         private readonly output: vscode.LogOutputChannel,
-        views: ReadOnlyViews,
+        private readonly views: ReadOnlyViews,
+        private readonly onRunsChanged: (target: TargetRef) => void = () => {},
     ) {
         this.inspection = new VsCodeRuntimeInspection(requests, views);
     }
@@ -58,18 +89,192 @@ export class VsCodeRunDebugViews {
             vscode.debug.registerDebugAdapterDescriptorFactory("sarga", {
                 createDebugAdapterDescriptor: session => {
                     if (!vscode.workspace.isTrusted) throw new Error("Trust the workspace before debugging a Sarga run.");
-                    const approval = session.configuration.sargaApproval;
-                    const entered = typeof approval === "string" ? this.approvals.get(approval) : undefined;
-                    if (!entered || entered.request !== session.configuration.request ||
-                        JSON.stringify(session.configuration.sarga) !== JSON.stringify(entered.selection)) {
-                        throw new Error("Start the debug session from a reviewed Sarga Run and Debug action.");
-                    }
+                    const entered = this.debugApproval(session.configuration);
+                    if (!entered) throw new Error("Start the debug session from a reviewed Sarga Run and Debug action.");
                     const executable = serverCommand(this.context, "debug-protocol", ["--target", JSON.stringify(entered.target)]);
+                    const run = "snapshot" in entered.selection ? entered.selection.snapshot.run : entered.selection.run;
+                    this.debugRuns.set(session.id, { run, session });
                     return new vscode.DebugAdapterExecutable(executable.command, executable.args);
                 },
             }),
-            new VsCodeTesting(this.projects, this.requests, this.output),
+            vscode.debug.onDidTerminateDebugSession(session => { void this.debugTerminated(session); }),
         ];
+    }
+
+    contextualHandlers(openResult?: (ref: ArtefactRef) => Promise<void>): [string, ContextualActionHandler][] {
+        const build = this.contextual(choice => this.buildContext(choice));
+        const buildAndRun = this.contextual((choice, invocation) => this.launchContext(choice, invocation, "build"));
+        const saved = this.contextual((choice, invocation) => this.launchContext(choice, invocation, "saved"));
+        const debug = this.contextual((choice, invocation) => this.launchContext(choice, invocation, "debug"));
+        return [
+            ["build.target", build], ["build.choose-action", build], ["build.owning-target", build],
+            ["game.build", build], ["game.package", build],
+            ["game.destination", this.contextual(choice => this.chooseDestinationContext(choice))],
+            ["game.run", buildAndRun], ["source.build-run-entry", buildAndRun],
+            ["source.run-declared-operation", buildAndRun],
+            ["game.debug", debug], ["source.debug-entry", debug],
+            ["run.saved-build", saved], ["source.run-saved-build", saved], ["source.run-entry", saved],
+            ["run.inspect", this.contextual(choice => this.inspection.showContext(this.runFrom(choice), choice.workflow?.runtime))],
+            ["run.results", this.contextual(choice => this.inspection.showResults(
+                this.runFrom(choice), choice.workflow?.runResults, openResult))],
+            ["run.capture", this.contextual(choice => this.inspection.captureContext(
+                this.runFrom(choice), choice.workflow?.runtime, choice.workflow?.capture))],
+            ["run.attach", this.contextual(choice => this.attachRun(this.runFrom(choice)))],
+            ["run.detach", this.contextual(choice => this.detachRun(this.runFrom(choice)))],
+            ["run.stop", this.contextual(choice => this.stopRun(this.runFrom(choice)))],
+            ["run.restart", this.contextual(choice => this.rerunSelected(this.runFrom(choice)))],
+            ["run.logs", this.contextual(choice => this.showLogs(choice))],
+            ["operation.logs", this.contextual(choice => this.showLogs(choice))],
+            ["operation.progress", this.contextual(choice => this.showOperation(choice))],
+            ["operation.cancel", this.contextual(async choice => {
+                const operation = choice.workflow?.active;
+                if (!operation || !vscode.workspace.isTrusted) return;
+                await this.requests.read<void>("sarga/operations/cancel", { id: operation.id });
+            })],
+        ];
+    }
+
+    private contextual(handle: (choice: ContextualActionCandidate,
+        invocation: ContextualActionInvocation) => Promise<void>): ContextualActionHandler {
+        return async invocation => {
+            const { candidate } = invocation;
+            if (!candidate) throw new Error("Select the exact Sarga execution action.");
+            if (candidate.requiresGradlePreparation) throw new Error("Prepare Gradle for this action before starting it.");
+            await handle(candidate, invocation);
+        };
+    }
+
+    private runFrom(choice: ContextualActionCandidate): RunRef {
+        const run = choice.workflow?.run;
+        if (!run?.build.target || !choice.target || !sameTreeTarget(run.build.target, choice.target)) {
+            throw new Error("Select the exact Sarga run and role for this action.");
+        }
+        return run;
+    }
+
+    private async chooseDestinationContext(choice: ContextualActionCandidate): Promise<void> {
+        const { target, destination } = choice;
+        if (!target || !destination) throw new Error("Select the destination reported for this Sarga target.");
+        await this.context.workspaceState.update(runDestinationKey(target), destination.id);
+        void vscode.window.showInformationMessage(`Selected ${destination.id} for ${target.module} · ${target.target}.`);
+    }
+
+    private async debugTerminated(session: vscode.DebugSession): Promise<void> {
+        const binding = this.debugRuns.get(session.id);
+        this.debugRuns.delete(session.id);
+        const run = binding?.run;
+        const target = run?.build.target;
+        if (!run || !target) return;
+        const key = this.runKey(run);
+        if (this.managedDebugRuns.has(key)) {
+            try {
+                const state = await this.requests.read<ActionContextResult>("sarga/actions/context", {
+                    workspace: target.workspace, subject: { workflow: { run } },
+                });
+                if (!state.actions.some(action => action.id === "run.stop" && !action.diagnostic &&
+                    action.candidates.some(choice => !choice.diagnostic))) {
+                    this.managedDebugRuns.delete(key);
+                }
+            } catch (error) {
+                this.output.error(error instanceof Error ? error.message : String(error));
+            }
+        }
+        this.onRunsChanged(target);
+    }
+
+    private async launchContext(choice: ContextualActionCandidate, invocation: ContextualActionInvocation,
+        mode: "build" | "saved" | "debug"): Promise<void> {
+        if (mode === "saved") {
+            if (!choice.target) throw new Error("Select the target that owns this Sarga build.");
+            await this.launchSaved(choice.target, invocation);
+            return;
+        }
+        const prepared = await this.prepareEntry(invocation, mode === "debug");
+        if (prepared) await this.launchEntry(prepared, mode === "debug");
+    }
+
+    async prepareEntry(invocation: ContextualActionInvocation, debug: boolean,
+        preferences?: EntryLaunchPreferences): Promise<PreparedEntryLaunch | undefined> {
+        const { candidate: choice } = invocation;
+        const target = choice?.target;
+        if (!choice || !target || choice.diagnostic || choice.requiresGradlePreparation) {
+            throw new Error(choice?.diagnostic?.message ?? "Select a current Sarga entry and prepare its target.");
+        }
+        if (choice.role && preferences?.role && choice.role !== preferences.role) {
+            throw new Error("The selected entry no longer supports the saved Sarga role.");
+        }
+        const inputs = await this.launchInputs(undefined, choice.buildAction, { ...choice, role: preferences?.role ?? choice.role });
+        if (!inputs) return undefined;
+        const destination = await this.destination(target, undefined, debug, inputs, choice, preferences);
+        if (!destination) return undefined;
+        const action = await this.selectContextBuild(target, destination, choice, inputs);
+        return action && { invocation, target, inputs, destination, action };
+    }
+
+    async launchEntry(prepared: PreparedEntryLaunch, debug: boolean, launchArguments: readonly string[] = [],
+        debugStartup?: DebugStartup): Promise<void> {
+        const { invocation, target, action, inputs, destination } = prepared;
+        if (launchArguments.length && !destination.acceptsArguments) {
+            throw new Error("The selected SDK destination cannot accept launch arguments.");
+        }
+        const build = await this.reviewDeclaredBuild(target, action, inputs.role,
+            nativeBuildDestination(destination) ? destination.id : undefined);
+        if (!build) return;
+        const launch = await this.launchRequest(target, destination, inputs, undefined, action, launchArguments);
+        if (!launch) return;
+        if (debug) {
+            const startup = debugStartup ? debugStartups.find(item => item.action === debugStartup) : await this.pickDebugStartup();
+            if (!startup) return;
+            const grant = await reviewGrant(target.workspace, startup.action, target.graphFingerprint, startup.label,
+                [target.target, destination.id, inputs.role, inputs.entry ?? action.id].join(" · "));
+            if (!grant) return;
+            await this.requireCurrentSource(invocation);
+            const selection = { build, launch, debugGrant: grant };
+            if (startup.action === "debug.launch") {
+                await this.startConfigurationStop(selection, inputs.role, invocation.scope.source);
+            } else {
+                await this.attachAfterStartup(selection, inputs.role, invocation.scope.source);
+            }
+            return;
+        }
+        await this.requireCurrentSource(invocation);
+        const session = await this.requests.run<RunSession>("sarga/run/buildAndRun", { build, launch },
+            "Building and running Sarga", update => this.observe(update));
+        this.record(session);
+    }
+
+    private async requireCurrentSource(invocation: ContextualActionInvocation): Promise<void> {
+        if (!invocation.scope.source) return;
+        const current = await this.requests.read<ActionContextResult>("sarga/actions/context", invocation.selection);
+        const action = current.actions.find(action => action.id === invocation.action.id);
+        const sameSource = isDeepStrictEqual(current.scope.source, invocation.scope.source);
+        if (!sameSource || !action || !action.candidates.some(choice => isDeepStrictEqual(choice, invocation.candidate))) {
+            throw new Error("The authored entry or SDK action changed. Review the current Sarga action before running.");
+        }
+    }
+
+    private async selectContextBuild(target: TargetRef, destination: RunDestination, choice: ContextualActionCandidate,
+        inputs: LaunchInputs): Promise<BuildAction | undefined> {
+        const catalogue = await this.buildCatalogue(target, destination);
+        const compatible = catalogue.filter(action => matchesLaunchBuild(action, destination, inputs, choice.buildAction));
+        if (!compatible.length) {
+            throw new Error("The selected entry and role have no matching SDK build action for this destination. Review the current Sarga actions.");
+        }
+        return compatible.length === 1 ? compatible[0] : this.pickBuild(compatible);
+    }
+
+    private async showLogs(choice: ContextualActionCandidate): Promise<void> {
+        const workflow = choice.workflow;
+        if (!workflow) throw new Error("Select a Sarga operation or run with logs.");
+        const label = workflow.run ? `${runLabel(workflow.run)} · ${runLocation(workflow.run)}` : workflow.active?.id;
+        const links = [...workflow.logUris, ...workflow.artefacts.map(log => log.uri)];
+        await this.views.open("Sarga logs", [label, ...new Set(links)].filter(Boolean).join("\n"));
+    }
+
+    private async showOperation(choice: ContextualActionCandidate): Promise<void> {
+        const operation = choice.workflow?.active;
+        if (!operation) throw new Error("Select a current Sarga operation.");
+        await this.views.open("Sarga operation progress", JSON.stringify(operation, null, 2));
     }
 
     private async build(location: unknown): Promise<void> {
@@ -77,6 +282,29 @@ export class VsCodeRunDebugViews {
         const request = target && await this.chooseBuild(target);
         if (!request) return;
         await this.executeBuild(request);
+    }
+
+    async buildContext(choice: ContextualActionCandidate): Promise<void> {
+        const { target, buildAction, requiresGradlePreparation, diagnostic } = choice;
+        if (diagnostic) throw new Error(diagnostic.message);
+        if (!target) throw new Error("Select the target that owns this build action.");
+        if (requiresGradlePreparation) throw new Error("Resolve dependencies for this target before reviewing the build.");
+        if (!buildAction) {
+            const request = await this.buildRequest(target);
+            if (request) await this.executeBuild(request);
+            return;
+        }
+        const role = choice.role ?? (buildAction.roles.length === 1 ? buildAction.roles[0] :
+            await vscode.window.showQuickPick(buildAction.roles, { title: "Sarga build role" }));
+        if (!role) return;
+        const request = await this.reviewDeclaredBuild(target, buildAction, role,
+            choice.destination && nativeBuildDestination(choice.destination) ? choice.destination.id : undefined);
+        if (request) await this.executeBuild(request);
+    }
+
+    activeDebugRun(): RunRef | undefined {
+        const session = vscode.debug.activeDebugSession;
+        return session?.type === "sarga" ? this.debugRuns.get(session.id)?.run : undefined;
     }
 
     private async executeBuild(request: BuildRequest): Promise<BuildOutput> {
@@ -93,39 +321,53 @@ export class VsCodeRunDebugViews {
         const result = await this.requests.run<BuildOutput>("sarga/build/start", request, "Building Sarga target",
             update => publish(update.outputs));
         publish(result.produced);
+        this.output.info(`Build ${result.reused ? "reused" : "completed"} · ${request.role} · ${request.action}`);
         return result;
     }
 
     private async chooseBuild(target: TargetRef, destination?: RunDestination): Promise<BuildRequest | undefined> {
         const destinationId = destination && nativeBuildDestination(destination) ? destination.id : undefined;
-        const catalogue = destinationId
-            ? await this.requests.read<readonly BuildAction[]>("sarga/build/destinationActions", { target, destinationId })
-            : await this.requests.read<readonly BuildAction[]>("sarga/build/actions", target);
-        const native = destination && !destinationId
-            ? catalogue.filter(action => action.id === "plan-archive" && destination.launchFormats.includes("sarga-plan-archive"))
-            : catalogue;
+        const native = await this.buildCatalogue(target, destination);
         if (destination && !native.length) throw new Error("The selected target has no SDK build action for this launch format.");
         if (!native.length) return this.buildRequest(target);
-        const options: Array<vscode.QuickPickItem & { action?: BuildAction }> = native.map(action => ({
-            label: action.id,
-            description: `${action.variant} · ${action.platform} · ${action.architecture} · ${action.profile}`,
-            detail: `${action.roles.join(", ")} · ${action.toolchain} · ${action.stages.join(" → ")}`,
-            action,
-        }));
+        const options: Array<vscode.QuickPickItem & { action?: BuildAction }> = native.map(buildOption);
         if (!destination) options.push({ label: "SDK compile command or Gradle task" });
         const chosen = await vscode.window.showQuickPick(options, { title: "Sarga build action" });
         if (!chosen) return undefined;
         const action = chosen.action;
         if (!action) return this.buildRequest(target);
+        if (!action.roles.length) throw new Error("The SDK did not return a role for this build.");
+        const role = await this.selectLaunchValue(action.roles, "Sarga build role");
+        if (!role) return undefined;
+        return this.reviewDeclaredBuild(target, action, role, destinationId);
+    }
+
+    private async buildCatalogue(target: TargetRef, destination?: RunDestination): Promise<readonly BuildAction[]> {
+        const destinationId = destination && nativeBuildDestination(destination) ? destination.id : undefined;
+        const catalogue = destinationId
+            ? await this.requests.read<readonly BuildAction[]>("sarga/build/destinationActions", { target, destinationId })
+            : await this.requests.read<readonly BuildAction[]>("sarga/build/actions", target);
+        return destination && !destinationId
+            ? catalogue.filter(action => action.id === "plan-archive" && destination.launchFormats.includes("sarga-plan-archive"))
+            : catalogue;
+    }
+
+    private async pickBuild(actions: readonly BuildAction[]): Promise<BuildAction | undefined> {
+        return (await vscode.window.showQuickPick(actions.map(buildOption), { title: "Sarga build action" }))?.action;
+    }
+
+    private async reviewDeclaredBuild(
+        target: TargetRef, action: BuildAction, role: string, destinationId?: string,
+    ): Promise<BuildRequest | undefined> {
         if (action.prerequisites.length) throw new Error(action.prerequisites.map(item => item.message).join("\n"));
-        const role = action.roles[0];
-        if (!role) throw new Error("The SDK did not return a role for this build.");
+        if (!action.roles.includes(role)) throw new Error("The selected build does not declare this role.");
         const inputReceipts = await this.buildInputs(target, action);
         if (!inputReceipts) return undefined;
         const game = action.native;
         const lines = [
             `${target.module} · ${target.target}`,
-            chosen.description, chosen.detail, action.inputRevision,
+            `${action.variant} · ${action.platform} · ${action.architecture} · ${action.profile}`,
+            `${role} · ${action.toolchain} · ${action.stages.join(" → ")}`, destinationId, action.inputRevision,
             game && `${game.engineBaseline} · ${game.toolchainRevision}`,
             ...Object.entries(inputReceipts).map(([slot, receipt]) => `${slot} · ${receipt.receiptId} · ${receipt.identity}`),
         ];
@@ -160,10 +402,7 @@ export class VsCodeRunDebugViews {
     private async buildAndRun(location: unknown, debug: boolean): Promise<void> {
         const target = await this.projects.activeTarget(location);
         if (!target) return;
-        const mode = debug ? await vscode.window.showQuickPick([
-            { label: "Stop before game starts", action: "debug.launch" },
-            { label: "Attach after startup", action: "debug.attach" },
-        ], { title: "Sarga debugger startup" }) : undefined;
+        const mode = debug ? await this.pickDebugStartup() : undefined;
         if (debug && !mode) return;
         if (mode?.action === "debug.launch") {
             await this.buildForDebug(target);
@@ -175,7 +414,9 @@ export class VsCodeRunDebugViews {
             ? await this.chooseBuild(target, destination)
             : await this.buildRequest(target, destination);
         if (!build) return;
-        const inputs = await this.launchInputs(undefined, build.declaredAction);
+        const inputs = await this.launchInputs(undefined, build.declaredAction, build.declaredAction && {
+            label: build.declaredAction.id, role: build.role, requiresGradlePreparation: false,
+        });
         if (!inputs) return;
         const launch = await this.launchRequest(target, destination, inputs, undefined, build.declaredAction);
         if (!launch) return;
@@ -185,15 +426,17 @@ export class VsCodeRunDebugViews {
             const debugGrant = await reviewGrant(target.workspace, "debug.attach", target.graphFingerprint,
                 "Attach after startup", `${target.target} · ${destination.id} · ${role}`);
             if (!debugGrant) return;
-            const request = { build, launch, debugGrant };
-            const run = await this.startRunForDebugger(request, role);
-            await this.debug(run, target, debugGrant);
+            await this.attachAfterStartup({ build, launch, debugGrant }, role);
         } else {
             const selection: BuildRunRequest = { build, launch };
             const session = await this.requests.run<RunSession>("sarga/run/buildAndRun", selection, "Building and running Sarga",
                 update => this.observe(update));
             this.record(session);
         }
+    }
+
+    pickDebugStartup() {
+        return vscode.window.showQuickPick(debugStartups, { title: "Sarga debugger startup" });
     }
 
     private async buildForDebug(target: TargetRef): Promise<void> {
@@ -209,21 +452,44 @@ export class VsCodeRunDebugViews {
         const detail = `${target.target} · ${destination.id} · ${inputs.role}\n${primary.identity}`;
         const debugGrant = await reviewGrant(target.workspace, "debug.launch", target.graphFingerprint,
             "Stop before game starts", detail);
-        if (debugGrant) {
-            const selection = { request: { build, launch, debugGrant }, role: inputs.role };
-            const stopped = await this.requests.run<DebugSnapshot>("sarga/debug/launch", selection, "Starting Sarga debugger");
-            this.observed.set(this.runKey(stopped.run), stopped.run);
+        if (debugGrant) await this.startConfigurationStop({ build, launch, debugGrant }, inputs.role);
+    }
+
+    private async startConfigurationStop(request: BuildRunRequest, role: string, source?: SourceSpan): Promise<void> {
+        if (!request.debugGrant) throw new Error("Approve the configuration-stop debugger before launching it.");
+        const stopped = await this.requests.run<DebugSnapshot>("sarga/debug/launch", { request, role }, "Starting Sarga debugger");
+        const key = this.runKey(stopped.run);
+        const target = request.launch.target;
+        this.observed.set(key, stopped.run);
+        this.managedDebugRuns.set(key, stopped.run);
+        this.onRunsChanged(target);
+        try {
+            await this.startDebugger(target, { snapshot: stopped, grant: request.debugGrant },
+                "launch", `Sarga · ${target.target} · ${role}`, source);
+        } catch (error) {
             try {
-                await this.startDebugger(target, { snapshot: stopped, grant: debugGrant },
-                    "launch", `Sarga · ${target.target} · ${inputs.role}`);
-            } catch (error) {
-                try {
-                    await this.requests.read<void>("sarga/run/stop", stopped.run);
-                } finally {
-                    this.observed.delete(this.runKey(stopped.run));
-                }
-                throw error;
+                await this.requests.read<void>("sarga/run/stop", stopped.run);
+            } finally {
+                this.observed.delete(key);
+                this.managedDebugRuns.delete(key);
+                this.onRunsChanged(target);
             }
+            throw error;
+        }
+    }
+
+    private async attachAfterStartup(request: BuildRunRequest & { debugGrant: ActionGrant }, role: string,
+        source?: SourceSpan): Promise<void> {
+        const run = await this.startRunForDebugger(request, role);
+        try {
+            await this.debug(run, request.launch.target, request.debugGrant, source);
+        } catch (error) {
+            try {
+                await this.stopRun(run);
+            } catch (stopError) {
+                this.output.error(stopError instanceof Error ? stopError.message : String(stopError));
+            }
+            throw error;
         }
     }
 
@@ -259,23 +525,33 @@ export class VsCodeRunDebugViews {
         await this.launchSaved(target);
     }
 
-    private async launchSaved(target: TargetRef): Promise<void> {
-        const receipts = await readSavedArtefacts(this.requests, target);
-        const builds = receipts.filter(({ ref, metadata }) =>
-            (!metadata.availability || metadata.availability === "current") &&
-            (ref.launch || (!ref.receiptId && (ref.format === "jar" || ref.format === "splan"))),
-        );
-        if (!builds.length) throw new Error("Build a launchable Sarga archive first.");
-        const chosen = await vscode.window.showQuickPick(builds.map(({ ref }) => ({
-            label: ref.format, description: ref.uri, detail: ref.identity, ref,
-        })), { title: "Exact saved build" });
-        if (!chosen) return;
-        const inputs = await this.launchInputs(chosen.ref);
+    private async launchSaved(target: TargetRef, invocation?: ContextualActionInvocation): Promise<void> {
+        const choice = invocation?.candidate;
+        const retained = choice?.evidence?.ref;
+        let selected: ArtefactRef | undefined;
+        if (retained) {
+            const opened = await this.requests.read<ArtefactView>("sarga/artefacts/open", retained);
+            if (!isDeepStrictEqual(opened.ref, retained) || !matchesSavedLaunch(retained, target, choice)) {
+                throw new Error("The selected saved receipt does not match the reviewed Sarga build, entry and role.");
+            }
+            selected = retained;
+        } else {
+            const receipts = await readSavedArtefacts(this.requests, target);
+            const builds = receipts.filter(({ ref, metadata }) =>
+                (!metadata.availability || metadata.availability === "current") && matchesSavedLaunch(ref, target, choice));
+            if (!builds.length) throw new Error("Build a launchable Sarga archive for the selected entry and role first.");
+            selected = (await vscode.window.showQuickPick(builds.map(({ ref }) => ({
+                label: ref.format, description: ref.uri, detail: ref.identity, ref,
+            })), { title: "Exact saved build" }))?.ref;
+        }
+        if (!selected) return;
+        const inputs = await this.launchInputs(selected, undefined, choice);
         if (!inputs) return;
-        const destination = await this.destination(target, chosen.ref, false, inputs);
+        const destination = await this.destination(target, selected, false, inputs, choice);
         if (!destination) return;
-        const request = await this.launchRequest(target, destination, inputs, chosen.ref);
+        const request = await this.launchRequest(target, destination, inputs, selected);
         if (!request) return;
+        if (invocation) await this.requireCurrentSource(invocation);
         const session = await this.requests.run<RunSession>("sarga/run/existing", request, "Running saved Sarga build",
             update => this.observe(update));
         this.record(session);
@@ -283,23 +559,52 @@ export class VsCodeRunDebugViews {
 
     private async attach(): Promise<void> {
         const run = await this.pickRun();
-        const target = run?.build.target;
-        if (!run || !target) return;
+        if (run) await this.attachRun(run);
+    }
+
+    private async attachRun(run: RunRef): Promise<void> {
+        const target = run.build.target;
+        if (!target) throw new Error("Select a Sarga run with a current target.");
         const grant = await reviewGrant(target.workspace, "debug.attach", target.graphFingerprint,
             "Attach to this Sarga process?", `${runLabel(run)} · ${runLocation(run)}`);
         if (grant) await this.debug(run, target, grant);
     }
 
+    private async detachRun(run: RunRef): Promise<void> {
+        if (!vscode.workspace.isTrusted) return;
+        const local = [...this.debugRuns.values()].find(binding => isDeepStrictEqual(binding.run, run));
+        if (local) {
+            await local.session.customRequest("disconnect", { terminateDebuggee: false });
+        } else {
+            await this.requests.read<void>("sarga/debug/detach", run);
+        }
+    }
+
     private async stop(): Promise<void> {
         const run = await this.pickRun();
-        if (!run || !vscode.workspace.isTrusted) return;
+        if (run) await this.stopRun(run);
+    }
+
+    private async stopRun(run: RunRef): Promise<void> {
+        if (!vscode.workspace.isTrusted) return;
         await this.requests.read("sarga/run/stop", run);
+        const session = this.running.get(run.id);
+        if (session) this.updateRunning(session.id, { ...session, roles: session.roles.filter(role => role.role !== run.role) });
+        for (const [id, binding] of this.debugRuns) {
+            if (isDeepStrictEqual(binding.run, run)) this.debugRuns.delete(id);
+        }
+        this.managedDebugRuns.delete(this.runKey(run));
+        if (run.build.target) this.onRunsChanged(run.build.target);
     }
 
     private async rerun(): Promise<void> {
         const run = await this.pickRun();
-        const target = run?.build.target;
-        if (!run || !target) return;
+        if (run) await this.rerunSelected(run);
+    }
+
+    private async rerunSelected(run: RunRef): Promise<void> {
+        const target = run.build.target;
+        if (!target) throw new Error("Select a Sarga run with a current target.");
         const grant = await reviewGrant(target.workspace, "run", target.graphFingerprint,
             "Rerun the recorded Sarga build?", `${run.build.identity} · ${runLabel(run)} · ${runLocation(run)}`);
         if (!grant) return;
@@ -315,26 +620,44 @@ export class VsCodeRunDebugViews {
         if (target) await this.inspection.show(run, target, capture);
     }
 
-    private async debug(run: RunRef, target: TargetRef, grant: ActionGrant): Promise<void> {
+    private async debug(run: RunRef, target: TargetRef, grant: ActionGrant, source?: SourceSpan): Promise<void> {
         const selection: DebugSelection = { run, expectedBuild: run.build.identity, grant, world: run.nativeBinding?.worldId };
-        await this.startDebugger(target, selection, "attach", `Sarga · ${target.target} · ${runLabel(run)}`);
+        await this.startDebugger(target, selection, "attach", `Sarga · ${target.target} · ${runLabel(run)}`, source);
     }
 
     private async startDebugger(
         target: TargetRef, selection: DebugSelection | DebugSessionAdoption, request: "launch" | "attach", name: string,
+        source?: SourceSpan,
     ): Promise<void> {
         const token = randomUUID();
-        this.approvals.set(token, { target, selection, request });
+        this.approvals.set(token, { target, selection, request, source });
         try {
             const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.parse(target.workspace.root));
             const started = await vscode.debug.startDebugging(folder, {
                 type: "sarga", name, request,
-                sarga: selection, sargaApproval: token,
+                sarga: selection, sargaApproval: token, sargaSource: source,
             });
             if (!started) throw new Error("The Sarga debug session could not start.");
         } finally {
             this.approvals.delete(token);
         }
+    }
+
+    reviewedDebugConfiguration(configuration: vscode.DebugConfiguration): vscode.DebugConfiguration | undefined {
+        const approval = this.debugApproval(configuration);
+        if (!approval) return undefined;
+        return {
+            type: "sarga", request: approval.request, name: configuration.name,
+            sarga: approval.selection, sargaApproval: configuration.sargaApproval, sargaSource: approval.source,
+        };
+    }
+
+    private debugApproval(configuration: vscode.DebugConfiguration) {
+        const key: unknown = configuration.sargaApproval;
+        const approval = typeof key === "string" ? this.approvals.get(key) : undefined;
+        if (!approval || approval.request !== configuration.request ||
+            JSON.stringify(approval.selection) !== JSON.stringify(configuration.sarga)) return undefined;
+        return approval;
     }
 
     private async buildRequest(target: TargetRef, destination?: RunDestination): Promise<BuildRequest | undefined> {
@@ -352,30 +675,36 @@ export class VsCodeRunDebugViews {
         return { target, variant: target.target, role: "client", platform, architecture, action, grant };
     }
 
-    private async launchInputs(build?: ArtefactRef, action?: BuildAction): Promise<LaunchInputs | undefined> {
+    private async launchInputs(build?: ArtefactRef, action?: BuildAction,
+        choice?: ContextualActionCandidate): Promise<LaunchInputs | undefined> {
         const roles = build?.launch?.roles ?? action?.roles;
-        const role = roles ? await this.selectLaunchValue(roles, "Runtime role")
-            : await vscode.window.showInputBox({ title: "Runtime role", value: "client" });
+        const pinnedRole = choice && selectRole(choice, roles);
+        const role = pinnedRole ?? (roles ? await this.selectLaunchValue(roles, "Runtime role")
+            : await vscode.window.showInputBox({ title: "Runtime role", value: "client" }));
         if (!role?.trim()) return undefined;
         const entries = build?.launch?.entries ?? action?.native?.entryIds;
-        const entry = entries ? await this.selectLaunchValue(entries, "Launch entry")
+        if (choice?.entryId && entries && !entries.includes(choice.entryId)) {
+            throw new Error("The SDK build does not declare the selected Sarga entry.");
+        }
+        const entry = choice?.entryId ?? (entries ? await this.selectLaunchValue(entries, "Launch entry")
             : action ? await vscode.window.showInputBox({
                 title: "Launch entry", prompt: "Leave empty to use the archive's single entry.",
-            }) : "";
+            }) : "");
         return entry === undefined ? undefined : { role: role.trim(), entry: entry.trim() || undefined };
     }
 
     private async launchRequest(
         target: TargetRef, destination: RunDestination, inputs: LaunchInputs,
-        build?: ArtefactRef, action?: BuildAction,
+        build?: ArtefactRef, action?: BuildAction, launchArguments: readonly string[] = [],
     ): Promise<LaunchRequest | undefined> {
         const { role, entry } = inputs;
         const grant = await reviewGrant(target.workspace, "run", target.graphFingerprint, "Run the selected Sarga target?",
-            [`${destination.id} · ${destination.platform}`, role.trim(), entry, build?.identity].filter(Boolean).join("\n"));
+            [`${destination.id} · ${destination.platform}`, role.trim(), entry, build?.identity,
+                launchArguments.length && `Arguments · ${JSON.stringify(launchArguments)}`].filter(Boolean).join("\n"));
         if (!grant) return undefined;
         return {
             target, build, destinationId: destination.id, variant: build?.launch?.variant ?? action?.variant ?? target.target,
-            entry, arguments: [], roles: [role], debug: false, grant,
+            entry, arguments: launchArguments, roles: [role], debug: false, grant,
         };
     }
 
@@ -385,6 +714,7 @@ export class VsCodeRunDebugViews {
 
     private async destination(
         target: TargetRef, build?: ArtefactRef, managedOnly = false, inputs?: LaunchInputs,
+        choice?: ContextualActionCandidate, preferences?: EntryLaunchPreferences,
     ): Promise<RunDestination | undefined> {
         const offered = await this.requests.read<readonly RunDestination[]>(
             "sarga/run/destinationOptions", { target, build, role: inputs?.role, entry: inputs?.entry });
@@ -392,9 +722,17 @@ export class VsCodeRunDebugViews {
             destination.launchFormats.length > 0 && (!build || destination.id !== "local-desktop"),
         ) : offered;
         if (!choices.length) throw new Error("The installed SDK has no run destinations for this target.");
-        const packagedDesktop = !build && !managedOnly ? choices.find(destination => destination.id === "desktop-packaged") : undefined;
-        const ordered = packagedDesktop ? [packagedDesktop, ...choices.filter(destination => destination !== packagedDesktop)] : choices;
-        const selected = (await vscode.window.showQuickPick(ordered.map(destination => ({
+        const configured = preferences?.destinationId ?? choice?.destination?.id ??
+            this.context.workspaceState.get<string>(runDestinationKey(target));
+        const exact = choices.find(destination => destination.id === configured);
+        if (configured && !exact && !preferences?.chooseDestination) {
+            throw new Error(`The SDK does not offer ${configured} for this entry and role. Choose a compatible destination.`);
+        }
+        const preferred = exact ?? (!build ? choices.find(destination => destination.id === "desktop-packaged" &&
+            !destination.prerequisites.some(problem => problem.severity === "error")) : undefined);
+        const ordered = preferred ? [preferred, ...choices.filter(destination => destination !== preferred)] : choices;
+        const selected = (preferences?.chooseDestination ? undefined : exact) ??
+            (await vscode.window.showQuickPick(ordered.map(destination => ({
             label: destination.id, description: `${destination.platform} · ${destination.kind}`,
             detail: [destination.architecture, destination.version, ...destination.prerequisites.map(item => item.message)].join(" · "),
             destination,
@@ -404,13 +742,40 @@ export class VsCodeRunDebugViews {
         return selected;
     }
 
+    activeRuns(target: TargetRef): readonly RunRef[] {
+        const roles = [...this.running.values()].flatMap(session => session.roles);
+        const reported = new Map(this.managedDebugRuns);
+        for (const { run } of this.debugRuns.values()) reported.set(this.runKey(run), run);
+        for (const role of roles) reported.set(this.runKey(role), role);
+        return [...reported.values()].filter(role => {
+            const owner = role.build.target;
+            return !!owner && sameTreeTarget(owner, target);
+        });
+    }
+
     private observe(update: OperationProgress<RunSession>): void {
-        if (update.snapshot) this.record(update.snapshot);
+        if (update.snapshot) {
+            this.runningOperations.set(update.operationId, update.snapshot.id);
+            this.record(update.snapshot);
+        }
+        if (update.phase !== OperationPhase.Queued && update.phase !== OperationPhase.Running) {
+            const session = this.runningOperations.get(update.operationId);
+            this.runningOperations.delete(update.operationId);
+            if (session) this.updateRunning(session);
+        }
+        if (update.stage === "build-output") {
+            this.output.info(update.phase === OperationPhase.Reused ? "Build reused" : "Build completed");
+        }
         this.receipts(update.outputs);
     }
 
     private record(session: RunSession): void {
-        for (const role of session.roles) this.observed.set(this.runKey(role), role);
+        this.updateRunning(session.id, session);
+        for (const role of session.roles) {
+            const key = this.runKey(role);
+            if (!this.observed.has(key)) this.output.info(`Process started · ${runLabel(role)} · ${runLocation(role)}`);
+            this.observed.set(key, role);
+        }
         this.receipts(session.logs);
         if (session.installReceiptId && !this.installs.has(session.installReceiptId)) {
             this.installs.add(session.installReceiptId);
@@ -420,7 +785,20 @@ export class VsCodeRunDebugViews {
         }
         if (session.nativeState) this.output.info(`Runtime state · ${session.nativeState}`);
         if (session.readiness) this.output.info(`Runtime readiness · ${session.readiness}`);
-        for (const uri of session.liveLogs) this.output.info(uri);
+        const roles = session.roles.map(runLabel).join(", ");
+        for (const uri of session.liveLogs) this.output.info([roles, uri].filter(Boolean).join(" · "));
+    }
+
+    private updateRunning(id: string, session?: RunSession): void {
+        const previous = this.running.get(id);
+        const next = session?.phase === OperationPhase.Running && session.roles.length ? session : undefined;
+        if (!previous && !next) return;
+        if (next) this.running.set(id, next);
+        else this.running.delete(id);
+        const changed = [...(previous?.roles ?? []), ...(next?.roles ?? [])].map(role => role.build.target);
+        const owners = new Map(changed.flatMap(target => target
+            ? [[JSON.stringify([target.workspace.root, target.module, target.target]), target] as const] : []));
+        for (const target of owners.values()) this.onRunsChanged(target);
     }
 
     private runKey(run: RunRef): string {
@@ -438,6 +816,17 @@ export class VsCodeRunDebugViews {
     private receipts(receipts: readonly ArtefactRef[]): void {
         for (const result of receipts) this.output.info(`${result.format} · ${result.uri} · ${result.identity}`);
     }
+}
+
+function buildOption(action: BuildAction): vscode.QuickPickItem & { action: BuildAction } {
+    const launchable = action.id === "plan-archive" || !!action.native?.entryIds.length;
+    const type = launchable ? "Launchable build" : action.stages.length === 1 && action.stages[0] === "compile" ? "Compile only" : "Build output";
+    return {
+        label: action.id,
+        description: [type, action.variant, action.platform, action.architecture, action.profile].join(" · "),
+        detail: `${action.roles.join(", ")} · ${action.toolchain} · ${action.stages.join(" → ")}`,
+        action,
+    };
 }
 
 function nativeBuildDestination(destination: RunDestination): boolean {

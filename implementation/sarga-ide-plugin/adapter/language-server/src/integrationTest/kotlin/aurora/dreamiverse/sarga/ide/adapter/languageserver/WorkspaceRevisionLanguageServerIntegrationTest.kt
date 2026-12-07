@@ -9,6 +9,7 @@ import org.eclipse.lsp4j.DidChangeWatchedFilesParams
 import org.eclipse.lsp4j.FileChangeType
 import org.eclipse.lsp4j.FileEvent
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -66,6 +67,7 @@ class WorkspaceRevisionLanguageServerIntegrationTest {
         val studio = scaffoldAuthoringProject(sandbox).toRealPath()
         val elsewhere = Files.createDirectory(sandbox.resolve("outside-studio"))
         val remote = URI.create("vscode-remote://workspace/studio/Main.sarga")
+        val authored = studio.resolve("src/main/sarga/example/Main.sarga").toUri()
         SargaClientComposition().use { clients ->
             val changes = mutableListOf<ProjectChange>()
             SargaWorkspaceService(clients.project, changes::add).use { workspace ->
@@ -76,6 +78,10 @@ class WorkspaceRevisionLanguageServerIntegrationTest {
                 val exact = graph.targets.single { it.ref.target == "main" }.ref
                 val other = exact.copy(target = "missing")
                 assertEquals("workspace.target", code(workspace.select(other)))
+                assertTrue(workspace.navigationTargets().isEmpty())
+                assertTrue(workspace.supports(exact, "gradle"))
+                assertFalse(workspace.supports(other, "gradle"))
+                assertFalse(workspace.supports(exact, "unreal.game.start"))
                 assertNull(workspace.targetFor(remote))
                 assertNull(workspace.targetFor(elsewhere.resolve("Main.sarga").toUri()))
                 assertEquals(remote, workspace.sourceUri(remote))
@@ -96,7 +102,10 @@ class WorkspaceRevisionLanguageServerIntegrationTest {
                 workspace.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(event(settings.toUri().toString()))))
                 assertTrue(changes.last().needsImport)
                 assertEquals("workspace.graph-changed", code(workspace.requireTarget(exact)))
-                assertNull(workspace.targetFor(studio.resolve("src/main/sarga/example/Main.sarga").toUri()))
+                assertNull(workspace.targetFor(authored))
+                assertEquals(listOf(exact), workspace.targetsFor(authored, includeUnprepared = true).map { it.ref })
+                assertFalse(workspace.supports(exact, "gradle"))
+                assertTrue(workspace.navigationTargets().isEmpty())
             }
         }
     }
@@ -224,8 +233,16 @@ class WorkspaceRevisionLanguageServerIntegrationTest {
 
                 Files.writeString(settings, properties)
                 workspace.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(event(settings.toUri().toString()))))
+                val opened = checkNotNull(changes.last().project)
+                assertTrue(opened.targets.isEmpty())
+                Files.writeString(settings, "sarga.dialect=kotlin,java\n")
+                workspace.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(event(settings.toUri().toString()))))
+                assertNull(changes.last().project)
+                assertTrue(changes.last().diagnostics.isNotEmpty())
+                assertEquals("workspace.revision", code(workspace.current(opened.workspace)))
+                Files.writeString(settings, properties)
+                workspace.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(event(settings.toUri().toString()))))
                 val reopened = checkNotNull(changes.last().project)
-                assertTrue(reopened.targets.isEmpty())
                 assertEquals(studio.resolve("src/main/sarga/example/Main.sarga").toUri(), workspace.sourceUri(file))
                 val aliasUri = alias.toUri()
                 Files.delete(alias)
@@ -237,6 +254,32 @@ class WorkspaceRevisionLanguageServerIntegrationTest {
                 workspace.remove(sandbox.resolve("unopened").toUri())
                 assertEquals(sandbox.resolve("unopened").toUri(), changes.last().root)
                 assertNull(changes.last().project)
+            }
+        }
+    }
+
+    @Test
+    fun returnsNoTargetsFromAClosedProjectClientAndRebindsItsReopenedRoot() {
+        val studio = scaffoldAuthoringProject(sandbox).toRealPath()
+        val authored = studio.resolve("src/main/sarga/example/Main.sarga").toUri()
+        SargaClientComposition().use { clients ->
+            val changes = mutableListOf<ProjectChange>()
+            SargaWorkspaceService(clients.project, changes::add).use { workspace ->
+                val opened = value(workspace.open(studio.toUri()))
+                val imported = import(clients, opened.workspace)
+                workspace.accept(imported)
+                assertTrue(workspace.targetsFor(authored).any { it.ref.target == "main" })
+                clients.project.close(imported.workspace)
+                assertTrue(workspace.targetsFor(authored).isEmpty())
+                assertNull(workspace.targetFor(authored))
+                val notifications = changes.size
+                workspace.accept(imported)
+                assertEquals(notifications, changes.size)
+                val reopened = value(workspace.open(studio.toUri()))
+                val refreshed = import(clients, reopened.workspace)
+                workspace.accept(refreshed)
+                assertTrue(workspace.targetsFor(authored).any { it.ref in refreshed.targets.map { row -> row.ref } })
+                assertEquals(refreshed, value(workspace.current(refreshed.workspace)))
             }
         }
     }

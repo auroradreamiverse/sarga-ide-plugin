@@ -4,6 +4,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationEvent
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineNode
@@ -19,6 +21,8 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.net.URI
 import java.util.stream.Stream
 
@@ -37,6 +41,60 @@ class PipelineProjectionTest {
             ),
             listOf(PipelineHandoff("performance", "animation", "preview", "animation", animation)),
         )
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = ["current", "empty revision", "different revision", "foreign target", "missing source", "sdk denial"],
+    )
+    fun exposesOnlyTheCatalogueForTheExactSelectedTarget(scenario: String) {
+        val target = target()
+        val catalogue =
+            PipelineEntry(
+                ":preview",
+                "Acting Preview",
+                "1",
+                "sarga.run.json",
+                true,
+                source.copy(target = target),
+                "current",
+            )
+        val page = Page(listOf(catalogue), "next", "current")
+        val result =
+            when (scenario) {
+                "current" -> {
+                    Result.success(page)
+                }
+
+                "empty revision" -> {
+                    Result.success(page.copy(revision = " "))
+                }
+
+                "different revision" -> {
+                    Result.success(page.copy(items = listOf(catalogue.copy(revision = "older"))))
+                }
+
+                "foreign target" -> {
+                    Result.success(page.copy(items = listOf(catalogue.copy(ref = source))))
+                }
+
+                "missing source" -> {
+                    Result.success(
+                        page.copy(items = listOf(catalogue.copy(ref = null, runnable = false))),
+                    )
+                }
+
+                else -> {
+                    pipelineFailure("PIPELINE_UNAVAILABLE", "Open a published project pipeline.")
+                }
+            }
+
+        val checked = projection.checkCatalogue(target, result)
+
+        when (scenario) {
+            "current", "missing source", "sdk denial" -> assertEquals(result, checked)
+            else -> assertEquals("pipeline.catalogue-scope", errorCode(checked))
+        }
+    }
 
     @Test
     fun `rejects a resolved edge with a different consumer slot contract`() {

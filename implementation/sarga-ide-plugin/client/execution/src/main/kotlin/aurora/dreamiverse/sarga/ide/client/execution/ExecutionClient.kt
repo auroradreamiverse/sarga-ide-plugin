@@ -20,6 +20,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeInsightsAcc
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeInspectionPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 
+@Suppress("TooManyFunctions") // Implements the shared execution facade across service ports.
 class ExecutionClient(
     private val buildService: BuildPort,
     private val runs: RunPort,
@@ -39,7 +40,16 @@ class ExecutionClient(
         if (request.debugGrant == null) launchFlow.buildAndRun(request) else debugging.runForAttach(request)
 
     override fun runExisting(request: LaunchRequest) = launchFlow.exact(request)
-    override fun rerun(run: RunRef, grant: ActionGrant) = launchFlow.rerun(run, grant)
+
+    override fun rerun(
+        run: RunRef,
+        grant: ActionGrant,
+    ) = launchFlow.rerun(run, grant)
+
+    override fun runStatus(run: RunRef) = runs.status(run)
+
+    override fun debugSession(run: RunRef) = debugging.currentSession(run)
+
     override fun stop(run: RunRef) = runs.stop(run)
     override fun debugGame(request: BuildRunRequest, role: String) = debugging.start(request, role)
     override fun attach(request: DebugRequest) = debugging.attach(request)

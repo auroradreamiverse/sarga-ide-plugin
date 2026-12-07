@@ -58,7 +58,10 @@ internal class SdkIdeSession(
                         "Select a target from the published Sarga project declarations.",
                     )
                 } else {
-                    requests.capabilities(operations)
+                    when (val reply = requests.capabilities(operations)) {
+                        is Result.Failure -> reply
+                        is Result.Success -> Result.success(reply.value.capabilities)
+                    }
                 }
             }
         }

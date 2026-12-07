@@ -6,6 +6,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 
 internal class ArtefactFormatResolver {
     fun reviewPage(
@@ -20,7 +21,8 @@ internal class ArtefactFormatResolver {
                 )
             return Result.failure(listOf(diagnostic))
         }
-        return Result.success(page.copy(items = page.items.map(::summary)))
+        val items = page.items.filter { view -> query.source?.let { matchesSource(it, view) } != false }
+        return Result.success(page.copy(items = items.map(::summary)))
     }
 
     fun interpret(
@@ -46,6 +48,20 @@ internal class ArtefactFormatResolver {
 
     fun summary(view: ArtefactView): ArtefactView =
         view.copy(entries = emptyList(), members = emptyList(), representation = null, reconstructed = false)
+
+    private fun matchesSource(
+        source: SourceSpan,
+        view: ArtefactView,
+    ): Boolean {
+        val recorded = view.ref.source?.takeIf { it.uri == source.uri }
+        if (recorded?.contentDigest != null && source.contentDigest != null) {
+            return recorded.contentDigest == source.contentDigest
+        }
+        return recorded != null || source.uri in view.sources || source.uri in
+            view.ref.buildEvidence
+                ?.sources
+                .orEmpty()
+    }
 
     private fun matches(
         query: ArtefactQuery,

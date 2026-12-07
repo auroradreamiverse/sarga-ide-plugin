@@ -41,6 +41,24 @@ class SdkLotusBandIntegrationTest {
     @TempDir
     lateinit var root: Path
 
+    @Test
+    @Timeout(NATIVE_TIMEOUT_SECONDS)
+    fun publishesAndReopensTheApprovedLotusPlanArchiveBeforeLaunchingIt() {
+        val project = copyLotusProject(root, "lotus-band")
+        val target = target(project)
+        SargaSdkAdapter().use { adapter ->
+            val approved = buildRequest(target)
+            assertTrue(value(adapter.check(approved)).isEmpty())
+            val compile = adapter.build(approved)
+            val output = complete(compile)
+            val archive = checkNotNull(output.primary)
+            assertEquals(approved, output.request)
+            assertEquals(compile.id, archive.producer)
+            assertEquals(listOf(archive), output.produced)
+            assertRegisteredArchive(adapter, target, archive)
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = ["jar", "splan"])
     @Timeout(NATIVE_TIMEOUT_SECONDS)

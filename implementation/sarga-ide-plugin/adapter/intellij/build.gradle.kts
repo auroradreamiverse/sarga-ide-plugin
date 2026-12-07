@@ -15,6 +15,7 @@ dependencies {
     implementation(libs.joni)
     testImplementation(platform(libs.jackson.bom))
     testImplementation("junit:junit:4.13.2")
+    testImplementation(project(":sarga-ide-plugin:integration.sarga-sdk"))
     testRuntimeOnly("org.junit.vintage:junit-vintage-engine:${libs.versions.junit.get()}")
     "integrationTestImplementation"(libs.gson)
 
@@ -117,6 +118,8 @@ tasks.named<VerifyPluginTask>("verifyPlugin") {
 }
 tasks.withType<Test>().configureEach {
     systemProperty("java.awt.headless", "true")
+    // Match canonical SDK paths to the IntelliJ fixture's allowed temporary root.
+    systemProperty("java.io.tmpdir", temporaryDir.canonicalPath)
     extensions.configure<JacocoTaskExtension> {
         // The IntelliJ plugin loader may define classes without a code source in the platform fixture.
         isIncludeNoLocationClasses = true

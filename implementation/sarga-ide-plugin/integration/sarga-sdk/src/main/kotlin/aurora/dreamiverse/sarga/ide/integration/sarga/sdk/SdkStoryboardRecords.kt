@@ -70,6 +70,7 @@ internal class SdkStoryboardRecords(
                 )
             }
         if (entries != null) checkTree(header, groups, entries, shotIds)
+        val thumbnail = header.path("savedPreview").takeIf(JsonNode::isObject)?.let(::preview)
         return StoryboardView(
             board,
             sdkIdeText(header, "title"),
@@ -81,6 +82,8 @@ internal class SdkStoryboardRecords(
             identity,
             timing,
             savedPreviews,
+            thumbnail,
+            header.path("declared").path("description").textValue(),
         )
     }
 
@@ -200,6 +203,9 @@ internal class SdkStoryboardRecords(
             declared.path("directionDigests").map(JsonNode::asText),
             declared.path("cueTiming").map(JsonNode::toString),
             savedPreviews = savedPreviews,
+            panelId = declared.path("panelId").textValue(),
+            notes = declared.path("notes").takeIf(JsonNode::isObject)?.let(::sdkAssetSettings).orEmpty(),
+            dialogueLinkIds = declared.path("dialogueLinkIds").mapNotNull(JsonNode::textValue),
         )
     }
 

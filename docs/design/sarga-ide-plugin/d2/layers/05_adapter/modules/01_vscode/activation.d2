@@ -19,7 +19,19 @@ VsCodeSourceFeatures: "VsCodeSourceFeatures" {
   "+ projectFor(resource)": ""
   "+ openProject(root)": ""
   "+ selectDialect(document, dialect)": ""
+  "- reviewRename(document, position, name, token)": ""
+  "- captureFolders()": ""
+  "- removeDetachedProjects(workspace)": ""
+  "- applyChange(change)": ""
+  "- updateDocuments(roots?)": ""
   "+ stop()": ""
+}
+
+WorkspaceFolders: "WorkspaceFolders" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ paths: ReadonlyMap<string, string>": ""
+  "+ detached: ReadonlySet<string>": ""
 }
 
 VsCodeProjectActions: "VsCodeProjectActions" {
@@ -28,9 +40,10 @@ VsCodeProjectActions: "VsCodeProjectActions" {
   "+ bind()": ""
   "+ activeTarget(location)": ""
   "- create(kind, location)": ""
-  "- starter(query)": ""
-  "- reviewDetail(plan): starter, toolchain and file review": ""
-  "+ actionContext(selection)": ""
+  "- scaffoldContext(kind, location)": ""
+  "- discoverScaffold(selection, plan, destination)": ""
+  "- starter(query, parentModule?)": ""
+  "- reviewDetail(plan, request)": ""
   "+ selectTarget(location)": ""
 }
 
@@ -40,6 +53,7 @@ SargaRequests: "SargaRequests" {
   "+ read(method, selection)": ""
   "+ run(method, selection, title, observe, external)": ""
   "+ command(name, callback)": ""
+  "+ pickOperation()": ""
 }
 
 LanguageClient: "LanguageClient" {
@@ -63,12 +77,14 @@ BreakpointEditor: "VS Code breakpoint editor" {
 
 ExtensionManifest -> BreakpointEditor: "enables line breakpoints for Sarga language modes"
 ExtensionManifest -> VsCodeProjectActions: "contributes scoped Sarga commands"
+ExtensionManifest -> VsCodeAdapter: "activates for declarations and Sarga documents"
 VsCodeAdapter -> VsCodeSourceFeatures: "starts and stops"
 VsCodeAdapter -> VsCodeProjectActions: "registers"
 VsCodeAdapter -> SargaRequests: "creates"
 VsCodeProjectActions -> VsCodeSourceFeatures: "resolves context"
-VsCodeProjectActions -> SargaRequests: "reads action context and calls project workflows"
-VsCodeSourceFeatures -> LanguageClient: "discovers projects and receives revisions"
+VsCodeProjectActions -> SargaRequests: "calls project workflows"
+VsCodeSourceFeatures -> LanguageClient: "forwards workspace events and receives project revisions"
+VsCodeSourceFeatures -> WorkspaceFolders: "tracks canonical folder coverage"
 SargaRequests -> LanguageClient: "routes requests"
 
 ScaffoldChoice: "ScaffoldChoice" {
@@ -80,3 +96,100 @@ ScaffoldChoice: "ScaffoldChoice" {
 }
 
 VsCodeProjectActions -> ScaffoldChoice: "offers exact starter combinations"
+
+ScaffoldContext: "ScaffoldContext" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ folder: Uri": ""
+  "+ project: ProjectSnapshot": ""
+  "+ parentModule?: string": ""
+}
+
+VsCodeProjectActions -> ScaffoldContext: "binds the clicked folder and exact parent"
+
+VsCodeContextualActions: "VsCodeContextualActions" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ bind()": ""
+  "+ dispose()": ""
+  "- open(location, origin)": ""
+  "- selection(location, uri, source?)": ""
+  "- choose(selection, token, unchanged)": ""
+}
+
+ContextualActionInvocation: "ContextualActionInvocation" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ selection: ActionContextSelection": ""
+  "+ scope: ActionContextScope": ""
+  "+ action: ContextualAction": ""
+  "+ candidate?: ContextualActionCandidate": ""
+}
+
+ExtensionManifest -> VsCodeContextualActions: "routes each native placement"
+VsCodeAdapter -> VsCodeContextualActions: "supplies workflow handlers"
+VsCodeContextualActions -> VsCodeSourceFeatures
+VsCodeContextualActions -> SargaRequests: "reads and rechecks typed choices"
+VsCodeContextualActions -> ContextualActionInvocation
+
+VsCodeActionPreparation: "VsCodeActionPreparation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ prepare(invocation)": ""
+  "- preparedTarget(prepared, target)": ""
+  "- resume(invocation, prepared, ready)": ""
+}
+
+ActionPreparationSelection: "ActionPreparationSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ context: ActionContextSelection": ""
+  "+ actionId: string": ""
+  "+ candidate: ContextualActionCandidate": ""
+  "+ source?: SourceSpan": ""
+}
+
+PreparedActionContext: "PreparedActionContext" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ project: ProjectSnapshot": ""
+  "+ target?: TargetModel": ""
+  "+ context?: ActionContextResult": ""
+  "+ diagnostics: Diagnostic[]": ""
+  "+ reviewRequired: boolean": ""
+}
+
+VsCodeContextualActions -> VsCodeActionPreparation: "prepares selected action"
+VsCodeActionPreparation -> SargaRequests: "observes Gradle preparation"
+VsCodeActionPreparation -> ActionPreparationSelection: "request"
+VsCodeActionPreparation -> PreparedActionContext: "reply"
+
+VsCodeSourceActions: "VsCodeSourceActions" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ handlers()": ""
+  "- edit(invocation, action)": ""
+  "- editSelection(action, source, target)": ""
+}
+
+VsCodeEditReview: "VsCodeEditReview" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ from(edit)": ""
+  "+ approve(title, token?)": ""
+  "+ workspaceEdit()": ""
+}
+
+PlannedFile: "PlannedFile" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ document: TextDocument": ""
+  "+ version: number": ""
+  "+ edits: TextEdit[]": ""
+}
+
+VsCodeContextualActions -> VsCodeSourceActions: "dispatches source actions"
+VsCodeSourceActions -> SargaRequests: "requests edit previews"
+VsCodeSourceActions -> VsCodeEditReview: "reviews a source edit"
+VsCodeSourceFeatures -> VsCodeEditReview: "reviews rename"
+VsCodeEditReview -> PlannedFile: "pins document versions"

@@ -26,8 +26,18 @@ internal class SdkPipelineProvider(
     private val graphReader = SdkPipelineGraphReader()
     private val resolved = SdkResolvedPipeline(channel)
 
+    override fun list(
+        target: TargetRef,
+        cursor: String?,
+    ): Result<Page<PipelineEntry>> =
+        if (target.workspace == channel.workspace) {
+            catalogue.page(target, null, cursor)
+        } else {
+            sdkFailure("sdk.workspace", "Select the active IDE workspace revision.")
+        }
+
     override fun discover(query: PipelineQuery): Result<Page<PipelineEntry>> =
-        if (approved(query.target, query.grant, "pipeline.discover")) {
+        if (channel.approvedPipeline(query.target, query.grant, "pipeline.discover")) {
             catalogue.page(query.target, query.term, query.cursor)
         } else {
             unapprovedPipeline()
@@ -35,7 +45,7 @@ internal class SdkPipelineProvider(
 
     override fun graph(request: PipelineRequest): Result<PipelineGraph> =
         try {
-            if (approved(request.target, request.grant, "pipeline.inspect")) {
+            if (channel.approvedPipeline(request.target, request.grant, "pipeline.inspect")) {
                 inspect(request)
             } else {
                 unapprovedPipeline()
@@ -47,7 +57,9 @@ internal class SdkPipelineProvider(
     override fun run(request: PipelineRequest): Operation<PipelineRun> =
         SdkOperation("pipeline") {
             val action = if (request.stageId == null) "pipeline.run" else "pipeline.stage"
-            if (!approved(request.target, request.grant, action)) return@SdkOperation unapprovedPipeline()
+            if (!channel.approvedPipeline(request.target, request.grant, action)) {
+                return@SdkOperation unapprovedPipeline()
+            }
             val current = registration(request) { execute(channel, it) }
             if (current is Result.Failure) return@SdkOperation current
             val scope = resolved.scope(request)
@@ -217,12 +229,6 @@ internal class SdkPipelineProvider(
             }
         }
 
-    private fun approved(
-        target: TargetRef,
-        grant: ActionGrant?,
-        action: String,
-    ): Boolean = target.workspace == channel.workspace && grant?.approvesSdkAction(target, action) == true
-
     private fun projectCommand(
         target: TargetRef,
         vararg arguments: String,
@@ -235,3 +241,9 @@ internal class SdkPipelineProvider(
 
 private fun unapprovedPipeline(): Result<Nothing> =
     sdkFailure("pipeline.unapproved", "Approve the pipeline action for the selected Sarga workspace.")
+
+private fun SdkConnection.approvedPipeline(
+    target: TargetRef,
+    grant: ActionGrant?,
+    action: String,
+): Boolean = target.workspace == workspace && grant?.approvesSdkAction(target, action) == true

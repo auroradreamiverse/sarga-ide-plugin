@@ -40,7 +40,9 @@ export function sdkReviews(target: TargetRef, replies: readonly ReviewReply[]) {
             command: (name: string, callback: (...args: unknown[]) => Promise<void>) =>
                 vscode.commands.registerCommand(name, callback),
             async read<T>(method: string, input: unknown): Promise<T> {
-                return take(method, input).result as T;
+                const reply = take(method, input);
+                if (reply.failure) throw reply.failure;
+                return reply.result as T;
             },
             async run<T>(method: string, input: unknown, _title: string, observe?: (update: OperationProgress<T>) => void): Promise<T> {
                 const reply = take(method, input);

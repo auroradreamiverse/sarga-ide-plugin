@@ -8,8 +8,10 @@ ProjectClient: "ProjectClient" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- model: ProjectModelPort": ""
   "- creation: ProjectCreation": ""
-  "+ open(root) → Result<ProjectSnapshot>": ""
+  "- preparation: ProjectPreparation": ""
+  "+ open(root, gradleInputsChanged) → Result<ProjectSnapshot>": ""
   "+ refresh(workspace, grant) → Operation<ProjectSnapshot>": ""
+  "+ prepare(target, grant) → Operation<PreparedProjectTarget>": ""
   "+ select(target) → Result<TargetModel>": ""
   "+ current(workspace) → Result<ProjectSnapshot>": ""
   "+ forSource(workspace, uri) → Result<List<TargetModel>>": ""
@@ -33,8 +35,9 @@ ProjectCreation: "ProjectCreation" {
 ProjectClientApi: "«interface»\nProjectClientApi" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ open(root) → Result<ProjectSnapshot>": ""
+  "+ open(root, gradleInputsChanged) → Result<ProjectSnapshot>": ""
   "+ refresh(workspace, grant) → Operation<ProjectSnapshot>": ""
+  "+ prepare(target, grant) → Operation<PreparedProjectTarget>": ""
   "+ select(target) → Result<TargetModel>": ""
   "+ current(workspace) → Result<ProjectSnapshot>": ""
   "+ forSource(workspace, uri) → Result<List<TargetModel>>": ""
@@ -46,3 +49,22 @@ ProjectClientApi: "«interface»\nProjectClientApi" {
 
 ProjectClient -> ProjectClientApi: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
 ProjectClient -> ProjectCreation: "uses" {style.stroke-width: 2}
+
+ProjectPreparation: "ProjectPreparation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- model: ProjectModelPort": ""
+  "+ prepare(target, grant) → Operation<PreparedProjectTarget>": ""
+  "- observe(operation, target) → Operation<PreparedProjectTarget>": ""
+  "- prepared(snapshot, target) → PreparedProjectTarget": ""
+}
+
+PreparedProjectTarget: "«record»\nPreparedProjectTarget" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ project: ProjectSnapshot": ""
+  "+ target: Result<TargetModel>": ""
+}
+
+ProjectClient -> ProjectPreparation: "prepares the selected target" {style.stroke-width: 2}
+ProjectPreparation -> PreparedProjectTarget: "returns the new project and target resolution" {style.stroke-width: 2}

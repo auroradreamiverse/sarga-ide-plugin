@@ -8,9 +8,19 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceRelation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import com.google.gson.Gson
+import com.google.gson.JsonParser
+import org.eclipse.lsp4j.DidChangeTextDocumentParams
+import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.InitializedParams
+import org.eclipse.lsp4j.TextDocumentContentChangeEvent
+import org.eclipse.lsp4j.TextDocumentItem
+import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -33,7 +43,7 @@ class LotusRingCreativeLanguageServerIntegrationTest {
 
     @Test
     fun opensTheReviewedLotusRingBoardAndItsAssetOnTheWire() =
-        withLotusRing { server, graph ->
+        withPublishedLotusRing { server, graph ->
             val target = graph.selected(":lotus-ring-production", "storyboards")
             val board = value(server.storyboards(BoardList(target))).items.single()
             val view = value(server.storyboard(board.board))
@@ -73,6 +83,7 @@ class LotusRingCreativeLanguageServerIntegrationTest {
             val stale = media.copy(target = target.copy(graphFingerprint = "prior-graph"))
             assertEquals("workspace.target", failure(server.openArtefact(stale)))
             verifyAvailableMediaActions(server, target, media)
+            verifyContextualEvidence(server, StoryboardActionQuery(view.board, hero.id), media)
         }
 
     @Test
@@ -88,9 +99,224 @@ class LotusRingCreativeLanguageServerIntegrationTest {
                 PipelineRequest(target, ref, null, emptyList(), null, grant(target, "pipeline.inspect"), pipeline)
             val workflow = value(server.pipelineGraph(inspect))
             assertEquals(ref, workflow.pipeline)
+            val priorGraph = inspect.copy(graphRevision = "previous-graph")
+            assertEquals("pipeline.graph-changed", failure(server.pipelineGraph(priorGraph)))
             assertTrue(workflow.nodes.any { it.id == "cup-petal-json/build" })
+            val reviewed = inspect.copy(graphRevision = workflow.revision, stageId = "cup-petal-json/build")
+            val contextual = PipelineContextSelection(reviewed, workflow)
+            val selection =
+                ActionContextSelection(ActionContextSubject(workflow = ActionWorkflowSelection(pipeline = contextual)))
+            val actions = value(server.actionContext(selection)).actions
+            val start = actions.single { it.id == "pipeline.run-stage" }.candidates.single()
+            assertEquals(reviewed.copy(grant = null), start.workflow?.pipeline)
+            val gson = Gson()
+            val input = gson.toJsonTree(reviewed).asJsonObject.apply { remove("inputBindings") }
+            val withoutBindings = contextual.copy(request = gson.fromJson(input, PipelineRequest::class.java))
+            val unboundQuery =
+                selection.copy(
+                    subject = ActionContextSubject(workflow = ActionWorkflowSelection(pipeline = withoutBindings)),
+                )
+            val unbound = value(server.actionContext(unboundQuery)).actions.single { it.id == "pipeline.run-stage" }.candidates.single()
+            assertEquals(reviewed.copy(grant = null), unbound.workflow?.pipeline)
+            val stale = contextual.copy(request = reviewed.copy(graphRevision = "previous-graph"))
+            val staleQuery =
+                selection.copy(
+                    subject = ActionContextSubject(workflow = ActionWorkflowSelection(pipeline = stale)),
+                )
+            assertEquals("actions.pipeline-graph", failure(server.actionContext(staleQuery)))
             assertEquals("pipeline.unapproved", failure(server.runPipeline(WorkflowRequest(inspect))))
         }
+
+    @Test
+    fun attributesTwoPublishedLotusPlansInOneFileToTheirOwnDeclarations() =
+        withLotusAuthoredSources { server, graph ->
+            val target = graph.selected(":", "component-band")
+            val module = Path.of(target.moduleRoot ?: target.workspace.root)
+            val path = module.resolve("src/main/sarga/artwork/lotus/assembly/LotusRingModel.sarga")
+            val uri = path.toUri()
+            val text = Files.readString(path)
+            val file = ActionContextSelection(ActionContextSubject(resource = uri), graph.workspace)
+            val fileChoices =
+                value(
+                    server.actionContext(file),
+                ).actions.single { it.id == "source.run-entry" }.candidates
+            assertTrue(fileChoices.any { it.entryId == ":band" })
+            assertTrue(fileChoices.any { it.entryId == ":cup" })
+            assertTrue(fileChoices.all { it.sourceEntry?.declaration?.contentDigest != null })
+
+            val documents = server.textDocumentService
+            documents.didOpen(DidOpenTextDocumentParams(TextDocumentItem(uri.toString(), "sarga-kotlin", 1, text)))
+            val offset = text.indexOf("class LotusBandPlan") + "class ".length
+            val caret = ActionContextSource(uri, 1, Range(offset, offset))
+            val selected = file.copy(subject = ActionContextSubject(source = caret))
+            val options = value(server.actionContext(selected)).actions
+            val run = options.single { it.id == "source.run-entry" }.candidates.single()
+            assertEquals(target, run.target)
+            assertEquals(":band", run.entryId)
+            assertEquals("artwork.lotus.assembly.LotusBandPlan", run.sourceEntry?.className)
+            assertEquals(1L, run.sourceEntry?.declaration?.revision)
+
+            val renamed = text.replace("package artwork.lotus.assembly", "package artwork.lotus.scratch")
+            val edit = VersionedTextDocumentIdentifier(uri.toString(), 2)
+            documents.didChange(DidChangeTextDocumentParams(edit, listOf(TextDocumentContentChangeEvent(renamed))))
+            assertEquals("actions.source-stale", failure(server.actionContext(selected)))
+            val changed = caret.copy(version = 2)
+            val afterMove = selected.copy(subject = ActionContextSubject(source = changed))
+            assertTrue(value(server.actionContext(afterMove)).actions.none { it.id == "source.run-entry" })
+        }
+
+    @Test
+    fun keepsBuildAndSavedLaunchSelectionsSeparateForTwoSelectedLotusPlans() =
+        withLotusAuthoredSources { server, graph ->
+            val band = graph.selected(":", "component-band")
+            val cup = graph.selected(":", "component-cup-petal")
+            val module = Path.of(band.moduleRoot ?: band.workspace.root)
+            val path = module.resolve("src/main/sarga/artwork/lotus/assembly/LotusRingModel.sarga")
+            val uri = path.toUri()
+            val text = Files.readString(path)
+            val firstPlan = text.indexOf("class LotusBandPlan")
+            val afterSecond = text.indexOf("class LotusShoulderPetalPlan")
+            val document = TextDocumentItem(uri.toString(), "sarga-kotlin", 1, text)
+            server.textDocumentService.didOpen(DidOpenTextDocumentParams(document))
+            val selected = ActionContextSource(uri, 1, Range(firstPlan, afterSecond))
+            val query = ActionContextSelection(ActionContextSubject(source = selected), graph.workspace)
+            val offered = value(server.actionContext(query)).actions
+            val run = offered.single { it.id == "source.run-entry" }.candidates.associateBy { it.target }
+            assertEquals(setOf(band, cup), run.keys)
+            assertEquals(":band", run.getValue(band).entryId)
+            assertEquals(":cup-petal", run.getValue(cup).entryId)
+            assertTrue(run.values.all { it.sourceEntry?.declaration?.revision == 1L })
+            for (method in listOf("source.build-run-entry", "source.debug-entry")) {
+                val choices = offered.single { it.id == method }.candidates
+                assertEquals(run.keys, choices.map { it.target }.toSet())
+                for (choice in choices) {
+                    assertEquals(run.getValue(choice.target).sourceEntry, choice.sourceEntry)
+                    if (choice.buildAction == null) {
+                        assertTrue(choice.requiresGradlePreparation || choice.diagnostic != null)
+                    } else {
+                        assertEquals("plan-archive", choice.buildAction.id)
+                    }
+                }
+            }
+            val saved = offered.single { it.id == "source.run-saved-build" }.candidates.associateBy { it.target }
+            assertEquals(run.mapValues { it.value.sourceEntry }, saved.mapValues { it.value.sourceEntry })
+            assertTrue(saved.values.all { it.buildAction == null })
+        }
+
+    @Test
+    fun keepsTheDeclaredLotusOperationVisibleWhileItsExecutablePlanIsMissing() {
+        val retained = Path.of(checkNotNull(System.getenv("SARGA_LSP_LOTUS_PROJECT"))).toRealPath()
+        val root = sandbox.resolve("assembly-review")
+        retained.resolve("lotus-ring").toFile().copyRecursively(root.toFile())
+        val declarations = root.resolve("sarga.run.json")
+        val report = JsonParser.parseString(Files.readString(declarations)).asJsonObject
+        val assembly =
+            report.getAsJsonArray("operations").map { it.asJsonObject }.single {
+                it
+                    .getAsJsonObject("declaration")
+                    .getAsJsonObject("task")
+                    .get("localId")
+                    .asString ==
+                    "lotus-ring-assembly-direct"
+            }
+        checkNotNull(assembly.remove("planEntry"))
+        Files.writeString(declarations, report.toString())
+        val authored = root.resolve("src/main/sarga/artwork/lotus/assembly/LotusRingAssembly.sarga")
+        session { server, _ ->
+            server.initialize(initialize(root)).get(INITIALIZE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+            val graph = value(server.openProject(OpenProject(root.toUri())))
+            val target = graph.selected(":", "direct-ring")
+            val selection = ActionContextSelection(ActionContextSubject(resource = authored.toUri()), graph.workspace)
+            val actions = value(server.actionContext(selection)).actions
+            val declared = actions.single { it.id == "source.run-declared-operation" }.candidates.single()
+            assertEquals(target, declared.target)
+            assertEquals(":lotus-ring-assembly-direct", declared.entryId)
+            assertEquals(false, declared.sourceEntry?.launchable)
+            assertEquals("actions.prerequisite", declared.diagnostic?.code)
+            assertTrue(checkNotNull(declared.diagnostic).message.contains("executable plan"))
+            assertTrue(actions.none { it.id == "source.run-entry" })
+            assertTrue(actions.single { it.id == "build.owning-target" }.candidates.any { it.target == target })
+        }
+    }
+
+    @Test
+    fun bindsTheLotusAssemblyOperationAndLeavesItsSchemaAsAuthoringSource() =
+        withLotusAuthoredSources { server, graph ->
+            val target = graph.selected(":", "direct-ring")
+            val module = Path.of(target.moduleRoot ?: target.workspace.root)
+            val root = module.resolve("src/main/sarga/artwork/lotus/assembly")
+            val file =
+                ActionContextSelection(
+                    ActionContextSubject(resource = root.resolve("LotusRingAssembly.sarga").toUri()),
+                    graph.workspace,
+                )
+            val actions = value(server.actionContext(file)).actions
+            val operation = actions.single { it.id == "source.run-declared-operation" }.candidates.single()
+            assertEquals(target, operation.target)
+            assertEquals(":lotus-ring-assembly-direct", operation.entryId)
+            assertEquals("artwork.lotus.assembly.LotusRingAssembly", operation.sourceEntry?.className)
+            assertTrue(actions.none { it.id == "source.run-entry" })
+            val related = actions.single { it.id == "pipeline.source-uses" }.candidates.single { it.target == target }
+            val scope = checkNotNull(related.workflow?.sourcePipelines)
+            val links = value(server.sourcePipelines(scope))
+            assertTrue(
+                links.items.any {
+                    it.pipelineId == ":lotus-m1-ring" &&
+                        it.relation == PipelineSourceRelation.CONSUMER
+                },
+            )
+            assertTrue(links.items.none { it.pipelineId == ":lotus-photoshoot" })
+
+            val schema =
+                file.copy(
+                    subject = ActionContextSubject(resource = root.resolve("LotusRingAssemblySchema.sarga").toUri()),
+                )
+            val schemaActions = value(server.actionContext(schema)).actions
+            assertTrue(schemaActions.any { it.id == "build.owning-target" })
+            assertTrue(schemaActions.none { it.id == "source.run-declared-operation" || it.id == "source.run-entry" })
+        }
+
+    private fun verifyContextualEvidence(
+        server: TestServer,
+        board: StoryboardActionQuery,
+        media: ArtefactRef,
+    ) {
+        fun selection(evidence: ActionEvidenceSelection) =
+            ActionContextSelection(ActionContextSubject(evidence = evidence), checkNotNull(media.target).workspace)
+
+        val shot = value(server.actionContext(selection(ActionEvidenceSelection(storyboard = board))))
+        val openShot = shot.actions.single { it.id == "storyboard.open-shot" }
+        val shotEvidence = openShot.candidates.single().evidence
+        assertEquals(board.board.identity, shotEvidence?.ref?.identity)
+        assertEquals(board.shotId, shotEvidence?.shotId)
+
+        val boardSubject = selection(ActionEvidenceSelection(storyboard = board.copy(shotId = null)))
+        val boardActions = value(server.actionContext(boardSubject)).actions
+        val openBoard = boardActions.single { it.id == "storyboard.open" }.candidates.single()
+        assertEquals(board.board.identity, openBoard.evidence?.ref?.identity)
+        assertNull(openBoard.evidence?.shotId)
+        assertTrue(boardActions.none { it.id in setOf("storyboard.open-shot", "storyboard.timeline") })
+
+        val unknownShot = selection(ActionEvidenceSelection(storyboard = board.copy(shotId = "removed-shot")))
+        assertEquals("actions.shot", failure(server.actionContext(unknownShot)))
+        val ambiguousEvidence = selection(ActionEvidenceSelection(storyboard = board, asset = media))
+        assertEquals("actions.evidence", failure(server.actionContext(ambiguousEvidence)))
+
+        val asset = value(server.actionContext(selection(ActionEvidenceSelection(asset = media))))
+        val inspectAsset = asset.actions.single { it.id == "asset.inspect" }
+        val assetChoice = inspectAsset.candidates.single()
+        assertEquals(media, assetChoice.evidence?.ref)
+        val result = value(server.actionContext(selection(ActionEvidenceSelection(result = media))))
+        val openResult = result.actions.single { it.id == "results.open" }
+        val resultChoice = openResult.candidates.single()
+        assertEquals(media, resultChoice.evidence?.ref)
+        assertTrue(result.actions.none { it.id == "run.saved-build" })
+
+        val stale = media.copy(target = checkNotNull(media.target).copy(graphFingerprint = "prior-graph"))
+        val priorResult = selection(ActionEvidenceSelection(result = stale))
+        assertEquals("workspace.target", failure(server.actionContext(priorResult)))
+    }
 
     private fun verifyAvailableMediaActions(
         server: TestServer,
@@ -109,12 +335,32 @@ class LotusRingCreativeLanguageServerIntegrationTest {
         assertEquals("sdk.unsupported", failure(server.openNative(native)))
     }
 
+    private fun withPublishedLotusRing(exercise: (TestServer, ProjectSnapshot) -> Unit) {
+        val root = Path.of(checkNotNull(System.getenv("SARGA_LSP_LOTUS_PROJECT"))).toRealPath()
+        session { server, _ ->
+            server.initialize(initialize(root)).get(INITIALIZE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+            exercise(server, value(server.openProject(OpenProject(root.toUri()))))
+        }
+    }
+
+    private fun withLotusAuthoredSources(exercise: (TestServer, ProjectSnapshot) -> Unit) {
+        val retained = Path.of(checkNotNull(System.getenv("SARGA_LSP_LOTUS_PROJECT"))).toRealPath()
+        val authored = retained.resolve("lotus-ring").toRealPath()
+        session { server, _ ->
+            server.initialize(initialize(authored)).get(INITIALIZE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+            exercise(server, value(server.openProject(OpenProject(authored.toUri()))))
+        }
+    }
+
     private fun withLotusRing(exercise: (TestServer, ProjectSnapshot) -> Unit) {
         val root = Path.of(checkNotNull(System.getenv("SARGA_LSP_LOTUS_PROJECT"))).toRealPath()
         session { server, editor ->
             server.initialize(initialize(root)).get(INITIALIZE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             server.initialized(InitializedParams())
-            val workspace = checkNotNull(editor.changes.next().project).workspace
+            val opened = generateSequence { editor.changes.next() }.first { it.root == root.toUri() }
+            val workspace = checkNotNull(opened.project).workspace
             val import = ActionGrant(workspace, "gradle.import", true, "", "Review the LotusRing authoring model")
             exercise(server, value(server.refresh(WorkflowRequest(import))))
         }

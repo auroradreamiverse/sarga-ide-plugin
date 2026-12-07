@@ -15,7 +15,9 @@ SargaClientComposition: "SargaClientComposition" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ project, authoring, execution": ""
+  "- SargaClientComposition(sdk)": "binds SDK home to Gradle"
   "+ bindClients(target)": "Result<IdeClients>"
+  "+ pipelineSourceActions(workspace, sdk)": ""
 }
 
 SargaLanguageServer: "SargaLanguageServer" {
@@ -33,6 +35,8 @@ SargaLanguageServer: "SargaLanguageServer" {
 SargaTextDocumentService: "SargaTextDocumentService" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- activeReads: LspReads": ""
+  "+ projectChanged(root)": ""
   "+ didOpen(params)": ""
   "+ didChange(params)": ""
   "+ didClose(params)": ""
@@ -42,18 +46,26 @@ SargaTextDocumentService: "SargaTextDocumentService" {
   "+ hover(params)": ""
   "+ semanticTokensFull(params)": ""
   "+ standard navigation and edit requests": ""
+  "+ prepareTypeHierarchy(params)": ""
+  "+ prepareCallHierarchy(params)": ""
 }
 
 SargaWorkspaceService: "SargaWorkspaceService" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ open(root)": ""
   "+ discover(folder)": ""
+  "+ projectFor(uri)": ""
+  "+ targetsFor(uri)": ""
+  "+ accept(project)": ""
   "+ didChangeWorkspaceFolders(params)": ""
   "+ didChangeConfiguration(params)": ""
   "+ didChangeWatchedFiles(params)": ""
   "+ current(workspace)": ""
   "+ select(target)": ""
   "+ targetFor(uri)": ""
+  "+ navigationTargets()": ""
+  "+ symbol(params)": ""
 }
 
 SargaWorkflowRequests: "SargaWorkflowRequests" {
@@ -61,6 +73,7 @@ SargaWorkflowRequests: "SargaWorkflowRequests" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ sarga/project/*": ""
   "+ sarga/actions/context": ""
+  "+ sarga/pipelines/list": ""
   "+ sarga/storyboards/project, sarga/artefacts/projectResults": ""
   "+ storyboardActions(selection)": ""
   "+ produceBoard(request)": ""
@@ -70,6 +83,21 @@ SargaWorkflowRequests: "SargaWorkflowRequests" {
   "+ artefact, pipeline, asset, storyboard and media requests": ""
   "+ sarga/tests/*": ""
   "+ sarga/operations/cancel": ""
+}
+
+ProjectViewPages: "ProjectViewPages" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(query, kind, checkpoint, readTarget)": ""
+  "- resolve(query, kind)": ""
+  "- collect(selection, cursor, start, checkpoint, readTarget)": ""
+}
+
+ProjectViewContinuations: "ProjectViewContinuations" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ position(token, selection)": ""
+  "+ publish(token, selection, next, result)": ""
 }
 
 SargaDeliveryRequests: "SargaDeliveryRequests" {
@@ -99,9 +127,11 @@ WorkflowOperations: "WorkflowOperations" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ read(work)": ""
+  "+ readCancellable(work)": ""
   "+ run(token, accepted, work)": ""
   "+ cancel(id)": ""
   "+ close()": ""
+  "+ active(id, workspace)": ""
 }
 
 LanguageServerMain -> SargaLanguageServer: "launch" {style.stroke-width: 2}
@@ -111,6 +141,10 @@ SargaLanguageServer -> SargaWorkflowRequests: "custom requests" {style.stroke-wi
 SargaLanguageServer -> SargaClientComposition: "shared clients" {style.stroke-width: 2}
 SargaLanguageServer -> LspCapabilities: "negotiate" {style.stroke-width: 2}
 SargaWorkflowRequests -> WorkflowOperations: "dispatch and cancel" {style.stroke-width: 2}
+SargaWorkflowRequests -> ProjectViewPages: "page by workspace"
+ProjectViewPages -> SargaWorkspaceService: "read current targets"
+ProjectViewPages -> ProjectViewContinuations: "publish opaque cursor"
+
 SargaWorkflowRequests -> SargaWorkspaceService: "resolves the current selection"
 SargaWorkflowRequests -> SargaClientComposition: "bind selected target" {style.stroke-width: 2}
 
@@ -130,10 +164,11 @@ LspAuthoringEdits: "LspAuthoringEdits" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ context(source, range)": ""
   "+ preview(source, document, request)": ""
-  "+ actions(source, document, range, only)": ""
+  "+ actions(source, document, range, only, organizeImports)": ""
+  "+ resolveOrganize(source, document, reviewedRevision)": ""
 }
 SargaLanguageServer -> SargaAuthoringRequests: "versioned edit requests"
-SargaAuthoringRequests -> SargaTextDocumentService: "resolves the open document"
+SargaAuthoringRequests -> SargaTextDocumentService: "checks document version and target"
 SargaTextDocumentService -> LspAuthoringEdits: "projects SDK proposals"
 
 SargaMediaReviewRequests: "SargaMediaReviewRequests" {
@@ -156,3 +191,73 @@ SargaTestBuildRequests: "SargaTestBuildRequests" {
 
 SargaLanguageServer -> SargaTestBuildRequests: "routes build-bound tests"
 SargaTestBuildRequests -> SargaClientComposition: "binds current target"
+
+WorkspaceDiscovery: "WorkspaceDiscovery" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ watchPatterns: List<String>": ""
+  "+ projects(folder) → List<Path>": ""
+  "+ recognizes(directory, parent) → Boolean": ""
+  "+ changesGradle(path) → Boolean": ""
+}
+
+LspReads: "LspReads" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ track(resource, future) → CompletableFuture<T>": ""
+  "+ cancel(resource)": ""
+  "+ close()": ""
+}
+
+SargaWorkspaceService -> WorkspaceDiscovery: "locates projects and watched inputs" {style.stroke-width: 2}
+SargaTextDocumentService -> LspReads: "withdraws stale document requests" {style.stroke-width: 2}
+
+LspHierarchies: "LspHierarchies" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ prepareType(document, source, position)": ""
+  "+ prepareCall(document, source, position)": ""
+  "+ types(anchor, document, source, direction)": ""
+  "+ incoming(anchor, document, source)": ""
+  "+ outgoing(anchor, document, source)": ""
+}
+
+HierarchyAnchor: "HierarchyAnchor" {
+  shape: class
+  style: {fill: "#dce6fa"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ uri, version": ""
+  "+ target: TargetRef": ""
+  "+ symbolId": ""
+  "+ declaration: SourceSpan?": ""
+}
+
+LspWorkspaceSymbols: "LspWorkspaceSymbols" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ search(query, openSources)": ""
+  "- searchTarget(query, cancelled)": ""
+}
+
+SargaTextDocumentService -> LspHierarchies: "read compiler relationships"
+SargaTextDocumentService -> LspWorkspaceSymbols: "find declarations across targets"
+LspHierarchies -> HierarchyAnchor: "preserve source and target identity"
+LspWorkspaceSymbols -> SargaWorkspaceService: "read current navigation targets"
+
+PipelineList: "PipelineList" {
+  shape: class
+  style: {fill: "#dce6fa"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ target: TargetRef": ""
+  "+ cursor: String?": ""
+}
+
+SargaWorkflowRequests -> PipelineList: "read published registrations"
+
+OrganizeImportsReview: "OrganizeImportsReview" {
+  shape: class
+  style: {fill: "#dce6fa"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ uri, version": ""
+  "+ target: TargetRef?": ""
+  "+ previewRevision: String?": ""
+}
+
+LspAuthoringEdits -> OrganizeImportsReview: "pins native code-action resolve"

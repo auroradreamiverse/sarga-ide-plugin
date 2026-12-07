@@ -1,10 +1,13 @@
+import { resolve } from "node:path";
 import * as vscode from "vscode";
 import {
     GameStarterSelection, ProjectSnapshot, ScaffoldPlan, ScaffoldRequest, ScaffoldStarter, ScaffoldStarterQuery,
-    SourceDialect, TargetModel, TargetRef,
+    SourceDialect, TargetModel, TargetRef, WorkspaceRef,
 } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
-import { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
+import { ProjectTreeItem } from "./VsCodeProjectTree";
+import { owningProjectModule, projectModuleRoots } from "./VsCodeSourceFeatures";
+import type { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
 
 export class VsCodeProjectActions {
     constructor(
@@ -23,6 +26,7 @@ export class VsCodeProjectActions {
     }
 
     async activeTarget(location?: unknown): Promise<TargetRef | undefined> {
+        if (location instanceof ProjectTreeItem) return this.treeTarget(location);
         const resource = await this.location(location);
         if (!resource) return undefined;
         const change = await this.source.projectFor(resource);
@@ -30,6 +34,12 @@ export class VsCodeProjectActions {
         const project = change?.project;
         if (!project?.targets.length) throw new Error("Import the Sarga project before using its targets.");
         return project.active ?? (await this.pickTarget(project))?.ref;
+    }
+
+    async workspaceFor(resource: vscode.Uri): Promise<WorkspaceRef | undefined> {
+        const change = await this.source.projectFor(resource);
+        if (change?.needsImport) throw new Error("Import the updated Sarga project before opening its storyboard.");
+        return change?.project?.workspace;
     }
 
     private async importProject(location: unknown): Promise<void> {
@@ -42,6 +52,11 @@ export class VsCodeProjectActions {
     }
 
     private async selectTarget(location: unknown): Promise<void> {
+        if (location instanceof ProjectTreeItem) {
+            const target = await this.treeTarget(location);
+            if (target) await this.requests.read<TargetModel>("sarga/project/select", target);
+            return;
+        }
         const resource = await this.location(location);
         if (!resource) return;
         const context = await this.source.projectFor(resource);
@@ -50,23 +65,37 @@ export class VsCodeProjectActions {
         if (item) await this.requests.read<TargetModel>("sarga/project/select", item.ref);
     }
 
-    private async create(kind: ScaffoldRequest["kind"], location: unknown): Promise<void> {
+    private async treeTarget(item: ProjectTreeItem): Promise<TargetRef | undefined> {
+        const { root, module, target } = item.selection;
+        const change = await this.source.projectFor(vscode.Uri.parse(root));
+        const project = change?.project;
+        if (!project || project.workspace.root !== root || change.needsImport) {
+            throw new Error("Refresh the selected Sarga project and choose a current target.");
+        }
+        if (target) {
+            const current = project.targets.find(({ ref }) => ref.workspace.id === target.workspace.id &&
+                ref.module === target.module && ref.target === target.target);
+            if (!current) throw new Error("The selected Sarga target is no longer available.");
+            return current.ref;
+        }
+        const choices = module === undefined ? project.targets : project.targets.filter(({ ref }) => ref.module === module);
+        if (!choices.length) throw new Error("The selected Sarga module has no declared targets.");
+        const active = choices.find(({ ref }) => ref.target === project.active?.target && ref.module === project.active.module);
+        return (active ?? (choices.length === 1 ? choices[0] : await this.pickTarget({ ...project, targets: choices })))?.ref;
+    }
+
+    async create(kind: ScaffoldRequest["kind"], location: unknown): Promise<void> {
         if (!vscode.workspace.isTrusted) throw new Error("Trust the workspace before creating a Sarga project or module.");
-        const folder = await this.folder(location);
-        if (!folder) return;
-        const project = await this.project(folder);
-        const projectRoot = vscode.Uri.parse(project.workspace.root);
-        const selected = isUri(location) ? location : folder;
+        const context = await this.scaffoldContext(kind, location);
+        if (!context) return;
+        const { folder, project, parentModule } = context;
         const dialect = kind === "project" ? await this.dialect() : project.dialect;
         if (!dialect) return;
         const query: ScaffoldStarterQuery = {
-            workspace: project.workspace, kind, dialect, sdk: project.active?.sdk ?? "sarga",
-            parent: (kind === "module" ? projectRoot : selected).toString(),
+            workspace: project.workspace, kind, dialect, sdk: project.active?.sdk ?? "sarga", parent: folder.toString(),
         };
-        const choice = await this.starter(query);
+        const choice = await this.starter(query, parentModule);
         if (!choice) return;
-        const parentModule = kind === "submodule" ? await this.chooseParent(project, choice.starter) : undefined;
-        if (kind === "submodule" && !parentModule) return;
         const name = await vscode.window.showInputBox({
             title: kind === "project" ? "New Sarga project" : "New Sarga module",
             prompt: "Directory name",
@@ -81,17 +110,78 @@ export class VsCodeProjectActions {
         };
         const plan = await this.requests.read<ScaffoldPlan>("sarga/project/preview", selection);
         const grant = await reviewGrant(plan.workspace, "project.create", plan.fingerprint,
-            "Apply the reviewed Sarga project files?", this.reviewDetail(plan));
+            "Apply the reviewed Sarga project files?", this.reviewDetail(plan, selection));
         if (!grant) return;
         const created = await this.requests.read<string>("sarga/project/create", { selection: plan, grant });
         const destination = vscode.Uri.parse(created);
-        if (kind === "project") await vscode.commands.executeCommand("vscode.openFolder", destination, { forceNewWindow: true });
-        else await vscode.commands.executeCommand("revealInExplorer", destination);
+        await this.discoverScaffold(selection, plan, destination);
     }
 
-    private async starter(query: ScaffoldStarterQuery): Promise<ScaffoldChoice | undefined> {
+    private async scaffoldContext(kind: ScaffoldRequest["kind"], location: unknown): Promise<ScaffoldContext | undefined> {
+        const node = location instanceof ProjectTreeItem ? location.selection : undefined;
+        const resource = node ? vscode.Uri.parse(node.root) : isUri(location) ? location : undefined;
+        if (kind === "project") {
+            const folder = resource ? await this.creationFolder(resource) : await this.folder(undefined);
+            if (!folder) return undefined;
+            return { folder, project: await this.project(folder) };
+        }
+
+        const editor = vscode.window.activeTextEditor?.document.uri;
+        const selected = resource ?? (isUri(editor) ? editor : await this.folder(undefined));
+        if (!selected) return undefined;
+        const change = await this.source.projectFor(selected);
+        const project = change?.project;
+        if (!project || (node && node.root !== project.workspace.root)) {
+            throw new Error(change?.diagnostics.map(diagnostic => diagnostic.message).join("\n") ||
+                "Select a discovered Sarga project before adding a module.");
+        }
+        const root = vscode.Uri.parse(project.workspace.root);
+        if (kind === "module") return { folder: root, project };
+
+        const modules = projectModuleRoots(project);
+        const selectedModule = node?.module ?? await owningProjectModule(selected, modules);
+        const parentModule = selectedModule && selectedModule !== ":" ? selectedModule : await this.chooseParent(modules);
+        if (!parentModule) return undefined;
+        const parent = modules.get(parentModule);
+        if (!parent) throw new Error("The selected Sarga parent module is no longer available.");
+        return { folder: vscode.Uri.parse(parent), project, parentModule };
+    }
+
+    private async creationFolder(resource: vscode.Uri): Promise<vscode.Uri> {
+        const entry = await vscode.workspace.fs.stat(resource);
+        if (entry.type & vscode.FileType.Directory) return resource;
+        if (resource.path.endsWith("/sarga.project.json") && (entry.type & vscode.FileType.File)) {
+            return vscode.Uri.joinPath(resource, "..");
+        }
+        throw new Error("Choose a local folder for the new Sarga project.");
+    }
+
+    private async discoverScaffold(selection: ScaffoldRequest, plan: ScaffoldPlan, destination: vscode.Uri): Promise<void> {
+        const newProject = selection.kind === "project";
+        const root = newProject ? destination.toString() : selection.workspace.root;
+        let problem: string | undefined;
+        try {
+            const project = await this.requests.read<ProjectSnapshot>("sarga/project/open", { root });
+            problem = discoveryProblem(selection, plan, project, destination);
+        } catch (failure) {
+            problem = failure instanceof Error ? failure.message : String(failure);
+        }
+
+        if (problem) {
+            void vscode.window.showWarningMessage(`Created ${destination.fsPath}. Sarga discovery reported: ${problem}`);
+        }
+        if (newProject) {
+            await vscode.commands.executeCommand("vscode.openFolder", destination, { forceNewWindow: true });
+        } else if (!problem) {
+            await vscode.commands.executeCommand("revealInExplorer", destination);
+        }
+    }
+
+    private async starter(query: ScaffoldStarterQuery, parentModule?: string): Promise<ScaffoldChoice | undefined> {
         const starters = await this.requests.read<readonly ScaffoldStarter[]>("sarga/project/starters", query);
-        const options: ScaffoldChoice[] = starters.flatMap((starter): ScaffoldChoice[] => {
+        const eligible = starters.filter(starter => !parentModule || starter.parentModuleIds.includes(parentModule));
+        const emptyLabel = `Empty ${query.kind}`;
+        const options = eligible.flatMap((starter): ScaffoldChoice[] => {
             const description = [
                 starter.toolchainId,
                 starter.toolchain && `Gradle ${starter.toolchain.gradleVersion}`,
@@ -110,7 +200,7 @@ export class VsCodeProjectActions {
                 }));
             }
             return [{
-                label: starter.id,
+                label: starter.id === "empty" ? emptyLabel : starter.id,
                 description,
                 detail: (query.kind === "project" ? starter.targetIds : [])
                     .concat(starter.prerequisites.map(item => item.message)).join(" · "),
@@ -118,20 +208,19 @@ export class VsCodeProjectActions {
                 starter,
             }];
         });
-        options.push({ label: `Empty ${query.kind}`, prerequisites: [] });
+        if (!eligible.some(starter => starter.id === "empty")) options.push({ label: emptyLabel, prerequisites: [] });
         const chosen = await vscode.window.showQuickPick(options, { title: "Sarga starter" });
         if (chosen?.prerequisites.length) throw new Error(chosen.prerequisites.join("\n"));
         return chosen;
     }
 
-    private async chooseParent(project: ProjectSnapshot, starter?: ScaffoldStarter): Promise<string | undefined> {
-        const modules = starter?.parentModuleIds ??
-            [...new Set(project.targets.map(target => target.ref.module).filter(path => path !== ":"))];
-        if (!modules.length) throw new Error("Import the Sarga project and choose an existing Gradle module.");
-        return vscode.window.showQuickPick(modules, { title: "Parent Gradle module" });
+    private async chooseParent(modules: ReadonlyMap<string, string>): Promise<string | undefined> {
+        const choices = [...modules.keys()].filter(id => id !== ":");
+        if (!choices.length) throw new Error("Choose an existing Gradle module as the submodule parent.");
+        return vscode.window.showQuickPick(choices, { title: "Parent Gradle module" });
     }
 
-    private reviewDetail(plan: ScaffoldPlan): string {
+    private reviewDetail(plan: ScaffoldPlan, request: ScaffoldRequest): string {
         if (plan.diagnostics.length) throw new Error(plan.diagnostics.map(item => item.message).join("\n"));
         const files = (plan.review?.files ?? plan.changes).map(change =>
             `${change.before ? "Update" : "Create"} ${vscode.Uri.parse(change.path).fsPath}`,
@@ -150,9 +239,14 @@ export class VsCodeProjectActions {
             starter.toolchain && `Gradle ${starter.toolchain.gradleVersion}`,
             `${starter.wrapperMode} wrapper`,
             selected.gameSelection?.combinationId,
-            selected.parentModuleId && `Parent ${selected.parentModuleId}`,
         ].filter(Boolean).join(" · ") : undefined;
-        return [...(context ? [context] : []), ...files, ...registrations].join("\n");
+        return [
+            `Destination: ${vscode.Uri.parse(plan.destination).fsPath}`,
+            `Parent: ${request.parentModule ? `${request.parentModule} · ` : ""}${vscode.Uri.parse(request.parent).fsPath}`,
+            request.dialect === "JAVA" ? "Java syntax" : "Kotlin syntax",
+            `SDK: ${request.sdk}${starter?.toolchain ? ` · ${starter.toolchain.sdkRevision}` : ""}`,
+            ...(context ? [context] : []), ...files, ...registrations,
+        ].join("\n");
     }
 
     private async project(folder: vscode.Uri): Promise<ProjectSnapshot> {
@@ -201,4 +295,29 @@ interface ScaffoldChoice extends vscode.QuickPickItem {
     readonly starter?: ScaffoldStarter;
     readonly gameSelection?: GameStarterSelection;
     readonly prerequisites: readonly string[];
+}
+
+interface ScaffoldContext {
+    readonly folder: vscode.Uri;
+    readonly project: ProjectSnapshot;
+    readonly parentModule?: string;
+}
+
+function discoveryProblem(
+    selection: ScaffoldRequest, plan: ScaffoldPlan, project: ProjectSnapshot, destination: vscode.Uri,
+): string | undefined {
+    const errors = project.problems.filter(item => item.severity.toLowerCase() === "error");
+    if (errors.length) return errors.map(item => `${item.code}: ${item.message}`).join("\n");
+    if (project.dialect !== selection.dialect) return "The discovered project uses a different Sarga dialect.";
+    if (selection.kind !== "project") {
+        const module = `${selection.parentModule ?? ""}:${selection.name}`;
+        const published = projectModuleRoots(project).get(module);
+        if (!published || resolve(vscode.Uri.parse(published).fsPath) !== resolve(destination.fsPath)) {
+            return `The current declarations do not register module ${module} at the reviewed location.`;
+        }
+    }
+    const targets = new Set(project.targets.map(({ ref }) => `${ref.module === ":" ? "" : ref.module}:${ref.target}`));
+    const missing = (plan.review?.registrations ?? []).flatMap(item => item.targetIds).filter(id => !targets.has(id));
+    if (missing.length) return `The current declarations omit the reviewed targets ${missing.join(", ")}.`;
+    return undefined;
 }

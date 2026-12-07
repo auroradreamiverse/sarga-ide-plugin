@@ -10,6 +10,12 @@ interface TestingPort {
     /** Reopens the retry-eligible cells in a retained SDK test matrix. */
     fun retainedTests(matrix: ArtefactRef): Result<List<TestCaseResult>>
 
+    /** Reopens the selected recorded test cell and reports its current retry eligibility. */
+    fun retainedTestCell(
+        matrix: ArtefactRef,
+        cellId: String,
+    ): Result<RetainedTestCell>
+
     fun run(request: TestRunRequest): Operation<TestRunResult>
 
     /** Repeats one approved failed or interrupted selection. */

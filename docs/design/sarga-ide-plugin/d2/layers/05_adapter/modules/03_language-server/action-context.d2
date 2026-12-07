@@ -1,0 +1,161 @@
+# Contextual action resolution
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+SargaWorkflowRequests: "SargaWorkflowRequests" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ sarga/actions/context(selection)": ""
+  "+ sarga/project/prepareAction(request)": ""
+  "+ sarga/pipelines/sourceUses(query)": ""
+}
+WorkspaceActionContext: "WorkspaceActionContext" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(selection) → Result<ActionContextResult>": ""
+  "- resolveTarget(selection, target)": ""
+  "- resolveResource(selection, uri)": ""
+  "- resolveEvidence(selection, evidence)": ""
+}
+LspActionSources: "LspActionSources" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(selection) → Result<ResolvedActionSource>": ""
+  "+ saved(path) → ResolvedActionSource?": ""
+  "+ isCurrent(source) → Boolean": ""
+}
+ResolvedActionSource: "«record»\nResolvedActionSource" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ document: LspDocument": ""
+  "+ span: SourceSpan": ""
+  "+ selection: Range?": ""
+  "+ snapshot(target) → SourceSnapshot": ""
+  "+ contentFingerprint()": ""
+  "+ pin(declaration) → SourceSpan": ""
+}
+WorkspaceActionCatalogue: "WorkspaceActionCatalogue" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ project(scope, project, targets, directory)": ""
+  "+ target(target, project)": ""
+  "+ source(scope, project, targets, source)": ""
+}
+EvidenceActionChoices: "EvidenceActionChoices" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(evidence, target)": ""
+  "- storyboard(creative, query, target)": ""
+  "- assetActions(view, target)": ""
+  "- resultActions(editor, view, target, frame)": ""
+}
+SavedResultActionChoices: "SavedResultActionChoices" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(editor, view, frame, candidate)": ""
+  "- nativeHandoff(creative, request, media, candidate)": ""
+  "- handoffChoice(reply, scoped)": ""
+  "- renderOptions(creative, request, candidate)": ""
+  "- delivery(delivery, view, candidate)": ""
+  "- deliveryChoices(view, channel, candidate)": ""
+}
+ExecutionActionChoices: "ExecutionActionChoices" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ actions(targets, project)": ""
+  "+ builds(target, project)": ""
+  "- destinations(target)": ""
+  "- nativeEntries(targets, builds, operation)": ""
+  "+ sourceActions(targets, builds, source)": ""
+  "- nativeSourceActions(targets, source)": ""
+}
+
+ActionPreparation: "ActionPreparation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ start(selection, grant)": ""
+  "- admit(selection, target)": ""
+  "- observe(operation, selection, fingerprint)": ""
+  "- finish(prepared, selection, fingerprint)": ""
+  "- resolveAgain(selection, target, fingerprint)": ""
+  "- scopedAction(selection, result, target)": ""
+}
+SargaWorkflowRequests -> ActionPreparation: "prepare the reviewed target"
+ActionPreparation -> WorkspaceActionContext: "validate and resolve again"
+
+SargaWorkflowRequests -> WorkspaceActionContext: "reads action context" {style.stroke-width: 2}
+WorkspaceActionContext -> LspActionSources
+WorkspaceActionContext -> WorkspaceActionCatalogue
+WorkspaceActionContext -> EvidenceActionChoices
+EvidenceActionChoices -> SavedResultActionChoices: "reads verified result choices"
+LspActionSources -> ResolvedActionSource: "pins the open document" {style.stroke-width: 2}
+WorkspaceActionCatalogue -> ExecutionActionChoices: "reads exact build and destination choices" {style.stroke-width: 2}
+
+WorkflowActionContext: "WorkflowActionContext" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(workspace, selection) → Result<ActionContextResult>": ""
+}
+
+PipelineActionChoices: "PipelineActionChoices" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(selection, target)": ""
+  "+ standalone(workspace, source, selection)": ""
+}
+
+PipelineDefinitionDispatch: "PipelineDefinitionDispatch" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ inspect(query)": ""
+  "+ validate(query)": ""
+  "+ previewConversion(selection)": ""
+  "+ convert(review, grant)": ""
+}
+PipelineSourceScopes: "PipelineSourceScopes" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(source, expected)": ""
+  "+ isCurrent(previous, source)": ""
+}
+SargaWorkflowRequests -> PipelineDefinitionDispatch: "dispatches saved definitions"
+PipelineActionChoices -> PipelineSourceScopes: "resolves menu scope"
+PipelineDefinitionDispatch -> PipelineSourceScopes: "rechecks the saved definition"
+
+TestActionChoices: "TestActionChoices" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ run(selection, target)": ""
+  "+ result(selection, target)": ""
+}
+
+RuntimeActionChoices: "RuntimeActionChoices" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ resolve(run, target)": ""
+}
+
+WorkflowOperations: "WorkflowOperations" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ active(id, workspace) → Result<ActiveWorkflowView>": ""
+}
+
+WorkspaceActionContext -> WorkflowActionContext
+WorkflowActionContext -> PipelineActionChoices
+WorkflowActionContext -> TestActionChoices
+WorkflowActionContext -> RuntimeActionChoices
+WorkflowActionContext -> WorkflowOperations
+
+SourceLineageReader: "SourceLineageReader" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ receipts(query) → Result<Page<ArtefactView>>": ""
+  "+ sourceFingerprint(workspace, span) → Result<String>": ""
+  "+ pipelines(query) → Result<SourcePipelineUsePage>": ""
+}
+
+SargaWorkflowRequests -> SourceLineageReader
+
+ExecutionActionChoices -> SargaClientComposition: "reads source-scoped native build entry"

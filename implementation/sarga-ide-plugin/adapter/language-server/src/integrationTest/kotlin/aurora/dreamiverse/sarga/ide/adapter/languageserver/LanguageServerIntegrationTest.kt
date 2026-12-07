@@ -22,6 +22,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryChannel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryReceipt
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DestinationBuildQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
@@ -32,6 +33,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineConversionSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
@@ -282,6 +284,70 @@ class LanguageServerIntegrationTest {
     }
 
     @Test
+    fun publishesPendingProjectsOnceAndExitsCleanlyAfterShutdown() {
+        val studio = Files.createDirectory(root.resolve("recording-studio")).toRealPath()
+        Files.writeString(studio.resolve("gradle.properties"), "sarga.dialect=kotlin\n")
+        val editor = Editor()
+        val exits = mutableListOf<Int>()
+        SargaClientComposition().use { clients ->
+            SargaLanguageServer(clients, Runnable::run, exits::add).use { server ->
+                server.connect(editor)
+                server.initialized(InitializedParams())
+                assertTrue(editor.changes.isEmpty())
+                assertTrue(editor.registrations.isEmpty())
+                assertEquals("Sarga", protocolReply(server.initialize(initialize(studio))).serverInfo.name)
+                assertTrue(editor.changes.isEmpty())
+                protocolFailure(ResponseErrorCode.InvalidRequest, server.initialize(initialize(studio)))
+
+                server.initialized(InitializedParams())
+                assertEquals(studio.toUri(), editor.changes.remove().root)
+                val watcher =
+                    editor.registrations
+                        .remove()
+                        .registrations
+                        .single()
+                assertEquals("workspace/didChangeWatchedFiles", watcher.method)
+                server.initialized(InitializedParams())
+                assertTrue(editor.changes.isEmpty())
+                assertTrue(editor.registrations.isEmpty())
+
+                assertNull(protocolReply(server.shutdown()))
+                server.exit()
+                assertEquals(listOf(0), exits)
+            }
+        }
+    }
+
+    @Test
+    fun discardsPendingProjectChangesOnExitWithoutShutdown() {
+        val studio = Files.createDirectory(root.resolve("unsent-studio")).toRealPath()
+        Files.writeString(studio.resolve("gradle.properties"), "sarga.dialect=java\n")
+        val editor = Editor()
+        val exits = mutableListOf<Int>()
+        SargaClientComposition().use { clients ->
+            SargaLanguageServer(clients, Runnable::run, exits::add).use { server ->
+                server.connect(editor)
+                protocolReply(server.initialize(initialize(studio)))
+                server.exit()
+                server.initialized(InitializedParams())
+                assertEquals(listOf(1), exits)
+                assertTrue(editor.changes.isEmpty())
+                assertTrue(editor.registrations.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun rejectsTheFirstInitializeAfterShutdown() {
+        SargaClientComposition().use { clients ->
+            SargaLanguageServer(clients, Runnable::run) { }.use { server ->
+                assertNull(protocolReply(server.shutdown()))
+                protocolFailure(ResponseErrorCode.InvalidRequest, server.initialize(initialize(root)))
+            }
+        }
+    }
+
+    @Test
     fun retriesRegistrationAfterAnEditorRejectsTheFirstRequest() {
         val studio = Files.createDirectory(root.resolve("watcher-studio")).toRealPath()
         val settings = Files.writeString(studio.resolve("gradle.properties"), "sarga.dialect=kotlin\n")
@@ -366,11 +432,30 @@ class LanguageServerIntegrationTest {
             val progress = editor.untilToken("playback-build")
             val payload = progress.value.right as JsonObject
             val operationId = payload.get("operationId").asString
+            val selected = ActionContextSubject(workflow = ActionWorkflowSelection(operationId = operationId))
+            val context = ActionContextSelection(selected, graph.workspace)
+            val snapshot = checkNotNull(protocolReply(server.actionContext(context)).value)
+            val choices = snapshot.actions.associateBy { it.id }
+            assertEquals(setOf("operation.progress", "operation.logs", "operation.cancel"), choices.keys)
+            val progressChoice = choices.getValue("operation.progress").candidates.single()
+            val active = checkNotNull(progressChoice.workflow?.active)
+            assertEquals(operationId, active.id)
+            assertEquals(graph.workspace, active.workspace)
+            val cancelChoice = choices.getValue("operation.cancel").candidates.single()
+            assertEquals(operationId, cancelChoice.workflow?.active?.id)
+            val stale = context.copy(workspace = graph.workspace.copy(revision = graph.workspace.revision - 1))
+            val unavailable = protocolReply(server.actionContext(stale))
+            assertNull(unavailable.value)
+            assertEquals("operation.unavailable", unavailable.diagnostics.single().code)
+
             val cancellation = server.cancel(CancelOperation(operationId)).get(20, TimeUnit.SECONDS)
             assertTrue(cancellation.diagnostics.isEmpty())
             val cancelled = build.get(30, TimeUnit.SECONDS)
             assertEquals(operationId, cancelled.operationId)
             assertEquals(OperationPhase.CANCELLED, cancelled.phase)
+            val finished = protocolReply(server.actionContext(context))
+            assertNull(finished.value)
+            assertEquals("operation.unavailable", finished.diagnostics.single().code)
             assertShutdownClosesPlayback(server, editor, request)
         }
     }
@@ -472,6 +557,7 @@ internal fun <T> LinkedBlockingQueue<T>.next(): T =
 internal interface TestServer :
     LanguageServer,
     CreativeAssetRequests,
+    StandalonePipelineRequests,
     StoryboardPreviewRequests,
     VerificationRequests,
     TestProjectRequests,
@@ -500,6 +586,9 @@ internal interface TestServer :
 
     @JsonRequest("sarga/build/actions")
     fun buildActions(target: TargetRef): CompletableFuture<WorkflowReply<List<BuildAction>>>
+
+    @JsonRequest("sarga/build/destinationActions")
+    fun destinationBuildActions(query: DestinationBuildQuery): CompletableFuture<WorkflowReply<List<BuildAction>>>
 
     @JsonRequest("sarga/build/start")
     fun build(request: WorkflowRequest<BuildRequest>): CompletableFuture<WorkflowReply<BuildOutput>>
@@ -530,6 +619,9 @@ internal interface NativeMediaRequests {
 }
 
 internal interface TestProjectRequests {
+    @JsonRequest("sarga/actions/context")
+    fun actionContext(request: ActionContextSelection): CompletableFuture<WorkflowReply<ActionContextResult>>
+
     @JsonRequest("sarga/project/open")
     fun openProject(request: OpenProject): CompletableFuture<WorkflowReply<ProjectSnapshot>>
 
@@ -538,6 +630,11 @@ internal interface TestProjectRequests {
 
     @JsonRequest("sarga/project/refresh")
     fun refresh(request: WorkflowRequest<ActionGrant>): CompletableFuture<WorkflowReply<ProjectSnapshot>>
+
+    @JsonRequest("sarga/project/prepareAction")
+    fun prepareAction(
+        request: WorkflowRequest<Confirmed<ActionPreparationSelection>>,
+    ): CompletableFuture<WorkflowReply<PreparedActionContext>>
 
     @JsonRequest("sarga/project/select")
     fun selectTarget(target: TargetRef): CompletableFuture<WorkflowReply<TargetModel>>
@@ -553,8 +650,14 @@ internal interface TestProjectRequests {
 }
 
 internal interface CreativeAssetRequests {
+    @JsonRequest("sarga/pipelines/sourceUses")
+    fun sourcePipelines(query: SourcePipelineQuery): CompletableFuture<WorkflowReply<SourcePipelineUsePage>>
+
     @JsonRequest("sarga/artefacts/list")
     fun artefacts(request: ArtefactQuery): CompletableFuture<WorkflowReply<Page<ArtefactView>>>
+
+    @JsonRequest("sarga/artefacts/projectResults")
+    fun projectResults(query: ProjectViewQuery): CompletableFuture<WorkflowReply<ProjectViewPage<ArtefactView>>>
 
     @JsonRequest("sarga/artefacts/open")
     fun openArtefact(request: ArtefactRef): CompletableFuture<WorkflowReply<ArtefactView>>
@@ -574,6 +677,9 @@ internal interface CreativeAssetRequests {
     @JsonRequest("sarga/pipelines/discover")
     fun pipelines(request: PipelineQuery): CompletableFuture<WorkflowReply<Page<PipelineEntry>>>
 
+    @JsonRequest("sarga/pipelines/list")
+    fun listPipelines(request: PipelineList): CompletableFuture<WorkflowReply<Page<PipelineEntry>>>
+
     @JsonRequest("sarga/pipelines/graph")
     fun pipelineGraph(request: PipelineRequest): CompletableFuture<WorkflowReply<PipelineGraph>>
 
@@ -581,7 +687,28 @@ internal interface CreativeAssetRequests {
     fun runPipeline(request: WorkflowRequest<PipelineRequest>): CompletableFuture<WorkflowReply<PipelineRun>>
 }
 
+internal interface StandalonePipelineRequests {
+    @JsonRequest("sarga/pipelines/inspectSource")
+    fun inspectPipelineSource(query: PipelineSourceQuery): CompletableFuture<WorkflowReply<PipelineSourceInspection>>
+
+    @JsonRequest("sarga/pipelines/validateSource")
+    fun validatePipelineSource(query: PipelineSourceQuery): CompletableFuture<WorkflowReply<List<Diagnostic>>>
+
+    @JsonRequest("sarga/pipelines/previewConversion")
+    fun previewPipelineConversion(
+        selection: PipelineConversionSelection,
+    ): CompletableFuture<WorkflowReply<PipelineConversionReview>>
+
+    @JsonRequest("sarga/pipelines/convertSource")
+    fun convertPipelineSource(
+        request: Confirmed<PipelineConversionReview>,
+    ): CompletableFuture<WorkflowReply<ArtefactRef>>
+}
+
 internal interface StoryboardPreviewRequests {
+    @JsonRequest("sarga/storyboards/project")
+    fun projectStoryboards(query: ProjectViewQuery): CompletableFuture<WorkflowReply<ProjectViewPage<StoryboardView>>>
+
     @JsonRequest("sarga/storyboards/list")
     fun storyboards(request: BoardList): CompletableFuture<WorkflowReply<Page<StoryboardView>>>
 

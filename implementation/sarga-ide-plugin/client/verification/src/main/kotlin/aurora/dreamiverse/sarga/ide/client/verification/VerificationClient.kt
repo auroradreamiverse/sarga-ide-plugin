@@ -20,6 +20,11 @@ class VerificationClient(
 
     override fun retainedTests(matrix: ArtefactRef) = tests.retainedTests(matrix)
 
+    override fun retainedTestCell(
+        matrix: ArtefactRef,
+        cellId: String,
+    ) = tests.retainedTestCell(matrix, cellId)
+
     override fun run(request: TestRunRequest) = tests.run(request)
 
     override fun rerun(

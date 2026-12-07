@@ -3,10 +3,15 @@ vars: {d2-config: {layout-engine: elk; pad: 26}}
 style.fill: "#f8faff"
 direction: down
 
+SargaProjectStartup: "SargaProjectStartup" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ execute(project)": ""
+}
+
 IntellijSourceFeatures: "IntellijSourceFeatures" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ projectOpened(project)": ""
   "+ fileOpened(project, file, clientStarter)": ""
 }
 
@@ -15,6 +20,8 @@ SargaLspClientDescriptor: "SargaLspClientDescriptor" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ isSupportedFile(file)": ""
   "+ createCommandLine()": ""
+  "+ createInitializeParams()": ""
+  "+ workspaceRoots": ""
 }
 
 SargaLspClient: "SargaLspClient" {
@@ -29,6 +36,9 @@ IntellijAdapter: "IntellijAdapter" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ projectChanged(change)": ""
   "+ projectFor(file) → ProjectChange?": ""
+  "+ observeProjectRoots()": ""
+  "+ descriptor()": ""
+  "- applyProjectRoots()": ""
 }
 
 SargaFileType: "SargaFileType" {
@@ -85,7 +95,9 @@ ScopeColor: "ScopeColor" {
   "+ color": ""
 }
 
-IntellijSourceFeatures -> SargaLspClientDescriptor: "starts for recognized content roots"
+SargaProjectStartup -> IntellijAdapter: "starts workspace discovery on project open"
+IntellijSourceFeatures -> IntellijAdapter: "starts the same client when a Sarga file opens"
+IntellijAdapter -> SargaLspClientDescriptor: "passes stable client scope and discovered IDE roots"
 SargaLspClientDescriptor -> SargaLspClient: "creates"
 SargaLspClient -> IntellijAdapter: "updates"
 IntellijAdapter -> SargaEditorHighlighterProvider: "refreshes mapped project files"

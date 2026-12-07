@@ -5,6 +5,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import com.fasterxml.jackson.databind.JsonNode
 import java.io.IOException
 import java.net.URI
@@ -16,7 +17,11 @@ internal class SdkEditorNavigation(
 ) {
     fun navigate(query: SourceQuery): Result<Page<SourceMatch>> =
         try {
-            val documents = sdkEditorDocuments(query.source, query.relatedDocuments)
+            val documents = sdkEditorDocuments(query.source, query.relatedDocuments).toMutableMap()
+            query.savedSourceDigest?.let { digest ->
+                val root = Path.of(query.source.target.workspace.root).toRealPath()
+                documents[query.source.uri] = SdkEditorDocument.readSaved(root, query.source.uri, digest)
+            }
             val primary = documents.getValue(query.source.uri)
             val description = descriptions[query.action]
             if (description != null) {
@@ -42,6 +47,7 @@ internal class SdkEditorNavigation(
                 put("query", action)
                 put("documents", documents.values.map(SdkEditorDocument::payload))
                 query.cursor?.let { put("pageCursor", it) }
+                query.symbolId?.let { put("symbolId", it) }
                 query.offset?.let { put("cursor", primary.wireRange(Range(it, it))) }
                 if (action == "symbols") query.text?.takeUnless(String::isBlank)?.let { put("search", it) }
             }
@@ -57,22 +63,37 @@ internal class SdkEditorNavigation(
         documents: Map<URI, SdkEditorDocument>,
     ): Page<SourceMatch> {
         val root = Path.of(query.source.target.workspace.root).toRealPath()
+        val sources = documents.toMutableMap()
         val entries =
             reply.sdkRecords("items").map { item ->
-                val range = item.required("range")
-                val uri = URI.create(range.sdkText("uri"))
-                val document = documents[uri] ?: SdkEditorDocument.readSaved(root, range)
+                val calls =
+                    if (item.has("invocationRanges")) {
+                        item.sdkRecords("invocationRanges").map { span(root, sources, it) }
+                    } else {
+                        emptyList()
+                    }
                 SourceMatch(
                     item.sdkText("name"),
                     item.sdkText("kind"),
-                    document.span(range),
+                    span(root, sources, item.required("range")),
                     item.sdkText("relationship"),
                     item.sdkText("symbolId"),
+                    invocationRanges = calls,
                 )
             }
         val highlightsOnly = query.action == "documentHighlight"
         val matches = if (highlightsOnly) entries.filter { it.source.uri == query.source.uri } else entries
         return Page(matches, reply.get("nextCursor")?.textValue(), reply.sdkText("revision"))
+    }
+
+    private fun span(
+        root: Path,
+        documents: MutableMap<URI, SdkEditorDocument>,
+        range: JsonNode,
+    ): SourceSpan {
+        val uri = URI.create(range.sdkText("uri"))
+        val document = documents.getOrPut(uri) { SdkEditorDocument.readSaved(root, range) }
+        return document.span(range)
     }
 
     private fun describe(

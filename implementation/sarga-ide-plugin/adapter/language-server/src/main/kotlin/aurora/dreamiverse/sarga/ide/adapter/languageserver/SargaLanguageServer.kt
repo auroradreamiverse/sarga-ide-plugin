@@ -10,6 +10,7 @@ import org.eclipse.lsp4j.TextDocumentSyncKind
 import org.eclipse.lsp4j.TextDocumentSyncOptions
 import org.eclipse.lsp4j.WorkspaceFoldersOptions
 import org.eclipse.lsp4j.WorkspaceServerCapabilities
+import org.eclipse.lsp4j.WorkspaceSymbolParams
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import org.eclipse.lsp4j.jsonrpc.services.JsonNotification
 import org.eclipse.lsp4j.services.LanguageClient
@@ -37,11 +38,20 @@ internal class SargaLanguageServer(
     private val ready = AtomicBoolean()
     private val closed = AtomicBoolean()
     private val pending = ConcurrentHashMap<URI, ProjectChange>()
-    private val workspaces = SargaWorkspaceService(clients.project, ::onProjectChanged)
+    private val workspaces = SargaWorkspaceService(clients.project, executor, ::onProjectChanged, ::workspaceSymbols)
     private val documents = SargaTextDocumentService(clients.authoring, workspaces, executor) { editor }
     private val operations = WorkflowOperations(executor, { editor }, ready::get)
     private val features = LspCapabilities(workspaces) { editor }
-    val workflows = SargaWorkflowRequests(clients, workspaces, operations)
+    private val actionContext =
+        WorkspaceActionContext(
+            workspaces,
+            documents.actionSources,
+            WorkspaceActionCatalogue(ExecutionActionChoices(workspaces, clients)),
+            EvidenceActionChoices(clients),
+            WorkflowActionContext(workspaces, operations, clients),
+        )
+    private val sourceLineage = SourceLineageReader(workspaces, documents.actionSources, clients)
+    val workflows = SargaWorkflowRequests(clients, workspaces, operations, actionContext, sourceLineage)
     val mediaReviews = SargaMediaReviewRequests(clients, workspaces, operations)
     val testBuilds = SargaTestBuildRequests(clients, workspaces, operations)
     val delivery = SargaDeliveryRequests(clients, workspaces, operations)
@@ -57,11 +67,11 @@ internal class SargaLanguageServer(
         }
         val capabilities = params.capabilities
         features.editor(capabilities)
+        documents.authoringEdits.resolvesOrganizeImports = supportsOrganizeImportResolve(capabilities)
         documents.snippets = capabilities?.textDocument?.completion?.completionItem?.snippetSupport == true
         documents.versionedEdits = capabilities?.workspace?.workspaceEdit?.documentChanges == true
         val folders = params.workspaceFolders?.mapNotNull { uri(it.uri) }.orEmpty()
         val roots = folders.ifEmpty { listOfNotNull(uri(params.rootUri)) }
-        roots.forEach(workspaces::open)
         val server = ServerCapabilities().apply {
             positionEncoding = "utf-16"
             setTextDocumentSync(TextDocumentSyncOptions().apply {
@@ -79,7 +89,27 @@ internal class SargaLanguageServer(
                     is Result.Failure -> result.diagnostics
                 } })
         }
-        return CompletableFuture.completedFuture(InitializeResult(server, ServerInfo("Sarga")))
+        return CompletableFuture.supplyAsync({
+            roots.forEach(workspaces::discover)
+            if (workspaces.requires("editor.navigate")) {
+                if (capabilities?.workspace?.symbol?.dynamicRegistration ==
+                    false
+                ) {
+                    server.setWorkspaceSymbolProvider(true)
+                }
+                if (capabilities?.textDocument?.typeHierarchy?.dynamicRegistration ==
+                    false
+                ) {
+                    server.setTypeHierarchyProvider(true)
+                }
+                if (capabilities?.textDocument?.callHierarchy?.dynamicRegistration ==
+                    false
+                ) {
+                    server.setCallHierarchyProvider(true)
+                }
+            }
+            InitializeResult(server, ServerInfo("Sarga"))
+        }, executor)
     }
 
     override fun initialized(params: InitializedParams) {
@@ -89,6 +119,9 @@ internal class SargaLanguageServer(
         }
         features.refresh()
     }
+
+    private fun workspaceSymbols(params: WorkspaceSymbolParams): CompletableFuture<WorkspaceSymbols> =
+        documents.workspaceSymbols(params)
 
     override fun getTextDocumentService() = documents
 
@@ -114,8 +147,9 @@ internal class SargaLanguageServer(
     }
 
     private fun onProjectChanged(change: ProjectChange) {
+        if (closed.get()) return
         documents.projectChanged(change.root)
-        if (ready.get() && !closed.get()) {
+        if (ready.get()) {
             editor?.projectChanged(change)
             executor.execute {
                 if (!closed.get()) features.refresh()

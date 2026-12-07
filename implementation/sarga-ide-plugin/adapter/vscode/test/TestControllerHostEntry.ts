@@ -5,12 +5,13 @@ import type {
     ActionGrant, ArtefactRef, ArtefactSummary, NativeTestChoice, OperationProgress, Page, RunDestination, TargetRef, TestCaseRef, TestRunResult,
 } from "../src/SargaProtocol";
 import { OperationPhase } from "../src/SargaProtocol";
+import { ReadOnlyViews } from "../src/ReadOnlyViews";
 import { VsCodeTesting } from "../src/VsCodeTesting";
 import { assertTestExplorerItem, chooseDialogButton, chooseQuickPickItem } from "./WorkbenchSelection";
 import { verifyCreativeReviews } from "./verifyCreativeReviews";
 import { verifyDeliveryReviews } from "./verifyDeliveryReviews";
 import { verifyDestinationBuild } from "./verifyDestinationBuild";
-import { verifyEvidenceLinks } from "./verifyEvidenceLinks";
+import { verifyEvidenceLinks, verifyScopedResults } from "./verifyEvidenceLinks";
 import { verifyProjectReviews } from "./verifyProjectReviews";
 import { verifyRunDebugHandoff } from "./verifyRunDebugHandoff";
 import { verifyRuntimeCaptureReview } from "./verifyRuntimeCaptureReview";
@@ -23,7 +24,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const root = vscode.workspace.workspaceFolders?.[0]?.uri;
     assert.ok(result && portFile && root, "The isolated Test Explorer fixture is missing.");
     try {
-        await verifyCreativeReviews(root, portFile);
+        await verifyCreativeReviews(root, portFile, context.extensionUri);
         await verifyNativeTestController(root, portFile);
         await verifyTestAdmission(root, portFile);
         await verifyDestinationBuild(context, root, portFile);
@@ -33,6 +34,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await verifyDeliveryReviews(context, root, portFile);
         await verifyWorkflowTransport(portFile);
         await verifyEvidenceLinks(context, root);
+        await verifyScopedResults(root, portFile);
         await writeFile(result, JSON.stringify({ passed: true }));
     } catch (failure) {
         const details = failure instanceof Error ? failure.stack ?? failure.message : String(failure);
@@ -42,7 +44,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
 }
 
-async function verifyNativeTestController(root: vscode.Uri, portFile: string): Promise<void> {
+export async function verifyNativeTestController(root: vscode.Uri, portFile: string): Promise<void> {
     const target: TargetRef = {
         workspace: { id: "distance", root: root.toString(), revision: 1 },
         module: ":", target: "smoke", sdk: "sarga", graphFingerprint: "distance-tests-1", dialect: "KOTLIN",
@@ -149,8 +151,9 @@ async function verifyNativeTestController(root: vscode.Uri, portFile: string): P
         },
     };
     const log = vscode.window.createOutputChannel("Sarga Test Controller fixture", { log: true });
+    const views = new ReadOnlyViews();
     const projects = { activeTarget: async () => active };
-    let controller = new VsCodeTesting(projects, sdk, log);
+    let controller = new VsCodeTesting(projects, sdk, log, views);
     const discoverBuild = async () => {
         const discovering = vscode.commands.executeCommand("sarga.discoverTests", root);
         await chooseQuickPickItem(portFile, "Sarga test discovery source", "jvm-class-archive");
@@ -179,7 +182,7 @@ async function verifyNativeTestController(root: vscode.Uri, portFile: string): P
         });
 
         controller.dispose();
-        controller = new VsCodeTesting(projects, sdk, log);
+        controller = new VsCodeTesting(projects, sdk, log, views);
         await discoverBuild();
         await vscode.commands.executeCommand("workbench.view.extension.test");
         const cancellation = new vscode.CancellationTokenSource();
@@ -219,6 +222,7 @@ async function verifyNativeTestController(root: vscode.Uri, portFile: string): P
         assert.equal(taskRequested, true);
     } finally {
         controller.dispose();
+        views.dispose();
         log.dispose();
     }
 }

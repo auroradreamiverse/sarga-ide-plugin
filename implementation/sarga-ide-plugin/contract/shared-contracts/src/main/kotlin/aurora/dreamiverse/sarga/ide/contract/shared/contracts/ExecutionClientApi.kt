@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
 /** Exposes build, run, debugging and live inspection calls to both editors. */
+@Suppress("TooManyFunctions") // The common execution facade groups the editor workflows.
 interface ExecutionClientApi {
     /** Provides the available SDK build actions for an editor target. */
     val buildCatalogue: BuildActionAccess
@@ -13,7 +14,19 @@ interface ExecutionClientApi {
     fun destinations(target: TargetRef): Result<List<RunDestination>>
     fun buildAndRun(request: BuildRunRequest): Operation<RunSession>
     fun runExisting(request: LaunchRequest): Operation<RunSession>
-    fun rerun(run: RunRef, grant: ActionGrant): Operation<RunSession>
+
+    /** Starts a new run from the exact selected session and reviewed inputs. */
+    fun rerun(
+        run: RunRef,
+        grant: ActionGrant,
+    ): Operation<RunSession>
+
+    /** Reads the exact local run and its reported phase. */
+    fun runStatus(run: RunRef): Result<RunSession>
+
+    /** Reads the recorded debugger binding for the selected run, when attached. */
+    fun debugSession(run: RunRef): Result<DebugSessionRef>
+
     fun stop(run: RunRef): Result<Unit>
     fun debugGame(request: BuildRunRequest, role: String): Operation<DebugSnapshot>
     fun attach(request: DebugRequest): Operation<DebugSnapshot>

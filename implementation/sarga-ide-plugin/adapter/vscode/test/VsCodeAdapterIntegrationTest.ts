@@ -1,8 +1,8 @@
 import { strict as assert } from "node:assert";
 import { verifyDebugStartup } from "./verifyDebugStartup";
 import { verifyRuntimeInspection } from "./verifyRuntimeInspection";
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import * as vscode from "vscode";
 
 export async function run(): Promise<void> {
@@ -10,17 +10,21 @@ export async function run(): Promise<void> {
     assert.equal(folders.length, 2);
     const kotlin = folders[0].uri.fsPath;
     const java = folders[1].uri.fsPath;
-    await verifyRuntimeInspection(folders[0].uri, process.env.SARGA_TEST_EDITOR_PORT_FILE);
     const source = vscode.Uri.file(join(kotlin, "Turntable.sarga"));
     const other = vscode.Uri.file(join(java, "Arena.sarga"));
     const plugin = vscode.extensions.getExtension("auroradreamiverse.sarga-ide-plugin");
     assert.ok(plugin);
-    await plugin.activate();
+    await waitFor(() => plugin.isActive, "Sarga did not activate from the Gradle-backed workspace.");
+    assert.ok(vscode.workspace.textDocuments.every(document => !document.uri.path.endsWith(".sarga")));
+    await verifyRuntimeInspection(folders[0].uri, process.env.SARGA_TEST_EDITOR_PORT_FILE);
     const expectedVersion = process.env.SARGA_EDITOR_PACKAGE_VERSION;
     if (expectedVersion) assert.equal(plugin.packageJSON.version, expectedVersion);
+    const nested = vscode.Uri.file(join(kotlin, "Review Tools", "LensReview.sarga"));
     await vscode.workspace.openTextDocument(source);
     await vscode.workspace.openTextDocument(other);
-    await waitFor(() => languageOf(source) === "sarga-kotlin" && languageOf(other) === "sarga-java");
+    await vscode.workspace.openTextDocument(nested);
+    await waitFor(() => languageOf(source) === "sarga-kotlin" &&
+        languageOf(other) === "sarga-java" && languageOf(nested) === "sarga-java");
     const manual = vscode.Uri.file(join(kotlin, "Reference.sarga"));
     await writeFile(manual.fsPath, "Reference measurements\n");
     const document = await vscode.workspace.openTextDocument(manual);
@@ -54,6 +58,40 @@ export async function run(): Promise<void> {
     await waitFor(() => languageOf(source) === "sarga-java");
     assert.equal(languageOf(other), "sarga-java");
     assert.equal(languageOf(manual), "plaintext");
+    assert.equal(languageOf(nested), "sarga-java");
+    await verifyWorkspaceFolderChanges(java, nested);
+}
+
+async function verifyWorkspaceFolderChanges(java: string, nested: vscode.Uri): Promise<void> {
+    const directory = join(dirname(java), "Late Added Studio");
+    await mkdir(directory);
+    const added = vscode.Uri.file(directory);
+    const document = vscode.Uri.file(join(directory, "LateShot.sarga"));
+    await Promise.all([
+        writeFile(join(directory, "gradle.properties"), "sarga.dialect=kotlin\n"),
+        writeFile(document.fsPath, 'val shot = "turntable"\n'),
+    ]);
+    const count = vscode.workspace.workspaceFolders?.length ?? 0;
+    const overlapping = vscode.Uri.file(dirname(nested.fsPath));
+    await changeFolders(count, 0, overlapping, added);
+    await vscode.workspace.openTextDocument(document);
+    await waitFor(() => languageOf(document) === "sarga-kotlin");
+    await changeFolders(count, 2);
+    await waitFor(() => languageOf(document) === "sarga");
+    assert.equal(languageOf(nested), "sarga-java");
+    await changeFolders(count, 0, added);
+    await waitFor(() => languageOf(document) === "sarga-kotlin");
+    await changeFolders(count, 1);
+    await waitFor(() => languageOf(document) === "sarga");
+}
+
+async function changeFolders(index: number, deleteCount: number, ...uris: vscode.Uri[]): Promise<void> {
+    assert.ok(vscode.workspace.updateWorkspaceFolders(index, deleteCount, ...uris.map(uri => ({ uri }))));
+    await waitFor(() => {
+        const folders = vscode.workspace.workspaceFolders ?? [];
+        return folders.length === index + uris.length &&
+            uris.every((uri, offset) => folders[index + offset].uri.toString() === uri.toString());
+    }, "VS Code did not apply the workspace folder change.");
 }
 
 async function verifyEditorBreakpoint(uri: vscode.Uri): Promise<void> {

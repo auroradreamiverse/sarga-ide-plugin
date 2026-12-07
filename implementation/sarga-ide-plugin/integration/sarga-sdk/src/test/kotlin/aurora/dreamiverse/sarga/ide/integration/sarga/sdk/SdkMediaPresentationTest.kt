@@ -302,6 +302,93 @@ class SdkMediaPresentationTest {
         assertEquals(2L, fixture.replay.requestCount())
     }
 
+    @Test
+    fun refusesToOpenARetainedFrameThroughALinkedSubdirectory() {
+        val nested = Files.createDirectory(fixture.frame.parent.resolve("frames"))
+        val real = Files.copy(fixture.frame, nested.resolve("frame.png"))
+        val alias = Files.createSymbolicLink(fixture.frame.parent.resolve("linked-frames"), nested)
+        val reply = fixture.frameReply
+        (reply.required("content") as ObjectNode).put("uri", alias.resolve(real.fileName).toUri().toASCIIString())
+        fixture.replay.respond(QUERY, fixture.page)
+        fixture.replay.respond(FRAME, reply)
+
+        val rejected = assertThrows(IllegalArgumentException::class.java) { preview() }
+        assertEquals("The saved frame is unavailable or changed.", rejected.message)
+        assertEquals(2L, fixture.replay.requestCount())
+    }
+
+    @Test
+    fun retainsVerifiedFramePlaybackAndTheSdkRenderPrerequisite() {
+        val operation = "media.render"
+        val revision = "arrival-catalogue"
+        val capabilities = sdkIdeJson.createObjectNode().put("revision", revision)
+        val row =
+            capabilities
+                .putArray("items")
+                .addObject()
+                .put("operationId", operation)
+                .put("contractVersion", SDK_IDE_SCHEMA)
+                .put("state", "missingPrerequisites")
+        val scope = row.putObject("effectiveScope").put("revision", revision)
+        fixture.replay.requests.exportScope.second
+            .forEach { (key, value) -> scope.put(key, value) }
+        row
+            .putArray("prerequisites")
+            .addObject()
+            .put("code", "MEDIA_RENDER_TOOL_REQUIRED")
+            .put("message", "Register the Unreal render tool for this target.")
+        fixture.replay.respond(QUERY, fixture.page)
+        fixture.replay.respond(FRAME, fixture.frameReply)
+        fixture.replay.respond("capabilities.list", capabilities)
+
+        val retained = (preview() as Result.Success).value
+
+        assertEquals(fixture.frame.toUri(), retained.preview?.uri)
+        assertEquals(setOf("openSaved"), retained.capabilities.available)
+        assertEquals(
+            "MEDIA_RENDER_TOOL_REQUIRED",
+            retained.capabilities.unavailable
+                .getValue(operation)
+                .code,
+        )
+        assertTrue(retained.diagnostics.isEmpty())
+    }
+
+    @Test
+    fun keepsTheAvailableTimelineWhenNoFrameBundleWasPublished() {
+        val row = fixture.page.items("items").single() as ObjectNode
+        row.putNull("previewReceipt")
+        fixture.replay.respond(QUERY, fixture.page)
+        val source = fixture.current.copy(metadata = fixture.current.metadata - "workflowGraphRevision")
+
+        val retained = presentation.preview(fixture.request, source, MediaRange("frames", 8, 9)) as Result.Success
+
+        assertNull(retained.value.preview)
+        assertEquals(listOf(MediaRange("frames", 8, 9)), retained.value.availableRanges)
+        assertEquals(
+            "media.preview-unavailable",
+            retained.value.diagnostics
+                .single()
+                .code,
+        )
+        assertEquals(1L, fixture.replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["passId", "profileId"])
+    fun refusesToOpenAnExactFrameWithoutTheSdkProductSelection(field: String) {
+        val row = fixture.page.items("items").single() as ObjectNode
+        row.remove(field)
+        val request =
+            if (field == "passId") fixture.request.copy(variant = null) else fixture.request.copy(profile = null)
+        fixture.replay.respond(QUERY, fixture.page)
+
+        assertThrows(IllegalStateException::class.java) {
+            presentation.preview(request, fixture.current, MediaRange("frames", 8, 9))
+        }
+        assertEquals(1L, fixture.replay.requestCount())
+    }
+
     @ParameterizedTest
     @ValueSource(strings = ["different timebase", "range selection"])
     fun neverOpensAnUnrealFrameByAnUnreviewedPosition(reason: String) {

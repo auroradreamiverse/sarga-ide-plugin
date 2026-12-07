@@ -28,8 +28,11 @@ class BlenderMediaLanguageServerIntegrationTest {
     @Test
     fun keepsTheCurrentSceneRenderOptionsAndSavedFrameHandoffBoundToTheirReceipts() {
         val root = Path.of(checkNotNull(System.getenv("SARGA_BLENDER_RENDER_PROJECT"))).toRealPath()
-        session { server, editor ->
-            val target = importProject(server, editor, root)
+        session { server, _ ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            val project = value(server.openProject(OpenProject(root.toUri())))
+            val target = project.targets.single { it.ref.target == "main" }.ref
             val scene =
                 server.receipt(
                     target,
@@ -45,18 +48,6 @@ class BlenderMediaLanguageServerIntegrationTest {
             assertSavedFrameHandoff(server, target, bundle)
             assertRenderOptions(server, target, scene)
         }
-    }
-
-    private fun importProject(
-        server: TestServer,
-        editor: Editor,
-        root: Path,
-    ): TargetRef {
-        await(server.initialize(initialize(root)))
-        server.initialized(InitializedParams())
-        val workspace = checkNotNull(editor.changes.next().project).workspace
-        val grant = ActionGrant(workspace, "gradle.import", true, "", "Review the Blender frame project")
-        return value(server.refresh(WorkflowRequest(grant))).targets.single { it.ref.target == "main" }.ref
     }
 
     private fun TestServer.receipt(
@@ -78,6 +69,13 @@ class BlenderMediaLanguageServerIntegrationTest {
         val choice = choices.single { it.product == "main" && it.profile == BLENDER_RENDER_PROFILE }
         assertTrue("beauty" in choice.planes)
         assertTrue(choice.ranges.any { it.start == 0L && it.endExclusive >= 1L })
+        val context = value(server.actionContext(savedResult(source)), BLENDER_RENDER_REVIEW_SECONDS)
+        val render = context.actions.single { it.id == "results.render" }
+        val selection = render.candidates.mapNotNull { it.evidence }.single { it.media?.renderChoice?.id == choice.id }
+        assertEquals(request.copy(renderChoice = choice), selection.media)
+        assertNull(selection.media?.grant)
+        assertNull(selection.media?.renderChoice?.review)
+        assertTrue(context.actions.none { it.id == "results.delivery" })
         val changed = request.copy(target = target.copy(graphFingerprint = "older-blender-graph"))
         assertFailure("workspace.target", server.renderOptions(changed))
     }
@@ -98,6 +96,19 @@ class BlenderMediaLanguageServerIntegrationTest {
         val plan = value(server.mediaHandoff(selection))
         assertEquals(selection, plan.selection)
         assertEquals("png", plan.format)
+        val context = value(server.actionContext(savedResult(bundle, frame)))
+        val previewAction = context.actions.single { it.id == "results.preview" }
+        val previewEvidence = previewAction.candidates.single().evidence
+        assertEquals(media, previewEvidence?.media)
+        assertEquals(preview, previewEvidence?.mediaView?.preview)
+        val native = context.actions.single { it.id == "results.open-native" }
+        val handoff = native.candidates.single()
+        assertEquals(selection, handoff.evidence?.nativeMedia)
+        assertEquals(plan.tools.singleOrNull(), handoff.evidence?.nativeTool)
+        assertEquals(plan.prerequisites.firstOrNull(), handoff.diagnostic)
+        assertTrue(context.actions.none { it.id in setOf("results.render", "results.delivery") })
+
+        assertUnavailableFrameChoices(server, media, bundle, frame)
         assertFailure("workspace.target", server.mediaHandoff(selection.copy(source = bundle.copy(target = null))))
 
         val grant =
@@ -109,6 +120,49 @@ class BlenderMediaLanguageServerIntegrationTest {
             server.openReviewedMedia(ReviewedMediaHandoff(incomplete, grant.copy(trusted = true))),
         )
     }
+
+    private fun assertUnavailableFrameChoices(
+        server: TestServer,
+        request: MediaRequest,
+        bundle: ArtefactRef,
+        frame: SavedMediaFrame,
+    ) {
+        for (invalid in listOf(frame.copy(ordinal = -1), frame.copy(profile = ""), frame.copy(product = ""))) {
+            assertFailure("actions.media-frame", server.actionContext(savedResult(bundle, invalid)))
+        }
+        assertFailure("actions.media-frame", server.actionContext(savedResult(bundle.copy(receiptId = null), frame)))
+        val selected = savedResult(bundle, frame)
+        val oldWorkspace = request.target.workspace.copy(revision = request.target.workspace.revision - 1)
+        assertFailure("actions.workspace-stale", server.actionContext(selected.copy(workspace = oldWorkspace)))
+
+        val wrongProduct = frame.copy(pass = "beauty", product = "beauty")
+        val missingFrame = frame.copy(ordinal = 100_000)
+        for (unavailable in listOf(wrongProduct, missingFrame)) {
+            val rejected = await(server.previewMedia(request.copy(savedFrame = unavailable)))
+            assertNull(rejected.value)
+            val context = value(server.actionContext(savedResult(bundle, unavailable)))
+            val preview = context.actions.single { it.id == "results.preview" }
+            assertEquals(rejected.diagnostics.single(), preview.diagnostic)
+            assertTrue(preview.candidates.isEmpty())
+            assertTrue(context.actions.none { it.id in setOf("results.open-native", "results.render") })
+        }
+
+        val differentDigest = bundle.copy(identity = "0".repeat(bundle.identity.length))
+        val rejected = await(server.openArtefact(differentDigest))
+        assertNull(rejected.value)
+        val stale = await(server.actionContext(savedResult(differentDigest, frame)))
+        assertNull(stale.value)
+        assertEquals(rejected.diagnostics, stale.diagnostics)
+    }
+
+    private fun savedResult(
+        ref: ArtefactRef,
+        frame: SavedMediaFrame? = null,
+    ): ActionContextSelection =
+        ActionContextSelection(
+            ActionContextSubject(evidence = ActionEvidenceSelection(result = ref, frame = frame)),
+            checkNotNull(ref.target).workspace,
+        )
 
     private fun <T> value(
         response: CompletableFuture<WorkflowReply<T>>,

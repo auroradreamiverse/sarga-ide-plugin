@@ -351,6 +351,8 @@ class LaunchBoundaryTest {
             }
         }
 
+        override fun status(run: RunRef): Result<RunSession> = error("No run status was requested.")
+
         override fun stop(run: RunRef): Result<Unit> = error("No stop was requested.")
 
         override fun resumeInputs(run: RunRef) = Result.Success(saved)
@@ -385,6 +387,8 @@ class LaunchBoundaryTest {
 
         override fun adopt(request: DebugSessionAdoption): Operation<DebugSnapshot> =
             error("This boundary fixture does not reattach a session from another host.")
+
+        override fun currentSession(run: RunRef): Result<DebugSessionRef> = error("No debugger status was requested.")
 
         override fun command(command: DebugCommand): Result<DebugSnapshot> = error("No debug command was requested.")
 

@@ -5,7 +5,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 
 /** Selects a declared action and forwards its SDK-owned lifecycle. */
@@ -27,6 +29,34 @@ internal class SdkNativeBuild(
             catalogue.list(requests::query, target, scope.root, destinationId = destinationId)
         } else {
             Result.success(emptyList())
+        }
+
+    fun sourceEntry(
+        source: SourceSnapshot,
+        range: Range?,
+    ): Result<SdkNativeSourceEntry?> =
+        runCatching {
+            val scope = SdkBuildScope.resolve(source.target)
+            val project = requireNotNull(SdkPublishedProject.open(scope.root))
+            val requests = channel.ideAt(scope.root).projectRequests(scope.target)
+            require(requests.exportScope.second["graphRevision"] == project.graphRevision) {
+                "Sarga project declarations changed before resolving the selected source."
+            }
+            val selection = SdkBuildSourceSelection(source, range, scope.target.sdkTargetId(), project.graphRevision)
+            when (val listed = catalogue.list(requests::query, source.target, scope.root, source = selection)) {
+                is Result.Failure -> {
+                    listed
+                }
+
+                is Result.Success -> {
+                    require(project.isCurrent()) {
+                        "Sarga project declarations changed while resolving the selected source."
+                    }
+                    Result.success(selection.bind(listed.value))
+                }
+            }
+        }.getOrElse { failure ->
+            sdkFailure("sdk.native-source-entry", failure.message ?: failure.javaClass.simpleName)
         }
 
     fun check(request: BuildRequest): Result<List<Diagnostic>> {

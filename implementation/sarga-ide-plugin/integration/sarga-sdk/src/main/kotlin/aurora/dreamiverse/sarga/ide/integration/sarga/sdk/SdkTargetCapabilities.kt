@@ -14,6 +14,27 @@ internal class SdkTargetCapabilities(
         if (target.workspace != channel.workspace) {
             return sdkFailure("sdk.workspace", "The SDK binding is for another project revision.")
         }
+        return Result.success(if ("ide" in channel.commands) readTarget(target) else capabilityView(null))
+    }
+
+    private fun readTarget(target: TargetRef): CapabilitySet {
+        val scope = resolve(target)
+        val editor = read(scope, legacyAuthoring.keys, requireTarget = false)
+        val native = readNative(scope)
+        return capabilityView(
+            (native as? Result.Success)?.value?.gameTarget,
+            legacyAuthoring to editor,
+            (execution + addedOperations) to native,
+        )
+    }
+
+    fun fromPublished(scoped: CapabilitySet): CapabilitySet =
+        capabilityView(scoped.gameTarget, (legacyAuthoring + execution + addedOperations) to Result.success(scoped))
+
+    private fun capabilityView(
+        gameTarget: PublishedGameTarget?,
+        vararg reads: Pair<Map<String, String>, Result<CapabilitySet>>,
+    ): CapabilitySet {
         val available = (channel.commands - "docs" + channel.installedModules).toMutableSet()
         val gaps =
             setOf(
@@ -31,16 +52,10 @@ internal class SdkTargetCapabilities(
                 .plus(addedOperations.values)
                 .associateWith(::unavailable)
                 .toMutableMap()
-        var gameTarget: PublishedGameTarget? = null
-        if ("ide" in channel.commands) {
-            val scope = resolve(target)
-            val editor = read(scope, legacyAuthoring.keys, requireTarget = false)
-            val native = readNative(scope)
-            merge(editor, legacyAuthoring, available, gaps)
-            merge(native, execution + addedOperations, available, gaps)
-            gameTarget = (native as? Result.Success)?.value?.gameTarget
+        for ((features, result) in reads) {
+            merge(result, features, available, gaps)
         }
-        return Result.success(CapabilitySet(available, gaps, channel.revision, gameTarget))
+        return CapabilitySet(available, gaps, channel.revision, gameTarget)
     }
 
     @Suppress("TooGenericExceptionCaught")

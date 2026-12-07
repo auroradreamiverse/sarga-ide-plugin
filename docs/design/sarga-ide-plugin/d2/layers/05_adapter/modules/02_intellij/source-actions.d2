@@ -1,0 +1,114 @@
+# Contextual source actions and reviewed edits
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+menu: "SargaWorkflowAction" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ dispatchContextual(project, selection, actionId, scope, choice)": ""
+}
+
+source: "IntellijSourceActions" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ perform(action, anchor, target, preferredTarget)": ""
+  "+ currentSource(anchor)": ""
+  "- implementations(source, anchor)": ""
+}
+
+sourceAction: "«enum»\nIntellijSourceAction" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ id, nativeId, sdkAction": ""
+  "+ forId(id)": ""
+}
+
+sourceEditor: "«record»\nIntellijSourceEditor" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ file, editor, range, caret": ""
+  "+ position(offset)": ""
+}
+
+descriptor: "SargaLspClientDescriptor" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ lspCustomization": ""
+  "+ createLsp4jClient(handler)": ""
+}
+
+customization: "SargaLspCustomization" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ optimizeImportsCustomizer, renameCustomizer": ""
+  "+ codeActionsCustomizer": ""
+}
+
+platform: "IntelliJ Platform LSP\nNavigation, hierarchy and authoring"
+edits: "IntellijSourceEdits" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ run(action, anchor, source, target)": ""
+  "- rename(anchor, source, client, review)": ""
+  "- editSelection(action, subject, client)": ""
+  "- moveDestination(target, client)": ""
+}
+
+requests: "SargaWorkflowServer" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ authoringEditContext(request)": ""
+  "+ authoringEditPreview(request)": ""
+}
+
+request: "«records»\nIntellijEditSubject and IntellijEditRequest" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ uri, version, range, target": ""
+  "+ action, selection": ""
+}
+
+reply: "«records»\nIntellijEditContext and IntellijEditPreview" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ candidates, symbol": ""
+  "+ edit, revision, diagnostics": ""
+}
+
+review: "IntellijEditReview" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ plan(edit)": ""
+  "+ approve(plan, label)": ""
+  "+ apply(plan, label, validateSelection)": ""
+}
+
+files: "«records»\nIntellijVersionedEdit and IntellijDocumentEdit" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ documentChanges, changes": ""
+  "+ textDocument, edits": ""
+  "+ fromNative(edit)": ""
+}
+
+plan: "«records»\nReviewedDocument and ReviewedReplacement" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ file, document, version, stamp, replacements": ""
+  "+ start, end, line, original, text": ""
+}
+
+menu -> source: "dispatches the selected SDK action"
+source -> sourceAction: "maps the action ID"
+source -> sourceEditor: "checks caret"
+descriptor -> customization: "selects reviewed action surfaces"
+descriptor -> platform: "starts the native LSP binding"
+source -> platform: "opens native actions"
+source -> edits: "requests edit"
+edits -> requests: "requests and rechecks the proposal"
+requests -> request: "pins revision"
+requests -> reply: "returns proposal"
+edits -> review: "reviews and applies the proposal"
+review -> files: "reads edit"
+review -> plan: "pins documents"

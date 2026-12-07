@@ -18,4 +18,8 @@ data class StoryboardView(
     val timing: StoryboardTiming? = null,
     /** Whole-board previews reported by the SDK. */
     val savedPreviews: List<SavedStoryboardPreview> = emptyList(),
+    /** Verified authored cover image, separate from produced media. */
+    val thumbnail: ArtefactRef? = null,
+    /** Authored board description, when present in the SDK catalogue. */
+    val description: String? = null,
 )

@@ -103,7 +103,13 @@ internal object SdkUnrealArtefactPreview {
         view: ArtefactView,
     ): Result<ArtefactView>? {
         val nativeFormat = view.ref.format.startsWith("sarga.unreal.") || view.ref.format == "unreal-symbols"
-        val kind = packageFiles[path.suffix()] ?: "Unreal output directory".takeIf { nativeFormat } ?: return null
+        val extension = path.suffix()
+        val kind =
+            when (extension) {
+                "unreal-project" -> "Unreal project bundle"
+                "unreal-content" -> "Unreal content bundle"
+                else -> packageFiles[extension] ?: "Unreal output directory".takeIf { nativeFormat } ?: return null
+            }
         val members =
             Files.walk(path).use { paths ->
                 paths

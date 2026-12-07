@@ -71,6 +71,32 @@ class SdkPlanArchiveIndexTest {
     }
 
     @Test
+    fun pagesTwoDeclarationsOfTheSameVerifiedCoursePlanWithoutChangingItsIdentity() {
+        val original = archivedCourse()
+        val modifiedIndex = index(original)
+        val entries = modifiedIndex.withArray("entries")
+        val review = (entries[0] as ObjectNode).deepCopy().put("target", ":course-review")
+        entries.add(review)
+        val archive = rewriteIndex(original, sdkIdeJson.writeValueAsBytes(modifiedIndex))
+        val query = ArtefactProjectionQuery(archive.ref, "planDeclarations", limit = 1)
+
+        val first = (SdkPlanArchiveIndex.project(query, archive) as Result.Success).value.projection
+        val firstPage = checkNotNull(first)
+        val continued = query.copy(cursor = checkNotNull(firstPage.nextCursor))
+        assertTrue(SdkPlanArchiveIndex.continues(continued))
+        val second = (SdkPlanArchiveIndex.project(continued, archive) as Result.Success).value.projection
+        val secondPage = checkNotNull(second)
+        val play = firstPage.items.single()
+        val preview = secondPage.items.single()
+        assertEquals(":course-play", play.id)
+        assertEquals(":course-review", preview.id)
+        assertEquals(play.relativeLocator, preview.relativeLocator)
+        assertEquals(play.digest, preview.digest)
+        assertEquals(firstPage.revision, secondPage.revision)
+        assertNull(secondPage.nextCursor)
+    }
+
+    @Test
     fun refusesAnOutOfRangeRequestAndAChangedArchive() {
         val view = archivedCourse()
         val query = ArtefactProjectionQuery(view.ref, "planDeclarations")

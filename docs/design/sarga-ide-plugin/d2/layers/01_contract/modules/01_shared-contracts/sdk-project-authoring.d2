@@ -7,7 +7,7 @@ SdkProjectAccess: "«interface»\nSdkProjectAccess" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ nativeScaffolding: SdkScaffoldAccess": ""
-  "+ declaredTargets(workspace, dialect) → Result<List<TargetModel>>": ""
+  "+ declaredTargets(workspace, dialect) → Result<DeclaredProjectTargets>": ""
   "+ capabilities(target) → Result<CapabilitySet>": ""
   "+ close(workspace) → Unit": ""
   "+ prepareScaffold(request) → Result<List<StarterFile>>": ""
@@ -21,3 +21,13 @@ SdkLanguageAccess: "«interface»\nSdkLanguageAccess" {
   "+ navigate(query) → Result<Page<SourceMatch>>": ""
   "+ edit(query) → Result<EditPlan>": ""
 }
+
+DeclaredProjectTargets: "«record»\nDeclaredProjectTargets" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ fingerprint: String": ""
+  "+ targets: List<TargetModel>": ""
+  "+ modules: Map<String, Uri>": ""
+}
+
+SdkProjectAccess -> DeclaredProjectTargets: "returns current declarations" {style.stroke-width: 2}

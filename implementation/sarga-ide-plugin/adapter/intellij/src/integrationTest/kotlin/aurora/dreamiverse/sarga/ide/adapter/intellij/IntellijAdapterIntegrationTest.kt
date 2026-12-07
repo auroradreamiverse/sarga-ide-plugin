@@ -37,7 +37,8 @@ class IntellijAdapterIntegrationTest {
                 val params = JsonObject().apply { addProperty("root", project.toUri().toString()) }
                 val snapshot = request(input, output, id, "sarga/project/open", params).asJsonObject
                 assertEquals(dialect, snapshot.get("dialect").asString)
-                assertEquals(project.toUri(), URI.create(snapshot.getAsJsonObject("workspace").get("root").asString))
+                val opened = Path.of(URI.create(snapshot.getAsJsonObject("workspace").get("root").asString))
+                assertEquals(project.toRealPath(), opened)
             }
         }
     }
@@ -107,14 +108,17 @@ class IntellijAdapterIntegrationTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
     @EnabledIfEnvironmentVariable(named = "SARGA_LSP_DISTANCE_PROJECT", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_LSP_RETAINED_DISTANCE_MATRIX", matches = ".+")
     fun packagedIntellijServerReopensReviewedNativeTestEvidence() {
         val root = Path.of(checkNotNull(System.getenv("SARGA_LSP_DISTANCE_PROJECT"))).toRealPath()
+        val matrixId = checkNotNull(System.getenv("SARGA_LSP_RETAINED_DISTANCE_MATRIX"))
         withPackagedServer(PACKAGED_NATIVE_TIMEOUT_SECONDS) { input, output ->
             val target = importedTarget(input, output, root, "smoke")
 
             fun saved(
                 id: Int,
                 format: String,
+                receiptId: String? = null,
             ): JsonObject {
                 val query =
                     JsonObject().apply {
@@ -125,7 +129,10 @@ class IntellijAdapterIntegrationTest {
                 return page
                     .getAsJsonArray("items")
                     .map { it.asJsonObject }
-                    .first { it.getAsJsonObject("metadata").get("availability").asString == "current" }
+                    .first {
+                        it.getAsJsonObject("metadata").get("availability").asString == "current" &&
+                            (receiptId == null || it.getAsJsonObject("ref").get("receiptId").asString == receiptId)
+                    }
                     .getAsJsonObject("ref")
             }
 
@@ -140,10 +147,12 @@ class IntellijAdapterIntegrationTest {
                 setOf("correct-distance", "incorrect-distance"),
                 cases.map { it.asJsonObject.get("id").asString }.toSet(),
             )
-            val archive = saved(6, "sarga-test-matrix")
-            val retained = request(input, output, 7, "sarga/tests/retained", archive).asJsonArray.single().asJsonObject
+            val archive = saved(6, "sarga-test-matrix", matrixId)
+            val retained =
+                request(input, output, 7, "sarga/tests/retained", archive)
+                    .asJsonArray.map { it.asJsonObject }
+                    .single { it.getAsJsonObject("test").get("id").asString == "incorrect-distance" }
             assertEquals("failed", retained.get("status").asString)
-            assertEquals("incorrect-distance", retained.getAsJsonObject("test").get("id").asString)
             val native = retained.getAsJsonObject("native")
             assertEquals(archive.get("receiptId"), native.getAsJsonObject("matrixReceipt").get("receiptId"))
             assertTrue(native.getAsJsonArray("assertions").any { !it.asJsonObject.get("passed").asBoolean })

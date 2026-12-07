@@ -1,32 +1,78 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
-import com.intellij.openapi.components.service
-import com.intellij.platform.lsp.api.Lsp4jServer
-import com.intellij.platform.lsp.api.LspServerNotificationsHandler
 import com.intellij.execution.configurations.GeneralCommandLine
 import com.intellij.ide.plugins.PluginManagerCore
+import com.intellij.openapi.components.service
 import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.platform.lsp.api.ProjectWideLspClientDescriptor
+import com.intellij.platform.lsp.api.Lsp4jServer
+import com.intellij.platform.lsp.api.LspClientDescriptor
+import com.intellij.platform.lsp.api.LspServer
+import com.intellij.platform.lsp.api.LspServerNotificationsHandler
+import com.intellij.platform.lsp.api.customization.LspCodeActionsSupport
+import com.intellij.platform.lsp.api.customization.LspCustomization
+import com.intellij.platform.lsp.api.customization.LspIntentionAction
+import com.intellij.platform.lsp.api.customization.LspOptimizeImportsDisabled
+import com.intellij.platform.lsp.api.customization.LspRenameDisabled
 import com.intellij.util.SystemProperties
+import org.eclipse.lsp4j.CodeAction
+import org.eclipse.lsp4j.CodeActionKind
 import java.nio.file.Path
 
-internal class SargaLspClientDescriptor(project: Project) : ProjectWideLspClientDescriptor(project, "Sarga") {
+internal class SargaLspClientDescriptor(
+    project: Project,
+    val workspaceRoots: Set<Path>,
+) : LspClientDescriptor(project, "Sarga") {
     override val lsp4jServerClass: Class<out Lsp4jServer> = SargaRuntimeServer::class.java
+    override val lspCustomization: LspCustomization = SargaLspCustomization()
 
     override fun createLsp4jClient(handler: LspServerNotificationsHandler) =
         SargaLspClient(handler, project.service(), project.service())
 
     override fun isSupportedFile(file: VirtualFile): Boolean = file.fileType == SargaFileType
-    override fun createCommandLine() = sargaServerCommand(
-        "language-server", "aurora.dreamiverse.sarga.ide.adapter.languageserver.LanguageServerMain"
-    )
+
+    override fun createInitializeParams() =
+        super.createInitializeParams().apply {
+            workspaceFolders = workspaceRoots.map(::workspaceFolder)
+        }
+
+    override fun createCommandLine() =
+        sargaServerCommand(
+            "language-server",
+            "aurora.dreamiverse.sarga.ide.adapter.languageserver.LanguageServerMain",
+        )
 }
 
-internal fun sargaServerCommand(server: String, mainClass: String, vararg args: String): GeneralCommandLine {
+private class SargaLspCustomization : LspCustomization() {
+    override val optimizeImportsCustomizer = LspOptimizeImportsDisabled
+    override val renameCustomizer = LspRenameDisabled
+    override val codeActionsCustomizer = object : LspCodeActionsSupport() {
+        override fun createIntentionAction(server: LspServer, codeAction: CodeAction): LspIntentionAction? =
+            when (codeAction.kind) {
+                CodeActionKind.SourceOrganizeImports, CodeActionKind.RefactorRewrite -> null
+                else -> super.createIntentionAction(server, codeAction)
+            }
+    }
+}
+
+internal fun sargaServerCommand(
+    server: String,
+    mainClass: String,
+    vararg args: String,
+): GeneralCommandLine {
     val plugin = checkNotNull(PluginManagerCore.getPlugin(PluginId.getId("aurora.dreamiverse.sarga.ide")))
-    val java = Path.of(SystemProperties.getJavaHome(), "bin", if (com.intellij.openapi.util.SystemInfo.isWindows) "java.exe" else "java")
-    val libraries = plugin.pluginPath.resolve("servers").resolve(server).resolve("lib").resolve("*")
+    val java =
+        Path.of(
+            SystemProperties.getJavaHome(),
+            "bin",
+            if (com.intellij.openapi.util.SystemInfo.isWindows) "java.exe" else "java",
+        )
+    val libraries =
+        plugin.pluginPath
+            .resolve("servers")
+            .resolve(server)
+            .resolve("lib")
+            .resolve("*")
     return GeneralCommandLine(java.toString(), "-cp", libraries.toString(), mainClass, *args)
 }

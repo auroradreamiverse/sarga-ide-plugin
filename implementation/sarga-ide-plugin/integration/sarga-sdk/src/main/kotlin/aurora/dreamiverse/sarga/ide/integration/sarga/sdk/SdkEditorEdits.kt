@@ -59,7 +59,7 @@ internal class SdkEditorEdits(
         documents: Map<URI, SdkEditorDocument>,
     ): EditPlan {
         val revision = reply.path("previewRevision").textValue()
-        if (kind == "addImports") {
+        if (kind == "addImports" || kind == "organizeImports") {
             val reviewed = query.actionSelection?.reviewedPreviewRevision
             require(
                 reviewed == null || revision == reviewed,
@@ -76,6 +76,13 @@ internal class SdkEditorEdits(
         when (kind) {
             "format" -> {
                 emptyMap()
+            }
+
+            "organizeImports" -> {
+                query.actionSelection
+                    ?.reviewedPreviewRevision
+                    ?.let { mapOf("reviewedPreviewRevision" to it) }
+                    .orEmpty()
             }
 
             "rename", "addImport" -> {
@@ -209,6 +216,7 @@ internal class SdkEditorEdits(
                 "move",
                 "generateMembers",
                 "addImports",
+                "organizeImports",
             )
     }
 }

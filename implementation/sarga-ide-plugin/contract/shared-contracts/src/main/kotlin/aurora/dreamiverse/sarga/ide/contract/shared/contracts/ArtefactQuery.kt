@@ -9,6 +9,7 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
  * @property variantId The build variant that produced the output.
  * @property toolchainId The toolchain that produced the output.
  * @property limit The maximum size of the SDK receipt page, when explicitly selected.
+ * @property source Source selected for recorded provenance filtering.
  */
 data class ArtefactQuery(
     val target: TargetRef,
@@ -21,4 +22,5 @@ data class ArtefactQuery(
     val variantId: String? = null,
     val toolchainId: String? = null,
     val limit: Int? = null,
+    val source: SourceSpan? = null,
 )

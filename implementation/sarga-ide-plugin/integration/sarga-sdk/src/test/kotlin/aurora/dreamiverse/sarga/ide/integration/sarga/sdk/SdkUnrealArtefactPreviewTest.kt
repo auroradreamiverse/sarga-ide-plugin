@@ -113,6 +113,22 @@ class SdkUnrealArtefactPreviewTest {
     }
 
     @Test
+    fun listsTheVerifiedUnrealProjectBundleFromAWorkflowReceipt() {
+        val project = Files.createDirectory(root.resolve("Course.unreal-project"))
+        copyNativePreview("Course.uproject", project)
+        Files.createDirectory(project.resolve("Content"))
+        val descriptor = view("descriptor-receipt.json", project)
+        val receipt = descriptor.copy(metadata = descriptor.metadata + ("directory" to "true"))
+
+        val preview = (SdkArtefactPreview.receipt(receipt) as Result.Success).value
+
+        assertEquals(receipt.ref, preview.ref)
+        assertEquals("Unreal project bundle", preview.metadata["nativeKind"])
+        assertEquals("1", preview.metadata["inspectionSchema"])
+        assertEquals(listOf("Content", "Course.uproject"), preview.representation?.lines())
+    }
+
+    @Test
     fun listsTheRetainedSymbolsBundleWithoutOpeningNativeBinaries() {
         val symbols = root.resolve("Course.dSYM")
         val contents = Files.createDirectories(symbols.resolve("Contents"))
@@ -173,6 +189,7 @@ class SdkUnrealArtefactPreviewTest {
     @CsvSource(
         "unreal-cooked-file,Unreal cooked file",
         "unreal-symbols,Native debug symbols",
+        "sarga.unreal.content-bundle,",
         "unmappedFormat,",
     )
     fun usesTheRetainedReceiptFormatWhenTheSavedSuffixHasNoKnownPreview(

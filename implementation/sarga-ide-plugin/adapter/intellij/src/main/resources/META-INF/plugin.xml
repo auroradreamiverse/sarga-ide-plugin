@@ -8,12 +8,16 @@
     <depends>com.intellij.modules.lsp</depends>
 
     <extensions defaultExtensionNs="com.intellij">
+        <postStartupActivity implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaProjectStartup"/>
         <fileType name="Sarga" language="Sarga"
                   implementationClass="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaFileType"
                   fieldName="INSTANCE" extensions="sarga"/>
         <lang.parserDefinition language="Sarga"
                                implementationClass="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaParserDefinition"/>
         <configurationType implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaRunConfigurationType"/>
+        <runConfigurationProducer implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaRunConfigurationProducer"/>
+        <codeInsight.lineMarkerProvider language="Sarga"
+                                       implementationClass="aurora.dreamiverse.sarga.ide.adapter.intellij.IntellijRunLineMarkers"/>
         <programRunner implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaProgramRunner"/>
         <xdebugger.breakpointType implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaBreakpointType"/>
         <toolWindow id="Sarga" anchor="right" canCloseContents="true"
@@ -26,13 +30,15 @@
     </extensions>
 
     <actions>
-        <group id="Sarga.ProjectActions" text="Sarga" popup="true">
+        <group id="Sarga.ProjectActions" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaContextMenu" text="Sarga" popup="true">
             <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
             <action id="Sarga.NewProject" class="aurora.dreamiverse.sarga.ide.adapter.intellij.NewSargaProject" text="New Sarga Project"/>
             <action id="Sarga.NewModule" class="aurora.dreamiverse.sarga.ide.adapter.intellij.NewSargaModule" text="New Sarga Module"/>
             <action id="Sarga.NewSubmodule" class="aurora.dreamiverse.sarga.ide.adapter.intellij.NewSargaSubmodule" text="New Sarga Submodule"/>
             <action id="Sarga.ImportProject" class="aurora.dreamiverse.sarga.ide.adapter.intellij.ImportSargaProject" text="Import Sarga Project"/>
             <action id="Sarga.SelectTarget" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SelectSargaTarget" text="Select Sarga Target"/>
+            <action id="Sarga.InspectTarget" class="aurora.dreamiverse.sarga.ide.adapter.intellij.InspectSargaTarget" text="Inspect Target"/>
         </group>
         <group id="Sarga.Workflows" text="Sarga Workflows" popup="true">
             <add-to-group group-id="ToolsMenu" anchor="last"/>
@@ -53,12 +59,13 @@
                 <action id="Sarga.RetryTest" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Retry Sarga Test Cell"/>
             </group>
             <group id="Sarga.Workflows.Creative" text="Artefacts and Creative Workflows" popup="true">
+                <action id="Sarga.Results" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="View Results"/>
                 <action id="Sarga.Artefact" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Inspect Saved Sarga Artefact"/>
                 <action id="Sarga.Pipeline" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="View Sarga Pipeline"/>
                 <action id="Sarga.RunPipeline" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Run Sarga Pipeline"/>
                 <action id="Sarga.Asset" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Inspect Sarga Asset"/>
                 <action id="Sarga.ConvertAsset" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Convert Sarga Asset"/>
-                <action id="Sarga.Storyboard" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="View Sarga Storyboard"/>
+                <action id="Sarga.Storyboard" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="View Storyboards"/>
                 <action id="Sarga.RunStoryboard" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Produce Sarga Storyboard"/>
                 <action id="Sarga.Media" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Preview Sarga Media"/>
                 <action id="Sarga.Render" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Render Sarga Frame Range"/>

@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetRecipe
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSlot
@@ -10,6 +11,19 @@ internal object IntellijAssetPipeline {
         val label: String,
         val anchorSlot: String? = null,
     )
+
+    fun reviewedRecipe(
+        view: AssetView,
+        action: String,
+        offered: AssetRecipe?,
+    ): AssetRecipe {
+        check(offered != null && action == "asset.${offered.action.lowercase()}") {
+            "Select the exact SDK recipe for this asset."
+        }
+        return checkNotNull(view.recipes.singleOrNull { it == offered && it.prerequisites.isEmpty() }) {
+            "The asset recipe changed. Review the current SDK recipe."
+        }
+    }
 
     fun linkedUnrealAssetPipeline(asset: AssetView): String? =
         asset.metadata["pipelineRef"]?.takeIf {

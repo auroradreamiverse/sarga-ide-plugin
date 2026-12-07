@@ -15,6 +15,13 @@ interface ClickPoint {
 
 type Selection = true | ClickPoint | { readonly offset: number };
 
+export async function assertDialog(portFile: string, title: string, detail: string): Promise<void> {
+    const expression = `[...document.querySelectorAll('[role="dialog"]')].some(dialog =>
+        dialog.getBoundingClientRect().width && dialog.textContent.includes(${JSON.stringify(title)}) &&
+        dialog.textContent.includes(${JSON.stringify(detail)}))`;
+    await select(portFile, expression, `dialog "${title}" with "${detail}"`);
+}
+
 export async function chooseDialogButton(portFile: string, title: string, label: string): Promise<void> {
     const expression = `[...document.querySelectorAll('[role="dialog"]')].some(dialog => {
         if (!dialog.getBoundingClientRect().width || !dialog.textContent.includes(${JSON.stringify(title)})) return false;
@@ -27,10 +34,10 @@ export async function chooseDialogButton(portFile: string, title: string, label:
     await select(portFile, expression, `button "${label}" for "${title}"`);
 }
 
-export async function chooseQuickPickItem(portFile: string, title: string, label: string, check = false): Promise<void> {
+export async function chooseQuickPickItem(portFile: string, title: string | undefined, label: string, check = false): Promise<void> {
     const expression = `(() => {
         const widget = [...document.querySelectorAll('.quick-input-widget')].find(widget => widget.getBoundingClientRect().width &&
-            widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)}));
+            (${JSON.stringify(title)} === undefined || widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)})));
         if (!widget) return false;
         const rows = [...widget.querySelectorAll('[role="option"], .monaco-list-row')]
             .filter(row => row.getBoundingClientRect().width);
@@ -104,10 +111,27 @@ export async function dismissQuickInput(portFile: string, title: string): Promis
     await vscode.commands.executeCommand("workbench.action.closeQuickOpen");
 }
 
-export async function assertFocusedQuickPickItem(portFile: string, title: string, label: string): Promise<void> {
+export async function assertQuickPickActions(
+    portFile: string, title: string, present: readonly string[], absent: readonly string[],
+): Promise<void> {
+    const expression = `(() => {
+        const widget = [...document.querySelectorAll('.quick-input-widget')].find(item =>
+            item.getBoundingClientRect().width &&
+            item.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)}));
+        if (!widget) return false;
+        const labels = new Set([...widget.querySelectorAll('.monaco-highlighted-label')]
+            .map(item => item.textContent.trim()));
+        return ${JSON.stringify(present)}.every(label => labels.has(label)) &&
+            ${JSON.stringify(absent)}.every(label => !labels.has(label));
+    })()`;
+    await select(portFile, expression, `actions for "${title}"`);
+}
+
+export async function assertFocusedQuickPickItem(portFile: string, title: string | undefined, label: string): Promise<void> {
     const expression = `[...document.querySelectorAll('.quick-input-widget')].some(widget => {
         if (!widget.getBoundingClientRect().width ||
-            !widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)})) return false;
+            (${JSON.stringify(title)} !== undefined &&
+                !widget.querySelector('.quick-input-title')?.textContent.includes(${JSON.stringify(title)}))) return false;
         const active = widget.querySelector('.monaco-list-row.focused');
         return active && [...active.querySelectorAll('.monaco-highlighted-label, .label-description')]
             .some(text => text.textContent.trim() === ${JSON.stringify(label)});
@@ -115,7 +139,7 @@ export async function assertFocusedQuickPickItem(portFile: string, title: string
     await select(portFile, expression, `focused item "${label}" for "${title}"`);
 }
 
-export async function acceptDefaultQuickPickItem(portFile: string, title: string, label: string): Promise<void> {
+export async function acceptDefaultQuickPickItem(portFile: string, title: string | undefined, label: string): Promise<void> {
     await assertFocusedQuickPickItem(portFile, title, label);
     await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
 }
@@ -133,6 +157,80 @@ export async function assertTestExplorerItem(
         return !!item && (!state || !!item.querySelector('.computed-state.codicon-testing-' + state + '-icon'));
     })()`;
     await select(portFile, expression, `Test Explorer item "${label}"${state ? ` (${state})` : ""}`);
+}
+
+export async function assertSargaTreeItem(portFile: string, label: string, expand = false): Promise<void> {
+    const expression = `(() => {
+        const pane = [...document.querySelectorAll('.pane')].find(view =>
+            view.querySelector('.pane-header')?.textContent?.toLowerCase().includes("sarga projects"));
+        const rows = pane?.querySelectorAll('[role="treeitem"]') ?? [];
+        const row = [...rows].find(item =>
+            item.getBoundingClientRect().width && [...item.querySelectorAll('.monaco-highlighted-label, .label-description')]
+                .some(text => text.textContent.trim() === ${JSON.stringify(label)}));
+        if (!row) return false;
+        if (!${JSON.stringify(expand)} || row.getAttribute('aria-expanded') === 'true') return true;
+        const twistie = row.querySelector('.monaco-tl-twistie');
+        if (!twistie) return false;
+        const rect = twistie.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    })()`;
+    const item = await select(portFile, expression, `Sarga project tree item "${label}"`);
+    if (item !== true && "x" in item) await clickWorkbench(portFile, item);
+}
+
+export async function assertWebview(portFile: string, title: string, condition: string): Promise<void> {
+    const socket = new WebSocket(await workbenchDebugger(portFile));
+    const contexts = new Map<string, { readonly id: number; readonly session?: string }>();
+    const attached = new Set<string>();
+    const retainContext = (event: MessageEvent) => {
+        const reply = JSON.parse(String(event.data)) as {
+            readonly method?: string; readonly sessionId?: string;
+            readonly params?: { readonly context?: { readonly id: number }; readonly executionContextId?: number };
+        };
+        const session = reply.sessionId;
+        const context = reply.params?.context;
+        if (reply.method === "Runtime.executionContextCreated" && context) {
+            contexts.set(`${session}:${context.id}`, { id: context.id, session });
+        } else if (reply.method === "Runtime.executionContextDestroyed") {
+            contexts.delete(`${session}:${reply.params?.executionContextId}`);
+        } else if (reply.method === "Runtime.executionContextsCleared") {
+            for (const [key, value] of contexts) if (value.session === session) contexts.delete(key);
+        }
+    };
+    socket.addEventListener("message", retainContext);
+    try {
+        await new Promise<void>((complete, fail) => {
+            socket.addEventListener("open", () => complete(), { once: true });
+            socket.addEventListener("error", () => fail(new Error("Cannot connect to the isolated editor.")), { once: true });
+        });
+        let id = 0;
+        await request(socket, ++id, "Runtime.enable", {});
+        const expression = `document.title === ${JSON.stringify(title)} && Boolean(${condition})`;
+        const deadline = Date.now() + 30_000;
+        while (Date.now() < deadline) {
+            const targets = await request(socket, ++id, "Target.getTargets", {}) as {
+                readonly targetInfos: readonly { readonly targetId: string; readonly type: string }[];
+            };
+            for (const target of targets.targetInfos) {
+                if (target.type !== "iframe" || attached.has(target.targetId)) continue;
+                attached.add(target.targetId);
+                const session = await request(socket, ++id, "Target.attachToTarget", {
+                    targetId: target.targetId, flatten: true,
+                }).catch(() => undefined) as { readonly sessionId: string } | undefined;
+                if (session) await request(socket, ++id, "Runtime.enable", {}, session.sessionId).catch(() => undefined);
+            }
+            for (const context of contexts.values()) {
+                const reply = await request(socket, ++id, "Runtime.evaluate", {
+                    expression, contextId: context.id, returnByValue: true, userGesture: true,
+                }, context.session).catch(() => undefined) as { readonly result?: { readonly value?: unknown } } | undefined;
+                if (reply?.result?.value === true) return;
+            }
+            await delay(50);
+        }
+        throw new Error(`The isolated editor did not show the expected content in "${title}": ${condition}`);
+    } finally {
+        socket.close();
+    }
 }
 
 async function select(portFile: string, expression: string, selection: string): Promise<Selection> {
@@ -202,7 +300,7 @@ async function evaluate(socket: WebSocket, id: number, expression: string): Prom
     return (reply as { result?: { value?: unknown } })?.result?.value;
 }
 
-function request(socket: WebSocket, id: number, method: string, params: object): Promise<unknown> {
+function request(socket: WebSocket, id: number, method: string, params: object, sessionId?: string): Promise<unknown> {
     return new Promise((complete, fail) => {
         const timeout = setTimeout(() => {
             socket.removeEventListener("message", receive);
@@ -217,6 +315,6 @@ function request(socket: WebSocket, id: number, method: string, params: object):
             else complete(reply.result);
         }
         socket.addEventListener("message", receive);
-        socket.send(JSON.stringify({ id, method, params }));
+        socket.send(JSON.stringify({ id, method, params, sessionId }));
     });
 }

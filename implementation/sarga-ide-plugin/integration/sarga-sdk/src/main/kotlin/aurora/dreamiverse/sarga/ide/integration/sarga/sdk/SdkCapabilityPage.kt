@@ -11,7 +11,7 @@ internal class SdkCapabilityPage(
     private val scope: Map<String, String>,
     private val requested: Set<String>,
 ) {
-    fun decode(pages: List<JsonNode>): CapabilitySet {
+    fun decode(pages: List<JsonNode>): SdkCapabilitySnapshot {
         val revision = sdkIdeText(pages.first(), "revision")
         val facts = projectFacts(pages)
         val available = mutableSetOf<String>()
@@ -31,7 +31,14 @@ internal class SdkCapabilityPage(
         require(requested.isEmpty() || operations == requested) {
             "Sarga returned incomplete or unrelated operation availability."
         }
-        return CapabilitySet(available, unavailable, revision, facts)
+        val game =
+            facts?.get("gameTarget")?.let { record ->
+                require(sdkIdeText(record, "targetId") == scope["targetId"]) {
+                    "Sarga returned facts for a different game target."
+                }
+                sdkPublishedGameTarget(record)
+            }
+        return SdkCapabilitySnapshot(CapabilitySet(available, unavailable, revision, game), facts)
     }
 
     private fun readEditActions(
@@ -69,7 +76,7 @@ internal class SdkCapabilityPage(
             }
         }
 
-    private fun projectFacts(pages: List<JsonNode>): PublishedGameTarget? {
+    private fun projectFacts(pages: List<JsonNode>): JsonNode? {
         val reported = pages.mapNotNull { it.get("projectFacts") }.distinct()
         val facts = reported.singleOrNull()
         require(facts != null || reported.isEmpty()) { "Sarga changed project facts across capability pages." }
@@ -78,12 +85,7 @@ internal class SdkCapabilityPage(
         require(fields.all { sdkIdeText(facts, it) == scope[it] }) {
             "Sarga returned project facts for a different selection."
         }
-        return facts.get("gameTarget")?.let { game ->
-            require(sdkIdeText(game, "targetId") == scope["targetId"]) {
-                "Sarga returned facts for a different game target."
-            }
-            sdkPublishedGameTarget(game)
-        }
+        return facts
     }
 
     private fun checkScope(
@@ -105,6 +107,11 @@ internal class SdkCapabilityPage(
         const val EDIT = "editor.edits.preview"
     }
 }
+
+internal data class SdkCapabilitySnapshot(
+    val capabilities: CapabilitySet,
+    val projectFacts: JsonNode?,
+)
 
 internal fun sdkGameTarget(record: JsonNode): GameTarget =
     GameTarget(

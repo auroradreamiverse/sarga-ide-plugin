@@ -9,13 +9,21 @@ VsCodeRunDebugViews: "VsCodeRunDebugViews" {
   "- buildInputs(target, action) → Map<String, ArtefactRef>?": ""
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ bind()": ""
+  "+ contextualHandlers()": ""
+  "- launchContext(choice, invocation, mode)": ""
+  "- requireCurrentSource(invocation)": ""
+  "- selectContextBuild(target, destination, choice, inputs)": ""
+  "- startConfigurationStop(request, role)": ""
+  "- attachAfterStartup(request, role)": ""
+  "- stopRun(run), detachRun(run), rerunSelected(run)": ""
+  "- showOperation(choice), showLogs(choice)": ""
   "- buildAndRun(location, debug)": ""
   "- buildForDebug(target)": ""
   "- startDebugger(target, selection, request, name)": ""
   "- startRunForDebugger(request, role)": ""
   "- debug(run, target, grant)": ""
-  "- launchSaved(target)": ""
-  "- launchInputs(build, action) → LaunchInputs?": ""
+  "- launchSaved(target, invocation?)": ""
+  "- launchInputs(build, action, choice) → LaunchInputs?": ""
   "- destination(target, build, managedOnly, inputs)": ""
   "- attach()": ""
   "- pickRun() → RunRef?": ""
@@ -52,6 +60,7 @@ VsCodeCreativeViews: "VsCodeCreativeViews" {
   "- asset(location, convert)": ""
   "- presentAsset(title, view)": ""
   "- storyboard(location, run)": ""
+  "- openStoryboardPlayback(ref, shotId, choose)": ""
   "+ projectStoryboards(workspace)": ""
   "+ results(selection)": ""
   "- produceStoryboard(target, board)": ""
@@ -77,7 +86,22 @@ ReadOnlyViews: "ReadOnlyViews" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ open(title, value)": ""
   "+ panel(title, content, resource)": ""
+  "+ storyboardPlayer(title, content, roots, script, receive?)": ""
   "+ dispose()": ""
+}
+
+StoryboardPlayback: "StoryboardPlayback" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ open(board, shot, markup, images, choose)": ""
+  "- openFrame(selection, request, bundle, webview, cancellation)": ""
+}
+
+StoryboardPlayer: "Storyboard player script" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ play, pause, seek and timecode": ""
+  "+ OpenFrame, FrameResult": ""
 }
 
 SargaRequests: "SargaRequests" {
@@ -85,11 +109,16 @@ SargaRequests: "SargaRequests" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ read(method, selection)": ""
   "+ run(method, selection, title, observe, external)": ""
+  "+ pickOperation()": ""
 }
 
 VsCodeRunDebugViews -> VsCodeTesting: "registers Testing"
 VsCodeRunDebugViews -> ReadOnlyViews: "shows receipts and inspection"
-VsCodeCreativeViews -> ReadOnlyViews: "graphs, receipts, storyboard and animatic player"
+VsCodeCreativeViews -> ReadOnlyViews: "graphs, receipts and storyboard details"
+VsCodeCreativeViews -> StoryboardPlayback: "selected storyboard revision and shot"
+StoryboardPlayback -> SargaRequests: "read exact media and frame evidence"
+StoryboardPlayback -> ReadOnlyViews: "open themed player"
+ReadOnlyViews -> StoryboardPlayer: "load packaged player with a nonce"
 VsCodeDeliveryViews -> ReadOnlyViews: "provider receipts"
 VsCodeTesting -> SargaRequests: "discovers and runs tests"
 VsCodeRunDebugViews -> SargaRequests: "routes execution and inspection"
@@ -100,6 +129,8 @@ VsCodeRuntimeInspection: "VsCodeRuntimeInspection" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ show(run, target, capture)": ""
+  "+ showContext(run, observation?)": ""
+  "+ captureContext(run, observation?, option?)": ""
   "- inspect(run, savedReceipt)": ""
   "- openCapture(ref)": ""
   "- compare(captures)": ""
@@ -110,6 +141,17 @@ VsCodeRuntimeInspection: "VsCodeRuntimeInspection" {
 VsCodeRunDebugViews -> VsCodeRuntimeInspection: "opens runtime evidence"
 
 VsCodeRunDebugViews -> LaunchInputs: "selects entry and role"
+
+ContextualLaunchSelection: "ContextualLaunchSelection" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ matchesLaunchBuild(action, destination, inputs, reviewed?)": ""
+  "+ matchesSavedLaunch(ref, target, choice?)": ""
+  "+ selectRole(choice, roles?)": ""
+  "+ runDestinationKey(target)": ""
+}
+
+VsCodeRunDebugViews -> ContextualLaunchSelection: "validates the selected launch"
 
 AssetPipeline: "AssetPipeline" {
   shape: class

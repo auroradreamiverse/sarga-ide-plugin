@@ -1,6 +1,5 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DiagnosticLocation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DiagnosticResolution
@@ -29,7 +28,7 @@ internal class SdkIdeRequests(
     fun matchesScope(reported: JsonNode): Boolean =
         scope.all { (field, value) -> reported.path(field).textValue() == value }
 
-    fun capabilities(operations: Set<String>): Result<CapabilitySet> {
+    fun capabilities(operations: Set<String>): Result<SdkCapabilitySnapshot> {
         val pages = mutableListOf<JsonNode>()
         val seen = mutableSetOf<String>()
         val selection = if (operations.isEmpty()) emptyMap() else mapOf("operationIds" to operations)

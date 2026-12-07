@@ -54,6 +54,7 @@ internal class LspCapabilities(
             if (editor.workspace?.didChangeWatchedFiles?.dynamicRegistration == true) {
                 add(workspaceFiles())
             }
+            addAll(navigationMethods(editor))
             val doc = editor.textDocument ?: return@buildList
             val selector = listOf(DocumentFilter(null, "file", Either.forLeft("**/*.sarga")))
             if (doc.completion?.dynamicRegistration == true && workspaces.requires("editor.complete")) {
@@ -99,22 +100,40 @@ internal class LspCapabilities(
                 val (supported, sdkOperation) = feature
                 val method = "textDocument/$name"
                 if (supported == true && workspaces.requires(sdkOperation)) {
-                    add(Registration("sarga-$name", method, mapOf("documentSelector" to selector)))
+                    add(Registration("sarga-$name", method, featureOptions(name, selector, editor)))
                 }
             }
         }
 
+    private fun featureOptions(
+        name: String,
+        selector: List<DocumentFilter>,
+        editor: ClientCapabilities,
+    ): Map<String, Any> =
+        buildMap {
+            put("documentSelector", selector)
+            if (name == "codeAction" && supportsOrganizeImportResolve(editor)) put("resolveProvider", true)
+        }
+
+    private fun navigationMethods(editor: ClientCapabilities): List<Registration> {
+        if (!workspaces.requires("editor.navigate")) return emptyList()
+        val selector = listOf(DocumentFilter(null, "file", Either.forLeft("**/*.sarga")))
+        val options = mapOf("documentSelector" to selector)
+        return buildList {
+            if (editor.workspace?.symbol?.dynamicRegistration == true) {
+                add(Registration("sarga-workspace-symbols", "workspace/symbol", emptyMap<String, Any>()))
+            }
+            if (editor.textDocument?.typeHierarchy?.dynamicRegistration == true) {
+                add(Registration("sarga-typeHierarchy", "textDocument/prepareTypeHierarchy", options))
+            }
+            if (editor.textDocument?.callHierarchy?.dynamicRegistration == true) {
+                add(Registration("sarga-callHierarchy", "textDocument/prepareCallHierarchy", options))
+            }
+        }
+    }
+
     private fun workspaceFiles(): Registration {
-        val paths =
-            listOf(
-                "gradle.properties",
-                "build.gradle",
-                "build.gradle.kts",
-                "settings.gradle",
-                "settings.gradle.kts",
-                "sarga.project.json",
-            )
-        val watches = paths.map { FileSystemWatcher(Either.forLeft("**/$it")) }
+        val watches = WorkspaceDiscovery.watchPatterns.map { FileSystemWatcher(Either.forLeft(it)) }
         return Registration(
             "sarga-workspace-files",
             "workspace/didChangeWatchedFiles",
@@ -122,3 +141,11 @@ internal class LspCapabilities(
         )
     }
 }
+
+internal fun supportsOrganizeImportResolve(editor: ClientCapabilities?): Boolean =
+    editor
+        ?.textDocument
+        ?.codeAction
+        ?.resolveSupport
+        ?.properties
+        ?.contains("edit") == true

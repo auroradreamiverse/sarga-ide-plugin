@@ -88,6 +88,33 @@ class SdkPipelineAdmissionIntegrationTest {
     }
 
     @Test
+    fun requiresAnExactWorkspaceGraphAndSupportedOptionsBeforeRunningARegisteredPipeline() {
+        val target = previewTarget().copy(sdk = authoredConverter(root).toString())
+        SargaSdkAdapter().use { adapter ->
+            val pipelines = value(adapter.bind(target)).pipelines
+            val inspection = request(pipelines, target)
+            val reopened = target.copy(workspace = target.workspace.copy(revision = target.workspace.revision + 1))
+            assertFailure("sdk.workspace", pipelines.list(reopened, null))
+
+            val run = inspection.copy(grant = grant(target, "pipeline.run"))
+            assertRejected("pipeline.graph-required", pipelines.run(run.copy(graphRevision = "old-reviewed-graph")))
+            assertRejected("sdk.unsupported", pipelines.run(run.copy(profile = "production")))
+            assertRejected(
+                "sdk.unsupported",
+                pipelines.run(
+                    run.copy(
+                        inputBindings =
+                            mapOf("linked-scene" to run.pipeline),
+                    ),
+                ),
+            )
+            val stage = run.copy(stageId = "preview/review", grant = grant(target, "pipeline.stage"))
+            assertRejected("sdk.unsupported", pipelines.run(stage))
+            assertFalse(Files.exists(Path.of(target.workspace.root).resolve("build/sarga/ide")))
+        }
+    }
+
+    @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_LEGACY_SDK_EXECUTABLE", matches = ".+")
     fun usesTheCommandsAdvertisedByTheSelectedLegacySdk() {
         val current = previewTarget()
@@ -126,8 +153,8 @@ class SdkPipelineAdmissionIntegrationTest {
 
     @Test
     @EnabledOnOs(OS.LINUX, OS.MAC)
-    fun reportsANativeInterruptedPipelineAsCancelledAndRetainsItsReceipt() {
-        val target = previewTarget()
+    fun reportsAnInterruptedCliPipelineAsCancelledAndRetainsItsReceipt() {
+        val target = previewTarget().copy(sdk = authoredConverter(root).toString())
         SargaSdkAdapter().use { adapter ->
             val pipelines = value(adapter.bind(target)).pipelines
             val run = request(pipelines, target).copy(grant = grant(target, "pipeline.run"))

@@ -18,6 +18,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelinePort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
@@ -34,12 +35,17 @@ class CreativeClient(
     private val boards: StoryboardPort,
     private val media: MediaPort,
     private val shots: ShotPreviewFlow,
-) : CreativeClientApi {
+) : CreativeClientApi,
+    PipelineSourceClientApi by PipelineSourceClient(pipelines) {
     override fun artefacts(query: ArtefactQuery) = artefacts.browse(query)
     override fun open(ref: ArtefactRef) = artefacts.open(ref)
 
     override fun project(query: ArtefactProjectionQuery) = artefacts.project(query)
 
+    override fun listPipelines(
+        target: TargetRef,
+        cursor: String?,
+    ) = pipelines.list(target, cursor)
     override fun discoverPipelines(query: PipelineQuery) = pipelines.discover(query)
     override fun pipeline(request: PipelineRequest) = pipelines.graph(request)
     override fun runPipeline(request: PipelineRequest) = pipelines.run(request)

@@ -17,5 +17,8 @@ interface DebuggerPort : DebugSessionAccess {
 
     fun command(command: DebugCommand): Result<DebugSnapshot>
 
+    /** Returns the current debugger binding for this exact run. */
+    fun currentSession(run: RunRef): Result<DebugSessionRef>
+
     fun detach(run: RunRef): Result<Unit>
 }

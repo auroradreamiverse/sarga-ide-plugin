@@ -1,0 +1,65 @@
+# Contextual request bindings
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+classes: {
+  record: {
+    shape: class
+    style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  }
+}
+
+requests: "Context selection" {
+  direction: down
+  style.fill: "#f8faff"
+  selection: "IntellijActionSelection" {class: record; "workspace, subject": ""}
+  subject: "IntellijActionSubject" {class: record; "resource, source, target, evidence, workflow": ""}
+  source: "IntellijSourceSelection" {class: record; "URI, native LSP version, range": ""}
+  evidence: "IntellijEvidenceSelection" {class: record; "board, shot, asset, result, frame": ""}
+  workflow: "IntellijWorkflowSelection" {class: record; "pipeline, source, test, run, operation": ""}
+  pipeline: "IntellijPipelineSelection" {class: record; "request, graph": ""}
+  test: "IntellijContextTestSelection" {class: record; "test, build, suite": ""}
+  selection -> subject
+  subject -> source
+  subject -> evidence
+  subject -> workflow
+  workflow -> pipeline
+  workflow -> test
+}
+
+responses: "SDK action response" {
+  direction: down
+  style.fill: "#f8faff"
+  context: "IntellijActionContext" {class: record; "scope, actions": ""}
+  scope: "IntellijActionScope" {class: record; "workspace, module, source, target": ""}
+  action: "IntellijContextualAction" {class: record; "label, candidates, diagnostic": ""}
+  candidate: "IntellijActionCandidate" {class: record; "entry, destination, preparation fingerprint": ""}
+  evidence: "IntellijEvidenceChoice" {class: record; "receipt, production, recipe, media, delivery": ""}
+  workflow: "IntellijWorkflowChoice" {class: record; "pipeline, test, run, operation, sources": ""}
+  source: "IntellijSourcePipelineQuery" {class: record; "target, source, cursor": ""}
+  run: "IntellijContextRunResults" {class: record; "phase, outputs, logs": ""}
+  active: "IntellijActiveWorkflow" {class: record; "operation ID, workspace": ""}
+  progress: "IntellijActiveProgress" {class: record; "sequence, stage, phase, outputs": ""}
+  context -> scope
+  context -> action
+  action -> candidate
+  candidate -> evidence
+  candidate -> workflow
+  workflow -> source
+  workflow -> run
+  workflow -> active
+  active -> progress
+}
+
+views: "Project-wide pages" {
+  direction: down
+  style.fill: "#f8faff"
+  query: "IntellijProjectViewQuery" {class: record; "workspace, target, cursor, source": ""}
+  page: "IntellijProjectViewPage" {class: record; "items, next, revision, target diagnostics": ""}
+  diagnostic: "IntellijProjectTargetDiagnostic" {class: record; "target, diagnostics": ""}
+  query -> page: "reads stories or results"
+  page -> diagnostic
+}
+
+requests.selection -> responses.context: "sarga/actions/context"

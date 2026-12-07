@@ -52,7 +52,9 @@ class SdkCapabilityPaginationTest {
     @Test
     fun retainsCourseTargetFactsAndEditorActionsAcrossNativePages() {
         queuePages()
-        val capabilities = (requests.capabilities(operationIds) as Result.Success).value
+        val snapshot = (requests.capabilities(operationIds) as Result.Success).value
+        val capabilities = snapshot.capabilities
+        assertEquals(pages.first().required("projectFacts"), snapshot.projectFacts)
         assertTrue(capabilities.available.containsAll(operationIds))
         assertTrue("editor.edits.preview.rename" in capabilities.available)
         assertTrue("editor.edits.preview.format" in capabilities.available)
@@ -140,7 +142,7 @@ class SdkCapabilityPaginationTest {
         rename.put("state", "unsupported")
         rename.putArray("prerequisites")
         queuePages()
-        val available = (requests.capabilities(operationIds) as Result.Success).value
+        val available = (requests.capabilities(operationIds) as Result.Success).value.capabilities
         assertEquals("LIVE_DEBUG_UNAVAILABLE", available.unavailable.getValue("debug.attach").code)
         assertEquals("sdk.unsupported", available.unavailable.getValue("editor.edits.preview.rename").code)
         assertTrue("editor.edits.preview.format" in available.available)
@@ -213,7 +215,7 @@ class SdkCapabilityPaginationTest {
         (edit.required("features") as ObjectNode).remove("actions")
         queuePages()
 
-        val capability = (requests.capabilities(operationIds) as Result.Success).value
+        val capability = (requests.capabilities(operationIds) as Result.Success).value.capabilities
 
         assertTrue("editor.edits.preview" in capability.available)
         assertTrue(capability.available.none { it.startsWith("editor.edits.preview.") })

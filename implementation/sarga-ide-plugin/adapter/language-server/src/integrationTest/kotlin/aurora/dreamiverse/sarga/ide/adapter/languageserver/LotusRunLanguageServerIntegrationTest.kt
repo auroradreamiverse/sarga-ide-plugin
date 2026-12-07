@@ -41,8 +41,8 @@ class LotusRunLanguageServerIntegrationTest {
     @Test
     fun buildsAndRelaunchesTheReviewedLotusBandOverLsp() {
         val root = Path.of(checkNotNull(System.getenv("SARGA_LSP_LOTUS_RUNTIME_PROJECT"))).toRealPath()
-        session { server, editor ->
-            val target = importLotusBand(server, editor, root)
+        session { server, _ ->
+            val target = openLotusBand(server, root)
             val request = reviewedBand(server, target)
             assertBandOutput(server, request)
         }
@@ -52,7 +52,7 @@ class LotusRunLanguageServerIntegrationTest {
     fun attachesAndDetachesFromTheLiveLotusBandWithoutStoppingIt() {
         val root = Path.of(checkNotNull(System.getenv("SARGA_LSP_LOTUS_RUNTIME_PROJECT"))).toRealPath()
         session { server, editor ->
-            val target = importLotusBand(server, editor, root)
+            val target = openLotusBand(server, root)
             val request = reviewedBand(server, target)
             val noApproval = WorkflowRequest(DebugLaunchSelection(request, "main"))
             assertEquals("execution.unapproved", failure(await(server.launchDebug(noApproval))))
@@ -60,36 +60,48 @@ class LotusRunLanguageServerIntegrationTest {
                 ActionGrant(target.workspace, "debug.attach", true, target.graphFingerprint, "Observe the live band")
             val token = "observe-lotus-band"
             val playing = server.buildAndRun(WorkflowRequest(request.copy(debugGrant = grant), token))
-            val role = liveRole(editor, token)
-            withPausedFixtureBlender(role) { assertDebugLifecycle(server, editor, role, grant) }
-            val completed = value(await(playing, LOTUS_NATIVE_SECONDS))
-            assertTrue(completed.outputs.any { it.format == "sarga-run-output" })
+            try {
+                val role = liveRole(editor, token, playing)
+                withPausedFixtureBlender(role) { assertDebugLifecycle(server, editor, role, grant) }
+                val completed = value(await(playing, LOTUS_NATIVE_SECONDS))
+                assertTrue(completed.outputs.any { it.format == "sarga-run-output" })
+            } finally {
+                if (!playing.isDone) playing.cancel(true)
+            }
         }
     }
 
     private fun liveRole(
         editor: Editor,
         token: String,
+        playing: CompletableFuture<WorkflowReply<RunSession>>,
     ): RunRef {
-        var event: JsonObject
-        do {
-            val progress =
-                checkNotNull(editor.progress.poll(LOTUS_NATIVE_SECONDS, TimeUnit.SECONDS)) {
-                    "The reviewed LotusRing launch produced no live process."
-                }
-            event = progress.value.right as JsonObject
-            if (progress.token.left == token) {
-                val phase = event.get("phase").asString.uppercase()
-                check(phase !in setOf("FAILED", "CANCELLED")) { event.get("diagnostics").toString() }
-            }
-        } while (progress.token.left != token || event.get("stage").asString != "started")
         val wire =
             GsonBuilder()
-                .registerTypeAdapterFactory(
-                    EnumTypeAdapter.Factory(),
-                ).also(::configureSargaJson)
+                .registerTypeAdapterFactory(EnumTypeAdapter.Factory())
+                .also(::configureSargaJson)
                 .create()
-        return wire.fromJson(event.getAsJsonObject("snapshot"), RunSession::class.java).roles.single()
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(LOTUS_NATIVE_SECONDS)
+        while (System.nanoTime() < deadline) {
+            val progress = editor.progress.poll(1, TimeUnit.SECONDS)
+            if (progress == null) {
+                if (playing.isDone) {
+                    val terminal = await(playing)
+                    val details = terminal.diagnostics.joinToString { it.message }
+                    error(details.ifBlank { "LotusRing completed before publishing an attachable role." })
+                }
+                continue
+            }
+            if (progress.token.left != token) continue
+            val event = progress.value.right as JsonObject
+            val phase = wire.fromJson(event.get("phase"), OperationPhase::class.java)
+            check(phase !in setOf(OperationPhase.FAILED, OperationPhase.CANCELLED)) {
+                event.get("diagnostics").toString()
+            }
+            if (phase != OperationPhase.RUNNING || event.get("stage").asString != "started") continue
+            return wire.fromJson(event.getAsJsonObject("snapshot"), RunSession::class.java).roles.single()
+        }
+        error("The reviewed LotusRing launch produced no live process.")
     }
 
     private fun assertDebugLifecycle(
@@ -98,6 +110,22 @@ class LotusRunLanguageServerIntegrationTest {
         role: RunRef,
         grant: ActionGrant,
     ) {
+        val selected =
+            ActionContextSelection(
+                ActionContextSubject(workflow = ActionWorkflowSelection(run = role)),
+                grant.workspace,
+            )
+        val before = value(await(server.actionContext(selected))).actions
+        assertEquals(
+            role,
+            before
+                .single { it.id == "run.stop" }
+                .candidates
+                .single()
+                .workflow
+                ?.run,
+        )
+        assertFalse(before.any { it.id == "run.detach" })
         val request = DebugRequest(role, null, role.build.identity, grant)
         val attached = value(await(server.attachDebug(WorkflowRequest(request))))
         assertEquals(role, attached.run)
@@ -105,6 +133,16 @@ class LotusRunLanguageServerIntegrationTest {
         val pause = DebugCommand(role, "pause", null, null, null, null, attached.sessionId)
         assertEquals("sdk.debug-observation-only", failure(await(server.debugCommand(pause))))
         val session = DebugSessionRef(role, attached.sessionId)
+        val after = value(await(server.actionContext(selected))).actions
+        assertEquals(
+            session,
+            after
+                .single { it.id == "run.detach" }
+                .candidates
+                .single()
+                .workflow
+                ?.debugger,
+        )
         assertLiveObservation(server, editor, session)
         assertTrue(await(server.detachDebug(role)).diagnostics.isEmpty())
         assertEquals("debug.not-attached", failure(await(server.observeDebug(WorkflowRequest(session)))))
@@ -124,6 +162,28 @@ class LotusRunLanguageServerIntegrationTest {
             assertEquals(session.sessionId, checkpoint.getAsJsonObject("snapshot").get("sessionId").asString)
             assertFalse(observing.isDone)
             val operation = CancelOperation(checkpoint.get("operationId").asString)
+            val workspace = checkNotNull(session.run.build.target).workspace
+            val subject = ActionContextSubject(workflow = ActionWorkflowSelection(operationId = operation.id))
+            val context = value(await(server.actionContext(ActionContextSelection(subject, workspace))))
+            val cancel =
+                context.actions
+                    .single { it.id == "operation.cancel" }
+                    .candidates
+                    .single()
+                    .workflow
+                    ?.active
+            assertEquals(operation.id, cancel?.id)
+            assertEquals(workspace, cancel?.workspace)
+            assertEquals(
+                "operation.unavailable",
+                failure(
+                    await(
+                        server.actionContext(
+                            ActionContextSelection(subject, workspace.copy(revision = workspace.revision + 1)),
+                        ),
+                    ),
+                ),
+            )
             assertTrue(await(server.cancel(operation)).diagnostics.isEmpty())
             assertEquals(OperationPhase.CANCELLED, await(observing).phase)
         } finally {
@@ -131,17 +191,15 @@ class LotusRunLanguageServerIntegrationTest {
         }
     }
 
-    private fun importLotusBand(
+    private fun openLotusBand(
         server: TestServer,
-        editor: Editor,
         root: Path,
     ): TargetRef {
-        await(server.initialize(initialize(root)))
+        val authored = root.resolve("lotus-ring").toRealPath()
+        await(server.initialize(initialize(authored)))
         server.initialized(InitializedParams())
-        val workspace = checkNotNull(editor.changes.next().project).workspace
-        val grant = ActionGrant(workspace, "gradle.import", true, "", "Review the LotusRing band target")
-        val graph = value(await(server.refresh(WorkflowRequest(grant))))
-        return graph.targets.single { it.ref.module == ":lotus-ring" && it.ref.target == "component-band" }.ref
+        val project = value(await(server.openProject(OpenProject(authored.toUri()))))
+        return project.targets.single { it.ref.module == ":" && it.ref.target == "component-band" }.ref
     }
 
     private fun reviewedBand(

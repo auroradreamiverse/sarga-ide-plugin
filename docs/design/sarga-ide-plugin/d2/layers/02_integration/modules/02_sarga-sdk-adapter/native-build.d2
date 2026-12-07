@@ -18,13 +18,29 @@ SdkNativeBuild: "SdkNativeBuild" {
   "+ check(request) → Result<List<Diagnostic>>": ""
   "+ run(request, operation) → Result<BuildOutput>": ""
   "- action(requests, request) → Result<BuildAction>": ""
+  "+ sourceEntry(source, range) → Result<SdkNativeSourceEntry?>": ""
 }
 
 SdkBuildCatalogue: "SdkBuildCatalogue" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ list(requests, target, projectRoot, variant) → Result<List<BuildAction>>": ""
+  "+ list(requests, target, projectRoot, variant, destinationId, source?)": ""
   "- fingerprint(target, projectRoot, action) → String": ""
+}
+
+SdkBuildSourceSelection: "SdkBuildSourceSelection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ payload": ""
+  "+ accept(page)": ""
+  "+ bind(actions) → SdkNativeSourceEntry?": ""
+}
+
+SdkNativeSourceEntry: "SdkNativeSourceEntry" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ build, entryId, role": ""
+  "+ location?: SourceSpan": ""
 }
 
 SdkBuildScope: "«record»\nSdkBuildScope" {
@@ -119,3 +135,7 @@ SdkNativeBuildReport: "SdkNativeBuildReport" {
 }
 SdkNativeBuild -> SdkNativeBuildReview: "verifies inputs and binds the SDK review"
 SdkBuildReceipts -> SdkNativeBuildReport: "checks and decodes the published report"
+
+SdkNativeBuild -> SdkBuildSourceSelection: "pins selected source and graph"
+SdkBuildCatalogue -> SdkBuildSourceSelection: "verifies selection on every page"
+SdkBuildSourceSelection -> SdkNativeSourceEntry: "joins exact action and source point"

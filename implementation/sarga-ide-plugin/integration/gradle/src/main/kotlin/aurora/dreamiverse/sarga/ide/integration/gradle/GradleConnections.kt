@@ -6,7 +6,13 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.gradle.tooling.GradleConnector
 import java.nio.file.Path
 
-class GradleConnections(internal val results: GradleResultMapper = GradleResultMapper()) : AutoCloseable {
+class GradleConnections(
+    sdkHome: Path? = null,
+    internal val results: GradleResultMapper = GradleResultMapper(sdkHome?.toString() ?: System.getenv("SARGA_HOME")),
+) : AutoCloseable {
+    constructor(mapper: GradleResultMapper) : this(null, mapper)
+
+    private val environment = sdkHome?.let { System.getenv() + ("SARGA_HOME" to it.toString()) }
     private val connections = mutableMapOf<WorkspaceRef, GradleConnection>()
 
     val roots: Set<Uri>
@@ -21,7 +27,7 @@ class GradleConnections(internal val results: GradleResultMapper = GradleResultM
                     .forProjectDirectory(root.toFile())
                     .useBuildDistribution()
                     .connect()
-                ToolingGradleConnection(connection, root, results)
+                ToolingGradleConnection(connection, root, results, environment)
             })
         } catch (failure: Exception) {
             Result.failure(listOf(gradleDiagnostic("gradle.connection", failure.message ?: failure.javaClass.simpleName)))

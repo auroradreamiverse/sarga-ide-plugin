@@ -36,6 +36,8 @@ SourceQuery: "«record»\nSourceQuery" {
   "+ text: String?": ""
   "+ cursor: String?": ""
   "+ actionSelection: EditorActionSelection?": ""
+  "+ symbolId: String?": ""
+  "+ savedSourceDigest: String?": ""
 }
 
 SourceMatch: "«record»\nSourceMatch" {
@@ -46,6 +48,8 @@ SourceMatch: "«record»\nSourceMatch" {
   "+ source: SourceSpan": ""
   "+ detail: String?": ""
   "+ symbolId: String?": ""
+  "+ declaration: SourceSpan?": ""
+  "+ invocationRanges: List<SourceSpan>": ""
 }
 
 EditPlan: "«record»\nEditPlan" {
@@ -97,3 +101,15 @@ EditorEditCandidate: "EditorEditCandidate" {
   "+ symbolId: String": ""
 }
 AnalysisResult -> EditorEditCandidate: "offers edits for the exact source"
+
+SourceRunEntry: "SourceRunEntry" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ selector: String": ""
+  "+ className: String": ""
+  "+ declaration: SourceSpan": ""
+  "+ planEntry: Boolean": ""
+  "+ operationSource: Boolean": ""
+  "+ launchable: Boolean": ""
+  "+ instanceId: String?": ""
+}

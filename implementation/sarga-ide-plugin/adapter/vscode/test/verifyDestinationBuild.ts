@@ -55,6 +55,7 @@ export async function verifyDestinationBuild(context: vscode.ExtensionContext, r
     let restarts = 0;
     let standaloneRuns = 0;
     let destinationsAvailable = true;
+    let contextual = false;
     let debugRequested = false;
     const sdk = {
         command: (name: string, callback: (...args: unknown[]) => Promise<void>) =>
@@ -62,7 +63,8 @@ export async function verifyDestinationBuild(context: vscode.ExtensionContext, r
         async read<T>(method: string, input: unknown): Promise<T> {
             switch (method) {
                 case "sarga/run/destinationOptions":
-                    assert.deepEqual(input, { target, build: undefined, role: undefined, entry: undefined });
+                    assert.deepEqual(input, { target, build: undefined, role: contextual ? "client" : undefined,
+                        entry: contextual ? ":course-play" : undefined });
                     return (destinationsAvailable ? [standalone, blocked, destination] : []) as T;
                 case "sarga/build/destinationActions":
                     assert.deepEqual(input, { target, destinationId: destination.id });
@@ -135,7 +137,8 @@ export async function verifyDestinationBuild(context: vscode.ExtensionContext, r
     };
     const output = vscode.window.createOutputChannel("Sarga destination fixture", { log: true });
     const views = new ReadOnlyViews();
-    const bindings = new VsCodeRunDebugViews(context, sdk, { activeTarget: async () => target }, output, views).bind();
+    const execution = new VsCodeRunDebugViews(context, sdk, { activeTarget: async () => target }, output, views);
+    const bindings = execution.bind();
     try {
         const command = vscode.commands.executeCommand("sarga.buildAndRun", root).then(() => {
             assert.equal(builds, 1, "The selected run must reach SDK admission.");
@@ -246,6 +249,27 @@ export async function verifyDestinationBuild(context: vscode.ExtensionContext, r
         await chooseDialogButton(portFile, "Run the selected Sarga target?", "Cancel");
         await cancelLaunch;
         assert.equal(builds, 2, "A cancelled package or launch review must leave the SDK idle.");
+
+        contextual = true;
+        const game = execution.contextualHandlers().find(([id]) => id === "game.run")?.[1];
+        assert.ok(game);
+        const choice = {
+            label: ":course-play · client", target, role: "client", entryId: ":course-play",
+            buildAction: { ...action, inputRevision: "unbound-input", selectionFingerprint: "unbound-source-action" },
+            requiresGradlePreparation: false,
+        };
+        const pinned = game({
+            selection: { workspace: target.workspace, subject: { target } },
+            scope: { workspace: target.workspace }, candidate: choice,
+            action: { id: "game.run", label: "Run Game", candidates: [choice] },
+        });
+        await acceptDefaultQuickPickItem(portFile, "Sarga run destination", destination.id);
+        await chooseQuickPickItem(portFile, "Sarga build input · project", "course-project");
+        await chooseDialogButton(portFile, "Build the selected SDK action?", "Approve");
+        await chooseDialogButton(portFile, "Run the selected Sarga target?", "Approve");
+        await pinned;
+        assert.equal(builds, 3, "The contextual route should use the destination-scoped revision and its pinned entry.");
+        contextual = false;
 
         destinationsAvailable = false;
         await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.buildAndRun", root)),

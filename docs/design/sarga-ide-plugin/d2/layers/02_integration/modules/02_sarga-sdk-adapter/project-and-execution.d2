@@ -7,7 +7,7 @@ SdkProjectProvider: "SdkProjectProvider" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- channel: SdkConnection": ""
-  "+ declaredTargets(workspace, dialect) → Result<List<TargetModel>>": ""
+  "+ declaredTargets(workspace, dialect) → Result<DeclaredProjectTargets>": ""
   "+ capabilities(target) → Result<CapabilitySet>": ""
   "+ prepareScaffold(request) → Result<List<StarterFile>>": ""
   "+ analyse(source) → Result<AnalysisResult>": ""
@@ -40,6 +40,39 @@ SdkRunProvider: "SdkRunProvider" {
   "+ resumeInputs(run) → Result<LaunchRequest>": ""
 }
 
+SdkDeclaredTargets: "SdkDeclaredTargets" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(dialect) → Result<DeclaredProjectTargets>": ""
+}
+
+SdkPublishedProject: "SdkPublishedProject" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ root: Path": ""
+  "+ targets: List<SdkPublishedTarget>": ""
+  "+ modules: Map<String, Path>": ""
+  "+ graphRevision: String": ""
+  "+ open(root) → SdkPublishedProject?": ""
+  "+ fingerprint(sdk, sdkRevision, targetId?) → String": ""
+  "+ isCurrent() → Boolean": ""
+  "+ runDeclarations() → JsonNode?": ""
+}
+
+SdkPublishedTarget: "«record»\nSdkPublishedTarget" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ id, module, name: String": ""
+  "+ directory: Path": ""
+  "+ resourceOnly: Boolean": ""
+}
+
+SdkDeclaredTargetFacts: "SdkDeclaredTargetFacts" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ model(ref, facts, capabilities) → TargetModel": ""
+}
+
 SdkCompileSelection: "SdkCompileSelection" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
@@ -47,3 +80,33 @@ SdkCompileSelection: "SdkCompileSelection" {
 }
 
 SdkExecutionProvider -> SdkCompileSelection: "checks runnable selector"
+SdkProjectProvider -> SdkDeclaredTargets: "discovers declared targets"
+SdkDeclaredTargets -> SdkPublishedProject: "reads declarations"
+SdkPublishedProject -> SdkPublishedTarget: "enumerates exact registrations"
+SdkDeclaredTargets -> SdkDeclaredTargetFacts: "maps facts"
+
+SdkSourceRunEntries: "SdkSourceRunEntries" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(source, selection) → Result<List<SourceRunEntry>>": ""
+}
+
+PublishedOperation: "PublishedOperation" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ selector: String": ""
+  "+ origin: String?": ""
+  "+ plan: String?": ""
+}
+
+SdkSourceRunEntries -> SdkPublishedProject
+SdkSourceRunEntries -> PublishedOperation
+
+SdkSourcePipelineUses: "SdkSourcePipelineUses" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ read(source, selection, ownsSource) → Result<List<SourcePipelineUse>>": ""
+}
+
+SdkSourcePipelineUses -> SdkPublishedProject
+SdkSourcePipelineUses -> SdkSourceRunEntries

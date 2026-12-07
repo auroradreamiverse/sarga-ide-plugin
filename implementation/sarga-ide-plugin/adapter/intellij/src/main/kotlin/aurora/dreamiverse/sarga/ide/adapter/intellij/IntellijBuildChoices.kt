@@ -18,14 +18,7 @@ internal class IntellijBuildChoices(
         fallback: suspend () -> BuildRequest?,
     ): BuildRequest? {
         val destinationId = destination?.takeIf { it.usesNativeBuild }?.id
-        val catalogue =
-            requests.read {
-                if (destinationId == null) {
-                    it.buildActions(target)
-                } else {
-                    it.destinationBuildActions(DestinationBuildQuery(target, destinationId))
-                }
-            }
+        val catalogue = catalogue(target, destination)
         val actions =
             catalogue.filter { action ->
                 (actionId == null || actionId == action.id) &&
@@ -52,18 +45,27 @@ internal class IntellijBuildChoices(
         return if (action == null) fallback() else review(target, action, destinationId)
     }
 
-    private suspend fun review(
+    suspend fun catalogue(target: TargetRef, destination: RunDestination?): List<BuildAction> =
+        requests.read {
+            val id = destination?.takeIf { it.usesNativeBuild }?.id
+            if (id == null) it.buildActions(target) else it.destinationBuildActions(DestinationBuildQuery(target, id))
+        }
+
+    suspend fun review(
         target: TargetRef,
         action: BuildAction,
         destinationId: String?,
+        role: String? = null,
     ): BuildRequest? {
         check(action.prerequisites.isEmpty()) { action.prerequisites.joinToString("\n") { it.message } }
+        val selectedRole = role ?: action.roles.first()
+        check(selectedRole in action.roles) { "The selected build role is no longer available." }
         val inputs = buildInputs(target, action) ?: return null
         val draft =
             BuildRequest(
                 target,
                 action.variant,
-                action.roles.first(),
+                selectedRole,
                 action.platform,
                 action.architecture,
                 action.profile,
@@ -78,7 +80,7 @@ internal class IntellijBuildChoices(
                 add("${target.module} · ${target.target}")
                 add(label(action))
                 destinationId?.let { add("Destination · $it") }
-                add("${action.roles.joinToString()} · ${action.toolchain}")
+                add("Role · $selectedRole · ${action.toolchain}")
                 add(action.stages.joinToString(" → "))
                 add(action.inputRevision)
                 action.native?.let { add("${it.engineBaseline} · ${it.toolchainRevision}") }
@@ -117,7 +119,7 @@ internal class IntellijBuildChoices(
         return selections
     }
 
-    private fun label(action: BuildAction): String =
+    fun label(action: BuildAction): String =
         "${action.id} · ${action.variant} · ${action.platform} · ${action.architecture} · ${action.profile}"
 
     private data class Choice(

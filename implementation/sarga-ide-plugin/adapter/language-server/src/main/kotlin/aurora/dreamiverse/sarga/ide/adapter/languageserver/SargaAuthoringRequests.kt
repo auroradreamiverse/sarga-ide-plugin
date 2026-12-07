@@ -6,6 +6,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditorEditCandidat
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import org.eclipse.lsp4j.WorkspaceEdit
 import org.eclipse.lsp4j.jsonrpc.services.JsonRequest
 import org.eclipse.lsp4j.jsonrpc.services.JsonSegment
@@ -18,7 +19,9 @@ internal class SargaAuthoringRequests(
     @JsonRequest("authoring/editContext")
     fun context(request: AuthoringEditContextRequest) =
         documents.request(request.uri, missing<AuthoringEditContext>()) { document, evaluation ->
-            if (request.version == document.version) {
+            if (request.version == document.version &&
+                (request.target == null || request.target == evaluation.source.target)
+            ) {
                 reply(documents.authoringEdits.context(evaluation.source, request.range))
             } else {
                 missing()
@@ -28,7 +31,9 @@ internal class SargaAuthoringRequests(
     @JsonRequest("authoring/editPreview")
     fun preview(request: AuthoringEditRequest) =
         documents.request(request.uri, missing<AuthoringEditPreview>()) { document, evaluation ->
-            if (request.version == document.version && documents.versionedEdits) {
+            if (request.version == document.version && documents.versionedEdits &&
+                (request.target == null || request.target == evaluation.source.target)
+            ) {
                 reply(documents.authoringEdits.preview(evaluation.source, document, request))
             } else {
                 missing()
@@ -49,6 +54,7 @@ internal data class AuthoringEditContextRequest(
     val uri: String,
     val version: Int,
     val range: Range,
+    val target: TargetRef? = null,
 )
 
 internal data class AuthoringEditContext(
@@ -63,6 +69,7 @@ internal data class AuthoringEditRequest(
     val action: String,
     val range: Range,
     val selection: EditorActionSelection,
+    val target: TargetRef? = null,
 )
 
 internal data class AuthoringEditPreview(

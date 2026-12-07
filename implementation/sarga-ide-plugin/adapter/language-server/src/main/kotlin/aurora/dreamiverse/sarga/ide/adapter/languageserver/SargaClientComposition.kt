@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.client.authoring.AuthoringClient
 import aurora.dreamiverse.sarga.ide.client.creative.CreativeClient
+import aurora.dreamiverse.sarga.ide.client.creative.PipelineSourceClient
 import aurora.dreamiverse.sarga.ide.client.creative.ShotPreviewFlow
 import aurora.dreamiverse.sarga.ide.client.delivery.DeliveryClient
 import aurora.dreamiverse.sarga.ide.client.execution.DebugAttachFlow
@@ -14,9 +15,15 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.IdeClients
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceClientApi
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import aurora.dreamiverse.sarga.ide.integration.gradle.GradleAdapter
+import aurora.dreamiverse.sarga.ide.integration.gradle.GradleConnections
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SdkProviders
 import aurora.dreamiverse.sarga.ide.service.authoring.analysis.AnalysisService
@@ -40,7 +47,10 @@ class SargaClientComposition internal constructor(
     private val gradle: GradleAdapter,
     private val sdk: SargaSdkAdapter,
 ) : AutoCloseable {
-    constructor() : this(GradleAdapter(), SargaSdkAdapter())
+    constructor() : this(SargaSdkAdapter())
+
+    private constructor(sdk: SargaSdkAdapter) :
+        this(GradleAdapter(GradleConnections(sdkHome = sdk.installedGradleHome())), sdk)
 
     internal val project = ProjectClient(ProjectModelService(gradle, sdk, sdk), ScaffoldingService(sdk, gradle))
     private val completion = CompletionService()
@@ -97,6 +107,40 @@ class SargaClientComposition internal constructor(
             is Result.Failure -> binding
             is Result.Success -> work(binding.value)
         }
+
+    internal fun pipelineSourceActions(
+        workspace: WorkspaceRef,
+        sdkSelection: String,
+    ): Result<Set<PipelineSourceAction>> =
+        when (val provider = sdk.pipelineSources(workspace, sdkSelection)) {
+            is Result.Failure -> provider
+            is Result.Success -> Result.success(provider.value.sourceActions)
+        }
+
+    internal fun pipelineSourceClient(
+        workspace: WorkspaceRef,
+        sdkSelection: String,
+    ): Result<PipelineSourceClientApi> =
+        when (val provider = sdk.pipelineSources(workspace, sdkSelection)) {
+            is Result.Failure -> provider
+            is Result.Success -> Result.success(PipelineSourceClient(PipelineService(provider.value)))
+        }
+
+    internal fun sourceRunEntries(
+        source: SourceSnapshot,
+        range: Range?,
+    ) = sdk.sourceRunEntries(source, range)
+
+    internal fun nativeSourceEntry(
+        source: SourceSnapshot,
+        range: Range?,
+    ) = sdk.nativeSourceEntry(source, range)
+
+    internal fun sourcePipelineUses(
+        source: SourceSnapshot,
+        range: Range?,
+        ownsSource: Boolean,
+    ) = sdk.sourcePipelineUses(source, range, ownsSource)
 
     override fun close() {
         try {

@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeTestCell
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RetainedTestCell
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import com.fasterxml.jackson.databind.JsonNode
@@ -28,6 +29,38 @@ internal class SdkRetainedTests(
                 }
             }
         }
+
+    fun openCell(
+        matrix: ArtefactRef,
+        cellId: String,
+    ): Result<RetainedTestCell> {
+        val pin = mapOf("receiptId" to checkNotNull(matrix.receiptId), "digest" to matrix.identity)
+        when (val reply = requests.query("tests.matrices.open", mapOf("matrixReceipt" to pin, "cellId" to cellId))) {
+            is Result.Failure -> {
+                return reply
+            }
+
+            is Result.Success -> {
+                val selection = retainedSelection(matrix, reply.value)
+                val entry = reply.value.items("cells").single()
+                require(sdkIdeText(entry, "cellId") == cellId) { "Sarga returned another retained test cell." }
+                val eligibility = entry.required("retryEligible")
+                require(eligibility.isBoolean) { "Sarga returned an invalid retained test eligibility." }
+                val page = RetainedPage(selection, listOf(entry), null)
+                return when (val result = project(matrix, page)) {
+                    is Result.Failure -> {
+                        result
+                    }
+
+                    is Result.Success -> {
+                        Result.success(
+                            RetainedTestCell(result.value.single(), eligibility.booleanValue()),
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     private fun pages(matrix: ArtefactRef): Result<RetainedPage> {
         val receipt = checkNotNull(matrix.receiptId)

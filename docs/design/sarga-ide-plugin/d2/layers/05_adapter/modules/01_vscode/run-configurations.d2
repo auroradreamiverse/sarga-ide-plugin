@@ -1,0 +1,81 @@
+# Native Run and Debug configurations
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+NativeRunAndDebug: "VS Code Run and Debug" {
+  shape: rectangle
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+}
+
+VsCodeRunConfigurations: "VsCodeRunConfigurations" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ bind()": ""
+  "+ provideDebugConfigurations(folder, token)": ""
+  "+ resolveDebugConfiguration(folder, configuration, token)": ""
+  "- resolve(reference, mode)": ""
+  "- save()": ""
+  "- launchSaved(saved, mode)": ""
+}
+
+SavedRunConfiguration: "SavedRunConfiguration" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ version, id, name, mode": ""
+  "+ entry: RunEntryReference": ""
+  "+ destinationId: string": ""
+  "+ arguments: string[]": ""
+  "+ debugStartup?: DebugStartup": ""
+  "+ revisions: Record<string, string>": ""
+}
+
+RunEntryReference: "RunEntryReference" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ root, module, target, entry, family": ""
+  "+ role?, action?, variant?, buildEnvironment?": ""
+  "+ source?: RunSourcePin": ""
+}
+
+RunSourcePin: "RunSourcePin" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ uri, range, digest": ""
+  "+ lineDigest, column, selectionDigest": ""
+}
+
+VsCodeRunDebugViews: "VsCodeRunDebugViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ prepareEntry(invocation, debug, preferences?)": ""
+  "+ launchEntry(prepared, debug, arguments, startup?)": ""
+  "+ reviewedDebugConfiguration(configuration)": ""
+  "+ pickDebugStartup()": ""
+}
+
+PreparedEntryLaunch: "PreparedEntryLaunch" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ invocation: ContextualActionInvocation": ""
+  "+ target: TargetRef": ""
+  "+ inputs: LaunchInputs": ""
+  "+ destination: RunDestination": ""
+  "+ action: BuildAction": ""
+}
+
+EntryLaunchPreferences: "EntryLaunchPreferences" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ role?: string": ""
+  "+ destinationId?: string": ""
+  "+ chooseDestination?: boolean": ""
+}
+
+NativeRunAndDebug -> VsCodeRunConfigurations: "discovers and resolves entries"
+VsCodeRunConfigurations -> SavedRunConfiguration: "stores in workspace state"
+SavedRunConfiguration -> RunEntryReference
+RunEntryReference -> RunSourcePin
+VsCodeRunConfigurations -> VsCodeRunDebugViews: "hands off current SDK entry"
+VsCodeRunDebugViews -> EntryLaunchPreferences: "uses saved choices"
+VsCodeRunDebugViews -> PreparedEntryLaunch: "reviews exact inputs"

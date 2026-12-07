@@ -1,0 +1,53 @@
+# Contextual verification, runtime inspection and delivery
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+dispatch: "SargaWorkflowAction and IntellijScopedResults" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ dispatchContextual(project, selection, action, scope, choice)": ""
+  "- dispatch(action, candidate, inventory)": ""
+}
+
+testing: "IntellijTesting and IntellijTestSelection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ contextual(action, candidate), matrix(ref)": ""
+  "+ catalogue(target, build), prepare(test, build)": ""
+  "- runSelected(context), reviewRetry(target, cell)": ""
+  "- showCell(cell), compare(before)": ""
+}
+
+runtime: "IntellijRunDebugViews and IntellijRuntimeInspection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ runtime(action, candidate), contextual(action, workflow)": ""
+  "+ showLogs(workflow)": ""
+  "- capture(run, target, query, observation, option)": ""
+}
+
+delivery: "IntellijDelivery" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ contextual(evidence)": ""
+  "- review(selection, channel)": ""
+  "- submitDelivery(plan, details)": ""
+}
+
+server: "SargaWorkflowServer" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ actionContext(selection)": ""
+  "+ testsForBuild(selection), retainedTests(ref)": ""
+  "+ compareTests(request), rerunTest(cell and grant)": ""
+  "+ inspect(query), capture(request)": ""
+  "+ prepareDelivery(request), submitDelivery(plan and grant)": ""
+}
+
+dispatch -> testing: "selects reviewed case or matrix"
+dispatch -> runtime: "selects exact run role"
+dispatch -> delivery: "selects saved package and channel"
+testing -> server: "reads cells and authenticates retry"
+runtime -> server: "reads checkpoint and role logs"
+delivery -> server: "reviews provider plan"

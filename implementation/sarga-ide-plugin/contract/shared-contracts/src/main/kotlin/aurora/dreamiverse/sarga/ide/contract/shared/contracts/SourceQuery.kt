@@ -12,4 +12,8 @@ data class SourceQuery(
     val relatedDocuments: List<SourceSnapshot> = emptyList(),
     /** SDK-issued identifiers and editor input for the selected edit action. */
     val actionSelection: EditorActionSelection? = null,
+    /** Compiler-issued symbol for expanding a previously resolved hierarchy item. */
+    val symbolId: String? = null,
+    /** SHA-256 of a saved primary input for a workspace symbol search without an open editor. */
+    val savedSourceDigest: String? = null,
 )

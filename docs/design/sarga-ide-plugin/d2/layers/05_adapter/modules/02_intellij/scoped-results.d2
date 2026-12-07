@@ -1,0 +1,101 @@
+# Scoped Results and retained render evidence
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+menu: "SargaContextMenu and IntellijMenuContext" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ getChildren(event)": ""
+  "+ invoke(selection, actionId)": ""
+}
+
+scope: "IntellijScopedResults" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ workspace(workspace, target)": ""
+  "+ scoped(title, query)": ""
+  "+ present(title, receipts, notes)": ""
+  "+ contextual(action, scope, choice)": ""
+  "- projectReceipts(workspace)": ""
+  "- stage(view)": ""
+}
+
+selection: "«records»\nIntellijProjectResults and IntellijResultChoice" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ items, diagnostics": ""
+  "+ label, id, candidate, problem": ""
+}
+
+panel: "IntellijResultsPanel" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "- resultGroup(view)": ""
+  "- updateSelection()": ""
+}
+
+row: "IntellijResultRow and IntellijResultCommand" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ artefact": ""
+  "+ OPEN, ACTIONS, COMPARE": ""
+}
+
+projection: "IntellijArtefactProjection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ reopen(ref)": ""
+  "+ open(artefact, inventory)": ""
+}
+
+views: "IntellijEvidenceViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ results(title, receipts, notes, action)": ""
+  "+ compare(before, after)": ""
+  "+ reveal(uri)": ""
+  "+ source(uri, span)": ""
+  "+ renderEvidence(evidence)": ""
+}
+
+media: "IntellijMediaViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ preview(base)": ""
+  "+ openNative(base, expectedTool?)": ""
+  "+ render(base)": ""
+}
+
+retained: "IntellijRenderEvidence and IntellijRenderResults" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ progress(event)": ""
+  "+ record(output)": ""
+  "+ finish(completion)": ""
+  "+ snapshot(source)": ""
+  "+ summary, receipts": ""
+}
+
+server: "SargaWorkflowServer" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ projectResults(query)": ""
+  "+ artefacts(query)": ""
+  "+ artefact(ref)": ""
+  "+ renderOptions(request)": ""
+  "+ mediaHandoff(selection)": ""
+}
+
+menu -> scope: "dispatches the selected scope"
+scope -> selection: "retains evidence"
+scope -> views: "presents Results"
+scope -> projection: "reopens exact receipts"
+scope -> media: "opens or renders the selection"
+scope -> server: "reads scoped pages"
+views -> panel: "hosts the native panel"
+panel -> row: "retains each receipt"
+projection -> server: "checks receipt identity"
+media -> retained: "accumulates published receipts"
+media -> server: "reviews media actions"
+media -> views: "shows retained frames"

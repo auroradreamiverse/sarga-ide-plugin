@@ -1,0 +1,1528 @@
+import { strict as assert } from "node:assert";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, sep } from "node:path";
+import { PassThrough } from "node:stream";
+import { afterEach, beforeEach, test } from "node:test";
+import { pathToFileURL } from "node:url";
+import type * as vscode from "vscode";
+import { CancellationTokenSource, createMessageConnection, Emitter, ProgressType, ResponseError } from "vscode-jsonrpc/node";
+import { URI, Utils } from "vscode-uri";
+import type { ActionContextResult, ActionContextSelection, ContextualAction, ContextualActionCandidate, PreparedActionContext } from "../src/ActionContextProtocol";
+import type { ContextualActionInvocation } from "../src/VsCodeContextualActions";
+import type { MediaView, StoryboardView } from "../src/CreativeProtocol";
+import { OperationPhase } from "../src/SargaProtocol";
+import type { ActionGrant, ArtefactRef, BuildAction, BuildRequest, BuildRunRequest, LaunchRequest, OperationProgress, ProjectChange, ProjectSnapshot, RunDestination, RunRef, RunSession, TargetModel, TargetRef } from "../src/SargaProtocol";
+import type { SavedRunConfiguration } from "../src/RunEntrySelections";
+import type { PreparedEntryLaunch } from "../src/VsCodeRunDebugViews";
+import { acceptPrompt, assertDialog, assertInputValidation, assertQuickPickActions, assertWorkbenchNotification, chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox, until } from "./local/EditorPrompts";
+import { registerEditorHost } from "./local/registerEditorHost";
+import { assertWebview } from "./local/EditorWebviews";
+
+// The native editor API is the only substituted host. The scenarios exercise the production
+// adapter classes, actual local files, message framing, the packaged DAP and emitted webview code.
+registerEditorHost();
+
+const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
+const { verifyCreativeReviews } = require("./verifyCreativeReviews") as typeof import("./verifyCreativeReviews");
+const { verifyDeliveryReviews } = require("./verifyDeliveryReviews") as typeof import("./verifyDeliveryReviews");
+const { verifyDestinationBuild } = require("./verifyDestinationBuild") as typeof import("./verifyDestinationBuild");
+const { verifyEvidenceLinks, verifyScopedResults } = require("./verifyEvidenceLinks") as typeof import("./verifyEvidenceLinks");
+const { verifyProjectReviews } = require("./verifyProjectReviews") as typeof import("./verifyProjectReviews");
+const { verifyRunDebugHandoff } = require("./verifyRunDebugHandoff") as typeof import("./verifyRunDebugHandoff");
+const { verifyRuntimeCaptureReview } = require("./verifyRuntimeCaptureReview") as typeof import("./verifyRuntimeCaptureReview");
+const { verifyRuntimeInspection } = require("./verifyRuntimeInspection") as typeof import("./verifyRuntimeInspection");
+const { verifyTestAdmission } = require("./verifyTestAdmission") as typeof import("./verifyTestAdmission");
+const { verifyNativeTestController } = require("./TestControllerHostEntry") as typeof import("./TestControllerHostEntry");
+const { ReadOnlyViews } = require("../src/ReadOnlyViews") as typeof import("../src/ReadOnlyViews");
+const { SargaRequests, reviewGrant } = require("../src/SargaRequests") as typeof import("../src/SargaRequests");
+const { VsCodeActionPreparation } = require("../src/VsCodeActionPreparation") as typeof import("../src/VsCodeActionPreparation");
+const { VsCodeTargetDetails } = require("../src/VsCodeTargetDetails") as typeof import("../src/VsCodeTargetDetails");
+const { VsCodeRunConfigurations } = require("../src/VsCodeRunConfigurations") as typeof import("../src/VsCodeRunConfigurations");
+const { VsCodeRunDebugViews } = require("../src/VsCodeRunDebugViews") as typeof import("../src/VsCodeRunDebugViews");
+const { VsCodeContextualActions } = require("../src/VsCodeContextualActions") as typeof import("../src/VsCodeContextualActions");
+const { VsCodeEditReview } = require("../src/VsCodeEditReview") as typeof import("../src/VsCodeEditReview");
+const { VsCodeSourceActions } = require("../src/VsCodeSourceActions") as typeof import("../src/VsCodeSourceActions");
+const { ProjectTreeInventory } = require("../src/ProjectTreeInventory") as typeof import("../src/ProjectTreeInventory");
+const { ProjectTreeItem, VsCodeProjectTree } = require("../src/VsCodeProjectTree") as typeof import("../src/VsCodeProjectTree");
+const { StoryboardPlayback, playbackTimeline, playbackFrameRequest } = require("../src/StoryboardPlayback") as typeof import("../src/StoryboardPlayback");
+
+const local = "node-editor";
+const adapter = URI.file(process.cwd()) as vscode.Uri;
+let directory: string;
+let root: vscode.Uri;
+let context: vscode.ExtensionContext;
+
+beforeEach(async () => {
+    directory = await realpath(await mkdtemp(join(tmpdir(), "sarga-adapter-behavior-")));
+    const uri = URI.file(directory);
+    root = uri as vscode.Uri;
+    editor.resetEditor(uri);
+    const values = new Map<string, unknown>();
+    context = {
+        extensionUri: adapter,
+        workspaceState: {
+            get: (key: string, fallback?: unknown) => values.get(key) ?? fallback,
+            update: async (key: string, value: unknown) => { values.set(key, value); },
+            keys: () => [...values.keys()],
+        },
+        asAbsolutePath(path: string) {
+            const debug = ["servers", "debug-protocol", "lib"].join(sep);
+            if (path === join(debug, "*") && process.env.SARGA_TEST_DAP_LIB) {
+                return join(process.env.SARGA_TEST_DAP_LIB, "*");
+            }
+            return join(adapter.fsPath, path);
+        },
+    } as unknown as vscode.ExtensionContext;
+});
+
+afterEach(async () => {
+    editor.resetEditor(URI.file(directory));
+    await rm(directory, { recursive: true, force: true });
+});
+
+test("reviews project and module creation, cancel and conflict before materialization", () => verifyProjectReviews(root, local));
+test("pins destination-bound native builds and launches the exact primary receipt", () => verifyDestinationBuild(context, root, local));
+test("forwards run, role, Stop and reviewed attach to the native adapter", () => verifyRunDebugHandoff(context, root, local));
+test("keeps Test Explorer outcomes and retained retries on the reviewed cell", () => verifyNativeTestController(root, local));
+test("checks contextual test admission, retry rejection and saved comparison", () => verifyTestAdmission(root, local));
+test("reviews the exact package receipt and preserves delivery diagnostics", () => verifyDeliveryReviews(context, root, local));
+test("keeps evidence links local and selects only the requested source and stages", async () => {
+    await verifyEvidenceLinks(context, root);
+    await verifyScopedResults(root, local);
+});
+test("keeps producing ranges and approval grants tied to the current source and workspace trust", async () => {
+    const ref = target("course");
+    const sourceFile = Utils.joinPath(URI.file(directory), "Lighting.sarga");
+    const text = "val lighting = 12\n";
+    await writeFile(sourceFile.fsPath, text);
+    const contentDigest = createHash("sha256").update(text).digest("hex");
+    const source = { uri: sourceFile.toString(), contentDigest, range: { start: 4, end: 12 } };
+    const views = new ReadOnlyViews();
+    const inStream = new PassThrough();
+    const out = new PassThrough();
+    const client = createMessageConnection(inStream, out);
+    const errors: string[] = [];
+    const output = { ...editor.window.createOutputChannel(), error: (message: string) => errors.push(message) } as unknown as vscode.LogOutputChannel;
+    const requests = new SargaRequests(client, output);
+    const binding = requests.command("sarga.actions", async mode => {
+        if (mode === "cancel") throw new editor.CancellationError();
+        if (mode === "malformed") throw "The SDK closed while reading its action catalogue.";
+        throw new Error("The selected Sarga action is unavailable.");
+    });
+    try {
+        await assert.rejects(views.openSource("file://untrusted-host/share/Lighting.sarga", source), /local producing source/u);
+        await views.openSource(source.uri, source);
+        const document = editor.window.activeTextEditor?.document;
+        const selection = editor.window.activeTextEditor?.selection;
+        assert.ok(document && selection);
+        assert.equal(document.getText(selection), "lighting");
+        await views.openSource(source.uri, { ...source, contentDigest: "older-published-revision" });
+        assert.ok(editor.window.activeTextEditor?.selection.isEmpty);
+        await assertWorkbenchNotification(local, "recorded producing range belongs to an earlier revision");
+        document.apply([new editor.TextEdit(new editor.Range(0, 0, 0, 0), "// active edit\n")]);
+        await views.openSource(source.uri, source);
+        assert.ok(editor.window.activeTextEditor?.selection.isEmpty);
+        assert.ok(document.getText().startsWith("// active edit"));
+
+        const approve = reviewGrant(ref.workspace, "gradle.import", ref.graphFingerprint, "Review the selected project", sourceFile.fsPath);
+        await assertDialog(local, "Review the selected project", sourceFile.fsPath);
+        editor.workspace.isTrusted = false;
+        await chooseDialogButton(local, "Review the selected project", "Approve");
+        assert.equal(await approve, undefined);
+        editor.workspace.isTrusted = true;
+        await editor.commands.executeCommand("sarga.actions", "cancel");
+        assert.deepEqual(errors, []);
+        await editor.commands.executeCommand("sarga.actions", "malformed");
+        await editor.commands.executeCommand("sarga.actions", "unavailable");
+        assert.deepEqual(errors, [
+            "The SDK closed while reading its action catalogue.",
+            "The selected Sarga action is unavailable.",
+        ]);
+        await assertWorkbenchNotification(local, errors[0]);
+        await assertWorkbenchNotification(local, errors[1]);
+    } finally {
+        binding.dispose();
+        views.dispose();
+        client.dispose();
+        inStream.destroy();
+        out.destroy();
+    }
+});
+test("reviews runtime checkpoints, exact frame scope and saved trace handoffs", async () => {
+    await verifyRuntimeInspection(root, local);
+    await verifyRuntimeCaptureReview(root, local);
+});
+test("reviews creative inputs, lineage, storyboard media and playback", () => verifyCreativeReviews(root, local, adapter));
+
+test("plays a negative storyboard count-in and refuses an image outside the saved bundle", async () => {
+    const ref = target("course");
+    const declared: ArtefactRef = { target: ref, uri: Utils.joinPath(URI.file(directory), "counter").toString(),
+        identity: "count-in-digest", receiptId: "count-in", format: "unreal.storyboard.media" };
+    const outside: ArtefactRef = { target: ref, uri: Utils.joinPath(URI.file(directory), "archive.png").toString(),
+        identity: "other-frame", format: "png" };
+    const good: ArtefactRef = { ...outside, uri: Utils.joinPath(URI.parse(declared.uri), "frame-0000.png").toString() };
+    const timebase = { timelineId: "count-in-clock", unit: "frames", numerator: 1, denominator: 12 };
+    const ranges = [{ unit: "frames", start: -1, endExclusive: 1 }];
+    const media: MediaView = { source: declared, profile: "verified-unreal-editor", kind: "media", timebase, availableRanges: ranges,
+        capabilities: { revision: "desktop-12", available: [], unavailable: {} },
+        metadata: { pass: "main", mediaAvailability: "available" }, diagnostics: [], settings: {}, variants: [] };
+    const board: StoryboardView = { board: { ...declared, format: "sdk-storyboard" }, title: "Count-in and recovery", revision: "v2",
+        diagnostics: [], outputs: [declared], groups: [], shots: [], savedPreviews: [{
+            boardId: "board-course", boardRevision: "v2", entryId: "board-course",
+            content: { uri: declared.uri, digest: declared.identity, receiptId: declared.receiptId, format: declared.format },
+            sourceRefs: [declared.uri], availability: "current", actionRevision: "count-in-reviewed",
+            profileId: "verified-unreal-editor", profileRevision: "12", operationId: "captured", timebase, ranges,
+        }] };
+    const views = new ReadOnlyViews();
+    const seen: (number | undefined)[] = [];
+    const storyboard = new StoryboardPlayback({
+        async read<T>(method: string, value: unknown): Promise<T> {
+            const request = value as { source: ArtefactRef; target: TargetRef; firstFrame?: number; lastFrame?: number };
+            assert.equal(method, "sarga/media/preview");
+            assert.deepEqual(request.source, declared);
+            assert.deepEqual(request.target, ref);
+            assert.equal(request.firstFrame, request.lastFrame);
+            seen.push(request.firstFrame);
+            if (request.firstFrame === undefined) return media as T;
+            const preview = request.firstFrame < 0 ? outside : good;
+            return { ...media, resource: preview.uri, preview } as T;
+        },
+    }, views, Utils.joinPath(URI.parse(adapter.toString()), "out", "src", "webview", "storyboard-player.js") as vscode.Uri);
+    try {
+        const timeline = playbackTimeline(timebase, ranges);
+        assert.ok(timeline);
+        assert.equal(playbackTimeline({ ...timebase, denominator: 0 }, ranges), undefined);
+        assert.equal(playbackTimeline(timebase, [{ ...ranges[0], endExclusive: -1 }]), undefined);
+        assert.equal(playbackFrameRequest({ type: "storyboard.frame.open", request: 1, frame: 9 }, timeline), undefined);
+        await storyboard.open(board, undefined, () => "<h1>Count-in</h1>", [], false);
+        await assertWebview(local, board.title, `document.querySelector('[data-timecode]').value === '-00:00:00.083 · frame -1' &&
+            document.querySelector('[data-status]').textContent === 'Frame -1 is unavailable.'`);
+        await assertWebview(local, board.title, `(() => { document.querySelector('[data-play]').click(); return true; })()`);
+        await assertWebview(local, board.title, `document.querySelector('[data-play]').textContent === 'Play' &&
+            document.querySelector('[data-frame]').alt === 'Frame 0'`);
+        await assertWebview(local, board.title, `(() => {
+            const frame = document.querySelector('[data-frame]');
+            window.dispatchEvent(new MessageEvent('message', { data: { type: 'storyboard.frame.result', request: 1, frame: -1, uri: 'file:///archive.png' } }));
+            return frame.alt === 'Frame 0' && !frame.hidden;
+        })()`);
+        await assertWebview(local, board.title, `(() => {
+            const frame = document.querySelector('[data-frame]');
+            frame.dispatchEvent(new Event('error'));
+            return frame.hidden && document.querySelector('[data-status]').textContent.includes('could not be displayed');
+        })()`);
+        assert.deepEqual(seen, [undefined, -1, 0]);
+    } finally { views.dispose(); }
+});
+
+test("opens only the clicked target's verified dependency and source link", async () => {
+    const first = target("lighting");
+    const clicked = target("review");
+    const workspaceRoot = URI.file(directory);
+    const declaration = Utils.joinPath(workspaceRoot, "sarga.project.json");
+    const sources = Utils.joinPath(workspaceRoot, "src", "Review.sarga").toString();
+    const library: ArtefactRef = { target: first, uri: Utils.joinPath(workspaceRoot, "math.jar").toString(), identity: "verified-library-digest", format: "jar" };
+    const model = info(clicked, { dependencies: [{ coordinate: "course:math:1", kind: "jvmModule", sources, scope: "compile", binary: library }] });
+    const snapshot = project(clicked, [info(first), model]);
+    const views = new ReadOnlyViews();
+    const seen: string[] = [];
+    const detail = new VsCodeTargetDetails({
+        projectFor: async () => ({ root: clicked.workspace.root, project: snapshot, needsImport: false, diagnostics: [] }),
+    }, {
+        command: (_name, _callback) => ({ dispose() {} }),
+        async read<T>(method: string, input: unknown): Promise<T> {
+            seen.push(method);
+            if (method === "sarga/project/current") {
+                assert.deepEqual(input, clicked.workspace);
+                return snapshot as T;
+            }
+            assert.equal(method, "sarga/artefacts/open");
+            assert.deepEqual(input, { ...library, target: clicked });
+            return { ref: library, representation: "math/Curve.class", diagnostics: [] } as T;
+        },
+    }, views);
+    await writeFile(declaration.fsPath, "{}");
+    try {
+        const opening = detail.open(root, clicked);
+        await chooseQuickPickItem(local, "Inspect compiled dependency (optional)", "course:math:1");
+        await opening;
+        const evidence = editor.workspace.textDocuments.map(document => document.getText());
+        assert.ok(evidence.some(text => text.includes("Sarga target · review") && text.includes(sources) &&
+            text.includes("Compiled reference: jar · verified-library-digest") && !text.includes(": · lighting")));
+        assert.ok(evidence.some(text => text.includes("math/Curve.class")));
+        assert.deepEqual(seen, ["sarga/project/current", "sarga/artefacts/open"]);
+    } finally {
+        views.dispose();
+    }
+});
+
+test("keeps declined Gradle preparation idle and re-reviews the exact refreshed target", async () => {
+    const original = target("review");
+    const refreshed = { ...original, workspace: { ...original.workspace, revision: 2 }, graphFingerprint: "prepared-graph" };
+    const candidate = { label: "Review", target: original, requiresGradlePreparation: true, preparationFingerprint: "prepare-review" };
+    const action: ContextualAction = { id: "build.target", label: "Build Target", candidates: [candidate] };
+    const invocation: ContextualActionInvocation = { selection: { workspace: original.workspace, subject: { target: original } },
+        scope: { workspace: original.workspace }, action, candidate };
+    const ready = { ...candidate, target: refreshed, requiresGradlePreparation: false };
+    const prepared: PreparedActionContext = {
+        project: project(refreshed), target: info(refreshed), reviewRequired: true, diagnostics: [],
+        context: { scope: { workspace: refreshed.workspace }, actions: [{ ...action, candidates: [ready] }] },
+    };
+    let reply = prepared;
+    let submissions = 0;
+    const task = new VsCodeActionPreparation({
+        async run<T>(method: string, input: unknown): Promise<T> {
+            submissions++;
+            assert.equal(method, "sarga/project/prepareAction");
+            const { grant, selection } = input as { grant: ActionGrant; selection: unknown };
+            assert.deepEqual(selection, { context: invocation.selection, actionId: action.id, candidate, source: undefined });
+            assert.deepEqual({ ...grant, confirmation: undefined }, {
+                workspace: original.workspace, action: "gradle.import", trusted: true,
+                selectionFingerprint: candidate.preparationFingerprint, confirmation: undefined,
+            });
+            return reply as T;
+        },
+    });
+    const review = async (choice: "Approve" | "Cancel") => {
+        const result = task.prepare(invocation);
+        void result.catch(() => {});
+        await chooseDialogButton(local, "Prepare Gradle for Build Target?", choice);
+        return result;
+    };
+    assert.equal(await review("Cancel"), undefined);
+    assert.equal(submissions, 0);
+    reply = { ...prepared, diagnostics: [{ code: "gradle.failed", severity: "error", message: "Invalid dependency declaration." }] };
+    await assert.rejects(review("Approve"), /gradle\.failed: Invalid dependency declaration/u);
+    reply = { ...prepared, target: info({ ...refreshed, target: "lighting" }) };
+    await assert.rejects(review("Approve"), /did not return the same Sarga target/u);
+    reply = prepared;
+    const renewed = await review("Approve");
+    assert.deepEqual(renewed, { selection: { workspace: refreshed.workspace, subject: { target: refreshed } },
+        scope: prepared.context?.scope, action: prepared.context?.actions[0], candidate: ready });
+    assert.equal(submissions, 3);
+});
+
+test("forwards operation progress and cancellation over real JSON-RPC streams", async () => {
+    const inStream = new PassThrough();
+    const out = new PassThrough();
+    const client = createMessageConnection(inStream, out);
+    const server = createMessageConnection(out, inStream);
+    const cancellation = new CancellationTokenSource();
+    const output = editor.window.createOutputChannel() as unknown as vscode.LogOutputChannel;
+    const workflow = new SargaRequests(client, output);
+    const progress = new ProgressType<{ operationId: string; sequence: number; stage: string; phase: OperationPhase; diagnostics: []; outputs: []; progress: number }>();
+    let started!: () => void;
+    const begin = new Promise<void>(resolve => { started = resolve; });
+    server.onRequest("sarga/pipelines/run", async (message: { input: unknown; progressToken: string }, token) => {
+        assert.deepEqual(message.input, { stageId: "review", graphRevision: "course-4" });
+        await server.sendProgress(progress, message.progressToken, {
+            operationId: "review-7", sequence: 1, stage: "review", phase: OperationPhase.Running,
+            diagnostics: [], outputs: [], progress: 25,
+        });
+        await new Promise<void>(resolve => {
+            const subscription = token.onCancellationRequested(() => { subscription.dispose(); resolve(); });
+            started();
+        });
+        throw new ResponseError(-32800, "Cancelled the reviewed stage.");
+    });
+    server.onRequest("sarga/media/handoffPlan", () => ({ value: null, diagnostics: [] }));
+    server.onRequest("sarga/artefacts/open", () => ({
+        diagnostics: [{ code: "RECEIPT_EXPIRED", severity: "error", message: "Review the current receipt." }],
+    }));
+    client.listen();
+    server.listen();
+    try {
+        const received: string[] = [];
+        let observe!: () => void;
+        const reported = new Promise<void>(resolve => { observe = resolve; });
+        const work = workflow.run("sarga/pipelines/run", { stageId: "review", graphRevision: "course-4" },
+            "Review stage", update => { received.push(update.operationId); observe(); }, cancellation.token);
+        const refusal = assert.rejects(work, editor.CancellationError);
+        await Promise.all([begin, reported]);
+        const selected = workflow.pickOperation();
+        await chooseQuickPickItem(local, "Active Sarga operation", "Review stage");
+        assert.equal(await selected, "review-7");
+        assert.deepEqual(received, ["review-7"]);
+        cancellation.cancel();
+        await refusal;
+        assert.equal(await workflow.pickOperation(), undefined);
+        await assert.rejects(workflow.read("sarga/media/handoffPlan", {}), /Sarga server returned no result/u);
+        await assert.rejects(workflow.read("sarga/artefacts/open", {}), /RECEIPT_EXPIRED: Review the current receipt/u);
+        await assert.rejects(workflow.read("sarga/pipelines/missing", {}), /Unhandled method/u);
+    } finally {
+        cancellation.dispose();
+        client.dispose();
+        server.dispose();
+        inStream.destroy();
+        out.destroy();
+    }
+});
+
+test("refuses untrusted, stale or unavailable Gradle choices before forwarding a prepared action", async () => {
+    const ref = target("course");
+    const sourceFile = Utils.joinPath(URI.file(directory), "Course.sarga");
+    const source = { uri: sourceFile.toString(), revision: 1, range: { start: 5, end: 14 } };
+    const candidate = { label: "Course", target: ref, requiresGradlePreparation: true, preparationFingerprint: "prepare-course" };
+    const action = { id: "build.target", label: "Build Course", candidates: [candidate] };
+    const standalone = { id: "project.resolve-dependencies", label: "Resolve Gradle dependencies", candidates: [candidate] };
+    const selection = { workspace: ref.workspace, subject: { resource: sourceFile.toString() } };
+    const invocation = { selection, scope: { workspace: ref.workspace, source }, candidate, action };
+    const next = { ...ref, workspace: { ...ref.workspace, revision: 2 } };
+    const problem = { code: "gradle.unavailable", severity: "error" as const, message: "Selected profile is unavailable." };
+    const live = { ...candidate, target: next, requiresGradlePreparation: false };
+    const available = { ...live, label: "Development" };
+    const missing = { ...live, label: "Shipping", diagnostic: problem };
+    const refreshed = { scope: { workspace: next.workspace, source }, actions: [{ ...action, candidates: [available, missing] }] };
+    const ready = { target: info(next), context: refreshed, project: project(next), diagnostics: [], reviewRequired: true };
+    let response: PreparedActionContext = ready;
+    let requests = 0;
+    const preparation = new VsCodeActionPreparation({
+        async run<T>(_method: string, input: unknown): Promise<T> {
+            requests++;
+            const { selection: pin } = input as { selection: { context: ActionContextSelection; source: typeof source } };
+            assert.deepEqual(pin.context, selection);
+            assert.deepEqual(pin.source, source);
+            return response as T;
+        },
+    });
+    const review = async (label?: string) => {
+        const prepared = preparation.prepare(invocation);
+        void prepared.catch(() => {});
+        await assertDialog(local, "Prepare Gradle for Build Course?", "Course.sarga · 5–14");
+        await chooseDialogButton(local, "Prepare Gradle for Build Course?", "Approve");
+        if (label) await chooseQuickPickItem(local, "Review Build Course", label);
+        return prepared;
+    };
+    const alreadyCurrent = { ...invocation, candidate: live };
+    assert.equal(await preparation.prepare(alreadyCurrent), alreadyCurrent);
+    await assert.rejects(preparation.prepare({ ...invocation, action: standalone, candidate: undefined }), /Select the target/u);
+    await assert.rejects(preparation.prepare({ ...invocation, candidate: { ...candidate, preparationFingerprint: undefined } }), /fingerprint/u);
+    editor.workspace.isTrusted = false;
+    await assert.rejects(preparation.prepare(invocation), /Trust the workspace/u);
+    editor.workspace.isTrusted = true;
+    assert.equal(requests, 0);
+    await preparation.prepare({ ...invocation, action: standalone, candidate: live });
+    await assertWorkbenchNotification(local, "Gradle dependencies are current");
+    assert.equal(requests, 0);
+
+    response = { ...ready, reviewRequired: false };
+    await assert.rejects(review(), /review this target after Gradle preparation/u);
+    response = { ...ready, context: { ...refreshed, actions: [{ ...action, diagnostic: problem }] } };
+    await assert.rejects(review(), /gradle\.unavailable/u);
+    response = { ...ready, context: { ...refreshed, actions: [{ ...action, candidates: [{ ...available, target: ref }] }] } };
+    await assert.rejects(review(), /no current choice/u);
+    response = ready;
+    await assert.rejects(review("Shipping"), /Selected profile is unavailable/u);
+    assert.deepEqual((await review("Development"))?.candidate, available);
+    const resolve = preparation.prepare({ ...invocation, action: standalone });
+    await chooseDialogButton(local, "Resolve Gradle dependencies for the selected target?", "Approve");
+    assert.equal(await resolve, undefined);
+    await assertWorkbenchNotification(local, "Resolved Gradle dependencies");
+    assert.equal(requests, 6);
+});
+
+test("reopens a named run on the same destination and requires a new review after its source moves", async () => {
+    const ref = target("course");
+    const file = Utils.joinPath(URI.file(directory), "Course.sarga");
+    const authored = "package example\nfun arrival() = 1\n";
+    await writeFile(file.fsPath, authored);
+    const document = await editor.workspace.openTextDocument(file);
+    const caret = document.positionAt(authored.indexOf("arrival"));
+    await editor.window.showTextDocument(document, { selection: new editor.Range(caret, caret) });
+    const build: BuildAction = {
+        id: "unreal-package-course", variant: "development", roles: ["editor"],
+        platform: "macos", architecture: "arm64", profile: "desktop", toolchain: "verified-unreal-editor",
+        inputRevision: "build-input-12", stages: ["package"], prerequisites: [], selectionFingerprint: "build-review-12",
+    };
+    const destination: RunDestination = {
+        id: "desktop-packaged", kind: "native", platform: "macos", architecture: "arm64", version: "5.8",
+        capabilities: { revision: "desktop-12", available: ["run"], unavailable: {} },
+        launchFormats: ["sarga.artifact.uri"], readiness: [], acceptsArguments: true, prerequisites: [],
+    };
+    const choice = { label: "Course", target: ref, entryId: ":course-play", role: "editor", buildAction: build, requiresGradlePreparation: false };
+    const result: ActionContextResult = { scope: { workspace: ref.workspace },
+        actions: [{ id: "game.run", label: "Run Game", candidates: [choice] }] };
+    const launched: { launch: PreparedEntryLaunch; args?: readonly string[] }[] = [];
+    const configurations = new VsCodeRunConfigurations(context.workspaceState, {
+        async read<T>(method: string, value: unknown): Promise<T> {
+            assert.equal(method, "sarga/actions/context");
+            const selection = value as ActionContextSelection;
+            assert.deepEqual(selection.workspace, ref.workspace);
+            assert.ok("source" in selection.subject);
+            assert.equal(selection.subject.source.uri, file.toString());
+            return result as T;
+        },
+        command: (name, callback) => editor.commands.registerCommand(name, callback),
+    }, {
+        projectFor: async () => ({ root: ref.workspace.root, project: project(ref), diagnostics: [], needsImport: false }),
+    }, {
+        prepare: async invocation => invocation,
+    }, {
+        prepareEntry: async (invocation, debug, preferences) => {
+            assert.equal(debug, false);
+            assert.equal(invocation.candidate?.entryId, ":course-play");
+            if (preferences?.destinationId) assert.equal(preferences.destinationId, destination.id);
+            return { invocation, target: ref, inputs: { entry: ":course-play", role: "editor" }, destination, action: build };
+        },
+        launchEntry: async (launch, debug, args) => { assert.equal(debug, false); launched.push({ launch, args }); },
+        reviewedDebugConfiguration: () => undefined,
+        pickDebugStartup: async () => undefined,
+    });
+    const bindings = configurations.bind();
+    try {
+        const save = editor.commands.executeCommand("sarga.saveRunConfiguration");
+        void save.catch(() => {});
+        await chooseQuickPickItem(local, "Sarga Run and Debug Entry", "Run :course-play · : · course · development · editor · macos / arm64 / desktop");
+        await fillInputBox(local, "Sarga Launch Arguments", '["-log","-SaveDir=Course Saves"]');
+        await acceptPrompt();
+        await fillInputBox(local, "Save Sarga Run Configuration", "Morning Course");
+        await acceptPrompt();
+        await save;
+        const [saved] = context.workspaceState.get<readonly SavedRunConfiguration[]>("sarga.savedRunConfigurations", []);
+        assert.ok(saved);
+        assert.equal(saved.destinationId, "desktop-packaged");
+        assert.deepEqual(saved.arguments, ["-log", "-SaveDir=Course Saves"]);
+        assert.equal(launched.length, 0);
+
+        await editor.commands.executeCommand("workbench.action.closeActiveEditor");
+        await writeFile(file.fsPath, "// new line before the entry\n" + authored);
+        for (const decision of ["Cancel", "Continue"]) {
+            const opening = editor.commands.executeCommand("sarga.runSavedConfiguration");
+            void opening.catch(() => {});
+            await chooseQuickPickItem(local, "Saved Sarga Run Configurations", "Morning Course");
+            await chooseDialogButton(local, "Review changes to “Morning Course”?", decision);
+            await opening;
+            assert.equal(launched.length, decision === "Continue" ? 1 : 0);
+        }
+        assert.equal(launched[0].launch.destination.id, saved.destinationId);
+        assert.deepEqual(launched[0].args, saved.arguments);
+        const invocation = launched[0].launch.invocation.selection.subject;
+        assert.ok("source" in invocation);
+        assert.equal(invocation.source.range.start, authored.indexOf("arrival") + "// new line before the entry\n".length);
+    } finally {
+        bindings.forEach(item => item.dispose());
+    }
+});
+
+test("cancels the contextual picker on caret movement and refuses a changed resource choice", async () => {
+    const ref = target("course");
+    const sourcePath = Utils.joinPath(URI.file(directory), "Open.sarga");
+    const clicked = Utils.joinPath(URI.file(directory), "Clicked.sarga");
+    await writeFile(sourcePath.fsPath, "fun openSource() = 1\n");
+    await writeFile(clicked.fsPath, "fun clickedSource() = 2\n");
+    const doc = await editor.workspace.openTextDocument(sourcePath);
+    await editor.window.showTextDocument(doc);
+    const projects = new Emitter<ProjectChange>();
+    let label = "Published target";
+    const handedOff: ContextualActionInvocation[] = [];
+    const selections: ActionContextSelection[] = [];
+    const actions = new VsCodeContextualActions({
+        projectFor: async () => ({ root: ref.workspace.root, project: project(ref), diagnostics: [], needsImport: false }),
+        onProjectChanged: projects.event,
+    }, {
+        command: (name, callback) => editor.commands.registerCommand(name, callback),
+        async read<T>(method: string, value: unknown): Promise<T> {
+            assert.equal(method, "sarga/actions/context");
+            selections.push(value as ActionContextSelection);
+            return { scope: { workspace: ref.workspace }, actions: [{ id: "build.target", label: "Build Target",
+                candidates: [{ label, target: ref, requiresGradlePreparation: false }] }] } as T;
+        },
+    }, new Map([["build.target", async invocation => { handedOff.push(invocation); }]]),
+        () => undefined, async () => undefined, { prepare: async invocation => invocation });
+    const bindings = actions.bind();
+    try {
+        const opening = editor.commands.executeCommand("sarga.actions");
+        void opening.catch(() => {});
+        await assertQuickPickActions(local, "Sarga Actions", ["Build Target"]);
+        const moved = new editor.Position(0, 5);
+        editor.selectRange(new editor.Range(moved, moved));
+        await opening;
+        assert.equal(handedOff.length, 0);
+        assert.ok("source" in selections[0].subject);
+
+        const outOfDate = editor.commands.executeCommand("sarga.resourceActions", clicked);
+        void outOfDate.catch(() => {});
+        await assertQuickPickActions(local, "Sarga Actions", ["Build Target"]);
+        label = "Changed target";
+        await chooseQuickPickItem(local, "Sarga Actions", "Build Target");
+        await outOfDate;
+        await assertWorkbenchNotification(local, "The Sarga selection changed.");
+        assert.equal(handedOff.length, 0);
+        assert.deepEqual(selections.slice(1).map(item => item.subject),
+            [{ resource: clicked.toString() }, { resource: clicked.toString() }]);
+    } finally {
+        bindings.forEach(item => item.dispose());
+        actions.dispose();
+        projects.dispose();
+    }
+});
+
+test("keeps native Run and Debug entries scoped and rechecks saved launch settings", async () => {
+    const ref = target("course");
+    const text = "fun beacon() = 1\n";
+    const uri = Utils.joinPath(URI.file(directory), "Beacon.sarga");
+    const other = Utils.joinPath(URI.file(directory), "OtherStudio");
+    await mkdir(other.fsPath);
+    await writeFile(uri.fsPath, text);
+    const doc = await editor.workspace.openTextDocument(uri);
+    await editor.window.showTextDocument(doc);
+    const [studio] = editor.workspace.workspaceFolders as unknown as vscode.WorkspaceFolder[];
+    const build: BuildAction = {
+        id: "unreal-package-course", variant: "development", roles: ["editor"], platform: "macos", architecture: "arm64",
+        profile: "desktop", toolchain: "verified-unreal-editor", inputRevision: "beacon-1", stages: ["package"], prerequisites: [],
+        selectionFingerprint: "beacon-package-review",
+    };
+    const destination: RunDestination = {
+        id: "desktop-packaged", kind: "native", platform: "macos", architecture: "arm64", version: "5.8",
+        capabilities: { revision: "desktop-12", available: ["run", "debug"], unavailable: {} },
+        launchFormats: ["sarga.artifact.uri"], readiness: [], acceptsArguments: true, prerequisites: [],
+    };
+    const entry = { label: "Beacon", target: ref, entryId: ":beacon", role: "editor", buildAction: build, requiresGradlePreparation: false };
+    let catalogue: readonly ContextualAction[] = [
+        { id: "game.run", label: "Run Game", candidates: [entry] },
+        { id: "game.debug", label: "Debug Game", candidates: [entry] },
+    ];
+    let selectedDestination = destination;
+    let selectedAction = build;
+    let debugStartup: "debug.attach" | undefined = "debug.attach";
+    let prepared = true;
+    let sourceAvailable = true;
+    let targetAvailable = true;
+    let cancelRead = false;
+    const cancellation = new CancellationTokenSource();
+    const launches: { destination: string; debug: boolean; args: readonly string[]; startup?: string }[] = [];
+    const requests: ActionContextSelection[] = [];
+    const approvedNative = { type: "sarga", request: "attach", name: "Reviewed DAP request", sargaApproval: "approved" };
+    const settings = new VsCodeRunConfigurations(context.workspaceState, {
+        command: (name, callback) => editor.commands.registerCommand(name, callback),
+        async read<T>(method: string, value: unknown): Promise<T> {
+            assert.equal(method, "sarga/actions/context");
+            requests.push(value as ActionContextSelection);
+            if (cancelRead) cancellation.cancel();
+            return { scope: { workspace: ref.workspace }, actions: catalogue } as T;
+        },
+    }, {
+        projectFor: async resource => resource.fsPath === other.fsPath || (!sourceAvailable && resource.fsPath === uri.fsPath)
+            ? undefined
+            : { root: ref.workspace.root, project: project(ref, targetAvailable ? [info(ref)] : []), diagnostics: [], needsImport: false },
+    }, { prepare: async invocation => prepared ? invocation : undefined }, {
+        async prepareEntry(invocation, _debug, preferences) {
+            if (preferences?.destinationId) assert.equal(preferences.destinationId, destination.id);
+            return { invocation, target: ref, inputs: { entry: ":beacon", role: "editor" }, destination: selectedDestination, action: selectedAction };
+        },
+        async launchEntry(launch, debug, args = [], startup) {
+            launches.push({ destination: launch.destination.id, debug, args, startup });
+        },
+        reviewedDebugConfiguration: configuration => configuration === approvedNative ? approvedNative : undefined,
+        pickDebugStartup: async () => debugStartup ? { label: "Attach after startup", action: debugStartup } : undefined,
+    });
+    const bindings = settings.bind();
+    const execute = (command: string) => {
+        const operation = editor.commands.executeCommand(command);
+        void operation.catch(() => {});
+        return operation;
+    };
+    const label = "Debug :beacon · : · course · development · editor · macos / arm64 / desktop";
+    try {
+        const base = { type: "sarga", request: "launch", name: "Native Sarga" };
+        editor.workspace.isTrusted = false;
+        assert.deepEqual(await settings.provideDebugConfigurations(studio), []);
+        assert.equal(settings.resolveDebugConfiguration(studio, base), undefined);
+        await assert.rejects(execute("sarga.debugEntry"), /Trust the workspace/u);
+        editor.workspace.isTrusted = true;
+        assert.equal(settings.resolveDebugConfiguration(studio, approvedNative), approvedNative);
+        assert.equal(settings.resolveDebugConfiguration(studio, { ...approvedNative }), undefined);
+        await assertWorkbenchNotification(local, "Start debugging from a reviewed Sarga Run and Debug selection");
+        assert.equal(settings.resolveDebugConfiguration(studio, { ...base, sargaSavedConfiguration: "not-saved" }), undefined);
+        await assertWorkbenchNotification(local, "in its owning workspace");
+        await execute("sarga.runSavedConfiguration");
+        await assertWorkbenchNotification(local, "Save a Sarga run configuration to see it here");
+        cancelRead = true;
+        assert.deepEqual(await settings.provideDebugConfigurations(studio, cancellation.token), []);
+        cancelRead = false;
+        assert.equal(settings.resolveDebugConfiguration(studio, base, cancellation.token), undefined);
+        const offered = (await settings.provideDebugConfigurations(studio)).find(configuration => configuration.name === label);
+        assert.ok(offered);
+        assert.equal(settings.resolveDebugConfiguration(studio, { ...offered, noDebug: true }), undefined);
+        await fillInputBox(local, "Sarga Launch Arguments", '{"invalid":true}');
+        await assertInputValidation(local, "Sarga Launch Arguments", "Enter a JSON array of strings.");
+        await dismissQuickInput(local, "Sarga Launch Arguments");
+        assert.equal(launches.length, 0);
+
+        assert.equal(settings.resolveDebugConfiguration(studio, offered), undefined);
+        await fillInputBox(local, "Sarga Launch Arguments", '["-SaveDir=Beacon Saves"]');
+        await acceptPrompt();
+        await until(() => launches.length === 1 ? true : undefined, "native debug launch");
+        assert.deepEqual(launches[0], { debug: true, destination: destination.id, args: ["-SaveDir=Beacon Saves"], startup: undefined });
+
+        selectedDestination = { ...destination, acceptsArguments: false };
+        debugStartup = undefined;
+        const noStartup = execute("sarga.saveRunConfiguration");
+        await chooseQuickPickItem(local, "Sarga Run and Debug Entry", label);
+        await noStartup;
+        assert.deepEqual(context.workspaceState.get("sarga.savedRunConfigurations", []), []);
+        debugStartup = "debug.attach";
+        selectedDestination = destination;
+        const save = async (choice?: "Replace" | "Cancel") => {
+            const command = execute("sarga.saveRunConfiguration");
+            await chooseQuickPickItem(local, "Sarga Run and Debug Entry", label);
+            await fillInputBox(local, "Sarga Launch Arguments", '["-log"]');
+            await acceptPrompt();
+            await fillInputBox(local, "Save Sarga Run Configuration", " Evening Beacon ");
+            await acceptPrompt();
+            if (choice) await chooseDialogButton(local, "Replace Sarga configuration “Evening Beacon”?", choice);
+            await command;
+        };
+        await save();
+        const [record] = context.workspaceState.get<readonly SavedRunConfiguration[]>("sarga.savedRunConfigurations", []);
+        assert.equal(record.name, "Evening Beacon");
+        assert.equal(record.debugStartup, "debug.attach");
+        await save("Cancel");
+        assert.deepEqual(context.workspaceState.get("sarga.savedRunConfigurations", []), [record]);
+        await save("Replace");
+        const [replacement] = context.workspaceState.get<readonly SavedRunConfiguration[]>("sarga.savedRunConfigurations", []);
+        assert.equal(replacement.id, record.id);
+
+        const saved = (await settings.provideDebugConfigurations(studio)).find(configuration => configuration.name === record.name);
+        assert.ok(saved);
+        assert.equal(settings.resolveDebugConfiguration(studio, saved), undefined);
+        await until(() => launches.length === 2 ? true : undefined, "saved debug launch");
+        assert.deepEqual(launches[1], { debug: true, destination: destination.id, args: ["-log"], startup: "debug.attach" });
+        const reopen = async (message: RegExp) => {
+            const command = assert.rejects(execute("sarga.runSavedConfiguration"), message);
+            await chooseQuickPickItem(local, "Saved Sarga Run Configurations", "Evening Beacon");
+            await command;
+        };
+        selectedDestination = { ...destination, acceptsArguments: false };
+        await reopen(/no longer accepts the saved launch arguments/u);
+        selectedDestination = destination;
+        selectedAction = { ...build, variant: "shipping" };
+        await reopen(/saved build action or variant is no longer available/u);
+        selectedAction = build;
+        targetAvailable = false;
+        await reopen(/saved Sarga target is no longer available/u);
+        targetAvailable = true;
+        sourceAvailable = false;
+        await reopen(/authored entry no longer belongs/u);
+        sourceAvailable = true;
+        catalogue = [];
+        await reopen(/could not identify the same eligible entry/u);
+        await execute("sarga.runEntry");
+        await assertWorkbenchNotification(local, "Select a runnable Sarga entry or an eligible game target");
+        catalogue = [
+            { id: "game.run", label: "Run Game", candidates: [entry] },
+            { id: "game.debug", label: "Debug Game", candidates: [entry] },
+        ];
+        prepared = false;
+        await execute("sarga.debugEntry");
+        const unprepared = execute("sarga.runSavedConfiguration");
+        await chooseQuickPickItem(local, "Saved Sarga Run Configurations", "Evening Beacon");
+        await unprepared;
+        prepared = true;
+        assert.equal(launches.length, 2);
+
+        doc.apply([new editor.TextEdit(new editor.Range(0, 0, 0, 0), "// in progress\n")]);
+        await reopen(/Save the Sarga source before running/u);
+        await editor.commands.executeCommand("workbench.action.closeActiveEditor");
+        await writeFile(uri.fsPath, "fun otherBeacon() = 0\n");
+        await reopen(/authored selection changed/u);
+        const earlier = await editor.workspace.openTextDocument(uri);
+        await editor.window.showTextDocument(earlier);
+        await editor.commands.executeCommand("workbench.action.closeActiveEditor");
+        await writeFile(uri.fsPath, text);
+        assert.equal(settings.resolveDebugConfiguration(studio, offered), undefined);
+        await assertWorkbenchNotification(local, "temporary Sarga entry expired");
+        const [savedWithoutEditor, targetEntry] = await settings.provideDebugConfigurations(studio);
+        assert.equal(savedWithoutEditor.name, record.name);
+        assert.ok(targetEntry);
+        assert.deepEqual(requests.at(-1)?.subject, { target: ref });
+        selectedDestination = { ...destination, acceptsArguments: false };
+        assert.equal(settings.resolveDebugConfiguration(studio, { ...base, noDebug: true }), undefined);
+        await until(() => launches.length === 3 ? true : undefined, "bare native Run configuration");
+        assert.deepEqual(launches[2], { debug: false, destination: destination.id, args: [], startup: undefined });
+        editor.setFolders([other, URI.file(directory)]);
+        await execute("sarga.runEntry");
+        assert.equal(launches.length, 3);
+        editor.setFolders([other]);
+        const [otherFolder] = editor.workspace.workspaceFolders as unknown as vscode.WorkspaceFolder[];
+        assert.deepEqual(await settings.provideDebugConfigurations(otherFolder), []);
+        assert.equal(settings.resolveDebugConfiguration(otherFolder, targetEntry), undefined);
+        await reopen(/Open the workspace that owns this Sarga configuration/u);
+        assert.equal(launches.length, 3);
+    } finally {
+        bindings.forEach(item => item.dispose());
+        cancellation.dispose();
+    }
+});
+
+test("requires a fresh version and an explicit choice before applying multi-file source edits", async () => {
+    const main = Utils.joinPath(URI.file(directory), "Course.sarga");
+    const supporting = Utils.joinPath(URI.file(directory), "Support.sarga");
+    await writeFile(main.fsPath, "val beacon = 1\n");
+    await writeFile(supporting.fsPath, "val saved = beacon\n");
+    const first = await editor.workspace.openTextDocument(main);
+    const second = await editor.workspace.openTextDocument(supporting);
+    const edit = (document: typeof first, line: number, start: number, end: number) => ({
+        textDocument: { uri: document.uri.toString(), version: document.version },
+        edits: [{ range: { start: { line, character: start }, end: { line, character: end } }, newText: "checkpoint" }],
+    });
+    const documentChanges = [edit(first, 0, 4, 10), edit(second, 0, 12, 18)];
+    assert.throws(() => VsCodeEditReview.from({ changes: { [main.toString()]: documentChanges[0].edits } }), /without document versions/u);
+    assert.throws(() => VsCodeEditReview.from({ documentChanges: [edit(first, 0, 4, 500)] }), /selected Sarga source changed/u);
+    assert.throws(() => VsCodeEditReview.from({ documentChanges: [documentChanges[0], documentChanges[0]] }), /selected Sarga source changed/u);
+    const review = VsCodeEditReview.from({ documentChanges });
+    const cancelled = review.approve("Rename Sarga Symbol");
+    await assertDialog(local, "Review Rename Sarga Symbol", "Before: beacon");
+    await chooseDialogButton(local, "Review Rename Sarga Symbol", "Cancel");
+    assert.equal(await cancelled, false);
+    const approved = review.approve("Rename Sarga Symbol");
+    await chooseDialogButton(local, "Review Rename Sarga Symbol", "Apply");
+    assert.equal(await approved, true);
+    const result = review.workspaceEdit();
+    assert.deepEqual([result.get(main as vscode.Uri)[0].newText, result.get(supporting as vscode.Uri)[0].newText],
+        ["checkpoint", "checkpoint"]);
+    await editor.window.showTextDocument(second);
+    await editor.commands.executeCommand("workbench.action.closeActiveEditor");
+    assert.throws(() => review.workspaceEdit(), /selected Sarga source changed/u);
+    assert.equal(first.getText(), "val beacon = 1\n");
+});
+
+test("dispatches native source commands and rejects an edit when its review loses the source revision", async () => {
+    const ref = target("course");
+    const uri = Utils.joinPath(URI.file(directory), "Lighting.sarga");
+    const text = "import java.io.File\nval beacon = 1\n";
+    await writeFile(uri.fsPath, text);
+    const document = await editor.workspace.openTextDocument(uri);
+    await editor.window.showTextDocument(document);
+    const edit = { documentChanges: [{ textDocument: { uri: uri.toString(), version: document.version },
+        edits: [{ range: { start: { line: 0, character: 0 }, end: { line: 1, character: 0 } }, newText: "" }] }] };
+    const rejected = { code: "SARGA_CONTEXT_STALE", severity: "error", message: "The active target revision has changed." };
+    const modes = new Map([
+        ["definition", "editor.action.revealDefinition"], ["references", "editor.action.goToReferences"],
+        ["call-hierarchy", "editor.showCallHierarchy"], ["formatDocument", "editor.action.formatDocument"],
+        ["formatSelection", "editor.action.formatSelection"],
+    ]);
+    const native: string[] = [];
+    const bindings = [...modes.values()].map(name => editor.commands.registerCommand(name, () => { native.push(name); }));
+    let responses: unknown[] = [];
+    let read = 0;
+    const requests = new VsCodeSourceActions({
+        async read<T>(method: string, value: unknown): Promise<T> {
+            assert.ok(["sarga/authoring/editContext", "sarga/authoring/editPreview"].includes(method));
+            const input = value as { uri: string; version: number; target: TargetRef };
+            assert.equal(input.uri, uri.toString());
+            assert.equal(input.version, document.version);
+            assert.deepEqual(input.target, ref);
+            assert.notEqual(responses.length, 0, "The action sent an unexpected SDK request.");
+            read++;
+            return responses.shift() as T;
+        },
+    }, { projectFor: async () => ({ root: ref.workspace.root, needsImport: false, diagnostics: [], project: project(ref) }) });
+    const handlers = new Map(requests.handlers());
+    const source = (end: number) => ({ uri: uri.toString(), version: document.version, range: { start: 0, end } });
+    const invoke = async (id: string, end = 0, selected: TargetRef | null = ref) => handlers.get(id)!({
+        selection: { subject: { source: source(end) }, workspace: ref.workspace }, scope: {},
+        action: { id, label: id, candidates: [] },
+        candidate: selected ? { target: selected, label: "Course", requiresGradlePreparation: false } : undefined,
+    });
+    const preview = { edit, diagnostics: [], revision: "preview-lighting-1" };
+    try {
+        await invoke("source.definition");
+        await invoke("source.references");
+        await invoke("source.call-hierarchy");
+        await invoke("source.format");
+        editor.selectRange(new editor.Range(0, 0, 0, 6));
+        await assert.rejects(invoke("source.format"), /selected Sarga source changed/u);
+        await invoke("source.format", 6);
+        assert.deepEqual(native, [...modes.values()]);
+        assert.equal(read, 0);
+
+        await assert.rejects(invoke("source.organize-imports", 6, null), /Select the active Sarga target/u);
+        responses = [{ edit, diagnostics: [rejected] }];
+        await assert.rejects(invoke("source.organize-imports", 6), /SARGA_CONTEXT_STALE/u);
+        responses = [{ ...preview, revision: undefined }];
+        const missing = assert.rejects(invoke("source.organize-imports", 6), /selected Sarga source changed/u);
+        await chooseDialogButton(local, "Review source.organize-imports", "Apply");
+        await missing;
+        responses = [preview, { ...preview, revision: "different-preview" }];
+        const changed = assert.rejects(invoke("source.organize-imports", 6), /selected Sarga source changed/u);
+        await chooseDialogButton(local, "Review source.organize-imports", "Apply");
+        await changed;
+        assert.equal(document.getText(), text);
+
+        const cancelled = invoke("source.extract", 6);
+        await dismissQuickInput(local, "Extract Sarga Declaration");
+        await cancelled;
+        const unnamed = invoke("source.extract", 6);
+        await chooseQuickPickItem(local, "Extract Sarga Declaration", "Function");
+        await fillInputBox(local, "Name the extracted function", "  ");
+        await assertInputValidation(local, "Name the extracted function", "Enter a declaration name.");
+        await dismissQuickInput(local, "Name the extracted function");
+        await unnamed;
+        responses = [{ candidates: [] }];
+        await assert.rejects(invoke("source.inline", 6), /Select a Sarga symbol/u);
+        responses = [{ symbol: { symbolId: "beacon" }, candidates: [] }];
+        const noUsage = invoke("source.inline", 6);
+        await dismissQuickInput(local, "Inline Sarga Symbol");
+        await noUsage;
+        responses = [{ candidates: [] }];
+        await assert.rejects(invoke("source.generate-members", 6), /no members to generate/u);
+        responses = [{ candidates: [{ kind: "generateMembers", label: "place Beacon", id: "place", symbolId: "First" },
+            { kind: "generateMembers", label: "light Beacon", id: "light", symbolId: "Second" }] }];
+        const mismatched = assert.rejects(invoke("source.generate-members", 6), /members of one Sarga type/u);
+        await chooseQuickPickItem(local, "Generate Sarga Members", "place Beacon", true);
+        await chooseQuickPickItem(local, "Generate Sarga Members", "light Beacon", true);
+        await acceptPrompt();
+        await mismatched;
+        responses = [{ symbol: { symbolId: "beacon" }, candidates: [] }];
+        await assert.rejects(invoke("source.move", 6), /Open a destination file/u);
+        responses = [preview];
+        const edited = assert.rejects(invoke("source.organize-imports", 6), /selected Sarga source changed/u);
+        await assertDialog(local, "Review source.organize-imports", "import java.io.File");
+        document.apply([new editor.TextEdit(new editor.Range(1, 0, 1, 0), "// a fresh unsaved edit\n")]);
+        await chooseDialogButton(local, "Review source.organize-imports", "Apply");
+        await edited;
+        assert.match(document.getText(), /^import java\.io\.File/u);
+        assert.equal(responses.length, 0);
+    } finally { bindings.forEach(item => item.dispose()); }
+});
+
+test("resolves tree, pipeline, operation and debugger actions from their exact selected resources", async () => {
+    const ref = target("course");
+    const workspace = ref.workspace;
+    const module = Utils.joinPath(URI.file(directory), "lighting");
+    const sourceFile = Utils.joinPath(module, "Lighting.sarga");
+    const pipeline = Utils.joinPath(module, "scenes.yml");
+    const yaml = "stages:\n  preview:\n    task: ':preview'\n";
+    await mkdir(module.fsPath);
+    await Promise.all([writeFile(sourceFile.fsPath, "fun lighting() = 1\n"), writeFile(pipeline.fsPath, yaml)]);
+    const model = { ...project(ref), declaredModules: { ":lighting": module.toString() } };
+    const events = new Emitter<ProjectChange>();
+    const received: ActionContextSelection[] = [];
+    const dispatched: ContextualActionInvocation[] = [];
+    const archive: ArtefactRef = { target: ref, uri: Utils.joinPath(module, "course.unreal").toString(),
+        identity: "course-archive", receiptId: "course-receipt", format: "sarga.unreal.package" };
+    const debugged: RunRef = { id: "lighting-test", entryId: ":beacon", role: "editor", processId: "3094", destinationId: "desktop-packaged", build: archive };
+    let activeDebug: RunRef | undefined;
+    let operationId: string | undefined;
+    let next: (selection: ActionContextSelection) => ActionContextResult = selection => ({ scope: { workspace: selection.workspace }, actions: [] });
+    const handlers = new Map([
+        "results.project", "storyboard.gallery", "build.target", "pipeline.inspect", "source.definition", "operation.cancel", "run.inspect",
+    ].map(id => [id, async (invocation: ContextualActionInvocation) => { dispatched.push(invocation); }] as const));
+    const actions = new VsCodeContextualActions({
+        projectFor: async resource => resource.fsPath === directory || resource.fsPath.startsWith(directory + sep)
+            ? { root: workspace.root, project: model, diagnostics: [], needsImport: false } : undefined,
+        onProjectChanged: events.event,
+    }, {
+        command: (name, callback) => editor.commands.registerCommand(name, callback),
+        async read<T>(method: string, value: unknown): Promise<T> {
+            assert.equal(method, "sarga/actions/context");
+            const selection = value as ActionContextSelection;
+            received.push(selection);
+            return next(selection) as T;
+        },
+    }, handlers, () => activeDebug, async () => operationId, { prepare: async invocation => invocation });
+    const bindings = actions.bind();
+    const invoke = (command: string, location?: unknown) => {
+        const running = editor.commands.executeCommand(command, location);
+        void running.catch(() => {});
+        return running;
+    };
+    const select = async (command: string, location: unknown, label: string, candidate?: string) => {
+        const running = invoke(command, location);
+        await chooseQuickPickItem(local, "Sarga Actions", label);
+        if (candidate) await chooseQuickPickItem(local, label, candidate);
+        await running;
+    };
+    const choice = (label: string, target?: TargetRef): ContextualActionCandidate =>
+        ({ label, target, requiresGradlePreparation: false });
+    const scope = { workspace };
+    try {
+        const rootItem = new ProjectTreeItem("project", "course", "Course", { root: workspace.root });
+        const moduleItem = new ProjectTreeItem("module", "lighting", "Lighting", { root: workspace.root, module: ":lighting" });
+        const removedItem = new ProjectTreeItem("module", "retired", "Retired", { root: workspace.root, module: ":retired" });
+        const elsewhere = new ProjectTreeItem("project", "other", "Other", { root: "file:///unopened-sarga-project/" });
+        const readOnly = new ProjectTreeItem("entry", "notice", "No runs", { root: workspace.root, entry: { id: "notice", label: "No runs" } });
+        await invoke("sarga.resourceActions", "wrong selection");
+        await invoke("sarga.resourceActions", readOnly);
+        await invoke("sarga.operationActions");
+        await invoke("sarga.debugActions");
+        assert.equal(received.length, 0);
+        await assert.rejects(invoke("sarga.resourceActions", removedItem), /no longer available/u);
+        await assert.rejects(invoke("sarga.resourceActions", elsewhere), /current Sarga project/u);
+        await assert.rejects(invoke("sarga.pipelineSourceActions", URI.parse("https://example.invalid/scenes.yml")), /saved Sarga or YAML/u);
+        await invoke("sarga.resourceActions", moduleItem);
+        assert.deepEqual(received.at(-1), { workspace, subject: { resource: module.toString() } });
+        await assertWorkbenchNotification(local, "No Sarga actions apply to this selection");
+
+        const candidates = [choice("Course target", ref), choice("Lighting target", { ...ref, target: "lighting" })];
+        next = () => ({ scope: { workspace, resource: workspace.root }, actions: [
+            { id: "results.project", label: "Project Results", candidates },
+            { id: "storyboard.gallery", label: "Storyboard Gallery", candidates },
+        ] });
+        await select("sarga.resourceActions", rootItem, "Project Results");
+        await select("sarga.resourceActions", rootItem, "Storyboard Gallery");
+        assert.deepEqual(dispatched.map(item => [item.action.id, item.candidate]), [["results.project", undefined], ["storyboard.gallery", undefined]]);
+
+        const targetItem = new ProjectTreeItem("target", "course", "Course", { root: workspace.root, target: ref });
+        const diagnostic = { code: "MISSING_PROFILE", message: "Verify the lighting toolchain", severity: "error" as const };
+        const withCandidates = (diagnose: boolean) => ({ scope, actions: [{
+            id: "build.target", label: "Build Target", candidates: [candidates[0], { ...candidates[1], diagnostic: diagnose ? diagnostic : undefined }],
+        }] });
+        next = () => withCandidates(false);
+        const cancelled = invoke("sarga.resourceActions", targetItem);
+        await chooseQuickPickItem(local, "Sarga Actions", "Build Target");
+        await dismissQuickInput(local, "Build Target");
+        await cancelled;
+        assert.equal(dispatched.length, 2);
+        let refreshes = 0;
+        next = () => withCandidates(++refreshes === 2);
+        await select("sarga.resourceActions", targetItem, "Build Target", "Lighting target");
+        await assertWorkbenchNotification(local, "MISSING_PROFILE: Verify the lighting toolchain");
+        assert.equal(dispatched.length, 2);
+        next = () => withCandidates(false);
+        await select("sarga.resourceActions", targetItem, "Build Target", "Lighting target");
+        assert.deepEqual(dispatched.at(-1)?.selection.subject, { target: ref });
+        assert.equal(dispatched.at(-1)?.candidate?.target?.target, "lighting");
+
+        const document = await editor.workspace.openTextDocument(sourceFile);
+        await editor.window.showTextDocument(document);
+        next = () => ({ scope, actions: [{ id: "source.definition", label: "Go to Definition", candidates }] });
+        await select("sarga.actions", undefined, "Go to Definition");
+        await assertWorkbenchNotification(local, "Select the active Sarga target for this document");
+        next = () => ({ scope: { ...scope, preferredTarget: ref }, actions: [{ id: "source.definition", label: "Go to Definition", candidates }] });
+        await select("sarga.actions", undefined, "Go to Definition");
+        assert.equal(dispatched.at(-1)?.candidate?.target?.target, "course");
+        let changes = 0;
+        next = () => ({ scope, actions: [{ id: "source.definition", label: "Go to Definition", candidates: [candidates[0]],
+            diagnostic: ++changes === 2 ? diagnostic : undefined }] });
+        await select("sarga.actions", undefined, "Go to Definition");
+        await assertWorkbenchNotification(local, diagnostic.message);
+        assert.equal(dispatched.length, 4);
+        next = () => withCandidates(false);
+        const changing = invoke("sarga.resourceActions", targetItem);
+        await chooseQuickPickItem(local, "Sarga Actions", "Build Target");
+        await assertQuickPickActions(local, "Build Target", ["Course target", "Lighting target"]);
+        events.fire({ root: workspace.root, project: { ...model, workspace: { ...workspace, revision: 2 } }, diagnostics: [], needsImport: false });
+        await changing;
+        assert.equal(dispatched.length, 4);
+
+        const yamlDoc = await editor.workspace.openTextDocument(pipeline);
+        await editor.window.showTextDocument(yamlDoc);
+        next = () => ({ scope: {}, actions: [{ id: "pipeline.inspect", label: "Inspect Pipeline", candidates: [] }] });
+        await select("sarga.pipelineSourceActions", undefined, "Inspect Pipeline");
+        assert.deepEqual(received.at(-1)?.subject, { workflow: { pipelineSource: {
+            uri: pipeline.toString(), contentDigest: createHash("sha256").update(yaml).digest("hex"),
+        } } });
+        yamlDoc.apply([new editor.TextEdit(new editor.Range(0, 0, 0, 0), "# updated\n")]);
+        await assert.rejects(invoke("sarga.pipelineSourceActions", pipeline), /Save the pipeline definition/u);
+
+        operationId = "lighting-render";
+        let sequence = 0;
+        next = () => ({ scope: {}, actions: [{ id: "operation.cancel", label: "Cancel Operation",
+            candidates: [{ ...choice("Lighting render"), workflow: { active: { id: operationId!, workspace,
+                progress: { sequence: ++sequence, stage: "render", phase: OperationPhase.Running, diagnostics: [], outputs: [] } },
+            artefacts: [], logUris: [] } }] }] });
+        await select("sarga.operationActions", undefined, "Cancel Operation");
+        assert.deepEqual(received.at(-1)?.subject, { workflow: { operationId } });
+        assert.equal(dispatched.at(-1)?.candidate?.workflow?.active?.progress?.sequence, 2);
+
+        activeDebug = debugged;
+        next = () => ({ scope, actions: [{ id: "run.inspect", label: "Inspect Run", candidates: [
+            { ...choice("Lighting preview", ref), workflow: { run: debugged, artefacts: [archive], logUris: [] } },
+        ] }] });
+        await select("sarga.debugActions", undefined, "Inspect Run");
+        const inventoryItem = new ProjectTreeItem("entry", "active-run", "Active run", { root: workspace.root, target: ref,
+            entry: { id: debugged.id, label: debugged.role, actionSubject: { workflow: { run: debugged } } } });
+        await select("sarga.resourceActions", inventoryItem, "Inspect Run");
+        assert.deepEqual(received.slice(-4).map(item => item.subject), Array.from({ length: 4 }, () => ({ workflow: { run: debugged } })));
+        assert.equal(dispatched.at(-1)?.candidate?.workflow?.run?.processId, debugged.processId);
+    } finally {
+        bindings.forEach(item => item.dispose());
+        actions.dispose();
+        events.dispose();
+    }
+});
+
+test("pins the reviewed destination and retains process, log and cancellation identities", async () => {
+    const ref = { ...target("course"), sdk: join(directory, "unavailable-sdk") };
+    const scope = { workspace: ref.workspace };
+    const problem = { code: "MISSING_PROFILE", message: "Verify the installed desktop toolchain", severity: "error" as const };
+    const desktop: RunDestination = {
+        id: "desktop-packaged", kind: "native", platform: "macos", architecture: "arm64", version: "5.8",
+        capabilities: { revision: "desktop-12", available: ["run", "debug"], unavailable: {} },
+        launchFormats: ["sarga.artifact.uri"], readiness: [], acceptsArguments: true, prerequisites: [],
+    };
+    const blocked = { ...desktop, id: "desktop-needs-setup", prerequisites: [problem] };
+    const action: BuildAction = {
+        id: "unreal-package-course", variant: "development", roles: ["editor", "server"], platform: "macos", architecture: "arm64",
+        profile: "desktop", toolchain: "verified-unreal-editor", inputRevision: "beacon-1", stages: ["package"], prerequisites: [],
+        selectionFingerprint: "beacon-review",
+        native: { engine: "unreal", engineBaseline: "5.8.4", role: "editor", toolchainRevision: "verified-setup",
+            entryIds: [":beacon"], inputIds: [] },
+    };
+    const candidate: ContextualActionCandidate = { label: "Course", target: ref, entryId: ":beacon", role: "editor", requiresGradlePreparation: false, buildAction: action };
+    const selection = { workspace: ref.workspace, subject: { target: ref } };
+    const choose = (id: string, value?: ContextualActionCandidate): ContextualActionInvocation => ({
+        selection, scope, action: { id, label: id, candidates: value ? [value] : [] }, candidate: value,
+    });
+    const build: ArtefactRef = { target: ref, uri: Utils.joinPath(URI.file(directory), "Course.zip").toString(),
+        identity: "course-archive-digest", receiptId: "course-package", format: "sarga.artifact.uri",
+        launch: { entries: [":beacon"], roles: ["editor", "server"], variant: "development", profile: "desktop" } };
+    const log: ArtefactRef = { ...build, uri: Utils.joinPath(URI.file(directory), "Course.log").toString(),
+        identity: "course-run-log", receiptId: "course-log", format: "text/plain" };
+    const main: RunRef = { id: "course-launch", entryId: ":beacon", role: "editor", processId: "3094", destinationId: desktop.id, build,
+        sdkReview: { hostSession: "missing-course-host", hostGeneration: "fixture-generation", sdkRevision: "installed-sdk",
+            graphRevision: ref.graphFingerprint, planId: "course-plan", planRevision: "v1", buildFingerprint: build.identity } };
+    const server = { ...main, role: "server", processId: "3095" };
+    const running: RunSession = { id: main.id, phase: OperationPhase.Running, roles: [main, server], logs: [log],
+        outputs: [build], liveLogs: [log.uri], installReceiptId: "course-install", readiness: "ready", nativeState: "running" };
+    let destinations: readonly RunDestination[] = [blocked, desktop];
+    let buildChoices: readonly BuildAction[] = [action];
+    let activeSession = running;
+    let sourceChanged = false;
+    let reopenCurrent = true;
+    let debuggerProgress: "blocked" | "ready" = "blocked";
+    const recorded: { method: string; input: unknown }[] = [];
+    const updates: TargetRef[] = [];
+    const messages: string[] = [];
+    const views = new ReadOnlyViews();
+    const output = { ...editor.window.createOutputChannel(), info: (message: string) => messages.push(message) } as unknown as vscode.LogOutputChannel;
+    const execution = new VsCodeRunDebugViews(context, {
+        command: (name, callback) => editor.commands.registerCommand(name, callback),
+        async read<T>(method: string, input: unknown): Promise<T> {
+            recorded.push({ method, input });
+            switch (method) {
+                case "sarga/run/destinationOptions":
+                    assert.deepEqual(input, { target: ref, build: (input as { build?: ArtefactRef }).build ? build : undefined, entry: ":beacon", role: "editor" });
+                    return destinations as T;
+                case "sarga/build/destinationActions":
+                    assert.deepEqual(input, { target: ref, destinationId: desktop.id });
+                    return buildChoices as T;
+                case "sarga/actions/context":
+                    if ("workflow" in (input as ActionContextSelection).subject) {
+                        assert.deepEqual(input, { workspace: ref.workspace, subject: { workflow: { run: main } } });
+                        return { scope, actions: [] } as T;
+                    }
+                    assert.deepEqual(input, selection);
+                    return { scope: sourceChanged ? {} : { ...scope, source: { uri: "file:///course/Main.sarga", range: { start: 5, end: 11 } } },
+                        actions: [choose("game.run", candidate).action] } as T;
+                case "sarga/run/stop":
+                case "sarga/debug/detach":
+                case "sarga/operations/cancel":
+                    return undefined as T;
+                case "sarga/artefacts/open":
+                    assert.deepEqual(input, build);
+                    return { ref: reopenCurrent ? build : { ...build, identity: "superseded-package" } } as T;
+                default: throw new Error(`Unexpected SDK request ${method}`);
+            }
+        },
+        async run<T>(method: string, input: unknown, _title: string, observe?: (update: OperationProgress<T>) => void): Promise<T> {
+            recorded.push({ method, input });
+            if (method === "sarga/debug/launch") {
+                const launch = input as { request: BuildRunRequest; role: string };
+                assert.equal(launch.role, "editor");
+                assert.equal(launch.request.launch.destinationId, desktop.id);
+                assert.equal(launch.request.debugGrant?.action, "debug.launch");
+                return { run: main } as T;
+            }
+            assert.ok(observe);
+            if (method === "sarga/build/start") {
+                const request = input as BuildRequest;
+                assert.equal(request.target, ref);
+                observe({ operationId: "component-build", sequence: 1, stage: "package", phase: OperationPhase.Running,
+                    diagnostics: [], outputs: [build] });
+                return { request, primary: build, produced: [build], reused: true } as T;
+            }
+            if (method === "sarga/run/existing") {
+                const request = input as LaunchRequest;
+                assert.deepEqual(request.build, build);
+                assert.deepEqual(request.roles, ["editor"]);
+                assert.equal(request.destinationId, desktop.id);
+                assert.equal(request.entry, ":beacon");
+                return { ...running, roles: [] } as T;
+            }
+            if (method === "sarga/run/buildAndRun") {
+                const request = input as BuildRunRequest;
+                assert.equal(request.build.destinationId, desktop.id);
+                assert.equal(request.launch.destinationId, request.build.destinationId);
+                assert.equal(request.build.declaredAction, action);
+                assert.deepEqual(request.launch.arguments, ["-SaveDir=Beacon Saves"]);
+                assert.deepEqual(request.launch.roles, ["editor"]);
+                if (request.debugGrant) {
+                    assert.equal(request.debugGrant.action, "debug.attach");
+                    observe({ operationId: "debug-startup", sequence: 1, stage: "prepare", phase: OperationPhase.Running, diagnostics: [], outputs: [],
+                        snapshot: { ...running, readiness: "pending" } as T });
+                    observe({ operationId: "debug-startup", sequence: 2, stage: "prepare", phase: OperationPhase.Running, diagnostics: [], outputs: [],
+                        snapshot: { ...running, roles: [server] } as T });
+                    if (debuggerProgress === "ready") {
+                        observe({ operationId: "debug-startup", sequence: 3, stage: "launch", phase: OperationPhase.Running, diagnostics: [], outputs: [],
+                            snapshot: { ...running, roles: [main], readiness: "unavailable" } as T });
+                    }
+                    return { ...running, roles: [], phase: OperationPhase.Completed } as T;
+                }
+            } else {
+                assert.equal(method, "sarga/run/rerun");
+                assert.deepEqual((input as { selection: RunRef }).selection, server);
+            }
+            observe({ operationId: "launch-course", sequence: 1, stage: "build-output", phase: OperationPhase.Reused, diagnostics: [], outputs: [build] });
+            observe({ operationId: "launch-course", sequence: 2, stage: "launch", phase: OperationPhase.Running, diagnostics: [],
+                outputs: [build], snapshot: running as T });
+            if (activeSession.phase === OperationPhase.Completed) {
+                observe({ operationId: "launch-course", sequence: 3, stage: "complete", phase: OperationPhase.Completed, diagnostics: [], outputs: [] });
+            }
+            return activeSession as T;
+        },
+    }, { activeTarget: async () => ref }, output, views, target => { updates.push(target); });
+    const bindings = execution.bind();
+    const handlers = new Map(execution.contextualHandlers());
+    const invoke = async (id: string, value?: ContextualActionCandidate) => handlers.get(id)!(choose(id, value));
+    const prepare = (value: ContextualActionCandidate, preferences?: { role?: string; destinationId?: string; chooseDestination?: boolean }) =>
+        execution.prepareEntry(choose("game.run", value), false, preferences);
+    try {
+        await assert.rejects(invoke("run.logs"), /Select the exact Sarga execution action/u);
+        await assert.rejects(invoke("run.logs", { ...candidate, requiresGradlePreparation: true }), /Prepare Gradle/u);
+        await assert.rejects(invoke("run.logs", candidate), /run with logs/u);
+        await assert.rejects(invoke("operation.progress", candidate), /current Sarga operation/u);
+        await assert.rejects(invoke("game.destination", candidate), /destination reported/u);
+        await assert.rejects(invoke("run.restart", { ...candidate, workflow: { run: { ...main, build: { ...build, target: undefined } },
+            artefacts: [], logUris: [] } }), /exact Sarga run and role/u);
+        await assert.rejects(execution.prepareEntry(choose("game.run"), false), /current Sarga entry/u);
+        await assert.rejects(prepare({ ...candidate, diagnostic: problem }), /Verify the installed/u);
+        await assert.rejects(prepare(candidate, { role: "former-role" }), /no longer supports the saved Sarga role/u);
+        await assert.rejects(prepare({ ...candidate, entryId: ":removed" }), /does not declare the selected Sarga entry/u);
+        destinations = [];
+        await assert.rejects(prepare(candidate), /no run destinations/u);
+        destinations = [blocked, desktop];
+        await assert.rejects(prepare(candidate, { destinationId: "retired-sdk-profile" }), /does not offer retired-sdk-profile/u);
+        await assert.rejects(prepare(candidate, { destinationId: blocked.id }), /Verify the installed/u);
+        const cancel = prepare(candidate, { chooseDestination: true });
+        await dismissQuickInput(local, "Sarga run destination");
+        assert.equal(await cancel, undefined);
+        await invoke("game.destination", { ...candidate, destination: desktop });
+        buildChoices = [];
+        await assert.rejects(prepare(candidate), /no matching SDK build action/u);
+        buildChoices = [action, { ...action, inputRevision: "beacon-2" }];
+        const ambiguous = prepare(candidate);
+        await dismissQuickInput(local, "Sarga build action");
+        assert.equal(await ambiguous, undefined);
+        buildChoices = [action];
+        const prepared = await prepare(candidate);
+        assert.ok(prepared);
+        await assert.rejects(execution.launchEntry({ ...prepared, destination: { ...desktop, acceptsArguments: false } }, false, ["-log"]),
+            /cannot accept launch arguments/u);
+        const staleSource = { ...prepared, invocation: { ...prepared.invocation, scope: { ...scope,
+            source: { uri: "file:///course/Main.sarga", range: { start: 5, end: 11 } } } } };
+        sourceChanged = true;
+        const stale = assert.rejects(execution.launchEntry(staleSource, false, ["-SaveDir=Beacon Saves"]), /authored entry or SDK action changed/u);
+        await chooseDialogButton(local, "Build the selected SDK action?", "Approve");
+        await chooseDialogButton(local, "Run the selected Sarga target?", "Approve");
+        await stale;
+        assert.equal(recorded.some(item => item.method === "sarga/run/buildAndRun"), false);
+        sourceChanged = false;
+        const launch = execution.launchEntry(staleSource, false, ["-SaveDir=Beacon Saves"]);
+        await assertDialog(local, "Build the selected SDK action?", desktop.id);
+        await chooseDialogButton(local, "Build the selected SDK action?", "Approve");
+        await assertDialog(local, "Run the selected Sarga target?", "-SaveDir=Beacon Saves");
+        await chooseDialogButton(local, "Run the selected Sarga target?", "Approve");
+        await launch;
+        assert.deepEqual(execution.activeRuns(ref), [main, server]);
+        assert.deepEqual(execution.activeRuns({ ...ref, graphFingerprint: "retired-course" }), []);
+        assert.equal(messages.filter(message => message.startsWith("Process started")).length, 2);
+        assert.equal(messages.filter(message => message.startsWith("Install receipt · course-install")).length, 1);
+        assert.ok(messages.includes("Build reused"));
+        assert.ok(messages.includes("Runtime readiness · ready"));
+
+        const runningChoice = (run: RunRef) => ({ ...candidate, workflow: { run, artefacts: [log], logUris: [log.uri] } });
+        await invoke("run.logs", runningChoice(main));
+        const rendered = editor.window.activeTextEditor?.document.getText() ?? "";
+        assert.match(rendered, /editor · process 3094/u);
+        assert.equal(rendered.split(log.uri).length - 1, 1);
+        await invoke("run.detach", runningChoice(main));
+        assert.deepEqual(recorded.at(-1), { method: "sarga/debug/detach", input: main });
+        const operationChoice = { ...candidate, workflow: { active: { id: "launch-course", workspace: ref.workspace }, artefacts: [log], logUris: [] } };
+        await invoke("operation.progress", operationChoice);
+        assert.match(editor.window.activeTextEditor?.document.getText() ?? "", /"id": "launch-course"/u);
+        await invoke("operation.logs", operationChoice);
+        assert.match(editor.window.activeTextEditor?.document.getText() ?? "", /launch-course/u);
+        editor.workspace.isTrusted = false;
+        const prev = recorded.length;
+        await invoke("operation.cancel", operationChoice);
+        await invoke("run.detach", runningChoice(main));
+        await invoke("run.stop", runningChoice(main));
+        assert.equal(recorded.length, prev);
+        editor.workspace.isTrusted = true;
+        await invoke("operation.cancel", candidate);
+        assert.equal(recorded.length, prev);
+        await invoke("operation.cancel", operationChoice);
+        assert.deepEqual(recorded.at(-1), { method: "sarga/operations/cancel", input: { id: "launch-course" } });
+        await invoke("run.stop", runningChoice(main));
+        assert.deepEqual(recorded.at(-1), { method: "sarga/run/stop", input: main });
+        assert.deepEqual(execution.activeRuns(ref), [server]);
+        activeSession = { ...running, phase: OperationPhase.Completed, roles: [] };
+        const restart = invoke("run.restart", runningChoice(server));
+        await assertDialog(local, "Rerun the recorded Sarga build?", "server · process 3095");
+        await chooseDialogButton(local, "Rerun the recorded Sarga build?", "Approve");
+        await restart;
+        assert.deepEqual(execution.activeRuns(ref), []);
+        assert.ok(updates.every(target => target === ref));
+        assert.equal(messages.filter(message => message.startsWith("Install receipt · course-install")).length, 1);
+
+        await assert.rejects(execution.buildContext({ ...candidate, target: undefined }), /owns this build action/u);
+        await assert.rejects(execution.buildContext({ ...candidate, diagnostic: problem }), /Verify the installed/u);
+        await assert.rejects(execution.buildContext({ ...candidate, requiresGradlePreparation: true }), /Resolve dependencies/u);
+        const simple = execution.buildContext({ ...candidate, buildAction: undefined });
+        await fillInputBox(local, "Sarga build action", "compile");
+        await acceptPrompt();
+        await chooseDialogButton(local, "Build the selected target?", "Approve");
+        await simple;
+        const compiled = recorded.at(-1)?.input as BuildRequest;
+        assert.deepEqual([compiled.action, compiled.platform, compiled.architecture], ["compile", "jvm", "any"]);
+        const cancelledRole = execution.buildContext({ ...candidate, role: undefined });
+        await dismissQuickInput(local, "Sarga build role");
+        await cancelledRole;
+        const packaged = execution.buildContext({ ...candidate, role: undefined, destination: desktop });
+        await chooseQuickPickItem(local, "Sarga build role", "editor");
+        await chooseDialogButton(local, "Build the selected SDK action?", "Approve");
+        await packaged;
+        const packagedInput = recorded.at(-1)?.input as BuildRequest;
+        assert.equal(packagedInput.destinationId, desktop.id);
+        assert.equal(packagedInput.role, "editor");
+        assert.ok(messages.some(message => message.startsWith("Build reused · editor")));
+
+        const saved = { ...candidate, evidence: { ref: build } };
+        await assert.rejects(invoke("run.saved-build", { ...saved, target: undefined }), /owns this Sarga build/u);
+        reopenCurrent = false;
+        await assert.rejects(invoke("run.saved-build", saved), /does not match the reviewed Sarga build/u);
+        reopenCurrent = true;
+        const reopening = invoke("run.saved-build", saved);
+        await assertDialog(local, "Run the selected Sarga target?", build.identity);
+        await chooseDialogButton(local, "Run the selected Sarga target?", "Approve");
+        await reopening;
+        assert.equal(recorded.at(-1)?.method, "sarga/run/existing");
+
+        const start = (mode?: "debug.launch" | "debug.attach") => execution.launchEntry(prepared, true, ["-SaveDir=Beacon Saves"], mode);
+        const dismissed = start();
+        await chooseDialogButton(local, "Build the selected SDK action?", "Approve");
+        await chooseDialogButton(local, "Run the selected Sarga target?", "Approve");
+        await dismissQuickInput(local, "Sarga debugger startup");
+        await dismissed;
+        const nativeSelection = new Map<string, unknown>();
+        const tracker = editor.debug.registerDebugAdapterTrackerFactory("sarga", {
+            createDebugAdapterTracker: () => ({ onWillReceiveMessage(message) {
+                if (message.command === "launch" || message.command === "attach") nativeSelection.set(message.command, message.arguments);
+            } }),
+        });
+        try {
+            const stopped = assert.rejects(start("debug.launch"), /debug session could not start/u);
+            await chooseDialogButton(local, "Build the selected SDK action?", "Approve");
+            await chooseDialogButton(local, "Run the selected Sarga target?", "Approve");
+            await chooseDialogButton(local, "Stop before game starts", "Approve");
+            await chooseDialogButton(local, "Internal error.", "Cancel");
+            await stopped;
+            assert.deepEqual(recorded.at(-1), { method: "sarga/run/stop", input: main });
+            const adopted = nativeSelection.get("launch") as { sarga?: { snapshot?: { run: RunRef } } };
+            assert.deepEqual(adopted.sarga?.snapshot?.run, main);
+            assert.deepEqual(execution.activeRuns(ref), []);
+
+            for (const ready of ["blocked", "ready"] as const) {
+                debuggerProgress = ready;
+                const handoff = assert.rejects(start("debug.attach"), ready === "ready"
+                    ? /debug session could not start/u : /did not start the reviewed debugger role/u);
+                await chooseDialogButton(local, "Build the selected SDK action?", "Approve");
+                await chooseDialogButton(local, "Run the selected Sarga target?", "Approve");
+                await chooseDialogButton(local, "Attach after startup", "Approve");
+                if (ready === "ready") await chooseDialogButton(local, "Internal error.", "Cancel");
+                await handoff;
+            }
+            const attachment = nativeSelection.get("attach") as { sarga?: { run: RunRef; expectedBuild: string } };
+            assert.deepEqual(attachment.sarga?.run, main);
+            assert.equal(attachment.sarga?.expectedBuild, build.identity);
+            assert.deepEqual(recorded.at(-1), { method: "sarga/run/stop", input: main });
+            assert.deepEqual(execution.activeRuns(ref), []);
+        } finally { tracker.dispose(); }
+    } finally {
+        bindings.forEach(item => item.dispose());
+        views.dispose();
+    }
+});
+
+test("keeps loaded inventory pages, errors and refresh scoped to the declaring project", async () => {
+    const course = target("course-editor");
+    const detached = { ...course, workspace: { root: pathToFileURL(join(directory, "Detached")).href, id: "detached", revision: 1 } };
+    const declaredModules = { ":": course.workspace.root, ":props": pathToFileURL(join(directory, "props")).href };
+    const snapshot = { ...project(course), declaredModules, active: course };
+    const changes = new Emitter<ProjectChange>();
+    let response: "page" | "changed" | "repeated" | "error" | "wait" = "page";
+    let unblock!: () => void;
+    const reading = new Promise<void>(resolve => { unblock = resolve; });
+    const inventory = new ProjectTreeInventory({
+        async read<T>(method: string, value: unknown, signal?: vscode.CancellationToken): Promise<T> {
+            assert.equal(method, "sarga/pipelines/list");
+            const scope = value as { target: TargetRef; cursor?: string };
+            assert.deepEqual(scope.target, course);
+            assert.equal(scope.cursor, response === "wait" ? undefined : scope.cursor && "next");
+            if (response === "error") throw new Error("SDK rejected the retained pipeline cursor");
+            if (response === "wait") {
+                assert.ok(signal);
+                unblock();
+                await new Promise<void>(resolve => signal.onCancellationRequested(resolve));
+                assert.equal(signal.isCancellationRequested, true);
+                return { revision: "inventory-1", items: [] } as T;
+            }
+            const last = !!scope.cursor;
+            return { revision: response === "changed" ? "inventory-2" : "inventory-1",
+                next: !last || response === "repeated" ? "next" : undefined,
+                items: last ? [{ id: "detached-pipeline", name: "Imported pipeline" }] :
+                    [{ id: "scenes", name: "Course Scenes", ref: {
+                        target: course, uri: pathToFileURL(join(directory, "scenes.yaml")).href, identity: "declared-scenes", format: "yaml",
+                    } }],
+            } as T;
+        },
+    }, () => [], uri => URI.parse(uri).path);
+    const tree = new VsCodeProjectTree({ onProjectChanged: changes.event }, inventory);
+    tree.bind();
+    const refreshes: (string | undefined)[] = [];
+    const refreshListener = tree.onDidChangeTreeData(item => refreshes.push(item?.label as string | undefined));
+    try {
+        assert.equal(editor.registeredTree("sarga.projects"), tree);
+        changes.fire({ root: course.workspace.root, project: snapshot, diagnostics: [], needsImport: false });
+        changes.fire({ root: detached.workspace.root,
+            diagnostics: [{ code: "MISSING_DIALECT", message: "Choose a project dialect", severity: "error" }], needsImport: true });
+        const [studio, missing] = await tree.getChildren();
+        assert.equal(missing.description, "Project unavailable");
+        assert.equal((await tree.getChildren(missing))[0].tooltip, "MISSING_DIALECT\nChoose a project dialect");
+        const [module, props] = await tree.getChildren(studio);
+        assert.equal(props.resourceUri?.toString(), declaredModules[":props"]);
+        assert.equal((await tree.getChildren(props))[0].label, "No declared targets");
+        const [courseItem] = await tree.getChildren(module);
+        assert.equal(tree.getTreeItem(courseItem).label, "course-editor");
+        assert.match(String(courseItem.description), /Selected/u);
+        assert.equal(courseItem.command?.command, "sarga.selectTarget");
+        const categories = await tree.getChildren(courseItem);
+        const pipelines = categories.find(item => item.label === "Pipelines")!;
+        const runs = categories.find(item => item.label === "Active Runs")!;
+        assert.equal((await tree.getChildren(runs))[0].label, "No active runs");
+        tree.runsChanged(course);
+        assert.equal(refreshes.at(-1), "Active Runs");
+        const [pipeline, next] = await tree.getChildren(pipelines);
+        assert.equal(pipeline.label, "Course Scenes");
+        assert.equal(pipeline.contextValue, "sarga.entry");
+        assert.ok(pipeline.selection.entry?.actionSubject);
+        const [last] = await tree.getChildren(next);
+        assert.equal(last.label, "Imported pipeline");
+        assert.equal(last.contextValue, "sarga.summary");
+        for (const invalid of ["repeated", "changed"] as const) {
+            response = invalid;
+            assert.match(String((await tree.getChildren(next))[0].label), /Refresh Sarga Projects/u);
+        }
+        response = "error";
+        assert.equal((await tree.getChildren(next))[0].label, "SDK rejected the retained pipeline cursor");
+        response = "wait";
+        const pending = tree.getChildren(pipelines);
+        await reading;
+        await editor.commands.executeCommand("sarga.refreshInventory");
+        assert.deepEqual(await pending, []);
+        changes.fire({ root: course.workspace.root, project: { ...snapshot, workspace: { ...course.workspace, revision: 2 },
+            targets: [info({ ...course, workspace: { ...course.workspace, revision: 2 } })] }, diagnostics: [], needsImport: false });
+        assert.deepEqual(await tree.getChildren(pipelines), []);
+        changes.fire({ root: course.workspace.root, diagnostics: [], needsImport: false });
+        assert.deepEqual((await tree.getChildren()).map(item => item.selection.root), [detached.workspace.root]);
+        assert.deepEqual(await tree.getChildren(studio), []);
+    } finally {
+        refreshListener.dispose();
+        tree.dispose();
+        changes.dispose();
+    }
+    assert.equal(editor.registeredTree("sarga.projects"), undefined);
+});
+
+test("reports the selected module, missing declaration and unreadable dependency without starting a build", async () => {
+    const rootUri = URI.file(directory);
+    const module = Utils.joinPath(rootUri, "lighting");
+    const empty = Utils.joinPath(rootUri, "empty");
+    const source = Utils.joinPath(module, "Rig.sarga");
+    await mkdir(module.fsPath);
+    await mkdir(empty.fsPath);
+    await writeFile(source.fsPath, "class LightingRig {}\n");
+    const rootTarget = { ...target("base"), dialect: "JAVA" as const };
+    const lighting = { ...rootTarget, target: "lighting", module: ":lighting" };
+    const problem = { code: "MISSING_LIGHTING_PROFILE", message: "Verify the lighting profile", severity: "warning" as const };
+    const dependency: ArtefactRef = { target: lighting, uri: Utils.joinPath(module, "lighting.jar").toString(),
+        identity: "lighting-pin", format: "jar" };
+    const moduleTarget = info(lighting, {
+        sources: [module.toString()], profileIds: ["jdk21"],
+        dependencies: [{ coordinate: "lighting:core:1.0", kind: "sargaLibrary" }, { coordinate: "lighting:tools:1.0", kind: "jvmModule", binary: dependency }],
+        capabilities: { revision: "lighting-revision", available: ["build"], unavailable: { "debug": problem } },
+        buildActionDiagnostics: [problem],
+    });
+    const snapshot = { ...project(rootTarget, [info(rootTarget), moduleTarget]), declaredModules: {
+        ":lighting": module.toString(), ":empty": empty.toString(),
+    }, problems: [problem] };
+    let owner: ProjectChange | undefined = { root: rootTarget.workspace.root, project: snapshot, diagnostics: [problem], needsImport: false };
+    const opened: { title: string; text: string }[] = [];
+    const requests: string[] = [];
+    const details = new VsCodeTargetDetails({ projectFor: async () => owner }, {
+        command: (name, callback) => editor.commands.registerCommand(name, callback),
+        async read<T>(method: string, input: unknown): Promise<T> {
+            requests.push(method);
+            if (method === "sarga/project/current") {
+                assert.deepEqual(input, snapshot.workspace);
+                return snapshot as T;
+            }
+            assert.equal(method, "sarga/artefacts/open");
+            assert.deepEqual(input, dependency);
+            return { ref: dependency, diagnostics: [problem] } as T;
+        },
+    }, { open: async (title, text) => { opened.push({ title, text }); } });
+    const binding = details.bind();
+    try {
+        const doc = await editor.workspace.openTextDocument(source);
+        await editor.window.showTextDocument(doc);
+        const inspect = editor.commands.executeCommand("sarga.inspectTarget");
+        await chooseQuickPickItem(local, "Inspect compiled dependency (optional)", "lighting:tools:1.0");
+        await inspect;
+        const [targetView, archiveView] = opened;
+        assert.equal(targetView.title, "Sarga targets · :lighting");
+        assert.match(targetView.text, /Java syntax/u);
+        assert.match(targetView.text, /Sarga library: lighting:core:1\.0/u);
+        assert.match(targetView.text, /Tool profiles: jdk21/u);
+        assert.doesNotMatch(targetView.text, /: · base|Project declaration/u);
+        assert.equal(targetView.text.split("Verify the lighting profile").length - 1, 2);
+        assert.match(archiveView.text, /did not return a readable archive view/u);
+        assert.match(archiveView.text, /MISSING_LIGHTING_PROFILE/u);
+
+        const emptyNode = new ProjectTreeItem("module", "empty", "Empty", { root: rootTarget.workspace.root, module: ":empty" });
+        await details.open(emptyNode);
+        assert.match(opened.at(-1)!.text, /No targets are declared/u);
+        const oldModule = new ProjectTreeItem("module", "archived", "Archived", { root: rootTarget.workspace.root, module: ":archived" });
+        await assert.rejects(details.open(oldModule), /module is no longer available/u);
+        await assert.rejects(details.open(root, { ...lighting, target: "archived" }), /target is no longer available/u);
+        assert.deepEqual(requests, ["sarga/project/current", "sarga/artefacts/open",
+            "sarga/project/current", "sarga/project/current", "sarga/project/current"]);
+        owner = { ...owner!, project: undefined, needsImport: true };
+        await details.open(root);
+        assert.match(opened.at(-1)!.text, /MISSING_LIGHTING_PROFILE/u);
+        owner = undefined;
+        await assert.rejects(details.open(root), /discovered Sarga project/u);
+        editor.setFolders([]);
+        await editor.commands.executeCommand("workbench.action.closeActiveEditor");
+        await details.open(undefined);
+        assert.equal(requests.length, 5);
+    } finally { binding.dispose(); }
+});
+
+function target(name: string): TargetRef {
+    return { workspace: { root: pathToFileURL(directory + sep).href, id: "course", revision: 1 },
+        module: ":", target: name, sdk: "sarga", graphFingerprint: "course-graph", dialect: "KOTLIN" };
+}
+
+function info(ref: TargetRef, fields: Partial<TargetModel> = {}): TargetModel {
+    return { ref, buildActions: [], buildActionDiagnostics: [], profileIds: [], sources: [], outputs: [], dependencies: [],
+        capabilities: { revision: "sdk-4", available: [], unavailable: {} }, ...fields };
+}
+
+function project(ref: TargetRef, targets = [info(ref)]): ProjectSnapshot {
+    return { workspace: ref.workspace, dialect: ref.dialect, targets, problems: [] };
+}

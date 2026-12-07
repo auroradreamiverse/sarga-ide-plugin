@@ -230,7 +230,7 @@ internal class SdkMediaPresentation(
         val operation = "media.render"
         return when (val capabilities = requests.capabilities(setOf(operation))) {
             is Result.Failure -> unavailable
-            is Result.Success -> capabilities.value
+            is Result.Success -> capabilities.value.capabilities
         }
     }
 

@@ -15,6 +15,7 @@ DebuggerService: "DebuggerService" {
   "+ command(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
   "+ checkManagedAttach(target, destinationId) → Result<Unit>": ""
+  "+ currentSession(run) → Result<DebugSessionRef>": ""
 }
 
 DebugSessions: "DebugSessions" {
@@ -28,6 +29,7 @@ DebugSessions: "DebugSessions" {
   "+ observe(attachment, snapshot) → Result<DebugSnapshot?>": ""
   "+ active(run) → Result<DebugAttachment>": ""
   "+ remove(attachment) → Unit": ""
+  "+ currentSession(run) → Result<DebugSessionRef>": ""
 }
 
 DebugSourceMapper: "DebugSourceMapper" {
@@ -63,6 +65,7 @@ DebuggerPort: "«interface»\nDebuggerPort" {
   "+ command(command) → Result<DebugSnapshot>": ""
   "+ detach(run) → Result<Unit>": ""
   "+ checkManagedAttach(target, destinationId) → Result<Unit>": ""
+  "+ currentSession(run) → Result<DebugSessionRef>": ""
 }
 
 DebuggerService -> DebuggerPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}

@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.service.project.model
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeclaredProjectTargets
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleBuildModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -12,13 +13,161 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Path
 
 class WorkspaceModelsTest {
     @TempDir
     lateinit var root: Path
+
+    @Test
+    fun keepsThePreparedSnapshotWhenPublishedEvidenceIsUnchanged() {
+        val models = WorkspaceModels()
+        val open = models.open(root.toUri(), SourceDialect.KOTLIN)
+        val discovered = model(open.workspace, open.dialect).project.targets.last()
+        val modules = mapOf(":game" to root.resolve("game").toUri())
+        val initial = DeclaredProjectTargets("published", listOf(discovered), modules)
+        val declared = models.publishDeclared(open.workspace, open.dialect, Result.success(initial)) as Result.Success
+        assertEquals(listOf(discovered), declared.value.targets)
+        models.select(discovered)
+
+        val preparedWorkspace = open.workspace.copy(revision = 1)
+        val prepared = (models.publish(open.workspace, model(preparedWorkspace, open.dialect)) as Result.Success).value
+        val rebound = discovered.copy(ref = discovered.ref.copy(workspace = preparedWorkspace))
+        val sameEvidence = Result.success(initial.copy(targets = listOf(rebound)))
+        assertEquals(Result.success(prepared), models.publishDeclared(preparedWorkspace, open.dialect, sameEvidence))
+        assertEquals(":game", prepared.active?.module)
+        assertEquals(setOf(":art", ":game"), prepared.targets.map { it.ref.module }.toSet())
+        assertEquals(modules, prepared.declaredModules)
+    }
+
+    @Test
+    fun changedPublishedEvidenceRetainsTheSelectionAndRejectsLatePreparation() {
+        val models = WorkspaceModels()
+        val open = models.open(root.toUri(), SourceDialect.KOTLIN)
+        val targets = model(open.workspace, open.dialect).project.targets
+        val published = DeclaredProjectTargets("published", targets, emptyMap())
+        models.publishDeclared(open.workspace, open.dialect, Result.success(published))
+        models.select(targets.last())
+        val changed = targets.last().copy(ref = targets.last().ref.copy(graphFingerprint = "course-shots-revised"))
+        val revised = Result.success(published.copy(fingerprint = "published-revised", targets = listOf(changed)))
+        val refreshed = (models.publishDeclared(open.workspace, open.dialect, revised) as Result.Success).value
+
+        assertEquals(open.workspace.copy(revision = 1), refreshed.workspace)
+        assertEquals(changed.ref.copy(workspace = refreshed.workspace), refreshed.active)
+        assertInstanceOf(Result.Failure::class.java, models.read(open.workspace))
+        val late = models.publish(open.workspace, model(refreshed.workspace, open.dialect))
+        assertInstanceOf(Result.Failure::class.java, late)
+        assertEquals(Result.success(refreshed), models.read(refreshed.workspace))
+    }
+
+    @Test
+    fun changesRevisionWhenDeclarationsChangeWithoutTargets() {
+        val models = WorkspaceModels()
+        val open = models.open(root.toUri(), SourceDialect.KOTLIN)
+        val modules = mapOf(":" to root.toUri())
+        val original = Result.success(DeclaredProjectTargets("project-declaration", emptyList(), modules))
+        val declared = open.copy(declaredModules = modules)
+        assertEquals(Result.success(declared), models.publishDeclared(open.workspace, open.dialect, original))
+        assertEquals(Result.success(declared), models.publishDeclared(open.workspace, open.dialect, original))
+
+        val changed = Result.success(DeclaredProjectTargets("updated-declaration", emptyList(), modules))
+        val refreshed = (models.publishDeclared(open.workspace, open.dialect, changed) as Result.Success).value
+        assertEquals(open.workspace.copy(revision = 1), refreshed.workspace)
+        assertTrue(refreshed.targets.isEmpty())
+        assertEquals(modules, refreshed.declaredModules)
+        assertNull(refreshed.active)
+        assertInstanceOf(Result.Failure::class.java, models.read(open.workspace))
+        assertEquals(Result.success(refreshed), models.publishDeclared(refreshed.workspace, refreshed.dialect, changed))
+    }
+
+    @Test
+    fun invalidatesOnlyTheOldGradlePreparationWhenGradleInputsChange() {
+        val models = WorkspaceModels()
+        val initial = models.open(root.toUri(), SourceDialect.KOTLIN)
+        val discovered = model(initial.workspace, initial.dialect).project.targets.last()
+        val evidence = Result.success(DeclaredProjectTargets("published", listOf(discovered), emptyMap()))
+        models.publishDeclared(initial.workspace, initial.dialect, evidence)
+        models.select(discovered)
+
+        val republished =
+            models.publishDeclared(
+                initial.workspace,
+                initial.dialect,
+                evidence,
+                gradleInputsChanged = true,
+            )
+
+        val next = (republished as Result.Success).value
+        assertEquals(initial.workspace.copy(revision = 1), next.workspace)
+        assertEquals(discovered.ref.copy(workspace = next.workspace), next.active)
+        val stale = models.publishDeclared(initial.workspace, initial.dialect, evidence) as Result.Failure
+        assertEquals("project.stale", stale.diagnostics.single().code)
+        assertEquals(Result.success(next), models.read(next.workspace))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["workspace", "dialect"])
+    fun rejectsPublishedFactsThatCouldSelectATargetFromAnotherContext(dimension: String) {
+        val models = WorkspaceModels()
+        val initial = models.open(root.toUri(), SourceDialect.KOTLIN)
+        val target = model(initial.workspace, initial.dialect).project.targets.last()
+        val stale =
+            if (dimension == "workspace") {
+                target.ref.copy(workspace = initial.workspace.copy(revision = 3))
+            } else {
+                target.ref.copy(dialect = SourceDialect.JAVA)
+            }
+        val discovery =
+            Result.success(
+                DeclaredProjectTargets("published", listOf(target.copy(ref = stale)), emptyMap()),
+            )
+
+        val denied = models.publishDeclared(initial.workspace, initial.dialect, discovery) as Result.Failure
+
+        assertEquals("project.declaration-mismatch", denied.diagnostics.single().code)
+        assertEquals(Result.success(initial), models.read(initial.workspace))
+    }
+
+    @Test
+    fun retainsBothThePreparedTargetAndASeparatePublishedTargetInTheSameDialect() {
+        val models = WorkspaceModels()
+        val initial = models.open(root.toUri(), SourceDialect.KOTLIN)
+        val game = model(initial.workspace, initial.dialect).project.targets.last()
+        val published = game.copy(ref = game.ref.copy(target = "review"))
+        val evidence = Result.success(DeclaredProjectTargets("published", listOf(published), emptyMap()))
+        models.publishDeclared(initial.workspace, initial.dialect, evidence)
+        models.select(published)
+        val prepared = model(initial.workspace.copy(revision = 1), initial.dialect)
+
+        val next = (models.publish(initial.workspace, prepared) as Result.Success).value
+
+        assertEquals(
+            prepared.project.targets.map {
+                it.ref
+            } + published.ref.copy(workspace = next.workspace),
+            next.targets.map { it.ref },
+        )
+        assertEquals(published.ref.copy(workspace = next.workspace), next.active)
+    }
+
+    @Test
+    fun keepsTheCurrentRevisionWhenAGradleInputChangesWithoutPublishedDeclarations() {
+        val models = WorkspaceModels()
+        val initial = models.open(root.toUri(), SourceDialect.KOTLIN)
+        val missing = projectFailure("PROJECT_DECLARATIONS_REQUIRED", "Publish the project declarations.")
+        val opened = models.publishDeclared(initial.workspace, initial.dialect, missing)
+        val repeated = models.publishDeclared(initial.workspace, initial.dialect, missing, gradleInputsChanged = true)
+
+        assertEquals(opened, repeated)
+        val snapshot = (repeated as Result.Success).value
+        assertEquals(initial.workspace, snapshot.workspace)
+        assertEquals(missing.diagnostics, snapshot.problems)
+    }
 
     @Test
     fun `a settings refresh keeps a surviving selection with the new dialect and invalidates the old ref`() {

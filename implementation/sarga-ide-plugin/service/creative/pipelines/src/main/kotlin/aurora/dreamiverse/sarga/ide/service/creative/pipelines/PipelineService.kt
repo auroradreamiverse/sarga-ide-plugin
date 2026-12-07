@@ -1,14 +1,18 @@
 package aurora.dreamiverse.sarga.ide.service.creative.pipelines
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineConversionSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelinePort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkPipelineAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -19,29 +23,15 @@ class PipelineService(
 ) : PipelinePort {
     private val projector = PipelineProjection()
 
+    override fun list(
+        target: TargetRef,
+        cursor: String?,
+    ): Result<Page<PipelineEntry>> = projector.checkCatalogue(target, sdk.list(target, cursor))
+
     override fun discover(query: PipelineQuery): Result<Page<PipelineEntry>> {
         if (!approved(query.target, query.grant, "pipeline.discover")) return unapproved()
-        return when (val result = sdk.discover(query.copy(term = query.term?.trim()?.takeIf(String::isNotBlank)))) {
-            is Result.Failure -> {
-                result
-            }
-
-            is Result.Success -> {
-                val page = result.value
-                if (page.revision.isBlank() ||
-                    page.items.any {
-                        it.revision != page.revision || it.ref?.let { ref -> ref.target != query.target } == true
-                    }
-                ) {
-                    pipelineFailure(
-                        "pipeline.catalogue-scope",
-                        "The CLI catalogue does not match the selected project.",
-                    )
-                } else {
-                    result
-                }
-            }
-        }
+        val normalized = query.copy(term = query.term?.trim()?.takeIf(String::isNotBlank))
+        return projector.checkCatalogue(query.target, sdk.discover(normalized))
     }
 
     override fun graph(request: PipelineRequest): Result<PipelineGraph> {
@@ -53,12 +43,19 @@ class PipelineService(
             }
 
             is Result.Success -> {
-                if (result.value.pipeline ==
-                    request.pipeline
-                ) {
-                    projector.check(result.value)
-                } else {
-                    wrongSelection()
+                val graph = result.value
+                when {
+                    graph.pipeline != request.pipeline -> {
+                        wrongSelection()
+                    }
+
+                    request.graphRevision != null && request.graphRevision != graph.revision -> {
+                        pipelineFailure("pipeline.graph-changed", "The graph differs from the recorded revision.")
+                    }
+
+                    else -> {
+                        projector.check(graph)
+                    }
                 }
             }
         }
@@ -70,6 +67,18 @@ class PipelineService(
         if (!selected(request) || !validRunSelection(request)) return PipelineOperation.rejected(wrongSelection())
         return PipelineOperation(sdk.run(request), request, projector)
     }
+
+    override fun validateSource(source: PipelineSourceSelection): Result<List<Diagnostic>> = sdk.validateSource(source)
+
+    override fun convertSource(
+        selection: PipelineConversionSelection,
+        grant: ActionGrant,
+    ): Result<ArtefactRef> =
+        if (selection.isApprovedBy(grant)) {
+            sdk.convertSource(selection, grant)
+        } else {
+            unapproved()
+        }
 
     private fun validRunSelection(request: PipelineRequest): Boolean {
         val named = request.inputBindings.orEmpty()

@@ -96,6 +96,33 @@ class ProjectModelServiceIntegrationTest {
     }
 
     @Test
+    fun reopensTheProjectInItsNewDialectWhenTheSdkHasNoPublishedDeclarations() {
+        writeProject()
+        GradleAdapter().use { gradle ->
+            SargaSdkAdapter().use { sdk ->
+                val project = ProjectModelService(gradle, sdk, sdk)
+                val previous = success(project.open(root.toUri()))
+                val prepared = success(last(project.refresh(previous.workspace, grant(previous.workspace))))
+                val realTarget = prepared.targets.first().ref
+                assertInstanceOf(Result.Failure::class.java, project.select(realTarget.copy(target = "unknown")))
+                for (location in listOf(URI("urn:course:unsaved"), URI("file:relative.sarga"))) {
+                    val invalid = project.forSource(prepared.workspace, location) as Result.Failure
+                    assertEquals("project.source", invalid.diagnostics.single().code)
+                }
+
+                settings("java")
+                val updated = success(project.open(root.toUri()))
+
+                assertEquals(SourceDialect.JAVA, updated.dialect)
+                assertNotEquals(prepared.workspace.id, updated.workspace.id)
+                assertTrue(updated.targets.isEmpty())
+                assertInstanceOf(Result.Failure::class.java, project.current(prepared.workspace))
+                assertInstanceOf(Result.Failure::class.java, project.select(realTarget))
+            }
+        }
+    }
+
+    @Test
     fun keepsTheRealGradleTargetAvailableWhenItsSelectedSdkIsMissing() {
         val source = writeProject()
         val mapper = GradleResultMapper(root.resolve("missing-sdk").toString())
@@ -199,8 +226,19 @@ class ProjectModelServiceIntegrationTest {
                 val declaration = folder.resolve("sarga.project.json")
                 publishStarterDeclarations(declaration, withGameTarget = true)
                 val project = ProjectModelService(gradle, sdk, sdk)
-                val workspace = success(project.open(folder.toUri())).workspace
-                val imported = success(last(project.refresh(workspace, grant(workspace))))
+                val published = success(project.open(folder.toUri()))
+                val initial = published.targets.single { it.ref.target == "main" }
+                assertEquals("dedicatedServer", initial.gameTarget?.target?.role)
+                assertEquals(published, success(project.open(folder.resolve(".").toUri())))
+                assertFalse(Files.exists(folder.resolve(".gradle")))
+                success(project.select(initial.ref))
+
+                Files.writeString(declaration, "\n", java.nio.file.StandardOpenOption.APPEND)
+                val republished = success(project.open(folder.toUri()))
+                assertEquals(published.workspace.revision + 1, republished.workspace.revision)
+                assertEquals("main", republished.active?.target)
+                assertInstanceOf(Result.Failure::class.java, project.select(initial.ref))
+                val imported = success(last(project.refresh(republished.workspace, grant(republished.workspace))))
                 val main = imported.targets.single { it.ref.target == "main" }
                 val tests = imported.targets.single { it.ref.target == "smoke" }
                 val selected = success(project.select(main.ref))

@@ -1,9 +1,15 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchArtefact
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonParseException
 import com.google.gson.TypeAdapter
+import com.google.gson.TypeAdapterFactory
+import com.google.gson.reflect.TypeToken
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonWriter
 import org.eclipse.lsp4j.jsonrpc.Launcher
@@ -53,6 +59,7 @@ object LanguageServerMain {
 }
 
 internal fun configureSargaJson(builder: GsonBuilder) {
+    builder.registerTypeAdapterFactory(LaunchArtefactWireDefaults)
     builder.registerTypeAdapter(
         SourceDialect::class.java,
         object : TypeAdapter<SourceDialect>() {
@@ -85,4 +92,31 @@ internal fun configureSargaJson(builder: GsonBuilder) {
             override fun read(input: JsonReader): Duration = Duration.parse(input.nextString())
         }.nullSafe(),
     )
+}
+
+/** Restores the empty destination list on launch receipts saved before the field was added. */
+private object LaunchArtefactWireDefaults : TypeAdapterFactory {
+    override fun <T> create(
+        gson: Gson,
+        type: TypeToken<T>,
+    ): TypeAdapter<T>? {
+        if (type.rawType != LaunchArtefact::class.java) return null
+        val delegate = gson.getDelegateAdapter(this, type)
+        val elements = gson.getAdapter(JsonElement::class.java)
+        return object : TypeAdapter<T>() {
+            override fun read(input: JsonReader): T {
+                val artefact = elements.read(input).asJsonObject
+                val destinations = artefact.get("destinationKinds")
+                if (destinations == null || destinations.isJsonNull) {
+                    artefact.add("destinationKinds", JsonArray())
+                }
+                return delegate.fromJsonTree(artefact)
+            }
+
+            override fun write(
+                output: JsonWriter,
+                value: T,
+            ) = delegate.write(output, value)
+        }.nullSafe()
+    }
 }

@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AnalysisResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeclaredProjectTargets
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -10,17 +11,29 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkLanguageAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkProjectAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkScaffoldAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SemanticContext
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StarterFile
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 
 internal class SdkProjectProvider(
     private val channel: SdkConnection,
     override val nativeScaffolding: SdkScaffoldAccess,
 ) : SdkProjectAccess,
     SdkLanguageAccess {
+    override fun declaredTargets(
+        workspace: WorkspaceRef,
+        dialect: SourceDialect,
+    ): Result<DeclaredProjectTargets> =
+        if (workspace == channel.workspace) {
+            SdkDeclaredTargets(channel).read(dialect)
+        } else {
+            sdkFailure("sdk.workspace", "Select the active IDE workspace revision.")
+        }
+
     override fun capabilities(target: TargetRef): Result<CapabilitySet> =
         SdkTargetCapabilities(channel).describe(target)
 

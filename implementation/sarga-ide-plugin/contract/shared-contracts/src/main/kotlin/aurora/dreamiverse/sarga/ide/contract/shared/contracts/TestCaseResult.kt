@@ -14,3 +14,14 @@ data class TestCaseResult(
     /** Attribution and evidence for a cell run by the SDK. */
     val native: NativeTestCell? = null,
 )
+
+/**
+ * A verified result and the SDK's eligibility decision for a retry of that cell.
+ *
+ * @property result The projected result of the exact selected cell.
+ * @property retryEligible Whether the SDK can currently retry that cell.
+ */
+data class RetainedTestCell(
+    val result: TestCaseResult,
+    val retryEligible: Boolean,
+)

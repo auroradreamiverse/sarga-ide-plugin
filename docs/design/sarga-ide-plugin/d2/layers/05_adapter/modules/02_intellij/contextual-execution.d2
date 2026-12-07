@@ -1,0 +1,99 @@
+# Contextual build, run and debugging
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: down
+
+menu: "SargaWorkflowAction" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ dispatchContextual(project, selection, actionId, scope, choice)": ""
+}
+
+actions: "«enum»\nIntellijExecutionAction" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ id, kind": ""
+  "+ forId(id)": ""
+}
+
+views: "IntellijRunDebugViews" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ contextual(action, scope, choice, anchor)": ""
+  "+ activeOperations(target)": ""
+  "- requireCurrentSource(action, scope, choice, anchor)": ""
+  "- buildOutput(selection)": ""
+  "- debug(selection, mode, validate)": ""
+  "- observeRun(title, target, selection, console, send)": ""
+}
+
+selection: "IntellijRunSelection" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ contextualBuildAndLaunch(target, candidate, destinationId, debug)": ""
+  "+ contextualSavedLaunch(target, candidate, destinationId)": ""
+  "+ destination(target, id, build, managedOnly, entry, role, preferredId)": ""
+}
+
+build: "IntellijBuildChoices" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ catalogue(target, destination)": ""
+  "+ review(target, action, destinationId, role)": ""
+}
+
+progress: "IntellijExecutionProgress" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ run(title, target, input, observe, send)": ""
+  "+ active(target)": ""
+}
+
+live: "«record»\nIntellijActiveExecution" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ id, target, title": ""
+}
+
+inventory: "IntellijProjectInventory" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ entries(section, target)": ""
+}
+
+debugMode: "«enum»\nDebugStartup" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ id, label": ""
+}
+
+debug: "SargaDebugProcess" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ start(project, target, selection)": ""
+  "+ launch(project, target, request)": ""
+  "+ detach(project, run)": ""
+}
+
+server: "SargaWorkflowServer" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ destinationOptions(query)": ""
+  "+ destinationBuildActions(query)": ""
+  "+ buildAndRun(request)": ""
+  "+ runExisting(request)": ""
+  "+ cancelOperation(request)": ""
+}
+
+menu -> actions: "resolves the selected action"
+menu -> views: "dispatches the reviewed context"
+views -> selection: "binds entry, role and destination"
+selection -> build: "reviews a compatible build"
+selection -> server: "reads eligible destinations"
+build -> server: "reads build actions"
+views -> progress: "observes execution"
+progress -> server: "executes the selection"
+progress -> live: "records the SDK ID"
+inventory -> live: "shows active operations"
+views -> debugMode: "reviews startup"
+views -> debug: "controls the exact run"

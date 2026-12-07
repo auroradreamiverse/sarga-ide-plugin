@@ -119,6 +119,8 @@ class DebuggerService(private val sdk: SdkDebugAccess) : DebuggerPort {
         }
     }
 
+    override fun currentSession(run: RunRef): Result<DebugSessionRef> = state.currentSession(run)
+
     override fun detach(run: RunRef): Result<Unit> = when (val selection = state.active(run)) {
         is Result.Failure -> selection
         is Result.Success -> sdk.detach(run).also { result ->

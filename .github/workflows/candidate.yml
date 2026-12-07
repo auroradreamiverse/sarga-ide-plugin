@@ -162,7 +162,7 @@ jobs:
           export SARGA_VSCODE_VSIX="$scratch/packages/sarga-ide-plugin-$CANDIDATE_VERSION.vsix"
           export SARGA_EDITOR_PACKAGE_VERSION="${CANDIDATE_VERSION%-rc.*}"
           catalogue="-PsargaCatalogueDirectory=$scratch/catalogue"
-          ./gradlew --no-daemon --console=plain "$catalogue" :sarga-ide-plugin:adapter.vscode:integrationTest \
+          ./gradlew --no-daemon --console=plain "$catalogue" :sarga-ide-plugin:adapter.vscode:verifyVsix \
             | tee "$scratch/verification/vscode-host.log"
           ./gradlew --no-daemon --console=plain "$catalogue" \
             "-PsargaIdeVersion=$CANDIDATE_VERSION" \

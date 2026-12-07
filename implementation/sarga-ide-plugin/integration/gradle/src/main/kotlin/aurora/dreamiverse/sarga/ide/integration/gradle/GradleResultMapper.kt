@@ -12,6 +12,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.fasterxml.jackson.core.JsonProcessingException
+import com.fasterxml.jackson.databind.ObjectMapper
 import org.gradle.tooling.model.GradleProject
 import java.io.OutputStream
 import java.nio.file.Files
@@ -98,12 +100,11 @@ class GradleResultMapper(
     }
 
     internal fun dialect(root: Path): SourceDialect {
-        val properties = Properties()
-        val settings = root.resolve("gradle.properties")
-        if (Files.isRegularFile(settings)) Files.newInputStream(settings).use(properties::load)
-        val configured = properties.getProperty("sarga.dialect")?.trim() ?: SourceDialect.KOTLIN.id
+        val published = publishedDialect(root)
+        val configured = published ?: legacyDialect(root) ?: SourceDialect.KOTLIN.id
         return requireNotNull(SourceDialect.entries.firstOrNull { it.id == configured }) {
-            "Sarga project setting sarga.dialect must be kotlin or java."
+            val setting = if (published != null) "sarga.project.json dialect" else "sarga.dialect"
+            "Sarga project setting $setting must be kotlin or java."
         }
     }
 
@@ -163,4 +164,29 @@ class GradleResultMapper(
         DigestInputStream(Files.newInputStream(file), digest).use { it.transferTo(OutputStream.nullOutputStream()) }
         return HexFormat.of().formatHex(digest.digest())
     }
+}
+
+private val projectDeclarationJson = ObjectMapper()
+
+private fun publishedDialect(root: Path): String? {
+    val declaration = root.resolve("sarga.project.json")
+    if (!Files.isRegularFile(declaration, NOFOLLOW_LINKS)) return null
+    val manifest =
+        try {
+            Files.newInputStream(declaration, NOFOLLOW_LINKS).use(projectDeclarationJson::readTree)
+        } catch (_: JsonProcessingException) {
+            // The SDK validates the complete declaration when it publishes project facts.
+            null
+        }
+    return manifest?.get("dialect")?.let { dialect ->
+        requireNotNull(dialect.textValue()) { "Sarga project declaration dialect must be kotlin or java." }
+    }
+}
+
+private fun legacyDialect(root: Path): String? {
+    val settings = root.resolve("gradle.properties")
+    if (!Files.isRegularFile(settings)) return null
+    val properties = Properties()
+    Files.newInputStream(settings).use(properties::load)
+    return properties.getProperty("sarga.dialect")?.trim()
 }

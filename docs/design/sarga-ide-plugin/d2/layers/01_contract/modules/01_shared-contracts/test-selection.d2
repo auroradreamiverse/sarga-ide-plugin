@@ -139,3 +139,12 @@ TestBuildSelection: "TestBuildSelection" {
 
 TestBuildSelection -> NativeTestCase: "discovers choices for retained build"
 NativeTestCell -> NativeTestChoice: "records selected cell"
+
+RetainedTestCell: "RetainedTestCell" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ result: TestCaseResult": ""
+  "+ retryEligible: Boolean": ""
+}
+
+RetainedTestCell -> TestCaseResult

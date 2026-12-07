@@ -1,6 +1,12 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
@@ -146,6 +152,128 @@ class SargaSdkAdapterIntegrationTest {
             assertTrue(sessions.pinnedSdk.isEmpty())
         }
     }
+
+    @Test
+    fun refusesUnknownRunControlsAndNeverInspectsOrCapturesAnUnownedProcess() {
+        val target = target()
+        val build =
+            ArtefactRef(
+                directory.resolve("retained-course.splan").toUri(),
+                "sarga-plan-archive",
+                "course-build",
+                target,
+                null,
+                null,
+            )
+        val run = RunRef("previous-course-session", build, "local", "preview", "0")
+        val grant =
+            ActionGrant(target.workspace, "inspection.capture", true, target.graphFingerprint, "Review Course preview")
+
+        SargaSdkAdapter().use { adapter ->
+            val missingSdk = target.copy(sdk = directory.resolve("removed-sdk").toString())
+            val unbound = run.copy(build = build.copy(target = null))
+            val disconnected = run.copy(build = build.copy(target = missingSdk))
+            for ((candidate, expected) in listOf(unbound to "sdk.run-unknown", disconnected to "sdk.connection")) {
+                assertEquals("sdk.run-unknown", failureCode(adapter.stop(candidate)))
+                assertEquals("sdk.run-unknown", failureCode(adapter.resumeInputs(candidate)))
+                assertEquals(
+                    expected,
+                    failureCode(adapter.inspect(InspectionQuery(candidate, null, null, emptySet(), null))),
+                )
+                assertEquals(expected, failureCode(adapter.openNative(candidate, "insights", grant)))
+                assertCaptureDenied(adapter, candidate, grant, expected)
+            }
+
+            assertEquals(
+                "sdk.unsupported",
+                failureCode(adapter.inspect(InspectionQuery(run, null, null, emptySet(), null))),
+            )
+            assertEquals("sdk.run-inactive", failureCode(adapter.stop(run)))
+            assertEquals("sdk.run-unknown", failureCode(adapter.resumeInputs(run)))
+            assertEquals("sdk.unsupported", failureCode(adapter.openNative(run, "insights", grant)))
+            assertCaptureDenied(adapter, run, grant, "sdk.unsupported")
+            assertTrue(Files.notExists(directory.resolve("build")))
+        }
+    }
+
+    @Test
+    fun requiresAnExactInstalledTargetAndReviewToOpenSavedRuntimeEvidence() {
+        val target = target()
+        val receipt =
+            ArtefactRef(
+                directory.resolve("course.utrace").toUri(),
+                "sarga-unreal-insights",
+                "course-trace",
+                target,
+                null,
+                null,
+            )
+        val grant =
+            ActionGrant(target.workspace, "inspection.open-native", false, receipt.identity, "Review saved trace")
+        val missingSdk = target.copy(sdk = directory.resolve("removed-sdk").toString())
+
+        SargaSdkAdapter().use { adapter ->
+            assertEquals(
+                "sdk.runtime-receipt",
+                failureCode(adapter.openSavedInsights(receipt.copy(target = null), grant)),
+            )
+            assertEquals(
+                "sdk.connection",
+                failureCode(adapter.openSavedInsights(receipt.copy(target = missingSdk), grant)),
+            )
+            assertEquals("sdk.unapproved", failureCode(adapter.openSavedInsights(receipt, grant)))
+            assertTrue(Files.notExists(directory.resolve("build")))
+        }
+    }
+
+    @Test
+    fun refusesToInferANativeEntryBeforeTheOwningProjectPublishesItsGraph() {
+        val target = target()
+        val path = Files.writeString(directory.resolve("Course.sarga"), "package example\nclass CoursePlan")
+        val authored = SourceSnapshot(target, path.toUri(), 1, Files.readString(path))
+
+        SargaSdkAdapter().use { adapter ->
+            assertEquals("sdk.native-source-entry", failureCode(adapter.nativeSourceEntry(authored, null)))
+            assertTrue(value(adapter.sourceRunEntries(authored, null)).isEmpty())
+            assertTrue(value(adapter.sourcePipelineUses(authored, null, ownsSource = true)).isEmpty())
+            assertTrue(Files.notExists(directory.resolve("build")))
+        }
+    }
+
+    @Test
+    fun refusesNativeSourceAndBuildActionsForAModuleOutsideTheWorkspace() {
+        val project = Files.createDirectory(directory.resolve("course"))
+        val outside = Files.createDirectory(directory.resolve("other-course"))
+        val workspace = target().workspace.copy(root = project.toUri())
+        val selected = target().copy(workspace = workspace, module = ":editor", moduleRoot = outside.toUri())
+        val source = Files.writeString(outside.resolve("Course.sarga"), "package example\nclass CoursePlan")
+        val authored = SourceSnapshot(selected, source.toUri(), 1, Files.readString(source))
+
+        SargaSdkAdapter().use { adapter ->
+            val build = (adapter.actions(selected) as Result.Failure).diagnostics.single()
+            val launch = (adapter.nativeSourceEntry(authored, null) as Result.Failure).diagnostics.single()
+            assertEquals("sdk.build-actions", build.code)
+            assertEquals("sdk.native-source-entry", launch.code)
+            assertEquals("The Sarga module directory must be inside the open workspace.", build.message)
+            assertEquals(build.message, launch.message)
+        }
+    }
+
+    private fun assertCaptureDenied(
+        adapter: SargaSdkAdapter,
+        run: RunRef,
+        grant: ActionGrant,
+        expected: String,
+    ) {
+        val query = InspectionQuery(run, null, null, emptySet(), null)
+        val capture = adapter.capture(CaptureRequest(query, "trace", null, grant))
+        val terminal = capture.events().use { it.toList().last() }
+        assertEquals(OperationPhase.FAILED, terminal.phase)
+        assertTrue(terminal.outputs.isEmpty())
+        assertEquals(expected, failureCode(checkNotNull(terminal.terminal)))
+    }
+
+    private fun failureCode(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code
 
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_LEGACY_SDK_EXECUTABLE", matches = ".+")

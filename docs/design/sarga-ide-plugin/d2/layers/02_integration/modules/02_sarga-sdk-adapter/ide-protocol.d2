@@ -46,6 +46,7 @@ Editor: "Source tools" {
     "- selectedFields(query, documents)": ""
     "- changes(reply, documents) → List<SourceEdit>": ""
   }
+  "+ outline(source) → Result<AnalysisResult>": ""
 }
 
 SdkEditorDocument: "SdkEditorDocument" {
@@ -94,6 +95,7 @@ SdkTargetCapabilities: "SdkTargetCapabilities" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ describe(target) → Result<CapabilitySet>": ""
+  "+ fromPublished(scoped) → CapabilitySet": ""
   "- resolve(target) → Result<SdkBuildScope>": ""
   "- readNative(scope) → Result<CapabilitySet>": ""
   "- merge(result, features, available, gaps)": ""
@@ -103,22 +105,30 @@ SdkIdeRequests: "SdkIdeRequests" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ exportScope: (HostGeneration, Scope)": ""
-  "+ capabilities(operations) → Result<CapabilitySet>": ""
+  "+ capabilities(operations) → Result<SdkCapabilitySnapshot>": ""
 }
 
 SdkCapabilityPage: "SdkCapabilityPage" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ decode(pages) → CapabilitySet": ""
+  "+ decode(pages) → SdkCapabilitySnapshot": ""
   "- readEditActions(record, available, unavailable)": ""
-  "- projectFacts(pages) → PublishedGameTarget?": ""
+  "- projectFacts(pages) → JsonNode?": ""
   "- checkScope(record, revision)": ""
+}
+
+SdkCapabilitySnapshot: "«record»\nSdkCapabilitySnapshot" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "+ capabilities: CapabilitySet": ""
+  "+ projectFacts: JsonNode?": ""
 }
 
 SdkProjectProvider -> SdkTargetCapabilities: "reports target capabilities"
 SdkTargetCapabilities -> SdkIdeSession: "queries source and target operations separately"
 SdkIdeSession -> SdkIdeRequests: "uses the announced scope"
 SdkIdeRequests -> SdkCapabilityPage: "checks coverage and scope of the SDK reply"
+SdkCapabilityPage -> SdkCapabilitySnapshot: "retains admitted project facts"
 Editor -> SdkEditorDocument: "checks positions and document revisions"
 Editor -> SdkConnection: "routes through the project owning the target"
 SdkConnection -> SdkIdeSession: "selects its native IDE session"

@@ -7,6 +7,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RetainedTestCell
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkTestAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
@@ -16,7 +17,12 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestingPort
 
-class TestingService(private val sdk: SdkTestAccess, gradle: GradleAccess) : TestingPort {
+/** Discovers tests, reopens saved results and invokes approved test selections. */
+@Suppress("TooManyFunctions") // Implements the test discovery, result and execution port.
+class TestingService(
+    private val sdk: SdkTestAccess,
+    gradle: GradleAccess,
+) : TestingPort {
     private val reports = TestResults()
     private val gradleTests = GradleTestRoute(gradle)
 
@@ -46,10 +52,20 @@ class TestingService(private val sdk: SdkTestAccess, gradle: GradleAccess) : Tes
     }
 
     override fun retainedTests(matrix: ArtefactRef): Result<List<TestCaseResult>> =
-        if (validReceipt(matrix) && matrix.format == "sarga-test-matrix" && matrix.receiptId != null) {
+        if (validMatrix(matrix)) {
             sdk.retainedTests(matrix)
         } else {
             testFailure("testing.matrix", "Choose a retained SDK test matrix.")
+        }
+
+    override fun retainedTestCell(
+        matrix: ArtefactRef,
+        cellId: String,
+    ): Result<RetainedTestCell> =
+        if (validMatrix(matrix) && cellId.isNotBlank()) {
+            sdk.retainedTestCell(matrix, cellId)
+        } else {
+            testFailure("testing.matrix", "Choose an exact cell in a retained SDK test matrix.")
         }
 
     override fun run(request: TestRunRequest): Operation<TestRunResult> {
@@ -138,3 +154,6 @@ class TestingService(private val sdk: SdkTestAccess, gradle: GradleAccess) : Tes
         failure.diagnostics.isNotEmpty() &&
             failure.diagnostics.all { it.code == "sdk.unsupported" || it.code == additionalCode }
 }
+
+private fun validMatrix(matrix: ArtefactRef): Boolean =
+    validReceipt(matrix) && matrix.format == "sarga-test-matrix" && matrix.receiptId != null

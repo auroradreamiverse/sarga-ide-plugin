@@ -16,6 +16,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.intellij.platform.lsp.api.Lsp4jClient
@@ -54,7 +55,7 @@ internal class SargaLspClient(
     }
 }) {
     @JsonNotification("sarga/projectChanged")
-    fun projectChanged(change: ProjectChange) = adapter.projectChanged(change)
+    fun projectChanged(change: ProjectChange) = adapter.projectChanged(change, fromLanguageServer = true)
 }
 
 internal interface SargaRuntimeServer : SargaWorkflowServer {
@@ -68,8 +69,20 @@ internal interface SargaRuntimeServer : SargaWorkflowServer {
 @Suppress("TooManyFunctions")
 internal // LSP4J declares each editor workflow request on this service.
 interface SargaWorkflowServer : Lsp4jServer {
+    @JsonRequest("sarga/actions/context")
+    fun actionContext(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/authoring/editContext")
+    fun authoringEditContext(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/authoring/editPreview")
+    fun authoringEditPreview(request: JsonElement): CompletableFuture<JsonObject>
+
     @JsonRequest("sarga/project/open")
     fun openProject(request: OpenProject): CompletableFuture<SargaReply<ProjectSnapshot>>
+
+    @JsonRequest("sarga/project/current")
+    fun currentProject(request: WorkspaceRef): CompletableFuture<SargaReply<ProjectSnapshot>>
 
     @JsonRequest("sarga/project/select")
     fun selectTarget(request: TargetRef): CompletableFuture<SargaReply<TargetModel>>
@@ -85,6 +98,9 @@ interface SargaWorkflowServer : Lsp4jServer {
 
     @JsonRequest("sarga/project/refresh")
     fun refreshProject(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/project/prepareAction")
+    fun prepareAction(request: JsonElement): CompletableFuture<JsonObject>
 
     @JsonRequest("sarga/build/actions")
     fun buildActions(target: TargetRef): CompletableFuture<SargaReply<List<BuildAction>>>
@@ -113,6 +129,12 @@ interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/debug/launch")
     fun launchDebug(request: JsonElement): CompletableFuture<JsonObject>
 
+    @JsonRequest("sarga/debug/detach")
+    fun detachDebug(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/operations/cancel")
+    fun cancelOperation(request: JsonElement): CompletableFuture<JsonObject>
+
     @JsonRequest("sarga/runtime/inspect")
     fun inspect(request: JsonElement): CompletableFuture<JsonObject>
 
@@ -125,6 +147,9 @@ interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/artefacts/list")
     fun artefacts(request: JsonElement): CompletableFuture<JsonObject>
 
+    @JsonRequest("sarga/artefacts/projectResults")
+    fun projectResults(request: JsonElement): CompletableFuture<JsonObject>
+
     @JsonRequest("sarga/artefacts/open")
     fun artefact(request: JsonElement): CompletableFuture<JsonObject>
 
@@ -134,8 +159,26 @@ interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/pipelines/discover")
     fun pipelines(request: JsonElement): CompletableFuture<JsonObject>
 
+    @JsonRequest("sarga/pipelines/list")
+    fun listedPipelines(request: JsonElement): CompletableFuture<JsonObject>
+
     @JsonRequest("sarga/pipelines/graph")
     fun pipelineGraph(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/pipelines/sourceUses")
+    fun sourcePipelines(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/pipelines/inspectSource")
+    fun inspectPipelineSource(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/pipelines/validateSource")
+    fun validatePipelineSource(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/pipelines/previewConversion")
+    fun previewPipelineConversion(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/pipelines/convertSource")
+    fun convertPipelineSource(request: JsonElement): CompletableFuture<JsonObject>
 
     @JsonRequest("sarga/pipelines/run")
     fun runPipeline(request: JsonElement): CompletableFuture<JsonObject>
@@ -151,6 +194,9 @@ interface SargaWorkflowServer : Lsp4jServer {
 
     @JsonRequest("sarga/storyboards/list")
     fun storyboards(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/storyboards/project")
+    fun projectStoryboards(request: JsonElement): CompletableFuture<JsonObject>
 
     @JsonRequest("sarga/storyboards/open")
     fun storyboard(request: JsonElement): CompletableFuture<JsonObject>
@@ -199,6 +245,9 @@ interface SargaWorkflowServer : Lsp4jServer {
 
     @JsonRequest("sarga/tests/rerun")
     fun rerunTest(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/tests/compare")
+    fun compareTests(request: JsonElement): CompletableFuture<JsonObject>
 
     @JsonRequest("sarga/delivery/channels")
     fun channels(request: JsonElement): CompletableFuture<JsonObject>

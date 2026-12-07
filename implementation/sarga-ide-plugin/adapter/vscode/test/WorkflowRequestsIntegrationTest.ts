@@ -1,0 +1,796 @@
+import { strict as assert } from "node:assert";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { access, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, sep } from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import type * as vscode from "vscode";
+import { CancellationToken, CancellationTokenSource, createMessageConnection, type MessageConnection } from "vscode-jsonrpc/node";
+import { URI } from "vscode-uri";
+import type { CallHierarchyIncomingCall, CallHierarchyItem, Position, Range, WorkspaceEdit } from "vscode-languageclient/node";
+import type { ActionContextResult, ActionContextSelection, ActionSource, PreparedActionContext, SourceEditContext, SourceEditSelection } from "../src/ActionContextProtocol";
+import { ProjectTreeInventory } from "../src/ProjectTreeInventory";
+import { pinRunSource, runEntries, sourceDigest } from "../src/RunEntrySelections";
+import type { ActionGrant, BuildAction, Diagnostic, ProjectSnapshot, ScaffoldPlan, ScaffoldRequest, ScaffoldStarter, ScaffoldStarterQuery, TargetRef } from "../src/SargaProtocol";
+import { requestWorkflow } from "../src/WorkflowRequests";
+import { javaFixture, memberFixture, moveDestinationFixture, peerFixture, refactorFixture, reviewFixture } from "./AuthoringFixtures";
+import { assertDialog, chooseDialogButton, chooseQuickPickItem, fillInputBox, until } from "./local/EditorPrompts";
+import { registerEditorHost } from "./local/registerEditorHost";
+
+let sandbox: string;
+let kotlin: string;
+let java: string;
+let server: ChildProcessWithoutNullStreams;
+let connection: MessageConnection;
+const ignoreDiagnostics = () => undefined;
+const courseFixture = process.env.SARGA_LSP_V9_COURSE_PROJECT;
+const installedSdk = process.env.SARGA_SDK_EXECUTABLE;
+const execute = promisify(execFile);
+
+before(async () => {
+    const libraries = process.env.SARGA_TEST_LSP_LIB;
+    assert.ok(libraries, "Run the Gradle integrationTest task to prepare the local language server.");
+    sandbox = await realpath(await mkdtemp(join(tmpdir(), "sarga-vscode-protocol-")));
+    [kotlin, java] = await Promise.all([project("Kotlin Studio", "kotlin"), project("Java Tools", "java")]);
+    const executable = process.platform === "win32" ? "java.exe" : "java";
+    const launcher = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, "bin", executable) : executable;
+    server = spawn(launcher, ["-Djava.awt.headless=true", "-cp", join(libraries, "*"),
+        "aurora.dreamiverse.sarga.ide.adapter.languageserver.LanguageServerMain", "--stdio"]);
+    server.stderr.on("data", chunk => process.stderr.write(chunk));
+    await once(server, "spawn");
+    connection = createMessageConnection(server.stdout, server.stdin);
+    connection.listen();
+    const capabilities = await connection.sendRequest<{ capabilities: { experimental: { sargaWorkflowVersion: number } } }>(
+        "initialize", { processId: process.pid, capabilities: { workspace: { workspaceEdit: { documentChanges: true } } }, workspaceFolders: [] });
+    assert.equal(capabilities.capabilities.experimental.sargaWorkflowVersion, 1);
+    await connection.sendNotification("initialized", {});
+});
+
+after(async () => {
+    try {
+        if (server?.exitCode === null && server.signalCode === null) {
+            const exited = once(server, "close");
+            const deadline = setTimeout(() => server.kill("SIGKILL"), 3000);
+            try {
+                if (connection) {
+                    await connection.sendRequest("shutdown");
+                    await connection.sendNotification("exit");
+                }
+            } finally {
+                server.stdin.end();
+                await exited;
+                clearTimeout(deadline);
+            }
+        }
+    } finally {
+        connection?.dispose();
+        if (sandbox) await rm(sandbox, { recursive: true, force: true });
+    }
+});
+
+test("opens Kotlin and Java project folders with a single named request parameter", async () => {
+    const a = await open(kotlin);
+    const b = await open(java);
+    assert.equal(a.workspace.root, uri(kotlin));
+    assert.equal(b.workspace.root, uri(java));
+    assert.equal(a.dialect, "KOTLIN");
+    assert.equal(b.dialect, "JAVA");
+    assert.notEqual(a.workspace.id, b.workspace.id);
+    for (const root of [kotlin, java]) {
+        await assert.rejects(access(join(root, ".gradle")), { code: "ENOENT" });
+    }
+});
+
+test("uses the selected Java workspace for contextual actions with a cancellation token", async () => {
+    const selected = await open(java);
+    const cancellation = new CancellationTokenSource();
+    try {
+        const result = await requestWorkflow<ActionContextResult>(connection, "sarga/actions/context",
+            { workspace: selected.workspace, subject: { resource: uri(java) } }, ignoreDiagnostics, cancellation.token);
+        assert.deepEqual(result.scope.workspace, selected.workspace);
+        assert.equal(result.scope.resource, uri(java));
+        assert.ok(result.actions.some(action => action.id === "project.new"));
+        assert.ok(result.actions.some(action => action.id === "project.inspect"));
+    } finally {
+        cancellation.dispose();
+    }
+});
+
+test("reports the exact diagnostic for an obsolete project revision", async () => {
+    const selected = await open(kotlin);
+    const diagnostics: Diagnostic[] = [];
+    const obsolete = { ...selected.workspace, revision: selected.workspace.revision + 1 };
+    await assert.rejects(requestWorkflow(connection, "sarga/project/current", obsolete,
+        reported => diagnostics.push(...reported)), /workspace\.revision: Select the current workspace revision\./u);
+    assert.deepEqual(diagnostics.map(item => item.code), ["workspace.revision"]);
+    const current = await requestWorkflow<ProjectSnapshot>(connection, "sarga/project/current",
+        selected.workspace, ignoreDiagnostics);
+    assert.deepEqual(current.workspace, selected.workspace);
+});
+
+test("rejects a clicked resource when the editor supplied the other workspace", async () => {
+    const activeEditor = await open(kotlin);
+    await assert.rejects(requestWorkflow(connection, "sarga/actions/context", {
+        workspace: activeEditor.workspace, subject: { resource: uri(java) },
+    }, ignoreDiagnostics), /actions\.workspace-stale/u);
+    const result = await requestWorkflow<ActionContextResult>(connection, "sarga/actions/context",
+        { subject: { resource: uri(java) } }, ignoreDiagnostics);
+    assert.equal(result.scope.workspace?.root, uri(java));
+    assert.notEqual(result.scope.workspace?.id, activeEditor.workspace.id);
+});
+
+test("rejects an ambiguous action request containing both a resource and a source", async () => {
+    const selected = await open(java);
+    const diagnostics: Diagnostic[] = [];
+    await assert.rejects(requestWorkflow(connection, "sarga/actions/context", {
+        workspace: selected.workspace,
+        subject: {
+            resource: uri(java),
+            source: { uri: pathToFileURL(join(java, "Arena.sarga")).href, version: 1, range: { start: 0, end: 0 } },
+        },
+    }, reported => diagnostics.push(...reported)), /actions\.subject: Choose one resource/u);
+    assert.deepEqual(diagnostics.map(item => item.code), ["actions.subject"]);
+});
+
+test("returns a missing-directory diagnostic without creating the requested folder", async () => {
+    const missing = join(sandbox, "Missing Studio");
+    await assert.rejects(open(missing), /workspace\.root: Choose an existing local project folder\./u);
+    await assert.rejects(access(missing), { code: "ENOENT" });
+});
+
+test("refreshes the dialect and prevents actions from using the prior workspace", async () => {
+    const before = await open(kotlin);
+    const unrelated = await open(java);
+    const properties = join(kotlin, "gradle.properties");
+    try {
+        await writeFile(properties, "sarga.dialect=java\n");
+        const after = await open(kotlin);
+        assert.equal(after.dialect, "JAVA");
+        assert.equal(after.workspace.root, before.workspace.root);
+        assert.notDeepEqual(after.workspace, before.workspace);
+        await assert.rejects(requestWorkflow(connection, "sarga/actions/context", {
+            workspace: before.workspace, subject: { resource: uri(kotlin) },
+        }, ignoreDiagnostics), /actions\.workspace-stale/u);
+        assert.deepEqual((await open(java)).workspace, unrelated.workspace);
+    } finally {
+        await writeFile(properties, "sarga.dialect=kotlin\n");
+    }
+});
+
+test("forwards the exact Course Run and Debug choice and rejects a superseded source", {
+    skip: !courseFixture && "Set SARGA_LSP_V9_COURSE_PROJECT to the published Course fixture.",
+}, async () => {
+    assert.ok(courseFixture);
+    const course = join(sandbox, "Course Source Review");
+    await mkdir(course);
+    for (const entry of ["sarga.build.json", "sarga.project.json", "sarga.run.json", "course-artefacts.yaml", "src", "build/plans"]) {
+        await cp(join(courseFixture, entry), join(course, entry), { recursive: true });
+    }
+
+    const snapshot = await open(course);
+    const target = snapshot.targets.find(item => item.ref.target === "course")?.ref;
+    assert.ok(target, "The installed SDK must discover the published Course target.");
+    const inventory = new ProjectTreeInventory({
+        read: (method, input, cancellation) => requestWorkflow(connection, method, input, ignoreDiagnostics, cancellation),
+    }, () => [], resource => decodeURIComponent(new URL(resource).pathname));
+    const pipelines = await inventory.read("pipelines", target, undefined, CancellationToken.None);
+    const registered = pipelines.items.find(item => item.id === ":course-artefacts")?.actionSubject;
+    assert.ok(registered && "workflow" in registered && "pipeline" in registered.workflow);
+    assert.deepEqual(registered.workflow.pipeline.request.target, target);
+    assert.equal(registered.workflow.pipeline.request.registration?.id, ":course-artefacts");
+    const file = join(course, "src/main/sarga/example/Course.sarga");
+    const text = await readFile(file, "utf8");
+    const authoredPoint = text.indexOf("val calls");
+    assert.notEqual(authoredPoint, -1);
+    const point = authoredPoint + "val ".length;
+    const source: ActionSource = { uri: pathToFileURL(file).href, version: 1, range: { start: point, end: point } };
+    const selection: ActionContextSelection = { workspace: snapshot.workspace, subject: { source } };
+    const catalogue = await requestWorkflow<readonly BuildAction[]>(connection, "sarga/build/actions", target, ignoreDiagnostics);
+    const build = catalogue.find(action => action.id === "unreal-package-course");
+    assert.ok(build?.inputRevision);
+
+    await sendDocumentChange("textDocument/didOpen", source, {
+        textDocument: { uri: source.uri, languageId: "sarga-kotlin", version: source.version, text },
+    });
+    try {
+        const context = await actions(selection);
+        const pin = pinRunSource(source.uri, text, source.range);
+        for (const mode of ["run", "debug"] as const) {
+            const entries = runEntries(context, selection, mode, pin);
+            assert.equal(entries.length, 1);
+            const [entry] = entries;
+            assert.equal(entry.invocation.action.id, `game.${mode}`);
+            assert.deepEqual(entry.invocation.selection, selection);
+            assert.deepEqual(entry.invocation.candidate?.target, target);
+            assert.deepEqual(entry.invocation.candidate?.buildAction, build);
+            assert.deepEqual(entry.invocation.candidate?.nativeEntryLocation,
+                { uri: source.uri, revision: source.version, range: source.range });
+            assert.deepEqual(entry.reference, {
+                root: target.workspace.root, module: target.module, target: target.target,
+                entry: ":course-play", role: "editor", family: "game", action: build.id, variant: build.variant, source: pin,
+                buildEnvironment: { platform: build.platform, architecture: build.architecture, profile: build.profile, toolchain: build.toolchain },
+            });
+        }
+
+        const saved = await actions({ workspace: snapshot.workspace, subject: { resource: source.uri } });
+        const location = saved.actions.find(action => action.id === "game.run")?.candidates[0]?.nativeEntryLocation;
+        assert.equal(location?.contentDigest, sourceDigest(text));
+        assert.equal(location?.revision, undefined);
+        const helper = pathToFileURL(join(course, "src/main/sarga/example/Support.sarga")).href;
+        await assertOnlyOwningBuild({ workspace: snapshot.workspace, subject: { resource: helper } });
+
+        const changed = text.replace("class CoursePlan", "class ChangedPlan");
+        assert.notEqual(changed, text);
+        const next = { ...source, version: 2 };
+        await sendDocumentChange("textDocument/didChange", next, {
+            textDocument: { uri: next.uri, version: next.version }, contentChanges: [{ text: changed }],
+        });
+        await assert.rejects(actions(selection), /actions\.source-stale/u);
+        await assertOnlyOwningBuild({ workspace: snapshot.workspace, subject: { source: next } });
+        assert.equal(await readFile(file, "utf8"), text);
+        await assert.rejects(access(join(course, ".gradle")), { code: "ENOENT" });
+    } finally {
+        await connection.sendNotification("textDocument/didClose", { textDocument: { uri: source.uri } });
+    }
+});
+
+test("rechecks the versioned Kotlin Organize Imports preview and keeps it unavailable in Java", {
+    skip: !installedSdk && "Set SARGA_SDK_EXECUTABLE to the installed SDK launcher.",
+}, async () => {
+    const kotlinProject = await authoringProject("Kotlin Source Review", "kotlin", "example/Review.sarga",
+        "example.Review", reviewFixture);
+    const javaProject = await authoringProject("Java Source Review", "java", "studio/GearPreview.sarga",
+        "studio.GearPreview", javaFixture);
+    try {
+        const request = { ...kotlinProject.source, range: { start: 0, end: reviewFixture.length },
+            action: "organizeImports", selection: {}, target: kotlinProject.target };
+        const preview = await editPreview(request);
+        assert.ok(preview.revision);
+        const changes = preview.edit.documentChanges;
+        assert.ok(changes?.length === 1 && "textDocument" in changes[0]);
+        const removal = changes[0];
+        assert.deepEqual(removal.textDocument, { uri: request.uri, version: 1 });
+        assert.deepEqual(removal.edits.map(edit => [sourceSlice(reviewFixture, edit.range), edit.newText]),
+            [["import java.io.File\n", ""]]);
+        const approved = { reviewedPreviewRevision: preview.revision };
+        assert.deepEqual(await editPreview({ ...request, selection: approved }), preview);
+        const modified = await changeSource(kotlinProject.source, reviewFixture + "// later edit\n");
+        await assert.rejects(editPreview({ ...request, version: modified.version, selection: approved }), /STALE_DOCUMENT/u);
+        await assert.rejects(editPreview({ ...request, selection: approved }), /authoring\.edit-stale/u);
+
+        const javaMenu = await actions({ workspace: javaProject.target.workspace, subject: { source: javaProject.source } });
+        const organize = javaMenu.actions.find(action => action.id === "source.organize-imports");
+        assert.ok(!organize || organize.diagnostic || organize.candidates.every(choice => choice.diagnostic));
+        assert.equal(await readFile(kotlinProject.file, "utf8"), reviewFixture);
+        assert.equal(await readFile(javaProject.file, "utf8"), javaFixture);
+    } finally {
+        await closeDocuments(kotlinProject.source, javaProject.source);
+    }
+});
+
+test("keeps repeated Call Hierarchy ranges and versioned rename proposals scoped to unsaved callers", {
+    skip: !installedSdk && "Set SARGA_SDK_EXECUTABLE to the installed SDK launcher.",
+    timeout: 60000,
+}, async () => {
+    const review = await authoringProject("Kotlin Navigation Review", "kotlin", "example/Review.sarga",
+        "example.Review", reviewFixture);
+    const peerPath = join(review.root, "src/main/sarga/example/Peer.sarga");
+    const peer = { ...review.source, uri: pathToFileURL(peerPath).href };
+    const unsaved = peerFixture + "fun unsavedShade() = reviewShade()\n";
+    await writeFile(peerPath, peerFixture);
+    await openDocument(peer, "kotlin", peerFixture);
+    const overlay = await changeSource(peer, unsaved);
+    try {
+        const declaration = { textDocument: { uri: review.source.uri }, position: { line: 5, character: 6 } };
+        const items = await connection.sendRequest<CallHierarchyItem[]>("textDocument/prepareCallHierarchy", declaration);
+        assert.equal(items.length, 1);
+        const [item] = items;
+        assert.equal(item.name, "reviewShade");
+        const calls = await connection.sendRequest<CallHierarchyIncomingCall[]>("callHierarchy/incomingCalls", { item });
+        const repeated = calls.find(call => call.from.name === "sameFileShades");
+        const live = calls.find(call => call.from.name === "unsavedShade");
+        assert.deepEqual(repeated?.fromRanges.map(range => sourceSlice(reviewFixture, range)), ["reviewShade()", "reviewShade()"]);
+        assert.equal(live?.from.uri, peer.uri);
+        assert.deepEqual(live?.fromRanges.map(range => sourceSlice(unsaved, range)), ["reviewShade()"]);
+
+        const edit = await connection.sendRequest<WorkspaceEdit>("textDocument/rename", { ...declaration, newName: "toneShade" });
+        const documents = edit.documentChanges;
+        assert.ok(documents?.length === 2);
+        const reviewed = documents.map(change => {
+            assert.ok("textDocument" in change);
+            assert.ok(change.edits.every(entry => entry.newText === "toneShade"));
+            return change.textDocument;
+        });
+        assert.deepEqual(reviewed.sort((a, b) => a.uri.localeCompare(b.uri)), [
+            { uri: peer.uri, version: overlay.version }, { uri: review.source.uri, version: review.source.version },
+        ].sort((a, b) => a.uri.localeCompare(b.uri)));
+        registerEditorHost();
+        const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
+        const { VsCodeSourceFeatures } = require("../src/VsCodeSourceFeatures") as typeof import("../src/VsCodeSourceFeatures");
+        const bridge = require("./local/LanguageClientExports") as typeof import("./local/LanguageClientExports");
+        editor.resetEditor(URI.file(review.root));
+        bridge.useLanguageConnection(connection);
+        const feature = new VsCodeSourceFeatures({ asAbsolutePath: (path: string) => join(process.cwd(), path) } as vscode.ExtensionContext,
+            editor.window.createOutputChannel() as unknown as vscode.LogOutputChannel);
+        const token = new CancellationTokenSource();
+        try {
+            await feature.start();
+            const main = await editor.workspace.openTextDocument(URI.parse(review.source.uri));
+            const related = await editor.workspace.openTextDocument(URI.parse(peer.uri));
+            const end = related.positionAt(peerFixture.length);
+            related.apply([new editor.TextEdit(new editor.Range(end, end), unsaved.slice(peerFixture.length))]);
+            const client = feature.client as unknown as InstanceType<typeof bridge.LanguageClient>;
+            const position = new editor.Position(declaration.position.line, declaration.position.character) as unknown as vscode.Position;
+            const rename = (signal = CancellationToken.None) => Promise.resolve(client.reviewRename(
+                main as unknown as vscode.TextDocument, position, "toneShade", signal));
+            const local = "node-editor";
+            const modal = "Review Rename Sarga Symbol";
+            const cancelled = rename();
+            await assertDialog(local, modal, "Peer.sarga", 12000);
+            await chooseDialogButton(local, modal, "Cancel");
+            assert.equal(await cancelled, undefined);
+            const interrupted = rename(token.token);
+            await assertDialog(local, modal, "Before: reviewShade", 12000);
+            token.cancel();
+            await chooseDialogButton(local, modal, "Apply");
+            assert.equal(await interrupted, undefined);
+            const pending = rename();
+            await assertDialog(local, modal, "After: toneShade", 12000);
+            await chooseDialogButton(local, modal, "Apply");
+            const approved = await pending;
+            assert.ok(approved);
+            assert.ok(await editor.workspace.applyEdit(approved as unknown as InstanceType<typeof editor.WorkspaceEdit>));
+            assert.match(main.getText(), /fun toneShade/u);
+            assert.match(related.getText(), /unsavedShade\(\) = toneShade\(\)/u);
+        } finally {
+            token.dispose();
+            await feature.stop();
+            bridge.useLanguageConnection(undefined);
+            editor.resetEditor(URI.file(review.root));
+        }
+        assert.equal(await readFile(review.file, "utf8"), reviewFixture);
+        assert.equal(await readFile(peerPath, "utf8"), peerFixture);
+    } finally {
+        await closeDocuments(review.source, peer);
+    }
+});
+
+test("previews Kotlin refactors against the exact source, symbol and open destination", {
+    skip: !installedSdk && "Set SARGA_SDK_EXECUTABLE to the installed SDK launcher.",
+}, async () => {
+    const refactor = await authoringProject("Kotlin Refactor Review", "kotlin", "example/Refactor.sarga",
+        "example.Refactor", refactorFixture);
+    const destination = await openKotlinFixture(refactor.root, "Destination.sarga", moveDestinationFixture);
+    const members = await openKotlinFixture(refactor.root, "Members.sarga", memberFixture);
+    const edit = (source: ActionSource, action: string, selection: SourceEditSelection) =>
+        editPreview({ ...source, action, selection, target: refactor.target });
+    const context = (source: ActionSource) => requestWorkflow<SourceEditContext>(
+        connection, "sarga/authoring/editContext", { ...source, target: refactor.target }, ignoreDiagnostics);
+    try {
+        const expression = selectSource(refactor.source, refactorFixture, "3 + 4");
+        const extract = await edit(expression, "extract", { declarationKind: "variable", name: "totalHeat" });
+        const extracted = proposedSource(extract.edit, expression, refactorFixture);
+        assert.match(extracted, /val totalHeat: Int = 3 \+ 4/u);
+        assert.match(extracted, /return totalHeat/u);
+
+        const declaration = selectSource(refactor.source, refactorFixture, "movableShade");
+        const movable = (await context(declaration)).symbol?.symbolId;
+        assert.ok(movable);
+        const end = moveDestinationFixture.length;
+        const move = await edit(declaration, "move", { symbolId: movable, destination: {
+            uri: destination.uri, revision: destination.version, range: { start: end, end },
+        } });
+        assert.doesNotMatch(proposedSource(move.edit, declaration, refactorFixture), /fun movableShade/u);
+        assert.match(proposedSource(move.edit, destination, moveDestinationFixture), /private fun movableShade\(\) = 9/u);
+
+        const use = selectSource(refactor.source, refactorFixture, "return radius");
+        const variable = { ...use, range: { start: use.range.start + "return ".length, end: use.range.end } };
+        const inlinedSymbol = (await context(variable)).symbol?.symbolId;
+        assert.ok(inlinedSymbol);
+        const inline = await edit(variable, "inline", { symbolId: inlinedSymbol, usage: "allInScope" });
+        const inlined = proposedSource(inline.edit, variable, refactorFixture);
+        assert.match(inlined, /return \("studio" as kotlin\.String\)/u);
+        assert.doesNotMatch(inlined, /val radius/u);
+
+        const type = selectSource(members, memberFixture, "DefaultLighting");
+        const shade = (await context(type)).candidates.find(candidate => candidate.kind === "generateMembers" && candidate.label === "shade");
+        assert.ok(shade);
+        const generated = await edit(type, "generateMembers", { typeSymbolId: shade.symbolId, memberIds: [shade.id] });
+        assert.match(proposedSource(generated.edit, type, memberFixture), /override fun shade\(\): Int/u);
+        assert.equal(await readFile(refactor.file, "utf8"), refactorFixture);
+        assert.equal(await readFile(new URL(destination.uri), "utf8"), moveDestinationFixture);
+        assert.equal(await readFile(new URL(members.uri), "utf8"), memberFixture);
+    } finally {
+        await closeDocuments(refactor.source, destination, members);
+    }
+});
+
+test("applies reviewed imports and refactors through the adapter using the installed SDK", {
+    skip: !installedSdk && "Set SARGA_SDK_EXECUTABLE to the installed SDK launcher.",
+    timeout: 60000,
+}, async () => {
+    registerEditorHost();
+    const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
+    const { VsCodeSourceActions } = require("../src/VsCodeSourceActions") as typeof import("../src/VsCodeSourceActions");
+    const scene = await authoringProject("Source Action Reviews", "kotlin", "example/Refactor.sarga", "example.Refactor", refactorFixture);
+    const destination = await openKotlinFixture(scene.root, "Destination.sarga", moveDestinationFixture);
+    const members = await openKotlinFixture(scene.root, "Members.sarga", memberFixture);
+    const imports = await authoringProject("Adapter Import Review", "kotlin", "example/Review.sarga", "example.Review", reviewFixture);
+    editor.resetEditor(URI.file(scene.root));
+    const project = await open(scene.root);
+    const actions = new Map(new VsCodeSourceActions({
+        read: (method, input, token) => requestWorkflow(connection, method, input, ignoreDiagnostics, token),
+    }, {
+        projectFor: async () => ({ root: project.workspace.root, project, needsImport: false, diagnostics: [] }),
+    }).handlers());
+    const local = "node-editor";
+    const sdkReviewTimeout = 12_000;
+    const openEditor = async (source: ActionSource) => {
+        const document = await editor.workspace.openTextDocument(URI.parse(source.uri));
+        await editor.window.showTextDocument(document);
+        return document;
+    };
+    const invoke = async (id: string, label: string, source: ActionSource, selection: string, atLast = false) => {
+        const document = await openEditor(source);
+        const offset = atLast ? document.getText().lastIndexOf(selection) : document.getText().indexOf(selection);
+        assert.ok(offset >= 0);
+        editor.selectRange(new editor.Range(document.positionAt(offset), document.positionAt(offset + selection.length)));
+        const selected = { ...source, version: document.version, range: { start: offset, end: offset + selection.length } };
+        const target = source.uri === imports.source.uri ? imports.target : scene.target;
+        const handler = actions.get(id);
+        assert.ok(handler);
+        await handler({
+            selection: { workspace: target.workspace, subject: { source: selected } },
+            scope: { workspace: target.workspace, preferredTarget: target },
+            action: { id, label, candidates: [] },
+            candidate: { label, target, requiresGradlePreparation: false },
+        });
+    };
+    const review = (operation: Promise<void>, title: string, detail: string) => Promise.race([
+        assertDialog(local, title, detail, sdkReviewTimeout),
+        operation.then(() => { throw new Error(`The SDK returned no review for ${title}.`); }),
+    ]);
+    try {
+        const importDoc = await openEditor(imports.source);
+        const cancelled = invoke("source.organize-imports", "Organize Imports", imports.source, "");
+        await review(cancelled, "Review Organize Imports", "import java.io.File");
+        await chooseDialogButton(local, "Review Organize Imports", "Cancel");
+        await cancelled;
+        assert.equal(importDoc.getText(), reviewFixture);
+        const remove = invoke("source.organize-imports", "Organize Imports", imports.source, "");
+        await review(remove, "Review Organize Imports", "import java.io.File");
+        await chooseDialogButton(local, "Review Organize Imports", "Apply", sdkReviewTimeout);
+        await remove;
+        assert.doesNotMatch(importDoc.getText(), /import java\.io\.File/u);
+        assert.match(importDoc.getText(), /import java\.net\.URI as Url/u);
+
+        const sourceDoc = await openEditor(scene.source);
+        const create = invoke("source.extract", "Extract", scene.source, "3 + 4");
+        await chooseQuickPickItem(local, "Extract Sarga Declaration", "Variable");
+        await fillInputBox(local, "Name the extracted variable", "totalHeat");
+        await editor.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+        await chooseDialogButton(local, "Review Extract", "Apply", sdkReviewTimeout);
+        await create;
+        assert.match(sourceDoc.getText(), /return totalHeat/u);
+        let current = await changeSource(scene.source, sourceDoc.getText());
+
+        const destDoc = await openEditor(destination);
+        const move = invoke("source.move", "Move", current, "movableShade");
+        await chooseQuickPickItem(local, "Move Sarga Declaration", destDoc.fileName);
+        await review(move, "Review Move", destDoc.fileName);
+        await chooseDialogButton(local, "Review Move", "Apply");
+        await move;
+        assert.doesNotMatch(sourceDoc.getText(), /fun movableShade/u);
+        assert.match(destDoc.getText(), /private fun movableShade\(\) = 9/u);
+        current = await changeSource(current, sourceDoc.getText());
+
+        const inline = invoke("source.inline", "Inline", current, "radius", true);
+        await chooseQuickPickItem(local, "Inline Sarga Symbol", "All uses in scope");
+        await chooseDialogButton(local, "Review Inline", "Apply", sdkReviewTimeout);
+        await inline;
+        assert.match(sourceDoc.getText(), /return \("studio" as kotlin\.String\)/u);
+
+        const memberDoc = await openEditor(members);
+        const generate = invoke("source.generate-members", "Generate Members", members, "DefaultLighting");
+        await chooseQuickPickItem(local, "Generate Sarga Members", "shade", true);
+        await editor.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+        await chooseDialogButton(local, "Review Generate Members", "Apply", sdkReviewTimeout);
+        await generate;
+        assert.match(memberDoc.getText(), /override fun shade\(\): Int/u);
+        assert.equal(await readFile(scene.file, "utf8"), refactorFixture);
+        assert.equal(await readFile(new URL(destination.uri), "utf8"), moveDestinationFixture);
+        assert.equal(await readFile(new URL(members.uri), "utf8"), memberFixture);
+        assert.equal(await readFile(imports.file, "utf8"), reviewFixture);
+    } finally {
+        editor.resetEditor(URI.file(scene.root));
+        await closeDocuments(scene.source, destination, members, imports.source);
+    }
+});
+
+test("binds the production extension to the live language server and clears detached workspaces", async () => {
+    registerEditorHost();
+    const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
+    const { useLanguageConnection } = require("./local/LanguageClientExports") as typeof import("./local/LanguageClientExports");
+    const plugin = require("../src/extension") as typeof import("../src/extension");
+    type EditorContext = Parameters<typeof plugin.activate>[0];
+    type ProjectTree = import("../src/VsCodeProjectTree").VsCodeProjectTree;
+    const [studio, tools] = await Promise.all([project("Adapter Studio", "kotlin"), project("Adapter Tools", "java")]);
+    const studioUri = URI.file(studio);
+    const toolsUri = URI.file(tools);
+    const kotlinFile = URI.file(join(studio, "Studio.sarga"));
+    const javaFile = URI.file(join(tools, "Tools.sarga"));
+    await Promise.all([writeFile(kotlinFile.fsPath, "val light = 3\n"), writeFile(javaFile.fsPath, "class Tools {}\n")]);
+    editor.resetEditor(studioUri);
+    editor.setFolders([studioUri, toolsUri]);
+    const kotlinDoc = await editor.workspace.openTextDocument(kotlinFile);
+    assert.equal(kotlinDoc.languageId, "sarga");
+    const context = {
+        extensionUri: URI.file(process.cwd()),
+        workspaceState: { get: (_name: string, value: unknown) => value, update: async () => {} },
+        asAbsolutePath: (path: string) => join(process.cwd(), path),
+    } as unknown as EditorContext;
+    useLanguageConnection(connection);
+    try {
+        await plugin.activate(context);
+        const tree = editor.registeredTree("sarga.projects") as ProjectTree | undefined;
+        assert.ok(tree);
+        assert.equal(editor.registeredCommand("sarga.importProject"), true);
+        assert.equal(editor.registeredCommand("sarga.pipelineSourceActions"), true);
+        assert.equal(editor.registeredCommand("sarga.debugGame"), true);
+        await open(studio);
+        await open(tools);
+        await until(() => kotlinDoc.languageId === "sarga-kotlin" ? true : undefined, "Kotlin project recognition");
+        const javaDoc = await editor.workspace.openTextDocument(javaFile);
+        await until(() => javaDoc.languageId === "sarga-java" ? true : undefined, "Java project recognition");
+        assert.deepEqual((await tree.getChildren()).map(item => item.label).sort(), ["Adapter Studio", "Adapter Tools"]);
+        editor.setFolders([toolsUri]);
+        await until(() => kotlinDoc.languageId === "sarga" ? true : undefined, "dialect cleared for detached workspace");
+        assert.equal(javaDoc.languageId, "sarga-java");
+        assert.deepEqual((await tree.getChildren()).map(item => item.label), ["Adapter Tools"]);
+        assert.equal(await readFile(kotlinFile.fsPath, "utf8"), "val light = 3\n");
+    } finally {
+        await plugin.deactivate();
+        useLanguageConnection(undefined);
+        editor.resetEditor(studioUri);
+    }
+    assert.equal(editor.registeredTree("sarga.projects"), undefined);
+    assert.equal(editor.registeredCommand("sarga.debugGame"), false);
+    await assert.rejects(plugin.activate(context), /needs a live language-server connection/u);
+    assert.equal(editor.registeredTree("sarga.projects"), undefined);
+    await plugin.deactivate();
+});
+
+async function openKotlinFixture(root: string, name: string, text: string): Promise<ActionSource> {
+    const file = join(root, "src/main/sarga/example", name);
+    await writeFile(file, text);
+    const source: ActionSource = { uri: pathToFileURL(file).href, version: 1, range: { start: 0, end: 0 } };
+    await openDocument(source, "kotlin", text);
+    return source;
+}
+
+function selectSource(source: ActionSource, text: string, term: string): ActionSource {
+    const start = text.indexOf(term);
+    assert.notEqual(start, -1, term);
+    return { ...source, range: { start, end: start + term.length } };
+}
+
+function proposedSource(preview: WorkspaceEdit, source: ActionSource, original: string): string {
+    const document = preview.documentChanges?.find(change => "textDocument" in change && change.textDocument.uri === source.uri);
+    assert.ok(document && "textDocument" in document);
+    assert.equal(document.textDocument.version, source.version);
+    const edits = document.edits.map(edit => ({
+        start: sourceOffset(original, edit.range.start), end: sourceOffset(original, edit.range.end), text: edit.newText,
+    })).sort((a, b) => b.start - a.start);
+    return edits.reduce((text, edit) => text.slice(0, edit.start) + edit.text + text.slice(edit.end), original);
+}
+
+async function authoringProject(name: string, dialect: "kotlin" | "java", relativeSource: string, providerClass: string, text: string) {
+    const root = await project(name, dialect);
+    const sourceRoot = "src/main/sarga";
+    const file = join(root, sourceRoot, relativeSource);
+    await mkdir(dirname(file), { recursive: true });
+    await Promise.all([
+        writeFile(file, text),
+        writeFile(join(root, "sarga.project.json"), JSON.stringify({
+            schemaVersion: 1, dialect, projects: [{ projectPath: ":", directory: "" }],
+            targets: [{ id: ":main", kind: "MODEL", providerClass,
+                sourceRoots: [{ id: "main", sargaRoot: sourceRoot, kotlinRoot: "src/main/kotlin" }] }],
+        })),
+    ]);
+    const snapshot = await open(root);
+    const target = snapshot.targets.find(item => item.ref.target === "main")?.ref;
+    assert.ok(target, `The installed SDK must discover the published ${dialect} target.`);
+    const source: ActionSource = { uri: pathToFileURL(file).href, version: 1, range: { start: 0, end: 0 } };
+    await openDocument(source, dialect, text);
+    return { root, file, target, source };
+}
+
+function openDocument(source: ActionSource, dialect: "kotlin" | "java", text: string): Promise<void> {
+    return sendDocumentChange("textDocument/didOpen", source, {
+        textDocument: { uri: source.uri, languageId: `sarga-${dialect}`, version: source.version, text },
+    });
+}
+
+async function changeSource(source: ActionSource, text: string): Promise<ActionSource> {
+    const versioned = { ...source, version: source.version + 1 };
+    await sendDocumentChange("textDocument/didChange", versioned, {
+        textDocument: { uri: source.uri, version: versioned.version }, contentChanges: [{ text }],
+    });
+    return versioned;
+}
+
+async function closeDocuments(...sources: ActionSource[]): Promise<void> {
+    await Promise.all(sources.map(source =>
+        connection.sendNotification("textDocument/didClose", { textDocument: { uri: source.uri } })));
+}
+
+test("reports the actual Gradle preparation failure and retries the same published target", {
+    skip: !installedSdk && "Set SARGA_SDK_EXECUTABLE to the installed SDK launcher.",
+    timeout: 120_000,
+}, async () => {
+    assert.ok(installedSdk);
+    const root = join(sandbox, "Gradle Review Studio");
+    const unrelated = await open(java);
+    await execute(installedSdk, ["init", root], { timeout: 25_000 });
+    await writeFile(join(root, "sarga.project.json"), JSON.stringify({
+        schemaVersion: 1, projects: [{ projectPath: ":", directory: "" }],
+        targets: [{ id: ":main", kind: "MODEL", providerClass: "example.MainModel",
+            sourceRoots: [{ id: "main", sargaRoot: "src/main/sarga", kotlinRoot: "src/main/kotlin" }] }],
+    }));
+    const opened = await open(root);
+    const model = opened.targets.find(item => item.ref.target === "main");
+    assert.ok(model);
+    const selection: ActionContextSelection = { workspace: opened.workspace, subject: { target: model.ref } };
+    const context = await actions(selection);
+    const action = context.actions.find(item => item.id === "project.resolve-dependencies");
+    const candidate = action?.candidates.find(item => item.target?.target === "main");
+    assert.ok(action && candidate?.requiresGradlePreparation && candidate.preparationFingerprint);
+    const grant: ActionGrant = { workspace: opened.workspace, action: "gradle.import",
+        selectionFingerprint: candidate.preparationFingerprint, trusted: true, confirmation: randomUUID() };
+    const prepare = (approval: ActionGrant) => operation<PreparedActionContext>("sarga/project/prepareAction", {
+        grant: approval, selection: { context: selection, actionId: action.id, candidate, source: context.scope.source },
+    });
+    await assert.rejects(prepare({ ...grant, trusted: false }), /project\.unapproved/u);
+    await assert.rejects(access(join(root, ".gradle")), { code: "ENOENT" });
+    const build = join(root, "build.gradle.kts");
+    const original = await readFile(build, "utf8");
+    const failure = "The reviewed lighting dependency cannot be configured.";
+    try {
+        await writeFile(build, `${original}\nerror(${JSON.stringify(failure)})\n`);
+        await assert.rejects(prepare(grant), /gradle\.failed:[\s\S]*The reviewed lighting dependency cannot be configured\./u);
+        const current = await requestWorkflow<ProjectSnapshot>(connection, "sarga/project/current", opened.workspace, ignoreDiagnostics);
+        assert.deepEqual(current.workspace, opened.workspace);
+        assert.ok(current.problems.some(item => item.code === "project.refresh-failed" && item.message.includes(failure)));
+    } finally {
+        await writeFile(build, original);
+    }
+    const prepared = await prepare(grant);
+    assert.equal(prepared.target?.ref.target, "main");
+    assert.equal(prepared.target?.ref.workspace.revision, opened.workspace.revision + 1);
+    assert.deepEqual(prepared.context?.scope.preferredTarget, prepared.target?.ref);
+    assert.equal(prepared.reviewRequired, false);
+    assert.deepEqual(prepared.diagnostics, []);
+    assert.deepEqual((await open(java)).workspace, unrelated.workspace);
+    await assert.rejects(access(join(root, "build/sarga/targets/main/compiled/code.jar")), { code: "ENOENT" });
+});
+
+test("reviews SDK starter digests, cancels cleanly and discovers an empty nested module", {
+    skip: !installedSdk && "Set SARGA_SDK_EXECUTABLE to the installed SDK launcher.",
+    timeout: 120_000,
+}, async () => {
+    const base = await open(sandbox);
+    const plan = async (parent: string, snapshot: ProjectSnapshot, kind: ScaffoldRequest["kind"], name: string,
+        dialect: ScaffoldRequest["dialect"], starterId: string, parentModule?: string) => {
+        const query: ScaffoldStarterQuery = { workspace: snapshot.workspace, parent: uri(parent), kind, sdk: "sarga", dialect };
+        const available = await requestWorkflow<readonly ScaffoldStarter[]>(connection, "sarga/project/starters", query, ignoreDiagnostics);
+        const selectedStarter = available.find(item => item.id === starterId &&
+            (!parentModule || item.parentModuleIds.includes(parentModule)));
+        assert.ok(selectedStarter, `Missing ${starterId} in ${kind} starter catalogue`);
+        assert.equal(selectedStarter.wrapperMode, kind === "project" ? "verified" : "preserve");
+        const request: ScaffoldRequest = { ...query, name, selectedStarter, modules: [], capabilities: [], targets: [],
+            wrapper: kind === "project", parentModule };
+        const result = await requestWorkflow<ScaffoldPlan>(connection, "sarga/project/preview", request, ignoreDiagnostics);
+        assert.deepEqual(result.diagnostics, []);
+        assert.ok(result.review?.files.some(item => item.path.endsWith("/sarga.project.json")));
+        assert.equal(fileURLToPath(result.destination).replace(/\/$/u, ""), join(parent, name));
+        return result;
+    };
+    const apply = async (selection: ScaffoldPlan) => {
+        const grant: ActionGrant = { workspace: selection.workspace, action: "project.create", trusted: true,
+            selectionFingerprint: selection.fingerprint, confirmation: randomUUID() };
+        const created = await requestWorkflow<string>(connection, "sarga/project/create", { selection, grant }, ignoreDiagnostics);
+        const folder = fileURLToPath(created).replace(/\/$/u, "");
+        assert.equal(fileURLToPath(selection.destination).replace(/\/$/u, ""), folder);
+        assert.ok(selection.review?.files.length);
+        for (const { path, after } of selection.review.files) {
+            assert.equal(createHash("sha256").update(await readFile(new URL(path))).digest("hex"), after.digest, path);
+        }
+        return folder;
+    };
+    const declined = await plan(sandbox, base, "project", "unapplied-review", "JAVA", "empty");
+    await assert.rejects(access(new URL(declined.destination)), { code: "ENOENT" });
+    const studio = await apply(await plan(sandbox, base, "project", "review-studio", "KOTLIN", "model-test"));
+    const emptyJava = await apply(await plan(sandbox, base, "project", "review-java", "JAVA", "empty"));
+    const initial = await open(studio);
+    assert.equal(initial.dialect, "KOTLIN");
+    assert.deepEqual(initial.targets.map(item => item.ref.target).sort(), ["main", "smoke"]);
+    const assets = await apply(await plan(studio, initial, "module", "review-assets", "KOTLIN", "empty"));
+    const refreshed = await open(studio);
+    assert.ok(refreshed.declaredModules?.[":review-assets"]);
+    await apply(await plan(assets, refreshed, "submodule", "review-references", "KOTLIN", "empty", ":review-assets"));
+    const nested = await open(studio);
+    assert.deepEqual(Object.keys(nested.declaredModules ?? {}).sort(), [":", ":review-assets", ":review-assets:review-references"]);
+    assert.ok(nested.targets.every(item => item.ref.module === ":"));
+    const javaSnapshot = await open(emptyJava);
+    assert.equal(javaSnapshot.dialect, "JAVA");
+    assert.deepEqual(javaSnapshot.targets, []);
+    await assert.rejects(access(join(studio, ".gradle")), { code: "ENOENT" });
+    await assert.rejects(access(join(emptyJava, ".gradle")), { code: "ENOENT" });
+});
+
+function operation<T>(method: string, input: unknown): Promise<T> {
+    return requestWorkflow(connection, method, { input, progressToken: randomUUID() }, ignoreDiagnostics);
+}
+
+function editPreview(request: ActionSource & {
+    action: string; selection: SourceEditSelection; target: TargetRef;
+}): Promise<{ edit: WorkspaceEdit; revision?: string; diagnostics: readonly Diagnostic[] }> {
+    return requestWorkflow(connection, "sarga/authoring/editPreview", request, ignoreDiagnostics);
+}
+
+function sourceSlice(text: string, range: Range): string {
+    return text.slice(sourceOffset(text, range.start), sourceOffset(text, range.end));
+}
+
+function sourceOffset(text: string, position: Position): number {
+    return text.split("\n").slice(0, position.line).reduce((total, line) => total + line.length + 1, position.character);
+}
+
+function actions(selection: ActionContextSelection): Promise<ActionContextResult> {
+    return requestWorkflow(connection, "sarga/actions/context", selection, ignoreDiagnostics);
+}
+
+async function assertOnlyOwningBuild(selection: ActionContextSelection): Promise<void> {
+    const context = await actions(selection);
+    assert.ok(context.actions.some(action => action.id === "build.owning-target"));
+    assert.deepEqual(runEntries(context, selection, "run"), []);
+    assert.deepEqual(runEntries(context, selection, "debug"), []);
+}
+
+async function sendDocumentChange(notification: string, source: ActionSource, update: object): Promise<void> {
+    let unregister = () => {};
+    const published = new Promise<void>(resolve => {
+        const subscription = connection.onNotification("textDocument/publishDiagnostics", (message: { uri: string; version?: number }) => {
+            if (message.uri === source.uri && message.version === source.version) resolve();
+        });
+        unregister = () => subscription.dispose();
+    });
+    try {
+        await connection.sendNotification(notification, update);
+        await published;
+    } finally {
+        unregister();
+    }
+}
+
+async function project(name: string, dialect: "kotlin" | "java"): Promise<string> {
+    const folder = join(sandbox, name);
+    await mkdir(folder);
+    await Promise.all([
+        writeFile(join(folder, "settings.gradle.kts"), `rootProject.name = ${JSON.stringify(name)}\n`),
+        writeFile(join(folder, "gradle.properties"), `sarga.dialect=${dialect}\n`),
+    ]);
+    return folder;
+}
+
+function open(folder: string): Promise<ProjectSnapshot> {
+    return requestWorkflow(connection, "sarga/project/open", { root: uri(folder) }, ignoreDiagnostics);
+}
+
+function uri(folder: string): string {
+    return pathToFileURL(folder + sep).href;
+}

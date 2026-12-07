@@ -325,7 +325,7 @@ jobs:
           python -m sarga_ci verify-wrapper
           export SARGA_VSCODE_VSIX="$RUNNER_TEMP/release-packages/sarga-ide-plugin-$RELEASE_VERSION.vsix"
           export SARGA_EDITOR_PACKAGE_VERSION="$RELEASE_VERSION"
-          ./gradlew --no-daemon --console=plain :sarga-ide-plugin:adapter.vscode:integrationTest \
+          ./gradlew --no-daemon --console=plain :sarga-ide-plugin:adapter.vscode:verifyVsix \
             | tee "$RUNNER_TEMP/release-evidence/vscode-host.log"
       - name: Verify the recorded IntelliJ archive with the platform and packaged server
         working-directory: implementation

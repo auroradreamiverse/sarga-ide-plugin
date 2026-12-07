@@ -1,17 +1,21 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
+import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogBuilder
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.platform.lsp.api.LspClient
 import com.intellij.platform.lsp.api.LspClientManager
@@ -30,6 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import java.net.URI
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -66,6 +71,24 @@ internal class IntellijRequests(private val project: Project, private val scope:
 
     suspend fun <T> read(send: (SargaWorkflowServer) -> CompletableFuture<SargaReply<T>>): T =
         value(client().sendRequest { server -> send(server as SargaWorkflowServer) })
+
+    suspend fun actionSource(file: VirtualFile, source: IntellijActionSource): IntellijSourceSelection {
+        val client = client()
+        return IntellijSourceSelection(
+            URI(client.getDocumentIdentifier(file).uri),
+            client.getDocumentVersion(source.document),
+            source.range,
+        )
+    }
+
+    suspend fun actionContext(selection: IntellijActionSelection): IntellijActionContext =
+        query(selection, SargaWorkflowServer::actionContext)
+
+    suspend fun projectStoryboards(query: IntellijProjectViewQuery): IntellijProjectViewPage<StoryboardView> =
+        query(query, SargaWorkflowServer::projectStoryboards)
+
+    suspend fun projectResults(query: IntellijProjectViewQuery): IntellijProjectViewPage<ArtefactView> =
+        query(query, SargaWorkflowServer::projectResults)
 
     suspend inline fun <reified T> query(input: Any, crossinline send: SargaWorkflowServer.(JsonElement) -> CompletableFuture<JsonObject>): T =
         read { remote -> remote.send(wireJson.toJsonTree(input)).thenApply { decode<SargaReply<T>>(it) } }
@@ -131,6 +154,11 @@ internal class IntellijRequests(private val project: Project, private val scope:
             Messages.showInputDialog(project, prompt, title, Messages.getQuestionIcon(), initial, null)
         }
 
+    suspend fun inform(message: String) =
+        withContext(Dispatchers.EDT) {
+            Messages.showInfoMessage(project, message, "Sarga")
+        }
+
     suspend fun <T> choose(title: String, values: List<T>, label: (T) -> String): T? =
         choose(title, values, ListSelectionModel.SINGLE_SELECTION, label).singleOrNull()
 
@@ -170,10 +198,10 @@ internal class IntellijRequests(private val project: Project, private val scope:
         )
     }
 
-    private suspend fun client(): LspClient {
+    suspend fun client(): LspClient {
         val manager = LspClientManager.getInstance(project)
         val provider = IntellijSourceFeatures::class.java
-        manager.ensureClientStarted(provider, SargaLspClientDescriptor(project))
+        manager.ensureClientStarted(provider, project.service<IntellijAdapter>().descriptor())
         return checkNotNull(withTimeoutOrNull(12_000) {
             var client = manager.getClients(provider).firstOrNull { it.initializeResult != null }
             while (client == null) {

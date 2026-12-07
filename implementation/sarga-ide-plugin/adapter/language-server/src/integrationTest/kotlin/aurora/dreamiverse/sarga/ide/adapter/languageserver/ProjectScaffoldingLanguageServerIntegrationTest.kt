@@ -27,10 +27,10 @@ class ProjectScaffoldingLanguageServerIntegrationTest {
     @Test
     fun previewsAndCreatesTheReviewedSdkStarterThroughLanguageServer() {
         val studio = sandbox.toRealPath()
-        session { server, editor ->
+        session { server, _ ->
             await(server.initialize(initialize(studio)))
             server.initialized(InitializedParams())
-            val workspace = checkNotNull(editor.changes.next().project).workspace
+            val workspace = value(await(server.openProject(OpenProject(studio.toUri())))).workspace
             val plan = previewProject(server, workspace)
             val approved =
                 ActionGrant(workspace, "project.create", true, plan.fingerprint, "Create the reviewed studio")
