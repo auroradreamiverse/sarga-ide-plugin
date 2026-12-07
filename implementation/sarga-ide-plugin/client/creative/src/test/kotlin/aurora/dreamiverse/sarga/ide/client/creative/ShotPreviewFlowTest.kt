@@ -136,6 +136,23 @@ class ShotPreviewFlowTest {
         assertEquals(listOf(MediaRequest(target, media, null, null, null, Duration.ofSeconds(10), null)), requests)
         assertEquals(source.uri.toASCIIString(), preview.metadata["shotSource"])
         assertEquals(false, "shotSourceDigest" in preview.metadata)
+
+        val local = media.copy(receiptId = null)
+        val legacy = untimed.copy(start = null, source = null, media = listOf(local))
+        val localFlow =
+            ShotPreviewFlow(
+                boardPort(legacy),
+                mediaPort { request ->
+                    assertEquals(local, request.source)
+                    Result.Success(result.copy(source = local, preview = local))
+                },
+            )
+        val opened = (localFlow.open(board.copy(receiptId = null), shot.id, Duration.ZERO) as Result.Success).value
+        assertEquals(local.identity, opened.metadata["mediaRevision"])
+        assertEquals(
+            emptySet<String>(),
+            opened.metadata.keys.intersect(setOf("boardReceiptId", "mediaReceiptId", "shotSource")),
+        )
     }
 
     @Test

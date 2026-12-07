@@ -1,14 +1,24 @@
 package aurora.dreamiverse.sarga.ide.client.creative
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -61,6 +71,7 @@ class NativeCreativeClientIntegrationTest {
     @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_HANDOFF_PROJECT", matches = ".+")
     fun reopensTheRetainedCourseMeshAndDescriptorReceipts() =
         withProject("SARGA_UNREAL_HANDOFF_PROJECT") { client, target ->
+            checkNotNull(client.presentation)
             val query = ArtefactQuery(target, "sarga.artifact.uri", null, null)
             val retained = success(client.artefacts(query)).items
             val meshes =
@@ -77,12 +88,71 @@ class NativeCreativeClientIntegrationTest {
             val upstream = checkNotNull(asset.provenance).dependencies.single { it.receiptId == opened.ref.receiptId }
             assertEquals(opened.ref.identity, upstream.digest)
             assertEquals(mesh.ref, asset.asset)
+            assertTrue(success(client.compareAssets(asset, asset)).differences.isEmpty())
+            val foreignAsset = mesh.ref.copy(target = target.copy(workspace = target.workspace.copy(revision = 2)))
+            val usedBy = AssetQuery(target, null, null, foreignAsset, null)
+            assertEquals("asset.selection", failure(client.assets(usedBy)))
+            val inspect = ArtefactProjectionQuery(mesh.ref, "nativeInventory")
+            assertEquals(mesh.ref, success(client.project(inspect)).ref)
 
             val selection = pipelineSelection(client, target)
             assertEquals(selection.pipeline, success(client.pipeline(selection)).pipeline)
             val denied = client.runPipeline(selection.copy(stageId = "descriptor"))
             assertEquals("pipeline.unapproved", failure(denied))
+            verifyReadOnlyGuards(client, target, mesh.ref)
         }
+
+    private fun verifyReadOnlyGuards(
+        client: CreativeClient,
+        target: TargetRef,
+        asset: ArtefactRef,
+    ) {
+        val blocked = grant(target, "media.open-native").copy(trusted = false)
+        assertEquals("asset.unapproved", failure(client.openNative(asset, blocked.copy(action = "asset.open-native"))))
+        assertEquals("media.unapproved", failure(client.openNative(asset, blocked)))
+        assertEquals("creative.unapproved", failure(client.openNative(asset, blocked.copy(action = "asset.convert"))))
+        val conversion =
+            AssetConversion(asset, target, "preview", target.workspace.root.resolve("build/review.png"), blocked)
+        assertEquals("asset.unapproved", failure(client.convert(conversion)))
+
+        val detached = asset.copy(target = null)
+        val mediaRequest = MediaRequest(target, detached, null, null, null, null, blocked)
+        assertEquals("media.selection", failure(client.preview(mediaRequest)))
+        assertEquals("media.selection", failure(client.renderOptions(mediaRequest)))
+        assertEquals("media.unapproved", failure(client.render(mediaRequest)))
+        val handoff = MediaHandoffSelection(detached)
+        assertEquals("media.selection", failure(client.mediaHandoff(handoff)))
+        val plan = MediaHandoffPlan(handoff, asset.format, emptyList(), emptyList(), null)
+        assertEquals("media.selection", failure(client.openMedia(ReviewedMediaHandoff(plan, blocked))))
+        val view =
+            MediaView(
+                asset,
+                null,
+                "media",
+                CapabilitySet(emptySet(), emptyMap(), "saved"),
+                null,
+                null,
+                emptyList(),
+                emptyList(),
+                null,
+            )
+        assertEquals("media.seek-unavailable", failure(client.seek(view, Duration.ZERO)))
+        assertTrue(success(client.compareMedia(view, view)).differences.isEmpty())
+
+        val legacy = StoryboardActionQuery(detached, "arrival")
+        assertEquals("storyboard.scope", failure(client.board(detached)))
+        assertEquals("storyboard.scope", failure(client.shot(detached, "arrival")))
+        assertEquals("storyboard.scope", failure(client.shotAt(detached, Duration.ZERO)))
+        assertEquals("storyboard.scope", failure(client.storyboardActions(legacy)))
+        assertEquals("storyboard.scope", failure(client.shotPreview(detached, "arrival", Duration.ZERO)))
+        assertEquals("storyboard.unapproved", failure(client.runBoard(detached, blocked)))
+        val action =
+            StoryboardAction("arrival", "retained", asset.identity, "arrival", "review", ":course", emptyList())
+        assertEquals(
+            "storyboard.unapproved",
+            failure(client.produceBoard(StoryboardProductionRequest(detached, action, blocked))),
+        )
+    }
 
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_UNREAL_MEDIA_PROJECT", matches = ".+")
@@ -187,11 +257,12 @@ class NativeCreativeClientIntegrationTest {
             )
         SargaSdkAdapter().use { adapter ->
             val providers = success(adapter.bind(target))
-            val boards = StoryboardService(providers.storyboards)
-            val media = MediaService(providers.media)
+            val artefacts = ArtefactService(providers.artefacts, adapter.presentationStoryboards, adapter)
+            val boards = StoryboardService(providers.storyboards, adapter.presentationStoryboards)
+            val media = MediaService(providers.media, boards.presentation, artefacts)
             val client =
                 CreativeClient(
-                    ArtefactService(providers.artefacts),
+                    artefacts,
                     PipelineService(providers.pipelines),
                     AssetService(providers.assets),
                     boards,
@@ -215,6 +286,8 @@ class NativeCreativeClientIntegrationTest {
             val terminal = events.toList().last().terminal as Result.Failure
             terminal.diagnostics.single().code
         }
+
+    private fun failure(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code
 
     private fun <T> success(result: Result<T>): T =
         when (result) {
