@@ -403,7 +403,7 @@ class PresentationHostTransportTest {
     private fun failure(result: Result<*>): String = assertInstanceOf<Result.Failure>(result).diagnostics.single().code
 }
 
-private class PresentationTranscript(
+internal class PresentationTranscript(
     temp: Path,
 ) {
     private val directory = temp.toRealPath()
