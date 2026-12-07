@@ -108,6 +108,7 @@ import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import org.eclipse.lsp4j.jsonrpc.services.JsonRequest
 import org.eclipse.lsp4j.services.LanguageServer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -254,6 +255,160 @@ class LanguageServerIntegrationTest {
             protocolReply(server.shutdown())
             server.initialized(InitializedParams())
             protocolFailure(ResponseErrorCode.InvalidRequest, server.currentProject(reopened.workspace))
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+    fun refusesWorkflowCommandsFromThePreviousTargetAfterReopeningTheSameProject() {
+        val project = scaffoldAuthoringProject(root).toRealPath()
+        Files.writeString(
+            project.resolve("sarga.project.json"),
+            """
+            {"schemaVersion":1,"projects":[{"projectPath":":","directory":""}],
+             "targets":[{"id":":main","kind":"MODEL","providerClass":"example.MainModel",
+                         "sourceRoots":[{"id":"main","sargaRoot":"src/main/sarga","kotlinRoot":"src/main/kotlin"}]}]}
+            """.trimIndent(),
+        )
+        val folder = WorkspaceFolder(project.toUri().toASCIIString(), "studio")
+        val buildDirectory = project.resolve("build")
+        session { server, editor ->
+            protocolReply(server.initialize(initialize(project)))
+            server.initialized(InitializedParams())
+            val original = checkNotNull(editor.changes.next().project)
+            val target = original.targets.single().ref
+            server.workspaceService.didChangeWorkspaceFolders(
+                DidChangeWorkspaceFoldersParams(WorkspaceFoldersChangeEvent(emptyList(), listOf(folder))),
+            )
+            assertNull(editor.changes.next().project)
+            server.workspaceService.didChangeWorkspaceFolders(
+                DidChangeWorkspaceFoldersParams(WorkspaceFoldersChangeEvent(listOf(folder), emptyList())),
+            )
+            val reopened = checkNotNull(editor.changes.next().project)
+            assertNotEquals(target.workspace.id, reopened.workspace.id)
+            assertEquals(
+                target.target,
+                reopened.targets
+                    .single()
+                    .ref.target,
+            )
+
+            val archive =
+                ArtefactRef(
+                    buildDirectory.resolve("preview.jar").toUri(),
+                    "sarga-plan-archive",
+                    "a".repeat(64),
+                    target,
+                    null,
+                    null,
+                    "reviewed-preview",
+                )
+            assertStaleExecutionRequests(server, archive)
+            assertStaleCreativeAndVerificationRequests(server, archive)
+            assertTrue(editor.progress.isEmpty())
+            assertFalse(Files.exists(buildDirectory))
+            assertEquals(reopened, protocolReply(server.currentProject(reopened.workspace)).value)
+        }
+    }
+
+    private fun assertStaleExecutionRequests(
+        server: TestServer,
+        archive: ArtefactRef,
+    ) {
+        val target = checkNotNull(archive.target)
+        val approval = ActionGrant(target.workspace, "run", true, target.graphFingerprint, "Review main")
+        val launch =
+            LaunchRequest(
+                target,
+                archive,
+                "local",
+                "main",
+                ":preview",
+                null,
+                emptyList(),
+                listOf("main"),
+                false,
+                approval,
+            )
+        val build =
+            BuildRequest(target, "main", "main", "jvm", "any", null, "compile", approval.copy(action = "compile"))
+        val run = RunRef("preview", archive, "local", "main", "recorded-process")
+        val trace = archive.copy(format = "sarga-unreal-insights", receiptId = "reviewed-trace")
+        val inspection = InspectionQuery(run, null, null, setOf("process"), null)
+        val runtimeCapture = RuntimeCapture(run, trace, null, null, "local", emptyMap(), "trace")
+        val debug = DebugRequest(run, null, archive.identity, approval)
+        val debugStack = DebugCommand(run, "stack", null, null, null, 1, "reviewed-debug")
+        val debugSession = DebugSessionRef(run, "reviewed-debug")
+        val buildAndRun = BuildRunRequest(build, launch)
+        val capture = CaptureRequest(inspection, "trace", null, approval)
+        assertStaleWorkflowReplies(
+            listOf(
+                "build actions" to server.buildActions(target),
+                "build validation" to server.validateBuild(build),
+                "stop run" to server.stopRun(run),
+                "debug command" to server.debugCommand(debugStack),
+                "detach debugger" to server.detachDebug(run),
+                "runtime inspection" to server.inspectRuntime(inspection),
+                "runtime comparison" to server.compareCaptures(Comparison(runtimeCapture, runtimeCapture)),
+                "native runtime tool" to server.openRuntimeTool(RuntimeToolSelection(run, "trace", approval)),
+                "saved Insights" to server.openSavedInsights(Confirmed(trace, approval)),
+                "build" to server.build(WorkflowRequest(build, "stale-build")),
+                "build and run" to server.buildAndRun(WorkflowRequest(buildAndRun, "stale-build-run")),
+                "run existing" to server.runExisting(WorkflowRequest(launch, "stale-run")),
+                "rerun" to server.rerun(WorkflowRequest(Confirmed(run, approval), "stale-rerun")),
+                "attach debugger" to server.attachDebug(WorkflowRequest(debug, "stale-debug")),
+                "observe debugger" to server.observeDebug(WorkflowRequest(debugSession, "stale-observe")),
+                "capture runtime" to server.captureRuntime(WorkflowRequest(capture)),
+            ),
+        )
+    }
+
+    private fun assertStaleCreativeAndVerificationRequests(
+        server: TestServer,
+        archive: ArtefactRef,
+    ) {
+        val target = checkNotNull(archive.target)
+        val approval = ActionGrant(target.workspace, "review", true, target.graphFingerprint, "Review saved preview")
+        val scene = archive.copy(format = "sarga.blender.native-asset-bundle", receiptId = "reviewed-scene")
+        val media = MediaRequest(target, scene, null, 0, 0, null, approval)
+        val asset = AssetView(scene, emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+        val pipelineUri = Path.of(target.workspace.root).resolve("preview.yaml").toUri()
+        val pipeline =
+            PipelineRequest(
+                target,
+                archive.copy(format = "yaml", receiptId = null, uri = pipelineUri),
+                null,
+                emptyList(),
+                null,
+                approval,
+            )
+        val test = TestCaseRef("preview-smoke", "preview", target, listOf("main"), null)
+        val cases = TestRunRequest(listOf(test), archive, emptyList(), approval)
+        val conversion = AssetConversion(scene, target, "preview", null, approval)
+        assertStaleWorkflowReplies(
+            listOf(
+                "open receipt" to server.openArtefact(archive),
+                "project receipt" to server.projectArtefact(ArtefactProjectionQuery(archive, "types", limit = 1)),
+                "asset comparison" to server.compareAssets(Comparison(asset, asset)),
+                "pipeline graph" to server.pipelineGraph(pipeline),
+                "media preview" to server.previewMedia(media),
+                "open a native asset" to server.openNative(Confirmed(scene, approval)),
+                "test catalogue" to server.tests(target),
+                "compare tests" to server.compareTests(ResultComparison(archive, archive, "test")),
+                "pipeline run" to server.runPipeline(WorkflowRequest(pipeline, "stale-pipeline")),
+                "asset conversion" to server.convertAsset(WorkflowRequest(conversion)),
+                "render media" to server.renderMedia(WorkflowRequest(media, "stale-render")),
+                "run project tests" to server.runTests(WorkflowRequest(cases, "stale-tests")),
+            ),
+        )
+    }
+
+    private fun assertStaleWorkflowReplies(replies: List<Pair<String, CompletableFuture<out WorkflowReply<*>>>>) {
+        for ((action, response) in replies) {
+            val denied = protocolReply(response)
+            assertEquals("workspace.revision", denied.diagnostics.single().code, action)
+            assertNull(denied.value, action)
+            assertNull(denied.operationId, action)
         }
     }
 
