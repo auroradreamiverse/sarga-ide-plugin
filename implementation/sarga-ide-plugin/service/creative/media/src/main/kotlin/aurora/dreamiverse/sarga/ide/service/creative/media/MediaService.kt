@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.service.creative.media
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ComparisonView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
@@ -12,21 +13,34 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRenderChoice
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationReceiptRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationReceiptView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationStoryboardPort
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationViewRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationViewSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaFrame
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkMediaAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptOutput
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptOwner
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 
-class MediaService(private val sdk: SdkMediaAccess) : MediaPort {
+class MediaService(
+    private val sdk: SdkMediaAccess? = null,
+    private val presentation: PresentationStoryboardPort? = null,
+    private val artefacts: ArtefactPort? = null,
+) : MediaPort {
     private val saved = SavedMedia()
     private val playback = MediaPlayback()
 
     override fun preview(request: MediaRequest): Result<MediaView> {
         if (!selected(request)) return wrongSelection()
-        val native = sdk.preview(request)
+        val native = sdk?.preview(request) ?: sdkUnavailable()
         val result =
             if (localSelection(request) && unavailablePreview(native)) {
                 saved.preview(request.source)
@@ -51,6 +65,21 @@ class MediaService(private val sdk: SdkMediaAccess) : MediaPort {
         }
     }
 
+    override fun presentationView(selection: PresentationViewSelection): Result<PresentationViewRef> =
+        presentation?.openView(selection) ?: presentationUnavailable()
+
+    override fun presentationPreview(workspace: WorkspaceRef, ref: PresentationReceiptRef): Result<PresentationReceiptView> {
+        if (ref.ownerKind != StoryboardReceiptOwner.PRESENTATION || workspace.root != ref.workspace) return wrongSelection()
+        return when (val result = artefacts?.openStoryboardReceipt(StoryboardReceiptQuery(workspace, ref))) {
+            null -> presentationUnavailable()
+            is Result.Failure -> result
+            is Result.Success -> when (val opened = result.value) {
+                is StoryboardReceiptOutput.Presentation -> Result.success(opened.view)
+                is StoryboardReceiptOutput.Sdk -> wrongSelection()
+            }
+        }
+    }
+
     override fun seek(view: MediaView, time: Duration): Result<MediaView> =
         if (validView(view)) playback.seek(view, time) else wrongSelection()
 
@@ -58,11 +87,12 @@ class MediaService(private val sdk: SdkMediaAccess) : MediaPort {
         if (validView(before) && validView(after)) playback.align(before, after) else wrongSelection()
 
     override fun renderOptions(request: MediaRequest): Result<List<MediaRenderChoice>> =
-        if (request.savedFrame == null && selected(request)) sdk.renderOptions(request) else wrongSelection()
+        if (request.savedFrame == null && selected(request)) sdk?.renderOptions(request) ?: sdkUnavailable() else wrongSelection()
 
     override fun render(request: MediaRequest): Operation<RenderResult> {
         if (!approved(request.grant, request.target, "media.render")) return MediaRenderOperation.rejected(unapproved())
         if (request.savedFrame != null || !selected(request)) return MediaRenderOperation.rejected(wrongSelection())
+        val sdk = sdk ?: return MediaRenderOperation.rejected(sdkUnavailable())
         return MediaRenderOperation(sdk.render(request), request)
     }
 
@@ -70,7 +100,7 @@ class MediaService(private val sdk: SdkMediaAccess) : MediaPort {
         val target = asset.target
         if (target == null || !validMediaRef(asset)) return wrongSelection()
         if (!approved(grant, target, "media.open-native")) return unapproved()
-        return when (val handoff = sdk.openNative(asset, grant)) {
+        return when (val handoff = sdk?.openNative(asset, grant) ?: return sdkUnavailable()) {
             is Result.Failure -> handoff
             is Result.Success -> if (handoff.value.isAbsolute) handoff
                 else mediaFailure("media.handoff", "The SDK returned an invalid native media location.")
@@ -81,7 +111,7 @@ class MediaService(private val sdk: SdkMediaAccess) : MediaPort {
         val source = selection.source
         val validFrame = selection.frame?.let(::validSavedMediaFrame) ?: true
         return if (source.target != null && validMediaRef(source) && validFrame) {
-            sdk.mediaHandoff(selection)
+            sdk?.mediaHandoff(selection) ?: sdkUnavailable()
         } else {
             wrongSelection()
         }
@@ -102,7 +132,7 @@ class MediaService(private val sdk: SdkMediaAccess) : MediaPort {
             }
 
             else -> {
-                sdk.openMedia(request)
+                sdk?.openMedia(request) ?: sdkUnavailable()
             }
         }
     }
@@ -151,6 +181,11 @@ private fun wrongSelection() = mediaFailure("media.selection", "Choose the exact
 
 private fun unapproved() = mediaFailure("media.unapproved", "Approve the media action for the selected target.")
 
+private fun presentationUnavailable() =
+    mediaFailure("media.presentation-unavailable", "Open the media through the workspace's Presentation provider.")
+
+private fun sdkUnavailable() = mediaFailure("media.sdk-unavailable", "Select an installed Sarga SDK for this media.")
+
 private fun unavailablePreview(result: Result<MediaView>): Boolean =
     result is Result.Failure && result.diagnostics.isNotEmpty() &&
         result.diagnostics.all { it.code == "sdk.unsupported" }
@@ -163,7 +198,8 @@ private fun matchesMediaSelection(
         (request.profile == null || view.profile == request.profile)
 
 internal fun validMediaRef(ref: ArtefactRef): Boolean =
-    ref.target != null && ref.uri.isAbsolute && ref.identity.isNotBlank() && ref.format.isNotBlank()
+    ref.target != null && ref.uri.isAbsolute && ref.identity.isNotBlank() && ref.format.isNotBlank() &&
+        ref.storyboardReceipt?.ownerKind != StoryboardReceiptOwner.PRESENTATION
 
 internal fun mediaDiagnostic(code: String, message: String, severity: String = "error") =
     Diagnostic(code, severity, message, null, null, null)

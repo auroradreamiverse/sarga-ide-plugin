@@ -10,6 +10,8 @@ MediaService: "MediaService" {
   "- playback: MediaPlayback": ""
   "- saved: SavedMedia": ""
   "+ preview(request) → Result<MediaView>": ""
+  "+ presentationView(selection) → Result<PresentationViewRef>": ""
+  "+ presentationPreview(workspace, ref) → Result<PresentationReceiptView>": ""
   "+ seek(view, time) → Result<MediaView>": ""
   "+ compare(before, after) → Result<ComparisonView>": ""
   "+ renderOptions(request) → Result<List<MediaRenderChoice>>": ""
@@ -30,6 +32,8 @@ MediaPort: "«interface»\nMediaPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ preview(request) → Result<MediaView>": ""
+  "+ presentationView(selection) → Result<PresentationViewRef>": ""
+  "+ presentationPreview(workspace, ref) → Result<PresentationReceiptView>": ""
   "+ seek(view, time) → Result<MediaView>": ""
   "+ compare(before, after) → Result<ComparisonView>": ""
   "+ renderOptions(request) → Result<List<MediaRenderChoice>>": ""
@@ -69,3 +73,8 @@ MediaRenderOperation: "MediaRenderOperation" {
 MediaService -> MediaRenderOperation: "checks render evidence"
 MediaService -> SavedMedia: "verifies saved previews"
 SavedMedia -> Descriptor: "projects"
+
+PresentationStoryboardPort: "PresentationStoryboardPort"
+ArtefactPort: "ArtefactPort"
+MediaService -> PresentationStoryboardPort: "open scoped authored view"
+MediaService -> ArtefactPort: "reopen export through original provider"
