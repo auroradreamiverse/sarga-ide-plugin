@@ -39,6 +39,10 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimeline
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
@@ -57,6 +61,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptOutput
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
@@ -872,6 +878,15 @@ internal interface StoryboardPreviewRequests {
 
     @JsonRequest("sarga/storyboards/playback")
     fun presentationPlayback(request: PresentationPlaybackWire): CompletableFuture<WorkflowReply<aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackSnapshot>>
+
+    @JsonRequest("sarga/storyboards/timeline")
+    fun presentationTimeline(query: PresentationTimelineQuery): CompletableFuture<WorkflowReply<PresentationTimeline>>
+
+    @JsonRequest("sarga/storyboards/exportPlan")
+    fun presentationExportPlan(selection: PresentationExportSelection): CompletableFuture<WorkflowReply<PresentationExportPlan>>
+
+    @JsonRequest("sarga/storyboards/receipt")
+    fun storyboardReceipt(query: StoryboardReceiptQuery): CompletableFuture<WorkflowReply<StoryboardReceiptOutput>>
 
     @JsonRequest("sarga/storyboards/project")
     fun projectStoryboards(query: ProjectViewQuery): CompletableFuture<WorkflowReply<ProjectViewPage<StoryboardView>>>

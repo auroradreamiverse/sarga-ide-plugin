@@ -1,9 +1,17 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportEncoding
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackState
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationReceiptRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationSessionRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimelineQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimingSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptOwner
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTickRange
 import org.eclipse.lsp4j.InitializedParams
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -79,6 +87,24 @@ class StandalonePresentationLanguageServerIntegrationTest {
                 "PRESENTATION_PIN_NOT_INSTALLED",
                 server.presentationView(PresentationBoardViewQuery(selected)),
             )
+            val timing = PresentationTimingSelection(selected, digest)
+            val timeline = PresentationTimelineQuery(timing, StoryboardTickRange(120, 240))
+            val destination = "build/presentation/ring-review.mp4"
+            val encoding = PresentationExportEncoding("mp4", "av1", 1920, 1080, 24, 1, null, null)
+            val export =
+                PresentationExportSelection(timing, digest, StoryboardTickRange(120, 240), encoding, destination)
+            val saved =
+                PresentationReceiptRef(
+                    StoryboardReceiptOwner.PRESENTATION,
+                    project.toUri(),
+                    "ring-review-animatic",
+                    digest,
+                )
+            val receipt = StoryboardReceiptQuery(opened.workspace, saved)
+            assertDiagnostic("PRESENTATION_PIN_NOT_INSTALLED", server.presentationTimeline(timeline))
+            assertDiagnostic("PRESENTATION_PIN_NOT_INSTALLED", server.presentationExportPlan(export))
+            assertDiagnostic("PRESENTATION_PIN_NOT_INSTALLED", server.storyboardReceipt(receipt))
+            assertFalse(Files.exists(project.resolve(destination)))
 
             val catalogue = Path.of(checkNotNull(opened.catalogue))
             Files.writeString(catalogue, Files.readString(catalogue).replace("Ring lighting review", "Ring review"))
@@ -89,6 +115,9 @@ class StandalonePresentationLanguageServerIntegrationTest {
                 "workspace.revision",
                 server.presentationPlayback(PresentationPlaybackWire(playback, "snapshot")),
             )
+            assertDiagnostic("workspace.revision", server.presentationTimeline(timeline))
+            assertDiagnostic("workspace.revision", server.presentationExportPlan(export))
+            assertDiagnostic("workspace.revision", server.storyboardReceipt(receipt))
         }
     }
 
