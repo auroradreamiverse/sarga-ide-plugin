@@ -1,0 +1,134 @@
+package aurora.dreamiverse.sarga.ide.adapter.languageserver
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationCreativeClientApi
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackCommand
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationSessionRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTickRange
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+
+class PresentationProjectPagesTest {
+    @TempDir
+    lateinit var temp: Path
+
+    @Test
+    fun keepsContinuationBoundToTheSameWorkspaceHostCatalogueAndEntrySet() {
+        val project = temp.toRealPath()
+        val file = Files.createDirectories(project.resolve("src/main/storyboards")).resolve("library.yaml")
+        Files.writeString(file, "schemaVersion: 2\nlibrary: {id: atelier, title: Atelier}\nboards: []\n")
+        SargaClientComposition().use { composition ->
+            SargaWorkspaceService(composition.project, changed = {}).use { workspaces ->
+                val workspace = value(workspaces.openPresentation(project.toUri())).workspace
+                val session = PresentationSessionRef(workspace, "0.1.0", "a".repeat(64), "editor-one")
+                val first = summary(session, "ring")
+                val second = summary(session, "turntable")
+                var response = Page(listOf(second), null, "atelier-v2")
+                val provider =
+                    object : PresentationCreativeClientApi by composition.presentation {
+                        override fun boards(
+                            workspace: WorkspaceRef,
+                            cursor: String?,
+                        ): Result<Page<StoryboardView>> {
+                            assertEquals(session.workspace, workspace)
+                            return Result.success(
+                                if (cursor ==
+                                    null
+                                ) {
+                                    Page(listOf(first), "next-board", "atelier-v2")
+                                } else {
+                                    response
+                                },
+                            )
+                        }
+                    }
+                val pages = PresentationProjectPages(workspaces, provider)
+                val request = ProjectViewQuery(workspace)
+                val initial = value(pages.read(request) {})
+                val continuation = checkNotNull(initial.next)
+                assertNotEquals("next-board", continuation)
+                assertEquals(listOf(first), initial.items)
+                val following = request.copy(cursor = continuation)
+                val valid = value(pages.read(following) {})
+                assertEquals(listOf(second), valid.items)
+                assertNull(valid.next)
+                assertFailure("project.view-cursor", pages.read(request.copy(cursor = "next-board")) {})
+
+                val foreign = summary(session.copy(workspace = workspace.copy(revision = 8)), "turntable")
+                val restarted = summary(session.copy(hostGeneration = "editor-two"), "turntable")
+                val replacement = checkNotNull(second.presentationBoard).copy(catalogueRevision = "atelier-v3")
+                for (stale in listOf<Page<StoryboardView>>(
+                    Page(listOf(foreign), null, "atelier-v2"),
+                    Page(listOf(restarted), null, "atelier-v2"),
+                    Page(listOf(first, restarted), null, "atelier-v2"),
+                    Page(listOf(second.copy(presentationBoard = replacement)), null, "atelier-v3"),
+                    Page(listOf(second.copy(presentationBoard = null)), null, "atelier-v2"),
+                    Page(listOf(second, second), null, "atelier-v2"),
+                    Page(emptyList(), "one-more", "atelier-v2"),
+                    Page(listOf(second), "next-board", "atelier-v2"),
+                )) {
+                    response = stale
+                    assertFailure("project.view-cursor", pages.read(following) {})
+                }
+
+                Files.writeString(file, Files.readString(file).replace("title: Atelier", "title: Atelier review"))
+                val updated = value(workspaces.openPresentation(project.toUri())).workspace
+                assertNotEquals(workspace, updated)
+                assertFailure("workspace.revision", pages.read(following) {})
+                assertFailure("project.view-cursor", pages.read(following.copy(workspace = updated)) {})
+            }
+        }
+    }
+
+    @Test
+    fun keepsTheExactPlaybackMutationInTheWireCommand() {
+        val workspace = WorkspaceRef("atelier", temp.toRealPath().toUri(), 1)
+        val session = PresentationSessionRef(workspace, "0.1.0", "a".repeat(64), "editor-one")
+        val board =
+            PresentationBoardRef(session, "atelier/lights/ring/1.0", "atelier-v2", "b".repeat(64), "c".repeat(64))
+        val playback = PresentationPlaybackRef(board, "d".repeat(64), "ring-review")
+        val request = PresentationPlaybackWire(playback, "snapshot", "2:playing")
+        val loop = StoryboardTickRange(120, 240)
+        val commands =
+            mapOf(
+                request to PresentationPlaybackCommand.Snapshot,
+                request.copy(kind = "play") to PresentationPlaybackCommand.Play,
+                request.copy(kind = "pause") to PresentationPlaybackCommand.Pause,
+                request.copy(kind = "close") to PresentationPlaybackCommand.Close,
+                request.copy(kind = "clearLoop") to PresentationPlaybackCommand.ClearLoop,
+                request.copy(kind = "seek", tick = 180) to PresentationPlaybackCommand.Seek(180),
+                request.copy(kind = "step", next = false) to PresentationPlaybackCommand.Step(false),
+                request.copy(kind = "setLoop", range = loop) to PresentationPlaybackCommand.SetLoop(loop),
+            )
+        for ((wire, command) in commands) assertEquals(command, wire.command())
+    }
+
+    private fun summary(
+        session: PresentationSessionRef,
+        name: String,
+    ): StoryboardView {
+        val ref = PresentationBoardRef(session, "atelier/lights/$name/1.0", "atelier-v2")
+        val file = session.workspace.root.resolve("src/main/storyboards/$name/board.yaml")
+        val board = ArtefactRef(file, "yaml", "saved-$name", null, null, null)
+        return StoryboardView(board, name, "atelier-v2", emptyList(), emptyList(), presentationBoard = ref)
+    }
+
+    private fun <T> value(result: Result<T>): T = (result as Result.Success<T>).value
+
+    private fun assertFailure(
+        code: String,
+        result: Result<*>,
+    ) = assertEquals(code, assertInstanceOf(Result.Failure::class.java, result).diagnostics.single().code)
+}

@@ -1,6 +1,9 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackState
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationSessionRef
 import org.eclipse.lsp4j.InitializedParams
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -23,8 +26,11 @@ class StandalonePresentationLanguageServerIntegrationTest {
         val project = review()
         val lock = Files.createDirectories(project.resolve("gradle")).resolve("presentation.lock.json")
         val digest = "f".repeat(64)
-        Files.writeString(lock, """{"schemaVersion":1,"pluginId":"aurora.dreamiverse.sarga.presentation",
-            "version":"99.2.0","manifestSha256":"$digest"}""")
+        Files.writeString(
+            lock,
+            """{"schemaVersion":1,"pluginId":"aurora.dreamiverse.sarga.presentation",
+            "version":"99.2.0","manifestSha256":"$digest"}""",
+        )
         session { server, _ ->
             server.initialize(initialize(project)).get(20, TimeUnit.SECONDS)
             server.initialized(InitializedParams())
@@ -33,11 +39,56 @@ class StandalonePresentationLanguageServerIntegrationTest {
             assertFalse(checkNotNull(opened.installation).available)
             val gallery = server.projectStoryboards(ProjectViewQuery(opened.workspace)).get(20, TimeUnit.SECONDS)
             assertEquals("PRESENTATION_PIN_NOT_INSTALLED", gallery.diagnostics.single().code)
-            val menu = value(server.actionContext(ActionContextSelection(ActionContextSubject(resource = project.toUri()), opened.workspace)))
+            val resource = ActionContextSubject(resource = project.toUri())
+            val unscoped = value(server.actionContext(ActionContextSelection(resource)))
+            assertEquals(opened.workspace, unscoped.scope.workspace)
+            val menu =
+                value(
+                    server.actionContext(
+                        ActionContextSelection(resource, opened.workspace),
+                    ),
+                )
             assertNull(menu.scope.preferredTarget)
             val action = menu.actions.single { it.id == "storyboard.gallery" }
-            assertEquals(opened.workspace, action.candidates.single().workflow?.presentationWorkspace)
+            assertEquals(
+                opened.workspace,
+                action.candidates
+                    .single()
+                    .workflow
+                    ?.presentationWorkspace,
+            )
             assertEquals("PRESENTATION_PIN_NOT_INSTALLED", action.diagnostic?.code)
+
+            val unknownCursor = server.projectStoryboards(ProjectViewQuery(opened.workspace, cursor = "old-session"))
+            assertDiagnostic("project.view-cursor", unknownCursor)
+            val session = PresentationSessionRef(opened.workspace, "99.2.0", digest, "expired")
+            val selected = PresentationBoardRef(session, "atelier/lights/ring/1.0", "previous", digest, digest)
+            val playback = PresentationPlaybackRef(selected, digest, "ring-review")
+            for (request in listOf(
+                PresentationPlaybackWire(playback, "unsupported"),
+                PresentationPlaybackWire(playback, "seek", "1:paused"),
+                PresentationPlaybackWire(playback, "step", "1:paused"),
+                PresentationPlaybackWire(playback, "setLoop", "1:paused"),
+                PresentationPlaybackWire(playback, "play"),
+                PresentationPlaybackWire(playback, "pause", " "),
+            )) {
+                assertDiagnostic("storyboard.playback-selection", server.presentationPlayback(request))
+            }
+            assertDiagnostic("PRESENTATION_PIN_NOT_INSTALLED", server.presentationBoard(selected))
+            assertDiagnostic(
+                "PRESENTATION_PIN_NOT_INSTALLED",
+                server.presentationView(PresentationBoardViewQuery(selected)),
+            )
+
+            val catalogue = Path.of(checkNotNull(opened.catalogue))
+            Files.writeString(catalogue, Files.readString(catalogue).replace("Ring lighting review", "Ring review"))
+            val changed = value(server.openPresentationProject(OpenProject(project.toUri())))
+            assertNotEquals(opened.workspace.revision, changed.workspace.revision)
+            assertDiagnostic("workspace.revision", server.projectStoryboards(ProjectViewQuery(opened.workspace)))
+            assertDiagnostic(
+                "workspace.revision",
+                server.presentationPlayback(PresentationPlaybackWire(playback, "snapshot")),
+            )
         }
     }
 
@@ -48,22 +99,36 @@ class StandalonePresentationLanguageServerIntegrationTest {
             server.initialize(initialize(project)).get(20, TimeUnit.SECONDS)
             server.initialized(InitializedParams())
             val opened = value(server.openPresentationProject(OpenProject(project.toUri())))
-            assumeTrue(opened.installation?.available == true, "The local standalone Presentation application is required.")
+            assumeTrue(
+                opened.installation?.available == true,
+                "The local standalone Presentation application is required.",
+            )
             val query = ProjectViewQuery(opened.workspace)
             val page = value(server.projectStoryboards(query))
             val ref = checkNotNull(page.items.single().presentationBoard)
             assertEquals("atelier/lights/ring/1.0", ref.boardId)
-            assertNull(page.items.single().board.target)
+            assertNull(
+                page.items
+                    .single()
+                    .board.target,
+            )
             val board = value(server.presentationBoard(ref))
             assertEquals(listOf("hero", "turntable"), board.shots.map { it.id })
             val playback = value(server.presentationView(PresentationBoardViewQuery(ref, "turntable", playback = true)))
             val snapshot = checkNotNull(playback.playback)
             assertEquals(120L, snapshot.tick)
             assertEquals(PresentationPlaybackState.PAUSED, snapshot.state)
-            val moved = value(server.presentationPlayback(PresentationPlaybackWire(snapshot.ref, "seek", snapshot.stateRevision, 160)))
+            val moved =
+                value(
+                    server.presentationPlayback(
+                        PresentationPlaybackWire(snapshot.ref, "seek", snapshot.stateRevision, 160),
+                    ),
+                )
             assertEquals(160L, moved.tick)
-            val stale = server.presentationPlayback(PresentationPlaybackWire(snapshot.ref, "pause", snapshot.stateRevision))
-                .get(20, TimeUnit.SECONDS)
+            val stale =
+                server
+                    .presentationPlayback(PresentationPlaybackWire(snapshot.ref, "pause", snapshot.stateRevision))
+                    .get(20, TimeUnit.SECONDS)
             assertEquals("PLAYBACK_STATE_STALE", stale.diagnostics.single().code)
             value(server.presentationPlayback(PresentationPlaybackWire(snapshot.ref, "close", moved.stateRevision)))
 
@@ -80,7 +145,9 @@ class StandalonePresentationLanguageServerIntegrationTest {
     private fun review(): Path {
         val workspace = temp.toRealPath()
         val path = Files.createDirectories(workspace.resolve("src/main/storyboards/lighting"))
-        Files.writeString(path.parent.resolve("library.yaml"), """
+        Files.writeString(
+            path.parent.resolve("library.yaml"),
+            """
             schemaVersion: 2
             library: {id: atelier, title: Atelier}
             modules:
@@ -94,8 +161,11 @@ class StandalonePresentationLanguageServerIntegrationTest {
                 type: technical-design
                 aspect: design
                 document: lighting/board.yaml
-        """.trimIndent())
-        Files.writeString(path.resolve("board.yaml"), """
+            """.trimIndent(),
+        )
+        Files.writeString(
+            path.resolve("board.yaml"),
+            """
             schemaVersion: 3
             metadata: {id: ring}
             panels: [{id: hero}, {id: turntable}]
@@ -105,7 +175,8 @@ class StandalonePresentationLanguageServerIntegrationTest {
               holds:
                 - {panel: hero, seconds: "1/2"}
                 - {panel: turntable, seconds: "1/2"}
-        """.trimIndent())
+            """.trimIndent(),
+        )
         return workspace
     }
 
@@ -113,4 +184,13 @@ class StandalonePresentationLanguageServerIntegrationTest {
         future.get(20, TimeUnit.SECONDS).let { reply ->
             checkNotNull(reply.value) { reply.diagnostics.joinToString { "${it.code}: ${it.message}" } }
         }
+
+    private fun assertDiagnostic(
+        code: String,
+        future: CompletableFuture<out WorkflowReply<*>>,
+    ) {
+        val result = future.get(20, TimeUnit.SECONDS)
+        assertNull(result.value)
+        assertEquals(code, result.diagnostics.single().code)
+    }
 }
