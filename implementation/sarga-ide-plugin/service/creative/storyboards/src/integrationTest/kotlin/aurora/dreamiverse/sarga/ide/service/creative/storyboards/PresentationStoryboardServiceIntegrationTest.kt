@@ -18,6 +18,25 @@ class PresentationStoryboardServiceIntegrationTest {
     lateinit var temp: Path
 
     @Test
+    fun reportsTheExactMissingInstallationWithoutSelectingAnotherStoryboardOwner() {
+        val workspace = authoredReview()
+        val lock = Files.createDirectories(temp.resolve("gradle")).resolve("presentation.lock.json")
+        val unavailable = "a".repeat(64)
+        Files.writeString(
+            lock,
+            """{"schemaVersion":1,"pluginId":"aurora.dreamiverse.sarga.presentation",
+                "version":"99.2.0-missing","manifestSha256":"$unavailable"}""",
+        )
+        SargaSdkAdapter().use { adapter ->
+            val service = checkNotNull(StoryboardService(provider = adapter.presentationStoryboards).presentation)
+            val failure = assertInstanceOf(Result.Failure::class.java, service.boards(workspace, null))
+            val problem = failure.diagnostics.single()
+            assertEquals("PRESENTATION_PIN_NOT_INSTALLED", problem.code)
+            assertEquals(true, problem.message.contains("99.2.0-missing"))
+        }
+    }
+
+    @Test
     fun selectsTheExactEntryAtTheStandaloneHostsHalfOpenTimelineBoundary() {
         val workspace = authoredReview()
         SargaSdkAdapter().use { adapter ->
