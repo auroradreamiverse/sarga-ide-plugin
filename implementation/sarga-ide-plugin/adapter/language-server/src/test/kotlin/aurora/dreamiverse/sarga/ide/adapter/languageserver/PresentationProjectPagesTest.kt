@@ -111,10 +111,23 @@ class PresentationProjectPagesTest {
                 request.copy(kind = "close") to PresentationPlaybackCommand.Close,
                 request.copy(kind = "clearLoop") to PresentationPlaybackCommand.ClearLoop,
                 request.copy(kind = "seek", tick = 180) to PresentationPlaybackCommand.Seek(180),
+                request.copy(kind = "seek", tick = 0) to PresentationPlaybackCommand.Seek(0),
                 request.copy(kind = "step", next = false) to PresentationPlaybackCommand.Step(false),
+                request.copy(kind = "step", next = true) to PresentationPlaybackCommand.Step(true),
                 request.copy(kind = "setLoop", range = loop) to PresentationPlaybackCommand.SetLoop(loop),
             )
         for ((wire, command) in commands) assertEquals(command, wire.command())
+
+        val incomplete =
+            listOf(
+                request.copy(kind = "seek"),
+                request.copy(kind = "step", tick = 1),
+                request.copy(kind = "setLoop", tick = 180),
+                request.copy(kind = "start"),
+                request.copy(kind = "Snapshot"),
+                request.copy(kind = ""),
+            )
+        for (wire in incomplete) assertNull(wire.command(), wire.kind)
     }
 
     @Test

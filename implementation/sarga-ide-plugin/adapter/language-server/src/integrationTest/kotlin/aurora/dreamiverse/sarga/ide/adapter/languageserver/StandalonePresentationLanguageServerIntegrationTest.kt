@@ -78,14 +78,37 @@ class StandalonePresentationLanguageServerIntegrationTest {
                 PresentationPlaybackWire(playback, "step", "1:paused"),
                 PresentationPlaybackWire(playback, "setLoop", "1:paused"),
                 PresentationPlaybackWire(playback, "play"),
+                PresentationPlaybackWire(playback, "seek", tick = 0),
+                PresentationPlaybackWire(playback, "step", next = false),
+                PresentationPlaybackWire(playback, "setLoop", range = StoryboardTickRange(120, 240)),
                 PresentationPlaybackWire(playback, "pause", " "),
+                PresentationPlaybackWire(playback, "snapshot", " "),
             )) {
                 assertDiagnostic("storyboard.playback-selection", server.presentationPlayback(request))
+            }
+            val validControls =
+                listOf(
+                    PresentationPlaybackWire(playback, "snapshot"),
+                    PresentationPlaybackWire(playback, "play", "1:paused"),
+                    PresentationPlaybackWire(playback, "pause", "2:playing"),
+                    PresentationPlaybackWire(playback, "seek", "1:paused", tick = 0),
+                    PresentationPlaybackWire(playback, "step", "1:paused", next = false),
+                    PresentationPlaybackWire(playback, "step", "1:paused", next = true),
+                    PresentationPlaybackWire(playback, "setLoop", "1:paused", range = StoryboardTickRange(120, 240)),
+                    PresentationPlaybackWire(playback, "clearLoop", "1:paused"),
+                    PresentationPlaybackWire(playback, "close", "1:paused"),
+                )
+            for (request in validControls) {
+                assertDiagnostic("PRESENTATION_PIN_NOT_INSTALLED", server.presentationPlayback(request))
             }
             assertDiagnostic("PRESENTATION_PIN_NOT_INSTALLED", server.presentationBoard(selected))
             assertDiagnostic(
                 "PRESENTATION_PIN_NOT_INSTALLED",
                 server.presentationView(PresentationBoardViewQuery(selected)),
+            )
+            assertDiagnostic(
+                "PRESENTATION_PIN_NOT_INSTALLED",
+                server.presentationView(PresentationBoardViewQuery(selected, entryId = "turntable", playback = true)),
             )
             val timing = PresentationTimingSelection(selected, digest)
             val timeline = PresentationTimelineQuery(timing, StoryboardTickRange(120, 240))

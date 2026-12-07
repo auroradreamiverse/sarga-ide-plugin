@@ -124,6 +124,38 @@ class DistanceVerificationLanguageServerIntegrationTest {
     }
 
     @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_LSP_RETAINED_DISTANCE_MATRIX", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_LSP_RETAINED_DISTANCE_BUILD", matches = ".+")
+    fun keepsTestChoicesAndApprovalBoundToTheBuildBehindTheSavedMatrix() {
+        withRetainedFailedCell { server, _, retained ->
+            val target = retained.test.target
+            val buildId = checkNotNull(System.getenv("SARGA_LSP_RETAINED_DISTANCE_BUILD"))
+            val query = ArtefactQuery(target, "jvm-class-archive", null, null, limit = 100)
+            val receipts = value(await(server.artefacts(query)))
+            val archive = receipts.items.single { it.ref.receiptId == buildId }.ref
+            val build = TestBuildSelection(target, archive)
+            val catalogue = value(await(server.testBuildChoices(build)))
+            val selected = catalogue.single { it.id == retained.test.id }
+            verifyCaseActions(server, TestContextSelection(selected, build))
+
+            val wrongEvidence = build.copy(build = checkNotNull(retained.native?.matrixReceipt))
+            val selectedWithMatrix = TestContextSelection(selected, wrongEvidence)
+            val subject = ActionContextSubject(workflow = ActionWorkflowSelection(test = selectedWithMatrix))
+            val blocked = value(await(server.actionContext(ActionContextSelection(subject)))).actions.single()
+            val rejectedCatalogue = await(server.testBuildChoices(wrongEvidence))
+            assertNull(rejectedCatalogue.value)
+            assertEquals(rejectedCatalogue.diagnostics.first(), blocked.diagnostic)
+            assertTrue(blocked.candidates.isEmpty())
+
+            val grant =
+                ActionGrant(target.workspace, "testing.run", false, target.graphFingerprint, "Review distance cases")
+            val rejected = await(server.rerunTest(WorkflowRequest(Confirmed(retained, grant))))
+            assertNull(rejected.value)
+            assertEquals("testing.unapproved", rejected.diagnostics.single().code)
+        }
+    }
+
+    @Test
     @Timeout(DISTANCE_MATRIX_WORKFLOW_TIMEOUT_SECONDS)
     fun keepsNativeFailedCellEvidenceAndComparesTheRetriedReceiptOverLsp() {
         val root = Path.of(checkNotNull(System.getenv("SARGA_LSP_DISTANCE_PROJECT"))).toRealPath()
