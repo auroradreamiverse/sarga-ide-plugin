@@ -132,6 +132,16 @@ internal class IntellijEvidenceNavigationTest : IntellijSdkPlatformTestCase() {
             assertEquals(path.toString(), original.description)
         }
 
+    fun testStoryboardThumbnailDoesNotEnlargeAVerifiedSmallPanel() =
+        withImage { path, original ->
+            ImageIO.write(BufferedImage(128, 64, BufferedImage.TYPE_INT_ARGB), "png", path.toFile())
+            val current = original.copy(identity = storyboardFileDigest(path))
+            val visible = checkNotNull(interact { views.storyboardImage(current) })
+            assertEquals(128, visible.iconWidth)
+            assertEquals(64, visible.iconHeight)
+            assertEquals(path.toString(), visible.description)
+        }
+
     fun testStoryboardImageRefusesChangedBytesAndUnrecognizedFormats() =
         withImage { path, ref ->
             assertNull(interact { views.storyboardImage(ref.copy(format = "sarga.unreal.sequence")) })
@@ -301,6 +311,45 @@ internal class IntellijEvidenceNavigationTest : IntellijSdkPlatformTestCase() {
                 }
             }
         }
+
+    fun testStoryboardStreamExposesNativeHandoffOnlyForItsReviewedOutput() {
+        val clip = Files.createTempFile("arrival-recorded-", ".wav").toRealPath()
+        val format = AudioFormat(8000f, 16, 1, true, false)
+        val frames = 800
+        val selected = CompletableDeferred<Path>()
+        try {
+            AudioInputStream(ByteArrayInputStream(ByteArray(frames * format.frameSize)), format, frames.toLong()).use {
+                AudioSystem.write(it, AudioFileFormat.Type.WAVE, clip.toFile())
+            }
+            withWindow { window ->
+                val note = "Arrival narration · saved audio · frame 8"
+                interact { views.storyboardStream("Narration without a native tool", clip, note, null) }
+                val unqualified = checkNotNull(window.contentManager.selectedContent)
+                assertEquals(note, UIUtil.findComponentOfType(unqualified.component, JBTextArea::class.java)?.text)
+                assertTrue(UIUtil.findComponentsOfType(unqualified.component, JButton::class.java).isEmpty())
+
+                interact {
+                    views.storyboardStream(
+                        "Narration with a reviewed native tool",
+                        clip,
+                        note,
+                    ) { selected.complete(clip) }
+                }
+                val qualified = checkNotNull(window.contentManager.selectedContent)
+                assertEquals("Narration with a reviewed native tool", qualified.displayName)
+                assertEquals(note, UIUtil.findComponentOfType(qualified.component, JBTextArea::class.java)?.text)
+                val open =
+                    UIUtil.findComponentsOfType(qualified.component, JButton::class.java).single {
+                        it.text == "Open in Native Tool"
+                    }
+                assertFalse(selected.isCompleted)
+                open.doClick()
+                assertEquals(clip, interact { selected.await() })
+            }
+        } finally {
+            Files.delete(clip)
+        }
+    }
 
     fun testHeadlessSavedAudioViewUsesItsLocalSourceAndPreservesTheEvidence() {
         val path = Files.createTempFile("arrival-recorded-", ".wav").toRealPath()
