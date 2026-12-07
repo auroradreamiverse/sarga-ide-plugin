@@ -20,10 +20,18 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.wm.ToolWindow
+import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.net.URI
+import javax.swing.JButton
 
 internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
     private val controls get() = project.service<IntellijTesting>()
@@ -495,6 +503,94 @@ internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
             }
             Messages.NO
         }) { interact { controls.retry(null) } }
+    }
+
+    fun testSavedMatrixCellActionsOpenOnlyTheSelectedNativeRoleAndSkipUnrelatedRoutes() =
+        withEvidenceWindow { window ->
+            val selected = cell.copy(test = native, native = retainedCell())
+            val earlier = selected.copy(test = native.copy(id = "prior"), status = "passed")
+            nativeReply("retainedTests", listOf(earlier, selected)) { assertEquals(matrix, decode<ArtefactRef>(it)) }
+            interact { controls.matrix(matrix) }
+            val facts = evidenceText(window, "Sarga Test Matrix")
+            assertTrue(facts.contains("${matrix.receiptId} · ${matrix.identity}"))
+            select("Saved Sarga Test Cells") { labels ->
+                assertEquals(2, labels.size)
+                labels.single { "nativeEntry" in it && it.endsWith("failed") }
+            }
+            val actions =
+                listOf(
+                    IntellijContextualAction("game.run", "Run Game", listOf(choice(result = selected)), null),
+                    IntellijContextualAction("test.retry", "Retry", listOf(choice(result = selected)), unavailable),
+                    IntellijContextualAction("test.results", "Open Result", listOf(choice(result = selected)), null),
+                )
+            retryActions(selected, actions)
+            select("Actions for ${native.id}") { labels ->
+                assertEquals(listOf("Retry · ${unavailable.description()}", "Open Result"), labels)
+                labels.last()
+            }
+            matrixButton(window).doClick(0)
+            awaitDisplay(window, "Sarga Test Result")
+            assertTrue(evidenceText(window, "Sarga Test Result").contains("Cell · beacon-cell · cells-r9"))
+        }
+
+    fun testIncompleteSavedMatrixRetainsReceiptDetailsAndTheReadOnlySdkDiagnostic() =
+        withEvidenceWindow { window ->
+            nativeReject("retainedTests", unavailable) { assertEquals(matrix, decode<ArtefactRef>(it)) }
+            interact { controls.matrix(matrix) }
+            val shown = evidenceText(window, "Sarga Test Matrix")
+            assertTrue(shown.contains(checkNotNull(matrix.receiptId)))
+            assertTrue(shown.contains(unavailable.description()))
+            val content = checkNotNull(window.contentManager.selectedContent).component
+            assertEquals(
+                listOf("Compare Saved Matrices"),
+                UIUtil.findComponentsOfType(content, JButton::class.java).map(JButton::getText),
+            )
+        }
+
+    fun testMatrixWithoutAVerifiedReceiptCannotResolveAnyTestCell() =
+        withEvidenceWindow { window ->
+            val previous = window.contentManager.selectedContent
+            val error = interact { runCatching { controls.matrix(matrix.copy(receiptId = null)) }.exceptionOrNull() }
+            assertEquals("Select the exact saved test matrix.", error?.message)
+            assertSame(previous, window.contentManager.selectedContent)
+        }
+
+    fun testOlderCellWithoutAssertionsOrLogsKeepsTheExactNativeRoleAndTraceIdentity() =
+        withEvidenceWindow { window ->
+            val earlier =
+                wireJson
+                    .toJsonTree(cell.copy(test = native, native = retainedCell().copy(matrixReceipt = null)))
+                    .asJsonObject
+                    .apply {
+                        getAsJsonObject("native").remove("assertions")
+                        getAsJsonObject("native").remove("logs")
+                    }
+            interact { controls.contextual("test.results", choice(result = decode<TestCaseResult>(earlier))) }
+            val text = evidenceText(window, "Sarga Test Result")
+            assertTrue(text.contains("Cell · beacon-cell · cells-r9"))
+            assertTrue(text.contains("client · failed"))
+            assertFalse(text.contains("Matrix ·"))
+            assertFalse(text.contains("Log ·"))
+        }
+
+    private fun matrixButton(window: ToolWindow): JButton =
+        UIUtil
+            .findComponentsOfType(checkNotNull(window.contentManager.selectedContent).component, JButton::class.java)
+            .single { it.text == "Test Cell Actions" }
+
+    private fun awaitDisplay(
+        window: ToolWindow,
+        title: String,
+    ) {
+        interact(10_000) {
+            withTimeout(8_000) {
+                while (withContext(Dispatchers.EDT) { window.contentManager.selectedContent?.displayName } !=
+                    title
+                ) {
+                    delay(15)
+                }
+            }
+        }
     }
 
     private fun reopenedProject() {

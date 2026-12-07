@@ -11,15 +11,20 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryContentEnt
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPackage
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPackageManifest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryReceipt
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeDeliveryPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeDeliveryReceipt
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.execution.impl.ConsoleViewImpl
+import com.intellij.execution.ui.RunContentDescriptor
+import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
@@ -330,6 +335,96 @@ internal class IntellijDeliverySelectionReplyTest : IntellijNativeReplyTestCase(
             interact { controls.open(null) }
             assertEquals(issue.message, evidenceText(window, blocked.label))
         }
+
+    fun testReadOnlyDeliveryStatusReopensTheExactReceiptAndReplacesOnlyItsOwnJournalEntry() {
+        val pinned = NativeDeliveryReceipt("sdk-delivery-9", "dedup", null, channel.destination)
+        val earlier = DeliveryReceipt(plan, "accepted", receipt, emptyList(), emptyList(), pinned)
+        val sibling = earlier.copy(native = pinned.copy(id = "sibling-delivery"))
+        val log = receipt.copy(uri = workspace.root.resolve("reports/receipt.log"), format = "log", receiptId = "log")
+        val problem = Diagnostic("SIGNING_WARNING", "warning", "Studio profile was refreshed.", null, null, null)
+        val changed = Diagnostic("NETWORK_LOST", "error", "Provider status could not be updated.", null, null, null)
+        val updated =
+            earlier.copy(
+                status = "retained",
+                evidence = listOf(receipt, log, log),
+                diagnostics = listOf(problem, changed),
+                native = pinned.copy(providerReceiptId = "provider-9"),
+            )
+        val consoles = mutableListOf<RunContentDescriptor>()
+        captureRunConsoles { consoles += it }
+        withJournal(listOf(earlier, sibling)) {
+            projectSnapshot(target)
+            select("Retained Sarga Delivery") { labels ->
+                assertEquals(2, labels.size)
+                labels.single { it.endsWith(pinned.id) }
+            }
+            nativeReply("deliveryStatus", updated) {
+                assertEquals(DeliveryStatusSelection(target, earlier), decode<DeliveryStatusSelection>(it))
+            }
+            interact { controls.status(null) }
+            assertEquals(listOf(sibling, updated), journal())
+            val console = consoles.single().executionConsole as ConsoleViewImpl
+            console.flushDeferredText()
+            val lines = checkNotNull(console.editor).document.text.lines()
+            assertTrue(lines.contains("provider-9"))
+            assertTrue(lines.contains("retained"))
+            assertEquals(1, lines.count { it.endsWith(receipt.uri.toString()) })
+            assertEquals(1, lines.count { it.endsWith(log.uri.toString()) })
+            assertTrue(lines.any { it.contains(changed.message) })
+            assertTrue(lines.any { it.contains(problem.message) })
+        }
+    }
+
+    fun testLegacyProviderStatusWithoutANativeIdStaysReadOnlyAndCannotOverwriteTheJournal() {
+        val earlier = DeliveryReceipt(plan, "accepted", receipt, emptyList(), emptyList())
+        val reported = earlier.copy(status = "reported", receipt = null)
+        val consoles = mutableListOf<RunContentDescriptor>()
+        captureRunConsoles { consoles += it }
+        withJournal(listOf(earlier)) {
+            projectSnapshot(target)
+            select("Retained Sarga Delivery") { labels ->
+                assertEquals(listOf("${channel.label} · accepted"), labels)
+                labels.single()
+            }
+            nativeReply("deliveryStatus", reported) {
+                assertEquals(DeliveryStatusSelection(target, earlier), decode<DeliveryStatusSelection>(it))
+            }
+            interact { controls.status(null) }
+            assertEquals(listOf(earlier), journal())
+            val console = consoles.single().executionConsole as ConsoleViewImpl
+            console.flushDeferredText()
+            assertEquals("reported", checkNotNull(console.editor).document.text.trim())
+        }
+    }
+
+    private fun projectSnapshot(active: TargetRef) {
+        val model =
+            TargetModel(active, listOf(workspace.root), emptyList(), emptyList(), emptyList(), channel.capabilities)
+        nativeRead("openProject", ProjectSnapshot(workspace, active.dialect, listOf(model), active, emptyList()))
+    }
+
+    private fun journal(): List<DeliveryReceipt> {
+        val property = checkNotNull(PropertiesComponent.getInstance(project).getValue("sarga.deliveryReceipts"))
+        return decode(
+            com.google.gson.JsonParser
+                .parseString(property),
+        )
+    }
+
+    private fun withJournal(
+        values: List<DeliveryReceipt>,
+        check: () -> Unit,
+    ) {
+        val storage = PropertiesComponent.getInstance(project)
+        val key = "sarga.deliveryReceipts"
+        val original = storage.getValue(key)
+        try {
+            storage.setValue(key, wireJson.toJson(values))
+            check()
+        } finally {
+            if (original == null) storage.unsetValue(key) else storage.setValue(key, original)
+        }
+    }
 
     private fun output(
         ref: ArtefactRef,

@@ -204,6 +204,82 @@ internal class IntellijBuildInputsReplyTest : IntellijNativeReplyTestCase() {
         }
     }
 
+    fun testLocalDesktopOffersOnlyThePlanArchiveCompatibleWithItsPublishedLaunchFormat() {
+        val plan = build.copy(id = "plan-archive", native = null, roles = listOf("client"), platform = "jvm")
+        val local = desktop.copy(id = "local-desktop", launchFormats = listOf("sarga-plan-archive"))
+        nativeRead("buildActions", listOf(build, plan)) { assertEquals(target, decode<TargetRef>(it)) }
+        select("Sarga Build Action") { labels ->
+            assertEquals(listOf(controls.label(plan)), labels)
+            labels.single()
+        }
+        val selection =
+            withReview({ note ->
+                assertTrue(note.contains("plan-archive"))
+                assertFalse(note.contains("Destination ·"))
+                Messages.YES
+            }) {
+                interact {
+                    controls.choose(
+                        target,
+                        local,
+                    ) { error("SDK plan archive unexpectedly fell back to Gradle.") }
+                }
+            }
+        assertEquals(plan, selection?.declaredAction)
+        assertEquals("client", selection?.role)
+        assertNull(selection?.destinationId)
+    }
+
+    fun testLocalDestinationCannotBuildANativeArchiveWithoutTheCompatiblePlanFormat() {
+        val plan = build.copy(id = "plan-archive", native = null)
+        for ((reported, formats) in listOf(
+            listOf(build) to listOf("sarga-plan-archive"),
+            listOf(plan) to listOf("unreal.game.archive"),
+            emptyList<BuildAction>() to listOf("sarga-plan-archive"),
+        )) {
+            val selection = desktop.copy(id = "local", launchFormats = formats)
+            nativeRead("buildActions", reported) { assertEquals(target, decode<TargetRef>(it)) }
+            val failure =
+                interact {
+                    runCatching {
+                        controls.choose(
+                            target,
+                            selection,
+                        ) { error("Unexpected fallback.") }
+                    }.exceptionOrNull()
+                }
+            assertEquals("Choose an SDK build action supported by the selected run destination.", failure?.message)
+        }
+    }
+
+    fun testDisappearedLocalPlanActionDoesNotFallBackToTheAvailablePlanArchive() {
+        val plan = build.copy(id = "plan-archive", native = null)
+        val local = desktop.copy(id = "local-desktop", launchFormats = listOf("sarga-plan-archive"))
+        nativeRead("buildActions", listOf(plan))
+        val failure =
+            interact {
+                runCatching {
+                    controls.choose(
+                        target,
+                        local,
+                        "retired-plan",
+                    ) { error("Unexpected fallback.") }
+                }.exceptionOrNull()
+            }
+        assertEquals("Choose an SDK build action supported by the selected run destination.", failure?.message)
+    }
+
+    fun testClosingTheLocalPlanArchivePickerDoesNotEnterLegacyCompilation() {
+        val plan = build.copy(id = "plan-archive", native = null)
+        val local = desktop.copy(id = "local-desktop", launchFormats = listOf("sarga-plan-archive"))
+        nativeRead("buildActions", listOf(build, plan))
+        select("Sarga Build Action", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            assertEquals(listOf(controls.label(plan)), labels)
+            labels.single()
+        }
+        assertNull(interact { controls.choose(target, local) { error("Unexpected fallback.") } })
+    }
+
     private fun inventory(items: List<ArtefactView>) {
         nativeReply("artefacts", Page(items, null, "saved-r9")) {
             assertEquals(ArtefactQuery(target, null, null, null), decode<ArtefactQuery>(it))

@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaFrameOutcome
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffPlan
@@ -11,6 +12,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRenderChoice
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaTimebase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaHandoff
@@ -21,6 +23,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.TestDialogManager
 import java.net.URI
 import java.util.concurrent.CompletableFuture
 
@@ -176,6 +179,119 @@ internal class IntellijNativeMediaReplyTest : IntellijNativeReplyTestCase() {
             }) { interact { media.openNative(base.copy(source = frame, savedFrame = selected), nativeTool) } }
             assertEquals("Blender\n$locator", evidenceText(window, "Native Media"))
         }
+
+    fun testSavedBundleWithoutAProfileCannotInferTheCurrentBlenderRegistration() {
+        val requested = base.copy(source = frame, firstFrame = null, lastFrame = null)
+        nativeReply("preview", savedView()) { assertEquals(requested, decode<MediaRequest>(it)) }
+        val error = interact { runCatching { media.preview(requested) }.exceptionOrNull() }
+        assertEquals("Sarga did not report the saved render profile.", error?.message)
+    }
+
+    fun testSavedMediaUsesTheReportedLegacyProfileAndAReviewedFrameOrdinal() =
+        withEvidenceWindow { window ->
+            val requested = base.copy(source = frame, firstFrame = null, lastFrame = null)
+            val properties = mapOf("pass" to "beauty", "profileId" to "registered-blender-r7")
+            nativeReply("preview", savedView().copy(metadata = properties)) {
+                assertEquals(requested, decode<MediaRequest>(it))
+            }
+            nativeReply("preview", savedView().copy(metadata = properties + ("resolution" to "1920x1080"))) {
+                val expected = SavedMediaFrame("beauty", "registered-blender-r7", 8, "beauty")
+                assertEquals(requested.copy(savedFrame = expected), decode<MediaRequest>(it))
+            }
+            val previous =
+                TestDialogManager.setTestInputDialog { text ->
+                    assertEquals("Enter the frame ordinal within beauty.", text)
+                    "8"
+                }
+            try {
+                interact { media.preview(requested) }
+                assertTrue(evidenceText(window, "Sarga Media").contains("1920x1080"))
+            } finally {
+                TestDialogManager.setTestInputDialog(previous)
+            }
+        }
+
+    fun testSavedMediaWithOnlyAnAuthoredProductUsesTheExactRequestedProductAndDoesNotInventAFrame() =
+        withEvidenceWindow { window ->
+            val requested = base.copy(source = frame, firstFrame = null, lastFrame = null)
+            val before = window.contentManager.selectedContent
+            for (cancelProduct in listOf(true, false)) {
+                val prompts = mutableListOf<String>()
+                nativeReply("preview", savedView().copy(metadata = emptyMap(), profile = "registered-blender-r7"))
+                val previous =
+                    TestDialogManager.setTestInputDialog { text ->
+                        prompts += text
+                        if (text == "Enter the declared product ID." && !cancelProduct) {
+                            "main"
+                        } else {
+                            null
+                        }
+                    }
+                try {
+                    interact { media.preview(requested) }
+                    val expected =
+                        listOf("Enter the declared product ID.") +
+                            if (cancelProduct) {
+                                emptyList()
+                            } else {
+                                listOf("Enter the frame ordinal within main.")
+                            }
+                    assertEquals(expected, prompts)
+                    assertSame(before, window.contentManager.selectedContent)
+                } finally {
+                    TestDialogManager.setTestInputDialog(previous)
+                }
+            }
+        }
+
+    fun testNativeHandoffWithSeveralQualifyingToolsRequiresTheSdkToChooseAnExactTool() {
+        val selected = SavedMediaFrame("beauty", "blender-tool", 8, "main")
+        val tool = MediaHandoffTool("Blender", "blender-tool", "tool-r9")
+        val request = base.copy(source = frame, savedFrame = selected)
+        val selection = MediaHandoffSelection(frame, selected)
+        for ((tools, currentReview) in listOf(
+            emptyList<MediaHandoffTool>() to review,
+            listOf(tool, tool.copy(profile = "another-installed-blender")) to review,
+            listOf(tool) to null,
+        )) {
+            nativeReply("mediaHandoff", MediaHandoffPlan(selection, "png", tools, emptyList(), currentReview)) {
+                assertEquals(selection, decode<MediaHandoffSelection>(it))
+            }
+            val error = interact { runCatching { media.openNative(request) }.exceptionOrNull() }
+            assertEquals("Sarga has no qualified native application for this selection.", error?.message)
+        }
+    }
+
+    fun testNativeHandoffForDifferentFrameOrReceiptCannotUseTheReviewOfTheRequestedFrame() {
+        val selected = SavedMediaFrame("beauty", "blender-tool", 8, "main")
+        val tool = MediaHandoffTool("Blender", "blender-tool", "tool-r9")
+        val intended = MediaHandoffSelection(frame, selected)
+        val request = base.copy(source = frame, savedFrame = selected)
+        for (offered in listOf(
+            intended.copy(source = frame.copy(receiptId = "other-frame")),
+            intended.copy(frame = selected.copy(ordinal = 9)),
+            intended.copy(frame = selected.copy(product = "depth")),
+        )) {
+            nativeReply("mediaHandoff", MediaHandoffPlan(offered, "png", listOf(tool), emptyList(), review)) {
+                assertEquals(intended, decode<MediaHandoffSelection>(it))
+            }
+            val error = interact { runCatching { media.openNative(request) }.exceptionOrNull() }
+            assertEquals("The reviewed native media selection changed. Open the saved result again.", error?.message)
+        }
+    }
+
+    private fun savedView() =
+        MediaView(
+            frame,
+            null,
+            "sarga.blender.rendered-frame-files",
+            CapabilitySet(emptySet(), emptyMap(), "registered"),
+            null,
+            null,
+            emptyList(),
+            emptyList(),
+            metadata = mapOf("pass" to "beauty"),
+        )
 
     private fun chooseProduct() {
         nativeReply("renderOptions", listOf(option)) { payload ->

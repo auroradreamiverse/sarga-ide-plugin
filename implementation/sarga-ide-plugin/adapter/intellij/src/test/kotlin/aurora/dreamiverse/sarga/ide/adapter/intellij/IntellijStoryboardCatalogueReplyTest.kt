@@ -11,6 +11,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardGroup
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardIdentity
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardPreviewContent
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTiming
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTimingSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -377,6 +379,103 @@ internal class IntellijStoryboardCatalogueReplyTest : IntellijNativeReplyTestCas
             root.toFile().deleteRecursively()
         }
     }
+
+    fun testSelectedShotTimelineRechecksTheCapturedBoardRevisionBeforeShowingAPlayer() =
+        withEvidenceWindow { window ->
+            val timing =
+                StoryboardTiming(
+                    StoryboardTimingSelection(
+                        "arrival",
+                        board.revision,
+                        "timeline",
+                        "editor",
+                        "profile-r9",
+                        "profile",
+                        "source",
+                    ),
+                )
+            val value = board.copy(timing = timing)
+            opened(value)
+            interact { controls.open(ref, first.id) }
+            val saved = item(window).actions.getValue("View Timeline")
+            opened(value.copy(revision = "arrival-r10"))
+            val error = interact { runCatching { saved() }.exceptionOrNull() }
+            assertEquals("The storyboard changed. Open the current revision.", error?.message)
+            assertEquals(first.title, window.title())
+        }
+
+    fun testUnresolvedStoryboardTimelineReopensTheExactSelectedShotAsReadOnlyEditorialEvidence() =
+        withEvidenceWindow { window ->
+            val timing =
+                StoryboardTiming(
+                    StoryboardTimingSelection(
+                        "arrival",
+                        board.revision,
+                        "timeline",
+                        "editor",
+                        "profile-r9",
+                        "profile",
+                        "source",
+                    ),
+                )
+            val value = board.copy(timing = timing)
+            for (shot in listOf(first, last)) {
+                opened(value)
+                interact { controls.open(ref, shot.id) }
+                val replay = item(window).actions.getValue("View Timeline")
+                opened(value)
+                interact { replay() }
+                assertEquals(shot.title, window.title())
+                val displayed = item(window)
+                assertTrue(displayed.details.contains("No current playable media was published for this selection."))
+                assertTrue(displayed.details.contains("Shot · ${shot.id}"))
+            }
+        }
+
+    fun testContextualGalleryUsesItsSelectedTargetAndAuthoredResourceInsteadOfTheActiveProject() =
+        withEvidenceWindow { window ->
+            val context = IntellijActionScope(workspace, authored, span, target.module, target)
+            val chosen =
+                IntellijActionCandidate(
+                    "Storyboard Gallery",
+                    target,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    false,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                )
+            nativeReply("projectStoryboards", IntellijProjectViewPage(listOf(board), null, "project-r9", emptyList())) {
+                assertEquals(IntellijProjectViewQuery(workspace, target), decode<IntellijProjectViewQuery>(it))
+            }
+            opened(board)
+            interact { controls.contextual("storyboard.gallery", context, chosen) }
+            assertEquals(board.title, window.title())
+        }
+
+    fun testContextualGalleryCannotInferAWorkspaceWhenNoneWasSelected() {
+        val scope = IntellijActionScope(null, null, null, null, null)
+        val problem =
+            interact { runCatching { controls.contextual("storyboard.gallery", scope, null) }.exceptionOrNull() }
+        assertEquals("Select the storyboard project.", problem?.message)
+    }
+
+    fun testOpeningSelectedShotFromItsOwnBoardKeepsTheExactReceiptAndRevision() =
+        withEvidenceWindow { window ->
+            opened(board)
+            interact { controls.open(ref, first.id) }
+            val shot = item(window)
+            opened(board)
+            interact { shot.actions.getValue("Open Selected Shot")() }
+            assertEquals(first.title, window.title())
+            assertEquals(shot.label, item(window).label)
+        }
 
     private fun gallery(
         boards: List<StoryboardView>,

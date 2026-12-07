@@ -3,18 +3,27 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.execution.filters.TextConsoleBuilderFactory
 import com.intellij.ide.DataManager
 import com.intellij.openapi.actionSystem.UiDataProvider
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.testFramework.replaceService
 import com.intellij.ui.treeStructure.Tree
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -155,6 +164,103 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
                 .dispatchAllInvocationEvents()
             assertEquals(1, section.childCount)
         }
+
+    fun testToolWindowRegistersASingleNewProjectTreeWithItsNormalDisposalAndNativeContext() =
+        withEvidenceWindow { window ->
+            val previous = window.contentManager.contents.toList()
+            SargaToolWindow().createToolWindowContent(project, window)
+            val added = window.contentManager.contents.single { it !in previous }
+            try {
+                assertEquals("Projects", added.displayName)
+                assertFalse(added.isCloseable)
+                val tree =
+                    com.intellij.util.ui.UIUtil
+                        .findComponentOfType(added.component, Tree::class.java)
+                assertNotNull(tree)
+                assertEquals("Sarga projects", tree?.accessibleContext?.accessibleName)
+                assertNull(tree?.let(::selection))
+                assertSame(window, ToolWindowManager.getInstance(project).getToolWindow("Sarga"))
+            } finally {
+                window.contentManager.removeContent(added, true)
+            }
+        }
+
+    fun testEmptyDeclaredModuleRemainsVisibleWithoutAnInventedTargetOrWorkflow() =
+        withInventory { fixture ->
+            val root = fixture.target.workspace.root
+            val snapshot =
+                fixture.snapshot.copy(
+                    targets = emptyList(),
+                    active = null,
+                    declaredModules = mapOf(":art" to root.resolve("art/"), ":sequences" to root.resolve("sequences/")),
+                )
+            controls.projectChanged(ProjectChange(root, snapshot, false))
+            await { fixture.branch()?.selection()?.project == snapshot }
+            val branch = checkNotNull(fixture.branch())
+            val children = branch.children().toList().map { it as DefaultMutableTreeNode }
+            assertEquals(listOf(":art", ":sequences"), children.map { it.selection().module })
+            for (child in children) {
+                fixture.tree.selectionPath = TreePath(child.path)
+                assertEquals(child.selection(), selection(fixture.tree))
+                assertNull(child.selection().target)
+                assertEquals(0, child.childCount)
+            }
+        }
+
+    fun testExpandedRunInventoryRefreshesOnTheExactRoleAndRemovesItWhenTheOperationCompletes() {
+        val execution = IntellijRunDebugViews(project)
+        project.replaceService(IntellijRunDebugViews::class.java, execution, testRootDisposable)
+        withInventory { fixture ->
+            val section = fixture.section(fixture.targetNode(fixture.awaitProject()), IntellijInventorySection.RUNS)
+            fixture.tree.expandPath(TreePath(section.path))
+            fixture.awaitChild(section) { it.toString() == "No active runs available" }
+            val ref = fixture.board("Arrival").board.copy(receiptId = "package-9")
+            val run = RunRef("client-run", ref, "desktop-packaged", "client", "54", entryId = ":course-play")
+            val cap = CapabilitySet(emptySet(), emptyMap(), "registered")
+            val device = RunDestination("desktop-packaged", "macos", "desktop", "15.0", "arm64", cap)
+            val grant =
+                aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant(
+                    fixture.target.workspace,
+                    "run",
+                    true,
+                    fixture.target.graphFingerprint,
+                    "review-r9",
+                )
+            val request =
+                LaunchRequest(
+                    fixture.target,
+                    ref,
+                    device.id,
+                    "development",
+                    run.entryId,
+                    null,
+                    emptyList(),
+                    listOf(run.role),
+                    false,
+                    grant,
+                )
+            val snapshot =
+                RunSession(
+                    "course-session",
+                    LaunchPlan(request, device, ref, emptyList()),
+                    listOf(run),
+                    OperationPhase.RUNNING,
+                    emptyList(),
+                )
+            val console = TextConsoleBuilderFactory.getInstance().createBuilder(project).console
+            try {
+                execution.recordSession(console, snapshot)
+                val active = fixture.awaitChild(section) { it is IntellijInventoryNode }
+                assertEquals(IntellijInventorySelection.Run(run), active.selection().entry?.selection)
+                execution.recordSession(console, snapshot.copy(phase = OperationPhase.COMPLETED))
+                fixture.awaitChild(section) { it.toString() == "No active runs available" }
+                assertTrue(execution.activeRuns(fixture.target).isEmpty())
+            } finally {
+                execution.recordSession(console, snapshot.copy(phase = OperationPhase.COMPLETED))
+                Disposer.dispose(console)
+            }
+        }
+    }
 
     private fun withInventory(check: (InventoryFixture) -> Unit) {
         val root = Files.createTempDirectory("sarga-inventory-").toRealPath()

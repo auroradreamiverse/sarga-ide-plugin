@@ -33,12 +33,18 @@ import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
+import javax.sound.sampled.AudioFileFormat
+import javax.sound.sampled.AudioFormat
+import javax.sound.sampled.AudioInputStream
+import javax.sound.sampled.AudioSystem
 import javax.swing.ImageIcon
 import javax.swing.JButton
 import javax.swing.JSlider
@@ -394,6 +400,90 @@ internal class IntellijTimelineFrameReplyTest : IntellijNativeReplyTestCase() {
             }
         }
 
+    fun testSavedAudioMontageWithNoTimelineClockStillShowsTheExactRetainedStream() =
+        withTimeline { fixture, window ->
+            val audio = fixture.audio()
+            val authored = fixture.withAudio(audio)
+            val board = authored.copy(timing = authored.timing?.copy(clock = null))
+            nativeReply(
+                "mediaHandoff",
+                MediaHandoffPlan(MediaHandoffSelection(audio), "wav", emptyList(), emptyList(), null),
+            ) { assertEquals(MediaHandoffSelection(audio), decode<MediaHandoffSelection>(it)) }
+            fixture.open(board)
+            val note = evidenceText(window, board.title)
+            assertTrue(note.contains("Arrival · ${board.revision}"))
+            assertTrue(note.contains(audio.uri.toString()))
+            val component = checkNotNull(window.contentManager.selectedContent).component
+            assertTrue(
+                UIUtil.findComponentsOfType(component, JButton::class.java).none {
+                    it.text ==
+                        "Open in Native Tool"
+                },
+            )
+        }
+
+    fun testSavedAudioPinWithChangedBytesKeepsEditorialEvidenceWithoutOfferingPlayback() =
+        withTimeline { fixture, window ->
+            val audio = fixture.audio().copy(identity = "superseded-audio")
+            val board = fixture.withAudio(audio)
+            fixture.openSaved(board)
+            val shown = evidenceText(window, board.title)
+            assertTrue(shown.contains("Select a saved sheet or a supported media track."))
+            assertTrue(shown.contains(audio.uri.toString()))
+        }
+
+    fun testSavedAudioNamedByAnotherHostIsReadOnlyAndNeverOffersANativeHandoff() =
+        withTimeline { fixture, window ->
+            val audio = fixture.audio().copy(uri = java.net.URI("file://remote/course/arrival.wav"))
+            val board = fixture.withAudio(audio)
+            fixture.openSaved(board)
+            val shown = evidenceText(window, board.title)
+            assertTrue(shown.contains("Select a saved sheet or a supported media track."))
+            assertTrue(shown.contains(audio.uri.toString()))
+        }
+
+    fun testRetainedAudioReceiptReopensItsExactVerifiedResourceBeforeOfferingANativeTool() =
+        withTimeline { fixture, window ->
+            val file = fixture.audio()
+            val audio = file.copy(receiptId = "arrival-audio")
+            val board = fixture.withAudio(audio)
+            nativeReply(
+                "preview",
+                fixture.track.copy(
+                    source = audio,
+                    kind = "audio/wav",
+                    resource = file.uri,
+                    preview = file,
+                ),
+            ) {
+                val query = decode<MediaRequest>(it)
+                assertEquals(audio, query.source)
+                assertNull(query.savedFrame)
+            }
+            val selection = MediaHandoffSelection(audio)
+            val qualified = MediaHandoffTool("Blender", "audio-review", "tool-r9")
+            val plan = MediaHandoffPlan(selection, "wav", listOf(qualified), emptyList(), MediaReview("audio", "r9"))
+            nativeReply("mediaHandoff", plan) { assertEquals(selection, decode<MediaHandoffSelection>(it)) }
+            fixture.openSaved(board)
+            val shown = evidenceText(window, board.title)
+            assertTrue(shown.contains(checkNotNull(audio.receiptId)))
+            nativeReply("mediaHandoff", plan) { assertEquals(selection, decode<MediaHandoffSelection>(it)) }
+            val requested = java.util.concurrent.CompletableFuture<String>()
+            withReview({ note ->
+                requested.complete(note)
+                Messages.NO
+            }) {
+                fixture.openButton(window).doClick(0)
+                val message =
+                    interact(10_000) {
+                        withTimeout(8_000) { requested.await() }
+                    }
+                assertTrue(message.contains(audio.uri.toString()))
+                assertTrue(message.contains("Blender (audio-review)"))
+            }
+            assertEquals(shown, evidenceText(window, board.title))
+        }
+
     private fun withTimeline(
         format: String = "unreal.storyboard.media",
         check: (TimelineFixture, ToolWindow) -> Unit,
@@ -516,6 +606,36 @@ internal class IntellijTimelineFrameReplyTest : IntellijNativeReplyTestCase() {
         fun openSaved(value: StoryboardView = board) {
             interact { controls.open(value, null, chooseMedia = true) }
         }
+
+        fun audio(): ArtefactRef {
+            val file = root.resolve("arrival.wav")
+            val format = AudioFormat(8000f, 16, 1, true, false)
+            val samples = ByteArray(160)
+            AudioInputStream(ByteArrayInputStream(samples), format, 80).use { audio ->
+                assertTrue(AudioSystem.write(audio, AudioFileFormat.Type.WAVE, file.toFile()) > samples.size)
+            }
+            return ArtefactRef(file.toUri(), "audio/wav", storyboardFileDigest(file), target, null, null)
+        }
+
+        fun withAudio(audio: ArtefactRef): StoryboardView =
+            board.copy(
+                shots = emptyList(),
+                outputs = listOf(audio),
+                savedPreviews =
+                    listOf(
+                        pin.copy(
+                            shotId = null,
+                            content =
+                                StoryboardPreviewContent(
+                                    audio.uri,
+                                    audio.identity,
+                                    audio.receiptId,
+                                    audio.format,
+                                ),
+                            entryId = "arrival-audio",
+                        ),
+                    ),
+            )
 
         fun handoff(
             index: Long,

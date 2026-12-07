@@ -268,6 +268,75 @@ internal class IntellijProjectSelectionReplyTest : IntellijNativeReplyTestCase()
             assertEquals(test.snapshot, adapter.projectFor(test.folder)?.project)
         }
 
+    fun testNewProjectFromAPublishedModuleUsesItsDeclaredDirectoryAndKeepsTheChosenJavaDialect() =
+        withProject { test ->
+            val selected = ":creative:props"
+            val node = IntellijInventoryNode(selected, test.snapshot, selected)
+            nativeRead("currentProject", test.snapshot) { assertEquals(test.workspace, decode<WorkspaceRef>(it)) }
+            select("Sarga Project Dialect") { choices -> choices.single { it == "JAVA" } }
+            nativeRead("projectStarters", emptyList<ScaffoldStarter>()) {
+                val query =
+                    ScaffoldStarterQuery(
+                        test.workspace,
+                        test.snapshot.declaredModules.getValue(selected),
+                        "project",
+                        "sdk",
+                        SourceDialect.JAVA,
+                    )
+                assertEquals(query, decode<ScaffoldStarterQuery>(it))
+            }
+            select("Sarga Starter", DialogWrapper.CANCEL_EXIT_CODE) { labels -> labels.single() }
+            interact { controls.create("project", test.projectFile, node) }
+        }
+
+    fun testLegacyTargetWithoutADeclaredModuleLocationUsesItsOwnPublishedModulePath() =
+        withProject { test ->
+            val snapshot = test.snapshot.copy(declaredModules = emptyMap())
+            val selected = ":creative:props"
+            val node = IntellijInventoryNode(selected, snapshot, selected)
+            nativeRead("currentProject", snapshot) { assertEquals(test.workspace, decode<WorkspaceRef>(it)) }
+            select("Sarga Project Dialect") { choices -> choices.single { it == "KOTLIN" } }
+            nativeRead("projectStarters", emptyList<ScaffoldStarter>()) {
+                val expected = test.root.resolve("creative/props").toUri()
+                assertEquals(
+                    ScaffoldStarterQuery(test.workspace, expected, "project", "sdk", SourceDialect.KOTLIN),
+                    decode<ScaffoldStarterQuery>(it),
+                )
+            }
+            select("Sarga Starter", DialogWrapper.CANCEL_EXIT_CODE) { it.single() }
+            interact { controls.create("project", null, node) }
+        }
+
+    fun testDeletedModuleLocationCannotSendTheNewProjectWizardToAnotherDirectory() =
+        withProject { test ->
+            val deleted = IntellijInventoryNode(":retired", test.snapshot, ":retired")
+            nativeRead("currentProject", test.snapshot)
+            select("Sarga Project Dialect") { choices -> choices.single { it == "KOTLIN" } }
+            val error = interact { runCatching { controls.create("project", null, deleted) }.exceptionOrNull() }
+            assertEquals("The selected Sarga parent module is no longer available.", error?.message)
+        }
+
+    fun testProjectNodeOffersTheCurrentWorkspaceRootAndCanDismissDialectSelection() =
+        withProject { test ->
+            val node = IntellijInventoryNode("Course", test.snapshot)
+            nativeRead("currentProject", test.snapshot)
+            select("Sarga Project Dialect", DialogWrapper.CANCEL_EXIT_CODE) { options ->
+                assertEquals(listOf("KOTLIN", "JAVA"), options)
+                "KOTLIN"
+            }
+            interact { controls.create("project", test.document, node) }
+            nativeRead("currentProject", test.snapshot)
+            select("Sarga Project Dialect") { options -> options.first() }
+            nativeRead("projectStarters", emptyList<ScaffoldStarter>()) {
+                assertEquals(
+                    ScaffoldStarterQuery(test.workspace, test.workspace.root, "project", "sdk", SourceDialect.KOTLIN),
+                    decode<ScaffoldStarterQuery>(it),
+                )
+            }
+            select("Sarga Starter", DialogWrapper.CANCEL_EXIT_CODE) { it.single() }
+            interact { controls.create("project", test.document, node) }
+        }
+
     private fun moduleStarter(test: WorkspaceFixture) {
         nativeRead("projectStarters", emptyList<ScaffoldStarter>()) {
             assertEquals(
