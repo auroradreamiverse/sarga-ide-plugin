@@ -232,9 +232,11 @@ class PresentationHostTransportTest {
             "range",
             "destination",
             "encoding",
+            "prerequisite",
+            "review unchanged",
         ],
     )
-    fun refusesAReviewPlanThatDoesNotMatchTheRequestedExport(scenario: String) {
+    fun acceptsOnlyTheRequestedExportWithSatisfiedPrerequisites(scenario: String) {
         val fixture = PresentationTranscript(root)
         fixture.bindings().use { bindings ->
             val plan = fixture.openPlan(bindings)
@@ -260,6 +262,13 @@ class PresentationHostTransportTest {
                 "encoding" -> (reviewed.required("encoding") as ObjectNode).put("width", 128)
             }
             val action = sdkIdeJson.createObjectNode().put("actionId", "export-animatic")
+            val prerequisites = action.putArray("prerequisites")
+            if (scenario == "prerequisite") {
+                prerequisites
+                    .addObject()
+                    .put("code", "PRESENTATION_EXPORT_CODEC_UNAVAILABLE")
+                    .put("message", "The requested animatic video encoder is unavailable.")
+            }
             action
                 .putObject("reviewPlan")
                 .put("planId", plan.planId)
@@ -273,16 +282,13 @@ class PresentationHostTransportTest {
                 }
             fixture.respond("storyboards.actions.list", 0, listOf(fixture.reply("ok", mapOf("items" to actions))))
 
-            val expected =
-                if (scenario.endsWith(
-                        "action",
-                    )
-                ) {
-                    "PRESENTATION_EXPORT_UNAVAILABLE"
-                } else {
-                    "PRESENTATION_RESPONSE_INVALID"
-                }
-            assertEquals(expected, failure(PresentationStoryboardExport(bindings).plan(selection)))
+            val result = PresentationStoryboardExport(bindings).plan(selection)
+            when (scenario) {
+                "review unchanged" -> assertEquals(plan, result.presentationValue())
+                "missing action", "duplicate action" -> assertEquals("PRESENTATION_EXPORT_UNAVAILABLE", failure(result))
+                "prerequisite" -> assertEquals("PRESENTATION_EXPORT_CODEC_UNAVAILABLE", failure(result))
+                else -> assertEquals("PRESENTATION_RESPONSE_INVALID", failure(result))
+            }
             val request = fixture.request(1)
             assertEquals(board.boardRevision, request.required("scope").requiredText("expectedRevision"))
             assertEquals(

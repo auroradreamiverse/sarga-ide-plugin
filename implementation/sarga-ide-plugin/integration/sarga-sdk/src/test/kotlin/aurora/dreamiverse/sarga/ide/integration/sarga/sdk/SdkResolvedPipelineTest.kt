@@ -268,6 +268,8 @@ class SdkResolvedPipelineTest {
     fun refusesToMergeUnrelatedOrIncompleteGraphPages(dimension: String) {
         val first = page.deepCopy().put("nextCursor", "next-page")
         first.putArray("stages").add(page.items("stages").first())
+        first.putArray("edges")
+        first.putArray("exports")
         val second = page.deepCopy()
         second.putArray("stages").addAll(page.items("stages").toList().drop(1))
         when (dimension) {
@@ -286,7 +288,14 @@ class SdkResolvedPipelineTest {
             )
         } else {
             replay.respond(GRAPH, second)
-            assertThrows(IllegalArgumentException::class.java) { resolved.graph(replay.requests, request) }
+            val failure =
+                assertThrows(IllegalArgumentException::class.java) {
+                    resolved.graph(replay.requests, request)
+                }
+            if (dimension == "loop") {
+                assertEquals("Sarga repeated a graph cursor.", failure.message)
+                assertEquals("next-page", sdkIdeText(replay.payload(1), "cursor"))
+            }
         }
     }
 

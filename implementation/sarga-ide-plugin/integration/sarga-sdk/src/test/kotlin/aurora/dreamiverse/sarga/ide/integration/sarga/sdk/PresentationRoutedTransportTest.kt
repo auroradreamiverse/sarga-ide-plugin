@@ -4,10 +4,12 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExport
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackState
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationReceiptRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationViewSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptOwner
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTickRange
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -190,6 +192,89 @@ class PresentationRoutedTransportTest {
                 selection.timelineDigest,
                 fixture.request(1).required("payload").requiredText("timelineDigest"),
             )
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["play", "pause", "close", "clearLoop", "seek", "next", "previous", "setLoop"])
+    fun routesPlaybackMutationsWithTheirExactLeaseAndObservedState(kind: String) {
+        val fixture = PresentationTranscript(root)
+        fixture.bindings().use { bindings ->
+            val selection = fixture.openPlan(bindings).selection
+            val route = RoutedPresentationStoryboards(bindings)
+            val start = playbackSnapshot(selection).put("tick", 4)
+            val view = sdkIdeJson.createObjectNode().put("viewUri", "http://127.0.0.1:8000/playback")
+            view.set<JsonNode>("snapshot", start)
+            fixture.respond("storyboards.playback.open", 0, listOf(fixture.reply("ok").set<ObjectNode>("result", view)))
+            val opened =
+                route
+                    .openView(
+                        PresentationViewSelection(
+                            selection.timing.board,
+                            selection.timing,
+                            selection.timelineDigest,
+                            startTick = 4,
+                        ),
+                    ).presentationValue()
+            val initial = checkNotNull(opened.playback)
+            assertEquals(4L, initial.tick)
+            assertEquals(4L, fixture.request(1).required("payload").long("startTick"))
+
+            val selectedRange = StoryboardTickRange(4, 12)
+            val command =
+                when (kind) {
+                    "play" -> PresentationPlaybackCommand.Play
+                    "pause" -> PresentationPlaybackCommand.Pause
+                    "close" -> PresentationPlaybackCommand.Close
+                    "clearLoop" -> PresentationPlaybackCommand.ClearLoop
+                    "seek" -> PresentationPlaybackCommand.Seek(9)
+                    "next" -> PresentationPlaybackCommand.Step(next = true)
+                    "previous" -> PresentationPlaybackCommand.Step(next = false)
+                    else -> PresentationPlaybackCommand.SetLoop(selectedRange)
+                }
+            val updated = playbackSnapshot(selection).put("stateRevision", "after-control")
+            when (kind) {
+                "play" -> updated.put("state", "playing").put("tick", 4)
+                "close" -> updated.put("state", "closed").put("tick", 4)
+                "seek" -> updated.put("tick", 9)
+                "next" -> updated.put("tick", 5)
+                "previous" -> updated.put("tick", 3)
+                "setLoop" -> updated.put("tick", 4).set<JsonNode>("loop", sdkIdeJson.valueToTree(selectedRange.wire()))
+                else -> updated.put("tick", 4)
+            }
+            val response = fixture.reply("ok").set<ObjectNode>("result", updated)
+            fixture.respond("storyboards.playback.control", 0, listOf(response))
+
+            val result =
+                route
+                    .controlPlayback(
+                        PresentationPlaybackRequest(initial.ref, command, initial.stateRevision),
+                    ).presentationValue()
+            val payload = fixture.request(2).required("payload")
+            val sent = payload.required("command")
+            assertEquals(initial.ref, result.ref)
+            assertEquals("after-control", result.stateRevision)
+            assertEquals(initial.stateRevision, payload.requiredText("expectedStateRevision"))
+            assertEquals(initial.ref.playbackId, payload.required("playback").requiredText("playbackId"))
+            if (kind in setOf("next", "previous")) {
+                assertEquals("step", sent.requiredText("kind"))
+                assertEquals(kind, sent.requiredText("direction"))
+            } else {
+                assertEquals(kind, sent.requiredText("kind"))
+            }
+            when (kind) {
+                "seek" -> assertEquals(9L, sent.long("tick"))
+                "setLoop" -> assertEquals(selectedRange, sent.required("range").tickRange())
+            }
+            assertEquals(updated.long("tick"), result.tick)
+            assertEquals(selectedRange.takeIf { kind == "setLoop" }, result.loop)
+            val state =
+                when (kind) {
+                    "play" -> PresentationPlaybackState.PLAYING
+                    "close" -> PresentationPlaybackState.CLOSED
+                    else -> PresentationPlaybackState.PAUSED
+                }
+            assertEquals(state, result.state)
         }
     }
 
