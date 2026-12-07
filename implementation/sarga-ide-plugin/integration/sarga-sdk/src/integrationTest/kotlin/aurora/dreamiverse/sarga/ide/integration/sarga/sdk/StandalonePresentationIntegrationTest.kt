@@ -3,12 +3,14 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportEncoding
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackState
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationStoryboardAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimelineItem
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationViewSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -31,15 +33,22 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.HexFormat
 import javax.imageio.ImageIO
+import javax.sound.sampled.AudioFileFormat
+import javax.sound.sampled.AudioFormat
+import javax.sound.sampled.AudioInputStream
+import javax.sound.sampled.AudioSystem
 
 class StandalonePresentationIntegrationTest {
     @TempDir
@@ -329,7 +338,60 @@ class StandalonePresentationIntegrationTest {
                 assertTrue(frames.drop(1).all { it.requiredText("type") == "event" })
                 assertTrue(frames.size > 1)
                 assertEquals("ok", terminal.requiredText("status"))
-                records.receipt(terminal.required("result").required("receipt"))
+                val encoding = PresentationExportEncoding("mp4", "av1", 64, 64, 24, 1, null, null)
+                val reviewed =
+                    PresentationExportPlan(
+                        PresentationExportSelection(timing, timeline.timelineDigest, timeline.range, encoding, output),
+                        pin.getValue("planId"),
+                        pin.getValue("planRevision"),
+                        plan.required("selection").requiredText("inputDigest"),
+                        output,
+                        null,
+                        timeline.clock,
+                    )
+                val operationId = reference.getValue("operationId")
+                val published = records.exportedReceipt(reviewed, operationId, terminal)
+                val wrongFields =
+                    mapOf(
+                        "operationId" to "earlier-export",
+                        "boardId" to "workshop/design/earlier/1.0",
+                        "boardRevision" to "a".repeat(64),
+                        "timelineDigest" to "a".repeat(64),
+                        "inputDigest" to "a".repeat(64),
+                        "receiptId" to "earlier-receipt",
+                        "uri" to
+                            Path
+                                .of(project.root)
+                                .resolve("earlier.mp4")
+                                .toUri()
+                                .toASCIIString(),
+                    )
+                for ((field, value) in wrongFields) {
+                    val altered = terminal.deepCopy<ObjectNode>()
+                    (altered.items("receipts").single() as ObjectNode).put(field, value)
+                    assertThrows<IllegalArgumentException>(
+                        field,
+                    ) { records.exportedReceipt(reviewed, operationId, altered) }
+                }
+                val changedFields =
+                    listOf(
+                        "clock" to "ticksPerSecond",
+                        "selectedRange" to "endExclusive",
+                        "encoding" to "width",
+                    )
+                for ((objectName, field) in changedFields) {
+                    val altered = terminal.deepCopy<ObjectNode>()
+                    val nested = altered.items("receipts").single().required(objectName) as ObjectNode
+                    nested.put(field, nested.required(field).intValue() + 1)
+                    assertThrows<IllegalArgumentException>(objectName) {
+                        records.exportedReceipt(reviewed, operationId, altered)
+                    }
+                }
+                val foreign = terminal.deepCopy<ObjectNode>()
+                (foreign.required("result").required("receipt") as ObjectNode).put("ownerKind", "sdk")
+                (foreign.items("receipts").single() as ObjectNode).put("ownerKind", "sdk")
+                assertThrows<IllegalArgumentException> { records.exportedReceipt(reviewed, operationId, foreign) }
+                published
             }
         assertEquals(StoryboardReceiptOwner.PRESENTATION, receipt.ownerKind)
         val file = Path.of(project.root).resolve(output)
@@ -638,6 +700,180 @@ class StandalonePresentationIntegrationTest {
             val refreshed = route.open(boards(route, project)).verified()
             assertEquals("Final frame", refreshed.shots.last().title)
             assertNotEquals(board.boardRevision, refreshed.presentationBoard?.boardRevision)
+        }
+    }
+
+    @Test
+    fun refusesToReplaceAnAnimaticWhenTheDestinationOrAuthoredMediaChangesAfterReview() {
+        val project = workshop()
+        val workspace = Path.of(project.root)
+        isolatedBindings(project).use { binding ->
+            val route = RoutedPresentationStoryboards(binding)
+            val opened = route.open(boards(route, project)).verified()
+            val timing = checkNotNull(opened.presentationTiming)
+            val timeline = route.resolveTimeline(PresentationTimelineQuery(timing)).verified()
+            val output = "build/presentation/animatics/reviewed-arrival.mp4"
+            val selection =
+                PresentationExportSelection(
+                    timing,
+                    timeline.timelineDigest,
+                    timeline.range,
+                    PresentationExportEncoding("mp4", "av1", 64, 64, 24, 1, null, null),
+                    output,
+                )
+            assertEquals(
+                "STORYBOARD_TIMING_STALE",
+                route.exportPlan(selection.copy(timelineDigest = "0".repeat(64))).failureCode(),
+            )
+            val path = workspace.resolve(output)
+            val approved = route.exportPlan(selection).verified()
+
+            fun submit(plan: PresentationExportPlan): Result<*> {
+                val grant = ActionGrant(project, "export-animatic", true, plan.planRevision, "Review Arrival")
+                val events = route.export(PresentationExportReview(plan, grant)).events().use { it.toList() }
+                assertEquals(OperationPhase.FAILED, events.last().phase)
+                return checkNotNull(events.last().terminal)
+            }
+
+            Files.createDirectories(path.parent)
+            Files.writeString(path, "Retained animation")
+            val original = artefactDigest(path)
+            assertEquals("EXPORT_DESTINATION_STALE", submit(approved).failureCode())
+            assertEquals(original, artefactDigest(path))
+            assertEquals("EXPORT_REVIEW_STALE", submit(approved).failureCode())
+
+            val refreshed = route.exportPlan(selection).verified()
+            assertEquals(original, refreshed.previousOutputDigest)
+            val still = workspace.resolve("src/main/storyboards/arrival/media/arrival.png")
+            val updated = ImageIO.read(still.toFile())
+            updated.setRGB(0, 0, 0xc42239)
+            check(ImageIO.write(updated, "png", still.toFile()))
+            assertEquals("STORYBOARD_TIMING_STALE", submit(refreshed).failureCode())
+            assertEquals(original, artefactDigest(path))
+        }
+    }
+
+    @Test
+    fun resolvesAnAuthoredBoardOnTheNextCataloguePageAndRejectsTheExpiredCursor() {
+        val project = workshop()
+        val catalogue = Path.of(project.root).resolve("src/main/storyboards")
+        val library = catalogue.resolve("library.yaml")
+        val original = Files.readString(library)
+        val added =
+            (1..52).joinToString("\n") { number ->
+                val id = "board-${number.toString().padStart(2, '0')}"
+                val directory = Files.createDirectory(catalogue.resolve(id))
+                Files.writeString(
+                    directory.resolve("storyboard.yaml"),
+                    "schemaVersion: 3\nmetadata: {id: $id}\npanels: [{id: overview, caption: Review $number}]\n",
+                )
+                """
+                - moduleId: design
+                  id: $id
+                  version: "1.0"
+                  title: Review $number
+                  subject: {namespace: workshop, id: $id, version: "1.0"}
+                  type: technical-design
+                  aspect: design
+                  document: $id/storyboard.yaml
+                """.trimIndent().prependIndent("  ")
+            }
+        Files.writeString(library, "$original\n$added\n")
+
+        isolatedBindings(project).use { binding ->
+            val route = RoutedPresentationStoryboards(binding)
+            val first = route.boards(project, null).verified()
+            val cursor = checkNotNull(first.next)
+            val next = route.boards(project, cursor).verified()
+            assertEquals(53, first.items.size + next.items.size)
+            assertEquals(null, next.next)
+            val selected = checkNotNull(next.items.last().presentationBoard)
+            assertTrue(first.items.none { it.presentationBoard?.boardId == selected.boardId })
+            val board = route.open(selected).verified()
+            assertEquals(next.items.last().title, board.title)
+            assertEquals(listOf("overview"), board.shots.map { it.id })
+            val exact = checkNotNull(board.presentationBoard)
+            assertTrue(route.nativeBindings(exact).verified().isEmpty())
+
+            Files.writeString(library, Files.readString(library).replace("title: Review 52", "title: Final Review"))
+            assertEquals("CURSOR_EXPIRED", route.boards(project, cursor).failureCode())
+            val refreshed = route.boards(project, null).verified()
+            assertNotEquals(first.revision, refreshed.revision)
+        }
+    }
+
+    @Test
+    fun keepsTheResolvedAudioCueAndItsEncodingInThePublishedAnimatic() {
+        val project = workshop()
+        val directory = Path.of(project.root).resolve("src/main/storyboards/arrival")
+        val document = directory.resolve("storyboard.yaml")
+        Files.writeString(
+            document,
+            Files.readString(document) + "\n" +
+                """
+                tracks:
+                  - {id: narration, kind: audio, gain: 0.8}
+                cues:
+                  - {id: greeting, panel: wide, track: narration, audio: media/greeting.wav, durationSeconds: "1/20", gain: 0.5}
+                """.trimIndent().prependIndent("  ") + "\n",
+        )
+        val samples = 4800
+        val pcm = ByteBuffer.allocate(samples * Short.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(samples) { frame -> pcm.putShort((if (frame % 96 < 48) 1200 else -1200).toShort()) }
+        val format = AudioFormat(48_000f, 16, 1, true, false)
+        AudioInputStream(ByteArrayInputStream(pcm.array()), format, samples.toLong()).use { audio ->
+            assertTrue(
+                AudioSystem.write(audio, AudioFileFormat.Type.WAVE, directory.resolve("media/greeting.wav").toFile()) >
+                    0,
+            )
+        }
+
+        isolatedBindings(project).use { binding ->
+            val route = RoutedPresentationStoryboards(binding)
+            val board = route.open(boards(route, project)).verified()
+            val timing = checkNotNull(board.presentationTiming)
+            val timeline = route.resolveTimeline(PresentationTimelineQuery(timing)).verified()
+            val cue =
+                timeline.items.items
+                    .filterIsInstance<PresentationTimelineItem.Cue>()
+                    .single()
+            assertEquals("greeting", cue.position.cueId)
+            assertEquals(12L, cue.position.durationTicks)
+            val view =
+                route
+                    .openView(
+                        PresentationViewSelection(timing.board, timing, timeline.timelineDigest, 4),
+                    ).verified()
+            val active = checkNotNull(view.playback).activeCues.single()
+            assertEquals("greeting", active.cueId)
+            assertEquals(4L, active.sourceTick)
+            assertEquals(0.4, active.effectiveGain, 0.00001)
+
+            val encoding = PresentationExportEncoding("mp4", "av1", 64, 64, 24, 1, "aac", 48_000)
+            val output = "build/presentation/animatics/arrival-with-greeting.mp4"
+            val plan =
+                route
+                    .exportPlan(
+                        PresentationExportSelection(timing, timeline.timelineDigest, timeline.range, encoding, output),
+                    ).verified()
+            val review =
+                PresentationExportReview(
+                    plan,
+                    ActionGrant(project, "export-animatic", true, plan.planRevision, "Export Arrival with narration"),
+                )
+            val events = route.export(review).events().use { it.toList() }
+            val receipt = checkNotNull(events.last().terminal).verified()
+            val pin = mapOf("ownerKind" to "presentation", "receiptId" to receipt.receiptId, "digest" to receipt.digest)
+            val opened =
+                binding
+                    .open(project)
+                    .verified()
+                    .query("receipts.open", mapOf("receipt" to pin))
+                    .verified()
+            val published = opened.required("receipt")
+            assertEquals(sdkIdeJson.valueToTree<JsonNode>(encoding.wire()), published.required("encoding"))
+            assertEquals(published.long("frameCount") * 2000, published.long("audioSampleCount"))
+            assertTrue(published.long("audioSampleCount") > 0)
         }
     }
 

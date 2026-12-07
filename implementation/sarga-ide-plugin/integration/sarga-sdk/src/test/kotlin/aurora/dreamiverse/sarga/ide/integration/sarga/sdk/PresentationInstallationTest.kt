@@ -20,6 +20,30 @@ class PresentationInstallationTest {
     @TempDir
     lateinit var temp: Path
 
+    @ParameterizedTest
+    @CsvSource(
+        "Mac OS X,aarch64,macos-arm64",
+        "macOS,ARM64,macos-arm64",
+        "Windows 11,amd64,windows-x64",
+        "Windows Server 2025,X86_64,windows-x64",
+        "Linux,amd64,linux-x64",
+        "LINUX,x86_64,linux-x64",
+    )
+    fun usesThePackageForTheActualJvmHost(
+        os: String,
+        architecture: String,
+        expected: String,
+    ) {
+        assertEquals(expected, PresentationInstallation.presentationPlatform(os, architecture))
+    }
+
+    @ParameterizedTest
+    @CsvSource("Mac OS X,x86_64", "Windows 11,aarch64", "Linux,arm64", "FreeBSD,amd64")
+    fun refusesHostsWithoutAnAdmittedPresentationPackage(os: String, architecture: String) {
+        val failure = assertThrows<IllegalArgumentException> { PresentationInstallation.presentationPlatform(os, architecture) }
+        assertEquals("Presentation is unavailable on this host.", failure.message)
+    }
+
     @Test
     fun loadsOnlyTheLockedReleaseEvenWhenAnotherReleaseIsActive() {
         val active = provision("1.2.0")

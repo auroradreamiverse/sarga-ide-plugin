@@ -857,7 +857,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAADoIAAApaCAIAAAANCm2gAAAALWV
 |`start(root, release)`, `query(operation, payload, expectedRevision)`, `observe(ref)`, `close()`
 
 |`PresentationStoryboardRecords`
-|Project catalogue summaries, exact board and entry records, clock, scoped media grants, playback leases, exports and Presentation receipts.
+|Project catalogue summaries, exact board and entry records, clock, scoped media grants, playback leases, exports and Presentation receipts. Accept an export receipt only after the host acknowledges the operation and the published evidence matches the reviewed board, input, and destination.
 |`boards(workspace, cursor)`, `open(board)`, `timeline(selection)`, `openView(selection)`, `openReceipt(ref)`
 
 |`RoutedPresentationStoryboards`

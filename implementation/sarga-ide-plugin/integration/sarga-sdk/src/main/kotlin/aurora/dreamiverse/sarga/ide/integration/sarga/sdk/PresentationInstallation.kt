@@ -34,7 +34,9 @@ internal class PresentationInstallation(
     private val home: Path = Path.of(System.getProperty("user.home")),
     platform: String? = null,
 ) {
-    private val platform by lazy { platform ?: installedPlatform() }
+    private val platform by lazy {
+        platform ?: presentationPlatform(System.getProperty("os.name"), System.getProperty("os.arch"))
+    }
 
     fun selection(workspace: WorkspaceRef): Result<PresentationSelection> {
         val root = Path.of(workspace.root).toRealPath()
@@ -152,18 +154,18 @@ internal class PresentationInstallation(
         return HexFormat.of().formatHex(digest.digest())
     }
 
-    private companion object {
-        const val PLUGIN_ID = "aurora.dreamiverse.sarga.presentation"
-        const val LOCK_LIMIT = 16_384
-        const val INVENTORY_LIMIT = 8 * 1024 * 1024
-        val LOCK_FIELDS = setOf("schemaVersion", "pluginId", "version", "manifestSha256")
-        val VERSION = Regex("[0-9][A-Za-z0-9.+-]{0,80}")
-        val SHA256 = Regex("[0-9a-f]{64}")
-        val json = ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+    companion object {
+        private const val PLUGIN_ID = "aurora.dreamiverse.sarga.presentation"
+        private const val LOCK_LIMIT = 16_384
+        private const val INVENTORY_LIMIT = 8 * 1024 * 1024
+        private val LOCK_FIELDS = setOf("schemaVersion", "pluginId", "version", "manifestSha256")
+        private val VERSION = Regex("[0-9][A-Za-z0-9.+-]{0,80}")
+        private val SHA256 = Regex("[0-9a-f]{64}")
+        private val json = ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
 
-        fun installedPlatform(): String {
-            val os = System.getProperty("os.name").lowercase(Locale.ROOT)
-            val arch = System.getProperty("os.arch").lowercase(Locale.ROOT)
+        fun presentationPlatform(osName: String, architecture: String): String {
+            val os = osName.lowercase(Locale.ROOT)
+            val arch = architecture.lowercase(Locale.ROOT)
             return when {
                 os.startsWith("mac") && arch in setOf("arm64", "aarch64") -> "macos-arm64"
                 os.startsWith("windows") && arch in setOf("amd64", "x86_64") -> "windows-x64"

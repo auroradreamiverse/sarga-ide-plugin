@@ -8,7 +8,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExport
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationReceiptRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptOwner
 import com.fasterxml.jackson.databind.JsonNode
 
 /** Submits only an explicitly reviewed export and keeps observation with its issuing host. */
@@ -94,13 +93,18 @@ internal class PresentationStoryboardExport(private val bindings: PresentationBi
                         }
                     }
                 }.presentationValue()
-                val receipt = PresentationStoryboardRecords(host.ref).receipt(result.required("result").required("receipt"))
-                require(receipt.ownerKind == StoryboardReceiptOwner.PRESENTATION)
-                receipt
+                require(announced) { "Presentation did not acknowledge the reviewed export before completing it." }
+                PresentationStoryboardRecords(host.ref).exportedReceipt(plan, reference.getValue("operationId"), result)
             }
         }
 
-    private fun PresentationExportEncoding.wire(): Map<String, Any> = buildMap {
+    private companion object {
+        const val EXPORT_ACTION = "export-animatic"
+    }
+}
+
+internal fun PresentationExportEncoding.wire(): Map<String, Any> =
+    buildMap {
         put("container", container)
         put("videoCodec", videoCodec)
         put("width", width)
@@ -109,8 +113,3 @@ internal class PresentationStoryboardExport(private val bindings: PresentationBi
         audioCodec?.let { put("audioCodec", it) }
         audioSampleRate?.let { put("audioSampleRate", it) }
     }
-
-    private companion object {
-        const val EXPORT_ACTION = "export-animatic"
-    }
-}

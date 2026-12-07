@@ -10,6 +10,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BoardCutReceipt
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationActiveCue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackState
@@ -31,6 +32,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.requirePresentatio
 import com.fasterxml.jackson.databind.JsonNode
 import java.net.URI
 import java.net.URLEncoder
+import java.nio.file.Path
 
 /** Converts the standalone wire records without inferring identity from title or path names. */
 internal class PresentationStoryboardRecords(private val session: PresentationSessionRef) {
@@ -146,6 +148,37 @@ internal class PresentationStoryboardRecords(private val session: PresentationSe
     fun receipt(record: JsonNode): PresentationReceiptRef {
         val owner = StoryboardReceiptOwner.entries.single { it.wireId == record.requiredText("ownerKind") }
         return PresentationReceiptRef(owner, session.workspace.root, record.requiredText("receiptId"), record.requiredText("digest"))
+    }
+
+    fun exportedReceipt(
+        plan: PresentationExportPlan,
+        operationId: String,
+        terminal: JsonNode,
+    ): PresentationReceiptRef {
+        val selected = plan.selection
+        val board = selected.timing.board
+        val reference = receipt(terminal.required("result").required("receipt"))
+        val published = terminal.items("receipts").single()
+        val destination = Path.of(session.workspace.root).resolve(plan.destination).toUri()
+        require(reference.ownerKind == StoryboardReceiptOwner.PRESENTATION && receipt(published) == reference) {
+            "The completed animatic does not match the published Presentation receipt."
+        }
+        require(published.requiredText("operationId") == operationId) {
+            "The animatic receipt belongs to a different export operation."
+        }
+        require(
+            published.requiredText("boardId") == board.boardId &&
+                published.requiredText("boardRevision") == board.boardRevision &&
+                published.requiredText("timelineDigest") == selected.timelineDigest &&
+                published.requiredText("inputDigest") == plan.inputDigest &&
+                published.required("clock").clock() == plan.clock &&
+                published.required("selectedRange").tickRange() == selected.selectedRange &&
+                published.required("encoding") == sdkIdeJson.valueToTree<JsonNode>(selected.encoding.wire()) &&
+                published.uri("uri") == destination,
+        ) {
+            "The animatic receipt does not match the reviewed export selection."
+        }
+        return reference
     }
 
     fun binding(record: JsonNode): BoardCutBinding {
