@@ -152,7 +152,7 @@ class DapSourceFilesTest {
             checkNotNull(uriEditor.breakpointSource(Source().apply { path = trailingReturn.toUri().toString() }))
         assertEquals(DapPosition(2, 1), selected.position("startPractice()\r".length))
         val span = checkNotNull(selected.span(1, 1)).copy(contentDigest = null)
-        assertEquals(trailingReturn.toUri().toString(), uriEditor.coordinates(span)?.source?.path)
+        assertEquals(trailingReturn.toRealPath().toUri().toString(), uriEditor.coordinates(span)?.source?.path)
     }
 
     @Test
