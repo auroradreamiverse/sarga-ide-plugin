@@ -13,7 +13,13 @@ import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
+import org.eclipse.lsp4j.DocumentSymbol
+import org.eclipse.lsp4j.DocumentSymbolParams
+import org.eclipse.lsp4j.SymbolInformation
+import org.eclipse.lsp4j.jsonrpc.messages.Either
+import org.eclipse.lsp4j.services.TextDocumentService
 import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.util.concurrent.CompletableFuture
 
@@ -39,27 +45,13 @@ internal abstract class IntellijNativeReplyTestCase : IntellijSdkPlatformTestCas
                 attached.complete(Unit)
                 val protocol = SargaRuntimeServer::class.java
                 Proxy.newProxyInstance(protocol.classLoader, arrayOf(protocol)) { _, method, args ->
-                    val response =
-                        synchronized(pending) {
-                            if (method.name !in controlled) {
-                                null
-                            } else {
-                                val next =
-                                    checkNotNull(pending.removeFirstOrNull()) {
-                                        "Unexpected Sarga reply request ${method.name}."
-                                    }
-                                assertEquals("Native request order", next.method, method.name)
-                                next.reply
-                            }
-                        }
-                    if (response != null) {
-                        response(wireJson.toJsonTree(checkNotNull(args).single()))
+                    val response = dispatch(server, method, args)
+                    if (method.name == "getTextDocumentService" && response is TextDocumentService &&
+                        synchronized(pending) { "documentSymbol" in controlled }
+                    ) {
+                        testSymbols(response)
                     } else {
-                        try {
-                            method.invoke(server, *(args ?: emptyArray()))
-                        } catch (problem: InvocationTargetException) {
-                            throw problem.targetException
-                        }
+                        response
                     }
                 } as SargaRuntimeServer
             }
@@ -72,6 +64,50 @@ internal abstract class IntellijNativeReplyTestCase : IntellijSdkPlatformTestCas
                 requests.client()
                 attached.await()
             }
+        }
+    }
+
+    private fun dispatch(
+        delegate: Any,
+        method: Method,
+        args: Array<out Any?>?,
+    ): Any? {
+        val response =
+            synchronized(pending) {
+                if (method.name !in controlled) {
+                    null
+                } else {
+                    val next =
+                        checkNotNull(pending.removeFirstOrNull()) {
+                            "Unexpected Sarga reply request ${method.name}."
+                        }
+                    assertEquals("Native request order", next.method, method.name)
+                    next.reply
+                }
+            }
+        if (response != null) return response(wireJson.toJsonTree(checkNotNull(args).single()))
+        try {
+            return method.invoke(delegate, *(args ?: emptyArray()))
+        } catch (problem: InvocationTargetException) {
+            throw problem.targetException
+        }
+    }
+
+    private fun testSymbols(delegate: TextDocumentService): TextDocumentService {
+        val protocol = TextDocumentService::class.java
+        return Proxy.newProxyInstance(protocol.classLoader, arrayOf(protocol)) { _, method, args ->
+            dispatch(delegate, method, args)
+        } as TextDocumentService
+    }
+
+    /** Supplies malformed and mixed symbol replies that a healthy Sarga host cannot produce. */
+    protected fun nativeSymbols(
+        symbols: List<Either<SymbolInformation, DocumentSymbol>>?,
+        verify: (DocumentSymbolParams) -> Unit,
+    ) {
+        nativeExchange("documentSymbol") { payload ->
+            verify(decode<DocumentSymbolParams>(payload))
+            CompletableFuture.completedFuture(symbols)
         }
     }
 

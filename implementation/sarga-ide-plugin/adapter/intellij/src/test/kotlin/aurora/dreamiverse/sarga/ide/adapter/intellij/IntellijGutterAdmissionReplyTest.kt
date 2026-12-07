@@ -2,7 +2,9 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GameTarget
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PublishedGameTarget
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceRunEntry
@@ -29,6 +31,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.eclipse.lsp4j.DocumentSymbol
+import org.eclipse.lsp4j.Location
+import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.SymbolInformation
+import org.eclipse.lsp4j.SymbolKind
+import org.eclipse.lsp4j.jsonrpc.messages.Either
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -218,6 +226,114 @@ internal class IntellijGutterAdmissionReplyTest : IntellijNativeReplyTestCase() 
             assertNull(producer.createConfigurationFromContext(producerContext(file, noEntry, editor)))
         }
 
+    fun testGameGutterUsesOnlyValidAuthoredSymbolRangesWhenTheWholeSourceIsAmbiguous() =
+        withSource(gameTarget = true) { file, document, snapshot ->
+            val owner = checkNotNull(snapshot.active)
+            val text = document.text
+            val lines =
+                text
+                    .lineSequence()
+                    .withIndex()
+                    .filter { it.value.length >= 2 }
+                    .take(
+                        3,
+                    ).map { it.index }
+                    .toList()
+            assertEquals(3, lines.size)
+            val first = lines[0]
+            val child = lines[1]
+            val legacy = lines[2]
+
+            fun nativeRange(line: Int): org.eclipse.lsp4j.Range =
+                org.eclipse.lsp4j.Range(Position(line, 0), Position(line, 2))
+
+            fun symbol(
+                name: String,
+                region: org.eclipse.lsp4j.Range,
+                nested: List<DocumentSymbol> = emptyList(),
+            ) = DocumentSymbol().apply {
+                this.name = name
+                kind = SymbolKind.Function
+                range = region
+                selectionRange = region
+                children = nested
+            }
+
+            fun location(
+                name: String,
+                uri: String,
+                region: org.eclipse.lsp4j.Range,
+            ) = SymbolInformation().apply {
+                this.name = name
+                kind = SymbolKind.Function
+                this.location = Location(uri, region)
+            }
+            val uri = file.toNioPath().toUri()
+            val extent = SourceSpan(uri, 1, Range(0, text.length), runSourceDigest(text))
+            val sdkScope = IntellijActionScope(owner.workspace, uri, extent, owner.module, owner)
+            val initial = IntellijActionContext(sdkScope, emptyList())
+            nativeReply("actionContext", initial) { body ->
+                val request = decode<IntellijActionSelection>(body)
+                assertEquals(Range(0, text.length), request.subject.source?.range)
+            }
+            val malformed =
+                listOf(
+                    org.eclipse.lsp4j.Range(Position(-1, 0), Position(first, 1)),
+                    org.eclipse.lsp4j.Range(Position(document.lineCount, 0), Position(document.lineCount, 2)),
+                    org.eclipse.lsp4j.Range(Position(first, -1), Position(first, 1)),
+                    org.eclipse.lsp4j.Range(Position(first, 0), Position(first, Integer.MAX_VALUE / 2)),
+                    org.eclipse.lsp4j.Range(Position(first, 1), Position(first, 1)),
+                    org.eclipse.lsp4j.Range(Position(first, 2), Position(first, 0)),
+                )
+            val symbols: List<Either<SymbolInformation, DocumentSymbol>> =
+                listOf<Either<SymbolInformation, DocumentSymbol>>(
+                    Either.forRight(symbol("play", nativeRange(first), listOf(symbol("review", nativeRange(child))))),
+                    Either.forLeft(location("unrelated", uri.resolve("Other.sarga").toString(), nativeRange(first))),
+                    Either.forLeft(location("export", uri.toString(), nativeRange(legacy))),
+                    Either.forRight(symbol("duplicate", nativeRange(first))),
+                ) +
+                    malformed.mapIndexed {
+                        index,
+                        span,
+                        ->
+                        Either.forRight<SymbolInformation, DocumentSymbol>(symbol("invalid-$index", span))
+                    }
+            nativeSymbols(symbols) { expected -> assertEquals(uri.toString(), expected.textDocument.uri) }
+            val origins = listOf(first to ":play", child to ":review", legacy to ":export")
+            for ((line, id) in origins) {
+                val offset = document.getLineStartOffset(line)
+                val point = extent.copy(range = Range(offset, offset))
+                val current =
+                    IntellijActionCandidate(
+                        id,
+                        owner,
+                        null,
+                        null,
+                        id,
+                        null,
+                        "client",
+                        false,
+                        null,
+                        null,
+                        null,
+                        null,
+                        point,
+                    )
+                val unrelated =
+                    IntellijContextualAction("source.run-declared-operation", "Run Plan", listOf(current), null)
+                val run = IntellijContextualAction("game.run", "Run Game", listOf(current), null)
+                nativeReply("actionContext", IntellijActionContext(sdkScope, listOf(run, unrelated))) { body ->
+                    val request = decode<IntellijActionSelection>(body)
+                    assertEquals(uri, request.subject.source?.uri)
+                    assertEquals(Range(offset, offset + 2), request.subject.source?.range)
+                }
+            }
+            assertEmpty(entries.entries(file, document))
+            val found = awaitEntries(file, document)
+            assertEquals(origins.map { it.second }, found.map { it.entry.entry })
+            assertTrue(found.all { it.entry.family == IntellijEntryFamily.GAME })
+        }
+
     private fun producerContext(
         file: VirtualFile,
         offset: Int,
@@ -265,7 +381,10 @@ internal class IntellijGutterAdmissionReplyTest : IntellijNativeReplyTestCase() 
             }
         }
 
-    private fun withSource(run: (VirtualFile, Document, ProjectSnapshot) -> Unit) {
+    private fun withSource(
+        gameTarget: Boolean = false,
+        run: (VirtualFile, Document, ProjectSnapshot) -> Unit,
+    ) {
         val original = environmentPath("SARGA_INTELLIJ_COURSE_PROJECT").resolve(sourcePath)
         val root = Files.createTempDirectory("sarga-gutter-course-").toRealPath()
         val path = root.resolve("Course.sarga")
@@ -282,6 +401,16 @@ internal class IntellijGutterAdmissionReplyTest : IntellijNativeReplyTestCase() 
                 emptyList(),
                 emptyList(),
                 CapabilitySet(emptySet(), emptyMap(), "registered"),
+                gameTarget =
+                    if (gameTarget) {
+                        PublishedGameTarget(
+                            "unreal",
+                            "5.8.4",
+                            GameTarget(":course:course", "client", "macos", "arm64", "unreal-desktop", "tool-r1"),
+                        )
+                    } else {
+                        null
+                    },
             )
         val selected = ProjectSnapshot(workspace, ref.dialect, listOf(model), ref, emptyList())
         val adapter = project.service<IntellijAdapter>()
