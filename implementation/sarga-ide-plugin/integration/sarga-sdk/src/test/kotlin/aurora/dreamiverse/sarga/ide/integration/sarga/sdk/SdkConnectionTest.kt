@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -130,6 +132,36 @@ class SdkConnectionTest {
             }
             assertEquals("sdk.ide-stale", (reply as Result.Failure).diagnostics.single().code)
             assertFalse(channel.ide.workspaceRequests(SourceDialect.KOTLIN).exportScope.second.containsKey("graphRevision"))
+        }
+    }
+
+    @Test
+    @Timeout(SDK_TIMEOUT_SECONDS)
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    fun refusesToResolveEditorRequestsThroughAnAliasedProjectDeclaration() {
+        val real = Files.writeString(root.resolve("previous-project.json"), DECLARED_MAIN)
+        val declaration = root.resolve("sarga.project.json")
+        Files.createSymbolicLink(declaration, real.fileName)
+        SdkBindings().use { bindings ->
+            val channel = open(bindings)
+            val session = channel.ide
+            val selected = target()
+            val rejected =
+                session.editor<Unit>(selected, "editor.analyze") {
+                    error("The aliased declaration must never be queried.")
+                }
+            val diagnostic = (rejected as Result.Failure).diagnostics.single()
+            assertEquals("sdk.ide-request", diagnostic.code)
+            assertEquals(
+                "The active Sarga project declarations must be a regular file in the workspace.",
+                diagnostic.message,
+            )
+            assertThrows(IllegalArgumentException::class.java) { session.projectRequests(selected) }
+
+            Files.delete(declaration)
+            Files.move(real, declaration)
+            val recovered = session.projectRequests(selected).exportScope.second
+            assertEquals(artefactDigest(declaration), recovered["graphRevision"])
         }
     }
 

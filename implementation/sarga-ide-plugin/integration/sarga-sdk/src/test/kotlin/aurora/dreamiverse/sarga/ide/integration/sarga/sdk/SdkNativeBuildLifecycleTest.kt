@@ -6,6 +6,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationEvent
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.AfterEach
@@ -20,9 +21,12 @@ import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 /** Uses the recorded Course build at the protocol boundary for cases the live SDK cannot force deterministically. */
 @EnabledOnOs(OS.LINUX, OS.MAC)
@@ -313,6 +317,78 @@ class SdkNativeBuildLifecycleTest {
         assertEquals(preflight.diagnostics, (terminal.terminal as Result.Failure).diagnostics)
         assertTrue(terminal.outputs.isEmpty())
         assertEquals(2L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["target changed", "path missing", "sdk refused"])
+    fun refusesNativeSourceEntryWhenItsBuildSelectionCannotBeRechecked(reason: String) {
+        val project = replay.scope.root
+        val graph =
+            """
+            {"schemaVersion":1,"projects":[{"projectPath":":","directory":""}],"targets":[{"id":":course"}]}
+            """.trimIndent()
+        val declarations = Files.writeString(project.resolve("sarga.project.json"), graph)
+        val authored = Files.writeString(project.resolve("Course.sarga"), "class Course")
+        val source = SourceSnapshot(replay.target, authored.toUri(), 1, Files.readString(authored))
+        val code =
+            when (reason) {
+                "path missing" -> {
+                    Files.delete(declarations)
+                    val missing = adapter.sourceEntry(source, null) as Result.Failure
+                    assertEquals(0L, replay.requestCount())
+                    missing.diagnostics.single().code
+                }
+
+                "sdk refused" -> {
+                    replay.fail("build.actions.list", "COURSE_BUILD_REVIEW_STALE")
+                    val refused = adapter.sourceEntry(source, null) as Result.Failure
+                    assertEquals(1L, replay.requestCount())
+                    refused.diagnostics.single().code
+                }
+
+                else -> {
+                    replay.respond("build.actions.list", actions)
+                    val response =
+                        replay.pauseReply(0).use {
+                            val pending = CompletableFuture.supplyAsync { adapter.sourceEntry(source, null) }
+                            replay.awaitRequest(0)
+                            Files.writeString(declarations, graph.replace(":course", ":another-course"))
+                            pending
+                        }
+                    val expired = response.get(10, TimeUnit.SECONDS) as Result.Failure
+                    assertEquals(1L, replay.requestCount())
+                    assertEquals(
+                        "Sarga project declarations changed while resolving the selected source.",
+                        expired.diagnostics.single().message,
+                    )
+                    expired.diagnostics.single().code
+                }
+            }
+        assertEquals(if (reason == "sdk refused") "COURSE_BUILD_REVIEW_STALE" else "sdk.native-source-entry", code)
+    }
+
+    @Test
+    fun refusesBuildActionsFromAnotherWorkspaceRevisionBeforeQueryingTheSdk() {
+        val provider = SdkExecutionProvider(replay.channel, SdkResultMapper())
+        val current = replay.target
+        val newer = current.copy(workspace = current.workspace.copy(revision = current.workspace.revision + 1))
+
+        val reply = provider.actions(newer, "local-desktop") as Result.Failure
+
+        assertEquals("sdk.workspace", reply.diagnostics.single().code)
+        assertEquals(0L, replay.requestCount())
+    }
+
+    @Test
+    fun refusesToOfferBuildActionsWhenTheBoundSdkProcessHasClosed() {
+        val provider = SdkExecutionProvider(replay.channel, SdkResultMapper())
+        replay.channel.close()
+
+        val reply = provider.actions(replay.target, "local-desktop") as Result.Failure
+
+        assertEquals("sdk.build-actions", reply.diagnostics.single().code)
+        assertEquals("The Sarga SDK workspace connection is closed.", reply.diagnostics.single().message)
+        assertEquals(0L, replay.requestCount())
     }
 
     @ParameterizedTest
