@@ -687,6 +687,38 @@ internal class IntellijScopedResultReplyTest : IntellijNativeReplyTestCase() {
             assertTrue(files.none(::isOpen))
         }
 
+    fun testDismissingResultActionsNeverReopensASecondCandidateOrShowsAnUnsupportedCommand() =
+        withEvidenceWindow { window ->
+            val action = IntellijContextualAction("results.inspect", "Inspect", listOf(candidate(receipt.ref)), null)
+            val unsupported = action.copy(id = "results.unregistered", label = "Unregistered result action")
+            val default = action.copy(id = "results.open", label = "Open")
+            reopen(receipt)
+            context(receipt.ref, listOf(default, unsupported, action))
+            val dismissed = CompletableDeferred<Unit>()
+            select("Sarga Result Actions", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(listOf("Inspect"), labels)
+                dismissed.complete(Unit)
+                labels.single()
+            }
+            present(window, receipt)
+            val before = window.contentManager.selectedContent
+            click(window, IntellijResultCommand.ACTIONS)
+            interact { dismissed.await() }
+            assertSame(before, window.contentManager.selectedContent)
+        }
+
+    fun testLegacyMatrixWithoutAReceiptKeepsItsEvidenceWithoutEnteringTestHistory() =
+        withEvidenceWindow { window ->
+            val ref = receipt.ref.copy(receiptId = null, format = "sarga-test-matrix", identity = "recorded-matrix")
+            val legacy = receipt.copy(ref = ref)
+            reopen(legacy)
+            nativeReply("artefacts", Page(listOf(legacy), null, "saved-r9")) {
+                assertEquals(ArtefactQuery(target, null, null, null), decode<ArtefactQuery>(it))
+            }
+            interact { results.contextual("results.inspect", scope, candidate(ref)) }
+            assertTrue(evidenceText(window, "Saved Artefact").contains("recorded-matrix"))
+        }
+
     private fun row(
         id: String,
         owner: TargetRef = target,

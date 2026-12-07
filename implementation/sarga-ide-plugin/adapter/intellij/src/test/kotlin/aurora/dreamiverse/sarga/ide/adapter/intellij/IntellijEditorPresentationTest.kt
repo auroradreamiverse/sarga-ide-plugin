@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.openapi.components.service
+import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -14,6 +15,7 @@ import com.intellij.testFramework.LightVirtualFile
 import com.intellij.util.ui.UIUtil
 import java.nio.file.Files
 import java.nio.file.Path
+import com.intellij.openapi.editor.DefaultLanguageHighlighterColors as Colors
 
 internal class IntellijEditorPresentationTest : IntellijSdkPlatformTestCase() {
     private val controls get() = project.service<IntellijAdapter>()
@@ -247,6 +249,91 @@ internal class IntellijEditorPresentationTest : IntellijSdkPlatformTestCase() {
                 assertEquals(shortened.length, end)
                 assertEquals(end, lexer.bufferEnd)
             } finally {
+                close(workspace)
+            }
+        }
+
+    fun testJavaHighlighterColorsTheInitialDocumentationAndDeclarationInTheSameBuffer() =
+        withDirectories { root ->
+            val text =
+                """
+                /** Arrival storyboard. */
+                public class Course {
+                    int frame = 17;
+                    String caption = "Arrival";
+                }
+                """.trimIndent()
+            val source = file(root.resolve("Course.sarga"), text)
+            val workspace = WorkspaceRef("course", root.toUri(), 1)
+            publish(workspace, SourceDialect.JAVA)
+            try {
+                val highlighter =
+                    SargaEditorHighlighterProvider().getEditorHighlighter(
+                        project,
+                        SargaFileType,
+                        source,
+                        EditorColorsManager.getInstance().globalScheme,
+                    )
+                highlighter.setText(text)
+                val expected =
+                    listOf(
+                        "Arrival storyboard" to Colors.DOC_COMMENT,
+                        "class" to Colors.KEYWORD,
+                        "17" to Colors.NUMBER,
+                        "Arrival\"" to Colors.STRING,
+                    )
+                for ((word, attributes) in expected) {
+                    val offset = text.indexOf(word)
+                    val token = highlighter.createIterator(offset)
+                    assertTrue("$word is inside an actual token.", offset in token.start until token.end)
+                    assertTrue(
+                        "$word has scope ${token.tokenType}.",
+                        attributes in highlighter.syntaxHighlighter.getTokenHighlights(token.tokenType),
+                    )
+                }
+            } finally {
+                close(workspace)
+            }
+        }
+
+    fun testPublishingADialectRefreshesOnlyVersionedSargaEditorsInTheProject() =
+        withDirectories { root ->
+            val editorFile = file(root.resolve("Course.sarga"), "val period = 17")
+            val documentFile = file(root.resolve("Course.txt"), "val is only prose in this file")
+            val workspace = WorkspaceRef("course", root.toUri(), 1)
+            val notes =
+                checkNotNull(
+                    FileEditorManager
+                        .getInstance(
+                            project,
+                        ).openTextEditor(OpenFileDescriptor(project, documentFile, 0), false),
+                ) as EditorEx
+            val owning =
+                checkNotNull(
+                    FileEditorManager
+                        .getInstance(
+                            project,
+                        ).openTextEditor(OpenFileDescriptor(project, editorFile, 0), false),
+                ) as EditorEx
+            val factory = EditorFactory.getInstance()
+            val unattached = factory.createEditor(factory.createDocument("public class Notes {}")) as EditorEx
+            try {
+                val noteHighlighter = notes.highlighter
+                val initial = owning.highlighter
+                val unattachedHighlighter = unattached.highlighter
+                publish(workspace, SourceDialect.KOTLIN)
+                assertSame(noteHighlighter, notes.highlighter)
+                assertSame(unattachedHighlighter, unattached.highlighter)
+                assertNotSame(initial, owning.highlighter)
+                assertEquals(3, owning.highlighter.createIterator(0).end)
+                close(workspace)
+                assertSame(noteHighlighter, notes.highlighter)
+                assertSame(unattachedHighlighter, unattached.highlighter)
+                assertEquals(owning.document.textLength, owning.highlighter.createIterator(0).end)
+            } finally {
+                factory.releaseEditor(unattached)
+                FileEditorManager.getInstance(project).closeFile(editorFile)
+                FileEditorManager.getInstance(project).closeFile(documentFile)
                 close(workspace)
             }
         }

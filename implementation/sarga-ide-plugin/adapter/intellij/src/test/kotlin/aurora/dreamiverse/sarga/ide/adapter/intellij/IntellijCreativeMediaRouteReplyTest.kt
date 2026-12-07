@@ -166,6 +166,128 @@ internal class IntellijCreativeMediaRouteReplyTest : IntellijNativeReplyTestCase
         }
     }
 
+    fun testReconstructedArtefactKeepsItsOwnSourceAndInputProvenanceWithoutInspectingANonreceipt() =
+        withEvidenceWindow { window ->
+            selectProject()
+            val reconstructed = asset.copy(receiptId = null, uri = URI("urn:sarga:construction:beacon"))
+            val current =
+                ArtefactView(
+                    reconstructed,
+                    mapOf("stageId" to "import"),
+                    emptyList(),
+                    emptyList(),
+                    null,
+                    false,
+                    emptyList(),
+                )
+            val before = workspace.root.resolve("materials/Beacon.sarga")
+            nativeReply("artefacts", Page(listOf(current), null, "saved-r9")) {
+                assertEquals(ArtefactQuery(target, null, null, null), decode<ArtefactQuery>(it))
+            }
+            select("Saved Artefact") { labels ->
+                assertEquals(listOf("unreal.asset · import"), labels)
+                labels.single()
+            }
+            nativeReply(
+                "artefact",
+                current.copy(
+                    reconstructed = true,
+                    sources = listOf(before),
+                    dependencyReceiptIds = listOf("beacon-mesh"),
+                    representation = "Generated Beacon metadata",
+                ),
+            ) { assertEquals(reconstructed, decode<ArtefactRef>(it)) }
+            interact { controls.artefact(null) }
+            val report = evidenceText(window, "Reconstructed Artefact")
+            for (expected in listOf(
+                reconstructed.identity,
+                "Source · $before",
+                "Input receipt · beacon-mesh",
+                "Generated Beacon metadata",
+            )) {
+                assertTrue(report.contains(expected))
+            }
+        }
+
+    fun testArtefactBrowserCanInspectAReportedNativeReceiptByItsOwnRevision() =
+        withEvidenceWindow { window ->
+            selectProject()
+            val current =
+                ArtefactView(
+                    asset,
+                    mapOf("availability" to "current", "nativeKind" to "Unreal Blueprint"),
+                    emptyList(),
+                    emptyList(),
+                    null,
+                    false,
+                    emptyList(),
+                )
+            val other =
+                current.copy(
+                    ref = asset.copy(uri = workspace.root.resolve("Content/Alternate.uasset"), receiptId = "alternate"),
+                )
+            nativeReply("artefacts", Page(listOf(other, current), null, "saved-r9")) {
+                assertEquals(ArtefactQuery(target, null, null, null), decode<ArtefactQuery>(it))
+            }
+            select("Saved Artefact") { labels ->
+                assertEquals(
+                    listOf(
+                        "Alternate.uasset · unreal.asset · current · alternate",
+                        "Beacon.uasset · unreal.asset · current · beacon-asset",
+                    ),
+                    labels,
+                )
+                labels.last()
+            }
+            nativeReply("artefact", current) { assertEquals(asset, decode<ArtefactRef>(it)) }
+            select("Inspect Saved SDK Receipt", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(listOf("Native inventory", "Preview capabilities"), labels)
+                labels.last()
+            }
+            interact { controls.artefact(null) }
+            val report = evidenceText(window, "Unreal Blueprint")
+            assertTrue(report.contains(asset.identity))
+            assertTrue(report.contains(asset.uri.toString()))
+            assertFalse(report.contains(other.ref.uri.toString()))
+        }
+
+    fun testAssetWithoutAReceiptStillReviewsItsExactUriBeforeNativeHandoff() {
+        val unsaved = asset.copy(receiptId = null)
+        selectProject()
+        choose("Sarga Native Tool Output", unsaved)
+        select("Sarga Native Tool") { labels -> labels.single { it == "Asset" } }
+        withReview({ note ->
+            assertTrue(note.startsWith("Open ${unsaved.uri} in its configured native tool?"))
+            assertTrue(note.endsWith(" · ${unsaved.identity}"))
+            Messages.NO
+        }) { interact { controls.openNative(null) } }
+    }
+
+    fun testArtefactPickerCanCancelBeforeAnySavedProjectionIsReopened() =
+        withEvidenceWindow { window ->
+            val initial = window.contentManager.selectedContent
+            val row =
+                ArtefactView(
+                    asset,
+                    mapOf("availability" to "stale"),
+                    emptyList(),
+                    emptyList(),
+                    null,
+                    false,
+                    emptyList(),
+                )
+            selectProject()
+            nativeReply("artefacts", Page(listOf(row), null, "saved-r9")) {
+                assertEquals(ArtefactQuery(target, null, null, null), decode<ArtefactQuery>(it))
+            }
+            select("Saved Artefact", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(listOf("Beacon.uasset · unreal.asset · stale · beacon-asset"), labels)
+                labels.single()
+            }
+            interact { controls.artefact(null) }
+            assertSame(initial, window.contentManager.selectedContent)
+        }
+
     private fun selectProject(active: Boolean = true) {
         val model = TargetModel(target, listOf(workspace.root), emptyList(), emptyList(), emptyList(), capabilities)
         val snapshot = ProjectSnapshot(workspace, target.dialect, listOf(model), target.takeIf { active }, emptyList())

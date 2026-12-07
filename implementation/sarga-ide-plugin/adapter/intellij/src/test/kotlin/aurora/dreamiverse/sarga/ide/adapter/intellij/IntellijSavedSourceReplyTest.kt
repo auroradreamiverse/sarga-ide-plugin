@@ -430,6 +430,153 @@ internal class IntellijSavedSourceReplyTest : IntellijNativeReplyTestCase() {
             }
         }
 
+    fun testSavedEntryUnderAnOpenIntelliJRootCanReopenAnUncachedOwnedWorkspaceFromTheSdk() =
+        withFile { fixture ->
+            val adapter = project.service<IntellijAdapter>()
+            val file = checkNotNull(VfsUtil.findFile(fixture.path, true))
+            adapter.projectChanged(ProjectChange(fixture.target.workspace.root, null, false))
+            UIUtil.dispatchAllInvocationEvents()
+            assertNull(adapter.projectFor(file))
+            assertTrue(adapter.descriptor().workspaceRoots.contains(Path.of(fixture.target.workspace.root)))
+            fixture.reopened()
+            nativeReply("actionContext", fixture.context, fixture::checkPosition)
+            nativeRead("destinationOptions", emptyList<RunDestination>()) {
+                assertEquals(
+                    RunDestinationQuery(fixture.target, null, entry = ":course-play", role = "client"),
+                    decode<RunDestinationQuery>(it),
+                )
+            }
+            assertEquals("The configured Sarga run destination is unavailable.", fixture.failure())
+            assertEquals(fixture.text, Files.readString(fixture.path))
+        }
+
+    fun testAReassignedAuthoredSourceCannotBeReusedAcrossTheOriginalAndNestedWorkspace() =
+        withFile { fixture ->
+            val folder = fixture.path.parent
+            val nested = Files.createDirectory(folder.resolve("rebound"))
+            val source = Files.writeString(nested.resolve("Course.sarga"), fixture.text)
+            val nestedOwner = fixture.target.workspace.copy(id = "rebound-course", root = nested.toUri())
+            val adapter = project.service<IntellijAdapter>()
+            val owned = fixture.snapshot.copy(workspace = nestedOwner, targets = emptyList(), active = null)
+            adapter.projectChanged(ProjectChange(nestedOwner.root, owned, false))
+            UIUtil.dispatchAllInvocationEvents()
+            try {
+                val pin = IntellijRunSourcePin.from(source.toUri(), fixture.text, fixture.range)
+                fixture.configuration.options.bind(fixture.binding.copy(source = pin))
+                fixture.reopened()
+                assertEquals("The authored entry no longer belongs to the saved Sarga project.", fixture.failure())
+                assertEquals(
+                    pin,
+                    fixture.configuration.options
+                        .selection()
+                        .binding
+                        ?.source,
+                )
+            } finally {
+                adapter.projectChanged(ProjectChange(nestedOwner.root, null, false))
+                UIUtil.dispatchAllInvocationEvents()
+                Files.delete(source)
+                Files.delete(nested)
+            }
+        }
+
+    fun testAnEditedSourceCannotResumeASavedRunAfterTheGradlePreparationReply() =
+        withFile { fixture ->
+            val current = fixture.context.actions.single()
+            val candidate = current.candidates.single()
+            val required =
+                candidate.copy(
+                    requiresGradlePreparation = true,
+                    preparationFingerprint = "course-prepare-r9",
+                )
+            val preparedWorkspace = fixture.target.workspace.copy(revision = 10)
+            val preparedOwner = fixture.target.copy(workspace = preparedWorkspace, graphFingerprint = "graph-r10")
+            val preparedTarget =
+                fixture.snapshot.targets
+                    .single()
+                    .copy(ref = preparedOwner)
+            val preparedSnapshot =
+                fixture.snapshot.copy(
+                    workspace = preparedWorkspace,
+                    targets = listOf(preparedTarget),
+                    active = preparedOwner,
+                )
+            val preparedContext =
+                fixture.context.copy(
+                    scope = fixture.context.scope.copy(workspace = preparedWorkspace, preferredTarget = preparedOwner),
+                    actions = listOf(current.copy(candidates = listOf(candidate.copy(target = preparedOwner)))),
+                )
+            val editor = checkNotNull(FileEditorManager.getInstance(project).selectedTextEditor)
+            val document = editor.document
+            fixture.reopened()
+            nativeReply(
+                "actionContext",
+                fixture.context.copy(actions = listOf(current.copy(candidates = listOf(required)))),
+                fixture::checkPosition,
+            )
+            nativeExchange("prepareAction") { packet ->
+                val input = packet.asJsonObject.getAsJsonObject("input")
+                val selection = input.getAsJsonObject("selection")
+                assertEquals(required, decode<IntellijActionCandidate>(selection.get("candidate")))
+                assertEquals(current.id, selection.get("actionId").asString)
+                assertEquals("course-prepare-r9", input.getAsJsonObject("grant").get("selectionFingerprint").asString)
+                val response = CompletableFuture<com.google.gson.JsonObject>()
+                ApplicationManager.getApplication().invokeLater {
+                    WriteCommandAction.runWriteCommandAction(
+                        project,
+                    ) { document.insertString(0, "// changed during preparation\n") }
+                    response.complete(
+                        reply(
+                            mapOf(
+                                "project" to preparedSnapshot,
+                                "target" to preparedTarget,
+                                "context" to preparedContext,
+                                "diagnostics" to emptyList<Diagnostic>(),
+                                "reviewRequired" to true,
+                            ),
+                        ),
+                    )
+                }
+                response
+            }
+            val saved = fixture.configuration.options.selection()
+            withReview({ note ->
+                assertTrue(note.startsWith("Prepare Gradle for Run Game?"))
+                Messages.YES
+            }) {
+                assertEquals(
+                    "Open Sarga Actions again to review this target after Gradle preparation.",
+                    fixture.failure(),
+                )
+            }
+            assertEquals(saved, fixture.configuration.options.selection())
+            assertEquals(fixture.text, Files.readString(fixture.path))
+        }
+
+    fun testSourceEditedDuringTheLastSdkRecheckCannotUseThePriorApprovedAction() =
+        withFile { fixture ->
+            val editor = checkNotNull(FileEditorManager.getInstance(project).selectedTextEditor)
+            val document = editor.document
+            fixture.ready()
+            nativeExchange("actionContext") { payload ->
+                fixture.checkPosition(payload)
+                val pending = CompletableFuture<com.google.gson.JsonObject>()
+                ApplicationManager.getApplication().invokeLater {
+                    WriteCommandAction.runWriteCommandAction(
+                        project,
+                    ) { document.insertString(0, "// changed during last check\n") }
+                    pending.complete(reply(fixture.context))
+                }
+                pending
+            }
+            val before = fixture.configuration.options.selection()
+            withReview({ Messages.YES }) {
+                assertEquals("The SDK entry changed during review. Select it again before running.", fixture.failure())
+            }
+            assertEquals(before, fixture.configuration.options.selection())
+            assertEquals(fixture.text, Files.readString(fixture.path))
+        }
+
     private class SourceFromFixture(
         fixture: SourceFixture,
         editor: com.intellij.openapi.editor.Editor,

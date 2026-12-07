@@ -32,6 +32,11 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.Disposer
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeout
 import java.net.URI
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -619,6 +624,136 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
         assertEquals("Sarga logs · import-r9", console.displayName)
         assertEquals(1, consoleText(console).windowed(uri.toString().length).count { it == uri.toString() })
         assertEmpty(controls.activeRuns(target))
+    }
+
+    fun testDebuggerWaitStopsWhenTheApprovedRunCompletesBeforeItsRoleIsReady() {
+        val consoles = capture()
+        currentProject()
+        select("Sarga Debugger Startup") { labels -> labels.single { it == DebugStartup.ATTACH_AFTER_START.label } }
+        standaloneOptions()
+        nativeExchange("buildAndRun") {
+            val request = decode<WorkflowInput<BuildRunRequest>>(it).input
+            checkRun(request)
+            assertEquals(DebugStartup.ATTACH_AFTER_START.id, request.debugGrant?.action)
+            CompletableFuture.completedFuture(
+                reply(session(request, emptyList()).copy(phase = OperationPhase.COMPLETED)),
+            )
+        }
+        val error =
+            withReview({ Messages.YES }) {
+                interact { runCatching { controls.buildAndRun(null, true) }.exceptionOrNull()?.message }
+            }
+        assertEquals("The SDK did not start the reviewed debugger role.", error)
+        assertEquals(listOf("Start Sarga Game for Debugging"), consoles.map { it.displayName })
+        assertEmpty(controls.activeRuns(target))
+    }
+
+    fun testCancellingDebuggerAdmissionCancelsThePendingSdkRunWithoutAttaching() {
+        val consoles = capture()
+        currentProject()
+        select("Sarga Debugger Startup") { labels -> labels.single { it == DebugStartup.ATTACH_AFTER_START.label } }
+        standaloneOptions()
+        val dispatched = CompletableDeferred<Unit>()
+        val pending = CompletableFuture<com.google.gson.JsonObject>()
+        nativeExchange("buildAndRun") {
+            val request = decode<WorkflowInput<BuildRunRequest>>(it).input
+            checkRun(request)
+            assertEquals(DebugStartup.ATTACH_AFTER_START.id, request.debugGrant?.action)
+            dispatched.complete(Unit)
+            pending
+        }
+        withReview({ Messages.YES }) {
+            interact(15_000) {
+                withTimeout(12_000) {
+                    coroutineScope {
+                        val execution = async { controls.buildAndRun(null, true) }
+                        dispatched.await()
+                        execution.cancelAndJoin()
+                        while (!pending.isCancelled) kotlinx.coroutines.delay(15)
+                    }
+                }
+            }
+        }
+        assertTrue(pending.isCancelled)
+        assertEquals(listOf("Start Sarga Game for Debugging"), consoles.map { it.displayName })
+        assertEmpty(controls.activeRuns(target))
+    }
+
+    fun testConfiguredNativeBuildAndRunUsesItsOnlyMatchingTargetEvenWhenAnotherTargetIsActive() {
+        val foreign = target.copy(module = ":tools", target = "review")
+        val models =
+            listOf(target, foreign).map {
+                TargetModel(it, listOf(workspace.root), emptyList(), emptyList(), emptyList(), caps)
+            }
+        nativeRead("openProject", ProjectSnapshot(workspace, target.dialect, models, foreign, emptyList()))
+        options()
+        select("Sarga Build Action") { labels -> labels.single() }
+        nativeExchange("buildAndRun") {
+            val request = decode<WorkflowInput<BuildRunRequest>>(it).input
+            checkRun(request)
+            CompletableFuture.completedFuture(
+                reply(session(request, listOf(run)).copy(phase = OperationPhase.COMPLETED)),
+            )
+        }
+        val console = TextConsoleBuilderFactory.getInstance().createBuilder(project).console
+        try {
+            val configured =
+                ConfiguredRun(target.module, target.target, destination.id, "client", build.id, ":course-play")
+            assertTrue(withReview({ Messages.YES }) { interact { controls.configured(configured, console) } })
+            assertEmpty(controls.activeRuns(foreign))
+            assertEmpty(controls.activeRuns(target))
+        } finally {
+            Disposer.dispose(console)
+        }
+    }
+
+    fun testStandaloneStopPicksTheReviewedProcessAndKeepsTheSiblingRunning() {
+        capture()
+        recordTwoRoles()
+        select("Sarga Runtime Role") { labels -> labels.single { it.contains("process 44") } }
+        nativeReply("stop") { assertEquals(server, decode<RunRef>(it)) }
+        interact { controls.stop() }
+        assertEquals(listOf(run), controls.activeRuns(target))
+    }
+
+    fun testUnboundPublishedRoleDoesNotAppearAsAValidRuntimeInventoryEntry() {
+        val console = TextConsoleBuilderFactory.getInstance().createBuilder(project).console
+        try {
+            val runWithoutOwner = run.copy(id = "orphan-receipt", build = receipt.copy(target = null))
+            val grant =
+                aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant(
+                    workspace,
+                    "run",
+                    true,
+                    target.graphFingerprint,
+                    "selected",
+                )
+            val launch =
+                LaunchRequest(
+                    target,
+                    receipt,
+                    destination.id,
+                    build.variant,
+                    ":course-play",
+                    null,
+                    emptyList(),
+                    listOf("client"),
+                    false,
+                    grant,
+                )
+            val snapshot =
+                RunSession(
+                    "course-session",
+                    LaunchPlan(launch, destination, receipt, emptyList()),
+                    listOf(runWithoutOwner),
+                    OperationPhase.RUNNING,
+                    emptyList(),
+                )
+            controls.recordSession(console, snapshot)
+            assertEmpty(controls.activeRuns(target))
+        } finally {
+            Disposer.dispose(console)
+        }
     }
 
     private fun recordTwoRoles() {

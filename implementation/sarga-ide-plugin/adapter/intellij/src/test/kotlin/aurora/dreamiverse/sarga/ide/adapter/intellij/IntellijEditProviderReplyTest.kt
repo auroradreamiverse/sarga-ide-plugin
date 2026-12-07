@@ -28,8 +28,12 @@ import org.eclipse.lsp4j.ImplementationParams
 import org.eclipse.lsp4j.Location
 import org.eclipse.lsp4j.LocationLink
 import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.RenameParams
+import org.eclipse.lsp4j.ResourceOperation
+import org.eclipse.lsp4j.TextDocumentEdit
 import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
+import org.eclipse.lsp4j.WorkspaceEdit
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import java.nio.file.Files
 import java.nio.file.Path
@@ -442,6 +446,65 @@ internal class IntellijEditProviderReplyTest : IntellijNativeReplyTestCase() {
             fixture.assertUntouched()
         }
 
+    fun testNativeRenameWithoutAnAvailableDeclarationKeepsTheOriginalDocument() =
+        withSource { fixture ->
+            fixture.rename(null, "arrival")
+            val problem = withInput(" arrival ") { fixture.invoke(IntellijSourceAction.RENAME) }
+            assertEquals("Sarga could not rename the declaration at this source position.", problem)
+            fixture.assertUntouched()
+        }
+
+    fun testNativeRenameCannotApplyAnUnversionedWorkspaceChange() =
+        withSource { fixture ->
+            val change = TextEdit(LspRange(Position(3, 4), Position(3, 12)), "arrival")
+            fixture.rename(WorkspaceEdit(mapOf(fixture.path.toUri().toString() to listOf(change))), "arrival")
+            val problem = withInput("arrival") { fixture.invoke(IntellijSourceAction.RENAME) }
+            assertEquals("Sarga returned an edit without document versions.", problem)
+            fixture.assertUntouched()
+        }
+
+    fun testNativeRenameRejectsANameChangeFromTheSecondPreviewOfTheSameDocumentVersion() =
+        withSource { fixture ->
+            fixture.rename(fixture.renameEdit("arrival"), "arrival")
+            fixture.rename(fixture.renameEdit("departure"), "arrival")
+            val problem =
+                withInput("arrival") {
+                    withReview({ note ->
+                        assertTrue(note.contains("Before: entrance"))
+                        assertTrue(note.contains("After: arrival"))
+                        Messages.YES
+                    }) { fixture.invoke(IntellijSourceAction.RENAME) }
+                }
+            assertEquals(STALE_SARGA_EDIT, problem)
+            fixture.assertUntouched()
+        }
+
+    fun testNativeRenameCannotReuseAnEditorSelectionChangedWhileTheNameDialogWasOpen() =
+        withSource { fixture ->
+            val original = fixture.editor.caretModel.offset
+            val note = withInputChangingSource(fixture, "arrival") { fixture.invoke(IntellijSourceAction.RENAME) }
+            assertEquals(STALE_SARGA_EDIT, note)
+            assertEquals(original + 1, fixture.editor.caretModel.offset)
+            fixture.assertUntouched()
+        }
+
+    private fun <T> withInputChangingSource(
+        fixture: EditFixture,
+        name: String,
+        exercise: () -> T,
+    ): T {
+        val prior =
+            TestDialogManager.setTestInputDialog {
+                fixture.editor.caretModel.moveToOffset(fixture.editor.caretModel.offset + 1)
+                name
+            }
+        try {
+            return exercise()
+        } finally {
+            TestDialogManager.setTestInputDialog(prior)
+        }
+    }
+
     private fun <T> withInput(
         value: String?,
         exercise: () -> T,
@@ -574,6 +637,28 @@ internal class IntellijEditProviderReplyTest : IntellijNativeReplyTestCase() {
                 checkImplementation(payload)
                 CompletableFuture.completedFuture(result)
             }
+        }
+
+        fun rename(
+            result: WorkspaceEdit?,
+            name: String,
+        ) {
+            nativeExchange("rename") { payload ->
+                val request = decode<RenameParams>(payload)
+                assertEquals(path, Path.of(java.net.URI(request.textDocument.uri)))
+                assertEquals(Position(3, 4), request.position)
+                assertEquals(name, request.newName)
+                CompletableFuture.completedFuture(result)
+            }
+        }
+
+        fun renameEdit(replacement: String): WorkspaceEdit {
+            val version = interact { requests.client().getDocumentVersion(editor.document) }
+            val key = VersionedTextDocumentIdentifier(path.toUri().toString(), version)
+            val change = TextEdit(LspRange(Position(3, 4), Position(3, 12)), replacement)
+            return WorkspaceEdit(
+                listOf(Either.forLeft<TextDocumentEdit, ResourceOperation>(TextDocumentEdit(key, listOf(change)))),
+            )
         }
 
         fun checkImplementation(payload: JsonElement) {

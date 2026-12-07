@@ -141,6 +141,44 @@ internal class IntellijRuntimeEvidenceReplyTest : IntellijNativeReplyTestCase() 
             assertTrue(shown.contains(report.identity))
         }
 
+    fun testRoleLogsKeepCurrentLiveLocationsWhenTheSdkHasNoRetainedLogReceipt() {
+        val live = results.copy(logs = emptyList(), liveLogs = listOf(preview, preview))
+        answer(listOf(route(listOf(choice(run, live)))))
+        val shown =
+            displayed { controls.showLogs(workflow(run, artefacts = listOf(report), locations = listOf(other.uri))) }
+        assertEquals(1, count(shown, preview))
+        assertFalse(shown.contains(report.identity))
+        assertFalse(shown.contains(other.uri.toString()))
+        assertFalse(shown.contains("Sarga reported no current logs"))
+    }
+
+    fun testEmptySharedLogInventoryDoesNotFallBackToTheSdkRoleLog() {
+        answer(listOf(route(listOf(choice(run, results.copy(sharedLogs = true))))))
+        val shown = displayed { controls.showLogs(workflow(run)) }
+        assertTrue(shown.contains("Shared run logs · Sarga did not associate these logs with an individual role."))
+        assertTrue(shown.contains("Sarga reported no current logs for the selected run role."))
+        assertFalse(shown.contains(report.uri.toString()))
+        assertFalse(shown.contains(preview.toString()))
+    }
+
+    fun testRunEvidenceDoesNotReadAnotherOperationsLogsWhenTheSdkReturnsAMismatchedId() =
+        withEvidenceWindow { window ->
+            val stale =
+                results.copy(
+                    operationId = "launch-r8",
+                    phase = null,
+                    outputs = listOf(report.copy(receiptId = null), other.copy(target = owner.copy(module = ":other"))),
+                    logs = emptyList(),
+                    liveLogs = emptyList(),
+                )
+            interact { controls.showResults(run, stale, project.service<IntellijScopedResults>()) }
+            val shown = evidenceText(window, "Sarga Run Results · client")
+            assertTrue(shown.contains("Sarga did not report a separate native operation for this role."))
+            assertTrue(shown.contains("Sarga returned no retained outputs or logs for this role."))
+            assertFalse(shown.contains("launch-r8"))
+            assertFalse(shown.contains(other.identity))
+        }
+
     private fun answer(actions: List<IntellijContextualAction>) {
         nativeReply("actionContext", IntellijActionContext(scope, actions)) {
             val selection =

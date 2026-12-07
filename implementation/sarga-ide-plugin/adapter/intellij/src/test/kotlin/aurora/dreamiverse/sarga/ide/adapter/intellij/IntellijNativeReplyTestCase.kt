@@ -212,7 +212,7 @@ internal abstract class IntellijNativeReplyTestCase : IntellijSdkPlatformTestCas
     }
 
     private companion object {
-        val textDocumentReplies = setOf("documentSymbol", "implementation")
+        val textDocumentReplies = setOf("documentSymbol", "implementation", "rename")
     }
 
     private data class Exchange(

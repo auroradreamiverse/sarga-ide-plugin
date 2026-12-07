@@ -499,6 +499,24 @@ internal class IntellijGutterAdmissionReplyTest : IntellijNativeReplyTestCase() 
             assertNull(SargaRunConfigurationProducer().createConfigurationFromContext(context))
         }
 
+    fun testDebugOnlySdkEntryDoesNotCreateAnUnadvertisedNativeRunConfiguration() =
+        withSource { file, document, snapshot ->
+            val owner = checkNotNull(snapshot.active)
+            val start = document.text.indexOfFirst { !it.isWhitespace() }
+            val location = SourceSpan(file.toNioPath().toUri(), 1, Range(start, start), runSourceDigest(document.text))
+            val debug = nativeEntry(owner, location)
+            reply(
+                owner,
+                document,
+                listOf(IntellijContextualAction("game.debug", "Debug Game", listOf(debug), null)),
+                location,
+            )
+            assertEmpty(entries.entries(file, document))
+            assertTrue(awaitEntries(file, document).single().debug)
+            val producer = SargaRunConfigurationProducer()
+            assertNull(producer.createConfigurationFromContext(producerContext(file, start, null)))
+        }
+
     private fun nativeEntry(
         target: TargetRef,
         source: SourceSpan,

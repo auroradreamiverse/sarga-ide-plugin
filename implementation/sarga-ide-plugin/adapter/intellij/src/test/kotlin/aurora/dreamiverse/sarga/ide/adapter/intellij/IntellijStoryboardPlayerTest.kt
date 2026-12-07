@@ -430,6 +430,69 @@ class IntellijStoryboardPlayerTest : BasePlatformTestCase() {
         }
     }
 
+    fun testPlaybackWaitsForOneFrameAtATimeAndReopensTheFinalPositionAfterItsClockStops() {
+        val clock = checkNotNull(IntellijPlaybackClock.timeline(30, listOf(8L..16L)))
+        val waiting = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val entered = java.util.concurrent.CompletableFuture<Unit>()
+        val completed = java.util.concurrent.CompletableFuture<Unit>()
+        val positions = mutableListOf<Long>()
+        val player =
+            IntellijStoryboardPlayer(clock, 8, "Arrival", emptyList(), { tick ->
+                positions += tick
+                if (tick == 8L) {
+                    entered.complete(Unit)
+                    waiting.await()
+                }
+                if (tick == 16L) completed.complete(Unit)
+                IntellijPlaybackFrame(image("frame-$tick"), "Verified $tick")
+            }, null)
+        var observe: javax.swing.Timer? = null
+        try {
+            PlatformTestUtil.waitForFuture(entered, 5_000)
+            val button = descendants(player).filterIsInstance<JButton>().single()
+            button.doClick(0)
+            val stopped = java.util.concurrent.CompletableFuture<Unit>()
+            observe = javax.swing.Timer(20) { if (button.text == "Play") stopped.complete(Unit) }.also { it.start() }
+            PlatformTestUtil.waitForFuture(stopped, 5_000)
+            assertEquals(listOf(8L), positions)
+            assertTrue(label(player, "Timecode").text.endsWith("ticks 16"))
+            waiting.complete(Unit)
+            PlatformTestUtil.waitForFuture(completed, 5_000)
+            dispatch()
+            assertEquals(listOf(8L, 16L), positions)
+            assertEquals("Verified 16", status(player))
+        } finally {
+            observe?.stop()
+            player.dispose()
+        }
+    }
+
+    fun testSinglePublishedFrameCanPlayAndBothEdgesStillSelectItsExactOrdinal() {
+        val clock = checkNotNull(IntellijPlaybackClock.timeline(30, listOf(117L..117L)))
+        val seen = mutableListOf<Long>()
+        val player =
+            IntellijStoryboardPlayer(clock, 999, "Still", emptyList(), { tick ->
+                seen += tick
+                IntellijPlaybackFrame(image("frame-$tick"), "Verified $tick")
+            }, null)
+        var observe: javax.swing.Timer? = null
+        try {
+            dispatch()
+            val slider = component<JSlider>(player)
+            assertFalse(slider.isEnabled)
+            val button = descendants(player).filterIsInstance<JButton>().single()
+            button.doClick(0)
+            val ended = java.util.concurrent.CompletableFuture<Unit>()
+            observe = javax.swing.Timer(20) { if (button.text == "Play") ended.complete(Unit) }.also { it.start() }
+            PlatformTestUtil.waitForFuture(ended, 5_000)
+            assertEquals(listOf(117L), seen)
+            assertTrue(label(player, "Timecode").text.endsWith("ticks 117"))
+        } finally {
+            observe?.stop()
+            player.dispose()
+        }
+    }
+
     private fun player(
         native: (suspend (Long) -> Unit)? = null,
         load: suspend (Long) -> IntellijPlaybackFrame,

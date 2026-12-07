@@ -172,6 +172,41 @@ internal class IntellijPlaybackSelectionReplyTest : IntellijNativeReplyTestCase(
             assertTrue(selected.contains("No current playable media was published for this selection."))
         }
 
+    fun testShotEvidenceUsesResolvedCuesAndUnreceiptedMediaFromThatShotOnly() =
+        withEvidenceWindow { window ->
+            val legacyAudio = reel.copy(receiptId = null)
+            val entrance =
+                shot.copy(
+                    media = listOf(legacyAudio),
+                    resolvedCues =
+                        listOf(
+                            aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardCuePosition(
+                                "beacon-line",
+                                "dialogue",
+                                23,
+                            ),
+                        ),
+                )
+            val exit = shot.copy(id = "exit", title = "Beacon exit", media = listOf(plate))
+            val board = catalogue.copy(shots = listOf(entrance, exit))
+            interact { controls.open(board, entrance, chooseMedia = false) }
+            val notes = evidenceText(window, entrance.title)
+            assertTrue(notes.contains("dialogue · beacon-line · tick 23"))
+            assertTrue(notes.contains("${entrance.title} · m4a · ${legacyAudio.uri}"))
+            assertFalse(notes.contains(exit.title))
+            assertFalse(notes.contains(plate.uri.toString()))
+        }
+
+    fun testUnreceiptedAudioReferenceRemainsVisibleWhenItCannotBeOpenedAsALocalStream() =
+        withEvidenceWindow { window ->
+            val audio = reel.copy(uri = URI("urn:sarga:media:arrival-audio"), receiptId = null)
+            val (board, selected) = withMedia(audio)
+            interact { controls.open(board, selected, chooseMedia = true) }
+            val note = evidenceText(window, selected.title)
+            assertTrue(note.contains("Select a saved sheet or a supported media track."))
+            assertTrue(note.contains(audio.uri.toString()))
+        }
+
     private fun withMedia(vararg refs: ArtefactRef): Pair<StoryboardView, StoryboardShot> {
         val entry =
             shot.copy(

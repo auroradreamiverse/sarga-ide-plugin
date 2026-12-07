@@ -183,6 +183,31 @@ internal class IntellijTargetDetailsReplyTest : IntellijNativeReplyTestCase() {
         }
     }
 
+    fun testContextualDetailsWithoutASdkWorkspaceUseTheInventoryModulesExactOwner() =
+        withEvidenceWindow { window ->
+            val choice = IntellijInventoryNode("Tools", model, module = ":tools")
+            current(model)
+            val scope = IntellijActionScope(null, null, null, null, null)
+            val anchor = IntellijActionAnchor(null, choice, null)
+            interact { project.service<IntellijProjectActions>().inspectActionContext(anchor, scope, null) }
+            val summary = evidenceText(window, "Sarga targets · :tools")
+            assertTrue(summary.contains("export"))
+            assertFalse(summary.contains(binary.identity))
+        }
+
+    fun testContextualDetailsWithASdkWorkspaceKeepThePreparedTargetOverTheInventoryNode() =
+        withEvidenceWindow { window ->
+            val previous = IntellijInventoryNode("Course", model, module = target.module, target = target)
+            current(model)
+            current(model)
+            val scope = IntellijActionScope(workspace, null, null, target.module, target)
+            val anchor = IntellijActionAnchor(null, previous, workspace)
+            interact { project.service<IntellijProjectActions>().inspectActionContext(anchor, scope, empty.ref) }
+            val summary = evidenceText(window, "Sarga target · export")
+            assertTrue(summary.contains("export"))
+            assertFalse(summary.contains(binary.identity))
+        }
+
     private fun current(
         value: ProjectSnapshot,
         expected: WorkspaceRef = workspace,

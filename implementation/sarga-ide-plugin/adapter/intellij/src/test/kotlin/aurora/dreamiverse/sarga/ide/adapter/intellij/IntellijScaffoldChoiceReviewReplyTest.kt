@@ -314,6 +314,17 @@ internal class IntellijScaffoldChoiceReviewReplyTest : IntellijNativeReplyTestCa
         interact { projects.create("project", null) }
     }
 
+    fun testCancellingNewProjectDialectDoesNotAskForAStarterFromTheOldDialect() {
+        nativeRead("openProject", snapshot) {
+            assertEquals(OpenProject(Path.of(checkNotNull(project.basePath)).toUri()), decode<OpenProject>(it))
+        }
+        select("Sarga Project Dialect", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            assertEquals(listOf("KOTLIN", "JAVA"), labels)
+            labels.last()
+        }
+        interact { projects.create("project", null) }
+    }
+
     private fun withNestedModules(exercise: (ProjectSnapshot, com.intellij.openapi.vfs.VirtualFile) -> Unit) {
         val root = Files.createTempDirectory("sarga-scaffold-parents-").toRealPath()
         val creative = Files.createDirectory(root.resolve("creative"))

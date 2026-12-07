@@ -133,6 +133,40 @@ internal class IntellijRunSelectionReviewTest : IntellijSdkPlatformTestCase() {
         }
     }
 
+    fun testADeclaredBuildWithoutPublicEntryIdsCanCancelItsArchiveEntryPrompt() {
+        withInput({ prompt ->
+            assertTrue(prompt.contains("archive's single entry"))
+            null
+        }) {
+            assertNull(interact { selection.launchInputs(null, action = action) })
+        }
+    }
+
+    fun testReceiptPublishingNoRuntimeRolesCannotUseALegacyClientGuess() {
+        val noRoles = receipt.copy(launch = checkNotNull(receipt.launch).copy(roles = emptyList()))
+        withInput({ error("A published empty role list must not request a legacy guess: $it") }) {
+            assertNoEligibleLaunchSelection { selection.launchInputs(noRoles) }
+        }
+        val error = interact { runCatching { selection.launchInputs(noRoles, "client") }.exceptionOrNull() }
+        assertEquals("Choose a role offered by the SDK build.", error?.message)
+    }
+
+    fun testReceiptPublishingNoEntriesCannotLaunchTheConfiguredArchivedEntry() {
+        val noEntries = receipt.copy(launch = checkNotNull(receipt.launch).copy(entries = emptyList()))
+        val error =
+            interact {
+                runCatching {
+                    selection.launchInputs(
+                        noEntries,
+                        "editor",
+                        selectedEntry = ":course-play",
+                    )
+                }.exceptionOrNull()
+            }
+        assertEquals("Choose an entry offered by the saved SDK build.", error?.message)
+        assertNoEligibleLaunchSelection { selection.launchInputs(noEntries, "editor") }
+    }
+
     fun testDeclinedLaunchReviewReturnsNoRequest() {
         withReview(Messages.NO) { prompt ->
             assertTrue(prompt.lines().containsAll(listOf(destination.id, "client", ":course-menu", receipt.identity)))
@@ -288,6 +322,21 @@ internal class IntellijRunSelectionReviewTest : IntellijSdkPlatformTestCase() {
                 listOf("Run this Sarga selection?", "editor", "desktop-packaged", "editor", ":course-play"),
                 reviews.last().lines(),
             )
+        } finally {
+            TestDialogManager.setTestDialog(previous)
+        }
+    }
+
+    private fun assertNoEligibleLaunchSelection(select: suspend () -> IntellijRunSelection.LaunchInputs?) {
+        val messages = mutableListOf<String>()
+        val previous =
+            TestDialogManager.setTestDialog { message ->
+                messages.add(message)
+                Messages.OK
+            }
+        try {
+            assertNull(interact { select() })
+            assertEquals(listOf("Sarga returned no eligible selections."), messages)
         } finally {
             TestDialogManager.setTestDialog(previous)
         }

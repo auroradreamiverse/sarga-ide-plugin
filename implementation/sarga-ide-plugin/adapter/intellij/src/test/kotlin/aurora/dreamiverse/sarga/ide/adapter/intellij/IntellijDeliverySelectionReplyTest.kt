@@ -397,6 +397,70 @@ internal class IntellijDeliverySelectionReplyTest : IntellijNativeReplyTestCase(
         }
     }
 
+    fun testOpaqueArchivedOutputUsesItsReceiptIdentityInDistributionReview() =
+        withEvidenceWindow { window ->
+            val route = channel.copy(destination = null)
+            val archived = receipt.copy(uri = URI("urn:sarga:delivery:course-package-9"))
+            val reviewed = request.copy(outputs = listOf(archived))
+            channelRoute(route)
+            outputs(listOf(output(archived)))
+            select("Select Delivery Outputs") { labels ->
+                assertEquals(listOf("${archived.format} · ${archived.receiptId} · ${archived.uri}"), labels)
+                labels.single()
+            }
+            nativeReply("prepareDelivery", plan.copy(request = reviewed, channel = route)) {
+                assertEquals(reviewed, decode<DeliveryRequest>(it))
+            }
+            interact { controls.open(null) }
+            val shown = evidenceText(window, "Delivery Review")
+            assertEquals(route.label, shown.lineSequence().first())
+            assertTrue(shown.contains(archived.uri.toString()))
+        }
+
+    fun testCancellingChannelSelectionCannotPrepareAPlan() =
+        withEvidenceWindow { window ->
+            val model =
+                TargetModel(target, listOf(workspace.root), emptyList(), emptyList(), emptyList(), channel.capabilities)
+            val external = channel.copy(id = "private-store", label = "Private Review Store", destination = null)
+            nativeRead("openProject", ProjectSnapshot(workspace, target.dialect, listOf(model), target, emptyList()))
+            nativeReply("channels", listOf(channel, external)) { assertEquals(target, decode<TargetRef>(it)) }
+            select("Distribution Channel", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(2, labels.size)
+                labels.last().also { assertTrue(it.startsWith(external.label)) }
+            }
+            val before = window.contentManager.selectedContent
+            interact { controls.open(null) }
+            assertSame(before, window.contentManager.selectedContent)
+        }
+
+    fun testFreshDeliveryStatusUsesTheCurrentGraphWithinTheRetainedProjectOnly() {
+        val pinned = NativeDeliveryReceipt("sdk-delivery-9", "dedup", null, channel.destination)
+        val earlier = DeliveryReceipt(plan, "accepted", receipt, emptyList(), emptyList(), pinned)
+        val otherRoot = workspace.copy(root = URI("file:///another-course/"))
+        val otherTarget = target.copy(workspace = otherRoot)
+        val foreign =
+            earlier.copy(
+                plan = plan.copy(request = request.copy(target = otherTarget)),
+                native = pinned.copy(id = "other-project"),
+            )
+        val current = target.copy(graphFingerprint = "graph-r10")
+        val normalized = earlier.copy(status = "reported")
+        val consoles = mutableListOf<RunContentDescriptor>()
+        captureRunConsoles { consoles += it }
+        withJournal(listOf(foreign, earlier)) {
+            projectSnapshot(current)
+            select("Retained Sarga Delivery") { labels ->
+                labels.single().also { assertTrue(it.endsWith(pinned.id)) }
+            }
+            nativeReply("deliveryStatus", normalized) {
+                assertEquals(DeliveryStatusSelection(current, earlier), decode<DeliveryStatusSelection>(it))
+            }
+            interact { controls.status(null) }
+            assertEquals(listOf(foreign, normalized), journal())
+            assertEquals(1, consoles.size)
+        }
+    }
+
     private fun projectSnapshot(active: TargetRef) {
         val model =
             TargetModel(active, listOf(workspace.root), emptyList(), emptyList(), emptyList(), channel.capabilities)
