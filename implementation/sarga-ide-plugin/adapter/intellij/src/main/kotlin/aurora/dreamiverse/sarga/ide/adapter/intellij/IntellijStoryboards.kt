@@ -33,6 +33,7 @@ internal class IntellijStoryboards(
     private val requests get() = project.service<IntellijRequests>()
     private val views get() = project.service<IntellijEvidenceViews>()
     private val scoped get() = project.service<IntellijScopedResults>()
+    private val presentation = IntellijPresentationGallery(project)
     private val outputs = ConcurrentHashMap<IntellijStoryboardOrigin, Set<ArtefactRef>>()
 
     suspend fun contextual(
@@ -41,6 +42,16 @@ internal class IntellijStoryboards(
         choice: IntellijActionCandidate?,
     ) {
         choice?.diagnostic?.let { error(it.description()) }
+        val editorial = choice?.workflow?.presentationWorkspace
+        if (action == "storyboard.gallery" && editorial != null) {
+            presentation.gallery(editorial)
+            return
+        }
+        if (action == "storyboard.open-board") {
+            val board = checkNotNull(choice?.workflow?.presentationBoard) { "Select the exact Presentation board." }
+            presentation.open(board)
+            return
+        }
         if (action == "storyboard.gallery") {
             val workspace =
                 choice?.target?.workspace ?: checkNotNull(scope.workspace) { "Select the storyboard project." }
@@ -61,13 +72,25 @@ internal class IntellijStoryboards(
     }
 
     suspend fun gallery(file: VirtualFile?) {
+        if (openPresentation(file, run = false)) return
         val workspace = project.service<IntellijProjectActions>().currentProject(file).workspace
         gallery(workspace)
+    }
+
+    suspend fun openPresentation(file: VirtualFile?, run: Boolean): Boolean {
+        val standalone = presentation.workspace(file) ?: return false
+        presentation.gallery(standalone.workspace, run = run, file = file)
+        return true
     }
 
     suspend fun authored(file: VirtualFile) {
         check(!hasUnsavedChanges(file)) { "Save the storyboard source before opening its board." }
         val path = checkNotNull(file.localPathOrNull()) { "Select a saved local storyboard source." }
+        val standalone = presentation.workspace(file)
+        if (standalone != null) {
+            presentation.gallery(standalone.workspace, source = path.toRealPath().toUri(), file = file)
+            return
+        }
         val workspace = project.service<IntellijProjectActions>().currentProject(file).workspace
         val digest = withContext(Dispatchers.IO) { runSourceDigest(Files.readString(path)) }
         gallery(workspace, source = path.toUri(), sourceDigest = digest)
@@ -429,10 +452,10 @@ internal class IntellijStoryboards(
 
         private val actions =
             setOf(
-                "storyboard.gallery", "storyboard.open", "storyboard.open-shot", "storyboard.produce",
+                "storyboard.gallery", "storyboard.open-board", "storyboard.open", "storyboard.open-shot", "storyboard.produce",
                 "storyboard.timeline", "storyboard.saved-media",
             )
-        private val sourceExtensions = setOf("sarga", "json")
+        private val sourceExtensions = setOf("sarga", "json", "yaml", "yml")
     }
 }
 

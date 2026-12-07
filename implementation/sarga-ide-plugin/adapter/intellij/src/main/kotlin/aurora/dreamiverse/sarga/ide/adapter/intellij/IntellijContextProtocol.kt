@@ -152,6 +152,8 @@ internal data class IntellijWorkflowChoice(
     val capture: RuntimeCaptureOption?,
     val sourceReceipts: ArtefactQuery?,
     val sourcePipelines: IntellijSourcePipelineQuery?,
+    val presentationWorkspace: WorkspaceRef? = null,
+    val presentationBoard: aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef? = null,
 ) {
     fun selectionIdentity(): IntellijWorkflowChoice =
         if (run == null && active == null) {

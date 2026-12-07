@@ -1,7 +1,9 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.ide.util.treeView.TreeState
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionPlaces
@@ -22,7 +24,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.event.MouseEvent
+import java.awt.event.KeyEvent
 import java.net.URI
+import java.nio.file.Path
 import javax.swing.event.TreeExpansionEvent
 import javax.swing.event.TreeWillExpandListener
 import javax.swing.tree.DefaultMutableTreeNode
@@ -41,7 +45,7 @@ internal data class IntellijInventoryNode(
 }
 
 internal class IntellijInventoryTree(
-    project: Project,
+    private val project: Project,
 ) : Disposable {
     private val reader = IntellijProjectInventory(project.service(), project.service())
     private val adapter = project.service<IntellijAdapter>()
@@ -57,7 +61,15 @@ internal class IntellijInventoryTree(
 
             override fun processMouseEvent(event: MouseEvent) {
                 if (event.isPopupTrigger) selectionPath = getPathForLocation(event.x, event.y)
+                if (event.id == MouseEvent.MOUSE_CLICKED && event.clickCount == 2 &&
+                    openGallery(getPathForLocation(event.x, event.y)?.lastPathComponent)) return
                 super.processMouseEvent(event)
+            }
+
+            override fun processKeyEvent(event: KeyEvent) {
+                if (event.id == KeyEvent.KEY_PRESSED && event.keyCode == KeyEvent.VK_ENTER &&
+                    openGallery(lastSelectedPathComponent)) return
+                super.processKeyEvent(event)
             }
         }.apply {
             isRootVisible = false
@@ -98,12 +110,15 @@ internal class IntellijInventoryTree(
             },
         )
         adapter.snapshots().forEach { snapshot -> addProject(snapshot) }
+        adapter.presentationSnapshots().filter { it.workspace.root !in projects }.forEach(::addPresentation)
     }
 
     private fun refresh(uri: URI) {
         val snapshot = adapter.snapshots().firstOrNull { it.workspace.root == uri }
+        val presentation = adapter.presentationSnapshots().firstOrNull { it.workspace.root == uri }
         val previous = projects[uri]
-        if (previous?.selection()?.project == snapshot) return
+        if (snapshot != null && previous?.selection()?.project == snapshot ||
+            snapshot == null && previous?.userObject.let { it is PresentationInventory && it.snapshot == presentation }) return
         val state = TreeState.createOn(tree)
         if (previous != null) {
             val nodes = previous.depthFirstEnumeration()
@@ -116,6 +131,7 @@ internal class IntellijInventoryTree(
             projects.remove(uri)
         }
         if (snapshot != null) addProject(snapshot)
+        else if (presentation != null) addPresentation(presentation)
         state.applyTo(tree)
     }
 
@@ -123,6 +139,7 @@ internal class IntellijInventoryTree(
         val key = snapshot.workspace.root
         val title = "${snapshot.workspace.id} · ${snapshot.dialect.id}"
         val project = DefaultMutableTreeNode(IntellijInventoryNode(title, snapshot))
+        snapshot.presentation?.let { project.add(DefaultMutableTreeNode(PresentationGalleryNode(it.workspace))) }
         val targets = snapshot.targets.groupBy { it.ref.module }
         for (module in (snapshot.declaredModules.keys + targets.keys).sorted()) {
             val moduleNode = DefaultMutableTreeNode(IntellijInventoryNode(module, snapshot, module))
@@ -130,6 +147,7 @@ internal class IntellijInventoryTree(
                 val ref = target.ref
                 val targetNode = DefaultMutableTreeNode(IntellijInventoryNode(ref.target, snapshot, module, ref))
                 for (section in IntellijInventorySection.entries) {
+                    if (section == IntellijInventorySection.STORYBOARDS && snapshot.presentation != null) continue
                     val sectionNode =
                         DefaultMutableTreeNode(IntellijInventoryNode(section.title, snapshot, module, ref, section))
                     sectionNode.add(DefaultMutableTreeNode("Expand to load"))
@@ -143,6 +161,22 @@ internal class IntellijInventoryTree(
         projects[key] = project
         model.insertNodeInto(project, root, position)
         tree.expandPath(TreePath(root.path))
+    }
+
+    private fun addPresentation(snapshot: PresentationWorkspaceSnapshot) {
+        val key = snapshot.workspace.root
+        val project = DefaultMutableTreeNode(PresentationInventory(snapshot))
+        project.add(DefaultMutableTreeNode(PresentationGalleryNode(snapshot.workspace)))
+        val position = projects.keys.count { it.toString() < key.toString() }
+        projects[key] = project
+        model.insertNodeInto(project, root, position)
+        tree.expandPath(TreePath(root.path))
+    }
+
+    private fun openGallery(node: Any?): Boolean {
+        val selected = (node as? DefaultMutableTreeNode)?.userObject as? PresentationGalleryNode ?: return false
+        project.service<IntellijRequests>().action { IntellijPresentationGallery(project).gallery(selected.workspace) }
+        return true
     }
 
     private fun load(node: DefaultMutableTreeNode) {
@@ -202,4 +236,12 @@ internal class IntellijInventoryTree(
     private fun DefaultMutableTreeNode.selection() = userObject as? IntellijInventoryNode
 
     override fun dispose() = scope.cancel()
+}
+
+private data class PresentationInventory(val snapshot: PresentationWorkspaceSnapshot) {
+    override fun toString(): String = "${Path.of(snapshot.workspace.root).fileName} · Presentation"
+}
+
+private data class PresentationGalleryNode(val workspace: WorkspaceRef) {
+    override fun toString(): String = "View Storyboards"
 }

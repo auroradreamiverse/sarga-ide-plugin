@@ -7,15 +7,15 @@ classes: {
   native: {style: {fill: "#f0e9fb"; stroke: "#805ba4"; border-radius: 12; font-size: 15}}
 }
 
-actions: "IntellijStoryboards\nView Storyboards and Open Selected Shot" {class: internal}
+actions: "IntellijStoryboards · IntellijPresentationGallery\nWorkspace gallery and exact board or entry" {class: internal}
 gallery: "IntellijStoryboardPanel · IntellijStoryboardItem\nOne workspace catalogue and exact entry" {class: internal}
 server: "Shared language server\nCurrent workspace and Presentation provider" {class: presentation}
 results: "IntellijStoryboardOrigin · IntellijScopedResults\nSource board, entry and issuing receipt" {class: internal}
 export: "Presentation export\nReviewed timeline, settings and destination" {class: presentation}
-native: "SDK-linked production\nReviewed board cut and eligible target" {class: native}
+native: "Linked SDK output\nOwning target, receipt ID and digest" {class: native}
 actions -> server: "Request catalogue or exact board"
 server -> gallery: "Return current records"
 gallery -> export: "Review export"
-gallery -> native: "Review native action"
+gallery -> native: "Open linked SDK receipt"
 export -> results: "Presentation receipt"
 native -> results: "SDK receipt"

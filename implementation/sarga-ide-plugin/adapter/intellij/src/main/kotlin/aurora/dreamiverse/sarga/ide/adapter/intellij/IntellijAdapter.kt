@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
@@ -41,6 +42,9 @@ internal class IntellijAdapter(
 
     fun snapshots(): List<ProjectSnapshot> =
         projects.values.mapNotNull(ProjectChange::project).sortedBy { it.workspace.root.toString() }
+
+    fun presentationSnapshots(): List<PresentationWorkspaceSnapshot> =
+        projects.values.mapNotNull { it.presentation ?: it.project?.presentation }.sortedBy { it.workspace.root.toString() }
 
     fun observeProjectRoots() {
         ApplicationManager.getApplication().invokeLater {
@@ -174,11 +178,10 @@ internal class IntellijAdapter(
         path: Path,
         change: ProjectChange,
     ) {
-        val previous = if (change.project == null) projects.remove(path) else projects.put(path, change)
+        val previous = if (change.project == null && change.presentation == null) projects.remove(path) else projects.put(path, change)
         if (previous?.project?.dialect != change.project?.dialect) refreshHighlighting(path)
-        if (previous?.project != change.project) {
-            val affected = checkNotNull(change.project ?: previous?.project)
-            project.messageBus.syncPublisher(IntellijInventoryListener.TOPIC).projectChanged(affected.workspace.root)
+        if (previous?.project != change.project || previous?.presentation != change.presentation) {
+            project.messageBus.syncPublisher(IntellijInventoryListener.TOPIC).projectChanged(change.root)
         }
     }
 
