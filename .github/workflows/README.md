@@ -39,7 +39,19 @@ start. It uses a verified stable Sarga distribution or the Sarga candidate pinne
 by `Sarga-SDK-Digest: sha256:<digest>`, generates the matching catalogue in the
 job workspace, and qualifies both editor archives. VS Code uses the numeric
 core in its manifest. IntelliJ, both filenames, and the receipt carry the full
-candidate version.
+candidate version. Qualification runs on macOS ARM64 and installs the VSIX via
+the VS Code CLI. IntelliJ uses Plugin Verifier and the headless platform fixture.
+
+Both archives require the same approved signed Presentation input from the
+private `ghcr.io/auroradreamiverse/sarga-presentation` package. Set
+`SARGA_PRESENTATION_BUNDLE_DIGEST` to its immutable OCI manifest digest and
+`SARGA_PRESENTATION_PUBLISHER_FINGERPRINT` to the approved primary fingerprint.
+The artifact type is `application/vnd.aurora.sarga.presentation.bundle.v1`.
+Its single gzip tar layer contains the signed bundle files directly, including
+the publisher public key. The candidate token needs read access to that package.
+Gradle verifies the bundle before inserting it into either archive and builds a
+pinned macOS ARM64 Java runtime for the VSIX. The candidate receipt records the
+bundle digest, version, manifest checksum and fingerprint.
 
 The public plugin repository requires a pre-provisioned private
 `ghcr.io/auroradreamiverse/sarga-ide-plugin-candidates` package and its scoped

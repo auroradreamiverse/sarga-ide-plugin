@@ -10,6 +10,7 @@ from zipfile import is_zipfile
 from sarga_ci.build.gradle import GradleWrapper
 from sarga_ci.commit.message import GitHistory
 from sarga_ci.release.catalogue import CatalogueBundle, RESOURCES
+from sarga_ci.release.presentation import PresentationPackageInput
 from sarga_ci.release.version import CANDIDATE_VERSION, StableVersion
 
 
@@ -29,6 +30,7 @@ class EditorPackageBuild:
     catalogue_digest: str = ""
     sarga_source: str = ""
     catalogue_directory: Path | None = None
+    presentation: PresentationPackageInput | None = None
 
     @property
     def candidate(self) -> bool:
@@ -51,6 +53,8 @@ class EditorPackageBuild:
             arguments.append(f"-PsargaCatalogueDirectory={self.catalogue_directory.resolve()}")
         if self.candidate:
             arguments.append(f"-PsargaVsCodeVersion={self.vscode_version}")
+        if self.presentation:
+            arguments.extend(self.presentation.gradle_arguments())
         subprocess.run(
             [*arguments, f"-PsargaIdeVersion={self.version}",
              ":sarga-ide-plugin:adapter.vscode:packageVsix",
@@ -58,7 +62,8 @@ class EditorPackageBuild:
             cwd=implementation, check=True,
         )
         vscode = implementation / "sarga-ide-plugin/adapter/vscode/build/distributions/sarga-ide-plugin.vsix"
-        intellij = implementation / "sarga-ide-plugin/adapter/intellij/build/distributions/adapter.intellij.zip"
+        intellij_name = "adapter.intellij-macos-arm64.zip" if self.presentation else "adapter.intellij.zip"
+        intellij = implementation / "sarga-ide-plugin/adapter/intellij/build/distributions" / intellij_name
         destination.mkdir(parents=True)
         for source, name in zip((vscode, intellij), self._filenames(), strict=True):
             shutil.copyfile(source, destination / name)
@@ -76,6 +81,8 @@ class EditorPackageBuild:
         if self.candidate:
             if self.catalogue_directory is None or not self.sarga_source or not self.catalogue_digest:
                 raise ValueError("Candidate packaging requires a pinned and generated catalogue")
+            if self.presentation is None:
+                raise ValueError("Candidate packaging requires the signed Presentation input")
         else:
             StableVersion.parse(self.version)
             if self.catalogue_directory is not None:
@@ -108,4 +115,6 @@ class EditorPackageBuild:
                   "sargaSource": bundle.source_revision, "packages": packages}
         if self.candidate:
             record["manifestVersions"] = {"vscode": self.vscode_version, "intellij": self.version}
+        if self.presentation:
+            record["presentation"] = self.presentation.record()
         return record

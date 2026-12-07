@@ -1,4 +1,6 @@
 from dataclasses import dataclass
+import os
+import platform
 import re
 import shutil
 import subprocess
@@ -28,6 +30,14 @@ TITLE = "org.opencontainers.image.title"
 class QualificationSdk:
     repository: GitHubRepository
     oras: PinnedExecutable
+
+    @staticmethod
+    def paths(directory: Path) -> tuple[Path, Path]:
+        if platform.system() == "Darwin":
+            home = directory / "Sarga.app/Contents"
+            return home, home / "MacOS/Sarga"
+        home = directory / "opt/sarga"
+        return home, home / "bin/Sarga"
 
     def install(self, requested: str | None, directory: Path) -> dict:
         if not self.repository.owns_private_container("auroradreamiverse", "sarga"):
@@ -68,7 +78,11 @@ class QualificationSdk:
         return SargaSource(annotations[REVISION], digest), version, layers[0], annotations
 
     def _extract(self, archive: Path, directory: Path, source: SargaSource, version: str, annotations: dict) -> None:
-        package = f"linux-x64/sarga-{version}-linux-x64.deb"
+        macos = platform.system() == "Darwin"
+        if macos and platform.machine() != "arm64":
+            raise ValueError("The Presentation candidate requires a macOS ARM64 runner")
+        target, suffix = ("macos-arm64", "pkg") if macos else ("linux-x64", "deb")
+        package = f"{target}/sarga-{version}-{target}.{suffix}"
         members = {"release.json", "SHA256SUMS", package}
         extracted = {}
         with open_tar(archive, mode="r|gz") as payload:
@@ -86,7 +100,7 @@ class QualificationSdk:
                     shutil.copyfileobj(stream, output)
                 extracted[name] = destination
         if extracted.keys() != members:
-            raise ValueError("The Sarga distribution did not contain the Linux package and its receipt")
+            raise ValueError(f"The Sarga distribution did not contain the {target} package and its receipt")
         for name, field in (("release.json", "manifest"), ("SHA256SUMS", "checksums")):
             if checksum(extracted[name]) != annotations[f"aurora.dreamiverse.sarga.release.{field}.sha256"]:
                 raise ValueError("Sarga release metadata differs from the OCI manifest")
@@ -96,10 +110,24 @@ class QualificationSdk:
         checksums = extracted["SHA256SUMS"].read_text(encoding="utf-8").splitlines()
         selected = [line.partition("  ")[0] for line in checksums if line.partition("  ")[2] == package]
         if selected != [checksum(extracted[package])]:
-            raise ValueError("The Linux SDK package does not match the pinned release checksums")
-        subprocess.run(["dpkg-deb", "--extract", str(extracted[package]), str(directory)], check=True)
-        sdk = directory / "opt/sarga/bin"
-        if not (sdk / "Sarga").is_file():
-            raise ValueError("The selected Linux SDK has no launcher")
-        if not (sdk / "sarga").exists():
-            (sdk / "sarga").symlink_to("Sarga")
+            raise ValueError(f"The {target} SDK package does not match the pinned release checksums")
+        if macos:
+            expanded = directory / "expanded"
+            subprocess.run(["/usr/sbin/pkgutil", "--expand-full", str(extracted[package]), str(expanded)], check=True)
+            applications = list(expanded.glob("**/Payload/Applications/Sarga.app"))
+            if len(applications) != 1:
+                raise ValueError("The macOS SDK package requires exactly one Sarga application payload")
+            applications[0].rename(directory / "Sarga.app")
+            shutil.rmtree(expanded)
+        else:
+            subprocess.run(["dpkg-deb", "--extract", str(extracted[package]), str(directory)], check=True)
+        extracted[package].unlink()
+        home, launcher = self.paths(directory)
+        if not launcher.is_file() or not os.access(launcher, os.X_OK):
+            raise ValueError(f"The selected {target} SDK has no executable launcher")
+        if macos:
+            receipt = json_object((home / "app/installation.json").read_bytes())
+            if receipt["sourceRevision"] != source.revision or receipt["version"] != version:
+                raise ValueError("The extracted Sarga application differs from the pinned SDK identity")
+        elif not (home / "bin/sarga").exists():
+            (home / "bin/sarga").symlink_to("Sarga")

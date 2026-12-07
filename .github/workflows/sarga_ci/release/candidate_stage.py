@@ -8,6 +8,7 @@ from sarga_ci.release.catalogue import json_object
 from sarga_ci.release.ci_evidence import CiAttempt
 from sarga_ci.release.github import GitHubRepository
 from sarga_ci.release.packages import RECORD, checksum
+from sarga_ci.release.presentation import FINGERPRINT, PRESENTATION_HOST
 from sarga_ci.release.registry import PrivateRegistry
 from sarga_ci.release.version import CANDIDATE_VERSION, STABLE_VERSION
 
@@ -127,6 +128,15 @@ class CandidateStage:
 
     def _validate(self, record: dict) -> None:
         sdk = record["sargaSdk"]
+        presentation = record.get("presentation")
+        if (not isinstance(presentation, dict)
+                or set(presentation) != {"host", "version", "distributionDigest", "manifestSha256", "publisherFingerprint"}
+                or presentation["host"] != PRESENTATION_HOST
+                or not re.fullmatch(OCI_DIGEST, presentation["distributionDigest"])
+                or not re.fullmatch(r"[a-f0-9]{64}", presentation["manifestSha256"])
+                or not re.fullmatch(FINGERPRINT, presentation["publisherFingerprint"])
+                or not re.fullmatch(r"[0-9][A-Za-z0-9.+-]{0,80}", presentation["version"])):
+            raise ValueError("The candidate receipt requires a pinned macOS ARM64 Presentation bundle")
         core = self.version.partition("-rc.")[0]
         if (record["schemaVersion"] != 1 or record["commit"] != self.commit or record["version"] != self.version
                 or record["manifestVersions"] != {"vscode": core, "intellij": self.version}

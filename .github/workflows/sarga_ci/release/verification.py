@@ -23,7 +23,7 @@ class PackagedLibraries:
     implementation: Path
     version: str
 
-    def inspect(self, vscode: ZipFile, intellij: ZipFile) -> dict[Component, set[str]]:
+    def inspect(self, vscode: ZipFile, intellij: ZipFile, presentation: set[str]) -> dict[Component, set[str]]:
         inventory = defaultdict(set)
         maven = self._verified_jars()
         authored = self._authored_jars()
@@ -31,6 +31,9 @@ class PackagedLibraries:
             for name in archive.namelist():
                 leaf = PurePosixPath(name).name
                 if not leaf.endswith(".jar") or leaf in authored:
+                    continue
+                if name in presentation and (leaf == "jrt-fs.jar" or re.fullmatch(
+                        r"sarga-presentation-(adapters|contracts|core|gradle-plugin)-[\w.+-]+\.jar", leaf)):
                     continue
                 digest = sha256(archive.read(name)).hexdigest()
                 component = maven.get((leaf, digest))
@@ -96,13 +99,17 @@ class PackageInspection:
             self._assert_unique(intellij)
             self._inspect_vscode(vscode, bundle)
             root = self._inspect_intellij(intellij, bundle)
+            presentation = set()
+            if self.build.presentation:
+                presentation.update(self.build.presentation.verify_archive(vscode, "extension", vscode=True))
+                presentation.update(self.build.presentation.verify_archive(intellij, root, vscode=False))
             for server in SERVERS:
                 vscode_files = self._inspect_server(vscode, "extension", server, bundle)
                 intellij_files = self._inspect_server(intellij, root, server, bundle)
                 if vscode_files != intellij_files:
                     raise ValueError(f"Packaged {server} libraries differ between editors")
             inventory = PackagedLibraries(self.build.history.repository / "implementation", self.build.version)
-            components = inventory.inspect(vscode, intellij)
+            components = inventory.inspect(vscode, intellij, presentation)
 
         evidence.mkdir(parents=True, exist_ok=True)
         (evidence / RECORD).write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
@@ -129,6 +136,8 @@ class PackageInspection:
                 or identity.get("Version") != self.build.vscode_version
                 or identity.get("Id") != manifest["name"] or identity.get("Publisher") != manifest["publisher"]):
             raise ValueError("VS Code package ID or version differs from the release")
+        if self.build.presentation and identity.get("TargetPlatform") != "darwin-arm64":
+            raise ValueError("The Presentation VSIX must target darwin-arm64")
         self._inspect_grammars(archive, "extension/", bundle)
 
     def _inspect_intellij(self, archive: ZipFile, bundle: CatalogueBundle) -> str:

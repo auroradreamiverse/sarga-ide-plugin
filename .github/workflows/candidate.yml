@@ -41,29 +41,9 @@ env:
   CI_ATTEMPT: ${{ inputs.ci-attempt }}
 
 jobs:
-  preflight:
-    if: github.actor == 'github-actions[bot]' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    outputs:
-      runner-labels: ${{ steps.runner.outputs.labels }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ inputs.commit }}
-          persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: '3.14.7'
-      - name: Select the automatic candidate runner
-        id: runner
-        run: |
-          labels=$(python -m sarga_ci select-runner "Linux Docker (auto)" "$GITHUB_EVENT_NAME" "$GITHUB_REF")
-          echo "labels=$labels" >> "$GITHUB_OUTPUT"
-
   qualification:
-    needs: preflight
-    runs-on: ${{ fromJSON(needs.preflight.outputs.runner-labels) }}
+    if: github.actor == 'github-actions[bot]' && github.ref == 'refs/heads/main'
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -116,6 +96,16 @@ jobs:
         if: steps.admit.outputs.reference == ''
         with:
           validate-wrappers: false
+      - name: Fetch signed Presentation and prepare the VS Code Java runtime
+        if: steps.admit.outputs.reference == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SARGA_IDE_CANDIDATE_TOKEN: ${{ secrets.SARGA_IDE_CANDIDATE_TOKEN }}
+          SARGA_PRESENTATION_BUNDLE_DIGEST: ${{ vars.SARGA_PRESENTATION_BUNDLE_DIGEST }}
+          SARGA_PRESENTATION_PUBLISHER_FINGERPRINT: ${{ vars.SARGA_PRESENTATION_PUBLISHER_FINGERPRINT }}
+        run: >-
+          python -m sarga_ci candidate presentation "$CANDIDATE_COMMIT" "$CANDIDATE_VERSION"
+          "$CI_RUN" "$CI_ATTEMPT" "$RUNNER_TEMP/ide-candidate"
       - name: Generate the SDK-pinned catalogue for this candidate
         if: steps.admit.outputs.reference == ''
         id: catalogue
@@ -149,27 +139,32 @@ jobs:
         run: |
           scratch="$RUNNER_TEMP/ide-candidate"
           python -m sarga_ci editor-packages "$CANDIDATE_COMMIT" "$CANDIDATE_VERSION" "$scratch/packages" \
-            --sarga-source "$SARGA_SOURCE" --catalogue-digest "$CATALOGUE_DIGEST" --catalogue-directory "$scratch/catalogue"
+            --sarga-source "$SARGA_SOURCE" --catalogue-digest "$CATALOGUE_DIGEST" --catalogue-directory "$scratch/catalogue" \
+            --presentation-input "$scratch/presentation"
           python -m sarga_ci verify-editor-packages "$CANDIDATE_COMMIT" "$CANDIDATE_VERSION" \
-            "$CATALOGUE_DIGEST" "$SARGA_SOURCE" "$scratch/packages" "$scratch/verification" --catalogue-directory "$scratch/catalogue"
+            "$CATALOGUE_DIGEST" "$SARGA_SOURCE" "$scratch/packages" "$scratch/verification" --catalogue-directory "$scratch/catalogue" \
+            --presentation-input "$scratch/presentation"
       - name: Qualify both archives in clean editor profiles with the pinned SDK
         if: steps.admit.outputs.reference == ''
         working-directory: implementation
+        env:
+          SARGA_HOME: ${{ steps.sdk.outputs.home }}
+          SARGA_SDK_EXECUTABLE: ${{ steps.sdk.outputs.launcher }}
         run: |
           scratch="$RUNNER_TEMP/ide-candidate"
-          export SARGA_HOME="$scratch/sdk/opt/sarga"
-          export SARGA_SDK_EXECUTABLE="$SARGA_HOME/bin/Sarga"
           export SARGA_VSCODE_VSIX="$scratch/packages/sarga-ide-plugin-$CANDIDATE_VERSION.vsix"
           export SARGA_EDITOR_PACKAGE_VERSION="${CANDIDATE_VERSION%-rc.*}"
+          export SARGA_VSCODE_CANDIDATE_HEADLESS=1
           catalogue="-PsargaCatalogueDirectory=$scratch/catalogue"
           ./gradlew --no-daemon --console=plain "$catalogue" :sarga-ide-plugin:adapter.vscode:verifyVsix \
             | tee "$scratch/verification/vscode-host.log"
+          export SARGA_INTELLIJ_PRESENTATION_CANDIDATE_STORE="$scratch/intellij-presentation-store"
           ./gradlew --no-daemon --console=plain "$catalogue" \
             "-PsargaIdeVersion=$CANDIDATE_VERSION" \
             "-PsargaIntellijZip=$scratch/packages/sarga-ide-plugin-intellij-$CANDIDATE_VERSION.zip" \
             "-PsargaIntellijVerificationReports=$scratch/verification/intellij-verifier" \
             :sarga-ide-plugin:adapter.intellij:verifyPlugin \
-            :sarga-ide-plugin:adapter.intellij:test --tests '*IntellijEditorTest' \
+            :sarga-ide-plugin:adapter.intellij:test --tests '*IntellijEditorTest' --tests '*IntellijPresentationStartupTest.testCandidateZipProvisionsPresentation' \
             :sarga-ide-plugin:adapter.intellij:integrationTest --tests '*IntellijAdapterIntegrationTest' \
             | tee "$scratch/verification/intellij-host.log"
       - name: Stage the verified candidate privately

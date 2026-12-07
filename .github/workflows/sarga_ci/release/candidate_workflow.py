@@ -9,6 +9,7 @@ from sarga_ci.release.candidate_stage import CandidateStage
 from sarga_ci.release.catalogue import CatalogueBundle, json_object
 from sarga_ci.release.catalogue_source import SARGA_REPOSITORY
 from sarga_ci.release.github import GitHubRepository
+from sarga_ci.release.presentation import PresentationDistribution
 from sarga_ci.release.registry import PrivateRegistry
 from sarga_ci.tooling.executable import PinnedExecutable
 
@@ -27,7 +28,19 @@ def candidate(action: str, request: CandidateRequest, scratch: Path, repository:
         upstream = GitHubRepository(github.api, SARGA_REPOSITORY, os.environ["SARGA_READ_TOKEN"])
         sdk = QualificationSdk(upstream, oras).install(sdk_candidate, scratch / "sdk")
         (scratch / "sdk.json").write_text(json.dumps(sdk) + "\n", encoding="utf-8")
-        return f"source={sdk['sourceRevision']}\ndistribution={sdk['distributionDigest']}\n"
+        home, launcher = QualificationSdk.paths(scratch / "sdk")
+        return (f"source={sdk['sourceRevision']}\ndistribution={sdk['distributionDigest']}\n"
+                f"home={home}\nlauncher={launcher}\n")
+    if action == "presentation":
+        token = os.environ["SARGA_IDE_CANDIDATE_TOKEN"]
+        if not GitHubRepository(github.api, github.name, token).owns_private_container(
+                "auroradreamiverse", "sarga-presentation"):
+            raise ValueError("Provision the private signed Presentation input before qualification")
+        PresentationDistribution(PrivateRegistry(oras, "auroradreamiverse", token)).prepare(
+            os.environ["SARGA_PRESENTATION_BUNDLE_DIGEST"], os.environ["SARGA_PRESENTATION_PUBLISHER_FINGERPRINT"],
+            scratch / "presentation", Path(os.environ["JAVA_HOME"]),
+        )
+        return ""
     if action == "catalogue":
         sdk = json_object((scratch / "sdk.json").read_bytes())
         bundle = CatalogueBundle.from_directory(scratch / "catalogue")

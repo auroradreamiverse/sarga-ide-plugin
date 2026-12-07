@@ -10,6 +10,7 @@ from git_release_fixture import GitReleaseFixture
 from sarga_ci.commit.message import GitHistory
 from sarga_ci.release.catalogue import CatalogueBundle, RESOURCES
 from sarga_ci.release.packages import EditorPackageBuild, RECORD
+from sarga_ci.release.presentation import MACHO_ARM64, PRESENTATION_HOST, PresentationPackageInput, sha256_file
 
 
 PLUGIN = Path(__file__).resolve().parents[3]
@@ -87,8 +88,28 @@ class EditorPackagesTest(GitReleaseFixture, unittest.TestCase):
             catalogue.mkdir()
             for name, contents in bundle.files.items():
                 (catalogue / name).write_bytes(contents)
+            input_root = root / "presentation"
+            runtime = input_root / "bundle"
+            runtime.mkdir(parents=True)
+            java = input_root / "java/bin/java"
+            java.parent.mkdir(parents=True)
+            java.write_bytes(MACHO_ARM64)
+            fingerprint = "C" * 40
+            (input_root / "input.json").write_text(json.dumps({
+                "publisherFingerprint": fingerprint, "distributionDigest": "sha256:" + "3" * 64,
+            }), encoding="utf-8")
+            manifest = runtime / "presentation-manifest.json"
+            manifest.write_text(json.dumps({
+                "publisherFingerprint": fingerprint, "version": "1.0.0", "hosts": {PRESENTATION_HOST: {}},
+            }), encoding="utf-8")
+            publisher = runtime / "presentation-publisher.asc"
+            publisher.write_text("test-only publisher bytes", encoding="utf-8")
+            presentation = PresentationPackageInput(input_root)
+            with self.assertRaisesRegex(ValueError, "requires the signed Presentation input"):
+                EditorPackageBuild(self.git, self.root, "1.2.3-rc.2",
+                                   bundle.content_digest, bundle.source_revision, catalogue).bundle()
             build = EditorPackageBuild(self.git, self.root, "1.2.3-rc.2",
-                                       bundle.content_digest, bundle.source_revision, catalogue)
+                                       bundle.content_digest, bundle.source_revision, catalogue, presentation)
             manifests = root / "manifests"
             subprocess.run(["node", str(STAGE), str(manifests), build.vscode_version], cwd=VSCODE, check=True)
             version = json.loads((manifests / "package.json").read_bytes())["version"]
@@ -97,10 +118,24 @@ class EditorPackagesTest(GitReleaseFixture, unittest.TestCase):
             packages.mkdir()
             names = build._filenames()
             self.assertEqual(names, ("sarga-ide-plugin-1.2.3-rc.2.vsix", "sarga-ide-plugin-intellij-1.2.3-rc.2.zip"))
-            for name in names:
+            for name, prefix in zip(names, ("extension", "adapter.intellij"), strict=True):
                 with ZipFile(packages / name, "w") as archive:
-                    archive.writestr("fixture.txt", "Editor packaging receipt fixture")
+                    for entry in runtime.iterdir():
+                        archive.write(entry, f"{prefix}/presentation/bundle/{entry.name}")
+                    archive.writestr(f"{prefix}/presentation/trust.json", json.dumps({
+                        "publisherFingerprint": fingerprint, "publisherKeySha256": sha256_file(publisher),
+                    }))
+                    if prefix == "extension":
+                        archive.write(java, f"{prefix}/presentation-java/bin/java")
+                with ZipFile(packages / name) as archive:
+                    self.assertIn(f"{prefix}/presentation/bundle/{manifest.name}",
+                                  presentation.verify_archive(archive, prefix, vscode=prefix == "extension"))
             record = build._receipt(packages, build.bundle())
             self.assertEqual(record["manifestVersions"], {"vscode": version, "intellij": "1.2.3-rc.2"})
             self.assertEqual(record["sargaSource"], bundle.source_revision)
             self.assertEqual(record["catalogueDigest"], bundle.content_digest)
+            self.assertEqual(record["presentation"]["manifestSha256"], sha256_file(manifest))
+            publisher.write_text("replacement publisher bytes", encoding="utf-8")
+            with ZipFile(packages / names[1]) as archive:
+                with self.assertRaisesRegex(ValueError, "Unverified Presentation entry"):
+                    presentation.verify_archive(archive, "adapter.intellij", vscode=False)
