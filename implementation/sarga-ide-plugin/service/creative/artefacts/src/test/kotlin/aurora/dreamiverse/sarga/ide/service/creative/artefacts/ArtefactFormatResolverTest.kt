@@ -1,11 +1,17 @@
 package aurora.dreamiverse.sarga.ide.service.creative.artefacts
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildReceiptEvidence
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkArtefactAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -22,21 +28,43 @@ class ArtefactFormatResolverTest {
 
     @Test
     fun `preserves the receipt and hides the structured content for an unknown schema`() {
-        val preview = ArtefactView(plan, mapOf("inspectionSchema" to "2", "format" to "plan"),
-            listOf(plan), emptyList(), "render frame", true, emptyList())
+        val preview =
+            ArtefactView(
+                plan,
+                mapOf("inspectionSchema" to "2", "format" to "plan"),
+                listOf(plan),
+                emptyList(),
+                "render frame",
+                true,
+                emptyList(),
+            )
         val result = resolver.interpret(preview, plan) as Result.Success
         assertEquals(plan, result.value.ref)
         assertEquals("plan", result.value.metadata["format"])
         assertTrue(result.value.entries.isEmpty())
         assertNull(result.value.representation)
         assertFalse(result.value.reconstructed)
-        assertEquals("artefact.metadata-only", result.value.diagnostics.single().code)
+        assertEquals(
+            "artefact.metadata-only",
+            result.value.diagnostics
+                .single()
+                .code,
+        )
     }
 
     @Test
     fun `rejects content with a different output identity`() {
-        val preview = ArtefactView(plan, mapOf("inspectionSchema" to "1"),
-            emptyList(), emptyList(), "render frame", false, emptyList())
+        val preview =
+            ArtefactView(
+                plan,
+                mapOf("inspectionSchema" to "1"),
+                emptyList(),
+                emptyList(),
+                "render frame",
+                false,
+                emptyList(),
+            )
+        assertEquals(Result.Success(preview), resolver.interpret(preview, plan))
         val result = resolver.interpret(preview, plan.copy(identity = "changed")) as Result.Failure
         assertEquals("artefact.identity", result.diagnostics.single().code)
     }
@@ -105,6 +133,108 @@ class ArtefactFormatResolverTest {
         for (key in metadata.keys) {
             val wrong = selected.copy(metadata = metadata + (key to "earlier-build"))
             assertScopeFailure(resolver.reviewPage(query, page.copy(items = listOf(selected, wrong))))
+        }
+    }
+
+    @Test
+    fun sourceFiltersPreferExactBytesAndUseRecordedFallbackReferences() {
+        val target = target()
+        val source = SourceSpan(URI("file:///course/src/Arrival.sarga"), 1, Range(90, 110), "a".repeat(64))
+        val output = plan.copy(target = target, source = source)
+        val exact = ArtefactView(output, emptyMap(), emptyList(), emptyList(), null, false, emptyList())
+        val newerBytes = exact.copy(ref = output.copy(source = source.copy(contentDigest = "b".repeat(64))))
+        val unversioned = exact.copy(ref = output.copy(source = source.copy(contentDigest = null)))
+        val differentUri = output.copy(source = source.copy(uri = URI("file:///course/src/Other.sarga")))
+        val unrelated = exact.copy(ref = differentUri)
+        val fromView = unrelated.copy(ref = differentUri.copy(source = null), sources = listOf(source.uri))
+        val fromBuild =
+            unrelated.copy(
+                ref =
+                    differentUri.copy(
+                        buildEvidence =
+                            BuildReceiptEvidence(
+                                "map",
+                                "unreal-editor",
+                                1,
+                                listOf(source.uri),
+                                emptyList(),
+                                false,
+                            ),
+                    ),
+            )
+        val query = ArtefactQuery(target, "plan", null, null, source = source)
+        val candidates =
+            Page(listOf(exact, newerBytes, unversioned, unrelated, fromView, fromBuild), null, "course-revision")
+
+        assertEquals(
+            listOf(exact, unversioned, fromView, fromBuild),
+            (resolver.reviewPage(query, candidates) as Result.Success).value.items,
+        )
+        val withoutDigest = query.copy(source = source.copy(contentDigest = null))
+        assertEquals(
+            listOf(exact, newerBytes),
+            (
+                resolver.reviewPage(
+                    withoutDigest,
+                    candidates.copy(items = listOf(exact, newerBytes)),
+                ) as Result.Success
+            ).value.items,
+        )
+    }
+
+    @Test
+    fun continuesOnlyTheSourceRevisionThatRequestedTheReceiptPage() {
+        val target = target()
+        val source = SourceSpan(URI("file:///course/src/Arrival.sarga"), 1, Range(90, 110), "a".repeat(64))
+        val output = plan.copy(target = target, source = source)
+        val preview = ArtefactView(output, emptyMap(), emptyList(), emptyList(), null, false, emptyList())
+        val projection = ArtefactProjection("nativeInventory", 1, "arrival-map", emptyList(), null)
+        val missing = Result.failure(listOf(artefactDiagnostic("artefact.modified", "The receipt bytes changed.")))
+        val provider =
+            object : SdkArtefactAccess {
+                override fun browse(query: ArtefactQuery): Result<Page<ArtefactView>> =
+                    when (query.cursor) {
+                        null -> Result.success(Page(listOf(preview), "sdk-page-two", "course-revision"))
+                        "sdk-page-two" -> Result.success(Page(emptyList(), null, "course-revision"))
+                        else -> missing
+                    }
+
+                override fun open(ref: ArtefactRef): Result<ArtefactView> = missing
+
+                override fun project(query: ArtefactProjectionQuery): Result<ArtefactView> =
+                    if (query.kind ==
+                        projection.kind
+                    ) {
+                        Result.success(preview.copy(projection = projection))
+                    } else {
+                        missing
+                    }
+            }
+        val service = ArtefactService(provider)
+        val query = ArtefactQuery(target, "plan", null, null, source = source)
+        val first = (service.browse(query) as Result.Success).value
+        val page = requireNotNull(first.next)
+        assertEquals(listOf(preview), first.items)
+        assertTrue((service.browse(query.copy(cursor = page)) as Result.Success).value.items.isEmpty())
+        for (invalid in listOf(
+            query.copy(source = source.copy(revision = 2), cursor = page),
+            query.copy(cursor = page.substringBeforeLast(":") + ":"),
+        )) {
+            val failure = assertInstanceOf(Result.Failure::class.java, service.browse(invalid))
+            assertEquals("artefact.source-cursor", failure.diagnostics.single().code)
+        }
+        assertEquals(missing, service.browse(query.copy(source = null, cursor = "missing")))
+        assertEquals(missing, service.open(output))
+        assertEquals(missing, service.project(ArtefactProjectionQuery(output, "publicApi")))
+        val requested = ArtefactProjectionQuery(output, projection.kind)
+        assertEquals(projection, (service.project(requested) as Result.Success).value.projection)
+
+        val unavailable = ArtefactService()
+        listOf(unavailable.browse(query), unavailable.open(output), unavailable.project(requested)).forEach { result ->
+            assertEquals(
+                "artefact.sdk-unavailable",
+                assertInstanceOf(Result.Failure::class.java, result).diagnostics.single().code,
+            )
         }
     }
 
