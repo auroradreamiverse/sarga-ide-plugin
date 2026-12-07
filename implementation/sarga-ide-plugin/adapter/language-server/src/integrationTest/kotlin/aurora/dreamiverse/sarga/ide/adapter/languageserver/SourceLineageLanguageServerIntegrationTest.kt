@@ -110,6 +110,18 @@ class SourceLineageLanguageServerIntegrationTest {
                         it.relation == PipelineSourceRelation.DEFINITION
                 },
             )
+
+            val results = ProjectViewQuery(graph.workspace, target, source = saved)
+            val owned = value(server.projectResults(results))
+            val direct = value(server.artefacts(ArtefactQuery(target, null, null, null, source = saved)))
+            assertEquals(direct.items, owned.items)
+            assertTrue(owned.targetDiagnostics.isEmpty())
+            val staleSource = saved.copy(contentDigest = "0".repeat(64))
+            assertRefused("actions.source-stale", server.projectResults(results.copy(source = staleSource)))
+            assertRefused("project.view-cursor", server.projectResults(results.copy(cursor = "foreign-view")))
+            val previousTarget = target.copy(graphFingerprint = "earlier-course-graph")
+            assertRefused("workspace.target", server.projectResults(results.copy(target = previousTarget)))
+            assertRefused("project.view-filter", server.projectStoryboards(results))
         }
     }
 

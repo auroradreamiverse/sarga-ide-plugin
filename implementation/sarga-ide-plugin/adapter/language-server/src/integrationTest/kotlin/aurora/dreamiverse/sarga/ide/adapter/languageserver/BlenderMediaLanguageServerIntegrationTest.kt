@@ -21,24 +21,26 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 @EnabledIfEnvironmentVariable(named = "SARGA_BLENDER_RENDER_PROJECT", matches = ".+")
-@EnabledIfEnvironmentVariable(named = "SARGA_BLENDER_RENDER_SOURCE_RECEIPT", matches = ".+")
-@EnabledIfEnvironmentVariable(named = "SARGA_BLENDER_RENDER_OUTPUT_RECEIPT", matches = ".+")
 @Timeout(BLENDER_MEDIA_WORKFLOW_SECONDS)
 class BlenderMediaLanguageServerIntegrationTest {
     @Test
-    fun keepsTheCurrentSceneRenderOptionsAndSavedFrameHandoffBoundToTheirReceipts() {
-        val root = Path.of(checkNotNull(System.getenv("SARGA_BLENDER_RENDER_PROJECT"))).toRealPath()
-        session { server, _ ->
-            await(server.initialize(initialize(root)))
-            server.initialized(InitializedParams())
-            val project = value(server.openProject(OpenProject(root.toUri())))
-            val target = project.targets.single { it.ref.target == "main" }.ref
+    @EnabledIfEnvironmentVariable(named = "SARGA_BLENDER_RENDER_SOURCE_RECEIPT", matches = ".+")
+    fun keepsTheCurrentSceneRenderOptionsBoundToItsReceipt() {
+        withProject { server, target ->
             val scene =
                 server.receipt(
                     target,
                     "sarga.blender.native-asset-bundle",
                     "SARGA_BLENDER_RENDER_SOURCE_RECEIPT",
                 )
+            assertRenderOptions(server, target, scene)
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_BLENDER_RENDER_OUTPUT_RECEIPT", matches = ".+")
+    fun keepsTheSavedFrameHandoffBoundToItsReceiptAndCurrentTarget() {
+        withProject { server, target ->
             val bundle =
                 server.receipt(
                     target,
@@ -46,7 +48,16 @@ class BlenderMediaLanguageServerIntegrationTest {
                     "SARGA_BLENDER_RENDER_OUTPUT_RECEIPT",
                 )
             assertSavedFrameHandoff(server, target, bundle)
-            assertRenderOptions(server, target, scene)
+        }
+    }
+
+    private fun withProject(exercise: (TestServer, TargetRef) -> Unit) {
+        val root = Path.of(checkNotNull(System.getenv("SARGA_BLENDER_RENDER_PROJECT"))).toRealPath()
+        session { server, _ ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            val project = value(server.openProject(OpenProject(root.toUri())))
+            exercise(server, project.targets.single { it.ref.target == "main" }.ref)
         }
     }
 
@@ -119,6 +130,15 @@ class BlenderMediaLanguageServerIntegrationTest {
             "media.handoff-review",
             server.openReviewedMedia(ReviewedMediaHandoff(incomplete, grant.copy(trusted = true))),
         )
+
+        val older = target.copy(graphFingerprint = "earlier-render-graph")
+        for (ref in listOf(bundle.copy(target = null), bundle.copy(target = older))) {
+            val scoped = selection.copy(source = ref)
+            assertFailure("workspace.target", server.mediaHandoff(scoped))
+            val review = ReviewedMediaHandoff(plan.copy(selection = scoped), grant)
+            assertFailure("workspace.target", server.openReviewedMedia(review))
+        }
+        assertFailure("workspace.target", server.renderOptions(media.copy(target = older)))
     }
 
     private fun assertUnavailableFrameChoices(
@@ -127,7 +147,12 @@ class BlenderMediaLanguageServerIntegrationTest {
         bundle: ArtefactRef,
         frame: SavedMediaFrame,
     ) {
-        for (invalid in listOf(frame.copy(ordinal = -1), frame.copy(profile = ""), frame.copy(product = ""))) {
+        for (invalid in listOf(
+            frame.copy(ordinal = -1),
+            frame.copy(pass = " "),
+            frame.copy(profile = ""),
+            frame.copy(product = ""),
+        )) {
             assertFailure("actions.media-frame", server.actionContext(savedResult(bundle, invalid)))
         }
         assertFailure("actions.media-frame", server.actionContext(savedResult(bundle.copy(receiptId = null), frame)))

@@ -162,7 +162,7 @@ SargaAuthoringRequests: "SargaAuthoringRequests" {
 LspAuthoringEdits: "LspAuthoringEdits" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ context(source, range)": ""
+  "+ context(source, document, range)": ""
   "+ preview(source, document, request)": ""
   "+ actions(source, document, range, only, organizeImports)": ""
   "+ resolveOrganize(source, document, reviewedRevision)": ""

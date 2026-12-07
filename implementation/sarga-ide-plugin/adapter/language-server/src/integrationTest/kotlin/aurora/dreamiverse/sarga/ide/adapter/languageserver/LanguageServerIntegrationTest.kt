@@ -313,6 +313,7 @@ class LanguageServerIntegrationTest {
                 )
             assertStaleExecutionRequests(server, archive)
             assertStaleCreativeAndVerificationRequests(server, archive)
+            assertUnownedRequests(server, archive)
             assertTrue(editor.progress.isEmpty())
             assertFalse(Files.exists(buildDirectory))
             assertEquals(reopened, protocolReply(server.currentProject(reopened.workspace)).value)
@@ -460,6 +461,44 @@ class LanguageServerIntegrationTest {
             assertEquals("workspace.revision", denied.diagnostics.single().code, action)
             assertNull(denied.value, action)
             assertNull(denied.operationId, action)
+        }
+    }
+
+    private fun assertUnownedRequests(
+        server: TestServer,
+        archive: ArtefactRef,
+    ) {
+        val target = checkNotNull(archive.target)
+        val detached = archive.copy(target = null)
+        val grant = ActionGrant(target.workspace, "run", true, target.graphFingerprint, "Review main")
+        val run = RunRef("preview", detached, "local", "main", "recorded-process")
+        val board = detached.copy(format = "storyboard")
+        val action =
+            StoryboardAction(
+                "preview",
+                "reviewed-action",
+                board.identity,
+                "opening",
+                "local",
+                target.target,
+                emptyList(),
+            )
+        val production = StoryboardProductionRequest(board, action, grant)
+        val testRun = TestRunRequest(emptyList(), detached, emptyList(), grant)
+        val replies =
+            listOf(
+                "run again" to server.rerun(WorkflowRequest(Confirmed(run, grant), "unowned-run")),
+                "stop run" to server.stopRun(run),
+                "run board" to server.runStoryboard(WorkflowRequest(Confirmed(board, grant), "unowned-board")),
+                "produce board" to server.produceStoryboard(WorkflowRequest(production)),
+                "run tests" to server.runTests(WorkflowRequest(testRun)),
+                "retained tests" to server.retainedTests(detached),
+            )
+        for ((request, response) in replies) {
+            val denied = protocolReply(response)
+            assertEquals("workspace.target", denied.diagnostics.single().code, request)
+            assertNull(denied.value, request)
+            assertNull(denied.operationId, request)
         }
     }
 

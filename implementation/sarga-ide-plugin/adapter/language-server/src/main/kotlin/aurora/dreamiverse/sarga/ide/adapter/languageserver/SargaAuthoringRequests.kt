@@ -22,7 +22,7 @@ internal class SargaAuthoringRequests(
             if (request.version == document.version &&
                 (request.target == null || request.target == evaluation.source.target)
             ) {
-                reply(documents.authoringEdits.context(evaluation.source, request.range))
+                reply(documents.authoringEdits.context(evaluation.source, document, request.range))
             } else {
                 missing()
             }
