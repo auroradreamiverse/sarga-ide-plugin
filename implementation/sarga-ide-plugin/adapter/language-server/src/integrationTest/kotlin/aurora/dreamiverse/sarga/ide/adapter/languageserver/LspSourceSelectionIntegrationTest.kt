@@ -171,6 +171,46 @@ class LspSourceSelectionIntegrationTest {
     }
 
     @Test
+    fun withdrawsASavedSelectionWhenTheFileChangesAndBindsTheNewDigest() {
+        val file = writeSource()
+        withSources { sources, documents ->
+            val old = checkNotNull(sources.saved(file))
+            val saved = "package scene\nfun keyLight() = 32\n"
+            Files.writeString(file, saved)
+            documents.open(file.toUri(), 4, "package scene\nfun keyLight() = 64\n")
+
+            assertFalse(sources.isCurrent(old))
+            assertNull(sources.current(old.span))
+            val current = checkNotNull(sources.saved(file))
+            assertTrue(sources.isCurrent(current))
+            assertEquals(saved, sources.current(current.span)?.document?.text)
+            assertFalse(old.contentFingerprint() == current.contentFingerprint())
+
+            Files.delete(file)
+            assertFalse(sources.isCurrent(current))
+            assertNull(sources.current(current.span))
+            val local = value(sources.resolve(ActionContextSource(file.toUri(), 4, Range(0, 7))))
+            assertTrue(sources.isCurrent(local))
+        }
+    }
+
+    @Test
+    fun rejectsEditorSelectionsWithoutAnOpenUriAndWithAnEarlierVersion() {
+        val file = writeSource()
+        val current = ActionContextSource(file.toUri(), 5, Range(0, 7))
+        withSources { sources, documents ->
+            val text = Files.readString(file)
+            documents.open(file.toUri(), 5, text)
+            for (selection in listOf(current.copy(uri = null), current.copy(version = 4))) {
+                val failure = sources.resolve(selection) as Result.Failure
+                assertEquals("actions.source-stale", failure.diagnostics.single().code)
+                assertEquals(text, Files.readString(file))
+            }
+            assertEquals(text, value(sources.resolve(current)).document.text)
+        }
+    }
+
+    @Test
     fun pinsSavedEntriesToTheSavedDigestAndLeavesOpenEntriesVersioned() {
         val source = writeSource()
         val text = Files.readString(source)

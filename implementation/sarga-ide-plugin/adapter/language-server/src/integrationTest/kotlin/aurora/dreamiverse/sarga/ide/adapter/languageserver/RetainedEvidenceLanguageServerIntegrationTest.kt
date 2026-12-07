@@ -5,6 +5,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaFrame
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import com.google.gson.JsonParser
 import org.eclipse.lsp4j.InitializedParams
@@ -122,6 +123,21 @@ class RetainedEvidenceLanguageServerIntegrationTest {
                     ?.launch
                     ?.buildFingerprint,
             )
+
+            val frame = SavedMediaFrame("beauty", "sarga.blender.render-tool", 0, "main")
+            val badEvidence =
+                listOf(
+                    ActionEvidenceSelection(result = retained.copy(receiptId = ""), frame = frame),
+                    ActionEvidenceSelection(result = retained, frame = frame.copy(ordinal = -1)),
+                    ActionEvidenceSelection(result = retained, frame = frame.copy(product = "")),
+                )
+            for (evidence in badEvidence) {
+                val subjectWithFrame = ActionContextSubject(evidence = evidence)
+                val denied = await(server.actionContext(ActionContextSelection(subjectWithFrame, opened.workspace)))
+                assertNull(denied.value)
+                assertEquals("actions.media-frame", denied.diagnostics.single().code)
+            }
+            assertEquals(menu, value(server.actionContext(query)))
 
             val earlier = opened.workspace.copy(revision = opened.workspace.revision - 1)
             val stale = await(server.actionContext(query.copy(workspace = earlier)))
