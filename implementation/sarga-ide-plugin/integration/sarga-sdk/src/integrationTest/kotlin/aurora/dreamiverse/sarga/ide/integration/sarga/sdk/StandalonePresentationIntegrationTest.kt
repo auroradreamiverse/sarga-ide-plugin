@@ -15,18 +15,26 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptO
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTickRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.fasterxml.jackson.databind.JsonNode
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.awt.image.BufferedImage
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.time.Duration
 import java.util.HexFormat
 import javax.imageio.ImageIO
 
@@ -176,6 +184,225 @@ class StandalonePresentationIntegrationTest {
             assertEquals("OWNER_EXPIRED", route.open(selection).failureCode())
             assertEquals("Arrival", route.open(fresh).verified().title)
         }
+    }
+
+    @Test
+    fun readsExactBoardPagesAndTheAuthoredPanelFromTheStandaloneProcess() {
+        val project = workshop()
+        val document = Path.of(project.root).resolve("src/main/storyboards/arrival/storyboard.yaml")
+        Files.writeString(
+            document,
+            Files
+                .readString(document)
+                .replace("panels:", "groups: [{id: approach, title: Approach, description: Arrival sequence}]\npanels:")
+                .replace("id: wide, image:", "id: wide, group: approach, caption: Wide arrival, image:"),
+        )
+
+        PresentationHost.start(project, application(project)).use { host ->
+            val records = PresentationStoryboardRecords(host.ref)
+            val catalogue = records.catalogue(host.query("storyboards.query", emptyMap()).verified())
+            val summary = catalogue.items.single()
+            val selection = checkNotNull(summary.presentationBoard)
+            assertEquals("workshop/design/arrival/1.0", selection.boardId)
+            assertEquals(document.toUri(), summary.board.uri)
+            val first = host.query("storyboards.query", selection.wire() + ("limit" to 1)).verified()
+            val cursor = checkNotNull(first.storyboardCursor())
+            val second =
+                host
+                    .query(
+                        "storyboards.query",
+                        selection.wire() + mapOf("limit" to 1, "cursor" to cursor),
+                        first.requiredText("revision"),
+                    ).verified()
+            val board = records.board(selection, summary, listOf(first, second))
+            assertEquals(listOf("approach"), board.groups.map { it.id })
+            assertEquals(listOf("wide"), board.groups.single().entries)
+            assertEquals("Arrival sequence", board.groups.single().description)
+            assertEquals("Wide arrival", board.shots.single().title)
+            val exact = checkNotNull(board.presentationBoard)
+            val request = exact.wire() + ("entryId" to "wide")
+            val panel =
+                records.board(
+                    exact.copy(entryId = "wide"),
+                    summary,
+                    listOf(host.query("storyboards.query", request, exact.boardRevision).verified()),
+                )
+            assertEquals("wide", panel.presentationBoard?.entryId)
+            assertNotNull(panel.presentationBoard?.entryRevision)
+            val image =
+                panel.shots
+                    .single()
+                    .media
+                    .single()
+            HttpClient.newHttpClient().use { client ->
+                val response =
+                    client.send(
+                        HttpRequest.newBuilder(image.uri).timeout(Duration.ofSeconds(5)).build(),
+                        HttpResponse.BodyHandlers.ofByteArray(),
+                    )
+                assertEquals(200, response.statusCode())
+                assertArrayEquals(Files.readAllBytes(document.parent.resolve("media/arrival.png")), response.body())
+            }
+            val binding = host.query("storyboards.native.bindings", request, exact.boardRevision).verified()
+            val authored = records.binding(binding.items("items").single().required("boardBinding"))
+            assertEquals(panel.presentationBoard?.entryRevision, authored.entries.single().entryRevision)
+            assertEquals(exact.sourceDigest, authored.document.pin.sha256)
+
+            val stale = host.query("storyboards.query", selection.wire() + mapOf("limit" to 2, "cursor" to cursor))
+            assertEquals("CURSOR_EXPIRED", stale.failureCode())
+            val missing = host.query("storyboards.query", exact.wire() + ("entryId" to "missing"), exact.boardRevision)
+            assertEquals("STORYBOARD_ENTRY_NOT_FOUND", missing.failureCode())
+        }
+    }
+
+    @Test
+    fun observesTheReviewedExportAndReopensItsReceiptThroughTheRealProcess() {
+        val project = workshop()
+        val release = application(project)
+        val output = "build/presentation/animatics/arrival.mp4"
+        val receipt =
+            PresentationHost.start(project, release).use { host ->
+                val records = PresentationStoryboardRecords(host.ref)
+                val summary = records.catalogue(host.query("storyboards.query", emptyMap()).verified()).items.single()
+                val selected = checkNotNull(summary.presentationBoard)
+                val board =
+                    records.board(
+                        selected,
+                        summary,
+                        listOf(host.query("storyboards.query", selected.wire()).verified()),
+                    )
+                val timing = checkNotNull(board.presentationTiming)
+                val timelineReply =
+                    host
+                        .query(
+                            "storyboards.timeline.resolve",
+                            mapOf("selection" to timing.wire()),
+                            timing.timingRevision,
+                        ).verified()
+                val timeline = records.timeline(timing, timelineReply)
+                assertEquals(StoryboardTickRange(0, 18), timeline.range)
+                val exact = timing.board
+                val choice =
+                    mapOf(
+                        "timelineDigest" to timeline.timelineDigest,
+                        "destination" to output,
+                        "window" to timeline.range.wire(),
+                        "encoding" to
+                            mapOf(
+                                "container" to "mp4",
+                                "videoCodec" to "av1",
+                                "width" to 64,
+                                "height" to 64,
+                                "frameRate" to mapOf("numerator" to 24, "denominator" to 1),
+                            ),
+                    )
+                val actions =
+                    host
+                        .query(
+                            "storyboards.actions.list",
+                            exact.wire() + ("exportSelection" to choice),
+                            exact.boardRevision,
+                        ).verified()
+                val plan = actions.items("items").single().required("reviewPlan")
+                assertEquals(output, plan.required("selection").requiredText("destination"))
+                val pin =
+                    mapOf("planId" to plan.requiredText("planId"), "planRevision" to plan.requiredText("planRevision"))
+                val approval = host.query("review.approve", pin).verified()
+                val review = pin + ("authorizationRef" to approval.requiredText("authorizationRef"))
+                val admitted =
+                    host
+                        .query(
+                            "storyboards.produce",
+                            mapOf("actionId" to "export-animatic", "review" to review),
+                            accepted = true,
+                        ).verified()
+                val reference =
+                    listOf("hostKind", "hostGeneration", "operationId", "admittedRevision")
+                        .associateWith(admitted::requiredText)
+                assertEquals(host.ref.hostGeneration, reference["hostGeneration"])
+                val frames = mutableListOf<JsonNode>()
+                val terminal = host.observe(reference, frames::add).verified()
+                assertEquals(reference["operationId"], frames.first().required("operation").requiredText("operationId"))
+                assertTrue(frames.drop(1).all { it.requiredText("type") == "event" })
+                assertTrue(frames.size > 1)
+                assertEquals("ok", terminal.requiredText("status"))
+                records.receipt(terminal.required("result").required("receipt"))
+            }
+        assertEquals(StoryboardReceiptOwner.PRESENTATION, receipt.ownerKind)
+        val file = Path.of(project.root).resolve(output)
+        assertTrue(Files.size(file) > 0)
+        assertEquals(artefactDigest(file), receipt.digest)
+        PresentationHost.start(project, release).use { host ->
+            val pin = mapOf("ownerKind" to "presentation", "receiptId" to receipt.receiptId, "digest" to receipt.digest)
+            val opened = host.query("receipts.open", mapOf("receipt" to pin)).verified()
+            assertEquals(receipt, PresentationStoryboardRecords(host.ref).receipt(opened.required("receipt")))
+            assertEquals("current", opened.requiredText("availability"))
+            assertEquals(
+                "RECEIPT_SCOPE_MISMATCH",
+                host
+                    .query(
+                        "receipts.open",
+                        mapOf("receipt" to pin + ("ownerKind" to "sdk")),
+                    ).failureCode(),
+            )
+        }
+    }
+
+    @Test
+    fun validatesTheTransportAndKeepsTheHostAvailableAfterRejectedRequests() {
+        val project = workshop()
+        val release = application(project)
+        val host = PresentationHost.start(project, release)
+        host.use {
+            assertTrue(host.isAlive)
+            assertEquals(
+                "PRESENTATION_REQUEST_FAILED",
+                host.query("storyboards.query", mapOf("cursor" to "a".repeat(4 * 1024 * 1024))).failureCode(),
+            )
+            val invalidObservation = host.observe(emptyMap()) { error("An invalid operation cannot emit events.") }
+            assertEquals("MALFORMED_REQUEST", invalidObservation.failureCode())
+            assertTrue(
+                host.query("capabilities.list", emptyMap()).verified().items("features").any {
+                    it.asText() == "storyboardDocuments/1"
+                },
+            )
+        }
+        assertFalse(host.isAlive)
+        assertEquals("PRESENTATION_REQUEST_FAILED", host.query("storyboards.query", emptyMap()).failureCode())
+
+        val wrongVersion = release.copy(selection = release.selection.copy(version = "9.0.0"))
+        assertThrows<IllegalArgumentException> { PresentationHost.start(project, wrongVersion).close() }
+    }
+
+    private fun application(workspace: WorkspaceRef): PresentationRelease {
+        val fixture = System.getenv("SARGA_TEST_PRESENTATION_APPLICATION")
+        if (fixture == null) {
+            val installation = PresentationInstallation()
+            val release =
+                when (val pin = installation.selection(workspace)) {
+                    is Result.Success -> installation.discover(pin.value)
+                    is Result.Failure -> pin
+                }
+            assumeTrue(
+                release !is Result.Failure || release.diagnostics.none { it.code == "PRESENTATION_PIN_NOT_INSTALLED" },
+                "A standalone Presentation application is required for process checks.",
+            )
+            return release.verified()
+        }
+        // The application fixture is verified against its signed inventory before running this task.
+        // Direct process checks do not exercise setup or write a Presentation installation receipt.
+        val root = Path.of(fixture).toRealPath()
+        val manifest = root.parent.resolve("presentation-manifest.json")
+        val version = sdkIdeJson.readTree(manifest.toFile()).requiredText("version")
+        val digest = artefactDigest(manifest)
+        val jars =
+            Files.list(root.resolve("lib")).use { entries ->
+                entries.filter { it.fileName.toString().endsWith(".jar") }.sorted().toList()
+            }
+        assertTrue(jars.any { it.fileName.toString() == "sarga-presentation-core-$version.jar" })
+        val executable = if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java"
+        val java = Path.of(System.getProperty("java.home"), "bin", executable)
+        return PresentationRelease(PresentationSelection(version, digest), java, jars)
     }
 
     private fun boards(route: PresentationStoryboardAccess, project: WorkspaceRef) =

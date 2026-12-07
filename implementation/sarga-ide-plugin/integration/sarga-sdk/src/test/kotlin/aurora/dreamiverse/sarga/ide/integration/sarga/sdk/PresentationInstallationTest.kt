@@ -8,6 +8,9 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -121,6 +124,110 @@ class PresentationInstallationTest {
         assertThrows<IllegalArgumentException> { installer().selection(workspace) }
     }
 
+    @ParameterizedTest
+    @CsvSource(
+        "macos-arm64,Library/Application Support/Sarga/Presentation",
+        "linux-x64,.local/share/sarga/presentation",
+        "windows-x64,AppData/Local/Sarga/Presentation",
+    )
+    fun readsTheActivePinFromTheDefaultHostStore(
+        host: String,
+        relative: String,
+    ) {
+        val home = temp.toRealPath()
+        val active = PresentationSelection("1.2.0", "a".repeat(64))
+        write(home.resolve(relative).resolve("active.json"), selection(active))
+
+        val installation = PresentationInstallation(emptyMap(), home, host)
+        assertEquals(active, installation.selection(workspace()).presentationValue())
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "linux-x64,XDG_DATA_HOME,sarga/presentation",
+        "windows-x64,LOCALAPPDATA,Sarga/Presentation",
+    )
+    fun respectsTheHostDataDirectory(
+        host: String,
+        variable: String,
+        relative: String,
+    ) {
+        val data = temp.toRealPath().resolve("editor-data")
+        val active = PresentationSelection("1.2.0", "b".repeat(64))
+        write(data.resolve(relative).resolve("active.json"), selection(active))
+
+        val installation = PresentationInstallation(mapOf(variable to data.toString()), temp, host)
+        assertEquals(active, installation.selection(workspace()).presentationValue())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["relative/store", "workspace/../stores"])
+    fun requiresAnExplicitStoreToBeAbsoluteAndCanonical(relative: String) {
+        val path = if (".." in relative) temp.toRealPath().resolve(relative).toString() else relative
+        val installation = PresentationInstallation(mapOf("SARGA_PRESENTATION_HOME" to path), temp, "linux-x64")
+
+        val failure = assertThrows<IllegalArgumentException> { installation.selection(workspace()) }
+
+        assertEquals("The Presentation store must be absolute and canonical.", failure.message)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["schemaVersion", "pluginId", "version", "manifestSha256", "extra"])
+    fun rejectsInvalidLockFieldsBeforeTryingTheActiveStore(field: String) {
+        val active = PresentationSelection("1.2.0", "a".repeat(64))
+        write(store().resolve("active.json"), selection(active))
+        val project = workspace()
+        val lock = Path.of(project.root).resolve("gradle/presentation.lock.json")
+        val invalid = selection(active).toMutableMap()
+        invalid[field] =
+            when (field) {
+                "schemaVersion" -> 0
+                "pluginId" -> "other.plugin"
+                "version" -> ""
+                "manifestSha256" -> "ABC"
+                else -> true
+            }
+        write(lock, invalid)
+
+        assertThrows<IllegalArgumentException> { installer().selection(project) }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["schemaVersion", "version", "manifestSha256", "host", "publisherFingerprint", "files"])
+    fun rejectsAReceiptForADifferentReleaseOrHost(field: String) {
+        val pin = provision("1.2.0")
+        val receipt = store().resolve("releases/${pin.version}/${pin.manifestDigest}/presentation-install.json")
+        val invalid = sdkIdeJson.readTree(receipt.toFile()) as ObjectNode
+        when (field) {
+            "schemaVersion" -> invalid.put(field, 2)
+            "files" -> invalid.putArray(field)
+            else -> invalid.put(field, "different")
+        }
+        write(receipt, invalid)
+
+        assertThrows<IllegalArgumentException> { installer().discover(pin) }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["core", "adapters", "contracts"])
+    fun rejectsAnApplicationMissingEachRequiredModule(module: String) {
+        val pin = provision("1.2.0", omitted = module)
+
+        val failure = assertThrows<IllegalArgumentException> { installer().discover(pin) }
+
+        assertEquals("The retained Presentation application is incomplete.", failure.message)
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = [17, 100])
+    fun rejectsAnIncompatibleJavaMajor(javaMajor: Int) {
+        val pin = provision("1.2.0", javaMajor = javaMajor)
+
+        val failure = assertThrows<IllegalArgumentException> { installer().discover(pin) }
+
+        assertEquals("The Presentation manifest must declare a compatible Java runtime.", failure.message)
+    }
+
     private fun workspace(): WorkspaceRef = Files.createDirectory(temp.resolve("workspace")).let {
         WorkspaceRef("course", it.toUri(), 1)
     }
@@ -135,14 +242,18 @@ class PresentationInstallationTest {
         "version" to pin.version, "manifestSha256" to pin.manifestDigest,
     )
 
-    private fun provision(version: String): PresentationSelection {
+    private fun provision(
+        version: String,
+        omitted: String? = null,
+        javaMajor: Int = 21,
+    ): PresentationSelection {
         val host = "linux-x64"
-        val names = listOf("core", "adapters", "contracts").associate { module ->
+        val names = (listOf("core", "adapters", "contracts") - listOfNotNull(omitted)).associate { module ->
             "application/lib/sarga-presentation-$module-$version.jar" to "$module:$version".encodeToByteArray()
         }
         val manifest = sdkIdeJson.writeValueAsBytes(mapOf(
             "schemaVersion" to 1, "kind" to "presentation-bundle", "pluginId" to "aurora.dreamiverse.sarga.presentation",
-            "version" to version, "javaMajor" to 21, "publisherFingerprint" to "A".repeat(40),
+            "version" to version, "javaMajor" to javaMajor, "publisherFingerprint" to "A".repeat(40),
             "hosts" to mapOf(host to emptyMap<String, String>()),
             "files" to names.mapKeys { "hosts/$host/${it.key}" }.mapValues { pin(it.value) },
         ))
