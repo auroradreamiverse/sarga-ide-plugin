@@ -22,6 +22,7 @@ SargaLspClientDescriptor: "SargaLspClientDescriptor" {
   "+ createCommandLine()": ""
   "+ createInitializeParams()": ""
   "+ workspaceRoots": ""
+  "+ lspServerListener": ""
 }
 
 SargaLspClient: "SargaLspClient" {
@@ -37,6 +38,7 @@ IntellijAdapter: "IntellijAdapter" {
   "+ projectChanged(change)": ""
   "+ projectFor(file) → ProjectChange?": ""
   "+ observeProjectRoots()": ""
+  "+ refreshProjectRoots()": ""
   "+ descriptor()": ""
   "- applyProjectRoots()": ""
 }
@@ -97,7 +99,7 @@ ScopeColor: "ScopeColor" {
 
 SargaProjectStartup -> IntellijAdapter: "starts workspace discovery on project open"
 IntellijSourceFeatures -> IntellijAdapter: "starts the same client when a Sarga file opens"
-IntellijAdapter -> SargaLspClientDescriptor: "passes stable client scope and discovered IDE roots"
+IntellijAdapter -> SargaLspClientDescriptor: "passes IDE roots and refreshes them after initialization"
 SargaLspClientDescriptor -> SargaLspClient: "creates"
 SargaLspClient -> IntellijAdapter: "updates"
 IntellijAdapter -> SargaEditorHighlighterProvider: "refreshes mapped project files"

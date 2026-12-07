@@ -10,6 +10,7 @@ import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.lsp.api.LspClientManager
 import com.intellij.platform.lsp.api.LspServerState
+import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import java.nio.file.Files
@@ -72,6 +73,52 @@ internal class IntellijProjectStartupTest : IntellijSdkPlatformTestCase() {
         } finally {
             removeRoot(java.root)
             removeRoot(kotlin.root)
+            scratch.toFile().deleteRecursively()
+        }
+    }
+
+    fun testReinitializedServerSynchronizesExistingRootsWithoutAnEditorOrAnotherRootsEvent() {
+        val scratch = Files.createTempDirectory("sarga-intellij-reconnect-").toRealPath()
+        val authored = declaredProject(scratch.resolve("scene"), SourceDialect.KOTLIN)
+        val adapter = project.service<IntellijAdapter>()
+        val manager = LspClientManager.getInstance(project)
+        val provider = IntellijSourceFeatures::class.java
+
+        ModuleRootModificationUtil.addContentRoot(module, authored.root)
+        try {
+            interact { SargaProjectStartup().execute(project) }
+            val first = awaitSnapshot(authored.source, SourceDialect.KOTLIN)
+            manager.stopClients(provider)
+            interact {
+                withTimeout(20_000) {
+                    while (manager.getClients(provider).any {
+                            it.state == LspServerState.Running || it.state == LspServerState.Initializing
+                        }
+                    ) {
+                        delay(25)
+                    }
+                }
+            }
+
+            adapter.projectChanged(ProjectChange(first.workspace.root, null, false))
+            UIUtil.dispatchAllInvocationEvents()
+            assertNull(adapter.projectFor(authored.source))
+
+            val staleDescriptor = SargaLspClientDescriptor(project, emptySet())
+            manager.ensureClientStarted(provider, staleDescriptor)
+            val reconnected = awaitSnapshot(authored.source, SourceDialect.KOTLIN)
+            val running = manager.getClients(provider).single { it.state == LspServerState.Running }
+            assertSame(staleDescriptor, running.descriptor)
+            assertEquals(first.workspace.root, reconnected.workspace.root)
+            assertEquals(
+                "main",
+                reconnected.targets
+                    .single()
+                    .ref.target,
+            )
+            assertEmpty(FileEditorManager.getInstance(project).openFiles.toList())
+        } finally {
+            removeRoot(authored.root)
             scratch.toFile().deleteRecursively()
         }
     }

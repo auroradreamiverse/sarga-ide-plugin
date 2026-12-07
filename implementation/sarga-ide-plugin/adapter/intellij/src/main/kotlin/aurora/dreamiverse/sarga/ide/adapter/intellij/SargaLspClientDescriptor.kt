@@ -9,6 +9,7 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.lsp.api.Lsp4jServer
 import com.intellij.platform.lsp.api.LspClientDescriptor
 import com.intellij.platform.lsp.api.LspServer
+import com.intellij.platform.lsp.api.LspServerListener
 import com.intellij.platform.lsp.api.LspServerNotificationsHandler
 import com.intellij.platform.lsp.api.customization.LspCodeActionsSupport
 import com.intellij.platform.lsp.api.customization.LspCustomization
@@ -18,6 +19,7 @@ import com.intellij.platform.lsp.api.customization.LspRenameDisabled
 import com.intellij.util.SystemProperties
 import org.eclipse.lsp4j.CodeAction
 import org.eclipse.lsp4j.CodeActionKind
+import org.eclipse.lsp4j.InitializeResult
 import java.nio.file.Path
 
 internal class SargaLspClientDescriptor(
@@ -26,6 +28,13 @@ internal class SargaLspClientDescriptor(
 ) : LspClientDescriptor(project, "Sarga") {
     override val lsp4jServerClass: Class<out Lsp4jServer> = SargaRuntimeServer::class.java
     override val lspCustomization: LspCustomization = SargaLspCustomization()
+
+    override val lspServerListener =
+        object : LspServerListener {
+            override fun serverInitialized(result: InitializeResult) {
+                project.service<IntellijAdapter>().refreshProjectRoots()
+            }
+        }
 
     override fun createLsp4jClient(handler: LspServerNotificationsHandler) =
         SargaLspClient(handler, project.service(), project.service())

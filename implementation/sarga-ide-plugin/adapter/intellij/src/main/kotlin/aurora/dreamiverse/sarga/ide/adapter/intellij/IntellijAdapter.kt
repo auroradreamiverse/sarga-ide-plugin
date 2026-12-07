@@ -19,7 +19,6 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.lsp.api.LspClient
 import com.intellij.platform.lsp.api.LspClientManager
-import com.intellij.platform.lsp.api.LspClientManagerListener
 import com.intellij.platform.lsp.api.LspServerState
 import org.eclipse.lsp4j.DidChangeWorkspaceFoldersParams
 import org.eclipse.lsp4j.WorkspaceFolder
@@ -56,24 +55,11 @@ internal class IntellijAdapter(
                     override fun rootsChanged(event: ModuleRootEvent) = refreshProjectRoots()
                 },
             )
-            LspClientManager.getInstance(project).addListener(
-                object : LspClientManagerListener {
-                    override fun serverStateChanged(lspClient: LspClient) {
-                        if (lspClient.providerClass == IntellijSourceFeatures::class.java &&
-                            lspClient.state == LspServerState.Running
-                        ) {
-                            refreshProjectRoots()
-                        }
-                    }
-                },
-                this,
-                false,
-            )
             applyProjectRoots()
         }
     }
 
-    private fun refreshProjectRoots() {
+    fun refreshProjectRoots() {
         ApplicationManager.getApplication().invokeLater {
             if (!project.isDisposed && observing) applyProjectRoots()
         }

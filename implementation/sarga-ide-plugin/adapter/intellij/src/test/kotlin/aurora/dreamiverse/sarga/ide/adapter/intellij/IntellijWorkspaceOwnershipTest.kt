@@ -123,29 +123,25 @@ internal class IntellijWorkspaceOwnershipTest : IntellijSdkPlatformTestCase() {
     fun testRemovingAContentRootDropsItsSnapshotAndItsLateServerNotifications() =
         withRoots { fixture ->
             val nested = requireFile(fixture.nested)
+            val source = requireFile(fixture.nestedFile)
+            publishDeclarations(fixture.nested, SourceDialect.JAVA)
             adapter.observeProjectRoots()
             UIUtil.dispatchAllInvocationEvents()
             ModuleRootModificationUtil.addContentRoot(module, nested)
-            UIUtil.dispatchAllInvocationEvents()
+            awaitDiscovery { adapter.dialect(source) == SourceDialect.JAVA }
+            val published = checkNotNull(adapter.projectFor(source)?.project)
+            assertEquals(fixture.nested.toUri(), published.workspace.root)
             assertTrue(adapter.descriptor().workspaceRoots.contains(fixture.nested))
-            adapter.projectChanged(
-                ProjectChange(fixture.nestedModel.workspace.root, fixture.nestedModel, false),
-                fromLanguageServer = true,
-            )
-            UIUtil.dispatchAllInvocationEvents()
-            assertEquals(fixture.nestedModel, adapter.projectFor(requireFile(fixture.nestedFile))?.project)
-            ModuleRootModificationUtil.updateModel(module) { model ->
-                model.contentEntries.firstOrNull { it.file == nested }?.let(model::removeContentEntry)
-            }
-            UIUtil.dispatchAllInvocationEvents()
+
+            dropContentRoot(nested)
+            awaitDiscovery { adapter.projectFor(source) == null }
             assertFalse(adapter.descriptor().workspaceRoots.contains(fixture.nested))
-            assertNull(adapter.projectFor(requireFile(fixture.nestedFile)))
             adapter.projectChanged(
-                ProjectChange(fixture.nestedModel.workspace.root, fixture.nestedModel, false),
+                ProjectChange(published.workspace.root, published, false),
                 fromLanguageServer = true,
             )
             UIUtil.dispatchAllInvocationEvents()
-            assertNull(adapter.projectFor(requireFile(fixture.nestedFile)))
+            assertNull(adapter.projectFor(source))
         }
 
     fun testRemovingAStandalonePresentationRootNotifiesTheProjectInventory() =
