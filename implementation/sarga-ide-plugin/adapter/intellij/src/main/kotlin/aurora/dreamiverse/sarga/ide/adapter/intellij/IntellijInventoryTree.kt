@@ -142,6 +142,7 @@ internal class IntellijInventoryTree(
         val position = projects.keys.count { it.toString() < key.toString() }
         projects[key] = project
         model.insertNodeInto(project, root, position)
+        tree.expandPath(TreePath(root.path))
     }
 
     private fun load(node: DefaultMutableTreeNode) {

@@ -165,6 +165,13 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
             assertEquals(1, section.childCount)
         }
 
+    fun testFirstDiscoveredProjectIsVisibleInTheInitiallyEmptyProjectsTree() =
+        withInventory { fixture ->
+            val project = fixture.awaitProject()
+            val path = TreePath(project.path)
+            assertTrue(fixture.tree.getRowForPath(path) >= 0)
+        }
+
     fun testToolWindowRegistersASingleNewProjectTreeWithItsNormalDisposalAndNativeContext() =
         withEvidenceWindow { window ->
             val previous = window.contentManager.contents.toList()
