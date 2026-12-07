@@ -14,9 +14,9 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.assertInstanceOf
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertInstanceOf
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
@@ -166,6 +166,28 @@ class SdkResolvedPipelineTest {
 
         assertEquals(diagnostic, runFailure(selected) { change != "source revision" })
         assertEquals(if (change == "unavailable receipt") 2L else 1L, replay.requestCount())
+    }
+
+    @Test
+    fun cancelsReviewBeforeSubmittingAStageToTheSdk() {
+        replay.respond(GRAPH, reviewedRunPage())
+        val revision = sdkIdeText(page, "graphRevision")
+        val selected = request.copy(stageId = "build-camera/materialize", graphRevision = revision)
+        val operation =
+            replay.pauseReply(0).use {
+                SdkOperation<PipelineRun>("pipeline") {
+                    resolved.run(replay.scope, selected, this) { true }
+                }.also { running ->
+                    replay.awaitRequest(0)
+                    assertTrue(running.cancel() is Result.Success)
+                }
+            }
+
+        val terminal = operation.events().use { it.toList().last() }
+        assertEquals(OperationPhase.CANCELLED, terminal.phase)
+        assertEquals(SDK_CANCELLED_CODE, (terminal.terminal as Result.Failure).diagnostics.single().code)
+        assertTrue(terminal.outputs.isEmpty())
+        assertEquals(1L, replay.requestCount())
     }
 
     @Test
