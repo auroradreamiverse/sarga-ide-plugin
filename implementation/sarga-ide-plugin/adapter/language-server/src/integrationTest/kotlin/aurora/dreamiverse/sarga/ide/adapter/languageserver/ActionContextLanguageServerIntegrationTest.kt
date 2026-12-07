@@ -302,7 +302,7 @@ class ActionContextLanguageServerIntegrationTest {
             val target = snapshot.targets.single { it.ref.target == "main" }.ref
             val documents = server.textDocumentService
             documents.didOpen(DidOpenTextDocumentParams(TextDocumentItem(resource.toString(), "sarga-kotlin", 1, text)))
-            editor.diagnostics.next()
+            editor.diagnostics.next(CONTEXT_TIMEOUT)
 
             val source = ActionContextSource(resource, 1, Range(0, 0))
             val request = ActionContextSelection(ActionContextSubject(source = source), snapshot.workspace)

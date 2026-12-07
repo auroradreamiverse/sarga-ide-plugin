@@ -32,7 +32,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAQLQAADJECAIAAABOiSXoAAAALWV
 |Shared Client, Service, and Integration modules
 
 |`SargaLanguageServer`
-|Implements LSP lifecycle and declares the capabilities backed by the installed SDK and negotiated editor client.
+|Implements LSP lifecycle and declares the capabilities backed by the installed SDK and negotiated editor client. Shutdown cancels workflows and closes workspace SDK sessions before clearing document evaluations. Document notifications stop as soon as shutdown begins.
 |`initialize(params)` +
 `initialized(params)` +
 `getTextDocumentService()` +
