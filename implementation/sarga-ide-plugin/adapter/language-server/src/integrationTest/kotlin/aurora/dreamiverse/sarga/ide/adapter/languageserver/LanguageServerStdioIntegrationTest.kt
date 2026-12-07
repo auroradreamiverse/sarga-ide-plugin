@@ -1,6 +1,8 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import com.google.gson.Gson
+import com.google.gson.JsonParser
 import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.InitializedParams
 import org.eclipse.lsp4j.jsonrpc.Launcher
@@ -56,7 +58,20 @@ class LanguageServerStdioIntegrationTest {
         val editor = Editor()
 
         runServer(expectedExit = 0, editor = editor) { server ->
-            server.initialize(initialize(repo)).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val initialized = server.initialize(initialize(repo)).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val capabilities = Gson().toJsonTree(initialized.capabilities.experimental).asJsonObject
+            val catalogues = capabilities.getAsJsonObject("catalogues").asMap().mapValues { it.value.asString }
+            val manifest =
+                checkNotNull(javaClass.getResourceAsStream("/catalogue/catalogue-manifest.json")).bufferedReader().use {
+                    JsonParser.parseReader(it).asJsonObject.getAsJsonObject("dialects")
+                }
+            val expected =
+                SourceDialect.entries.associate {
+                    it.id to
+                        manifest.getAsJsonObject(it.id).get("sha256").asString
+                }
+            assertEquals(expected, catalogues)
+
             server.initialized(InitializedParams())
             val projects = List(2) { checkNotNull(editor.changes.next().project) }.associateBy { it.workspace.root }
             assertEquals(SourceDialect.KOTLIN, projects.getValue(animation.toUri()).dialect)

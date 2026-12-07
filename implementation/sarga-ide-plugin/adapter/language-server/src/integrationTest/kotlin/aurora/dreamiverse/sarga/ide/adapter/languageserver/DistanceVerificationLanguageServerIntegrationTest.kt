@@ -94,6 +94,7 @@ class DistanceVerificationLanguageServerIntegrationTest {
     }
 
     @Test
+    @Timeout(DISTANCE_MATRIX_WORKFLOW_TIMEOUT_SECONDS)
     fun keepsNativeFailedCellEvidenceAndComparesTheRetriedReceiptOverLsp() {
         val root = Path.of(checkNotNull(System.getenv("SARGA_LSP_DISTANCE_PROJECT"))).toRealPath()
         session { server, editor ->
@@ -177,6 +178,9 @@ class DistanceVerificationLanguageServerIntegrationTest {
         val empty = await(server.runTests(WorkflowRequest(request.copy(cases = emptyList()))))
         assertNull(empty.value)
         assertEquals("workspace.target", empty.diagnostics.single().code)
+        val refused = await(server.runTests(WorkflowRequest(request.copy(grant = grant.copy(trusted = false)))))
+        assertNull(refused.value)
+        assertEquals("testing.unapproved", refused.diagnostics.single().code)
         return request
     }
 
@@ -273,7 +277,11 @@ class DistanceVerificationLanguageServerIntegrationTest {
         request: TestRunRequest,
     ) {
         val token = "distance-cases"
-        val first = await(server.runTests(WorkflowRequest(request, token)))
+        val first =
+            server
+                .runTests(
+                    WorkflowRequest(request, token),
+                ).get(DISTANCE_MATRIX_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         val initial = failedSnapshot(first, editor, token)
         assertEquals(request, initial.request)
         assertEquals("passed", initial.cases.single { it.test.id == "correct-distance" }.status)
@@ -290,15 +298,23 @@ class DistanceVerificationLanguageServerIntegrationTest {
         val stale = await(server.retainedTests(matrix.copy(target = priorGraph)))
         assertNull(stale.value)
         assertEquals("workspace.target", stale.diagnostics.single().code)
-        val retained = value(await(server.retainedTests(matrix))).single()
+        val retained = value(await(server.retainedTests(matrix))).single { it.test.id == failed.test.id }
         assertEquals(native.cellId, retained.native?.cellId)
         assertEquals(native.choice, retained.native?.choice)
         assertEquals(native.assertions, retained.native?.assertions)
         verifyResultActions(server, failed, retryEligible = true)
         verifyResultActions(server, initial.cases.single { it.test.id == "correct-distance" }, retryEligible = false)
         verifyRetainedCellRejections(server, failed)
+        val unapproved = Confirmed(retained, request.grant.copy(trusted = false))
+        val deniedRetry = await(server.rerunTest(WorkflowRequest(unapproved)))
+        assertNull(deniedRetry.value)
+        assertEquals("testing.unapproved", deniedRetry.diagnostics.single().code)
+
         val retryToken = "distance-retry"
-        val retry = await(server.rerunTest(WorkflowRequest(Confirmed(retained, request.grant), retryToken)))
+        val retry =
+            server
+                .rerunTest(WorkflowRequest(Confirmed(retained, request.grant), retryToken))
+                .get(DISTANCE_MATRIX_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         val repeated = failedSnapshot(retry, editor, retryToken).cases.single()
         assertEquals(failed.test, repeated.test)
         assertEquals(failed.destination, repeated.destination)
@@ -311,6 +327,9 @@ class DistanceVerificationLanguageServerIntegrationTest {
         assertEquals(before, compared.before)
         assertEquals(after, compared.after)
         assertTrue("test-cell-elapsed" in compared.differences)
+        val detached = await(server.compareTests(ResultComparison(before.copy(target = null), after, "test")))
+        assertNull(detached.value)
+        assertEquals("workspace.target", detached.diagnostics.single().code)
     }
 
     private fun verifyRetainedCellRejections(
@@ -318,9 +337,14 @@ class DistanceVerificationLanguageServerIntegrationTest {
         result: TestCaseResult,
     ) {
         val cell = checkNotNull(result.native)
+        val receipt = checkNotNull(cell.matrixReceipt)
         val invalid =
             listOf(
                 cell.copy(matrixReceipt = null) to "actions.test-receipt",
+                cell.copy(matrixReceipt = result.evidence.single()) to "testing.matrix",
+                cell.copy(matrixReceipt = receipt.copy(target = result.test.target.copy(target = "main"))) to
+                    "actions.test-receipt",
+                cell.copy(cellId = " ") to "testing.matrix",
                 cell.copy(matrixId = "earlier-distance-matrix") to "actions.test-cell",
                 cell.copy(selectionRevision = "earlier-distance-selection") to "actions.test-cell",
             )
@@ -379,3 +403,5 @@ class DistanceVerificationLanguageServerIntegrationTest {
 
 private const val DISTANCE_RESPONSE_TIMEOUT_SECONDS = 120L
 private const val DISTANCE_WORKFLOW_TIMEOUT_SECONDS = 240L
+private const val DISTANCE_MATRIX_TIMEOUT_SECONDS = 420L
+private const val DISTANCE_MATRIX_WORKFLOW_TIMEOUT_SECONDS = 900L

@@ -106,24 +106,19 @@ class NativeEntrySourceLanguageServerIntegrationTest {
 
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
-    fun doesNotOfferANativeSourceEntryFromAnInvalidCatalogue() {
+    fun withholdsNativeSourceActionsForASavedSourceWithAnInvalidCatalogue() {
         val project = copyPublishedCourse()
         editNativeActions(project) { it.add(it[0].deepCopy()) }
         val file = project.resolve("src/main/sarga/example/Course.sarga")
         val authored = Files.readString(file)
-        val point = authored.indexOf("val calls").also { check(it >= 0) } + "val ".length
-        session { server, editor ->
+        session { server, _ ->
             await(server.initialize(initialize(project)))
             server.initialized(InitializedParams())
             val opened = value(server.openProject(OpenProject(project.toUri())))
             val target = opened.targets.single { it.ref.target == "course" }.ref
             val rejected = await(server.buildActions(target))
             assertNull(rejected.value)
-            val item = TextDocumentItem(file.toUri().toString(), "sarga-kotlin", 1, authored)
-            server.textDocumentService.didOpen(DidOpenTextDocumentParams(item))
-            assertEquals(1, editor.diagnostics.next().version)
-            val context = ActionContextSource(file.toUri(), 1, Range(point, point))
-            val selection = ActionContextSelection(ActionContextSubject(source = context), opened.workspace)
+            val selection = ActionContextSelection(ActionContextSubject(resource = file.toUri()), opened.workspace)
             val menu = value(server.actionContext(selection))
             val owning =
                 menu.actions
