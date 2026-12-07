@@ -13,6 +13,7 @@ import { CancellationToken, CancellationTokenSource, createMessageConnection, ty
 import { URI } from "vscode-uri";
 import type { CallHierarchyIncomingCall, CallHierarchyItem, Position, Range, WorkspaceEdit } from "vscode-languageclient/node";
 import type { ActionContextResult, ActionContextSelection, ActionSource, PreparedActionContext, SourceEditContext, SourceEditSelection } from "../src/ActionContextProtocol";
+import type { PresentationWorkspaceSnapshot } from "../src/CreativeProtocol";
 import { ProjectTreeInventory } from "../src/ProjectTreeInventory";
 import { pinRunSource, runEntries, sourceDigest } from "../src/RunEntrySelections";
 import type { ActionGrant, BuildAction, Diagnostic, ProjectSnapshot, ScaffoldPlan, ScaffoldRequest, ScaffoldStarter, ScaffoldStarterQuery, TargetRef } from "../src/SargaProtocol";
@@ -70,6 +71,28 @@ after(async () => {
         connection?.dispose();
         if (sandbox) await rm(sandbox, { recursive: true, force: true });
     }
+});
+
+test("discovers an independent Presentation workspace and passes its pin diagnostic through the adapter client", async () => {
+    const root = join(sandbox, "Standalone Presentation");
+    const lockDirectory = join(root, "gradle");
+    await mkdir(lockDirectory, { recursive: true });
+    const digest = "f".repeat(64);
+    await writeFile(join(lockDirectory, "presentation.lock.json"), JSON.stringify({
+        schemaVersion: 1, pluginId: "aurora.dreamiverse.sarga.presentation", version: "98.3.0", manifestSha256: digest,
+    }));
+    const selected = await requestWorkflow<PresentationWorkspaceSnapshot>(
+        connection, "sarga/project/openPresentation", { root: uri(root) }, ignoreDiagnostics,
+    );
+    assert.equal(selected.workspace.root, uri(root));
+    assert.deepEqual(selected.installation, { version: "98.3.0", manifestDigest: digest, available: false });
+    const actions = await requestWorkflow<ActionContextResult>(connection, "sarga/actions/context",
+        { workspace: selected.workspace, subject: { resource: uri(root) } }, ignoreDiagnostics);
+    const gallery = actions.actions.find(action => action.id === "storyboard.gallery");
+    assert.deepEqual(gallery?.candidates[0]?.workflow?.presentationWorkspace, selected.workspace);
+    await assert.rejects(requestWorkflow(connection, "sarga/storyboards/project",
+        { workspace: selected.workspace }, ignoreDiagnostics), /PRESENTATION_PIN_NOT_INSTALLED/u);
+    await assert.rejects(access(join(root, ".gradle")), { code: "ENOENT" });
 });
 
 test("opens Kotlin and Java project folders with a single named request parameter", async () => {

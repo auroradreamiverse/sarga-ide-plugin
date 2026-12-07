@@ -5,6 +5,7 @@ import type {
 import type {
     AssetRecipe, DeliveryChannel, DeliveryPlan, MediaHandoffPlan, MediaRequest, MediaView, PipelineEntry,
     PipelineGraph, SavedMediaFrame, StoryboardAction,
+    PresentationBoardRef,
 } from "./CreativeProtocol";
 import type { ArtefactQuery } from "./SavedArtefacts";
 
@@ -164,6 +165,8 @@ interface ContextualWorkflowChoice {
     readonly capture?: RuntimeCaptureOption;
     readonly sourceReceipts?: ArtefactQuery & { readonly source: SourceSpan };
     readonly sourcePipelines?: { readonly target: TargetRef; readonly source: SourceSpan; readonly cursor?: string };
+    readonly presentationWorkspace?: WorkspaceRef;
+    readonly presentationBoard?: PresentationBoardRef;
 }
 
 export interface ContextualRunResults {

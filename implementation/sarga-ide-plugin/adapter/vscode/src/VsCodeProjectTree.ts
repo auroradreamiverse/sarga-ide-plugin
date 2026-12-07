@@ -61,11 +61,14 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         if (!record) return [];
         const { change } = record;
         const project = change.project;
+        const presentation = change.presentation ?? project?.presentation;
         switch (item.kind) {
             case "project": {
                 const modules = project ? this.modules(project) : [];
                 const problems = change.diagnostics.map(diagnostic => this.notice(item, diagnostic.message, diagnostic.code));
-                return modules.length || problems.length ? [...modules, ...problems] : [this.notice(item, "No declared modules or targets")];
+                const storyboards = presentation ? [this.presentationGallery(item)] : [];
+                const entries = [...storyboards, ...modules, ...problems];
+                return entries.length ? entries : [this.notice(item, "No declared modules or targets")];
             }
             case "module": {
                 if (!project) return [];
@@ -73,7 +76,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
                 return targets.length ? targets.map(target => this.target(project, target)) : [this.notice(item, "No declared targets")];
             }
             case "target":
-                return this.categories(item);
+                return this.categories(item).filter(child => !presentation || child.selection.section !== "storyboards");
             case "section":
             case "next":
                 return this.contents(item, project);
@@ -96,7 +99,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
 
     private projectChanged(change: ProjectChange): void {
         const previous = this.projects.get(change.root);
-        if (!change.project && !change.diagnostics.length) {
+        if (!change.project && !change.presentation && !change.diagnostics.length) {
             if (this.projects.delete(change.root)) {
                 this.invalidate(change.root);
                 this.changes.fire(undefined);
@@ -107,7 +110,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
             basename(vscode.Uri.parse(change.root).fsPath) || change.root, { root: change.root }, vscode.TreeItemCollapsibleState.Expanded);
         item.resourceUri = vscode.Uri.parse(change.root);
         item.iconPath = new vscode.ThemeIcon("root-folder");
-        item.description = change.project ? dialectLabel(change.project.dialect) : "Project unavailable";
+        item.description = change.project ? dialectLabel(change.project.dialect) : change.presentation ? "Presentation" : "Project unavailable";
         item.tooltip = change.root;
         this.projects.set(change.root, { change, item });
         this.invalidate(change.root);
@@ -197,6 +200,16 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         const item = new ProjectTreeItem("notice", treeId(parent.id, code, message), message, parent.selection);
         item.iconPath = new vscode.ThemeIcon("info");
         item.tooltip = [code, message].filter(Boolean).join("\n");
+        return item;
+    }
+
+    private presentationGallery(parent: ProjectTreeItem): ProjectTreeItem {
+        const item = new ProjectTreeItem("entry", treeId(parent.id, "presentation"), "View Storyboards", parent.selection);
+        item.contextValue = "sarga.summary";
+        item.iconPath = new vscode.ThemeIcon("preview");
+        item.command = {
+            command: "sarga.openStoryboard", title: "View Storyboards", arguments: [vscode.Uri.parse(parent.selection.root)],
+        };
         return item;
     }
 

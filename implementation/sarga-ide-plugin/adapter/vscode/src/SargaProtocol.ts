@@ -1,4 +1,5 @@
 import type { SourceSpan } from "./ActionContextProtocol";
+import type { PresentationWorkspaceSnapshot } from "./CreativeProtocol";
 
 export interface WorkspaceRef {
     readonly id: string;
@@ -60,6 +61,7 @@ export interface ProjectSnapshot {
     readonly active?: TargetRef;
     readonly problems: readonly Diagnostic[];
     readonly declaredModules?: Readonly<Record<string, string>>;
+    readonly presentation?: PresentationWorkspaceSnapshot;
 }
 
 export interface ProjectChange {
@@ -67,6 +69,7 @@ export interface ProjectChange {
     readonly project?: ProjectSnapshot;
     readonly diagnostics: readonly Diagnostic[];
     readonly needsImport: boolean;
+    readonly presentation?: PresentationWorkspaceSnapshot;
 }
 
 export interface WorkflowReply<T> {

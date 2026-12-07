@@ -5,6 +5,7 @@ import type { ActionContextResult, ActionContextSelection, ContextualActionCandi
 import { isCurrentActionSource } from "../src/ActionSourceSelection";
 import { linkedUnrealAssetPipeline, nativeAssetStages } from "../src/AssetPipeline";
 import type { AssetRecipe, AssetView, PipelineEntry, PipelineGraph, PipelineSlot, StoryboardView } from "../src/CreativeProtocol";
+import { presentationResource } from "../src/CreativeProtocol";
 import { ProjectTreeInventory } from "../src/ProjectTreeInventory";
 import { OperationPhase } from "../src/SargaProtocol";
 import type { ArtefactSummary, BuildAction, Page, RunDestination, RunRef, TargetRef, TestCaseRef, TestCaseResult } from "../src/SargaProtocol";
@@ -38,6 +39,24 @@ const directReimport: AssetRecipe = {
         packagePath: beacon.asset.identity, settingsSchema: "sarga.unreal.asset-import",
     },
 };
+
+test("admits only literal loopback Presentation view grants with an allocated port", () => {
+    const arrival = presentationResource("http://127.0.0.1:49162/presentation/playback/arrival-lease");
+    assert.equal(arrival.origin, "http://127.0.0.1:49162");
+    assert.equal(arrival.pathname, "/presentation/playback/arrival-lease");
+    assert.equal(presentationResource("http://[::1]:49163/media/arrival-frame").origin, "http://[::1]:49163");
+    for (const uri of [
+        "http://127.0.0.1/presentation/playback/arrival-lease",
+        "http://localhost:49162/presentation/playback/arrival-lease",
+        "http://127.0.0.1.example.org:49162/presentation/playback/arrival-lease",
+        "http://2130706433:49162/presentation/playback/arrival-lease",
+        "http://user@127.0.0.1:49162/presentation/playback/arrival-lease",
+        "http://127.0.0.1:49162/presentation/playback/arrival-lease#unexpected",
+        "file:///workspace/build/presentation/animatics/arrival.mp4",
+    ]) {
+        assert.throws(() => presentationResource(uri));
+    }
+});
 
 test("uses a pipeline fallback only for a current native receipt without a direct import recipe", () => {
     assert.equal(linkedUnrealAssetPipeline(beacon), ":beacon-content");

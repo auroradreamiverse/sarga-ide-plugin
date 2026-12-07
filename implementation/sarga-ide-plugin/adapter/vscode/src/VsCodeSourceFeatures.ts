@@ -150,8 +150,9 @@ export class VsCodeSourceFeatures {
         if (uri.scheme !== "file") return;
         const root = await canonical(uri.fsPath);
         if (!includesProject(root, await this.workspace)) return;
-        const previous = this.projects.get(root)?.project?.workspace;
-        const incoming = change.project?.workspace;
+        const record = this.projects.get(root);
+        const previous = record?.project?.workspace ?? record?.presentation?.workspace;
+        const incoming = change.project?.workspace ?? change.presentation?.workspace;
         if (previous && incoming && previous.id === incoming.id && previous.revision > incoming.revision) return;
         if (!incoming && change.diagnostics.length === 0) {
             if (!this.projects.delete(root)) return;

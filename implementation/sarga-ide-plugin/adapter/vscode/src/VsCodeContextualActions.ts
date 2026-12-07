@@ -205,7 +205,8 @@ export class VsCodeContextualActions implements vscode.Disposable {
 function candidatesAtScope(action: ContextualAction, scope: ActionContextScope,
     subject: ActionContextSubject): readonly ContextualActionCandidate[] {
     if (action.diagnostic) return [];
-    if ((action.id === "results.project" || action.id === "storyboard.gallery") &&
+    if ((action.id === "results.project" || action.id === "storyboard.gallery" &&
+        !action.candidates.some(candidate => candidate.workflow?.presentationWorkspace)) &&
         "resource" in subject && scope.workspace?.root === scope.resource) return [];
     if (!isSourceEditorAction(action.id) || action.candidates.length <= 1) return action.candidates;
     return action.candidates.filter(choice => isDeepStrictEqual(choice.target, scope.preferredTarget));
