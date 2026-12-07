@@ -323,6 +323,54 @@ class NativeEntrySourceLanguageServerIntegrationTest {
         }
     }
 
+    @Test
+    fun keepsTheNativeBuildVisibleAndRefreshesDestinationsWhenItsPlanIsRestored() {
+        val published = Path.of(checkNotNull(System.getenv("SARGA_LSP_V9_COURSE_PROJECT"))).toRealPath()
+        val project = sandbox.toRealPath()
+        val projectFiles = listOf("sarga.build.json", "sarga.project.json", "sarga.run.json", "course-artefacts.yaml")
+        for (name in projectFiles) {
+            Files.copy(published.resolve(name), project.resolve(name))
+        }
+        assertTrue(published.resolve("src").toFile().copyRecursively(project.resolve("src").toFile()))
+
+        fun inspect(check: (ContextualActionCandidate) -> Unit) {
+            session { server, _ ->
+                await(server.initialize(initialize(project)))
+                server.initialized(InitializedParams())
+                val opened = value(server.openProject(OpenProject(project.toUri())))
+                val target = opened.targets.single { it.ref.target == "course" }.ref
+                val selection = ActionContextSelection(ActionContextSubject(target = target), opened.workspace)
+                val actions = value(server.actionContext(selection)).actions.associateBy { it.id }
+                val packageChoice =
+                    actions.getValue("game.package").candidates.single { it.buildAction?.id == "unreal-package-course" }
+                val destination = actions.getValue("game.destination").candidates.single()
+                assertEquals(target, packageChoice.target)
+                assertEquals(target, destination.target)
+                assertEquals(
+                    value(server.destinationOptions(RunDestinationQuery(target, role = "editor"))),
+                    listOfNotNull(destination.destination),
+                )
+                val legacy = value(server.destinationOptions(RunDestinationQuery(target, legacyOnly = true)))
+                assertEquals(listOf("local"), legacy.map { it.id })
+                check(destination)
+            }
+        }
+
+        inspect { unavailable ->
+            assertNull(unavailable.destination)
+            assertEquals("actions.prerequisite", unavailable.diagnostic?.code)
+        }
+        val plans = project.resolve("build/plans")
+        assertTrue(published.resolve("build/plans").toFile().copyRecursively(plans.toFile()))
+        inspect { offered ->
+            assertEquals("desktop-packaged", offered.destination?.id)
+            assertEquals("editor", offered.role)
+        }
+        for (name in projectFiles) {
+            assertEquals(Files.readString(published.resolve(name)), Files.readString(project.resolve(name)))
+        }
+    }
+
     private fun assertNativeEntry(
         choice: ContextualActionCandidate,
         target: TargetRef,

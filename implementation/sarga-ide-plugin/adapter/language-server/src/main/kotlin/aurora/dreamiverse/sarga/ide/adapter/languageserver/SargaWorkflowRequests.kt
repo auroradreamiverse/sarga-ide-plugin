@@ -140,7 +140,12 @@ internal class SargaWorkflowRequests(
 
     @JsonRequest("run/destinationOptions")
     fun destinationOptions(query: RunDestinationQuery) =
-        operations.read { target(query.target) { clients.execution.runCatalogue.destinationOptions(query) } }
+        operations.read {
+            when (val current = workspaces.requireTarget(query.target)) {
+                is Result.Failure -> current
+                is Result.Success -> clients.execution.runCatalogue.destinationOptions(query, current.value)
+            }
+        }
 
     @JsonRequest("run/buildAndRun")
     fun buildAndRun(request: WorkflowRequest<BuildRunRequest>) = launch(request, { it.build.target }, clients.execution::buildAndRun)

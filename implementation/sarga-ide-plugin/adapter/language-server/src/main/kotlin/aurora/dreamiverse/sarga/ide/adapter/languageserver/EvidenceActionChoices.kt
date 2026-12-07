@@ -7,6 +7,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CreativeClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.IdeClients
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaFrame
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
@@ -63,29 +64,28 @@ internal class EvidenceActionChoices(
                     workspaceFailure("actions.shot", "Select a current shot from the opened storyboard.")
                 } else {
                     val current = query.copy(board = board.board)
-                    Result.success(boardActions(creative, board, current, target))
+                    Result.success(boardActions(board, current.shotId, creative.storyboardActions(current), target))
                 }
             }
         }
 
-    private fun boardActions(
-        creative: CreativeClientApi,
+    internal fun boardActions(
         board: StoryboardView,
-        query: StoryboardActionQuery,
+        shotId: String?,
+        actions: Result<List<StoryboardAction>>,
         target: TargetModel,
     ): List<ContextualAction> =
         buildList {
-            val selection = candidate(target).copy(evidence = ContextualEvidenceChoice(board.board, query.shotId))
-            if (query.shotId == null) {
+            val selection = candidate(target).copy(evidence = ContextualEvidenceChoice(board.board, shotId))
+            if (shotId == null) {
                 add(action("storyboard.open", "Open This Storyboard", listOf(selection)))
             } else {
                 add(action("storyboard.open-shot", "Open Selected Shot", listOf(selection)))
             }
             if (board.timing != null) add(action("storyboard.timeline", "View Timeline", listOf(selection)))
-            val shot = board.shots.singleOrNull { it.id == query.shotId }
+            val shot = board.shots.singleOrNull { it.id == shotId }
             val saved = if (shot == null) board.savedPreviews.isNotEmpty() else shot.savedPreviews.isNotEmpty()
             if (saved) add(action("storyboard.saved-media", "Preview Saved Media", listOf(selection)))
-            val actions = creative.storyboardActions(query)
             val choices = (actions as? Result.Success)?.value.orEmpty()
             val diagnostic = (actions as? Result.Failure)?.diagnostics?.firstOrNull()
             if (choices.isNotEmpty() || diagnostic != null) {
@@ -94,14 +94,14 @@ internal class EvidenceActionChoices(
                         selection.copy(
                             label = "${choice.id} · ${choice.profile}",
                             diagnostic = choice.prerequisites.firstOrNull(),
-                            evidence = ContextualEvidenceChoice(board.board, query.shotId, storyboardAction = choice),
+                            evidence = ContextualEvidenceChoice(board.board, shotId, storyboardAction = choice),
                         )
                     }
                 add(action("storyboard.produce", "Produce Storyboard", reviewed, diagnostic))
             }
         }
 
-    private fun assetActions(
+    internal fun assetActions(
         view: AssetView,
         target: TargetModel,
     ): List<ContextualAction> =
@@ -155,7 +155,7 @@ internal class EvidenceActionChoices(
             addAll(savedResults.resolve(editor, view, frame, selection))
         }
 
-    private fun savedLaunchChoices(
+    internal fun savedLaunchChoices(
         ref: ArtefactRef,
         target: TargetModel,
         selection: ContextualActionCandidate,

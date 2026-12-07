@@ -541,13 +541,22 @@ class ActionContextLanguageServerIntegrationTest {
             val stage = graph.nodes.single { it.id == "package" }
             val reviewed = inspect.copy(graphRevision = graph.revision, stageId = stage.id)
 
-            fun menu(choose: PipelineContextSelection): WorkflowReply<ActionContextResult> {
+            fun menu(
+                choose: PipelineContextSelection,
+                owner: WorkspaceRef? = workspace,
+            ): WorkflowReply<ActionContextResult> {
                 val selection = ActionWorkflowSelection(pipeline = choose)
-                val context = ActionContextSelection(ActionContextSubject(workflow = selection), workspace)
+                val context = ActionContextSelection(ActionContextSubject(workflow = selection), owner)
                 return server.actionContext(context).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
             }
-            val result = checkNotNull(menu(PipelineContextSelection(reviewed, graph)).value)
+            val selected = PipelineContextSelection(reviewed, graph)
+            val result = checkNotNull(menu(selected).value)
             assertEquals(target, result.scope.preferredTarget)
+            assertEquals(selected.copy(request = reviewed.copy(grant = null)), result.scope.workflow?.pipeline)
+            assertEquals(result, menu(selected, owner = null).value)
+            val previousOwner = menu(selected, owner = workspace.copy(revision = workspace.revision - 1))
+            assertNull(previousOwner.value)
+            assertEquals("actions.workspace-stale", previousOwner.diagnostics.single().code)
             assertEquals(
                 setOf("pipeline.view", "pipeline.results", "pipeline.run-stage"),
                 result.actions.map { it.id }.toSet(),

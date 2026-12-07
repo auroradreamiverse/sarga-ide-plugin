@@ -58,6 +58,31 @@ class DistanceVerificationLanguageServerIntegrationTest {
 
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_LSP_RETAINED_DISTANCE_MATRIX", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_LSP_RETAINED_DISTANCE_PASSED_CELL", matches = ".+")
+    fun reopensThePassedCellWithoutOfferingRetryAndKeepsItsCaseSelectable() {
+        withRetainedFailedCell { server, _, failed ->
+            val cellId = checkNotNull(System.getenv("SARGA_LSP_RETAINED_DISTANCE_PASSED_CELL"))
+            val declared = value(await(server.tests(failed.test.target))).single { it.id == "correct-distance" }
+            val native = checkNotNull(failed.native).copy(cellId = cellId)
+            val selection = failed.copy(test = declared, native = native, evidence = emptyList())
+            val menu = value(savedCellContext(server, selection))
+            val results = menu.actions.single { it.id == "test.results" }
+            val reopened = checkNotNull(results.candidates.single().workflow)
+            val passed = checkNotNull(reopened.testResult)
+            assertEquals(declared.id, passed.test.id)
+            assertEquals("passed", passed.status)
+            assertEquals(cellId, passed.native?.cellId)
+            assertEquals(native.matrixReceipt, passed.native?.matrixReceipt)
+            assertEquals(passed.evidence, reopened.artefacts)
+            val expected =
+                if (passed.evidence.isEmpty()) setOf("test.results") else setOf("test.results", "test.compare")
+            assertEquals(expected, menu.actions.map { it.id }.toSet())
+            verifyDeclaredCaseActions(server, declared)
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_LSP_RETAINED_DISTANCE_MATRIX", matches = ".+")
     fun rejectsSavedCellSelectionsThatReferToAnotherOwnerOrToANonMatrixReceipt() {
         withRetainedFailedCell { server, project, retained ->
             val cell = checkNotNull(retained.native)
@@ -65,7 +90,12 @@ class DistanceVerificationLanguageServerIntegrationTest {
             val other = project.targets.single { it.ref.target == "main" }.ref
             val wrongOwner = cell.copy(matrixReceipt = receipt.copy(target = other))
             val wrongType = cell.copy(matrixReceipt = retained.evidence.single())
-            for ((native, code) in listOf(wrongOwner to "actions.test-receipt", wrongType to "testing.matrix")) {
+            val missing = cell.copy(matrixReceipt = null)
+            for ((native, code) in listOf(
+                wrongOwner to "actions.test-receipt",
+                missing to "actions.test-receipt",
+                wrongType to "testing.matrix",
+            )) {
                 val rejected = savedCellContext(server, retained.copy(native = native))
                 assertNull(rejected.value)
                 assertEquals(code, rejected.diagnostics.single().code)
