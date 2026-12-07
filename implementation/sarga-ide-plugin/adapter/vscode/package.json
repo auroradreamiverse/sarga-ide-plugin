@@ -28,6 +28,8 @@
     "onDebugDynamicConfigurations:sarga",
     "workspaceContains:sarga.project.json",
     "workspaceContains:sarga.build.json",
+    "workspaceContains:**/gradle/presentation.lock.json",
+    "workspaceContains:**/src/main/storyboards/library.yaml",
     "workspaceContains:**/sarga.project.json",
     "workspaceContains:**/sarga.build.json",
     "workspaceContains:**/gradle.properties",

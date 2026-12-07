@@ -25,6 +25,8 @@ import { assertWebview } from "./local/EditorWebviews";
 registerEditorHost();
 
 const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
+const { verifyPresentationBrowse, verifyPresentationRejections, verifyPresentationPlayback, verifyPresentationExport,
+    verifyPresentationReceipts, verifyPresentationWorkbench } = require("./verifyPresentationGallery") as typeof import("./verifyPresentationGallery");
 const { verifyCreativeReviews } = require("./verifyCreativeReviews") as typeof import("./verifyCreativeReviews");
 const { verifyDeliveryReviews } = require("./verifyDeliveryReviews") as typeof import("./verifyDeliveryReviews");
 const { verifyDestinationBuild } = require("./verifyDestinationBuild") as typeof import("./verifyDestinationBuild");
@@ -82,6 +84,16 @@ afterEach(async () => {
     await rm(directory, { recursive: true, force: true });
 });
 
+test("browses scoped Presentation gallery pages and opens the clicked authored panel", () => verifyPresentationBrowse(root, local));
+test("rejects stale gallery pages and out-of-scope Presentation board identities", () => verifyPresentationRejections(root));
+test("closes only the selected Presentation playback lease using its current revision", () => verifyPresentationPlayback(root, local));
+test("stages animatic export only after reviewing the selected timing and encoding", () => verifyPresentationExport(root, local));
+test("reopens Presentation and SDK receipts through their proper owner", () => verifyPresentationReceipts(root, local));
+
+test("routes standalone Presentation through the project tree, command and resource menu", () => {
+    const sdk = target("lotus-ring");
+    return verifyPresentationWorkbench(root, local, project({ ...sdk, workspace: { ...sdk.workspace, root: root.toString() } }));
+});
 test("reviews project and module creation, cancel and conflict before materialization", () => verifyProjectReviews(root, local));
 test("pins destination-bound native builds and launches the exact primary receipt", () => verifyDestinationBuild(context, root, local));
 test("forwards run, role, Stop and reviewed attach to the native adapter", () => verifyRunDebugHandoff(context, root, local));

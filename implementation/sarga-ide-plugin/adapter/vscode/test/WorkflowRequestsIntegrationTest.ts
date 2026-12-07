@@ -19,7 +19,7 @@ import { pinRunSource, runEntries, sourceDigest } from "../src/RunEntrySelection
 import type { ActionGrant, BuildAction, Diagnostic, ProjectSnapshot, ScaffoldPlan, ScaffoldRequest, ScaffoldStarter, ScaffoldStarterQuery, TargetRef } from "../src/SargaProtocol";
 import { requestWorkflow } from "../src/WorkflowRequests";
 import { javaFixture, memberFixture, moveDestinationFixture, peerFixture, refactorFixture, reviewFixture } from "./AuthoringFixtures";
-import { assertDialog, chooseDialogButton, chooseQuickPickItem, fillInputBox, until } from "./local/EditorPrompts";
+import { assertDialog, assertWorkbenchNotification, chooseDialogButton, chooseQuickPickItem, fillInputBox, until } from "./local/EditorPrompts";
 import { registerEditorHost } from "./local/registerEditorHost";
 
 let sandbox: string;
@@ -544,11 +544,18 @@ test("binds the production extension to the live language server and clears deta
     const [studio, tools] = await Promise.all([project("Adapter Studio", "kotlin"), project("Adapter Tools", "java")]);
     const studioUri = URI.file(studio);
     const toolsUri = URI.file(tools);
+    const boards = join(sandbox, "Editorial Boards");
+    const lockDirectory = join(boards, "gradle");
+    const boardsUri = URI.file(boards);
+    await mkdir(lockDirectory, { recursive: true });
+    await writeFile(join(lockDirectory, "presentation.lock.json"), JSON.stringify({
+        schemaVersion: 1, pluginId: "aurora.dreamiverse.sarga.presentation", version: "98.3.0", manifestSha256: "f".repeat(64),
+    }));
     const kotlinFile = URI.file(join(studio, "Studio.sarga"));
     const javaFile = URI.file(join(tools, "Tools.sarga"));
     await Promise.all([writeFile(kotlinFile.fsPath, "val light = 3\n"), writeFile(javaFile.fsPath, "class Tools {}\n")]);
     editor.resetEditor(studioUri);
-    editor.setFolders([studioUri, toolsUri]);
+    editor.setFolders([studioUri, toolsUri, boardsUri]);
     const kotlinDoc = await editor.workspace.openTextDocument(kotlinFile);
     assert.equal(kotlinDoc.languageId, "sarga");
     const context = {
@@ -569,7 +576,20 @@ test("binds the production extension to the live language server and clears deta
         await until(() => kotlinDoc.languageId === "sarga-kotlin" ? true : undefined, "Kotlin project recognition");
         const javaDoc = await editor.workspace.openTextDocument(javaFile);
         await until(() => javaDoc.languageId === "sarga-java" ? true : undefined, "Java project recognition");
-        assert.deepEqual((await tree.getChildren()).map(item => item.label).sort(), ["Adapter Studio", "Adapter Tools"]);
+        await connection.sendNotification("workspace/didChangeWorkspaceFolders", {
+            event: { added: [{ uri: boardsUri.toString(), name: "Editorial Boards" }], removed: [] },
+        });
+        let galleryProject: Awaited<ReturnType<ProjectTree["getChildren"]>>[number] | undefined;
+        for (let attempt = 0; attempt < 120 && !galleryProject; attempt++) {
+            galleryProject = (await tree.getChildren()).find(item => item.label === "Editorial Boards");
+            if (!galleryProject) await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        assert.ok(galleryProject, "The standalone lock should populate the project tree through the live server");
+        assert.deepEqual((await tree.getChildren()).map(item => item.label).sort(), ["Adapter Studio", "Adapter Tools", "Editorial Boards"]);
+        const gallery = (await tree.getChildren(galleryProject)).find(item => item.label === "View Storyboards");
+        assert.ok(gallery?.command);
+        await editor.commands.executeCommand(gallery.command.command, ...gallery.command.arguments ?? []);
+        await assertWorkbenchNotification("node-editor", "PRESENTATION_PIN_NOT_INSTALLED");
         editor.setFolders([toolsUri]);
         await until(() => kotlinDoc.languageId === "sarga" ? true : undefined, "dialect cleared for detached workspace");
         assert.equal(javaDoc.languageId, "sarga-java");
