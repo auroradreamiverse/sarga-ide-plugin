@@ -411,6 +411,68 @@ internal class IntellijStoryboardActionSelectionReplyTest : IntellijNativeReplyT
             }
         }
 
+    fun testContextualSdkActionsOpenOnlyTheSelectedBoardOrShot() =
+        withEvidenceWindow { window ->
+            val scope = IntellijActionScope(workspace, source.uri, null, target.module, target)
+            val covering =
+                IntellijActionCandidate(
+                    "Arrival",
+                    target,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    false,
+                    null,
+                    null,
+                    IntellijEvidenceChoice(source, null, null, null, null, null, null, null, null, null),
+                    null,
+                    null,
+                )
+            val exact = covering.copy(evidence = checkNotNull(covering.evidence).copy(shotId = shot.id))
+            opened(board)
+            interact { controls.contextual("storyboard.open", scope, covering) }
+            assertEquals("Arrival", window.contentManager.selectedContent?.displayName)
+            assertFalse(item(window).actions.containsKey("Open Selected Shot"))
+
+            opened(board)
+            interact { controls.contextual("storyboard.open-shot", scope, exact) }
+            assertTrue(item(window).actions.containsKey("Open Selected Shot"))
+            assertTrue(item(window).label.contains(shot.title))
+        }
+
+    fun testContextualTimelineRefusesAnEntryMissingFromTheCurrentStoryboard() {
+        val missing = IntellijEvidenceChoice(source, shot.id, null, null, null, null, null, null, null, null)
+        val choice =
+            IntellijActionCandidate(
+                "Selected Timeline",
+                target,
+                null,
+                null,
+                null,
+                null,
+                null,
+                false,
+                null,
+                null,
+                missing,
+                null,
+                null,
+            )
+        opened(board.copy(shots = emptyList()))
+        assertEquals(
+            "The selected shot is no longer in this board.",
+            failure {
+                controls.contextual(
+                    "storyboard.timeline",
+                    IntellijActionScope(workspace, source.uri, null, target.module, target),
+                    choice,
+                )
+            },
+        )
+    }
+
     fun testViewResultsReopensTheExactDigestForOnlyTheSelectedShot() =
         withEvidenceWindow { window ->
             val otherShot = shot.copy(id = "courtyard", position = 1, title = "Courtyard")

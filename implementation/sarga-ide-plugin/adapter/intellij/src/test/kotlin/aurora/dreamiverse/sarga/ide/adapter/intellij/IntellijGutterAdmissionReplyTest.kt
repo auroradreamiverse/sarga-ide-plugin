@@ -21,6 +21,7 @@ import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.roots.ModuleRootModificationUtil
@@ -212,6 +213,13 @@ internal class IntellijGutterAdmissionReplyTest : IntellijNativeReplyTestCase() 
             assertEquals(4, awaitEntries(file, document).size)
             val producer = SargaRunConfigurationProducer()
             val editor = checkNotNull(FileEditorManager.getInstance(project).selectedTextEditor)
+            val factory = EditorFactory.getInstance()
+            val unrelated = factory.createEditor(factory.createDocument("Unrelated scene"), project)
+            try {
+                assertNull(producer.createConfigurationFromContext(producerContext(file, first, unrelated)))
+            } finally {
+                factory.releaseEditor(unrelated)
+            }
             assertNull(producer.createConfigurationFromContext(producerContext(file, first, null)))
             val expected = listOf(Triple(first, ":course-play", true), Triple(second, ":course-review", false))
             for ((offset, entry, debug) in expected) {

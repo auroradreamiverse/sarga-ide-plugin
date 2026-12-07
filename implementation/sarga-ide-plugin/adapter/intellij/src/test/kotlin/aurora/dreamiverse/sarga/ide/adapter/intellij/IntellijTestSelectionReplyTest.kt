@@ -323,6 +323,35 @@ internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
         )
     }
 
+    fun testLegacyTestCanReviewOnlyCurrentJvmArchivesAndLocalDeckReceipts() {
+        val jvm = ref("course-tests.jar", "jvm-class-archive", "course-jvm-r9")
+        val stale = nativeJson.copy(identity = "superseded-deck", receiptId = "superseded-deck")
+        val receiptless = nativeJson.copy(identity = "preview-without-receipt", receiptId = null)
+        val remote =
+            ref("unrelated-plan", "unreal.game.archive", "unused")
+                .copy(uri = URI.create("urn:sarga:archive"))
+        val inventory =
+            listOf(
+                row(jvm),
+                row(nativeJson),
+                row(stale).copy(metadata = mapOf("availability" to "stale")),
+                row(receiptless),
+                row(remote),
+            )
+        nativeReply("artefacts", Page(inventory, null, "saved-r9")) {
+            assertEquals(ArtefactQuery(target, null, null, null), decode<ArtefactQuery>(it))
+        }
+        select("Sarga Test Build", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            assertEquals(
+                listOf("${jvm.receiptId} · ${jvm.identity}", "${nativeJson.receiptId} · ${nativeJson.identity}"),
+                labels,
+            )
+            labels.last()
+        }
+
+        assertNull(interact { IntellijTestSelection(requests).prepare(native, null) })
+    }
+
     fun testWhenBuildCatalogueDropsTheCaseOrReportsDuplicatesTheAdapterStopsBeforeReview() {
         val expected = native.copy(native = nativeTest(listOf(nativeChoice(desktop)), listOf(desktop)))
         val combinations =

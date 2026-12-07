@@ -337,6 +337,49 @@ internal class IntellijProjectSelectionReplyTest : IntellijNativeReplyTestCase()
             interact { controls.create("project", test.document, node) }
         }
 
+    fun testSubmoduleWithoutASelectedResourceUsesTheExplicitPublishedParent() =
+        withProject { test ->
+            val base = Path.of(checkNotNull(project.basePath))
+            open(base, test.snapshot)
+            val offered =
+                ScaffoldStarter(
+                    "lighting",
+                    1,
+                    "sdk-toolchain",
+                    "preserve",
+                    listOf(":creative:props"),
+                    emptyList(),
+                    emptyList(),
+                )
+            nativeRead("projectStarters", listOf(offered)) {
+                assertEquals(
+                    ScaffoldStarterQuery(test.workspace, test.workspace.root, "submodule", "sdk", SourceDialect.KOTLIN),
+                    decode<ScaffoldStarterQuery>(it),
+                )
+            }
+            select("Sarga Starter") { labels -> labels.single { it.startsWith("lighting ·") } }
+            select("Parent Gradle Module") { choices -> choices.single { it == ":creative:props" } }
+            val parent = test.snapshot.declaredModules.getValue(":creative:props")
+            val destination = parent.resolve("arrival-lighting")
+            val plan = ScaffoldPlan(test.workspace, destination, "review-lighting", emptyList(), emptyList())
+            nativeRead("previewProject", plan) {
+                val request = decode<ScaffoldRequest>(it)
+                assertEquals(parent, request.parent)
+                assertEquals(":creative:props", request.parentModule)
+                assertEquals("arrival-lighting", request.name)
+                assertEquals(offered, request.selectedStarter)
+                assertFalse(request.wrapper)
+            }
+
+            val input = TestDialogManager.setTestInputDialog { "arrival-lighting" }
+            try {
+                withReview({ Messages.NO }) { interact { controls.create("submodule", null) } }
+            } finally {
+                TestDialogManager.setTestInputDialog(input)
+            }
+            assertFalse(Files.exists(Path.of(destination)))
+        }
+
     private fun moduleStarter(test: WorkspaceFixture) {
         nativeRead("projectStarters", emptyList<ScaffoldStarter>()) {
             assertEquals(

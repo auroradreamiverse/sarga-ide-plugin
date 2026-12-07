@@ -33,6 +33,11 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.DataContext
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
@@ -283,6 +288,20 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
             }
         }
 
+    fun testPresentationEntryOffersItsOwnPlaybackEvenWithoutAStandalonePanelImage() =
+        withEvidenceWindow { window ->
+            val current = board.copy(shots = board.shots.map { it.copy(media = emptyList()) })
+            boardReply(current)
+            interact { gallery.open(exact) }
+            chooseOutline(window, "Market Street")
+            assertEquals(listOf("Play from Entry"), actionLabels(window))
+
+            viewReply(entry = "street", play = true, view = PresentationViewRef(playUri, exact))
+            button(window, "Play from Entry").doClick()
+            awaitCondition { find<JButton>(content(window)).any { it.text == "Open Presentation in Browser" } }
+            assertEquals("Arrival", window.contentManager.selectedContent?.displayName)
+        }
+
     fun testReopensTheExactSavedPresentationReceiptFromTheAuthoredEntry() =
         withEvidenceWindow { window ->
             val receipt =
@@ -387,6 +406,37 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
                         presentationBoard = editorial,
                         presentationTiming = timing.copy(board = editorial),
                     )
+                val context =
+                    SimpleDataContext
+                        .builder()
+                        .add(CommonDataKeys.PROJECT, project)
+                        .add(CommonDataKeys.VIRTUAL_FILE, file)
+                        .build()
+                val event = AnActionEvent.createFromDataContext(ActionPlaces.PROJECT_VIEW_POPUP, null, context)
+                val unbound =
+                    AnActionEvent.createFromDataContext(
+                        ActionPlaces.PROJECT_VIEW_POPUP,
+                        null,
+                        DataContext.EMPTY_CONTEXT,
+                    )
+                val menu = SargaContextMenu()
+                val scope = IntellijActionScope(null, authored.toUri(), null, null, null)
+                nativeReply("actionContext", IntellijActionContext(scope, emptyList())) {
+                    assertEquals(
+                        IntellijActionSelection(IntellijActionSubject(resource = authored.toUri()), null),
+                        decode<IntellijActionSelection>(it),
+                    )
+                }
+                awaitCondition {
+                    menu.getChildren(event).none {
+                        it.templatePresentation.text ==
+                            "Checking Sarga actions…"
+                    }
+                }
+                val open = menu.getChildren(event).single { it.templatePresentation.text == "Open This Storyboard" }
+                open.actionPerformed(unbound)
+                assertNull(window.contentManager.selectedContent)
+
                 val presentation = PresentationWorkspaceSnapshot(selected, null, null, null, emptyList())
                 nativeReply("openPresentationProject", presentation) {
                     assertEquals(OpenProject(selected.root), decode<OpenProject>(it))
@@ -396,8 +446,8 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
                     IntellijProjectViewPage(listOf(expected), null, "gallery-r9", emptyList()),
                 ) { assertEquals(IntellijProjectViewQuery(selected), decode<IntellijProjectViewQuery>(it)) }
                 nativeReply("presentationBoard", expected) { assertEquals(editorial, decode<PresentationBoardRef>(it)) }
-                interact { project.service<IntellijStoryboards>().authored(file) }
-                assertEquals("Arrival", window.contentManager.selectedContent?.displayName)
+                open.actionPerformed(event)
+                awaitTitle(window, "Arrival")
                 assertEquals(listOf("Market Street"), childLabels(outline(window)))
             } finally {
                 root.toFile().deleteRecursively()
