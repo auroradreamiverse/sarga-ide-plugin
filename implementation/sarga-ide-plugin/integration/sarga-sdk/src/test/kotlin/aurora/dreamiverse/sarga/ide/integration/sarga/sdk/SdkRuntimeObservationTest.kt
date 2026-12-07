@@ -65,6 +65,47 @@ class SdkRuntimeObservationTest {
         assertNull(result.captureReviewRevisions)
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["0", "-1", "1.5", "9223372036854775808", "\"7\""])
+    fun refusesACourseCheckpointWithoutAPositiveExactSequence(sequence: String) {
+        val sample = recorded("/sdk-batch/course-runtime-observation.json")
+        val (query, selected) = selection(sample)
+        sample.set<JsonNode>("sequence", sdkIdeJson.readTree(sequence))
+
+        val failure =
+            assertThrows(IllegalArgumentException::class.java) {
+                selected.decode(query, query.topics, sample)
+            }
+        assertEquals("Sarga returned a different runtime observation.", failure.message)
+    }
+
+    @Test
+    fun preservesExactIntegerValuesAlongsideNativeCourseTextValues() {
+        val sample = recorded("/sdk-batch/course-runtime-observation.json")
+        val (query, selected) = selection(sample)
+        (sample.required("values") as ObjectNode).put("overlapCount", Long.MAX_VALUE)
+
+        val result = selected.decode(query, query.topics, sample)
+        val counter = result.values.single { it.name == "overlapCount" }
+        assertEquals("integer", counter.type)
+        assertEquals(Long.MAX_VALUE.toString(), counter.display)
+        assertEquals(query.run.processId, result.values.single { it.name == "processRef" }.display)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["true", "1.25", "null", """{"unreviewed":"value"}"""])
+    fun declinesUnsupportedValuesInsteadOfShowingACoercedCourseCheckpoint(value: String) {
+        val sample = recorded("/sdk-batch/course-runtime-observation.json")
+        val (query, selected) = selection(sample)
+        (sample.required("values") as ObjectNode).set<JsonNode>("overlapCount", sdkIdeJson.readTree(value))
+
+        val failure =
+            assertThrows(IllegalArgumentException::class.java) {
+                selected.decode(query, query.topics, sample)
+            }
+        assertEquals("Sarga returned an unsupported checkpoint value.", failure.message)
+    }
+
     @Test
     fun retainsLiveLotusProcessAndAdvertisesTheOriginalTraceCapability() {
         val sample = recorded("/sdk-runtime-replies/lotus-live-observation.json")

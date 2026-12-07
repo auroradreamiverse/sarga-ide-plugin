@@ -299,6 +299,55 @@ class SdkResolvedPipelineTest {
         assertTrue(sent.required("inputBindings").isEmpty)
     }
 
+    @Test
+    fun keepsTheNativeDiagnosticWhenTheReviewedGraphCannotBeResolvedAgain() {
+        reviewedRunPage()
+        replay.fail(GRAPH, "PIPELINE_GRAPH_CHANGED")
+        val selected = request.copy(graphRevision = sdkIdeText(page, "graphRevision"))
+
+        assertEquals("PIPELINE_GRAPH_CHANGED", runFailure(selected) { error("The graph failed before source review.") })
+        assertEquals(1L, replay.requestCount())
+        assertEquals(":review-frame", sdkIdeText(replay.payload(0), "pipelineRef"))
+    }
+
+    @Test
+    fun doesNotReturnAPartialGraphWhenTheSdkRejectsItsContinuation() {
+        val prefix = page.deepCopy().put("nextCursor", "retained-after-build-camera")
+        prefix.putArray("stages").add(page.items("stages").first())
+        prefix.putArray("edges")
+        prefix.putArray("exports")
+        replay.respond(GRAPH, prefix)
+        replay.fail(GRAPH, "CURSOR_EXPIRED")
+
+        val result = resolved.graph(replay.requests, request) as Result.Failure
+        assertEquals("CURSOR_EXPIRED", result.diagnostics.single().code)
+        assertEquals("retained-after-build-camera", sdkIdeText(replay.payload(1), "cursor"))
+        assertEquals(2L, replay.requestCount())
+    }
+
+    @Test
+    fun sendsTheExplicitProfileWhenTheReviewedRenderStageIsAdmitted() {
+        val replayScope = reviewedRunPage().required("scope")
+        val recorded = sdkPipelineFixture("blender-profile.json").deepCopy<ObjectNode>()
+        recorded.set<JsonNode>("scope", replayScope)
+        val profile = sdkIdeText(recorded, "profileId")
+        val revision = sdkIdeText(recorded, "graphRevision")
+        replay.respond(GRAPH, recorded)
+        replay.fail("pipeline.start", "PIPELINE_PROFILE_UNAVAILABLE")
+
+        assertEquals(
+            "PIPELINE_PROFILE_UNAVAILABLE",
+            runFailure(
+                request.copy(profile = profile, graphRevision = revision),
+            ) {
+                true
+            },
+        )
+        assertEquals(profile, sdkIdeText(replay.payload(0), "profileId"))
+        assertEquals(profile, sdkIdeText(replay.payload(1), "profileId"))
+        assertEquals(revision, sdkIdeText(replay.payload(1).required("review"), "planRevision"))
+    }
+
     private fun reviewedRunPage(): ObjectNode {
         replay.announceSession("recorded-pipeline-owner")
         val scope = replay.scope
