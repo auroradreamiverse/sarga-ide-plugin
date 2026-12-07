@@ -228,6 +228,105 @@ class PresentationInstallationTest {
         assertEquals("The Presentation manifest must declare a compatible Java runtime.", failure.message)
     }
 
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "schemaVersion", "kind", "pluginId", "version",
+            "publisherFingerprint", "javaMajor", "hosts", "files",
+        ],
+    )
+    fun rejectsManifestFieldsThatConflictWithTheRetainedInstallation(field: String) {
+        val value =
+            when (field) {
+                "schemaVersion" -> 2
+                "javaMajor" -> "21"
+                "hosts", "files" -> emptyList<String>()
+                else -> "different"
+            }
+        val pin = provision("1.2.0", manifestFields = mapOf(field to value))
+
+        assertThrows<IllegalArgumentException> { installer().discover(pin) }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["size as text", "size changed", "missing digest", "different digest"])
+    fun verifiesEachSignedInputPinBeforeReadingTheManifest(change: String) {
+        val pin = provision("1.2.0")
+        val receipt = store().resolve("releases/${pin.version}/${pin.manifestDigest}/presentation-install.json")
+        val inventory = sdkIdeJson.readTree(receipt.toFile()) as ObjectNode
+        val signature = inventory.path("files").path("presentation-manifest.sig") as ObjectNode
+        when (change) {
+            "size as text" -> signature.put("size", signature.path("size").asText())
+            "size changed" -> signature.put("size", signature.path("size").asLong() + 1)
+            "missing digest" -> signature.remove("sha256")
+            else -> signature.put("sha256", "0".repeat(64))
+        }
+        write(receipt, inventory)
+
+        val failure = assertThrows<IllegalArgumentException> { installer().discover(pin) }
+
+        val expected =
+            when (change) {
+                "size as text" -> "The Presentation inventory has no valid file pin for presentation-manifest.sig."
+                "missing digest" -> "The Presentation record is missing sha256."
+                else -> "The retained Presentation file differs from its manifest: presentation-manifest.sig."
+            }
+        assertEquals(expected, failure.message)
+    }
+
+    @Test
+    fun rejectsAnApplicationPinThatDisagreesWithTheSignedManifest() {
+        val pin = provision("1.2.0")
+        val receipt = store().resolve("releases/${pin.version}/${pin.manifestDigest}/presentation-install.json")
+        val inventory = sdkIdeJson.readTree(receipt.toFile()) as ObjectNode
+        val application =
+            inventory
+                .path(
+                    "files",
+                ).path("application/lib/sarga-presentation-core-1.2.0.jar") as ObjectNode
+        application.put("size", application.path("size").asLong() + 1)
+        write(receipt, inventory)
+
+        val failure = assertThrows<IllegalArgumentException> { installer().discover(pin) }
+        assertEquals("The Presentation application inventory changed.", failure.message)
+    }
+
+    @Test
+    fun rejectsAChangedManifestEvenWhenTheReceiptClaimsItsNewBytes() {
+        val pin = provision("1.2.0")
+        val release = store().resolve("releases/${pin.version}/${pin.manifestDigest}")
+        val manifest = release.resolve("presentation-manifest.json")
+        val receipt = release.resolve("presentation-install.json")
+        val inventory = sdkIdeJson.readTree(receipt.toFile()) as ObjectNode
+        val edited = Files.readString(manifest) + "\n"
+        Files.writeString(manifest, edited)
+        val files = inventory.path("files") as ObjectNode
+        files.set<ObjectNode>("presentation-manifest.json", sdkIdeJson.valueToTree(pin(edited.encodeToByteArray())))
+        write(receipt, inventory)
+
+        val failure = assertThrows<IllegalArgumentException> { installer().discover(pin) }
+        assertEquals("The installed manifest does not match the selected release.", failure.message)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["", "null", "[]", "false"])
+    fun requiresAWorkspaceLockToContainOneJsonObject(text: String) {
+        val project = workspace()
+        val directory = Files.createDirectories(Path.of(project.root).resolve("gradle"))
+        Files.writeString(directory.resolve("presentation.lock.json"), text)
+
+        assertThrows<IllegalArgumentException> { installer().selection(project) }
+    }
+
+    @Test
+    fun reportsThePinnedBundleAsUnavailableWhenItsInstallReceiptIsRemoved() {
+        val pin = provision("1.2.0")
+        Files.delete(store().resolve("releases/${pin.version}/${pin.manifestDigest}/presentation-install.json"))
+
+        val result = assertInstanceOf(Result.Failure::class.java, installer().discover(pin))
+        assertEquals("PRESENTATION_PIN_NOT_INSTALLED", result.diagnostics.single().code)
+    }
+
     private fun workspace(): WorkspaceRef = Files.createDirectory(temp.resolve("workspace")).let {
         WorkspaceRef("course", it.toUri(), 1)
     }
@@ -246,17 +345,26 @@ class PresentationInstallationTest {
         version: String,
         omitted: String? = null,
         javaMajor: Int = 21,
+        manifestFields: Map<String, Any> = emptyMap(),
     ): PresentationSelection {
         val host = "linux-x64"
-        val names = (listOf("core", "adapters", "contracts") - listOfNotNull(omitted)).associate { module ->
-            "application/lib/sarga-presentation-$module-$version.jar" to "$module:$version".encodeToByteArray()
-        }
-        val manifest = sdkIdeJson.writeValueAsBytes(mapOf(
-            "schemaVersion" to 1, "kind" to "presentation-bundle", "pluginId" to "aurora.dreamiverse.sarga.presentation",
-            "version" to version, "javaMajor" to javaMajor, "publisherFingerprint" to "A".repeat(40),
-            "hosts" to mapOf(host to emptyMap<String, String>()),
-            "files" to names.mapKeys { "hosts/$host/${it.key}" }.mapValues { pin(it.value) },
-        ))
+        val names =
+            (listOf("core", "adapters", "contracts") - listOfNotNull(omitted)).associate { module ->
+                "application/lib/sarga-presentation-$module-$version.jar" to "$module:$version".encodeToByteArray()
+            }
+        val manifest =
+            sdkIdeJson.writeValueAsBytes(
+                mapOf(
+                    "schemaVersion" to 1,
+                    "kind" to "presentation-bundle",
+                    "pluginId" to "aurora.dreamiverse.sarga.presentation",
+                    "version" to version,
+                    "javaMajor" to javaMajor,
+                    "publisherFingerprint" to "A".repeat(40),
+                    "hosts" to mapOf(host to emptyMap<String, String>()),
+                    "files" to names.mapKeys { "hosts/$host/${it.key}" }.mapValues { pin(it.value) },
+                ) + manifestFields,
+            )
         val pin = PresentationSelection(version, digest(manifest))
         val root = store().resolve("releases/$version/${pin.manifestDigest}")
         val files = names + mapOf(

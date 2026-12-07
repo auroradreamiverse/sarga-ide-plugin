@@ -18,6 +18,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTickRang
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -637,6 +638,96 @@ class StandalonePresentationIntegrationTest {
             val refreshed = route.open(boards(route, project)).verified()
             assertEquals("Final frame", refreshed.shots.last().title)
             assertNotEquals(board.boardRevision, refreshed.presentationBoard?.boardRevision)
+        }
+    }
+
+    @Test
+    fun refusesBoardRecordsThatLoseTheReviewedDocumentOrEntryIdentity() {
+        val project = workshop()
+        PresentationHost.start(project, application(project)).use { host ->
+            val records = PresentationStoryboardRecords(host.ref)
+            val summary = records.catalogue(host.query("storyboards.query", emptyMap()).verified()).items.single()
+            val selected = checkNotNull(summary.presentationBoard)
+            val page = host.query("storyboards.query", selected.wire()).verified()
+            val current = checkNotNull(records.board(selected, summary, listOf(page)).presentationBoard)
+            val wrongHeader = page.deepCopy<ObjectNode>()
+            (wrongHeader.required("board") as ObjectNode).put("title", "A different board header")
+            assertThrows<IllegalArgumentException> { records.board(current, summary, listOf(page, wrongHeader)) }
+
+            val wrongRevision = page.deepCopy<ObjectNode>().put("revision", "d".repeat(64))
+            assertThrows<IllegalArgumentException> { records.board(current, summary, listOf(page, wrongRevision)) }
+            assertThrows<IllegalArgumentException> {
+                records.board(current.copy(boardRevision = "d".repeat(64)), summary, listOf(page))
+            }
+            assertThrows<IllegalArgumentException> {
+                records.board(current.copy(sourceDigest = "d".repeat(64)), summary, listOf(page))
+            }
+
+            val entry = current.copy(entryId = "wide")
+            val panel =
+                host
+                    .query(
+                        "storyboards.query",
+                        entry.wire() + ("entryId" to "wide"),
+                        entry.boardRevision,
+                    ).verified()
+            assertEquals(
+                "wide",
+                records
+                    .board(entry, summary, listOf(panel))
+                    .shots
+                    .single()
+                    .id,
+            )
+            assertThrows<IllegalArgumentException> {
+                records.board(entry.copy(entryId = "different-panel"), summary, listOf(panel))
+            }
+            assertThrows<IllegalArgumentException> {
+                records.board(entry.copy(entryRevision = "d".repeat(64)), summary, listOf(panel))
+            }
+            val external = panel.deepCopy<ObjectNode>()
+            (external.items("items").single() as ObjectNode).put("imageUri", "http://example.invalid:8311/frame")
+            assertThrows<IllegalArgumentException> { records.board(entry, summary, listOf(external)) }
+        }
+    }
+
+    @Test
+    fun rejectsChangedTimelineAndPlaybackPinsInRealHostRecords() {
+        val project = workshop()
+        PresentationHost.start(project, application(project)).use { host ->
+            val records = PresentationStoryboardRecords(host.ref)
+            val summary = records.catalogue(host.query("storyboards.query", emptyMap()).verified()).items.single()
+            val selected = checkNotNull(summary.presentationBoard)
+            val page = host.query("storyboards.query", selected.wire()).verified()
+            val timing = checkNotNull(records.board(selected, summary, listOf(page)).presentationTiming)
+            val request = mapOf("selection" to timing.wire())
+            val reply = host.query("storyboards.timeline.resolve", request, timing.timingRevision).verified()
+            val timeline = records.timeline(timing, reply)
+            for (field in listOf("boardId", "boardRevision", "sourceDigest", "timingRevision")) {
+                val changed = reply.deepCopy<ObjectNode>()
+                (changed.required("selection") as ObjectNode).put(field, "e".repeat(64))
+                assertThrows<IllegalArgumentException>(field) { records.timeline(timing, changed) }
+            }
+            val unknownItem = reply.deepCopy<ObjectNode>()
+            (unknownItem.items("items").first() as ObjectNode).put("kind", "unexpected-timeline-item")
+            assertThrows<IllegalStateException> { records.timeline(timing, unknownItem) }
+
+            val view =
+                host
+                    .query(
+                        "storyboards.playback.open",
+                        request + ("timelineDigest" to timeline.timelineDigest),
+                        timing.timingRevision,
+                    ).verified()
+            val snapshot = view.required("snapshot")
+            assertEquals(PresentationPlaybackState.PAUSED, records.playback(timing.board, snapshot).state)
+            for (field in listOf("hostKind", "hostGeneration", "boardId", "boardRevision")) {
+                val changed = snapshot.deepCopy<ObjectNode>()
+                (changed.required("playback") as ObjectNode).put(field, "another-selection")
+                assertThrows<IllegalArgumentException>(field) { records.playback(timing.board, changed) }
+            }
+            val unknownState = snapshot.deepCopy<ObjectNode>().put("state", "future-mode")
+            assertThrows<IllegalStateException> { records.playback(timing.board, unknownState) }
         }
     }
 
