@@ -1,0 +1,207 @@
+package aurora.dreamiverse.sarga.ide.adapter.intellij
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.execution.impl.ConsoleViewImpl
+import com.intellij.execution.ui.RunContentDescriptor
+import com.intellij.openapi.components.service
+import java.net.URI
+
+internal class IntellijRuntimeEvidenceReplyTest : IntellijNativeReplyTestCase() {
+    private val controls get() = IntellijRuntimeInspection(requests, project.service<IntellijEvidenceViews>())
+    private val workspace = WorkspaceRef("course", URI("file:///course/"), 9)
+    private val owner = TargetRef(workspace, ":course", "course", "sdk", "graph-r9", SourceDialect.KOTLIN)
+    private val build = ref("course-package", "unreal.game.archive")
+    private val run =
+        RunRef("client-run", build, "desktop-packaged", "client", "121", "client", "launch-r9", ":course-play")
+    private val report =
+        ref("client-world-r9", "runtime-log")
+    private val other = ref("server-world-r9", "runtime-log")
+    private val preview = URI("file:///course/live/client-preview.log")
+    private val issue = Diagnostic("RUN_NOT_RETAINED", "error", "The prior run has been retired.", null, null, null)
+    private val scope = IntellijActionScope(workspace, null, null, owner.module, owner)
+    private val results =
+        IntellijContextRunResults(
+            "launch-r9",
+            OperationPhase.COMPLETED,
+            emptyList(),
+            listOf(report),
+            listOf(preview),
+            false,
+        )
+
+    fun testCurrentRoleLogsExcludeTheMenuCacheAndOtherRoles() {
+        val retained =
+            choice(run, results.copy(logs = listOf(report, report), liveLogs = listOf(report.uri, preview, preview)))
+        answer(listOf(route(listOf(choice(run.copy(role = "server"), results), retained))))
+        val shown =
+            displayed { controls.showLogs(workflow(run, artefacts = listOf(other), locations = listOf(other.uri))) }
+        assertEquals(1, count(shown, report.uri))
+        assertEquals(1, count(shown, preview))
+        assertFalse(shown.contains(other.identity))
+        assertFalse(shown.contains("Shared run logs"))
+    }
+
+    fun testSharedSdkLogsUseTheMenuPinnedUnionOnceAndDoNotClaimRoleOwnership() {
+        val reports = results.copy(sharedLogs = true)
+        answer(listOf(route(listOf(choice(run, reports)))))
+        val shared = URI("file:///course/live/shared-roles.log")
+        val shown =
+            displayed {
+                controls.showLogs(
+                    workflow(run, artefacts = listOf(other, other), locations = listOf(other.uri, shared, shared)),
+                )
+            }
+        assertTrue(shown.contains("Shared run logs · Sarga did not associate these logs with an individual role."))
+        assertEquals(1, count(shown, other.uri))
+        assertEquals(1, count(shown, shared))
+        assertFalse(shown.contains(report.identity))
+        assertFalse(shown.contains(preview.toString()))
+    }
+
+    fun testDisappearedAmbiguousOrUnavailableRoleResultsCannotExposeCachedLogs() {
+        val exact = choice(run, results)
+        val candidates =
+            listOf(
+                emptyList(),
+                listOf(choice(run.copy(role = "server"), results)),
+                listOf(choice(run.copy(id = "prior-client-run"), results)),
+                listOf(choice(run.copy(nativeOperationId = "launch-r8"), results)),
+                listOf(choice(run.copy(destinationId = "remote"), results)),
+                listOf(choice(run.copy(build = build.copy(identity = "replacement")), results)),
+                listOf(exact.copy(diagnostic = issue)),
+                listOf(exact, exact.copy(label = "Duplicate owner")),
+                listOf(exact.copy(workflow = null)),
+                listOf(exact.copy(workflow = workflow(run))),
+                listOf(choice(run, results.copy(logs = emptyList(), liveLogs = emptyList()))),
+            )
+        for (offered in candidates) {
+            answer(listOf(route(offered)))
+            val shown =
+                displayed { controls.showLogs(workflow(run, artefacts = listOf(report), locations = listOf(preview))) }
+            assertTrue(offered.toString(), shown.contains("Sarga reported no current logs for the selected run role."))
+            assertFalse(shown.contains(report.uri.toString()))
+            assertFalse(shown.contains(preview.toString()))
+        }
+    }
+
+    fun testMissingOrDuplicateResultsActionDoesNotExposeAStaleLogInventory() {
+        val exact = route(listOf(choice(run, results)))
+        val options = listOf(emptyList(), listOf(exact, exact), listOf(exact.copy(id = "game.results")))
+        for (actions in options) {
+            answer(actions)
+            val shown =
+                displayed { controls.showLogs(workflow(run, artefacts = listOf(report), locations = listOf(preview))) }
+            assertTrue(shown.contains("Sarga reported no current logs for the selected run role."))
+            assertFalse(shown.contains(report.identity))
+        }
+    }
+
+    fun testRuntimeLogLookupRequiresARunWithAnExactOwningTarget() {
+        val absent = run.copy(build = build.copy(target = null))
+        assertEquals(
+            "Select the exact Sarga run role.",
+            interact { runCatching { controls.showLogs(workflow(null)) }.exceptionOrNull()?.message },
+        )
+        assertNotNull(interact { runCatching { controls.showLogs(workflow(absent)) }.exceptionOrNull() })
+    }
+
+    fun testRoleResultsWithUnreadableOperationKeepThePinnedReceiptAndDiagnostic() =
+        withEvidenceWindow { window ->
+            nativeReject("artefacts", issue) { payload ->
+                val query = decode<ArtefactQuery>(payload)
+                assertEquals(run.nativeOperationId, query.operationId)
+                assertEquals(owner, query.target)
+            }
+            interact { controls.showResults(run, results, project.service<IntellijScopedResults>()) }
+            val shown = evidenceText(window, "Sarga Run Results · client")
+            assertTrue(shown.contains(run.id))
+            assertTrue(shown.contains("Status · completed"))
+            assertTrue(shown.contains(issue.description()))
+            assertTrue(shown.contains(report.identity))
+        }
+
+    private fun answer(actions: List<IntellijContextualAction>) {
+        nativeReply("actionContext", IntellijActionContext(scope, actions)) {
+            val selection =
+                IntellijActionSelection(
+                    IntellijActionSubject(workflow = IntellijWorkflowSelection(run = run)),
+                    workspace,
+                )
+            assertEquals(selection, decode<IntellijActionSelection>(it))
+        }
+    }
+
+    private fun displayed(action: suspend () -> Unit): String {
+        val tabs = mutableListOf<RunContentDescriptor>()
+        captureRunConsoles { tabs += it }
+        interact { action() }
+        val descriptor = tabs.single()
+        assertEquals("Sarga logs · client · desktop-packaged", descriptor.displayName)
+        val console = descriptor.executionConsole as ConsoleViewImpl
+        console.flushDeferredText()
+        return checkNotNull(console.editor).document.text
+    }
+
+    private fun count(
+        text: String,
+        uri: URI,
+    ): Int = Regex(Regex.escape(uri.toString())).findAll(text).count()
+
+    private fun route(choices: List<IntellijActionCandidate>) =
+        IntellijContextualAction("run.results", "Run Results", choices, null)
+
+    private fun choice(
+        run: RunRef,
+        result: IntellijContextRunResults,
+    ) = IntellijActionCandidate(
+        "Course run",
+        owner,
+        null,
+        null,
+        null,
+        null,
+        run.role,
+        false,
+        null,
+        null,
+        null,
+        workflow(run, result),
+        null,
+    )
+
+    private fun workflow(
+        run: RunRef?,
+        result: IntellijContextRunResults? = null,
+        artefacts: List<ArtefactRef> = emptyList(),
+        locations: List<URI> = emptyList(),
+    ) = IntellijWorkflowChoice(
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        run,
+        result,
+        null,
+        null,
+        artefacts,
+        locations,
+        null,
+        null,
+        null,
+        null,
+    )
+
+    private fun ref(
+        id: String,
+        format: String,
+    ): ArtefactRef = ArtefactRef(workspace.root.resolve("products/$id"), format, "digest-$id", owner, null, null, id)
+}
