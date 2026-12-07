@@ -72,20 +72,27 @@ internal abstract class IntellijNativeReplyTestCase : IntellijSdkPlatformTestCas
         method: Method,
         args: Array<out Any?>?,
     ): Any? {
-        val response =
-            synchronized(pending) {
-                if (method.name !in controlled) {
-                    null
-                } else {
-                    val next =
-                        checkNotNull(pending.removeFirstOrNull()) {
-                            "Unexpected Sarga reply request ${method.name}."
-                        }
-                    assertEquals("Native request order", next.method, method.name)
-                    next.reply
+        try {
+            val response =
+                synchronized(pending) {
+                    if (method.name !in controlled) {
+                        null
+                    } else {
+                        val next =
+                            checkNotNull(pending.removeFirstOrNull()) {
+                                "Unexpected Sarga reply request ${method.name}."
+                            }
+                        assertEquals("Native request order", next.method, method.name)
+                        next.reply
+                    }
                 }
-            }
-        if (response != null) return response(wireJson.toJsonTree(checkNotNull(args).single()))
+            if (response != null) return response(wireJson.toJsonTree(checkNotNull(args).single()))
+        } catch (problem: AssertionError) {
+            // Complete the test channel so a failed request assertion reaches the calling test.
+            return CompletableFuture.failedFuture<Any>(problem)
+        } catch (problem: IllegalStateException) {
+            return CompletableFuture.failedFuture<Any>(problem)
+        }
         try {
             return method.invoke(delegate, *(args ?: emptyArray()))
         } catch (problem: InvocationTargetException) {

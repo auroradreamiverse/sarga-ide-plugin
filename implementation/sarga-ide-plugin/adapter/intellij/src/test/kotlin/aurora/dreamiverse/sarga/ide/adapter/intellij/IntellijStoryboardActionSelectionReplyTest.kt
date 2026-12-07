@@ -6,6 +6,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
@@ -13,6 +15,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionRe
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.openapi.components.service
@@ -198,6 +201,103 @@ internal class IntellijStoryboardActionSelectionReplyTest : IntellijNativeReplyT
             withReview({ Messages.NO }) { interact { controls.reviewProduction(evidence) } }
             assertEquals(shown, evidenceText(window, "Storyboard Outputs"))
         }
+
+    fun testStandaloneStoryboardPreviewUsesWholeBoardOutputWithoutQueryingAShot() =
+        withEvidenceWindow { window ->
+            discoverStandalone(board)
+            opened(board)
+            select("Preview Storyboard") { choices ->
+                assertEquals(listOf("Enter the courtyard · entry", "Whole-board outputs"), choices)
+                choices.last()
+            }
+            nativeReply("preview", media(audio)) {
+                assertEquals(MediaRequest(target, audio, null, null, null, null, null), decode<MediaRequest>(it))
+            }
+            interact { project.service<IntellijCreativeViews>().storyboard(null, run = false) }
+            assertTrue(evidenceText(window, "Arrival").contains(audio.identity))
+        }
+
+    fun testStandaloneStoryboardDoesNotInferACoverWhenTheSelectedShotHasMultipleMedia() =
+        withEvidenceWindow { window ->
+            val withChoices = board.copy(shots = listOf(shot.copy(media = listOf(image, audio))))
+            discoverStandalone(withChoices)
+            opened(withChoices)
+            select("Preview Storyboard") { it.first() }
+            select("Shot Media") { choices ->
+                assertEquals(listOf(image, audio).map { "${it.format} · ${it.identity} · ${it.uri}" }, choices)
+                choices.last()
+            }
+            nativeReply("shotPreview", media(audio)) {
+                assertEquals(ShotPreview(source, shot.id, checkNotNull(shot.start), audio), decode<ShotPreview>(it))
+            }
+            interact { project.service<IntellijCreativeViews>().storyboard(null, run = false) }
+            assertTrue(evidenceText(window, shot.title).contains(audio.identity))
+        }
+
+    fun testStandaloneStoryboardCanCancelTheExactWholeBoardOutputChoice() =
+        withEvidenceWindow { window ->
+            val multiple = board.copy(outputs = listOf(audio, animatic))
+            discoverStandalone(multiple)
+            opened(multiple)
+            select("Preview Storyboard") { it.last() }
+            select("Storyboard Outputs", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(listOf(audio, animatic).map { "${it.format} · ${it.identity} · ${it.uri}" }, labels)
+                labels.last()
+            }
+            interact { project.service<IntellijCreativeViews>().storyboard(null, run = false) }
+            assertTrue(evidenceText(window, board.title).contains("Enter the courtyard"))
+        }
+
+    fun testStandaloneStoryboardOmitsTheWholeBoardChoiceWhenNoBoardOutputsExist() =
+        withEvidenceWindow { window ->
+            val noOutputs = board.copy(outputs = emptyList())
+            discoverStandalone(noOutputs)
+            opened(noOutputs)
+            select("Preview Storyboard", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(listOf("Enter the courtyard · entry"), labels)
+                labels.single()
+            }
+            interact { project.service<IntellijCreativeViews>().storyboard(null, run = false) }
+            assertTrue(evidenceText(window, board.title).contains(board.revision))
+        }
+
+    fun testStandaloneProductionScopeReopensTheExactReviewedBoardAndShot() =
+        withEvidenceWindow { window ->
+            discoverStandalone(board)
+            opened(board)
+            select("Storyboard Production Scope") { labels ->
+                assertEquals(listOf("Whole board", "Enter the courtyard · entry"), labels)
+                labels.last()
+            }
+            opened(board)
+            actions(listOf(selected))
+            select("SDK Storyboard Action") { it.single() }
+            withReview({ note ->
+                assertTrue(note.contains("Enter the courtyard") && note.contains("Sequence Arrival"))
+                Messages.NO
+            }) { interact { project.service<IntellijCreativeViews>().storyboard(null, run = true) } }
+            assertTrue(evidenceText(window, board.title).contains(board.revision))
+        }
+
+    private fun discoverStandalone(current: StoryboardView) {
+        val model =
+            TargetModel(
+                target,
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                CapabilitySet(emptySet(), emptyMap(), "registered"),
+            )
+        nativeRead("openProject", ProjectSnapshot(workspace, target.dialect, listOf(model), target, emptyList()))
+        nativeReply("storyboards", Page(listOf(current), null, "boards-r9")) {
+            assertEquals(BoardList(target, null), decode<BoardList>(it))
+        }
+        select("Sarga Storyboard") { labels ->
+            assertEquals(listOf("${current.title} · ${current.revision}"), labels)
+            labels.single()
+        }
+    }
 
     private fun opened(value: StoryboardView) {
         nativeReply("storyboard", value) { assertEquals(source, decode<ArtefactRef>(it)) }

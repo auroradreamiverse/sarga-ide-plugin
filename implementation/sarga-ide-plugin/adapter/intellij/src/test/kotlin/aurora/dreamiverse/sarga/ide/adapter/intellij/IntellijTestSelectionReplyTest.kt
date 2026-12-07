@@ -5,6 +5,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeTestCase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeTestChoice
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeTestChoiceBuild
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
@@ -236,6 +239,144 @@ internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
             failure("test.retry", choice(result = cell).copy(diagnostic = unavailable)),
         )
     }
+
+    fun testNativeTestChoicesKeepTheExactRoleToolchainAndAdmittedDestination() {
+        val android = desktop.copy(id = "tablet-emulator", platform = "android", kind = "emulator")
+        val run = nativeChoice(android)
+        val blocked = nativeChoice(desktop).copy(availability = "blocked", prerequisites = listOf(unavailable))
+        val disabled = nativeChoice(desktop).copy(availability = "disabled")
+        val declared = native.copy(native = nativeTest(listOf(run, blocked, disabled), listOf(desktop, android)))
+        select("Review Sarga Test Cell") { labels ->
+            assertEquals(listOf("sdk-toolchain · logs · client · tablet-emulator · arm64"), labels)
+            labels.single()
+        }
+        val selection = interact { IntellijTestSelection(requests).prepare(declared, nativeJson) }
+        assertEquals(IntellijReviewedTest(declared, nativeJson, listOf(android), run), selection)
+    }
+
+    fun testNativeTestWithoutQualifiedExecutionCellReturnsItsPrerequisiteOrMissingChoice() {
+        val current = nativeChoice(desktop)
+        val variations =
+            listOf(
+                emptyList<NativeTestChoice>() to "Sarga reported no qualified cell for this test and build.",
+                listOf(current.copy(availability = "disabled")) to
+                    "Sarga reported no qualified cell for this test and build.",
+                listOf(current.copy(availability = "blocked", prerequisites = listOf(unavailable))) to
+                    unavailable.message,
+                listOf(current.copy(prerequisites = listOf(unavailable))) to unavailable.message,
+            )
+        for ((reported, note) in variations) {
+            val selection = native.copy(native = nativeTest(reported, listOf(desktop)))
+            val problem =
+                interact {
+                    runCatching { IntellijTestSelection(requests).prepare(selection, nativeJson) }.exceptionOrNull()
+                }
+            assertEquals(note, problem?.message)
+        }
+    }
+
+    fun testNativeTestCanCancelTheAdmittedCellWithoutSubstitutingADefaultDestination() {
+        val offered = native.copy(native = nativeTest(listOf(nativeChoice(desktop)), listOf(desktop)))
+        select("Review Sarga Test Cell", DialogWrapper.CANCEL_EXIT_CODE) { labels -> labels.single() }
+        assertNull(interact { IntellijTestSelection(requests).prepare(offered, nativeJson) })
+    }
+
+    fun testProjectTestBuildDiscoveryHonorsEligibleReceiptIdsAndRechecksTheNativeCase() {
+        val expected = native.copy(native = nativeTest(listOf(nativeChoice(desktop)), listOf(desktop)))
+        val alternatives =
+            listOf(
+                row(nativeJson),
+                row(nativeJson.copy(receiptId = "unrelated", identity = "unrelated")),
+                row(nativeJson.copy(receiptId = null, identity = "discarded")),
+                row(nativeJson.copy(receiptId = "stale", identity = "stale")).copy(
+                    metadata =
+                        mapOf("availability" to "stale"),
+                ),
+            )
+        nativeReply("artefacts", Page(alternatives, null, "saved-r9")) {
+            assertEquals(ArtefactQuery(target, null, null, null), decode<ArtefactQuery>(it))
+        }
+        select("Sarga Test Build") { labels ->
+            assertEquals(listOf("${nativeJson.receiptId} · ${nativeJson.identity}"), labels)
+            labels.single()
+        }
+        nativeReply("testsForBuild", listOf(expected.copy(id = "unrelatedCase"), expected)) {
+            assertEquals(TestBuildSelection(target, nativeJson), decode<TestBuildSelection>(it))
+        }
+        select("Review Sarga Test Cell") { it.single() }
+        assertEquals(
+            IntellijReviewedTest(expected, nativeJson, listOf(desktop), nativeChoice(desktop)),
+            interact { IntellijTestSelection(requests).prepare(expected, null) },
+        )
+    }
+
+    fun testWhenBuildCatalogueDropsTheCaseOrReportsDuplicatesTheAdapterStopsBeforeReview() {
+        val expected = native.copy(native = nativeTest(listOf(nativeChoice(desktop)), listOf(desktop)))
+        val combinations =
+            listOf(
+                emptyList(),
+                listOf(expected.copy(id = "renamedCase")),
+                listOf(expected.copy(suite = "different-suite")),
+                listOf(expected.copy(native = null)),
+                listOf(expected, expected.copy(source = null)),
+            )
+        for (offered in combinations) {
+            nativeReply("artefacts", Page(listOf(row(nativeJson)), null, "saved-r9"))
+            select("Sarga Test Build") { it.single() }
+            nativeReply("testsForBuild", offered) {
+                assertEquals(TestBuildSelection(target, nativeJson), decode<TestBuildSelection>(it))
+            }
+            val result =
+                interact {
+                    runCatching { IntellijTestSelection(requests).prepare(expected, null) }.exceptionOrNull()
+                }
+            assertEquals("The selected build does not declare this test case.", result?.message)
+        }
+    }
+
+    fun testExplicitSavedBuildChoiceCannotBeReusedWithAnotherNativeCatalogueRevision() {
+        val pinned = native.copy(native = nativeTest(listOf(nativeChoice(desktop)), listOf(desktop)))
+        val stale = pinned.copy(native = pinned.native?.copy(catalogueRevision = "tests-r10"))
+        val selected = IntellijContextTestSelection(pinned, TestBuildSelection(target, nativeJson))
+        nativeReply("testsForBuild", listOf(stale)) {
+            assertEquals(TestBuildSelection(target, nativeJson), decode<TestBuildSelection>(it))
+        }
+        assertEquals(
+            "The selected test catalogue changed. Discover its tests again.",
+            failure("test.run-case", choice(selection = selected)),
+        )
+    }
+
+    private fun nativeChoice(destination: RunDestination): NativeTestChoice =
+        NativeTestChoice(
+            "cell-${destination.id}",
+            native.suite,
+            native.id,
+            "sdk-toolchain",
+            "tool-r9",
+            listOf("client"),
+            destination.id,
+            destination.kind,
+            "logs",
+            destination.platform,
+            destination.architecture,
+            NativeTestChoiceBuild(nativeJson.format, nativeJson.receiptId, nativeJson.identity),
+            "supported",
+            emptyList(),
+        )
+
+    private fun nativeTest(
+        choices: List<NativeTestChoice>,
+        destinations: List<RunDestination>,
+    ): NativeTestCase =
+        NativeTestCase(
+            "tests-r9",
+            listOf("logs"),
+            destinations.map(RunDestination::id),
+            listOf(checkNotNull(nativeJson.receiptId)),
+            cellChoices = choices,
+            destinations = destinations,
+        )
 
     private fun cases(offered: List<TestCaseRef>) {
         nativeReply("tests", offered) { assertEquals(target, decode<TargetRef>(it)) }

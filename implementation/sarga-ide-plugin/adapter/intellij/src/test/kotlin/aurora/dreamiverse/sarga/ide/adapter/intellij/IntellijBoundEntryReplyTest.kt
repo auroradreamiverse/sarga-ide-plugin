@@ -16,12 +16,15 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.google.gson.JsonElement
 import com.intellij.execution.RunManager
 import com.intellij.execution.filters.TextConsoleBuilderFactory
 import com.intellij.execution.ui.ConsoleView
+import com.intellij.execution.ui.RunContentDescriptor
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.util.ui.UIUtil
 import java.nio.file.Files
@@ -446,6 +449,149 @@ internal class IntellijBoundEntryReplyTest : IntellijNativeReplyTestCase() {
             )
             assertNull(fixture.configuration.options.entryBinding)
         }
+
+    fun testFirstArgumentReviewAcceptsExactQuotedStringsAndPersistsSupportedInput() =
+        withEntry { fixture ->
+            val accepting = destination.copy(acceptsArguments = true)
+            fixture.resolve()
+            fixture.options(offered = accepting)
+            fixture.context(fixture.current)
+            val arguments = listOf("--map", "Course Main", "--open=quoted value")
+            fixture.run(OperationPhase.COMPLETED, arguments, accepting)
+            val old =
+                TestDialogManager.setTestInputDialog { note ->
+                    assertTrue(note.contains("Enter a JSON array of strings."))
+                    wireJson.toJson(arguments)
+                }
+            try {
+                assertTrue(withReview(::approve) { fixture.execute() })
+            } finally {
+                TestDialogManager.setTestInputDialog(old)
+            }
+            assertEquals(wireJson.toJson(arguments), fixture.configuration.options.argumentText)
+            assertEquals("available", fixture.configuration.options.argumentSupport)
+        }
+
+    fun testCancellingFirstArgumentReviewDoesNotPinTheDestinationOrConfirmTheBuild() =
+        withEntry { fixture ->
+            fixture.resolve()
+            fixture.options(offered = destination.copy(acceptsArguments = true))
+            val old = TestDialogManager.setTestInputDialog { null }
+            try {
+                assertFalse(
+                    withReview({ note -> error("Abandoned arguments reached review: $note") }) { fixture.execute() },
+                )
+            } finally {
+                TestDialogManager.setTestInputDialog(old)
+            }
+            assertNull(fixture.configuration.options.reviewedRevisions)
+            assertNull(fixture.configuration.options.argumentSupport)
+        }
+
+    fun testAbsentExplicitDestinationUsesTheCurrentSdkPreselectionForBuildAndRun() =
+        withEntry { fixture ->
+            fixture.configuration.options.destination = ""
+            fixture.resolve()
+            val other = destination.copy(id = "tablet-emulator", platform = "android", kind = "emulator")
+            fixture.destinations(listOf(other, destination))
+            select("Sarga Run Destination") { labels ->
+                assertTrue(labels.first().startsWith("desktop-packaged ·"))
+                labels.first()
+            }
+            nativeRead("destinationBuildActions", listOf(action)) {
+                assertEquals(DestinationBuildQuery(fixture.target, destination.id), decode<DestinationBuildQuery>(it))
+            }
+            fixture.context(fixture.current)
+            fixture.run(OperationPhase.COMPLETED)
+            assertTrue(withReview(::approve) { fixture.execute() })
+            assertEquals(destination.id, fixture.configuration.options.destination)
+        }
+
+    fun testUnavailableDebuggerChoiceCannotBindARegularRunAsADebugAction() =
+        withEntry { fixture ->
+            fixture.resolve(fixture.current.copy(actions = listOf(fixture.route)))
+            assertEquals(
+                "The SDK could not identify the same eligible entry. Select it again in the editor.",
+                fixture.failure(debug = true),
+            )
+            val issue =
+                Diagnostic("DEBUG_PROFILE_MISSING", "error", "Register the Course debug profile.", null, null, null)
+            fixture.resolve(
+                fixture.current.copy(
+                    actions =
+                        fixture.current.actions.map {
+                            if (it.id == "game.debug") it.copy(diagnostic = issue) else it
+                        },
+                ),
+            )
+            assertEquals(issue.description(), fixture.failure(debug = true))
+        }
+
+    fun testAcceptedDebuggerModeIsStoredOnlyAfterCurrentRoleAndDestinationAreReviewed() =
+        withEntry { fixture ->
+            val failure =
+                Diagnostic(
+                    "DEBUG_ADMISSION_REVIEW",
+                    "error",
+                    "The debugger profile is being refreshed.",
+                    null,
+                    null,
+                    null,
+                )
+            val roster = mutableListOf<RunContentDescriptor>()
+            captureRunConsoles { roster += it }
+            for (mode in DebugStartup.entries) {
+                fixture.configuration.options.debuggerStartup = mode.id
+                fixture.resolve()
+                fixture.options()
+                fixture.context(fixture.current)
+                if (mode == DebugStartup.STOP_BEFORE_START) {
+                    nativeReject("launchDebug", failure) {
+                        val input = decode<WorkflowInput<Map<String, JsonElement>>>(it).input
+                        assertEquals("client", input.getValue("role").asString)
+                        assertDebugRequest(decode<BuildRunRequest>(input.getValue("request")), mode)
+                    }
+                } else {
+                    nativeReject("buildAndRun", failure) {
+                        assertDebugRequest(decode<WorkflowInput<BuildRunRequest>>(it).input, mode)
+                    }
+                }
+                assertEquals(failure.description(), withReview(::approve) { fixture.failure(debug = true) })
+                assertEquals(mode.id, fixture.configuration.options.debuggerStartup)
+                assertEquals(destination.id, fixture.configuration.options.destination)
+                assertEquals("client", fixture.configuration.options.role)
+                assertNotNull(fixture.configuration.options.reviewedRevisions)
+            }
+            assertEquals(
+                List(DebugStartup.entries.size) { "Start Sarga Game for Debugging" },
+                roster.map { it.displayName },
+            )
+        }
+
+    fun testDecliningTheFinalDebuggerApprovalKeepsTheOriginalConfiguration() =
+        withEntry { fixture ->
+            fixture.configuration.options.debuggerStartup = DebugStartup.STOP_BEFORE_START.id
+            val original = fixture.configuration.options.selection()
+            fixture.resolve()
+            fixture.options()
+            assertFalse(
+                withReview({ note ->
+                    if (note.startsWith("Stop before game starts?")) Messages.NO else approve(note)
+                }) { fixture.execute(debug = true) },
+            )
+            assertEquals(original, fixture.configuration.options.selection())
+        }
+
+    private fun assertDebugRequest(
+        request: BuildRunRequest,
+        mode: DebugStartup,
+    ) {
+        assertEquals(mode.id, request.debugGrant?.action)
+        assertEquals(destination.id, request.build.destinationId)
+        assertEquals(destination.id, request.launch.destinationId)
+        assertEquals(":course-play", request.launch.entry)
+        assertEquals(listOf("client"), request.launch.roles)
+    }
 
     private fun approve(note: String): Int {
         assertTrue(note, note.contains(destination.id) && note.contains("client"))

@@ -6,11 +6,18 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetInputReceipt
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetRecipe
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeAssetRecipe
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSlot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.openapi.components.service
@@ -202,6 +209,152 @@ internal class IntellijAssetRecipeSelectionReplyTest : IntellijNativeReplyTestCa
         page(null, listOf(published), null)
         select("Sarga Asset", DialogWrapper.CANCEL_EXIT_CODE) { labels -> labels.single() }
         assertNull(withSearch("Beacon") { failure(IntellijCreativeAction.ASSET_BROWSE, choice(null)) })
+    }
+
+    fun testStandaloneConversionOffersOnlyCurrentProviderRecipesThenRespectsDecliningTheExactChoice() =
+        withEvidenceWindow { window ->
+            val texture =
+                main.copy(
+                    id = "convert-beacon",
+                    action = "convert",
+                    profile = "output-converter",
+                    destination = "texture-preview",
+                    native = null,
+                )
+            val unavailableRecipe = main.copy(prerequisites = listOf(unavailable))
+            val current = published.copy(recipes = listOf(unavailableRecipe, texture))
+            standaloneAsset(current)
+            select("SDK Asset Recipe") { labels ->
+                assertEquals(listOf("convert-beacon · output-converter · texture-preview"), labels)
+                labels.single()
+            }
+            withSearch("Beacon") {
+                withReview({ note ->
+                    assertTrue(note.contains("convert-beacon · recipe-r9"))
+                    assertTrue(note.contains("texture-preview"))
+                    assertFalse(note.contains("Unreal project"))
+                    Messages.NO
+                }) { interact { controls.asset(null, convert = true) } }
+            }
+            assertTrue(evidenceText(window, "Sarga Asset").contains(ref.identity))
+        }
+
+    fun testStandaloneConversionCannotInventARecipeWhenTheSdkHasNoneOrReportsPrerequisites() =
+        withEvidenceWindow { window ->
+            val variations =
+                listOf(
+                    published to "The SDK has no eligible recipe for this saved asset.",
+                    published.copy(recipes = listOf(main.copy(prerequisites = listOf(unavailable)))) to
+                        unavailable.message,
+                    published.copy(diagnostics = listOf(unavailable)) to unavailable.message,
+                )
+            for ((asset, note) in variations) {
+                standaloneAsset(asset)
+                val actual =
+                    withSearch("Beacon") {
+                        interact { runCatching { controls.asset(null, convert = true) }.exceptionOrNull()?.message }
+                    }
+                assertEquals(note, actual)
+                assertTrue(evidenceText(window, "Sarga Asset").contains(ref.identity))
+            }
+        }
+
+    fun testStandaloneConversionCanCancelRecipeSelectionWithoutPreparingANativeOperation() =
+        withEvidenceWindow { window ->
+            standaloneAsset(published.copy(recipes = listOf(main)))
+            select("SDK Asset Recipe", DialogWrapper.CANCEL_EXIT_CODE) { labels -> labels.single() }
+            withSearch("Beacon") {
+                withReview({ note -> error("Cancelled recipe reached approval: $note") }) {
+                    interact { controls.asset(null, convert = true) }
+                }
+            }
+            assertTrue(evidenceText(window, "Sarga Asset").contains(ref.identity))
+        }
+
+    fun testStandaloneNativeAssetWithAWorkflowLinkReusesOnlyItsExactPipelineRegistration() =
+        withEvidenceWindow { window ->
+            val link =
+                published.copy(
+                    metadata =
+                        published.metadata +
+                            mapOf(
+                                "pipelineRef" to ":course-assets",
+                                "workflowOutputId" to "asset",
+                                "workflowGraphRevision" to "graph-r9",
+                                "stageId" to "mesh",
+                                "formatVersion" to "1",
+                            ),
+                )
+            val definition = ref.copy(format = "pipeline", receiptId = null, identity = "course-pipeline")
+            val registered =
+                PipelineEntry(":course-assets", "Course Assets", "1", "project", true, definition, "pipeline-r9")
+            standaloneAsset(link)
+            nativeReply("pipelines", Page(listOf(registered), null, "pipeline-r9")) {
+                val query = decode<PipelineQuery>(it)
+                assertEquals(target, query.target)
+                assertEquals(registered.id, query.term)
+                assertEquals("pipeline.discover", query.grant.action)
+            }
+            nativeReply(
+                "pipelineGraph",
+                PipelineGraph(definition, "graph-r9", emptyList(), emptyList(), inputRevision = "inputs-r9"),
+            ) {
+                val selection = decode<PipelineRequest>(it)
+                assertEquals(registered, selection.registration)
+                assertEquals(definition, selection.pipeline)
+                assertEquals("pipeline.inspect", selection.grant?.action)
+            }
+            val outcome =
+                withSearch("Beacon") {
+                    withReview({ prompt ->
+                        assertTrue(prompt.startsWith("Discover") || prompt.startsWith("Open Course Assets"))
+                        Messages.YES
+                    }) { interact { runCatching { controls.asset(null, convert = true) }.exceptionOrNull()?.message } }
+                }
+            assertEquals("The selected receipt has no current Unreal import or reimport stage.", outcome)
+            assertTrue(evidenceText(window, "Sarga Asset").contains(ref.identity))
+        }
+
+    fun testStandaloneNativeAssetCanDeclineWorkflowDiscoveryWithoutFallingBackToConversion() =
+        withEvidenceWindow { window ->
+            val link =
+                published.copy(
+                    metadata =
+                        published.metadata +
+                            mapOf(
+                                "pipelineRef" to ":course-assets",
+                                "workflowOutputId" to "asset",
+                                "workflowGraphRevision" to "graph-r9",
+                            ),
+                )
+            standaloneAsset(link)
+            val prompts = mutableListOf<String>()
+            withSearch("Beacon") {
+                withReview({ note ->
+                    prompts += note
+                    Messages.NO
+                }) {
+                    interact { controls.asset(null, convert = true) }
+                }
+            }
+            assertEquals(listOf("Discover the SDK pipelines for course?"), prompts)
+            assertTrue(evidenceText(window, "Sarga Asset").contains(ref.identity))
+        }
+
+    private fun standaloneAsset(view: AssetView) {
+        val model =
+            TargetModel(
+                target,
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                CapabilitySet(emptySet(), emptyMap(), "registered"),
+            )
+        nativeRead("openProject", ProjectSnapshot(workspace, target.dialect, listOf(model), target, emptyList()))
+        page(null, listOf(view), null)
+        select("Sarga Asset") { labels -> labels.single() }
+        asset(view)
     }
 
     private fun assertRecipe(note: String) {
