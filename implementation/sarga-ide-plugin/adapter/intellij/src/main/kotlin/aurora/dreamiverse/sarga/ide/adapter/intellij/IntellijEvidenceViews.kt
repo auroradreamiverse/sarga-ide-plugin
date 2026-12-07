@@ -307,7 +307,9 @@ internal class IntellijEvidenceViews(private val project: Project) {
 
     private fun openFile(uri: URI) {
         if (project.isDisposed) return
-        val file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(Path.of(uri))
+        val path = Path.of(uri)
+        check(Files.exists(path)) { "The selected Sarga output is no longer available." }
+        val file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path)
         checkNotNull(file) { "The selected Sarga output is no longer available." }
         if (file.isDirectory) return
         FileEditorManager.getInstance(project).openFile(file, true)

@@ -12,6 +12,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.google.gson.JsonParser
 import com.intellij.execution.impl.ConsoleViewImpl
 import com.intellij.execution.ui.RunContentDescriptor
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
@@ -19,6 +20,10 @@ import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.net.URI
 import java.nio.file.Files
 import java.util.UUID
@@ -152,9 +157,23 @@ internal class IntellijRuntimeResultsTest : IntellijSdkPlatformTestCase() {
                 val descriptor = interact(8_000) { captured.await() }
                 assertEquals("Sarga run logs · editor", descriptor.displayName)
                 val console = descriptor.executionConsole as ConsoleViewImpl
-                console.flushDeferredText()
-                val text = checkNotNull(console.editor).document.text.trim()
-                assertEquals(listOf(local.toString(), native.toString()), text.lines())
+                val expected = listOf(local.toString(), native.toString())
+                val lines =
+                    interact(8_000) {
+                        withTimeout(5_000) {
+                            var current = emptyList<String>()
+                            while (expected.last() !in current) {
+                                current =
+                                    withContext(Dispatchers.EDT) {
+                                        console.flushDeferredText()
+                                        checkNotNull(console.editor).document.text.trim().lines()
+                                    }
+                                if (expected.last() !in current) delay(20)
+                            }
+                            current
+                        }
+                    }
+                assertEquals(expected, lines)
                 assertEquals("Beacon world is ready", Files.readString(log))
                 assertEquals("Sarga Run Results · editor", window.contentManager.selectedContent?.displayName)
             } finally {
