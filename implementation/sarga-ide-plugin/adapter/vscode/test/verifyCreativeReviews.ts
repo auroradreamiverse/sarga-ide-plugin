@@ -366,7 +366,13 @@ async function verifyPipelineDefinition(target: TargetRef, portFile: string): Pr
 }
 
 async function verifyCancelledTargetSelection(target: TargetRef) {
-    const sdk = sdkReviews(target, []);
+    const discovery = {
+        method: "sarga/project/openPresentation",
+        input: { root: vscode.workspace.workspaceFolders?.[0]?.uri.toString() },
+        result: undefined,
+        failure: new Error("PRESENTATION_PROJECT_UNAVAILABLE: no Presentation project"),
+    };
+    const sdk = sdkReviews(target, [discovery, discovery]);
     const views = new ReadOnlyViews();
     const bindings = new VsCodeCreativeViews({
         activeTarget: async () => undefined, workspaceFor: async () => undefined,
@@ -908,6 +914,12 @@ async function verifyStoryboard(target: TargetRef, portFile: string) {
     const galleryPage = { method: "sarga/storyboards/project", input: { workspace: target.workspace, cursor: undefined },
         result: { ...page([showcase], "course-gallery-next"), targetDiagnostics: [] } };
     const openBoard = { method: "sarga/storyboards/open", input: ref, result: board };
+    const noPresentation = {
+        method: "sarga/project/openPresentation",
+        input: { root: target.workspace.root },
+        result: undefined,
+        failure: new Error("PRESENTATION_PROJECT_UNAVAILABLE: no Presentation project"),
+    };
     await withReviews(target, [
         galleryPage,
         { ...galleryPage, input: { workspace: target.workspace, cursor: "course-gallery-next" },
@@ -941,6 +953,7 @@ async function verifyStoryboard(target: TargetRef, portFile: string) {
         const authored = { ...board, sdkIdentity: { id: "arrival-board", kind: "cinematic", subject: "Course",
             source: source.toString(), sourceDigest: createHash("sha256").update(bytes).digest("hex") } };
         await withReviews(target, [
+            noPresentation,
             { ...galleryPage, result: { ...page([showcase, authored]), targetDiagnostics: [] } },
             { ...openBoard, result: authored },
         ], async () => {
@@ -958,6 +971,7 @@ async function verifyStoryboard(target: TargetRef, portFile: string) {
     };
     const preview = receipt(target, "arrival-cutscene", "unreal.storyboard.media", "arrival-cutscene");
     await withReviews(target, [
+        { ...noPresentation, input: { root: vscode.workspace.workspaceFolders?.[0]?.uri.toString() } },
         { method: "sarga/storyboards/list", input: { target, cursor: undefined }, result: page([board]) },
         { method: "sarga/storyboards/open", input: ref, result: board },
         { method: "sarga/storyboards/actions", input: { board: ref, shotId: shot.id }, result: [action] },
@@ -1010,20 +1024,21 @@ async function verifyStoryboard(target: TargetRef, portFile: string) {
     ] };
     const view: MediaView = { source: video, kind: "video", duration: "PT0.5S", metadata: {}, settings: {},
         capabilities: { available: [], unavailable: {}, revision: "arrival-media" }, variants: [still], diagnostics: [] };
+    const projectDiscovery = { ...noPresentation, input: { root: vscode.workspace.workspaceFolders?.[0]?.uri.toString() } };
     const discover = { method: "sarga/storyboards/list", input: { target, cursor: undefined }, result: page([resolved]) };
     const open = { method: "sarga/storyboards/open", input: ref, result: resolved };
     const noRecipe = { method: "sarga/storyboards/actions", input: { board: ref, shotId: undefined }, result: [{
         ...action, prerequisites: [{ code: "UNREAL_SEQUENCE_REQUIRED", severity: "error", message: "Select a saved Unreal sequence." }],
     }] };
     await withReviews(target, [
-        { ...discover, result: page([], "arrival-page") },
+        projectDiscovery, { ...discover, result: page([], "arrival-page") },
         { ...discover, input: { target, cursor: "arrival-page" } },
         open,
         { method: "sarga/storyboards/shotPreview", input: { board: ref, id: shot.id, media: video, time: cueShot.start }, result: view },
-        discover, open,
+        projectDiscovery, discover, open,
         { method: "sarga/media/preview", input: { target, source: video }, result: view },
-        discover, open, noRecipe,
-        discover, open,
+        projectDiscovery, discover, open, noRecipe,
+        projectDiscovery, discover, open,
     ], async () => {
         const shotPreview = vscode.commands.executeCommand("sarga.openStoryboard");
         await chooseQuickPickItem(portFile, "Sarga storyboard", board.title);
@@ -1051,15 +1066,15 @@ async function verifyStoryboard(target: TargetRef, portFile: string) {
     });
 
     await withReviews(target, [
-        { ...discover, result: page([], "changed-page") },
+        projectDiscovery, { ...discover, result: page([], "changed-page") },
         { ...discover, input: { target, cursor: "changed-page" }, result: { ...page([resolved]), revision: "changed-arrival-catalogue" } },
-        discover,
-        discover, open,
-        discover, open,
+        projectDiscovery, discover,
+        projectDiscovery, discover, open,
+        projectDiscovery, discover, open,
         { method: "sarga/storyboards/actions", input: { board: ref, shotId: undefined }, result: [{ ...action, shotId: undefined }] },
-        discover, { ...open, result: { ...resolved, outputs: [video] } },
+        projectDiscovery, discover, { ...open, result: { ...resolved, outputs: [video] } },
         { method: "sarga/media/preview", input: { target, source: video }, result: view },
-        discover, { ...open, result: board },
+        projectDiscovery, discover, { ...open, result: board },
     ], async () => {
         await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.openStoryboard")), /storyboard catalogue changed/u);
         const cancelBoard = vscode.commands.executeCommand("sarga.runStoryboard");
@@ -1087,7 +1102,7 @@ async function verifyStoryboard(target: TargetRef, portFile: string) {
         await expectTab(board.title);
     });
     await withReviews(target, [
-        { ...discover, result: page([resolved], "repeated-arrival-page") },
+        projectDiscovery, { ...discover, result: page([resolved], "repeated-arrival-page") },
         { ...discover, input: { target, cursor: "repeated-arrival-page" }, result: page([], "repeated-arrival-page") },
         open,
         open,

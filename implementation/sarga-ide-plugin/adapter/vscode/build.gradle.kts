@@ -20,6 +20,13 @@ val grammarInputs = project(":sarga-catalogue-generator:generation")
     .layout.projectDirectory.dir("src/main/resources/grammars")
 val languageServer = project(":sarga-ide-plugin:adapter.language-server")
 val debugServer = project(":sarga-ide-plugin:adapter.debug-protocol")
+val presentationBundle = providers.gradleProperty("sargaPresentationBundleDirectory")
+val presentationPublisher = providers.gradleProperty("sargaPresentationPublisherKey")
+val presentationFingerprint = providers.gradleProperty("sargaPresentationPublisherFingerprint")
+val presentationJava = providers.gradleProperty("sargaPresentationJavaHome")
+val presentationProperties = listOf(presentationBundle, presentationPublisher, presentationFingerprint, presentationJava)
+val bundlePresentation = presentationProperties.any { it.isPresent }
+val stagedPresentation = layout.buildDirectory.dir("presentation")
 
 val npmCi = tasks.register<Exec>("npmCi") {
     inputs.files("package.json", "package-lock.json")
@@ -64,6 +71,37 @@ val stageManifests =
         argumentProviders.add { listOf(extensionVersion.get()) }
     }
 
+val stagePresentation = tasks.register<Exec>("stagePresentation") {
+    dependsOn(compileTypeScript)
+    onlyIf { bundlePresentation }
+    val script = rootProject.layout.projectDirectory.file("build-logic/scripts/stage-vscode-presentation.mjs")
+    val verifier = file("out/src/PresentationBundle.js")
+    inputs.files(script, verifier)
+    inputs.dir(presentationBundle.map { file(it) }).optional()
+    inputs.file(presentationPublisher.map { file(it) }).optional()
+    inputs.property("publisherFingerprint", presentationFingerprint.orElse(""))
+    inputs.dir(presentationJava.map { file(it) }).optional()
+    outputs.dir(stagedPresentation)
+    doFirst {
+        require(presentationProperties.all { it.isPresent }) {
+            "A Presentation VSIX requires the signed bundle, approved publisher key and fingerprint, and macOS ARM64 Java runtime."
+        }
+        require(file(presentationJava.get()).resolve("bin/java").canExecute()) {
+            "The supplied Presentation Java launcher is not executable."
+        }
+    }
+    commandLine("node", script.asFile, verifier)
+    argumentProviders.add {
+        listOf(
+            file(presentationBundle.get()).absolutePath,
+            file(presentationPublisher.get()).absolutePath,
+            presentationFingerprint.get(),
+            file(presentationJava.get()).absolutePath,
+            stagedPresentation.get().asFile.absolutePath,
+        )
+    }
+}
+
 val stageExtension = tasks.register<Sync>("stageExtension") {
     dependsOn(
         compileTypeScript,
@@ -83,6 +121,16 @@ val stageExtension = tasks.register<Sync>("stageExtension") {
     }
     for ((name, server) in listOf("language-server" to languageServer, "debug-protocol" to debugServer)) {
         from(server.layout.buildDirectory.dir("install/${server.name}/lib")) { into("servers/$name/lib") }
+    }
+    if (bundlePresentation) {
+        dependsOn(stagePresentation)
+        from(stagedPresentation) { into("presentation") }
+        from(presentationJava.map { file(it) }) {
+            into("presentation-java")
+            eachFile {
+                permissions { unix(if (file.canExecute()) "0755" else "0644") }
+            }
+        }
     }
     preserve { include("node_modules/**") }
 }
@@ -106,6 +154,7 @@ tasks.register<Exec>("packageVsix") {
     workingDir(extensionDirectory)
     doFirst { output.get().asFile.parentFile.mkdirs() }
     commandLine("node", file("node_modules/@vscode/vsce/vsce"), "package", "--out", output.get().asFile)
+    if (bundlePresentation) args("--target", "darwin-arm64")
 }
 
 tasks.assemble { dependsOn(stageExtension) }

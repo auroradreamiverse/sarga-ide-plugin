@@ -41,10 +41,10 @@ internal class StoryboardRunOperation(
     }
 
     companion object {
-        fun rejected(failure: Result.Failure): Operation<List<ArtefactRef>> = object : Operation<List<ArtefactRef>> {
+        fun <T> rejected(failure: Result.Failure): Operation<T> = object : Operation<T> {
             override val id = UUID.randomUUID().toString()
 
-            override fun events(): Stream<OperationEvent<List<ArtefactRef>>> = Stream.of(
+            override fun events(): Stream<OperationEvent<T>> = Stream.of(
                 OperationEvent(id, 0, "storyboard.run", OperationPhase.FAILED, null, emptyList(), failure.diagnostics, failure),
             )
 

@@ -40,8 +40,22 @@ class PublicSyntaxReaderIntegrationTest {
         assertEquals(CatalogueDialect.JAVA, javaWorlds.dialect)
         assertEquals("UnrealWorldApi", javaWorlds.returnType)
 
-        assertEquals(2, members.filter { it.qualifiedName == "$builder.step" }.map { it.id }.distinct().size)
-        assertEquals(5, members.filter { it.qualifiedName == "$builder.output" }.map { it.id }.distinct().size)
+        val steps = members.filter { it.qualifiedName == "$builder.step" }
+        assertEquals(3, steps.map { it.id }.distinct().size)
+        assertEquals(
+            listOf("PipelineStep"),
+            steps.single { it.parameters.map(ParameterSyntax::name) == listOf("value") }
+                .parameters.map(ParameterSyntax::type),
+        )
+        val outputs = members.filter { it.qualifiedName == "$builder.output" }
+        assertEquals(6, outputs.map { it.id }.distinct().size)
+        assertEquals(
+            setOf("PipelineBinding", "PipelineDeclarationValue"),
+            outputs
+                .filter { it.parameters.last().type == "PipelineOutputPublication" }
+                .map { it.parameters[1].type }
+                .toSet(),
+        )
         assertTrue(members.any { it.qualifiedName == "$builder.input" })
         assertTrue(members.any { it.qualifiedName == "$builder.compose" })
         assertFalse(members.any { it.qualifiedName == "$builder.active" })

@@ -95,7 +95,8 @@ export class VsCodeContextualActions implements vscode.Disposable {
             vscode.debug.onDidChangeActiveDebugSession(cancelIfChanged),
             this.source.onProjectChanged(change => {
                 const expected = selected?.workspace;
-                if (expected?.root === change.root && !isDeepStrictEqual(expected, change.project?.workspace)) cancellation.cancel();
+                const current = change.project?.workspace ?? change.presentation?.workspace;
+                if (expected?.root === change.root && !isDeepStrictEqual(expected, current)) cancellation.cancel();
             }),
         ];
         try {
@@ -124,7 +125,8 @@ export class VsCodeContextualActions implements vscode.Disposable {
         if (location instanceof ProjectTreeItem) return this.treeSelection(location);
         const resource = uri ?? (await vscode.window.showWorkspaceFolderPick())?.uri;
         if (resource?.scheme !== "file") return undefined;
-        const workspace = (await this.source.projectFor(resource))?.project?.workspace;
+        const owner = await this.source.projectFor(resource);
+        const workspace = owner?.project?.workspace ?? owner?.presentation?.workspace;
         const subject: ActionContextSubject = source ? { source } : { resource: resource.toString() };
         return { workspace, subject };
     }
@@ -136,10 +138,11 @@ export class VsCodeContextualActions implements vscode.Disposable {
         if (target) return { workspace: target.workspace, subject: { target } };
         const owner = await this.source.projectFor(vscode.Uri.parse(root));
         const project = owner?.project;
-        if (owner?.root !== root || !project) throw new Error("Select the current Sarga project.");
-        const resource = module === undefined ? root : projectModuleRoots(project).get(module);
+        const workspace = project?.workspace ?? owner?.presentation?.workspace;
+        if (owner?.root !== root || !workspace) throw new Error("Select the current Sarga project.");
+        const resource = module === undefined ? root : project && projectModuleRoots(project).get(module);
         if (!resource) throw new Error("The selected Sarga module is no longer available.");
-        return { workspace: project.workspace, subject: { resource } };
+        return { workspace, subject: { resource } };
     }
 
     private async choose(selection: ActionContextSelection, token: vscode.CancellationToken,
@@ -205,7 +208,8 @@ export class VsCodeContextualActions implements vscode.Disposable {
 function candidatesAtScope(action: ContextualAction, scope: ActionContextScope,
     subject: ActionContextSubject): readonly ContextualActionCandidate[] {
     if (action.diagnostic) return [];
-    if ((action.id === "results.project" || action.id === "storyboard.gallery") &&
+    if ((action.id === "results.project" || action.id === "storyboard.gallery" &&
+        !action.candidates.some(candidate => candidate.workflow?.presentationWorkspace)) &&
         "resource" in subject && scope.workspace?.root === scope.resource) return [];
     if (!isSourceEditorAction(action.id) || action.candidates.length <= 1) return action.candidates;
     return action.candidates.filter(choice => isDeepStrictEqual(choice.target, scope.preferredTarget));

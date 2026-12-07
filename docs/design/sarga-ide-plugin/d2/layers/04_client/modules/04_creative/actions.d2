@@ -22,7 +22,7 @@ CreativeClient: "CreativeClient" {
   "+ asset(ref) → Result<AssetView>": ""
   "+ convert(request) → Operation<AssetView>": ""
   "+ compareAssets(before, after) → Result<ComparisonView>": ""
-  "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
+  "+ boards(workspace, cursor) → Result<Page<StoryboardView>>": ""
   "+ board(ref) → Result<StoryboardView>": ""
   "+ shot(board, id) → Result<StoryboardShot>": ""
   "+ shotAt(board, time) → Result<StoryboardShot>": ""
@@ -63,7 +63,7 @@ CreativeClientApi: "«interface»\nCreativeClientApi" {
   "+ asset(ref) → Result<AssetView>": ""
   "+ convert(request) → Operation<AssetView>": ""
   "+ compareAssets(before, after) → Result<ComparisonView>": ""
-  "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
+  "+ boards(workspace, cursor) → Result<Page<StoryboardView>>": ""
   "+ board(ref) → Result<StoryboardView>": ""
   "+ shot(board, id) → Result<StoryboardShot>": ""
   "+ shotAt(board, time) → Result<StoryboardShot>": ""
@@ -103,3 +103,16 @@ PipelineSourceClient: "PipelineSourceClient" {
 
 CreativeClient -> PipelineSourceClient: "delegates saved definition actions" {style.stroke-width: 2}
 PipelineSourceClient -> PipelineSourceClientApi: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
+
+PresentationCreativeClient: "PresentationCreativeClient" {
+  shape: class
+  style: {fill: "#a7e7db"; stroke: "#435d77"}
+  "+ boards(workspace, cursor) → Result<Page<StoryboardView>>": ""
+  "+ openView(board, entry, playback) → Result<PresentationViewRef>": ""
+  "+ export(review) → Operation<PresentationReceiptRef>": ""
+  "+ openReceipt(query) → Result<StoryboardReceiptOutput>": ""
+}
+PresentationCreativeClientApi: "«interface»\nPresentationCreativeClientApi"
+CreativeClient -> PresentationCreativeClient: "exposes workspace editorial routes"
+PresentationCreativeClient -> PresentationCreativeClientApi: "implements"
+PresentationCreativeClient -> ShotPreviewFlow: "open a scoped view"

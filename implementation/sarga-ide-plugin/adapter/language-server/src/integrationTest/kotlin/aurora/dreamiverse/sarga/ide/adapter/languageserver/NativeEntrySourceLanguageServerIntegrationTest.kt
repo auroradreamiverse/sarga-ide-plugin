@@ -106,24 +106,19 @@ class NativeEntrySourceLanguageServerIntegrationTest {
 
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
-    fun doesNotOfferANativeSourceEntryFromAnInvalidCatalogue() {
+    fun withholdsNativeSourceActionsForASavedSourceWithAnInvalidCatalogue() {
         val project = copyPublishedCourse()
         editNativeActions(project) { it.add(it[0].deepCopy()) }
         val file = project.resolve("src/main/sarga/example/Course.sarga")
         val authored = Files.readString(file)
-        val point = authored.indexOf("val calls").also { check(it >= 0) } + "val ".length
-        session { server, editor ->
+        session { server, _ ->
             await(server.initialize(initialize(project)))
             server.initialized(InitializedParams())
             val opened = value(server.openProject(OpenProject(project.toUri())))
             val target = opened.targets.single { it.ref.target == "course" }.ref
             val rejected = await(server.buildActions(target))
             assertNull(rejected.value)
-            val item = TextDocumentItem(file.toUri().toString(), "sarga-kotlin", 1, authored)
-            server.textDocumentService.didOpen(DidOpenTextDocumentParams(item))
-            assertEquals(1, editor.diagnostics.next().version)
-            val context = ActionContextSource(file.toUri(), 1, Range(point, point))
-            val selection = ActionContextSelection(ActionContextSubject(source = context), opened.workspace)
+            val selection = ActionContextSelection(ActionContextSubject(resource = file.toUri()), opened.workspace)
             val menu = value(server.actionContext(selection))
             val owning =
                 menu.actions
@@ -230,7 +225,7 @@ class NativeEntrySourceLanguageServerIntegrationTest {
             val documents = server.textDocumentService
             val document = TextDocumentItem(path.toUri().toString(), "sarga-kotlin", 1, source)
             documents.didOpen(DidOpenTextDocumentParams(document))
-            editor.diagnostics.next()
+            editor.diagnostics.next(NATIVE_SOURCE_RPC_SECONDS)
 
             val sourceSelection = ActionContextSource(path.toUri(), 1, Range(point, point))
             val selection = ActionContextSelection(ActionContextSubject(source = sourceSelection), opened.workspace)
@@ -271,7 +266,7 @@ class NativeEntrySourceLanguageServerIntegrationTest {
                     listOf(TextDocumentContentChangeEvent(changed)),
                 ),
             )
-            editor.diagnostics.next()
+            editor.diagnostics.next(NATIVE_SOURCE_RPC_SECONDS)
             val modified = selection.copy(subject = ActionContextSubject(source = sourceSelection.copy(version = 2)))
             assertOwningBuildOnly(value(server.actionContext(modified)), "unsaved source")
             assertEquals(source, Files.readString(path))
@@ -325,6 +320,54 @@ class NativeEntrySourceLanguageServerIntegrationTest {
             val stale = await(server.actionContext(request.copy(workspace = previous)))
             assertNull(stale.value)
             assertEquals("actions.workspace-stale", stale.diagnostics.single().code)
+        }
+    }
+
+    @Test
+    fun keepsTheNativeBuildVisibleAndRefreshesDestinationsWhenItsPlanIsRestored() {
+        val published = Path.of(checkNotNull(System.getenv("SARGA_LSP_V9_COURSE_PROJECT"))).toRealPath()
+        val project = sandbox.toRealPath()
+        val projectFiles = listOf("sarga.build.json", "sarga.project.json", "sarga.run.json", "course-artefacts.yaml")
+        for (name in projectFiles) {
+            Files.copy(published.resolve(name), project.resolve(name))
+        }
+        assertTrue(published.resolve("src").toFile().copyRecursively(project.resolve("src").toFile()))
+
+        fun inspect(check: (ContextualActionCandidate) -> Unit) {
+            session { server, _ ->
+                await(server.initialize(initialize(project)))
+                server.initialized(InitializedParams())
+                val opened = value(server.openProject(OpenProject(project.toUri())))
+                val target = opened.targets.single { it.ref.target == "course" }.ref
+                val selection = ActionContextSelection(ActionContextSubject(target = target), opened.workspace)
+                val actions = value(server.actionContext(selection)).actions.associateBy { it.id }
+                val packageChoice =
+                    actions.getValue("game.package").candidates.single { it.buildAction?.id == "unreal-package-course" }
+                val destination = actions.getValue("game.destination").candidates.single()
+                assertEquals(target, packageChoice.target)
+                assertEquals(target, destination.target)
+                assertEquals(
+                    value(server.destinationOptions(RunDestinationQuery(target, role = "editor"))),
+                    listOfNotNull(destination.destination),
+                )
+                val legacy = value(server.destinationOptions(RunDestinationQuery(target, legacyOnly = true)))
+                assertEquals(listOf("local"), legacy.map { it.id })
+                check(destination)
+            }
+        }
+
+        inspect { unavailable ->
+            assertNull(unavailable.destination)
+            assertEquals("actions.prerequisite", unavailable.diagnostic?.code)
+        }
+        val plans = project.resolve("build/plans")
+        assertTrue(published.resolve("build/plans").toFile().copyRecursively(plans.toFile()))
+        inspect { offered ->
+            assertEquals("desktop-packaged", offered.destination?.id)
+            assertEquals("editor", offered.role)
+        }
+        for (name in projectFiles) {
+            assertEquals(Files.readString(published.resolve(name)), Files.readString(project.resolve(name)))
         }
     }
 

@@ -1,4 +1,4 @@
-import { ActionGrant, ArtefactRef, CapabilitySet, Diagnostic, TargetRef } from "./SargaProtocol";
+import { ActionGrant, ArtefactRef, CapabilitySet, Diagnostic, TargetRef, WorkspaceRef } from "./SargaProtocol";
 import type { SourceSpan } from "./ActionContextProtocol";
 
 export interface ArtefactView {
@@ -196,6 +196,9 @@ export interface StoryboardView {
     readonly savedPreviews?: readonly SavedStoryboardPreview[];
     readonly thumbnail?: ArtefactRef;
     readonly description?: string;
+    readonly presentationBoard?: PresentationBoardRef;
+    readonly presentationTiming?: PresentationTimingSelection;
+    readonly presentationPreviews?: readonly { receipt: PresentationReceiptRef; board: PresentationBoardRef; entryId?: string }[];
     readonly timing?: { readonly clock?: { readonly ticksPerSecond: number; readonly originTick: number } };
     readonly sdkIdentity?: {
         readonly id: string;
@@ -207,6 +210,57 @@ export interface StoryboardView {
         readonly sourceDigest?: string;
         readonly timelineDigest?: string;
     };
+}
+
+export interface PresentationWorkspaceSnapshot {
+    readonly workspace: WorkspaceRef;
+    readonly catalogue?: string;
+    readonly installation?: { readonly version: string; readonly manifestDigest: string; readonly available: boolean };
+    readonly problems: readonly Diagnostic[];
+}
+
+export interface PresentationBoardRef {
+    readonly session: {
+        readonly workspace: WorkspaceRef; readonly presentationRevision: string;
+        readonly manifestDigest: string; readonly hostGeneration: string;
+    };
+    readonly boardId: string;
+    readonly catalogueRevision: string;
+    readonly boardRevision?: string;
+    readonly sourceDigest?: string;
+    readonly entryId?: string;
+    readonly entryRevision?: string;
+}
+
+export interface PresentationTimingSelection {
+    readonly board: PresentationBoardRef;
+    readonly timingRevision: string;
+}
+
+export interface PresentationPlaybackSnapshot {
+    readonly ref: { readonly board: PresentationBoardRef; readonly timelineDigest: string; readonly playbackId: string };
+    readonly stateRevision: string;
+    readonly state: string;
+    readonly tick: number;
+}
+
+export interface PresentationViewRef {
+    readonly viewUri: string;
+    readonly board: PresentationBoardRef;
+    readonly playback?: PresentationPlaybackSnapshot;
+}
+
+export interface PresentationReceiptRef {
+    readonly ownerKind: "PRESENTATION" | "SDK";
+    readonly workspace: string;
+    readonly receiptId: string;
+    readonly digest: string;
+}
+
+export interface PresentationReceiptOutput {
+    readonly view?: { readonly receipt: PresentationReceiptRef; readonly viewUri?: string;
+        readonly availability: "current" | "stale" | "missing" };
+    readonly artefact?: ArtefactRef;
 }
 
 export interface SavedStoryboardPreview {
@@ -405,4 +459,13 @@ export interface DeliveryReceipt {
         readonly providerReceiptId?: string;
         readonly destination?: string;
     };
+}
+
+export function presentationResource(raw: string): URL {
+    const url = new URL(raw);
+    if (!/^http:\/\/(127\.0\.0\.1|\[::1\]):[1-9][0-9]{0,4}\//u.test(raw) ||
+        !url.port || url.username || url.password || url.hash) {
+        throw new Error("Presentation did not issue a scoped loopback view.");
+    }
+    return url;
 }

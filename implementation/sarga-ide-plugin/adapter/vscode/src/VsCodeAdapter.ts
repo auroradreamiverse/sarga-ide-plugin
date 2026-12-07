@@ -14,6 +14,7 @@ import { VsCodeContextualActions } from "./VsCodeContextualActions";
 import { VsCodeActionPreparation } from "./VsCodeActionPreparation";
 import { VsCodeRunConfigurations } from "./VsCodeRunConfigurations";
 import { VsCodeTesting } from "./VsCodeTesting";
+import { VsCodePresentationActivation } from "./VsCodePresentationActivation";
 import type { ContextualActionHandler } from "./VsCodeContextualActions";
 import type { ArtefactRef } from "./SargaProtocol";
 
@@ -29,6 +30,7 @@ export class VsCodeAdapter {
     private readonly output: vscode.LogOutputChannel;
     private readonly targetDetails: VsCodeTargetDetails;
     private readonly contextual: VsCodeContextualActions;
+    private readonly presentation: VsCodePresentationActivation;
     private readonly views = new ReadOnlyViews();
     private readonly bindings: vscode.Disposable[] = [];
     private stopping?: Promise<void>;
@@ -43,7 +45,9 @@ export class VsCodeAdapter {
             target => this.tree.runsChanged(target));
         this.tree = new VsCodeProjectTree(this.source, new ProjectTreeInventory(requests,
             target => this.execution.activeRuns(target), value => vscode.Uri.parse(value).path));
-        this.creative = new VsCodeCreativeViews(this.projects, requests, this.views, context.extensionUri);
+        this.presentation = new VsCodePresentationActivation(context);
+        this.creative = new VsCodeCreativeViews(this.projects, requests, this.views, context.extensionUri,
+            root => this.presentation.ensure(root));
         this.delivery = new VsCodeDeliveryViews(this.projects, requests, this.views, context.workspaceState);
         this.testing = new VsCodeTesting(this.projects, requests, this.output, this.views);
         const preparation = new VsCodeActionPreparation(requests);
@@ -59,6 +63,11 @@ export class VsCodeAdapter {
         this.bindings.push(...this.projects.bind(), this.targetDetails.bind(), ...this.execution.bind(), ...this.runConfigurations.bind(),
             ...this.creative.bind(selection => this.contextual.openSelection(selection)),
             ...this.delivery.bind(), this.contextual, ...this.contextual.bind());
+        this.bindings.push(...this.presentation.bind(root => this.creative.openWorkspaceStoryboards(root), (error) => {
+            const message = error instanceof Error ? error.message : String(error);
+            this.output.error(message);
+            void vscode.window.showErrorMessage(message);
+        }));
     }
 
     private contextualHandlers(source: VsCodeSourceActions): ReadonlyMap<string, ContextualActionHandler> {

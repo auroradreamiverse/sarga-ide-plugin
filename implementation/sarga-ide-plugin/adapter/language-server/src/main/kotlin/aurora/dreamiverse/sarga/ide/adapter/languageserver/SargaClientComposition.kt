@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 import aurora.dreamiverse.sarga.ide.client.authoring.AuthoringClient
 import aurora.dreamiverse.sarga.ide.client.creative.CreativeClient
 import aurora.dreamiverse.sarga.ide.client.creative.PipelineSourceClient
+import aurora.dreamiverse.sarga.ide.client.creative.PresentationCreativeClient
 import aurora.dreamiverse.sarga.ide.client.creative.ShotPreviewFlow
 import aurora.dreamiverse.sarga.ide.client.delivery.DeliveryClient
 import aurora.dreamiverse.sarga.ide.client.execution.DebugAttachFlow
@@ -56,6 +57,13 @@ class SargaClientComposition internal constructor(
     private val completion = CompletionService()
     internal val catalogues = completion.bundledCatalogues()
     internal val authoring = AuthoringClient(AnalysisService(sdk), completion)
+    private val presentationArtefacts = ArtefactService(presentationReceipts = sdk.presentationStoryboards, sdkReceipts = sdk)
+    private val standaloneBoards = checkNotNull(StoryboardService(provider = sdk.presentationStoryboards).presentation)
+    internal val presentation = PresentationCreativeClient(
+        standaloneBoards,
+        MediaService(presentation = standaloneBoards, artefacts = presentationArtefacts),
+        presentationArtefacts,
+    )
     private val artefacts = object : ArtefactPort {
         override fun browse(query: ArtefactQuery) = bind(query.target) { ArtefactService(it.artefacts).browse(query) }
 
@@ -76,11 +84,12 @@ class SargaClientComposition internal constructor(
     /** Resolves all target-scoped providers through the same SDK connection. */
     fun bindClients(target: TargetRef): Result<IdeClients> =
         bind(target) { providers ->
-            val boards = StoryboardService(providers.storyboards)
-            val media = MediaService(providers.media)
+            val boards = StoryboardService(providers.storyboards, sdk.presentationStoryboards)
+            val artefacts = ArtefactService(providers.artefacts, sdk.presentationStoryboards, sdk)
+            val media = MediaService(providers.media, boards.presentation, artefacts)
             val creative =
                 CreativeClient(
-                    ArtefactService(providers.artefacts),
+                    artefacts,
                     PipelineService(providers.pipelines),
                     AssetService(providers.assets),
                     boards,

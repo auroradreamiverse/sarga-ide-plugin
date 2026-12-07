@@ -56,6 +56,33 @@ class SdkEditorPreviewRepliesTest {
     @AfterEach
     fun closeWorkspaceSession() = replay.close()
 
+    @Test
+    fun routesReviewedEditsOnlyThroughTheSelectedSdkIdeEndpoint() {
+        val offset = primary.text.indexOf("roughnessFallback")
+        val query = SourceQuery(primary, "rename", offset, null, "roughnessDefault", null)
+        replay.fail("editor.edits.preview", "STALE_DOCUMENT")
+        val legacy =
+            SdkConnection(
+                Path.of(replay.target.sdk),
+                replay.target.workspace,
+                "legacy-sdk",
+                setOf("compile"),
+                emptySet(),
+            )
+        SdkBindings().use { bindings ->
+            val scaffolding = SdkNativeScaffolds(bindings)
+            legacy.use {
+                val denied = assertInstanceOf<Result.Failure>(SdkProjectProvider(legacy, scaffolding).edit(query))
+                assertEquals("sdk.unsupported", denied.diagnostics.single().code)
+                assertEquals(0L, replay.requestCount())
+            }
+
+            val denied = assertInstanceOf<Result.Failure>(SdkProjectProvider(replay.channel, scaffolding).edit(query))
+            assertEquals("STALE_DOCUMENT", denied.diagnostics.single().code)
+            assertEquals(1L, replay.requestCount())
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = ["conflicting primary", "conflicting peer", "different workspace", "different graph"])
     fun rejectsMixedDocumentSnapshotsBeforeAnyEditorRequest(reason: String) {

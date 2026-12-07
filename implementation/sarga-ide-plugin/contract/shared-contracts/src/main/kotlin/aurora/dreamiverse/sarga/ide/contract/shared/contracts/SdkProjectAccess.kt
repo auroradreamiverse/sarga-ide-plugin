@@ -15,6 +15,8 @@ interface SdkProjectAccess {
     /** Provides the installed SDK's project planning and apply operations. */
     val nativeScaffolding: SdkScaffoldAccess
 
+    fun presentationInstallation(workspace: WorkspaceRef): Result<PresentationInstallationRef?> = Result.success(null)
+
     /** Reads the current declarations for this workspace and dialect without preparing the Gradle model. */
     fun declaredTargets(
         workspace: WorkspaceRef,

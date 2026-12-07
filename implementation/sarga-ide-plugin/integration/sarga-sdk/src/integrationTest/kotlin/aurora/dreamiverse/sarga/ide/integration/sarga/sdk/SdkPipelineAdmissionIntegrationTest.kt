@@ -115,6 +115,60 @@ class SdkPipelineAdmissionIntegrationTest {
     }
 
     @Test
+    fun refusesAReviewedPipelineWhenItsSavedSourceOrRegistrationChanges() {
+        val target = previewTarget().copy(sdk = authoredConverter(root).toString())
+        val workspace = Path.of(target.workspace.root)
+        val declaration = workspace.resolve("sarga.run.json")
+        val source = workspace.resolve("preview.yaml")
+        val savedRegistration = Files.readString(declaration)
+        val savedSource = Files.readString(source)
+        SargaSdkAdapter().use { adapter ->
+            val access = value(adapter.bind(target)).pipelines
+            val inspection = request(access, target)
+            val run = inspection.copy(grant = grant(target, "pipeline.run"))
+            val graph = value(access.graph(inspection))
+
+            Files.writeString(source, "$savedSource\n# Changed after review\n")
+            assertFailure("pipeline.source", access.graph(inspection))
+            assertRejected("pipeline.registration-changed", access.run(run))
+
+            Files.writeString(source, savedSource)
+            assertEquals(graph, value(access.graph(inspection)))
+            Files.writeString(declaration, """{"pipelines":[]}""")
+            assertRejected("pipeline.registration-changed", access.run(run))
+
+            Files.writeString(declaration, savedRegistration)
+            assertTrue(value(access.graph(inspection)).nodes.isNotEmpty())
+            assertFalse(Files.exists(workspace.resolve("build/sarga/ide")))
+        }
+    }
+
+    @Test
+    fun keepsNativeDiagnosticsAndRejectsUnsupportedAuthoredFormatsDuringInspection() {
+        val target = previewTarget().copy(sdk = authoredConverter(root).toString())
+        val workspace = Path.of(target.workspace.root)
+        SargaSdkAdapter().use { adapter ->
+            val access = value(adapter.bind(target)).pipelines
+            val original = request(access, target)
+            val unsupported = original.pipeline.copy(format = "mp4")
+            assertFailure("sdk.unsupported", access.graph(original.copy(pipeline = unsupported)))
+
+            val malformed = workspace.resolve("malformed.yaml")
+            Files.writeString(malformed, "pipeline: [invalid")
+            val selected = original.pipeline.copy(uri = malformed.toUri(), identity = artefactDigest(malformed))
+            val failure = access.graph(original.copy(pipeline = selected)) as Result.Failure
+            assertEquals("sdk.command", failure.diagnostics.single().code)
+            assertTrue(
+                failure.diagnostics
+                    .single()
+                    .message
+                    .contains("pipeline", ignoreCase = true),
+            )
+            assertFalse(Files.exists(workspace.resolve("build/sarga/ide")))
+        }
+    }
+
+    @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_LEGACY_SDK_EXECUTABLE", matches = ".+")
     fun usesTheCommandsAdvertisedByTheSelectedLegacySdk() {
         val current = previewTarget()

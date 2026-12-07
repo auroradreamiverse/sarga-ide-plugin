@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
@@ -27,6 +28,93 @@ import java.util.HexFormat
 class SdkPipelineIntegrationTest {
     @TempDir
     lateinit var root: Path
+
+    @Test
+    fun refusesDiscoveryAndGraphInspectionOutsideTheSelectedWorkspaceAndSource() {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize()
+        val source = copyActingPipelinePreview(project.root).toRealPath()
+        val id = ":acting-preview"
+        register(project.root, listOf(id))
+
+        SargaSdkAdapter().use { adapter ->
+            val pipelines = value(adapter.bind(target)).pipelines
+            val other = target.copy(workspace = target.workspace.copy(revision = target.workspace.revision + 1))
+            assertEquals("sdk.workspace", failure(pipelines.list(other, null)))
+            val otherQuery = PipelineQuery(other, id, null, grant(other, "pipeline.discover"))
+            assertEquals("pipeline.unapproved", failure(pipelines.discover(otherQuery)))
+
+            val entry =
+                value(pipelines.discover(PipelineQuery(target, id, null, grant(target, "pipeline.discover"))))
+                    .items
+                    .single()
+            val ref = checkNotNull(entry.ref)
+            val request = PipelineRequest(target, ref, null, emptyList(), null, grant(target, "pipeline.inspect"))
+            val outside = Files.copy(source, root.resolve("outside.yaml"))
+            val rejectedSources =
+                listOf(
+                    ref.copy(target = other),
+                    ref.copy(uri = URI.create("https://example.invalid/preview.yaml")),
+                    ref.copy(uri = source.resolveSibling("missing.yaml").toUri()),
+                    ref.copy(uri = outside.toUri()),
+                    ref.copy(uri = source.parent.toUri()),
+                )
+            for (rejected in rejectedSources) {
+                assertEquals(
+                    "pipeline.source",
+                    failure(pipelines.graph(request.copy(pipeline = rejected))),
+                    "$rejected",
+                )
+            }
+            val unsupported = request.copy(pipeline = ref.copy(format = "sarga.run.registration"))
+            assertEquals("sdk.unsupported", failure(pipelines.graph(unsupported)))
+            assertEquals(ref, value(pipelines.graph(request)).pipeline)
+            assertEquals(ref.identity, artefactDigest(source))
+            assertFalse(Files.exists(project.root.resolve("build/sarga/ide")))
+        }
+    }
+
+    @Test
+    fun requiresAnExactReviewedRegistrationAndRejectsLegacyInvocationOptions() {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize()
+        copyActingPipelinePreview(project.root)
+        val id = ":acting-preview"
+        register(project.root, listOf(id))
+
+        SargaSdkAdapter().use { adapter ->
+            val pipelines = value(adapter.bind(target)).pipelines
+            val query = PipelineQuery(target, id, null, grant(target, "pipeline.discover"))
+            val entry = value(pipelines.discover(query)).items.single()
+            val ref = checkNotNull(entry.ref)
+            val request = PipelineRequest(target, ref, null, emptyList(), null, grant(target, "pipeline.run"), entry)
+            val unavailable =
+                listOf(
+                    entry.copy(runnable = false),
+                    entry.copy(id = "acting-preview"),
+                    entry.copy(ref = ref.copy(identity = "a".repeat(64))),
+                )
+            for (registration in unavailable) {
+                assertEquals(
+                    "pipeline.registration",
+                    failure(terminal(pipelines.run(request.copy(registration = registration)))),
+                )
+            }
+            val foreignGraph = request.copy(graphRevision = "previous-review")
+            assertEquals("pipeline.graph-required", failure(terminal(pipelines.run(foreignGraph))))
+            val options =
+                listOf(
+                    request.copy(inputs = listOf(ref)),
+                    request.copy(inputBindings = mapOf("preview/inputs/animation" to ref)),
+                )
+            for (selected in options) {
+                val operation = pipelines.run(selected)
+                assertEquals("sdk.unsupported", failure(terminal(operation)))
+                assertTrue(operation.events().use { events -> events.allMatch { it.outputs.isEmpty() } })
+            }
+            assertFalse(Files.exists(project.root.resolve("build/sarga/ide")))
+        }
+    }
 
     @Test
     fun pagesNativeRegistrationsAndRejectsACursorAfterEditingTheCatalogue() {

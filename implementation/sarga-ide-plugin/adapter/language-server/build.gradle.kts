@@ -11,6 +11,11 @@ kotlin.target.compilations.named("integrationTest") {
     associateWith(kotlin.target.compilations.getByName("main"))
 }
 
+// The tests load the bundled Kotlin and Java authoring catalogues in the same server.
+tasks.withType<Test>().configureEach {
+    maxHeapSize = "2g"
+}
+
 dependencies {
     implementation(libs.lsp4j)
     implementation(libs.gson)

@@ -1,13 +1,21 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationCreativeClientApi
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationSessionRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import java.net.URI
 
 /** Projects workspace, target and source actions from the current SDK capabilities and execution catalogue. */
 internal class WorkspaceActionCatalogue(
     private val execution: ExecutionActionChoices,
+    private val presentation: PresentationCreativeClientApi? = null,
 ) {
     fun project(
         scope: ActionContextScope,
@@ -29,7 +37,69 @@ internal class WorkspaceActionCatalogue(
     fun target(
         target: TargetModel,
         project: ProjectSnapshot?,
-    ): List<ContextualAction> = projectViews(project, listOf(target)) + execution.actions(listOf(target), project)
+    ): List<ContextualAction> = projectViews(project, listOf(target)) + execution.actions(listOf(target), project) +
+        presentationViews(project?.presentation, null)
+
+    fun presentationViews(project: PresentationWorkspaceSnapshot?, resource: URI?): List<ContextualAction> {
+        if (project == null || presentation == null) return emptyList()
+        val reason = project.problems.firstOrNull() ?: if (project.installation?.available != true) {
+            Diagnostic("PRESENTATION_PIN_NOT_INSTALLED", "error", "Install the selected standalone Presentation release.", null, null, null)
+        } else null
+        val gallery = ContextualAction(
+            "storyboard.gallery", "View Storyboards",
+            listOf(ContextualActionCandidate("Workspace Storyboards", diagnostic = reason,
+                workflow = ContextualWorkflowChoice(presentationWorkspace = project.workspace))),
+            reason,
+        )
+        val name = resource?.path.orEmpty()
+        val authoredFile = name.endsWith(".yaml") || name.endsWith(".yml")
+        val board = if (reason == null && authoredFile && resource != null && resource != project.catalogue) {
+            boardAt(project, resource)
+        } else null
+        return listOfNotNull(gallery, board?.let {
+            ContextualAction("storyboard.open-board", "Open Storyboard", listOf(
+                ContextualActionCandidate("Selected Storyboard",
+                    workflow = ContextualWorkflowChoice(presentationWorkspace = project.workspace, presentationBoard = it)),
+            ))
+        })
+    }
+
+    private fun boardAt(project: PresentationWorkspaceSnapshot, resource: URI): PresentationBoardRef? {
+        val client = presentation ?: return null
+        val installation = checkNotNull(project.installation)
+        val seen = mutableSetOf<String>()
+        var session: PresentationSessionRef? = null
+        var revision: String? = null
+        var exact: PresentationBoardRef? = null
+        var cursor: String? = null
+        do {
+            val page = when (val result = client.boards(project.workspace, cursor)) {
+                is Result.Failure -> return null
+                is Result.Success -> result.value
+            }
+            if (revision != null && page.revision != revision) return null
+            val refs = page.items.map { it.presentationBoard ?: return null }
+            session = session ?: refs.firstOrNull()?.session
+            if (refs.any { ref ->
+                    ref.catalogueRevision != page.revision || ref.session != session ||
+                        ref.session.workspace != project.workspace ||
+                        ref.session.presentationRevision != installation.version ||
+                        ref.session.manifestDigest != installation.manifestDigest
+                }
+            ) {
+                return null
+            }
+            revision = page.revision
+            for ((index, item) in page.items.withIndex()) {
+                if (item.board.uri != resource) continue
+                if (exact != null) return null
+                exact = refs[index]
+            }
+            cursor = page.next
+            if (cursor != null && (session == null || !seen.add(cursor))) return null
+        } while (cursor != null)
+        return exact
+    }
 
     fun source(
         scope: ActionContextScope,
@@ -97,7 +167,9 @@ internal class WorkspaceActionCatalogue(
                 add(ContextualAction("project.resolve-dependencies", "Resolve Dependencies", preparation))
             }
             for (choice in projectActions) {
-                add(capability(choice.id, choice.label, targets, choice.operation))
+                if (choice.id != "storyboard.gallery" || project?.presentation == null) {
+                    add(capability(choice.id, choice.label, targets, choice.operation))
+                }
             }
             add(action("test.run", "Run Tests", targets.map { testChoice(it, project) }, targetsRequired))
         }

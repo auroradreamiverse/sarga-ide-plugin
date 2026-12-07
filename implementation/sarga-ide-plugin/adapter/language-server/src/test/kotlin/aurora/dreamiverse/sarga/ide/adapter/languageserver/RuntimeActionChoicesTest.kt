@@ -237,6 +237,34 @@ class RuntimeActionChoicesTest {
         assertEquals(review, choices.workflow("run.capture").capture)
     }
 
+    @Test
+    fun keepsManagedRunLogsAndControlsWhenNoNativeObservationExists() {
+        val course = CourseRuntime(workspace)
+        val local = course.client.copy(nativeOperationId = null, nativeRunId = null, sdkReview = null)
+        val log = course.session(listOf(local)).copy(liveLogs = emptyList())
+        val choices = course.actions(local, Result.success(log))
+        assertEquals("actions.prerequisite", choices.getValue("run.inspect").diagnostic?.code)
+        assertEquals(log.logs, choices.workflow("run.logs").artefacts)
+        assertEquals(log.logs, choices.workflow("run.results").runResults?.logs)
+        assertEquals(local, choices.workflow("run.attach").run)
+        assertEquals(local, choices.workflow("run.stop").run)
+        assertFalse("run.capture" in choices)
+    }
+
+    @Test
+    fun keepsSupportedCaptureKindsWhenTheSdkHasNoPerKindReviewOptions() {
+        val course = CourseRuntime(workspace)
+        val observation = course.observation.copy(captureKinds = listOf("trace"))
+        val snapshot = course.session(listOf(course.client)).copy(logs = emptyList(), liveLogs = emptyList())
+        val choices = course.actions(course.client, Result.success(snapshot), Result.success(observation))
+        val capture = choices.getValue("run.capture").candidates.single()
+        assertNull(capture.diagnostic)
+        assertNull(capture.workflow?.capture)
+        assertEquals(observation, capture.workflow?.runtime)
+        assertEquals(course.client, capture.workflow?.run)
+        assertFalse("run.logs" in choices)
+    }
+
     private fun Map<String, ContextualAction>.workflow(id: String): ContextualWorkflowChoice =
         checkNotNull(getValue(id).candidates.single().workflow)
 

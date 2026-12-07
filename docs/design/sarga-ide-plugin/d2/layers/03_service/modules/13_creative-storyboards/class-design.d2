@@ -1,51 +1,19 @@
-# Storyboard browsing, shot selection and workflow execution
 vars: {d2-config: {layout-engine: elk; pad: 26}}
 style.fill: "#f8faff"
 direction: down
-
-StoryboardService: "StoryboardService" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "- sdk: SdkStoryboardAccess": ""
-  "- selector: ShotSelection": ""
-  "- saved: SavedStoryboardCatalogue": ""
-  "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
-  "+ open(board) → Result<StoryboardView>": ""
-  "+ shot(board, id) → Result<StoryboardShot>": ""
-  "+ shotAt(board, time) → Result<StoryboardShot>": ""
-  "+ actions(selection) → Result<List<StoryboardAction>>": ""
-  "+ produce(request) → Operation<List<ArtefactRef>>": ""
-  "+ run(board, grant) → Operation<List<ArtefactRef>>": ""
+classes: {
+  internal: {style: {fill: "#dce8ff"; stroke: "#435d77"; border-radius: 12; font-size: 15}}
+  presentation: {style: {fill: "#d4f1e7"; stroke: "#45836c"; border-radius: 12; font-size: 15}}
+  native: {style: {fill: "#f0e9fb"; stroke: "#805ba4"; border-radius: 12; font-size: 15}}
 }
 
-ShotSelection: "ShotSelection" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ select(board, id) → Result<StoryboardShot>": ""
-  "+ atTime(board, time) → Result<StoryboardShot>": ""
-}
-
-StoryboardPort: "«interface»\nStoryboardPort" {
-  shape: class
-  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
-  "+ open(board) → Result<StoryboardView>": ""
-  "+ shot(board, id) → Result<StoryboardShot>": ""
-  "+ shotAt(board, time) → Result<StoryboardShot>": ""
-  "+ actions(selection) → Result<List<StoryboardAction>>": ""
-  "+ produce(request) → Operation<List<ArtefactRef>>": ""
-  "+ run(board, grant) → Operation<List<ArtefactRef>>": ""
-}
-
-StoryboardService -> StoryboardPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
-StoryboardService -> ShotSelection: "uses" {style.stroke-width: 2}
-
-StoryboardRunOperation: "StoryboardRunOperation" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ id: String": ""
-  "+ events() → Stream<OperationEvent<List<ArtefactRef>>>": ""
-  "+ cancel() → Result<Unit>": ""
-}
-
-StoryboardService -> StoryboardRunOperation: "validates production receipts"
+port: "StoryboardPort · PresentationStoryboardPort\nWorkspace catalogue and exact board or entry" {class: internal}
+service: "StoryboardService · PresentationStoryboardService\nValidate the current board, host and review" {class: internal}
+select: "ShotSelection\nExact entry or resolved time selection" {class: internal}
+run: "Presentation export operation\nPreserve issuer, sequencing and receipt identity" {class: internal}
+presentation: "PresentationStoryboardAccess\nCatalogue, view and reviewed export" {class: presentation}
+port -> service: "Implemented by"
+service -> select: "Resolve authored entry"
+service -> presentation: "Read workspace catalogue and view"
+service -> run: "Route reviewed action"
+run -> presentation: "Export with exact plan"

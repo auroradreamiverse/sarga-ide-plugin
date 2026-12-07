@@ -7,6 +7,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DestinationBuildQu
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
@@ -29,7 +30,12 @@ import java.net.URI
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 
-internal data class ProjectChange(val root: URI, val project: ProjectSnapshot?, val needsImport: Boolean)
+internal data class ProjectChange(
+    val root: URI,
+    val project: ProjectSnapshot?,
+    val needsImport: Boolean,
+    val presentation: PresentationWorkspaceSnapshot? = null,
+)
 internal data class OpenProject(val root: URI)
 internal data class Confirmed<T>(val selection: T, val grant: ActionGrant)
 internal data class WorkflowInput<T>(val input: T, val progressToken: String)
@@ -197,6 +203,30 @@ interface SargaWorkflowServer : Lsp4jServer {
 
     @JsonRequest("sarga/storyboards/project")
     fun projectStoryboards(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/project/openPresentation")
+    fun openPresentationProject(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/storyboards/board")
+    fun presentationBoard(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/storyboards/presentation")
+    fun presentationView(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/storyboards/timeline")
+    fun presentationTimeline(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/storyboards/playback")
+    fun presentationPlayback(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/storyboards/exportPlan")
+    fun presentationExportPlan(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/storyboards/export")
+    fun presentationExport(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/storyboards/receipt")
+    fun storyboardReceipt(request: JsonElement): CompletableFuture<JsonObject>
 
     @JsonRequest("sarga/storyboards/open")
     fun storyboard(request: JsonElement): CompletableFuture<JsonObject>

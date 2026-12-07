@@ -9,10 +9,12 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedStoryboardPreview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionReview
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardPreviewContent
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
@@ -409,6 +411,152 @@ internal class IntellijStoryboardActionSelectionReplyTest : IntellijNativeReplyT
             }
         }
 
+    fun testContextualSdkActionsOpenOnlyTheSelectedBoardOrShot() =
+        withEvidenceWindow { window ->
+            val scope = IntellijActionScope(workspace, source.uri, null, target.module, target)
+            val covering =
+                IntellijActionCandidate(
+                    "Arrival",
+                    target,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    false,
+                    null,
+                    null,
+                    IntellijEvidenceChoice(source, null, null, null, null, null, null, null, null, null),
+                    null,
+                    null,
+                )
+            val exact = covering.copy(evidence = checkNotNull(covering.evidence).copy(shotId = shot.id))
+            opened(board)
+            interact { controls.contextual("storyboard.open", scope, covering) }
+            assertEquals("Arrival", window.contentManager.selectedContent?.displayName)
+            assertFalse(item(window).actions.containsKey("Open Selected Shot"))
+
+            opened(board)
+            interact { controls.contextual("storyboard.open-shot", scope, exact) }
+            assertTrue(item(window).actions.containsKey("Open Selected Shot"))
+            assertTrue(item(window).label.contains(shot.title))
+        }
+
+    fun testContextualTimelineRefusesAnEntryMissingFromTheCurrentStoryboard() {
+        val missing = IntellijEvidenceChoice(source, shot.id, null, null, null, null, null, null, null, null)
+        val choice =
+            IntellijActionCandidate(
+                "Selected Timeline",
+                target,
+                null,
+                null,
+                null,
+                null,
+                null,
+                false,
+                null,
+                null,
+                missing,
+                null,
+                null,
+            )
+        opened(board.copy(shots = emptyList()))
+        assertEquals(
+            "The selected shot is no longer in this board.",
+            failure {
+                controls.contextual(
+                    "storyboard.timeline",
+                    IntellijActionScope(workspace, source.uri, null, target.module, target),
+                    choice,
+                )
+            },
+        )
+    }
+
+    fun testViewResultsReopensTheExactDigestForOnlyTheSelectedShot() =
+        withEvidenceWindow { window ->
+            val otherShot = shot.copy(id = "courtyard", position = 1, title = "Courtyard")
+            val otherReceipt = ref("arrivals/courtyard", "unreal.storyboard.media", "retained-courtyard")
+            val unrelated = ref("arrivals/unrelated", "unreal.storyboard.media", "retained-unrelated")
+            val replaced = animatic.copy(identity = "replacement-with-same-receipt-id")
+            val byShot = savedPreview(animatic, origin = shot.id, entry = "cut-01")
+            val byEntry = savedPreview(animatic, origin = null, entry = shot.id)
+            val authoredOnly = savedPreview(image, origin = shot.id, entry = "authored-still")
+            val elsewhere = savedPreview(otherReceipt, origin = otherShot.id, entry = otherShot.id)
+            val current =
+                board.copy(
+                    shots = listOf(shot.copy(savedPreviews = listOf(byShot, authoredOnly)), otherShot),
+                    savedPreviews = listOf(byEntry, elsewhere, byShot),
+                )
+            opened(current)
+            interact { controls.open(source, shot.id) }
+            val results = item(window).actions.getValue("View Results")
+
+            opened(current)
+            val issue = IntellijProjectTargetDiagnostic(target, listOf(problem))
+            nativeReply(
+                "projectResults",
+                IntellijProjectViewPage(
+                    listOf(view(replaced), view(otherReceipt)),
+                    "next",
+                    "receipts-r9",
+                    listOf(issue),
+                ),
+            ) {
+                assertEquals(IntellijProjectViewQuery(workspace), decode<IntellijProjectViewQuery>(it))
+            }
+            nativeReply(
+                "projectResults",
+                IntellijProjectViewPage(listOf(view(unrelated), view(animatic)), null, "receipts-r9", emptyList()),
+            ) {
+                assertEquals(IntellijProjectViewQuery(workspace, cursor = "next"), decode<IntellijProjectViewQuery>(it))
+            }
+            interact { results() }
+
+            assertEquals(listOf(animatic), resultRefs(window))
+            val text = evidenceText(window, "Storyboard Results")
+            assertTrue(text.contains("Entry · ${shot.id}"))
+            assertTrue(text.contains("authored-still · current"))
+            assertTrue(text.contains(problem.code))
+            assertFalse(text.contains(otherReceipt.receiptId.orEmpty()))
+        }
+
+    fun testViewResultsKeepsAnAlreadyRetainedShotReceiptWithoutScanningTheProject() =
+        withEvidenceWindow { window ->
+            val current =
+                board.copy(
+                    shots =
+                        listOf(
+                            shot.copy(
+                                media = listOf(image, animatic),
+                                savedPreviews = listOf(savedPreview(animatic, shot.id, shot.id)),
+                            ),
+                        ),
+                )
+            opened(current)
+            interact { controls.open(source, shot.id) }
+            val results = item(window).actions.getValue("View Results")
+            opened(current)
+            interact { results() }
+
+            assertEquals(listOf(animatic), resultRefs(window))
+            assertTrue(evidenceText(window, "Storyboard Results").contains("Entry · ${shot.id}"))
+        }
+
+    fun testViewResultsRejectsTheReviewedBoardAfterItsRevisionOrShotChanges() =
+        withEvidenceWindow { window ->
+            opened(board)
+            interact { controls.open(source, shot.id) }
+            val retained = checkNotNull(window.contentManager.selectedContent)
+            val results = item(window).actions.getValue("View Results")
+
+            opened(board.copy(revision = "arrival-r10"))
+            assertEquals("The storyboard changed. Open the current revision.", failure(results))
+            opened(board.copy(shots = emptyList()))
+            assertEquals("The selected shot is no longer in this board.", failure(results))
+            assertSame(retained, window.contentManager.selectedContent)
+        }
+
     fun testStoryboardSummaryPreservesDetailedShotInstructionsAndReadingOrder() {
         val span =
             aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan(
@@ -560,7 +708,47 @@ internal class IntellijStoryboardActionSelectionReplyTest : IntellijNativeReplyT
             )
         }
 
+    private fun savedPreview(
+        ref: ArtefactRef,
+        origin: String?,
+        entry: String,
+    ) = SavedStoryboardPreview(
+        "arrival",
+        board.revision,
+        entry,
+        origin,
+        listOf(source.uri),
+        StoryboardPreviewContent(ref.uri, ref.identity, ref.receiptId, ref.format),
+        "review-r9",
+        "unreal-mac",
+        "profile-r9",
+        emptyMap(),
+        "arrival-render",
+        "current",
+    )
+
+    private fun resultRefs(window: ToolWindow): List<ArtefactRef> {
+        val content = checkNotNull(window.contentManager.selectedContent)
+        assertEquals("Storyboard Results", content.displayName)
+        val tree = checkNotNull(UIUtil.findComponentOfType(content.component, Tree::class.java))
+        val root = tree.model.root as DefaultMutableTreeNode
+        return root.depthFirstEnumeration().toList().mapNotNull { node ->
+            ((node as DefaultMutableTreeNode).userObject as? IntellijResultRow)?.artefact?.ref
+        }
+    }
+
     private fun discoverStandalone(current: StoryboardView) {
+        nativeReject(
+            "openPresentationProject",
+            Diagnostic(
+                "PRESENTATION_PROJECT_UNAVAILABLE",
+                "error",
+                "This workspace uses the SDK storyboard route.",
+                null,
+                null,
+                null,
+            ),
+        )
         val model =
             TargetModel(
                 target,

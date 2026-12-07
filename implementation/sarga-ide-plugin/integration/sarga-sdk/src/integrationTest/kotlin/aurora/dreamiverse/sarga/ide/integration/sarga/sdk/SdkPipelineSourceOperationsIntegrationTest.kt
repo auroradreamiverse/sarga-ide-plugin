@@ -12,7 +12,11 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
@@ -24,6 +28,82 @@ import java.util.HexFormat
 class SdkPipelineSourceOperationsIntegrationTest {
     @TempDir
     lateinit var root: Path
+
+    @Test
+    fun exposesTheSdkConversionDiagnosticWithoutPublishingInvalidAuthoredSource() {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize()
+        val invalid = Files.writeString(project.root.resolve("invalid.yaml"), "schema_version: [\n").toRealPath()
+        val output = invalid.resolveSibling("InvalidConverted.sarga")
+        val source = PipelineSourceSelection(invalid.toUri(), digest(invalid))
+        val selection =
+            PipelineConversionSelection(target.workspace, source, PipelineSourceFormat.SARGA, output.toUri())
+        val approved =
+            ActionGrant(
+                target.workspace,
+                PipelineConversionSelection.ACTION,
+                true,
+                selection.approvalFingerprint,
+                "Review invalid input",
+            )
+        SargaSdkAdapter().use { adapter ->
+            val pipelines = value(adapter.pipelineSources(target.workspace, target.sdk))
+            val diagnostic = (pipelines.convertSource(selection, approved) as Result.Failure).diagnostics.single()
+            assertEquals("sdk.command", diagnostic.code)
+            assertTrue(diagnostic.message.contains("Invalid YAML"), diagnostic.message)
+            assertTrue(diagnostic.message.contains("invalid.yaml"), diagnostic.message)
+            assertEquals(source.contentDigest, digest(invalid))
+            assertFalse(Files.exists(output))
+        }
+    }
+
+    @ParameterizedTest
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    @ValueSource(strings = ["outside", "missing", "directory", "alias", "stale bytes", "different workspace"])
+    fun refusesToConvertOrValidateAFileThatIsNoLongerTheReviewedSource(scenario: String) {
+        val project = InstalledSdkProject(root)
+        val target = project.initialize()
+        val original = copyActingPipelinePreview(project.root).toRealPath()
+        val pin = digest(original)
+        val file =
+            when (scenario) {
+                "outside" -> Files.copy(original, root.resolve("outside.yaml"))
+                "missing" -> original.resolveSibling("missing.yaml")
+                "directory" -> original.parent
+                "alias" -> Files.createSymbolicLink(original.resolveSibling("alias.yaml"), original.fileName)
+                else -> original
+            }
+        val workspace =
+            if (scenario == "different workspace") {
+                target.workspace.copy(revision = target.workspace.revision + 1)
+            } else {
+                target.workspace
+            }
+        val source = PipelineSourceSelection(file.toUri(), pin)
+        if (scenario == "stale bytes") Files.writeString(original, "\n# Document changed after review\n", APPEND)
+        val output = project.root.resolve("ActingPreview.sarga")
+        val selection = PipelineConversionSelection(workspace, source, PipelineSourceFormat.SARGA, output.toUri())
+        val approved =
+            ActionGrant(
+                workspace,
+                PipelineConversionSelection.ACTION,
+                true,
+                selection.approvalFingerprint,
+                "Review acting preview",
+            )
+        SargaSdkAdapter().use { adapter ->
+            val pipelines = value(adapter.pipelineSources(target.workspace, target.sdk))
+            if (scenario == "different workspace") {
+                assertEquals("pipeline.unapproved", failure(pipelines.convertSource(selection, approved)))
+                assertTrue(value(pipelines.validateSource(source)).isEmpty())
+            } else {
+                assertEquals("pipeline.source-changed", failure(pipelines.convertSource(selection, approved)))
+                assertEquals("pipeline.source-changed", failure(pipelines.validateSource(source)))
+            }
+            assertFalse(Files.exists(output))
+            assertFalse(Files.exists(project.root.resolve("build/sarga/ide")))
+        }
+    }
 
     @Test
     fun convertsSavedPreviewSourceWithoutARegisteredPipeline() {

@@ -65,6 +65,47 @@ class SdkRuntimeObservationTest {
         assertNull(result.captureReviewRevisions)
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["0", "-1", "1.5", "9223372036854775808", "\"7\""])
+    fun refusesACourseCheckpointWithoutAPositiveExactSequence(sequence: String) {
+        val sample = recorded("/sdk-batch/course-runtime-observation.json")
+        val (query, selected) = selection(sample)
+        sample.set<JsonNode>("sequence", sdkIdeJson.readTree(sequence))
+
+        val failure =
+            assertThrows(IllegalArgumentException::class.java) {
+                selected.decode(query, query.topics, sample)
+            }
+        assertEquals("Sarga returned a different runtime observation.", failure.message)
+    }
+
+    @Test
+    fun preservesExactIntegerValuesAlongsideNativeCourseTextValues() {
+        val sample = recorded("/sdk-batch/course-runtime-observation.json")
+        val (query, selected) = selection(sample)
+        (sample.required("values") as ObjectNode).put("overlapCount", Long.MAX_VALUE)
+
+        val result = selected.decode(query, query.topics, sample)
+        val counter = result.values.single { it.name == "overlapCount" }
+        assertEquals("integer", counter.type)
+        assertEquals(Long.MAX_VALUE.toString(), counter.display)
+        assertEquals(query.run.processId, result.values.single { it.name == "processRef" }.display)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["true", "1.25", "null", """{"unreviewed":"value"}"""])
+    fun declinesUnsupportedValuesInsteadOfShowingACoercedCourseCheckpoint(value: String) {
+        val sample = recorded("/sdk-batch/course-runtime-observation.json")
+        val (query, selected) = selection(sample)
+        (sample.required("values") as ObjectNode).set<JsonNode>("overlapCount", sdkIdeJson.readTree(value))
+
+        val failure =
+            assertThrows(IllegalArgumentException::class.java) {
+                selected.decode(query, query.topics, sample)
+            }
+        assertEquals("Sarga returned an unsupported checkpoint value.", failure.message)
+    }
+
     @Test
     fun retainsLiveLotusProcessAndAdvertisesTheOriginalTraceCapability() {
         val sample = recorded("/sdk-runtime-replies/lotus-live-observation.json")
@@ -79,6 +120,68 @@ class SdkRuntimeObservationTest {
         assertEquals(query.topics, result.availableTopics)
         val refused = selected.read(query.copy(topics = setOf("unqualified-topic"))) as Result.Failure
         assertEquals("sdk.runtime-topic", refused.diagnostics.single().code)
+    }
+
+    @ParameterizedTest
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    @ValueSource(
+        strings = [
+            "exact frame", "different frame", "foreign owner",
+            "different revision", "different sequence", "text sequence",
+        ],
+    )
+    fun exposesACaptureReviewOnlyForTheRequestedFrameAndObservation(scenario: String) {
+        val sample = recorded("/sdk-batch/course-runtime-observation.json").put("mode", "live")
+        val reference = sample.required("observation") as ObjectNode
+        reference.put("ownerGeneration", "owner")
+        val option = sample.items("captureOptions").single() as ObjectNode
+        option
+            .put(
+                "id",
+                "unreal-frame",
+            ).put("format", "sarga-unreal-frame")
+            .put("selectionMode", "live")
+            .put("frame", 8)
+        when (scenario) {
+            "different frame" -> option.put("frame", 9)
+            "foreign owner" -> reference.put("ownerGeneration", "previous-host")
+            "different revision" -> reference.put("revision", "previous-checkpoint")
+            "different sequence" -> reference.put("sequence", sample.debugLong("sequence") + 1)
+            "text sequence" -> reference.put("sequence", sample.debugLong("sequence").toString())
+        }
+        SdkRequestReplay(root, "course").use { wire ->
+            val (query, selected) = selection(sample, wire.requests, "course")
+            val request =
+                query.copy(
+                    entity = "BeaconActor",
+                    captureFrame = 8,
+                    observedAt = sample.debugLong("sequence"),
+                )
+            wire.respond("runtime.inspect", sample)
+            if (scenario == "exact frame") {
+                val observation = selected.read(request).presentationValue()
+                assertEquals(8L, observation.captureOptions.single().frame)
+                assertEquals(listOf("unreal-frame"), observation.captureKinds)
+                assertEquals(
+                    option.requiredText("reviewRevision"),
+                    observation.captureReviewRevisions?.get("unreal-frame"),
+                )
+                assertEquals(request.entity, observation.entity)
+            } else {
+                val rejected = assertThrows(IllegalArgumentException::class.java) { selected.read(request) }
+                val expected =
+                    if (scenario == "different frame") {
+                        "Sarga reviewed a different capture or frame."
+                    } else {
+                        "Sarga reviewed a different runtime checkpoint or owner."
+                    }
+                assertEquals(expected, rejected.message)
+            }
+            val payload = wire.payload(0)
+            assertEquals(request.entity, payload.requiredText("entityId"))
+            assertEquals(8L, payload.long("captureFrame"))
+            assertEquals(request.observedAt, payload.long("observationSequence"))
+        }
     }
 
     @ParameterizedTest

@@ -21,11 +21,14 @@ import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.editor.EditorFactory
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.roots.ModuleRootModificationUtil
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.psi.PsiFileFactory
 import com.intellij.psi.PsiManager
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.CompletableDeferred
@@ -212,8 +215,16 @@ internal class IntellijGutterAdmissionReplyTest : IntellijNativeReplyTestCase() 
             assertEquals(4, awaitEntries(file, document).size)
             val producer = SargaRunConfigurationProducer()
             val editor = checkNotNull(FileEditorManager.getInstance(project).selectedTextEditor)
+            val factory = EditorFactory.getInstance()
+            val unrelated = factory.createEditor(factory.createDocument("Unrelated scene"), project)
+            try {
+                assertNull(producer.createConfigurationFromContext(producerContext(file, first, unrelated)))
+            } finally {
+                factory.releaseEditor(unrelated)
+            }
             assertNull(producer.createConfigurationFromContext(producerContext(file, first, null)))
             val expected = listOf(Triple(first, ":course-play", true), Triple(second, ":course-review", false))
+            val configurations = mutableListOf<SargaRunConfiguration>()
             for ((offset, entry, debug) in expected) {
                 editor.caretModel.moveToOffset(offset)
                 val context = producerContext(file, offset, editor)
@@ -224,9 +235,12 @@ internal class IntellijGutterAdmissionReplyTest : IntellijNativeReplyTestCase() 
                 assertEquals(debug, binding.debugEligible)
                 assertEquals(Range(offset, offset), binding.source?.range)
                 assertTrue(producer.isConfigurationFromContext(config, context))
+                configurations += config
             }
             editor.caretModel.moveToOffset(noEntry)
-            assertNull(producer.createConfigurationFromContext(producerContext(file, noEntry, editor)))
+            val outside = producerContext(file, noEntry, editor)
+            assertNull(producer.createConfigurationFromContext(outside))
+            assertTrue(configurations.none { producer.isConfigurationFromContext(it, outside) })
         }
 
     fun testGameGutterUsesOnlyValidAuthoredSymbolRangesWhenTheWholeSourceIsAmbiguous() =
@@ -408,6 +422,8 @@ internal class IntellijGutterAdmissionReplyTest : IntellijNativeReplyTestCase() 
             val binding = checkNotNull(configuration.options.selection().binding)
             val source = checkNotNull(binding.source)
             assertTrue(producer.isConfigurationFromContext(configuration, context))
+            configuration.options.role = " "
+            assertTrue(producer.isConfigurationFromContext(configuration, context))
             val invalid =
                 listOf(
                     binding.copy(source = null),
@@ -498,6 +514,39 @@ internal class IntellijGutterAdmissionReplyTest : IntellijNativeReplyTestCase() 
             val context = ConfigurationContext(notes)
             assertNull(SargaRunConfigurationProducer().createConfigurationFromContext(context))
         }
+
+    fun testGutterAndNativeContextDoNotResolveEntriesForAnUnopenedSource() {
+        val root = Files.createTempDirectory("sarga-unopened-entry-")
+        val path = root.resolve("Course.sarga")
+        try {
+            Files.copy(environmentPath("SARGA_INTELLIJ_COURSE_PROJECT").resolve(sourcePath), path)
+            val file = checkNotNull(VfsUtil.findFile(path, true))
+            val psi = checkNotNull(PsiManager.getInstance(project).findFile(file))
+            assertNull(FileDocumentManager.getInstance().getCachedDocument(file))
+            val markers = mutableListOf<LineMarkerInfo<*>>()
+            IntellijRunLineMarkers().collectSlowLineMarkers(listOf(psi), markers)
+            assertEmpty(markers)
+            assertNull(SargaRunConfigurationProducer().createConfigurationFromContext(ConfigurationContext(psi)))
+            assertTrue(FileEditorManager.getInstance(project).openFiles.isEmpty())
+        } finally {
+            Files.deleteIfExists(path)
+            Files.delete(root)
+        }
+    }
+
+    fun testDetachedSargaScratchDoesNotOfferAProjectRunConfiguration() {
+        val scratch =
+            PsiFileFactory.getInstance(project).createFileFromText(
+                "Course.sarga",
+                SargaFileType,
+                "val arrivalTitle = \"Arrival\"",
+            )
+        assertTrue(scratch is SargaPsiFile)
+        val markers = mutableListOf<LineMarkerInfo<*>>()
+        IntellijRunLineMarkers().collectSlowLineMarkers(listOf(scratch), markers)
+        assertEmpty(markers)
+        assertNull(SargaRunConfigurationProducer().createConfigurationFromContext(ConfigurationContext(scratch)))
+    }
 
     fun testDebugOnlySdkEntryDoesNotCreateAnUnadvertisedNativeRunConfiguration() =
         withSource { file, document, snapshot ->

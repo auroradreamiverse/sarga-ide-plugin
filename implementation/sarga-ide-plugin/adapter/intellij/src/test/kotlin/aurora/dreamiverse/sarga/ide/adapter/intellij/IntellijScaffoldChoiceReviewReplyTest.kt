@@ -1,11 +1,15 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Bytes
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.FileChange
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.FileHash
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GameStarterSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GameTarget
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PublishedGameTarget
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldFileReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRegistration
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldReview
@@ -188,6 +192,42 @@ internal class IntellijScaffoldChoiceReviewReplyTest : IntellijNativeReplyTestCa
                 ":course:client · client · macos arm64 · 5.8.4 · unreal-mac",
             ),
             proposed.lines(),
+        )
+    }
+
+    fun testLegacyAndCurrentScaffoldReviewsShowTheExactFilesThatWouldChange() {
+        val generated = workspace.root.resolve("creative/Arrival.sarga")
+        val settings = workspace.root.resolve("settings.gradle.kts")
+        val prior = FileHash("sha256", "a".repeat(64))
+        val next = FileHash("sha256", "b".repeat(64))
+        val legacy =
+            ScaffoldPlan(
+                workspace,
+                workspace.root.resolve("creative/"),
+                "review-r9",
+                listOf(
+                    FileChange(generated, null, Bytes("fun arrival() = 8\n".encodeToByteArray())),
+                    FileChange(settings, prior, Bytes("include(\":creative\")\n".encodeToByteArray())),
+                ),
+                emptyList(),
+            )
+        val files = listOf("Create ${Path.of(generated)}", "Update ${Path.of(settings)}")
+        assertEquals(files, controls.detail(legacy).lines())
+
+        val selected = ScaffoldSelection("module", SourceDialect.KOTLIN, starter.copy(toolchain = null), null)
+        val current =
+            legacy.copy(
+                changes = emptyList(),
+                review =
+                    ScaffoldReview(
+                        listOf(ScaffoldFileReview(generated, null, next), ScaffoldFileReview(settings, prior, next)),
+                        emptyList(),
+                        selected,
+                    ),
+            )
+        assertEquals(
+            listOf("starter (revision 3) · Kotlin syntax · sdk-toolchain · verified wrapper") + files,
+            controls.detail(current).lines(),
         )
     }
 

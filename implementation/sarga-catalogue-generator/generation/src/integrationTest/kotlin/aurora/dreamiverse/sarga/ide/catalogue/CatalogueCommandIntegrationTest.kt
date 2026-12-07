@@ -72,6 +72,22 @@ class CatalogueCommandIntegrationTest {
     }
 
     @Test
+    fun commandRejectsFingerprintInputForCheckoutWithoutPublisher() {
+        val input = workspace.resolve("sarga")
+        val revision = commitPreviewModule(input)
+        val output = workspace.resolve("rejected")
+        val fingerprints = workspace.resolve("fingerprints.json")
+        val error =
+            assertThrows<IllegalArgumentException> {
+                CatalogueGenerator.main(
+                    arrayOf(input.toString(), revision, output.toString(), "--fingerprints=$fingerprints"),
+                )
+            }
+        assertEquals("This Sarga revision has no public authoring fingerprint publisher.", error.message)
+        assertFalse(Files.exists(output))
+    }
+
+    @Test
     fun commandRejectsMalformedTemplateInputsBeforeWritingAnyFile() {
         val input = workspace.resolve("sarga")
         val revision = commitPreviewModule(input)

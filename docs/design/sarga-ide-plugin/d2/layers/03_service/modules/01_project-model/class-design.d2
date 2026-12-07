@@ -11,6 +11,7 @@ ProjectModelService: "ProjectModelService" {
   "- snapshots: WorkspaceModels": ""
   "- imports: Map<WorkspaceRef, ProjectImport>": ""
   "+ open(root, gradleInputsChanged) → Result<ProjectSnapshot>": ""
+  "+ openPresentation(root) → Result<PresentationWorkspaceSnapshot>": ""
   "- loadDeclared(root, dialect, gradleInputsChanged) → Result<ProjectSnapshot>": ""
   "+ refresh(workspace, grant) → Operation<ProjectSnapshot>": ""
   "+ select(target) → Result<TargetModel>": ""
@@ -24,6 +25,8 @@ WorkspaceModels: "WorkspaceModels" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "- active: Map<Uri, ProjectSnapshot>": ""
   "- declared: Map<Uri, DeclaredEvidence>": ""
+  "- presentation: Map<Uri, PresentationWorkspaceSnapshot>": ""
+  "+ publishPresentation(candidate) → PresentationWorkspaceSnapshot": ""
   "+ open(root, dialect) → ProjectSnapshot": ""
   "+ publishDeclared(previous, dialect, discovered, gradleInputsChanged) → Result<ProjectSnapshot>": ""
   "+ read(workspace) → Result<ProjectSnapshot>": ""
@@ -45,6 +48,7 @@ ProjectModelPort: "«interface»\nProjectModelPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ open(root, gradleInputsChanged) → Result<ProjectSnapshot>": ""
+  "+ openPresentation(root) → Result<PresentationWorkspaceSnapshot>": ""
   "+ refresh(workspace, grant) → Operation<ProjectSnapshot>": ""
   "+ select(target) → Result<TargetModel>": ""
   "+ forSource(workspace, uri) → Result<List<TargetModel>>": ""
@@ -81,3 +85,24 @@ DeclaredEvidence: "«record»\nDeclaredEvidence" {
 }
 
 WorkspaceModels -> DeclaredEvidence: "keeps the read-only baseline" {style.stroke-width: 2}
+
+PresentationWorkspaceSnapshot: "«record»\nPresentationWorkspaceSnapshot" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ workspace: WorkspaceRef": ""
+  "+ catalogue: Uri?": ""
+  "+ catalogueDigest: String?": ""
+  "+ installation: PresentationInstallationRef?": ""
+  "+ problems: List<Diagnostic>": ""
+}
+
+PresentationInstallationRef: "«record»\nPresentationInstallationRef" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
+  "+ version: String": ""
+  "+ manifestDigest: String": ""
+  "+ available: Boolean": ""
+}
+
+WorkspaceModels -> PresentationWorkspaceSnapshot: "publishes the independent workspace facts"
+PresentationWorkspaceSnapshot -> PresentationInstallationRef: "exposes exact pin and availability"

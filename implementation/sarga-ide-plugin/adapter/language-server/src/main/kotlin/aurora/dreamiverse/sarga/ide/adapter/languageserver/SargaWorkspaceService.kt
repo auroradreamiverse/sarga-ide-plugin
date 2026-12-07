@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -33,6 +34,7 @@ internal class SargaWorkspaceService(
     private val folders = linkedMapOf<Path, Path>()
     private val aliases = mutableMapOf<Path, Path>()
     private val snapshots = mutableMapOf<URI, ProjectSnapshot>()
+    private val presentations = mutableMapOf<URI, PresentationWorkspaceSnapshot>()
     private val changedGraphs = mutableSetOf<URI>()
     private var notifications = CompletableFuture.completedFuture(Unit)
 
@@ -50,6 +52,56 @@ internal class SargaWorkspaceService(
             if (path != canonical) aliases[path] = canonical
             read(canonical.toUri())
         }
+    }
+
+    @Synchronized
+    fun openPresentation(root: URI): Result<PresentationWorkspaceSnapshot> {
+        if (closed) return workspaceFailure("workspace.closed", "The editor workspace is closed.")
+        val path = localPath(root)
+        val canonical = path?.let(::canonical)
+            ?: return workspaceFailure("workspace.root", "Choose an existing local project folder.")
+        if (path != canonical) aliases[checkNotNull(path)] = canonical
+        val resolved = canonical.toUri()
+        val added = roots.add(resolved)
+        val result = readPresentation(resolved)
+        if (added && result is Result.Failure) roots.remove(resolved)
+        return result
+    }
+
+    @Synchronized
+    fun currentPresentation(workspace: WorkspaceRef): Result<PresentationWorkspaceSnapshot> {
+        if (closed) return workspaceFailure("workspace.closed", "The editor workspace is closed.")
+        val current = presentations[workspace.root]
+            ?: return workspaceFailure("workspace.revision", "Open the current Presentation workspace first.")
+        if (current.workspace != workspace) return workspaceFailure("workspace.revision", "Refresh the selected workspace revision.")
+        return when (val fresh = readPresentation(workspace.root)) {
+            is Result.Failure -> fresh
+            is Result.Success -> if (fresh.value.workspace == workspace) fresh
+                else workspaceFailure("workspace.revision", "Refresh the selected workspace revision.")
+        }
+    }
+
+    @Synchronized
+    fun presentationFor(resource: URI): PresentationWorkspaceSnapshot? = owner(resource)?.let(presentations::get)
+
+    private fun readPresentation(root: URI): Result<PresentationWorkspaceSnapshot> {
+        val result = projects.openPresentation(root)
+        when (result) {
+            is Result.Failure -> {
+                if (root in presentations && snapshots[root] == null) {
+                    remove(root)
+                } else {
+                    presentations.remove(root)
+                }
+            }
+            is Result.Success -> {
+                val previous = presentations.put(root, result.value)
+                if (previous != result.value) {
+                    changed(ProjectChange(root, snapshots[root], result.value.problems, presentation = result.value))
+                }
+            }
+        }
+        return result
     }
 
     fun discover(folder: URI) {
@@ -89,20 +141,26 @@ internal class SargaWorkspaceService(
             is Result.Success -> {
                 val project = result.value
                 val previous = snapshots.put(root, project)
+                project.presentation?.let { presentations[root] = it } ?: presentations.remove(root)
                 if (previous?.workspace != project.workspace) changedGraphs.remove(root)
                 if (gradleInputsChanged && project.declaredModules.isEmpty() && project.targets.isNotEmpty()) {
                     changedGraphs.add(root)
                 }
                 val needsImport = root in changedGraphs
                 if (previous != project || needsImport != hadStaleGradle) {
-                    changed(ProjectChange(root, project, project.problems, needsImport))
+                    changed(ProjectChange(root, project, project.problems, needsImport, project.presentation))
                 }
             }
 
             is Result.Failure -> {
                 changedGraphs.remove(root)
                 snapshots.remove(root)?.let { projects.close(it.workspace) }
-                changed(ProjectChange(root, null, result.diagnostics))
+                val standalone = WorkspaceDiscovery.presentation(Path.of(root))
+                if (standalone) readPresentation(root)
+                else {
+                    presentations.remove(root)
+                    changed(ProjectChange(root, null, result.diagnostics))
+                }
             }
         }
         return result
@@ -216,7 +274,8 @@ internal class SargaWorkspaceService(
         if (current != null && current != previous) {
             if (workspace.revision > previous.workspace.revision) changedGraphs.remove(workspace.root)
             snapshots[workspace.root] = current
-            changed(ProjectChange(workspace.root, current, current.problems, workspace.root in changedGraphs))
+            current.presentation?.let { presentations[workspace.root] = it } ?: presentations.remove(workspace.root)
+            changed(ProjectChange(workspace.root, current, current.problems, workspace.root in changedGraphs, current.presentation))
         }
     }
 
@@ -267,7 +326,7 @@ internal class SargaWorkspaceService(
         val paths = watched.mapNotNull { workspacePath(sourceUri(it)) }.filter(WorkspaceDiscovery::watches)
         val added =
             paths
-                .mapNotNull { it.parent }
+                    .mapNotNull { WorkspaceDiscovery.presentationRoot(it) ?: it.parent }
                 .distinct()
                 .filter { directory ->
                     val parent = owner(directory)?.let(::localPath)
@@ -281,9 +340,13 @@ internal class SargaWorkspaceService(
         for ((root, inputs) in refresh) {
             val directory = root?.let(::localPath) ?: continue
             val relevant = inputs.filter { WorkspaceDiscovery.contained(directory, it) }
-            val knownProject = snapshots[root] != null || directory.resolve("gradle.properties") in relevant
+            val knownProject = snapshots[root] != null || presentations[root] != null || directory.resolve("gradle.properties") in relevant
             if (root !in added && relevant.isNotEmpty() && knownProject) {
-                read(root, relevant.any(WorkspaceDiscovery::changesGradle))
+                if (presentations[root] != null && snapshots[root] == null && !WorkspaceDiscovery.recognizes(directory, null)) {
+                    remove(root)
+                } else {
+                    read(root, relevant.any(WorkspaceDiscovery::changesGradle))
+                }
             }
         }
     }
@@ -325,7 +388,9 @@ internal class SargaWorkspaceService(
         roots.remove(directory)
         aliases.values.removeAll { it == opened }
         changedGraphs.remove(directory)
-        snapshots.remove(directory)?.let { projects.close(it.workspace) }
+        val project = snapshots.remove(directory)
+        val presentation = presentations.remove(directory)
+        (project?.workspace ?: presentation?.workspace)?.let(projects::close)
         changed(ProjectChange(directory, null, emptyList()))
     }
 
@@ -334,8 +399,10 @@ internal class SargaWorkspaceService(
         closed = true
         notifications.cancel(true)
         folders.clear()
-        snapshots.values.forEach { projects.close(it.workspace) }
+        (snapshots.values.map(ProjectSnapshot::workspace) + presentations.values.map(PresentationWorkspaceSnapshot::workspace))
+            .distinctBy(WorkspaceRef::id).forEach(projects::close)
         snapshots.clear()
+        presentations.clear()
         roots.clear()
         aliases.clear()
         changedGraphs.clear()
@@ -349,6 +416,7 @@ internal data class ProjectChange(
     val project: ProjectSnapshot?,
     val diagnostics: List<Diagnostic>,
     val needsImport: Boolean = false,
+    val presentation: PresentationWorkspaceSnapshot? = null,
 )
 
 internal fun uri(value: String?): URI? = value?.let { runCatching { URI.create(it) }.getOrNull() }

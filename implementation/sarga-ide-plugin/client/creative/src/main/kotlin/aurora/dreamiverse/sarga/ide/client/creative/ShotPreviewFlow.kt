@@ -6,6 +6,14 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Duration
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationStoryboardPort
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimeline
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimelineItem
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimelineQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimingSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationViewRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationViewSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedStoryboardPreview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardPort
@@ -16,6 +24,64 @@ class ShotPreviewFlow(
     private val boards: StoryboardPort,
     private val media: MediaPort,
 ) {
+    companion object {
+        /** Ask Presentation for the selected authored image or the board's live playback view. */
+        internal fun openView(
+            board: PresentationBoardRef,
+            id: String?,
+            playback: Boolean,
+            storyboards: PresentationStoryboardPort,
+            media: MediaPort,
+        ): Result<PresentationViewRef> {
+            if (id?.isBlank() == true) return creativeFailure("creative.storyboard-view-selection", "Select an exact board entry.")
+            val requested = if (playback) board.copy(entryId = null, entryRevision = null) else board
+            val first = when (val opened = storyboards.open(requested)) {
+                is Result.Failure -> return opened
+                is Result.Success -> opened.value
+            }
+            val pinned = checkNotNull(first.presentationBoard)
+            if (playback) {
+                val selection = first.presentationTiming
+                    ?: return creativeFailure("creative.storyboard-static", "The selected board has no timed playback.")
+                return playbackView(pinned, selection, id ?: board.entryId, storyboards, media)
+            }
+            val selected = if (id == null || id == pinned.entryId) pinned else pinned.copy(entryId = id, entryRevision = null)
+            return media.presentationView(PresentationViewSelection(selected))
+        }
+
+        private fun playbackView(
+            board: PresentationBoardRef,
+            selection: PresentationTimingSelection,
+            entry: String?,
+            storyboards: PresentationStoryboardPort,
+            media: MediaPort,
+        ): Result<PresentationViewRef> {
+            val visited = mutableSetOf<String>()
+            var first: PresentationTimeline? = null
+            var cursor: String? = null
+            do {
+                val timeline = when (val result = storyboards.timeline(PresentationTimelineQuery(selection, cursor = cursor))) {
+                    is Result.Failure -> return result
+                    is Result.Success -> result.value
+                }
+                if (first == null) first = timeline
+                if (first.timelineDigest != timeline.timelineDigest || first.items.revision != timeline.items.revision) {
+                    return creativeFailure("creative.storyboard-timeline", "Refresh the selected storyboard timeline.")
+                }
+                val tick = timeline.items.items.filterIsInstance<PresentationTimelineItem.Entry>()
+                    .firstOrNull { it.entryId == entry }?.range?.start
+                if (entry == null || tick != null) {
+                    return media.presentationView(PresentationViewSelection(board, selection, timeline.timelineDigest, tick))
+                }
+                cursor = timeline.items.next
+                if (cursor != null && !visited.add(cursor)) {
+                    return creativeFailure("creative.storyboard-timeline", "Refresh the selected storyboard timeline.")
+                }
+            } while (cursor != null)
+            return creativeFailure("creative.storyboard-entry-time", "The selected entry has no resolved playback position.")
+        }
+    }
+
     /** Resolves the selected shot and opens a linked preview carrying the editorial references. */
     fun open(
         board: ArtefactRef,

@@ -128,6 +128,27 @@ class InvalidSdkEvidenceLanguageServerIntegrationTest {
                     .any { "override fun title" in it.left.newText },
             )
 
+            val nameOffset = source.indexOf(name)
+            val selectedName = SourceRange(nameOffset, nameOffset + name.length)
+            val selection = AuthoringEditContextRequest(document.uri, 1, selectedName)
+            val edits = SargaAuthoringRequests(service)
+            val available = checkNotNull(edits.context(selection).join().value)
+            assertTrue(available.candidates.any { it.label == "title" })
+            val changedSpans: List<(SourceSpan) -> SourceSpan> =
+                listOf(
+                    { it.copy(uri = it.uri.resolve("OtherShot.sarga")) },
+                    { it.copy(revision = 0) },
+                    { it.copy(range = SourceRange(it.range.start, source.length + 1)) },
+                )
+            for (change in changedSpans) {
+                boundary.alterContext = { analysis ->
+                    analysis.copy(editCandidates = analysis.editCandidates.map { it.copy(source = change(it.source)) })
+                }
+                assertTrue(checkNotNull(edits.context(selection).join().value).candidates.isEmpty())
+                assertTrue(service.codeAction(request).join().isEmpty())
+            }
+            boundary.alterContext = null
+
             val alterations: List<(SourceQuery, EditPlan) -> Result<EditPlan>> =
                 listOf(
                     { _, _ -> workspaceFailure("sdk.connection", "The compiler edit provider disconnected.") },
@@ -695,13 +716,19 @@ class InvalidSdkEvidenceLanguageServerIntegrationTest {
             val request = AuthoringEditContextRequest(document.uri, 1, requested)
             val valid = checkNotNull(edit.context(request).join().value)
             assertTrue(valid.diagnostics.any { it.authored?.range?.start == requested.start })
-            for (dropSpan in listOf(true, false)) {
+            val unavailableSpans: List<(SourceSpan) -> SourceSpan?> =
+                listOf(
+                    { null },
+                    { it.copy(range = SourceRange(0, 0)) },
+                    { it.copy(uri = URI.create(document.uri).resolve("OtherRig.sarga")) },
+                    { it.copy(revision = 0) },
+                    { it.copy(range = SourceRange(it.range.start, text.length + 1)) },
+                )
+            for (unavailable in unavailableSpans) {
                 boundary.alterContext = { analysis ->
                     val diagnostics =
                         analysis.diagnostics.map { record ->
-                            record.copy(
-                                authored = if (dropSpan) null else record.authored?.copy(range = SourceRange(0, 0)),
-                            )
+                            record.copy(authored = record.authored?.let(unavailable))
                         }
                     analysis.copy(diagnostics = diagnostics)
                 }
@@ -802,7 +829,7 @@ class InvalidSdkEvidenceLanguageServerIntegrationTest {
     ) {
         val document = TextDocumentIdentifier(item.uri)
         service.didOpen(DidOpenTextDocumentParams(item))
-        assertEquals(1, editor.diagnostics.next().version)
+        assertEquals(1, editor.diagnostics.next(COLD_ANALYSIS_TIMEOUT_SECONDS).version)
         val call = item.text.lineSequence().first { it.contains("reviewExposure") }
         val line = item.text.substringBefore(call).count { it == '\n' }
         val position = Position(line, call.indexOf("sceneExposure") + 1)

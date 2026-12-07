@@ -17,11 +17,11 @@ import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
-@EnabledIfEnvironmentVariable(named = "SARGA_LSP_UNREAL_RECIPE_EVIDENCE", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
 @Timeout(120)
 class UnrealAssetActionsLanguageServerIntegrationTest {
     @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_LSP_UNREAL_RECIPE_EVIDENCE", matches = ".+")
     fun bindsImportAndReimportChoicesToRealCourseReceipts() {
         val record = Path.of(checkNotNull(System.getenv("SARGA_LSP_UNREAL_RECIPE_EVIDENCE")))
         val evidence = JsonParser.parseString(Files.readString(record)).asJsonObject
@@ -46,6 +46,40 @@ class UnrealAssetActionsLanguageServerIntegrationTest {
             assertNull(context.value)
             assertEquals(rejected.diagnostics, context.diagnostics)
             assertEquals(retained.map { it.receiptId }.toSet(), receipts(server, target).map { it.receiptId }.toSet())
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_LSP_STALE_UNREAL_RECIPE_EVIDENCE", matches = ".+")
+    fun keepsRetainedCourseAssetsInspectableWhenTheirRecipesBelongToAnEarlierGraph() {
+        val record = Path.of(checkNotNull(System.getenv("SARGA_LSP_STALE_UNREAL_RECIPE_EVIDENCE")))
+        val evidence = JsonParser.parseString(Files.readString(record)).asJsonObject
+        val root = Path.of(evidence.get("workspace").asString).toRealPath()
+        session { server, _ ->
+            await(server.initialize(initialize(root)))
+            server.initialized(InitializedParams())
+            val project = value(server.openProject(OpenProject(root.toUri())))
+            val target = project.targets.single { it.ref.target == "course" }.ref
+            val retained = receipts(server, target)
+
+            for (recordName in listOf("source", "prior")) {
+                val receipt = exactReceipt(retained, evidence.getAsJsonObject(recordName))
+                val view = value(server.asset(receipt))
+                assertEquals(receipt.receiptId, view.asset.receiptId)
+                assertEquals(receipt.identity, view.asset.identity)
+                assertTrue(view.recipes.isEmpty())
+                assertTrue(view.diagnostics.any { it.code == "ASSET_RECIPE_STALE" })
+
+                val menu = value(server.actionContext(assetSelection(receipt)))
+                val inspect =
+                    menu.actions
+                        .single { it.id == "asset.inspect" }
+                        .candidates
+                        .single()
+                assertEquals(view.asset, inspect.evidence?.ref)
+                assertTrue(menu.actions.any { it.id == "asset.dependencies" })
+                assertTrue(menu.actions.none { it.id in setOf("asset.import", "asset.reimport", "asset.convert") })
+            }
         }
     }
 

@@ -30,6 +30,149 @@ class ProjectModelServiceIntegrationTest {
     lateinit var root: Path
 
     @Test
+    fun `opens a Presentation workspace without Gradle targets and tracks catalogue changes`() {
+        val catalogue = presentationCatalogue()
+        GradleAdapter().use { gradle ->
+            SargaSdkAdapter().use { sdk ->
+                val project = ProjectModelService(gradle, sdk, sdk)
+                val first = success(project.openPresentation(root.resolve(".").toUri()))
+                assertEquals(root.toRealPath().toUri(), first.workspace.root)
+                assertEquals(catalogue.toRealPath().toUri(), first.catalogue)
+                assertEquals(first, success(project.openPresentation(root.toUri())))
+                val sarga = assertInstanceOf(Result.Failure::class.java, project.open(root.toUri()))
+                assertEquals("PRESENTATION_ONLY_PROJECT", sarga.diagnostics.single().code)
+
+                Files.writeString(catalogue, "schemaVersion: 2\nlibrary: {id: workshop, title: Workshop review}\nboards: []\n")
+                val changed = success(project.openPresentation(root.toUri()))
+                assertEquals(first.workspace.id, changed.workspace.id)
+                assertEquals(first.workspace.revision + 1, changed.workspace.revision)
+                assertNotEquals(first.catalogueDigest, changed.catalogueDigest)
+                project.close(changed.workspace)
+                assertNotEquals(changed.workspace.id, success(project.openPresentation(root.toUri())).workspace.id)
+            }
+        }
+    }
+
+    @Test
+    fun `shares the imported workspace identity without assigning the Sarga dialect to Presentation`() {
+        presentationCatalogue()
+        settings("java")
+        GradleAdapter().use { gradle ->
+            SargaSdkAdapter().use { sdk ->
+                val project = ProjectModelService(gradle, sdk, sdk)
+                val presentation = success(project.openPresentation(root.toUri()))
+                val hybrid = success(project.open(root.toUri()))
+                assertEquals(SourceDialect.JAVA, hybrid.dialect)
+                assertEquals(hybrid.workspace, hybrid.presentation?.workspace)
+                assertEquals(presentation.workspace.id, hybrid.workspace.id)
+                assertEquals(hybrid.presentation, success(project.openPresentation(root.toUri())))
+            }
+        }
+    }
+
+    @Test
+    fun `retains a missing workspace pin for the editor to display`() {
+        val lock = Files.createDirectories(root.resolve("gradle")).resolve("presentation.lock.json")
+        val digest = "f".repeat(64)
+        Files.writeString(lock, """{"schemaVersion":1,"pluginId":"aurora.dreamiverse.sarga.presentation",
+            "version":"99.1.0","manifestSha256":"$digest"}""")
+        GradleAdapter().use { gradle ->
+            SargaSdkAdapter().use { sdk ->
+                val project = ProjectModelService(gradle, sdk, sdk)
+                val discovery = success(project.openPresentation(root.toUri()))
+                val installed = checkNotNull(discovery.installation)
+                assertEquals("99.1.0", installed.version)
+                assertEquals(digest, installed.manifestDigest)
+                assertFalse(installed.available)
+                assertNull(discovery.catalogue)
+            }
+        }
+    }
+
+    @Test
+    fun removingTheCatalogueDisposesItsStandaloneWorkspace() {
+        val catalogue = presentationCatalogue()
+        GradleAdapter().use { gradle ->
+            SargaSdkAdapter().use { sdk ->
+                val project = ProjectModelService(gradle, sdk, sdk)
+                val opened = success(project.openPresentation(root.toUri()))
+                Files.delete(catalogue)
+                val missing = assertInstanceOf(Result.Failure::class.java, project.openPresentation(root.toUri()))
+                assertEquals("PRESENTATION_PROJECT_UNAVAILABLE", missing.diagnostics.single().code)
+
+                presentationCatalogue()
+                val restored = success(project.openPresentation(root.toUri()))
+                assertNotEquals(opened.workspace.id, restored.workspace.id)
+                assertEquals(opened.catalogueDigest, restored.catalogueDigest)
+            }
+        }
+    }
+
+    @Test
+    fun removingTheCatalogueKeepsTheHybridSargaProject() {
+        settings("java")
+        val catalogue = presentationCatalogue()
+        GradleAdapter().use { gradle ->
+            SargaSdkAdapter().use { sdk ->
+                val project = ProjectModelService(gradle, sdk, sdk)
+                val hybrid = success(project.open(root.toUri()))
+                assertEquals(catalogue.toRealPath().toUri(), hybrid.presentation?.catalogue)
+                Files.delete(catalogue)
+
+                val sarga = success(project.open(root.toUri()))
+                assertEquals(hybrid.workspace.id, sarga.workspace.id)
+                assertEquals(SourceDialect.JAVA, sarga.dialect)
+                assertNull(sarga.presentation)
+
+                presentationCatalogue()
+                val restored = success(project.openPresentation(root.toUri()))
+                assertEquals(sarga.workspace, restored.workspace)
+                assertEquals(hybrid.presentation?.catalogueDigest, restored.catalogueDigest)
+            }
+        }
+    }
+
+    @Test
+    fun reportsInvalidCatalogueFilesWithoutOpeningAnotherWorkspace() {
+        val catalogue = presentationCatalogue()
+        val external = Files.writeString(root.resolve("external-library.yaml"), Files.readString(catalogue))
+        GradleAdapter().use { gradle ->
+            SargaSdkAdapter().use { sdk ->
+                val project = ProjectModelService(gradle, sdk, sdk)
+                val invalidRoot = assertInstanceOf(
+                    Result.Failure::class.java,
+                    project.openPresentation(root.resolve("missing-project").toUri()),
+                )
+                assertEquals("project.root", invalidRoot.diagnostics.single().code)
+                val original = success(project.openPresentation(root.toUri()))
+                Files.delete(catalogue)
+                Files.createSymbolicLink(catalogue, external)
+
+                val linked = success(project.openPresentation(root.toUri()))
+                assertNull(linked.catalogue)
+                assertNull(linked.catalogueDigest)
+                assertEquals(original.workspace.id, linked.workspace.id)
+                assertTrue(linked.problems.any { it.code == "PRESENTATION_CATALOGUE_INVALID" })
+
+                Files.delete(catalogue)
+                Files.writeString(catalogue, "")
+                val empty = success(project.openPresentation(root.toUri()))
+                assertEquals(linked, empty)
+                assertNull(empty.catalogue)
+
+                Files.delete(catalogue)
+                Files.createDirectory(catalogue)
+                assertEquals(empty, success(project.openPresentation(root.toUri())))
+            }
+        }
+    }
+
+    private fun presentationCatalogue(): Path = Files.writeString(
+        Files.createDirectories(root.resolve("src/main/storyboards")).resolve("library.yaml"),
+        "schemaVersion: 2\nlibrary: {id: workshop, title: Workshop}\nboards: []\n",
+    )
+
+    @Test
     fun `imports a multi-module project and rebinds the project and source targets after a dialect change`() {
         val source = writeProject()
         GradleAdapter().use { gradle ->
@@ -118,6 +261,55 @@ class ProjectModelServiceIntegrationTest {
                 assertTrue(updated.targets.isEmpty())
                 assertInstanceOf(Result.Failure::class.java, project.current(prepared.workspace))
                 assertInstanceOf(Result.Failure::class.java, project.select(realTarget))
+            }
+        }
+    }
+
+    @Test
+    fun keepsThePresentationCatalogueWhenALegacySargaProjectChangesDialect() {
+        writeProject()
+        val catalogue = presentationCatalogue()
+        GradleAdapter().use { gradle ->
+            SargaSdkAdapter().use { sdk ->
+                val project = ProjectModelService(gradle, sdk, sdk)
+                val before = success(project.open(root.toUri()))
+                val pinned = checkNotNull(before.presentation)
+                assertEquals(SourceDialect.KOTLIN, before.dialect)
+
+                settings("java")
+                val after = success(project.open(root.toUri()))
+                assertEquals(SourceDialect.JAVA, after.dialect)
+                assertNotEquals(before.workspace.id, after.workspace.id)
+                assertEquals(after.workspace, after.presentation?.workspace)
+                assertEquals(pinned.catalogueDigest, after.presentation?.catalogueDigest)
+                assertEquals(catalogue.toRealPath().toUri(), after.presentation?.catalogue)
+                assertInstanceOf(Result.Failure::class.java, project.current(before.workspace))
+            }
+        }
+    }
+
+    @Test
+    fun recognizesSargaSourcesAndBoundsUnrelatedGradlePropertiesInAPresentationWorkspace() {
+        presentationCatalogue()
+        val properties = root.resolve("gradle.properties")
+        val sargaSources = root.resolve("src/main/sarga")
+        GradleAdapter().use { gradle ->
+            SargaSdkAdapter().use { sdk ->
+                val project = ProjectModelService(gradle, sdk, sdk)
+                for (content in listOf("org.gradle.daemon=false\n", "#" + "x".repeat(65_536) + "\nsarga.dialect=java\n")) {
+                    Files.writeString(properties, content)
+                    val missing = assertInstanceOf(Result.Failure::class.java, project.open(root.toUri()))
+                    assertEquals("PRESENTATION_ONLY_PROJECT", missing.diagnostics.single().code)
+                }
+
+                Files.delete(properties)
+                Files.createDirectories(sargaSources)
+                assertEquals(SourceDialect.KOTLIN, success(project.open(root.toUri())).dialect)
+                Files.delete(sargaSources)
+                Files.writeString(root.resolve("sarga.project.json"), "{}")
+                val published = success(project.open(root.toUri()))
+                assertEquals(SourceDialect.KOTLIN, published.dialect)
+                assertEquals(published.workspace, published.presentation?.workspace)
             }
         }
     }

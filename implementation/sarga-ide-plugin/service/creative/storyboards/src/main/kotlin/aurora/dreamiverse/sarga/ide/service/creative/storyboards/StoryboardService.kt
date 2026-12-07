@@ -6,6 +6,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Duration
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationStoryboardAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationStoryboardPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkStoryboardAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
@@ -16,17 +18,17 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 
-private val savedFormats = setOf("storyboard-json", "storyboard-yaml")
-
-/** Validates exact board selection and user approval before invoking the storyboard SDK. */
+/** Exposes Presentation and preserves the exact legacy SDK route for its remaining callers. */
 @Suppress("TooManyFunctions") // Keeps the board selection and reviewed production rules in the same service.
-class StoryboardService(private val sdk: SdkStoryboardAccess) : StoryboardPort {
+class StoryboardService(
+    private val sdk: SdkStoryboardAccess? = null,
+    provider: PresentationStoryboardAccess? = null,
+) : StoryboardPort {
     private val selector = ShotSelection()
-    private val saved = SavedStoryboardCatalogue()
+    override val presentation: PresentationStoryboardPort? = provider?.let { PresentationStoryboardService(it, selector) }
 
     override fun boards(target: TargetRef, cursor: String?): Result<Page<StoryboardView>> {
-        val response = sdk.boards(target, cursor)
-        val available = if (response is Result.Failure && unsupported(response)) saved.boards(target, cursor) else response
+        val available = sdk?.boards(target, cursor) ?: return legacyUnavailable()
         return when (available) {
             is Result.Failure -> available
             is Result.Success -> if (available.value.revision.isNotBlank() && available.value.items.all { validView(it, target) }) {
@@ -40,10 +42,7 @@ class StoryboardService(private val sdk: SdkStoryboardAccess) : StoryboardPort {
     override fun open(board: ArtefactRef): Result<StoryboardView> {
         val target = board.target ?: return wrongScope()
         if (!validRef(board)) return wrongScope()
-        val response = sdk.openBoard(board)
-        val view = if (response is Result.Failure && unsupported(response) &&
-            board.uri.scheme == "file" && board.format in savedFormats
-        ) saved.open(board, target) else response
+        val view = sdk?.openBoard(board) ?: return legacyUnavailable()
         return when (view) {
             is Result.Failure -> view
             is Result.Success -> if (view.value.board == board && validView(view.value, target)) view else wrongScope()
@@ -63,16 +62,8 @@ class StoryboardService(private val sdk: SdkStoryboardAccess) : StoryboardPort {
     override fun actions(selection: StoryboardActionQuery): Result<List<StoryboardAction>> {
         val board = selection.board
         if (!validRef(board) || board.target == null || selection.shotId?.isBlank() == true) return wrongScope()
-        return when (val result = sdk.actions(selection)) {
-            is Result.Failure -> {
-                if (unsupported(result) &&
-                    board.format in savedFormats
-                ) {
-                    Result.success(emptyList())
-                } else {
-                    result
-                }
-            }
+        return when (val result = sdk?.actions(selection) ?: return legacyUnavailable()) {
+            is Result.Failure -> result
 
             is Result.Success -> {
                 if (result.value.all {
@@ -97,6 +88,7 @@ class StoryboardService(private val sdk: SdkStoryboardAccess) : StoryboardPort {
     ): Operation<List<ArtefactRef>> {
         val target = board.target
         if (target == null || !validRef(board) || !approved(grant, target)) return unapproved()
+        val sdk = sdk ?: return StoryboardRunOperation.rejected(legacyUnavailable())
         return when (val selected = open(board)) {
             is Result.Failure -> StoryboardRunOperation.rejected(selected)
             is Result.Success -> StoryboardRunOperation(sdk.run(board, grant), target)
@@ -105,6 +97,7 @@ class StoryboardService(private val sdk: SdkStoryboardAccess) : StoryboardPort {
 
     override fun produce(request: StoryboardProductionRequest): Operation<List<ArtefactRef>> {
         val target = request.board.target
+        val sdk = sdk ?: return StoryboardRunOperation.rejected(legacyUnavailable())
         return when {
             target == null || !validRef(request.board) || !approved(request.grant, target) -> {
                 unapproved()
@@ -146,7 +139,7 @@ class StoryboardService(private val sdk: SdkStoryboardAccess) : StoryboardPort {
             grant.confirmation.isNotBlank() && grant.selectionFingerprint.isNotBlank() &&
             grant.selectionFingerprint == target.graphFingerprint
 
-    private fun unapproved() =
+    private fun unapproved(): Operation<List<ArtefactRef>> =
         StoryboardRunOperation.rejected(
             storyboardFailure("storyboard.unapproved", "Approve the exact storyboard action."),
         )
@@ -165,8 +158,8 @@ class StoryboardService(private val sdk: SdkStoryboardAccess) : StoryboardPort {
             } && view.outputs.all { related(it, target) }
     }
 
-    private fun unsupported(failure: Result.Failure): Boolean =
-        failure.diagnostics.isNotEmpty() && failure.diagnostics.all { it.code == "sdk.unsupported" }
+    private fun legacyUnavailable() =
+        storyboardFailure("storyboard.presentation-required", "Open authored storyboards through the Presentation workspace.")
 
     private fun wrongScope() = storyboardFailure("storyboard.scope", "The returned storyboard does not match the selected target or revision.")
 }

@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -78,12 +79,41 @@ class SdkUnrealEditorIntegrationTest {
     }
 
     @Test
-    fun preservesTheSdkDiagnosticForUnsupportedJavaCompletion() {
-        val saved = unrealSource()
-        val source = saved.copy(target = saved.target.copy(dialect = SourceDialect.JAVA), text = completionSource)
+    @Timeout(75)
+    fun analysesAndCompletesTheJavaUnrealReceiverInItsOwningModule() {
+        val saved = unrealSource(SourceDialect.JAVA)
+        val overlay = saved.copy(version = 16, text = saved.text.replace("world.createMap", "world.crea"))
+        val position = cursor(overlay, "world.crea", "crea")
+
         SargaSdkAdapter().use { adapter ->
-            val provider = value(adapter.bind(source.target)).language
-            val result = provider.symbols(source, cursor(source, "world.createMap", "crea"))
+            val analysis = value(adapter.analyse(saved, null))
+            assertEquals(saved, analysis.source)
+            assertFalse(analysis.diagnostics.any { it.severity == "error" }, analysis.diagnostics.toString())
+
+            val completion = value(adapter.symbols(overlay, position, emptyMap()))
+            val methods = completion.symbols.filter { it.label == "createMap" }
+            assertTrue(methods.isNotEmpty())
+            assertEquals(overlay, completion.source)
+            assertEquals(position, completion.offset)
+            assertTrue(completion.receiver.orEmpty().endsWith("UnrealWorldApi"))
+            for (method in methods) {
+                val change = checkNotNull(method.edit)
+                assertEquals(overlay.version, change.span.revision)
+                assertEquals("crea", overlay.text.substring(change.span.range.start, change.span.range.end))
+                assertEquals("createMap", change.replacement)
+            }
+            assertEquals(saved.text, Files.readString(Path.of(saved.uri)))
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    fun preservesTheSdkDiagnosticForUnsupportedJavaNavigation() {
+        val source = unrealSource(SourceDialect.JAVA)
+        val position = cursor(source, "world.createMap", "crea")
+        val navigation = SourceQuery(source, "definition", position, null, null, null)
+        SargaSdkAdapter().use { adapter ->
+            val result = adapter.navigate(navigation)
             val unavailable = assertInstanceOf(Result.Failure::class.java, result)
             assertEquals("JAVA_EDITOR_OPERATION_UNAVAILABLE", unavailable.diagnostics.single().code)
         }
@@ -196,16 +226,31 @@ class SdkUnrealEditorIntegrationTest {
         prefix: String,
     ): Int = source.text.lastIndexOf(expression) + expression.indexOf(prefix) + prefix.length
 
-    private fun unrealSource(): SourceSnapshot {
+    private fun unrealSource(dialect: SourceDialect = SourceDialect.KOTLIN): SourceSnapshot {
         val project = root.toRealPath()
         val module = project.resolve("gameplay")
         val sources = Files.createDirectories(module.resolve("src/main/sarga/example"))
         val declaration = sources.resolve("CourseProject.sarga")
         val authored = sources.resolve("CourseTarget.sarga")
         Files.writeString(project.resolve("sarga.project.json"), workspaceDeclarations)
-        Files.writeString(module.resolve("sarga.project.json"), moduleDeclarations)
-        Files.writeString(declaration, courseProject)
-        Files.writeString(authored, courseTarget)
+        val text =
+            if (dialect == SourceDialect.JAVA) {
+                Files.writeString(
+                    module.resolve("sarga.project.json"),
+                    moduleDeclarations
+                        .replace("example.CourseModel", "example.CourseTarget")
+                        .replace(
+                            "\"kotlinRoot\": \"src/main/kotlin\"",
+                            "\"kotlinRoot\": \"src/main/kotlin\", \"dialect\": \"java\"",
+                        ),
+                )
+                javaCourseTarget
+            } else {
+                Files.writeString(module.resolve("sarga.project.json"), moduleDeclarations)
+                Files.writeString(declaration, courseProject)
+                courseTarget
+            }
+        Files.writeString(authored, text)
 
         val target =
             TargetRef(
@@ -214,10 +259,10 @@ class SdkUnrealEditorIntegrationTest {
                 "game-editor",
                 checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE")),
                 "course-review-model",
-                SourceDialect.KOTLIN,
+                dialect,
                 module.toUri(),
             )
-        return SourceSnapshot(target, authored.toUri(), SAVED_VERSION, courseTarget)
+        return SourceSnapshot(target, authored.toUri(), SAVED_VERSION, text)
     }
 
     private fun <T> value(result: Result<T>): T =
@@ -292,6 +337,21 @@ class SdkUnrealEditorIntegrationTest {
             import aurora.dreamiverse.sarga.authoring.unreal.core.UnrealTargetSpec
 
             val courseEditor = UnrealTargetSpec(courseProject.name, UnrealTargetSpec.Kind.EDITOR, listOf("CourseRuntime"))
+            """.trimIndent() + "\n"
+        val javaCourseTarget =
+            """
+            package example;
+
+            import aurora.dreamiverse.sarga.authoring.unreal.core.UnrealAssetRef;
+            import aurora.dreamiverse.sarga.authoring.unreal.core.UnrealMapSpec;
+            import aurora.dreamiverse.sarga.authoring.unreal.core.UnrealWorldApi;
+            import aurora.dreamiverse.sarga.contracts.core.SourceLocation;
+
+            public final class CourseTarget {
+                public UnrealAssetRef compose(UnrealWorldApi world, UnrealMapSpec spec, SourceLocation location) {
+                    return world.createMap(spec, location);
+                }
+            }
             """.trimIndent() + "\n"
     }
 }

@@ -1,7 +1,26 @@
 package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
+/** Workspace-scoped browse and open contract for the editor service and Presentation provider. */
+interface PresentationStoryboardCatalogue {
+    fun boards(workspace: WorkspaceRef, cursor: String?): Result<Page<StoryboardView>>
+    fun open(board: PresentationBoardRef): Result<StoryboardView>
+}
+
+/** Editor service for exact Presentation board selections and reviewed outputs. */
+interface PresentationStoryboardPort : PresentationStoryboardCatalogue {
+    fun shot(board: PresentationBoardRef, id: String): Result<StoryboardShot>
+    fun shotAt(board: PresentationBoardRef, time: Duration): Result<StoryboardShot>
+    fun timeline(query: PresentationTimelineQuery): Result<PresentationTimeline>
+    fun openView(selection: PresentationViewSelection): Result<PresentationViewRef>
+    fun controlPlayback(request: PresentationPlaybackRequest): Result<PresentationPlaybackSnapshot>
+    fun exportPlan(selection: PresentationExportSelection): Result<PresentationExportPlan>
+    fun export(review: PresentationExportReview): Operation<PresentationReceiptRef>
+}
+
 /** Reads board and shot contexts and runs named eligible storyboard workflows. */
 interface StoryboardPort {
+    val presentation: PresentationStoryboardPort? get() = null
+
     fun boards(target: TargetRef, cursor: String?): Result<Page<StoryboardView>>
     fun open(board: ArtefactRef): Result<StoryboardView>
 

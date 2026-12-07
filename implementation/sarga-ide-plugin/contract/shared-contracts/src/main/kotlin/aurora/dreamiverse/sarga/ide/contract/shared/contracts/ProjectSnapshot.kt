@@ -9,6 +9,7 @@ data class ProjectSnapshot(
     val problems: List<Diagnostic>,
     /** Canonical directories keyed by the SDK's published project paths. */
     val declaredModules: Map<String, Uri> = emptyMap(),
+    val presentation: PresentationWorkspaceSnapshot? = null,
 ) {
     init {
         require(targets.all { it.ref.workspace == workspace && it.ref.dialect == dialect }) {
@@ -17,5 +18,6 @@ data class ProjectSnapshot(
         require(active == null || targets.any { it.ref == active }) {
             "The active target must be present in the project snapshot."
         }
+        require(presentation == null || presentation.workspace == workspace)
     }
 }

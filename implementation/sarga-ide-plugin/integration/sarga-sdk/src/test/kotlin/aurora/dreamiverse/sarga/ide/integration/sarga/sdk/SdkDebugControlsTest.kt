@@ -331,15 +331,78 @@ class SdkDebugControlsTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = ["current", "changed generated file", "unrelated build"])
+    fun showsAMappedBreakpointOnlyForTheCurrentGeneratedFileAndBuild(scenario: String) {
+        val update = breakpointUpdate()
+        val native =
+            Files.writeString(
+                replay.scope.root.resolve("GeneratedDistance.cpp"),
+                "double Metres = 0.0;\n",
+            )
+        val source = update.breakpoints.first().location
+        val authored = SdkEditorDocument.readSaved(replay.scope.root, update.source, update.sourceFingerprint)
+        val evidence =
+            saved
+                .required("stack")
+                .items("frames")
+                .first()
+                .required("source")
+                .deepCopy<ObjectNode>()
+        evidence.put("buildFingerprint", stopped.run.sdkReview?.buildFingerprint)
+        evidence.put("generatedDigest", artefactDigest(native))
+        evidence
+            .putObject("nativeLocation")
+            .put("file", native.toString())
+            .put("line", 1)
+            .put("column", 1)
+        evidence.set<JsonNode>("authoredRange", sdkIdeJson.valueToTree(authored.wireRange(source.range)))
+        when (scenario) {
+            "changed generated file" -> Files.writeString(native, "double Metres = 1.0;\n")
+            "unrelated build" -> evidence.put("buildFingerprint", "other-build")
+        }
+        val reply = breakpointReply()
+        val rows = reply.putArray("bindings")
+        rows
+            .addObject()
+            .put("breakpointId", "0")
+            .put("state", "bound")
+            .set<JsonNode>("nativeLocation", evidence)
+        rows.addObject().put("breakpointId", "1").put("state", "pending")
+        replay.respond("debug.control", reply)
+        val replace = command("breakpoints.replace").copy(scopeRevision = null, breakpointUpdate = update)
+
+        val binding = success(controls.apply(stopped, replace)).bindings.first()
+        assertEquals("bound", binding.state)
+        assertEquals(sdkIdeText(evidence, "unitId"), binding.sourceEvidence?.unitId)
+        val matching = scenario == "current"
+        assertEquals(native.toUri().takeIf { matching }, binding.native?.uri)
+        assertEquals(
+            stopped.run.build.identity
+                .takeIf { matching },
+            binding.mapping?.buildIdentity,
+        )
+        assertEquals(update.source.takeUnless { scenario == "unrelated build" }, binding.authored?.uri)
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = ["missing", "duplicate", "foreign id", "unknown status"])
     fun rejectsAmbiguousBreakpointRepliesForTheSavedSource(dimension: String) {
         val reply = breakpointReply()
         val rows = reply.withArray("bindings")
         rows.addObject().put("breakpointId", "0").put("state", "bound")
         when (dimension) {
-            "duplicate" -> rows.add(rows.first().deepCopy<JsonNode>())
-            "foreign id" -> rows.addObject().put("breakpointId", "2").put("state", "pending")
-            "unknown status" -> rows.addObject().put("breakpointId", "1").put("state", "other")
+            "duplicate" -> {
+                rows.addObject().put("breakpointId", "1").put("state", "pending")
+                rows.add(rows.first().deepCopy<JsonNode>())
+            }
+
+            "foreign id" -> {
+                rows.addObject().put("breakpointId", "2").put("state", "pending")
+            }
+
+            "unknown status" -> {
+                rows.addObject().put("breakpointId", "1").put("state", "other")
+            }
         }
         replay.respond("debug.control", reply)
         val replace = command("breakpoints.replace").copy(scopeRevision = null, breakpointUpdate = breakpointUpdate())

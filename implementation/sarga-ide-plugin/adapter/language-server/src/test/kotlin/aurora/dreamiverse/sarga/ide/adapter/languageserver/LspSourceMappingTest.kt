@@ -13,6 +13,7 @@ import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.InsertTextFormat
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.SymbolKind
 import org.eclipse.lsp4j.TextDocumentContentChangeEvent
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -27,6 +28,19 @@ import java.util.HexFormat
 class LspSourceMappingTest {
     @TempDir
     lateinit var root: Path
+
+    @Test
+    fun `maps SDK symbol categories to the corresponding editor kinds`() {
+        val published =
+            mapOf(
+                "type" to SymbolKind.Class,
+                "callable" to SymbolKind.Function,
+                "property" to SymbolKind.Property,
+                "ENUMMEMBER" to SymbolKind.EnumMember,
+                "unclassified compiler item" to SymbolKind.Object,
+            )
+        for ((kind, expected) in published) assertEquals(expected, sdkSymbolKind(kind), kind)
+    }
 
     @Test
     fun `incremental changes stay atomic across UTF-16 surrogate boundaries and CRLF`() {

@@ -10,6 +10,7 @@ ArtefactService: "ArtefactService" {
   "- compatibility: ArtefactFormatResolver": ""
   "+ browse(query) → Result<Page<ArtefactView>>": ""
   "+ open(ref) → Result<ArtefactView>": ""
+  "+ openStoryboardReceipt(query) → Result<StoryboardReceiptOutput>": ""
 }
 
 ArtefactFormatResolver: "ArtefactFormatResolver" {
@@ -24,6 +25,7 @@ ArtefactPort: "«interface»\nArtefactPort" {
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ browse(query) → Result<Page<ArtefactView>>": ""
   "+ open(ref) → Result<ArtefactView>": ""
+  "+ openStoryboardReceipt(query) → Result<StoryboardReceiptOutput>": ""
 }
 
 ArtefactService -> ArtefactPort: "implements" {style.stroke-dash: 4; target-arrowhead: {shape: triangle; style.filled: false}}
@@ -37,3 +39,25 @@ SourceReceiptCursor: "SourceReceiptCursor" {
 }
 
 ArtefactService -> SourceReceiptCursor: "binds the continuation to the source filter"
+
+StoryboardReceiptQuery: "«record»\nStoryboardReceiptQuery" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"}
+  "+ workspace: WorkspaceRef": ""
+  "+ ref: PresentationReceiptRef": ""
+  "+ target: TargetRef?": ""
+}
+
+StoryboardReceiptOutput: "«sealed interface»\nStoryboardReceiptOutput" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"}
+  "+ Presentation(view: PresentationReceiptView)": ""
+  "+ Sdk(artefact: ArtefactRef)": ""
+}
+
+PresentationReceiptAccess: "PresentationReceiptAccess"
+SdkStoryboardReceiptAccess: "SdkStoryboardReceiptAccess"
+ArtefactService -> StoryboardReceiptQuery: "check workspace and issuer"
+ArtefactService -> PresentationReceiptAccess: "reopen export and renew grant"
+ArtefactService -> SdkStoryboardReceiptAccess: "verify native receipt"
+ArtefactService -> StoryboardReceiptOutput: "return typed output"

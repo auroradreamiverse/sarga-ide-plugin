@@ -21,6 +21,8 @@ class ProjectClient(private val model: ProjectModelPort, scaffold: ScaffoldingPo
     private val creation = ProjectCreation(model, scaffold)
     private val preparation = ProjectPreparation(model)
 
+    override fun openPresentation(root: Uri) = model.openPresentation(root)
+
     override fun open(
         root: Uri,
         gradleInputsChanged: Boolean,

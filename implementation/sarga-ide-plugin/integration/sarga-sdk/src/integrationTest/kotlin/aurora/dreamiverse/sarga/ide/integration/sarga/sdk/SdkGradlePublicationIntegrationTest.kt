@@ -17,12 +17,13 @@ import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.KeyPairGenerator
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-/** Reuses LotusRing's real Gradle output declaration and public producer enrollment. */
+/** Starts the installed SDK against a workspace enrolled for a Gradle output. */
 @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
-@EnabledIfEnvironmentVariable(named = "SARGA_PUBLISHED_ARTEFACT_PROJECT", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "SARGA_IDE_RECEIPT_CONFIGURATION", matches = "producer\\.json")
 @EnabledIfEnvironmentVariable(named = "SARGA_IDE_RECEIPT_REGISTRY", matches = "registry\\.json")
 class SdkGradlePublicationIntegrationTest {
@@ -180,14 +181,21 @@ class SdkGradlePublicationIntegrationTest {
     }
 
     private fun project(adjustRegistry: (ObjectNode) -> Unit = {}): PublicationProject {
-        val saved = Path.of(checkNotNull(System.getenv("SARGA_PUBLISHED_ARTEFACT_PROJECT"))).toRealPath()
         val project = root.toRealPath()
-        val declarations = Files.copy(saved.resolve("sarga.project.json"), project.resolve("sarga.project.json"))
         val workspace = WorkspaceRef("lotus-publication", project.toUri(), 1)
         val session = "vinyasa-publish-${UUID.randomUUID().toString().take(12)}"
         val json = ObjectMapper()
-        val producer = json.readTree(saved.resolve("producer.json").toFile()) as ObjectNode
-        val registry = json.readTree(saved.resolve("registry.json").toFile()) as ObjectNode
+        val saved = System.getenv("SARGA_PUBLISHED_ARTEFACT_PROJECT")?.let { Path.of(it).toRealPath() }
+        val declarations = project.resolve("sarga.project.json")
+        val (producer, registry) =
+            if (saved != null) {
+                Files.copy(saved.resolve(declarations.fileName), declarations)
+                val retainedConfiguration = json.readTree(saved.resolve("producer.json").toFile()) as ObjectNode
+                val retainedRegistry = json.readTree(saved.resolve("registry.json").toFile()) as ObjectNode
+                retainedConfiguration to retainedRegistry
+            } else {
+                prepareStarterEnrollment(project, declarations, json)
+            }
         producer.put("workspaceUri", workspace.root.toASCIIString()).put("session", session)
         registry.put("workspaceUri", workspace.root.toASCIIString())
         adjustRegistry(registry)
@@ -203,6 +211,46 @@ class SdkGradlePublicationIntegrationTest {
                 SourceDialect.KOTLIN,
             )
         return PublicationProject(target, session)
+    }
+
+    private fun prepareStarterEnrollment(
+        project: Path,
+        declarations: Path,
+        json: ObjectMapper,
+    ): Pair<ObjectNode, ObjectNode> {
+        val fixture = InstalledSdkProject(Files.createDirectory(project.resolve("starter")))
+        fixture.initializePublishedStarter()
+        Files.copy(fixture.root.resolve("sarga.build.json"), project.resolve("sarga.build.json"))
+        Files.copy(fixture.root.resolve(declarations.fileName), declarations)
+        val key = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        val privateKey = Files.write(project.resolve("receipt-publisher.key"), key.private.encoded)
+        val publicKey = Base64.getUrlEncoder().withoutPadding().encodeToString(key.public.encoded)
+        val output =
+            mapOf(
+                "artifactId" to "compiled-classes",
+                "moduleId" to ":",
+                "targetId" to ":main",
+                "toolchainId" to "jdk",
+                "format" to "jvm-class-archive",
+                "formatVersion" to 1,
+                "locator" to "build/sarga/targets/main/compiled/code.jar",
+                "directory" to false,
+            )
+        val producer =
+            mapOf(
+                "producerId" to "gradle",
+                "producerRevision" to "gallery-sdk-test",
+                "outputs" to listOf(output),
+            )
+        val configuration =
+            json.valueToTree<ObjectNode>(
+                producer + mapOf("schemaVersion" to 1, "privateKeyFile" to privateKey.toString()),
+            )
+        val registry =
+            json.valueToTree<ObjectNode>(
+                mapOf("schemaVersion" to 1, "producers" to listOf(producer + ("publicKey" to publicKey))),
+            )
+        return configuration to registry
     }
 
     private fun producerHosts(session: String): List<ProcessHandle> =

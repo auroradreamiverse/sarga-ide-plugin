@@ -7,6 +7,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import org.eclipse.lsp4j.CodeAction
 import org.eclipse.lsp4j.CodeActionKind
@@ -23,6 +24,7 @@ internal class LspAuthoringEdits(
 
     fun context(
         source: SourceSnapshot,
+        document: LspDocument,
         range: Range,
     ): Result<AuthoringEditContext> =
         when (val analysed = authoring.editContext(SourceQuery(source, "editActions", null, range, null, null))) {
@@ -33,8 +35,8 @@ internal class LspAuthoringEdits(
             is Result.Success -> {
                 Result.success(
                     AuthoringEditContext(
-                        analysed.value.diagnostics.filter { it.authored?.range?.touches(range) == true },
-                        analysed.value.editCandidates.filter { it.source.range.touches(range) },
+                        analysed.value.diagnostics.filter { it.authored?.belongsTo(document, range) == true },
+                        analysed.value.editCandidates.filter { it.source.belongsTo(document, range) },
                         authoring
                             .navigate(SourceQuery(source, "declaration", range.start, null, null, null))
                             .value()
@@ -143,7 +145,7 @@ internal class LspAuthoringEdits(
         buildList {
             for (record in analysis.diagnostics) {
                 val id = record.diagnosticId
-                val span = record.authored?.takeIf { it.uri == document.sourceUri && it.range.touches(selection) }
+                val span = record.authored?.takeIf { it.belongsTo(document, selection) }
                 if (id == null || span == null) continue
                 for (fix in record.fixIds) {
                     add(
@@ -163,7 +165,7 @@ internal class LspAuthoringEdits(
                 }
             }
             for (candidate in analysis.editCandidates) {
-                if (candidate.kind != "generateMembers" || !candidate.source.range.touches(selection)) continue
+                if (candidate.kind != "generateMembers" || !candidate.source.belongsTo(document, selection)) continue
                 add(
                     Proposal(
                         "Generate ${candidate.label}",
@@ -201,6 +203,11 @@ internal class LspAuthoringEdits(
             },
         )
     }
+
+    private fun SourceSpan.belongsTo(
+        document: LspDocument,
+        selection: Range,
+    ): Boolean = uri == document.sourceUri && range.touches(selection) && mapping.authored(this, document) != null
 
     private fun Range.touches(other: Range): Boolean = start <= other.end && other.start <= end
 

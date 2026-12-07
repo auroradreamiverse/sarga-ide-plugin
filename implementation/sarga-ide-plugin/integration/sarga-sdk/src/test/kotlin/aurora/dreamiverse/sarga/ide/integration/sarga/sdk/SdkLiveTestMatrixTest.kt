@@ -384,6 +384,33 @@ class SdkLiveTestMatrixTest {
         assertTrue(finished.outputs.isEmpty())
     }
 
+    @Test
+    fun preservesCompletedDistanceEvidenceWhenTheSdkCancelsTheRemainingCell() {
+        val records = sdkTestEvents("matrix")
+        val completion = records.last().put("status", "cancelled")
+        completion.putArray("diagnostics")
+        val matrix = completion.required("result")
+        val failed = matrix.items("cells").single { sdkIdeText(it, "caseId") == "incorrect-distance" } as ObjectNode
+        val cellId = sdkIdeText(failed, "cellId")
+        failed.put("status", "cancelled")
+        failed.putArray("assertions")
+        val updates = records.dropLast(1).filter { it.path("stageId").textValue() == cellId }
+        updates.last().put("state", "cancelled")
+
+        val events = run(records)
+        val snapshot = checkNotNull(events.firstNotNullOfOrNull { it.snapshot })
+        val cases = snapshot.cases.associateBy { it.test.id }
+        val terminal = events.last()
+
+        assertEquals(OperationPhase.CANCELLED, terminal.phase)
+        assertEquals("sdk.cancelled", failure(checkNotNull(terminal.terminal)))
+        assertEquals("passed", cases.getValue("correct-distance").status)
+        assertEquals("cancelled", cases.getValue("incorrect-distance").status)
+        assertTrue(checkNotNull(cases.getValue("incorrect-distance").native).assertions.isEmpty())
+        assertTrue(terminal.outputs.containsAll(cases.getValue("correct-distance").evidence))
+        assertTrue(events.any { it.stage == cellId && it.phase == OperationPhase.CANCELLED })
+    }
+
     private fun run(
         rows: List<ObjectNode>,
         request: TestRunRequest = fixture.request,

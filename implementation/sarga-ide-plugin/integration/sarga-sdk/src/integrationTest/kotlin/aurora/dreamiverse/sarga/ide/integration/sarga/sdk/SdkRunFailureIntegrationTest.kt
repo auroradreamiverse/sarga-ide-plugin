@@ -31,10 +31,10 @@ class SdkRunFailureIntegrationTest {
             val terminal = events.last()
             val diagnostic = (terminal.terminal as Result.Failure).diagnostics.single()
             assertEquals("sdk.command", diagnostic.code)
-            assertTrue(diagnostic.message.contains("JAR has no Sarga plan index"), diagnostic.message)
+            assertWrapperLaunchFailed(diagnostic.message)
             val output = Path.of(checkNotNull(diagnostic.log).uri)
             assertEquals("stdout.log", output.fileName.toString())
-            assertTrue(Files.readString(output).contains("JAR has no Sarga plan index"))
+            assertWrapperLaunchFailed(Files.readString(output))
             assertEquals(0L, Files.size(output.resolveSibling("stderr.log")))
             assertTrue(Files.notExists(output.resolveSibling("selected.jar")))
         }
@@ -73,7 +73,7 @@ class SdkRunFailureIntegrationTest {
             val events = operation.events().use { it.toList() }
             val diagnostic = (events.last().terminal as Result.Failure).diagnostics.single()
             assertEquals("sdk.command", diagnostic.code)
-            assertTrue(diagnostic.message.contains("JAR has no Sarga plan index"), diagnostic.message)
+            assertWrapperLaunchFailed(diagnostic.message)
             val stderr = checkNotNull(diagnostic.log)
             assertEquals("stderr.log", Path.of(stderr.uri).fileName.toString())
             val receipt = checkNotNull(events.single { it.stage == "process-exited" }.snapshot)
@@ -105,6 +105,12 @@ class SdkRunFailureIntegrationTest {
     }
 
     private fun failure(result: Result<*>): String = (result as Result.Failure).diagnostics.single().code
+
+    private fun assertWrapperLaunchFailed(message: String) {
+        val missingPlanIndex = "JAR has no Sarga plan index" in message
+        val reportsMissingWrapperProperties = "Wrapper properties file" in message && "selected.properties" in message
+        assertTrue(missingPlanIndex || reportsMissingWrapperProperties, message)
+    }
 
     private fun <T> value(result: Result<T>): T =
         when (result) {

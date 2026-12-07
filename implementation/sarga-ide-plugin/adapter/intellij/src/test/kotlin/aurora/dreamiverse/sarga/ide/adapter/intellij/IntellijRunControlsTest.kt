@@ -209,7 +209,7 @@ internal class IntellijRunControlsTest : IntellijSdkPlatformTestCase() {
     }
 
     fun testSdkDestinationPreferenceStaysWithTheOwningWorkspaceModuleAndTarget() {
-        val (_, owner) = imported("SARGA_INTELLIJ_COURSE_PROJECT", "course")
+        val owner = declaredCourseTarget()
         val choice = candidate(owner).copy(role = "editor", entryId = ":course-play")
         select("Sarga Run Destination") { labels -> labels.single { it.startsWith("desktop-packaged ·") } }
         val messages = review(Messages.OK) { invoke(IntellijExecutionAction.DESTINATION, choice) }
@@ -222,7 +222,7 @@ internal class IntellijRunControlsTest : IntellijSdkPlatformTestCase() {
     }
 
     fun testCancellingDestinationReviewPreservesTheCurrentPreference() {
-        val (_, owner) = imported("SARGA_INTELLIJ_COURSE_PROJECT", "course")
+        val owner = declaredCourseTarget()
         val before = controls.configuredDestination(owner)
         select("Sarga Run Destination", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
             labels.single { it.startsWith("desktop-packaged ·") }
@@ -863,6 +863,12 @@ internal class IntellijRunControlsTest : IntellijSdkPlatformTestCase() {
         )
         assertEmpty(consoles)
         assertEmpty(controls.activeRuns(target))
+    }
+
+    private fun declaredCourseTarget(): TargetRef {
+        val root = environmentPath("SARGA_INTELLIJ_COURSE_PROJECT")
+        val snapshot = interact { requests.read { it.openProject(OpenProject(root.toUri())) } }
+        return snapshot.targets.single { it.ref.target == "course" }.ref
     }
 
     private fun withCourse(exercise: (TargetRef) -> Unit) {

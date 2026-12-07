@@ -1,5 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationEvent
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
@@ -13,6 +15,9 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -21,6 +26,110 @@ import java.util.concurrent.TimeUnit
 import java.util.stream.Stream
 
 class WorkflowOperationBoundaryTest {
+    @Test
+    fun keepsActiveMenusAndLogsBoundToTheWorkspaceThatAdmittedTheOperation(
+        @TempDir project: Path,
+    ) {
+        val folder = project.toRealPath()
+        Files.writeString(folder.resolve("gradle.properties"), "sarga.dialect=kotlin\n")
+        val reading = CountDownLatch(1)
+        val progress = CountDownLatch(1)
+        val emit = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val log = Files.writeString(folder.resolve("prepare.log"), "Resolved the workspace dependencies.\n")
+        val receipt = ArtefactRef(log.toUri(), "text/plain", "dependency-log", null, null, null)
+        val id = "prepare-review-dependencies"
+        val notices = listOf(Diagnostic("prepare.log", "information", "Read the dependency log.", null, null, receipt))
+        val active = OperationEvent<String>(id, 1, "resolve", OperationPhase.RUNNING, 60, emptyList(), notices, null)
+        val completed =
+            active.copy(
+                sequence = 2,
+                phase = OperationPhase.COMPLETED,
+                terminal = Result.success("resolved"),
+            )
+        // A real provider stream cannot be paused at the exact progress and workspace-close boundaries.
+        val operation =
+            object : Operation<String> {
+                override val id = active.operationId
+
+                override fun events(): Stream<OperationEvent<String>> =
+                    Stream.of(active, completed).peek { event ->
+                        if (event === active) {
+                            reading.countDown()
+                            check(emit.await(OPERATION_TEST_SECONDS, TimeUnit.SECONDS))
+                        } else {
+                            progress.countDown()
+                            check(finish.await(OPERATION_TEST_SECONDS, TimeUnit.SECONDS))
+                        }
+                    }
+
+                override fun cancel(): Result<Unit> {
+                    emit.countDown()
+                    finish.countDown()
+                    return Result.success(Unit)
+                }
+            }
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project, changed = {}).use { workspaces ->
+                val owner = (workspaces.open(folder.toUri()) as Result.Success).value.workspace
+                Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+                    WorkflowOperations(executor, { null }, { true }).use { workflows ->
+                        val menus = WorkflowActionContext(workspaces, workflows, clients)
+                        val request = ActionWorkflowSelection(operationId = id)
+                        val response = workflows.run(null, workspace = owner) { Result.success(operation) }
+                        try {
+                            assertTrue(reading.await(OPERATION_TEST_SECONDS, TimeUnit.SECONDS))
+                            val admitted = (menus.resolve(owner, request) as Result.Success).value
+                            val pending = admitted.actions.single { it.id == "operation.logs" }
+                            assertEquals("actions.prerequisite", pending.diagnostic?.code)
+                            val cancel =
+                                admitted.actions
+                                    .single { it.id == "operation.cancel" }
+                                    .candidates
+                                    .single()
+                            assertEquals(id, cancel.workflow?.active?.id)
+                            assertNull(cancel.workflow?.active?.progress)
+                            emit.countDown()
+                            assertTrue(progress.await(OPERATION_TEST_SECONDS, TimeUnit.SECONDS))
+                            val context = (menus.resolve(null, request) as Result.Success).value
+                            assertEquals(owner, context.scope.workspace)
+                            assertEquals(request, context.scope.workflow)
+                            val logs = context.actions.single { it.id == "operation.logs" }
+                            assertNull(logs.diagnostic)
+                            assertEquals(
+                                listOf(receipt),
+                                logs.candidates
+                                    .single()
+                                    .workflow
+                                    ?.artefacts,
+                            )
+                            assertEquals(
+                                60,
+                                logs.candidates
+                                    .single()
+                                    .workflow
+                                    ?.active
+                                    ?.progress
+                                    ?.percent,
+                            )
+                            val foreign = owner.copy(revision = owner.revision + 1)
+                            val unowned = menus.resolve(foreign, request) as Result.Failure
+                            assertEquals("operation.unavailable", unowned.diagnostics.single().code)
+
+                            workspaces.remove(folder.toUri())
+                            val closed = menus.resolve(owner, request) as Result.Failure
+                            assertEquals("actions.workspace-stale", closed.diagnostics.single().code)
+                        } finally {
+                            emit.countDown()
+                            finish.countDown()
+                        }
+                        assertEquals("resolved", response.get(OPERATION_TEST_SECONDS, TimeUnit.SECONDS).value)
+                    }
+                }
+            }
+        }
+    }
+
     @Test
     fun refusesToAdmitAnOperationBeforeTheEditorSessionIsReady() {
         WorkflowOperations(Runnable::run, { null }, { false }).use { workflows ->

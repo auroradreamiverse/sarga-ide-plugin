@@ -1,12 +1,14 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -296,6 +298,48 @@ internal class IntellijMenuReviewReplyTest : IntellijNativeReplyTestCase() {
             results.actionPerformed(noProject)
             results.actionPerformed(state)
             awaitResults(window, "Sarga Project Results")
+        }
+
+    fun testWorkspaceStoryboardMenuPreservesThePresentationSelectionAndItsDiagnostic() =
+        withEvidenceWindow { window ->
+            val root = node.copy(target = null)
+            val rootScope = scope.copy(resource = workspace.root)
+            val rootAnchor = IntellijActionAnchor(null, root, workspace)
+            val workflow =
+                decode<IntellijWorkflowChoice>(
+                    wireJson.toJsonTree(
+                        mapOf(
+                            "presentationWorkspace" to workspace,
+                            "artefacts" to emptyList<ArtefactRef>(),
+                            "logUris" to emptyList<URI>(),
+                        ),
+                    ),
+                )
+            val selection = exact.copy(label = "Presentation", target = null, workflow = workflow)
+            val offered = IntellijContextualAction("storyboard.gallery", "View Storyboards", listOf(selection), null)
+            val blocked = offered.copy(diagnostic = pending)
+            val menu = SargaContextMenu()
+            val event = popup(root)
+            nativeReply("actionContext", IntellijActionContext(rootScope, listOf(blocked)))
+            val item = awaitMenu(menu, event) { it.templatePresentation.text == offered.label }.single()
+            val state = menuEvent(event.dataContext)
+            item.update(state)
+            assertFalse(state.presentation.isEnabled)
+            assertEquals(pending.description(), state.presentation.description)
+
+            nativeReply("actionContext", IntellijActionContext(rootScope, listOf(offered))) {
+                val query = decode<IntellijActionSelection>(it)
+                assertEquals(workspace, query.workspace)
+                assertNull(query.subject.target)
+            }
+            nativeReply(
+                "projectStoryboards",
+                IntellijProjectViewPage<StoryboardView>(emptyList(), null, "presentation-r9", emptyList()),
+            ) {
+                assertEquals(IntellijProjectViewQuery(workspace), decode<IntellijProjectViewQuery>(it))
+            }
+            interact { controls.invoke(rootAnchor, offered.id) }
+            awaitResults(window, "Sarga Storyboards")
         }
 
     fun testMenuCacheCannotPublishAnOldTargetReplyAfterMovingToAnotherNode() {

@@ -149,13 +149,29 @@ internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
             }
         }
 
-    fun testJavaSourceDoesNotOfferOrganizeImports() =
+    fun testJavaOrganizeImportsFollowsTheSdkCapability() =
         withSources(mapOf("GearPreview.sarga" to JAVA_SOURCE), SourceDialect.JAVA) { studio, directory ->
             val source = open(directory.resolve("GearPreview.sarga"))
+            val active = interact { requests.read { it.selectTarget(studio.targets.single().ref) } }
             val (_, context) = awaitContext(source, studio, IntellijSourceAction.DEFINITION)
-            val organize = context.actions.single { it.id == IntellijSourceAction.ORGANIZE_IMPORTS.id }
-            assertTrue(organize.diagnostic != null || organize.candidates.all { it.diagnostic != null })
-            assertEquals(JAVA_SOURCE, source.editor.document.text)
+            val action = IntellijSourceAction.ORGANIZE_IMPORTS
+            val organize = context.actions.single { it.id == action.id }
+            val available = organize.diagnostic == null && organize.candidates.any { it.diagnostic == null }
+            assertEquals("editor.edits.preview.organizeImports" in active.capabilities.available, available)
+            if (available) {
+                invoke(source, studio, action, Messages.YES) { review ->
+                    assertTrue(review.contains("import java.io.File;"))
+                    assertTrue(review.contains("import java.util.Objects;"))
+                }
+                val sorted = JAVA_SOURCE.replace(
+                    "import java.util.Objects;\nimport java.io.File;",
+                    "import java.io.File;\nimport java.util.Objects;",
+                )
+                assertEquals(sorted, source.editor.document.text)
+            } else {
+                assertEquals(JAVA_SOURCE, source.editor.document.text)
+            }
+            assertEquals(JAVA_SOURCE, Files.readString(source.file.toNioPath()))
         }
 
     fun testExtractInlineAndMemberGenerationUseReviewedSdkChanges() =
@@ -927,7 +943,7 @@ internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
                 "id": ":main",
                 "kind": "MODEL",
                 "providerClass": "example.GearPreview",
-                "sourceRoots": [{"id":"main","sargaRoot":"src/main/sarga","kotlinRoot":"src/main/kotlin"}]
+                "sourceRoots": [{"id":"main","sargaRoot":"src/main/sarga","kotlinRoot":"src/main/kotlin","dialect":"java"}]
               }]
             }
             """.trimIndent(),
@@ -992,7 +1008,8 @@ internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
             fun sameFileShades() = reviewShade() + reviewShade()
             """.trimIndent() + "\n"
         const val PEER_SOURCE = "package example\nfun peerShade() = reviewShade()\n"
-        const val JAVA_SOURCE = "package example;\nimport java.io.File;\npublic class GearPreview {}\n"
+        const val JAVA_SOURCE =
+            "package example;\nimport java.util.Objects;\nimport java.io.File;\npublic class GearPreview {}\n"
         val REFACTOR_SOURCE =
             """
             package example

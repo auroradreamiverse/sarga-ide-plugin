@@ -24,6 +24,8 @@ val catalogueOutput =
 val catalogueRuntimeClasspath = sourceSets.main.get().runtimeClasspath
 
 tasks.named<Test>("integrationTest") {
+    // The pinned checkout test regenerates and compares both complete dialect bundles.
+    maxHeapSize = "4g"
     systemProperty("sarga.catalogue.runtimeClasspath", catalogueRuntimeClasspath.asPath)
 }
 

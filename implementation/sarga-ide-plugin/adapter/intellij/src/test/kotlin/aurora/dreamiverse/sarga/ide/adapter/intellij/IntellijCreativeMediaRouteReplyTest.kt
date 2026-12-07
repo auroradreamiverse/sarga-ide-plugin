@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffPlan
@@ -19,9 +20,12 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.openapi.components.service
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.vfs.VfsUtil
 import java.net.URI
+import java.nio.file.Files
 import java.nio.file.Path
 
 internal class IntellijCreativeMediaRouteReplyTest : IntellijNativeReplyTestCase() {
@@ -78,6 +82,64 @@ internal class IntellijCreativeMediaRouteReplyTest : IntellijNativeReplyTestCase
             val text = evidenceText(window, "Sarga Media")
             assertTrue(text.contains(media.identity))
             assertTrue(text.contains("arrival cover"))
+        }
+
+    fun testContextualPreviewOffersOnlyLocalSavedFilesAndKeepsTheExactChoice() =
+        withEvidenceWindow { window ->
+            val scratch = Files.createTempDirectory("sarga-asset-preview-").toRealPath()
+            val first = Files.writeString(scratch.resolve("Arrival.txt"), "Arrival design review\n")
+            val second = Files.writeString(scratch.resolve("Departure.txt"), "Departure design review\n")
+            val firstFile = checkNotNull(VfsUtil.findFile(first, true))
+            val secondFile = checkNotNull(VfsUtil.findFile(second, true))
+            val editors = FileEditorManager.getInstance(project)
+            val one = media.copy(uri = first.toUri(), format = "text/plain", identity = "arrival-preview")
+            val two = media.copy(uri = second.toUri(), format = "text/plain", identity = "departure-preview")
+            val nonlocal = media.copy(uri = URI.create("urn:sarga:preview"), identity = "provider-managed")
+            val view = AssetView(asset, emptyList(), emptyList(), emptyList(), listOf(one, nonlocal, two), emptyList())
+            val choice =
+                IntellijActionCandidate(
+                    "Preview Beacon",
+                    target,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    false,
+                    null,
+                    null,
+                    IntellijEvidenceChoice(asset, null, null, null, null, null, null, null, null, null),
+                    null,
+                    null,
+                )
+            val before = editors.openFiles.toSet()
+            try {
+                nativeReply("asset", view) { assertEquals(asset, decode<ArtefactRef>(it)) }
+                select("Sarga Asset Previews", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                    assertEquals(listOf(one, two).map { "${it.format} · ${it.identity} · ${it.uri}" }, labels)
+                    labels.last()
+                }
+                interact { controls.contextual(IntellijCreativeAction.ASSET_PREVIEW, choice) }
+                assertEquals(before, editors.openFiles.toSet())
+                assertEquals("Sarga Asset Preview", window.contentManager.selectedContent?.displayName)
+
+                nativeReply("asset", view) { assertEquals(asset, decode<ArtefactRef>(it)) }
+                select("Sarga Asset Previews") { labels -> labels.single { it.contains(two.identity) } }
+                interact { controls.contextual(IntellijCreativeAction.ASSET_PREVIEW, choice) }
+                assertEquals(before + secondFile, editors.openFiles.toSet())
+                assertEquals("Departure design review\n", editors.selectedTextEditor?.document?.text)
+
+                editors.closeFile(secondFile)
+                nativeReply("asset", view.copy(previews = listOf(nonlocal, one)))
+                interact { controls.contextual(IntellijCreativeAction.ASSET_PREVIEW, choice) }
+                assertEquals(before + firstFile, editors.openFiles.toSet())
+            } finally {
+                editors.closeFile(firstFile)
+                editors.closeFile(secondFile)
+                Files.delete(first)
+                Files.delete(second)
+                Files.delete(scratch)
+            }
         }
 
     fun testProjectRenderRequiresAnAdvertisedProductBeforeItCanStartAnything() {
@@ -148,15 +210,7 @@ internal class IntellijCreativeMediaRouteReplyTest : IntellijNativeReplyTestCase
     }
 
     fun testStartupTargetSelectionCanBeDismissedBeforeTheCreativeWorkflowsReadSavedEvidence() {
-        for (perform in listOf<suspend () -> Unit>(
-            { controls.media(null, render = false) },
-            { controls.media(null, render = true) },
-            { controls.openNative(null) },
-            { controls.asset(null, convert = true) },
-            { controls.pipeline(null, run = true) },
-            { controls.storyboard(null, run = false) },
-            { controls.artefact(null) },
-        )) {
+        fun cancelTarget(perform: suspend () -> Unit) {
             selectProject(active = false)
             select("Sarga Target", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
                 assertEquals(listOf("${target.module} · ${target.target} · ${target.sdk}"), labels)
@@ -164,6 +218,32 @@ internal class IntellijCreativeMediaRouteReplyTest : IntellijNativeReplyTestCase
             }
             interact { perform() }
         }
+
+        for (perform in listOf<suspend () -> Unit>(
+            { controls.media(null, render = false) },
+            { controls.media(null, render = true) },
+            { controls.openNative(null) },
+            { controls.asset(null, convert = true) },
+            { controls.pipeline(null, run = true) },
+            { controls.artefact(null) },
+        )) {
+            cancelTarget(perform)
+        }
+
+        nativeReject(
+            "openPresentationProject",
+            Diagnostic(
+                "PRESENTATION_PROJECT_UNAVAILABLE",
+                "error",
+                "This workspace uses the SDK storyboard route.",
+                null,
+                null,
+                null,
+            ),
+        ) {
+            assertEquals(OpenProject(Path.of(checkNotNull(project.basePath)).toUri()), decode<OpenProject>(it))
+        }
+        cancelTarget { controls.storyboard(null, run = false) }
     }
 
     fun testReconstructedArtefactKeepsItsOwnSourceAndInputProvenanceWithoutInspectingANonreceipt() =

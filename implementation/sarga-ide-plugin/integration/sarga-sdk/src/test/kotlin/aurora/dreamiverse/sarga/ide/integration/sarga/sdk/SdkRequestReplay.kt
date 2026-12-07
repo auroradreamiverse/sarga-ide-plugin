@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 
 /** Feeds captured SDK wire records to the real adapter transport without starting a native app. */
 internal class SdkRequestReplay(
@@ -114,6 +115,22 @@ internal class SdkRequestReplay(
 
     fun payload(index: Int): JsonNode =
         sdkIdeJson.readTree(runner.resolve("request-$index.json").toFile()).required("payload")
+
+    fun pauseReply(index: Int): AutoCloseable {
+        require(index in 0 until next) { "Queue the recorded reply before pausing it." }
+        val gate = Files.createFile(runner.resolve("paused-reply-$index"))
+        return AutoCloseable { Files.deleteIfExists(gate) }
+    }
+
+    fun awaitRequest(index: Int) {
+        val request = runner.resolve("request-$index.json")
+        val deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos()
+        while (System.nanoTime() < deadline) {
+            if (Files.isRegularFile(request) && Files.size(request) > 0) return
+            Thread.sleep(10)
+        }
+        error("The SDK did not receive recorded request $index.")
+    }
 
     fun requestCount(): Long =
         Files.list(runner).use { paths ->

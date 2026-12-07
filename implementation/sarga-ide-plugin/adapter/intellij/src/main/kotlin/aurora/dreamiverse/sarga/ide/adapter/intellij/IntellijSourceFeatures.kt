@@ -21,5 +21,9 @@ internal class IntellijSourceFeatures : LspIntegrationProvider {
 }
 
 internal class SargaProjectStartup : ProjectActivity {
-    override suspend fun execute(project: Project) = project.service<IntellijAdapter>().observeProjectRoots()
+    override suspend fun execute(project: Project) {
+        val adapter = project.service<IntellijAdapter>()
+        IntellijPresentationActivation(project).provisionOnStartup(adapter.descriptor().workspaceRoots)
+        adapter.observeProjectRoots()
+    }
 }

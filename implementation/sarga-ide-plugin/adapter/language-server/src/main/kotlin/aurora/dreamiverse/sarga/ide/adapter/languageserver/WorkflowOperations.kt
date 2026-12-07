@@ -150,6 +150,10 @@ internal class WorkflowOperations(
         active[id]?.operation?.cancel()
             ?: workspaceFailure("operation.unavailable", "Select an active operation from this editor session.")
 
+    fun cancelWorkspace(root: java.net.URI) {
+        active.values.filter { it.workspace?.root == root }.forEach { runCatching { it.operation.cancel() } }
+    }
+
     fun active(
         id: String,
         workspace: WorkspaceRef?,

@@ -5,6 +5,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.requirePresentationViewUri
 import com.intellij.diff.DiffContentFactory
 import com.intellij.diff.DiffManager
 import com.intellij.diff.requests.SimpleDiffRequest
@@ -171,6 +172,33 @@ internal class IntellijEvidenceViews(private val project: Project) {
             content.add(browser.component, BorderLayout.CENTER)
         }
         tab(title, content, browser)
+    }
+
+    suspend fun presentation(title: String, uri: URI, closed: () -> Unit = {}) = withContext(Dispatchers.EDT) {
+        requirePresentationViewUri(uri)
+        if (project.isDisposed) {
+            closed()
+            return@withContext
+        }
+        val owner = Disposer.newDisposable("Sarga Presentation view")
+        Disposer.register(owner, Disposable { closed() })
+        try {
+            val browser = if (JBCefApp.isSupported()) JBCefBrowser(uri.toASCIIString()) else null
+            val panel = JPanel(BorderLayout())
+            val open = JButton("Open Presentation in Browser").apply { addActionListener { BrowserUtil.browse(uri) } }
+            panel.add(open, BorderLayout.NORTH)
+            if (browser == null) {
+                panel.add(JBLabel("Open this Presentation view in your browser."), BorderLayout.CENTER)
+            } else {
+                Disposer.register(owner, browser)
+                browser.component.accessibleContext.accessibleName = title
+                panel.add(browser.component, BorderLayout.CENTER)
+            }
+            tab(title, panel, owner)
+        } catch (failure: Exception) {
+            Disposer.dispose(owner)
+            throw failure
+        }
     }
 
     suspend fun compare(before: ArtefactView, after: ArtefactView) = withContext(Dispatchers.EDT) {

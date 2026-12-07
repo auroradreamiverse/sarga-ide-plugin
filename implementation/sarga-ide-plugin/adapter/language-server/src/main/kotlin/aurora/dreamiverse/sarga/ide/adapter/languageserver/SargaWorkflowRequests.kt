@@ -32,6 +32,15 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportReview
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackCommand
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimelineQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTickRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
@@ -55,6 +64,7 @@ internal class SargaWorkflowRequests(
     private val sourceLineage: SourceLineageReader,
 ) {
     private val projectViews = ProjectViewPages(workspaces, sourceLineage)
+    private val presentationPages = PresentationProjectPages(workspaces, clients.presentation)
     private val pipelineDefinitions = PipelineDefinitionDispatch(clients, PipelineSourceScopes(workspaces))
     private val preparation = ActionPreparation(clients.project, workspaces, actionContext, sourceLineage)
 
@@ -63,6 +73,9 @@ internal class SargaWorkflowRequests(
 
     @JsonRequest("project/open")
     fun openProject(request: OpenProject) = operations.read { workspaces.open(request.root) }
+
+    @JsonRequest("project/openPresentation")
+    fun openPresentationProject(request: OpenProject) = operations.read { workspaces.openPresentation(request.root) }
 
     @JsonRequest("project/current")
     fun currentProject(request: WorkspaceRef) = operations.read { workspaces.current(request) }
@@ -127,7 +140,12 @@ internal class SargaWorkflowRequests(
 
     @JsonRequest("run/destinationOptions")
     fun destinationOptions(query: RunDestinationQuery) =
-        operations.read { target(query.target) { clients.execution.runCatalogue.destinationOptions(query) } }
+        operations.read {
+            when (val current = workspaces.requireTarget(query.target)) {
+                is Result.Failure -> current
+                is Result.Success -> clients.execution.runCatalogue.destinationOptions(query, current.value)
+            }
+        }
 
     @JsonRequest("run/buildAndRun")
     fun buildAndRun(request: WorkflowRequest<BuildRunRequest>) = launch(request, { it.build.target }, clients.execution::buildAndRun)
@@ -279,10 +297,68 @@ internal class SargaWorkflowRequests(
     @JsonRequest("storyboards/project")
     fun projectStoryboards(query: ProjectViewQuery) =
         operations.readCancellable { checkpoint ->
-            projectViews.read(query, ProjectViewKind.STORYBOARDS, checkpoint) { target, cursor ->
-                clients.useClients(target) { it.creative.boards(target, cursor) }
+            if (workspaces.presentationFor(query.workspace.root) != null) {
+                presentationPages.read(query, checkpoint)
+            } else {
+                projectViews.read(query, ProjectViewKind.STORYBOARDS, checkpoint) { target, cursor ->
+                    clients.useClients(target) { it.creative.boards(target, cursor) }
+                }
             }
         }
+
+    @JsonRequest("storyboards/board")
+    fun presentationBoard(ref: PresentationBoardRef) =
+        operations.read { presentation(ref.session.workspace) { clients.presentation.board(ref) } }
+
+    @JsonRequest("storyboards/presentation")
+    fun presentationView(request: PresentationBoardViewQuery) =
+        operations.read { presentation(request.board.session.workspace) {
+            clients.presentation.openView(request.board, request.entryId, request.playback)
+        } }
+
+    @JsonRequest("storyboards/timeline")
+    fun presentationTimeline(query: PresentationTimelineQuery) =
+        operations.read { presentation(query.selection.board.session.workspace) { clients.presentation.timeline(query) } }
+
+    @JsonRequest("storyboards/playback")
+    fun presentationPlayback(request: PresentationPlaybackWire) = operations.read {
+        presentation(request.ref.board.session.workspace) {
+            val command = request.command()
+            if (command == null || request.expectedStateRevision?.isBlank() == true ||
+                command != PresentationPlaybackCommand.Snapshot && request.expectedStateRevision == null) {
+                workspaceFailure("storyboard.playback-selection", "Choose a playback command and the current state revision.")
+            } else {
+                clients.presentation.controlPlayback(PresentationPlaybackRequest(request.ref, command, request.expectedStateRevision))
+            }
+        }
+    }
+
+    @JsonRequest("storyboards/exportPlan")
+    fun presentationExportPlan(selection: PresentationExportSelection) = operations.read {
+        presentation(selection.timing.board.session.workspace) { clients.presentation.exportPlan(selection) }
+    }
+
+    @JsonRequest("storyboards/export")
+    fun presentationExport(request: WorkflowRequest<PresentationExportReview>) =
+        request.input.plan.selection.timing.board.session.workspace.let { selected ->
+            operations.run(request.progressToken, workspace = selected) {
+                presentation(selected) {
+                    if (request.input.grant.workspace != selected) {
+                        workspaceFailure("storyboard.export-scope", "Approve the export in its current workspace.")
+                    } else {
+                        Result.success(clients.presentation.export(request.input))
+                    }
+                }
+            }
+        }
+
+    @JsonRequest("storyboards/receipt")
+    fun storyboardReceipt(query: StoryboardReceiptQuery) = operations.read {
+        presentation(query.workspace) {
+            if (query.target == null) clients.presentation.openReceipt(query)
+            else target(query.target) { clients.presentation.openReceipt(query.copy(target = it)) }
+        }
+    }
 
     @JsonRequest("storyboards/open")
     fun storyboard(request: ArtefactRef) = operations.read { creative(request.target) { it.board(request) } }
@@ -400,6 +476,12 @@ internal class SargaWorkflowRequests(
         crossinline work: (CreativeClientApi) -> Result<T>,
     ): Result<T> = target(ref) { selected -> clients.useClients(selected) { work(it.creative) } }
 
+    private inline fun <T> presentation(ref: WorkspaceRef, work: () -> Result<T>): Result<T> =
+        when (val current = workspaces.currentPresentation(ref)) {
+            is Result.Failure -> current
+            is Result.Success -> work()
+        }
+
     private inline fun <T> testing(
         ref: TargetRef?,
         crossinline work: (VerificationClientApi) -> Result<T>,
@@ -422,4 +504,31 @@ internal data class ShotSelection(val board: ArtefactRef, val id: String)
 internal data class BoardTime(val board: ArtefactRef, val time: Duration)
 internal data class ShotPreview(val board: ArtefactRef, val id: String, val time: Duration, val media: ArtefactRef? = null)
 internal data class MediaTime(val view: MediaView, val time: Duration)
+
+internal data class PresentationBoardViewQuery(
+    val board: PresentationBoardRef,
+    val entryId: String? = null,
+    val playback: Boolean = false,
+)
+
+internal data class PresentationPlaybackWire(
+    val ref: PresentationPlaybackRef,
+    val kind: String,
+    val expectedStateRevision: String? = null,
+    val tick: Long? = null,
+    val next: Boolean? = null,
+    val range: StoryboardTickRange? = null,
+) {
+    fun command(): PresentationPlaybackCommand? = when (kind) {
+        "snapshot" -> PresentationPlaybackCommand.Snapshot
+        "play" -> PresentationPlaybackCommand.Play
+        "pause" -> PresentationPlaybackCommand.Pause
+        "close" -> PresentationPlaybackCommand.Close
+        "clearLoop" -> PresentationPlaybackCommand.ClearLoop
+        "seek" -> tick?.let(PresentationPlaybackCommand::Seek)
+        "step" -> next?.let(PresentationPlaybackCommand::Step)
+        "setLoop" -> range?.takeIf { it.start < it.endExclusive }?.let(PresentationPlaybackCommand::SetLoop)
+        else -> null
+    }
+}
 internal data class CancelOperation(val id: String)

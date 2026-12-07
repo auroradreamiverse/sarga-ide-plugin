@@ -1,4 +1,4 @@
-# SDK storyboard, media, testing and distribution provider contracts
+# SDK native production, media, testing and distribution provider contracts
 vars: {d2-config: {layout-engine: elk; pad: 26}}
 style.fill: "#f8faff"
 direction: down
@@ -6,11 +6,8 @@ direction: down
 SdkStoryboardAccess: "«interface»\nSdkStoryboardAccess" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
-  "+ openBoard(board) → Result<StoryboardView>": ""
-  "+ actions(selection)": ""
+  "+ actions(binding, target)": ""
   "+ produce(request)": ""
-  "+ run(board, grant) → Operation<List<ArtefactRef>>": ""
 }
 
 SdkMediaAccess: "«interface»\nSdkMediaAccess" {

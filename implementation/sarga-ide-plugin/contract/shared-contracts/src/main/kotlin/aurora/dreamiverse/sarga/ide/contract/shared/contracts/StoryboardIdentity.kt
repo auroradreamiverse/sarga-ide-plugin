@@ -1,9 +1,9 @@
 package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
 /**
- * Identifies an authored or retained SDK storyboard and the source it describes.
+ * Identifies an authored storyboard and the source it describes.
  *
- * @property id Exact ID in the SDK catalogue.
+ * @property id Exact catalogue ID, qualified for a Presentation board.
  * @property kind Registered storyboard type.
  * @property subject Authored subject identity.
  * @property library Providing catalogue library.

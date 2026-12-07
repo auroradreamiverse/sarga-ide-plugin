@@ -18,5 +18,12 @@ while [ -f "$directory/request-$index.json" ]; do
 done
 printf '%s\n' "$request" > "$directory/request-$index.json"
 [ "$operation" = "$(cat "$directory/operation-$index")" ]
+gate="$directory/paused-reply-$index"
+waits=0
+while [ -f "$gate" ]; do
+    waits=$((waits + 1))
+    [ "$waits" -le 400 ] || exit 124
+    sleep 0.025
+done
 sed "s/sdk-test-request-id/$request_id/g" "$directory/reply-$index.ndjson"
 exit "$(cat "$directory/exit-$index")"

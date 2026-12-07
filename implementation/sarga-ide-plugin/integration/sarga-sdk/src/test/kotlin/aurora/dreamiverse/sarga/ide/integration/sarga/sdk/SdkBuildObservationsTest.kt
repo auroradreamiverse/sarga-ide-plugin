@@ -22,6 +22,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import java.net.URI
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 /** Replays an installed SDK Course plan build against its original, byte-exact archives. */
@@ -344,6 +345,101 @@ class SdkBuildObservationsTest {
         assertEquals("Sarga returned an invalid build receipt list.", error.message)
         assertEquals(listOf(classes), published.outputs)
         assertEquals(2, published.record(recorded.last()).size)
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "noncanonical digest,Sarga returned an invalid build receipt digest.",
+        "invented production state,Sarga returned an invalid build receipt production state.",
+        "string directory flag,Sarga returned an invalid build output directory flag.",
+        "numeric workflow directory flag,Sarga returned an invalid build output directory flag.",
+        "output missing,missing",
+        "workspace root,The build receipt must identify an output in its Sarga project.",
+        "conflicting duplicate,Sarga changed an already published build receipt.",
+    )
+    fun keepsThePublishedCompileArchiveWhenThePackageReceiptIsUnverifiable(
+        alteration: String,
+        message: String,
+    ) {
+        val published = receipts("course-build")
+        val compiled = published.record(recorded[1]).single()
+        val terminal = recorded.last().deepCopy<ObjectNode>()
+        val packageRow = terminal.items("receipts").last() as ObjectNode
+        when (alteration) {
+            "noncanonical digest" -> {
+                packageRow.put("digest", packageRow.required("digest").textValue().uppercase())
+            }
+
+            "invented production state" -> {
+                packageRow.put("producedOrReused", "pending")
+            }
+
+            "string directory flag" -> {
+                packageRow.put("directory", "false")
+            }
+
+            "numeric workflow directory flag" -> {
+                packageRow.putObject("workflow").put("directory", 0)
+            }
+
+            "output missing" -> {
+                packageRow.put(
+                    "uri",
+                    root
+                        .toRealPath()
+                        .resolve("missing-plan.jar")
+                        .toUri()
+                        .toString(),
+                )
+            }
+
+            "workspace root" -> {
+                packageRow.put("uri", root.toRealPath().toUri().toString()).put("directory", true)
+            }
+
+            "conflicting duplicate" -> {
+                terminal
+                    .withArray(
+                        "receipts",
+                    ).add(packageRow.deepCopy().put("producedOrReused", "reused"))
+            }
+
+            else -> {
+                error("Unknown receipt alteration $alteration")
+            }
+        }
+
+        if (alteration == "output missing") {
+            assertThrows(NoSuchFileException::class.java) { published.record(terminal) }
+        } else {
+            assertEquals(
+                message,
+                assertThrows(IllegalArgumentException::class.java) { published.record(terminal) }.message,
+            )
+        }
+        assertEquals(listOf(compiled), published.outputs)
+        assertEquals("ide-session:1", (connection.artefacts.browse(query()) as Result.Success).value.revision)
+        assertEquals(2, published.record(recorded.last()).size)
+    }
+
+    @Test
+    fun usesTheSoleVerifiedReceiptOnlyWhenTheSdkOmitsAPrimarySelection() {
+        val published = receipts("course-build")
+        val archived = published.record(recorded[1]).single()
+        val noPrimary =
+            recorded
+                .last()
+                .required("result")
+                .deepCopy<ObjectNode>()
+                .putNull("primaryLaunchReceipt")
+
+        assertEquals(archived, published.result(noPrimary, emptyList()).primary)
+        published.record(recorded.last())
+        assertEquals(null, published.result(noPrimary, emptyList()).primary)
+        assertEquals(
+            published.outputs.last(),
+            published.result(recorded.last().required("result"), emptyList()).primary,
+        )
     }
 
     private fun receipts(producer: String): SdkBuildReceipts =

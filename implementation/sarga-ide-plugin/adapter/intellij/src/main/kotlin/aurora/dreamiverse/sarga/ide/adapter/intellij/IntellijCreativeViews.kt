@@ -388,6 +388,7 @@ internal class IntellijCreativeViews(
         file: VirtualFile?,
         run: Boolean,
     ) {
+        if (project.service<IntellijStoryboards>().openPresentation(file, run)) return
         val target = projects.activeTarget(file) ?: return
         val boards =
             pages { cursor ->

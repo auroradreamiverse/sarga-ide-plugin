@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
@@ -342,6 +343,141 @@ class SdkRunPlanningTest {
     }
 
     @Test
+    fun cancelDuringDestinationRecheckPreventsTheReviewedRunFromStarting() {
+        val runs = SdkNativeRuns(replay.channel)
+        val selected = launchApprovedRequest()
+        replay.respond("receipts.open", opened)
+        replay.respond("run.plan", course)
+        val plan = successes(runs.resolve(selected))
+        replay.respond("receipts.open", opened)
+        replay.respond("run.destinations.list", page(course.required("destination")))
+        val running =
+            replay.pauseReply(3).use {
+                runs.launch(plan, selected.grant).also { operation ->
+                    replay.awaitRequest(3)
+                    assertTrue(operation.cancel() is Result.Success)
+                }
+            }
+
+        assertEquals(SDK_CANCELLED_CODE, failure(terminal(running)))
+        assertEquals(4L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "current", "cancelled", "other role", "other entry",
+            "other build", "other digest", "other destination",
+        ],
+    )
+    fun passesThroughOnlyTheExactInstallReceiptBeforeLaunchingTheReviewedRole(scenario: String) {
+        val runs = SdkNativeRuns(replay.channel)
+        val selected = launchApprovedRequest()
+        course.put("installRequired", true)
+        replay.respond("receipts.open", opened)
+        replay.respond("run.plan", course)
+        val plan = successes(runs.resolve(selected))
+        replay.respond("receipts.open", opened)
+        replay.respond("run.destinations.list", page(course.required("destination")))
+        val installOperation = "course-install-operation"
+        val admission = sdkIdeJson.createObjectNode().put("status", "accepted").put("operationId", installOperation)
+        admission
+            .putObject("result")
+            .put("operationId", installOperation)
+            .put("hostGeneration", "recorded-run-review")
+            .put("admittedRevision", "reviewed-install")
+        val selection = course.required("selection")
+        val installed =
+            sdkIdeJson
+                .createObjectNode()
+                .put("receiptId", "course-install-receipt")
+                .put("buildReceiptId", build.receiptId)
+                .put("inputDigest", build.identity)
+                .put("entryId", sdkIdeText(selection, "entryId"))
+                .put("roleId", sdkIdeText(selection, "roleId"))
+                .put("destinationId", plan.destination.id)
+                .put("applicationId", "example.course")
+                .put("nativeDeviceId", "local-desktop")
+        val changedField =
+            when (scenario) {
+                "other role" -> "roleId"
+                "other entry" -> "entryId"
+                "other build" -> "buildReceiptId"
+                "other digest" -> "inputDigest"
+                "other destination" -> "destinationId"
+                else -> null
+            }
+        changedField?.let { installed.put(it, "changed-selection") }
+        val complete =
+            sdkIdeJson
+                .createObjectNode()
+                .put("type", "terminal")
+                .put("status", "ok")
+                .put("operationId", installOperation)
+                .set<ObjectNode>("result", installed)
+        replay.records("run.install", listOf(admission), 0)
+        replay.records("operation.observe", listOf(complete), 0)
+        val operation =
+            when (scenario) {
+                "cancelled" -> {
+                    replay.respond(
+                        "operation.cancel",
+                        sdkIdeJson
+                            .createObjectNode()
+                            .put(
+                                "operationId",
+                                installOperation,
+                            ).put("cancellationRequested", true),
+                    )
+                    replay.pauseReply(5).use {
+                        runs.launch(plan, selected.grant).also { running ->
+                            replay.awaitRequest(5)
+                            assertTrue(running.cancel() is Result.Success)
+                        }
+                    }
+                }
+
+                "current" -> {
+                    replay.fail("run.launch", "RUN_DESTINATION_MISSING")
+                    runs.launch(plan, selected.grant)
+                }
+
+                else -> {
+                    runs.launch(plan, selected.grant)
+                }
+            }
+
+        val events = operation.events().use { it.toList() }
+        val finished = events.last()
+        val failure = (finished.terminal as Result.Failure).diagnostics.single()
+        when (scenario) {
+            "cancelled" -> {
+                assertEquals(OperationPhase.CANCELLED, finished.phase)
+                assertEquals(SDK_CANCELLED_CODE, failure.code)
+                assertEquals(installOperation, sdkIdeText(replay.payload(6).required("operation"), "operationId"))
+            }
+
+            "current" -> {
+                assertEquals("RUN_DESTINATION_MISSING", failure.code)
+                assertEquals("course-install-receipt", sdkIdeText(replay.payload(6), "installReceiptId"))
+            }
+
+            else -> {
+                assertEquals("Sarga installed a different build, entry, role or destination.", failure.message)
+            }
+        }
+        val receipt = events.singleOrNull { it.stage == "installed" }?.snapshot?.installation
+        if (changedField == null) {
+            assertEquals("course-install-receipt", receipt?.receiptId)
+            assertEquals(build.identity, receipt?.inputDigest)
+            assertEquals(7L, replay.requestCount())
+        } else {
+            assertNull(receipt)
+            assertEquals(6L, replay.requestCount())
+        }
+    }
+
+    @Test
     fun refusesApprovalWhenTheReviewedCourseDestinationHasAnUnmetPrerequisite() {
         val runs = SdkNativeRuns(replay.channel)
         val selected = launchApprovedRequest()
@@ -469,6 +605,62 @@ class SdkRunPlanningTest {
         runs.clear()
         assertEquals("sdk.run-review", failure(runs.inputs(previous)))
         assertEquals(2L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "current", "not tracked", "different role", "different process",
+            "different build", "native stop denied",
+        ],
+    )
+    fun routesStopOnlyForTheExactOwnedRun(scenario: String) {
+        val original = reviewed()
+        val run = recordedRun(original)
+        if (scenario != "not tracked") {
+            replay.channel.nativeRuns.launched
+                .record(run, original)
+        }
+        val selected =
+            when (scenario) {
+                "different role" -> run.copy(role = "server")
+                "different process" -> run.copy(processId = "207")
+                "different build" -> run.copy(build = run.build.copy(identity = "0".repeat(64)))
+                else -> run
+            }
+        when (scenario) {
+            "current" -> {
+                val stopped =
+                    sdkIdeJson
+                        .createObjectNode()
+                        .put("runId", run.nativeRunId)
+                        .put("roleId", run.role)
+                        .put("processRef", run.processId)
+                        .put("state", "stopped")
+                replay.respond("run.control", stopped)
+            }
+
+            "native stop denied" -> {
+                replay.fail("run.control", "RUN_CONTROL_STALE")
+            }
+        }
+
+        val result = replay.channel.runs.stop(selected)
+        if (scenario == "current") {
+            assertTrue(result is Result.Success)
+        } else {
+            val expected = if (scenario == "native stop denied") "RUN_CONTROL_STALE" else "sdk.run-review"
+            assertEquals(expected, failure(result))
+        }
+        if (scenario == "current" || scenario == "native stop denied") {
+            val payload = replay.payload(2)
+            assertEquals("stop", sdkIdeText(payload, "action"))
+            assertEquals(run.nativeRunId, sdkIdeText(payload, "runId"))
+            assertEquals(run.role, sdkIdeText(payload, "roleId"))
+            assertEquals(3L, replay.requestCount())
+        } else {
+            assertEquals(2L, replay.requestCount())
+        }
     }
 
     @ParameterizedTest

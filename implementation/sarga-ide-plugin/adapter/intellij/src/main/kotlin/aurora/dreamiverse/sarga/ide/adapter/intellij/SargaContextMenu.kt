@@ -40,7 +40,7 @@ internal class SargaContextMenu : DefaultActionGroup() {
                         ?.actions
                         .orEmpty()
                         .filter { SargaWorkflowAction.supportsContextual(it.id) }
-                        .map { ContextItem(anchor, it, scope?.wholeProjectView(it.id, anchor) == true) }
+                        .map { ContextItem(anchor, it, scope?.wholeProjectView(it, anchor) == true) }
                 }
             }
         val definition = anchor.file?.takeIf(IntellijPipelineDefinitions::supports)
@@ -148,7 +148,7 @@ internal class IntellijMenuContext(
             checkNotNull(first.context.actions.singleOrNull { it.id == actionId }) {
                 "The selected Sarga action is no longer available."
             }
-        val wholeProjectView = first.context.scope.wholeProjectView(actionId, selection)
+        val wholeProjectView = first.context.scope.wholeProjectView(offered, selection)
         val candidates = if (wholeProjectView) emptyList() else offered.candidates
         if (!wholeProjectView) offered.unavailable()?.let { error(it) }
         val choice =
@@ -250,8 +250,9 @@ internal fun IntellijActionCandidate.menuLabel(): String =
 internal fun Diagnostic.description() = "$code: $message"
 
 private fun IntellijActionScope.wholeProjectView(
-    action: String,
+    action: IntellijContextualAction,
     anchor: IntellijActionAnchor,
 ): Boolean =
-    (action == "results.project" || action == "storyboard.gallery") &&
+    (action.id == "results.project" || action.id == "storyboard.gallery" &&
+        action.candidates.none { it.workflow?.presentationWorkspace != null }) &&
         resource != null && resource == workspace?.root && anchor.node?.target == null

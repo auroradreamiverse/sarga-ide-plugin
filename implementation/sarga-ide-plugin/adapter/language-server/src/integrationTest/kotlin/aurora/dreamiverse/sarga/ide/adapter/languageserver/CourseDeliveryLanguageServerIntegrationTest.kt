@@ -2,8 +2,10 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryReceipt
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditorActionSelection
@@ -37,7 +39,7 @@ class CourseDeliveryLanguageServerIntegrationTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
     fun keepsQuickFixesOnTheSelectedUnrealDiagnostic() {
-        withPublishedCourse { server, editor, course ->
+        withPublishedCourse { server, editor, course, _ ->
             val file = course.resolve("src/main/sarga/example/Course.sarga")
             val saved = Files.readString(file)
             val source =
@@ -48,7 +50,7 @@ class CourseDeliveryLanguageServerIntegrationTest {
             server.textDocumentService.didOpen(
                 DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", version, source)),
             )
-            assertEquals(version, editor.diagnostics.next().version)
+            assertEquals(version, editor.diagnostics.next(COLD_ANALYSIS_TIMEOUT_SECONDS).version)
 
             for ((line, type) in listOf(2 to "UnrealTargetSpec", 3 to "UnrealProjectApi")) {
                 val column = source.lineSequence().elementAt(line).indexOf(type)
@@ -90,7 +92,7 @@ class CourseDeliveryLanguageServerIntegrationTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
     fun keepsNativeUnrealCompletionOnItsExactReceiverAndEditorRange() {
-        withPublishedCourse { server, editor, course ->
+        withPublishedCourse { server, editor, course, _ ->
             val file = course.resolve("src/main/sarga/example/Course.sarga")
             val saved = Files.readString(file)
             val name = "createMap"
@@ -101,7 +103,7 @@ class CourseDeliveryLanguageServerIntegrationTest {
             val service = server.textDocumentService
             val open = TextDocumentItem(document.uri, "sarga-kotlin", 22, source)
             service.didOpen(DidOpenTextDocumentParams(open))
-            assertEquals(open.version, editor.diagnostics.next().version)
+            assertEquals(open.version, editor.diagnostics.next(COLD_ANALYSIS_TIMEOUT_SECONDS).version)
             val start = line.indexOf(name)
             val location = Position(4, start + "crea".length)
             val reply =
@@ -124,7 +126,85 @@ class CourseDeliveryLanguageServerIntegrationTest {
         }
     }
 
-    private fun withPublishedCourse(exercise: (TestServer, Editor, Path) -> Unit) {
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_PROJECT", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "SARGA_PACKAGE_ARTEFACT_RECEIPT", matches = ".+")
+    fun reviewsTheExactSavedPackageWithoutDispatchingDelivery() {
+        withPublishedCourse { server, _, course, target ->
+            val receiptId = checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_RECEIPT"))
+            val query = ArtefactQuery(target, "sarga.artifact.uri", null, null)
+            val packages = value(server.artefacts(query).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)).items
+            val retained = packages.single { it.ref.receiptId == receiptId }.ref
+            val packagePath = Path.of(retained.uri)
+            val saved = Files.readString(packagePath)
+            val channels = value(server.channels(target).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            val provider = channels.single { it.id == "local" }
+            assertEquals("DELIVERY_DESTINATION_REQUIRED", provider.prerequisites.single().code)
+            val review = channels.single { it.id == "local-package-review" }
+            val request = DeliveryRequest(target, review.id, listOf(retained))
+            val result = server.prepareDelivery(request).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val plan = value(result)
+            assertNull(result.operationId)
+            assertEquals(request, plan.request)
+            assertEquals(review, plan.channel)
+            assertEquals("delivery.review-only", plan.diagnostics.single().code)
+            assertEquals(plan, value(server.prepareDelivery(request).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)))
+
+            val invalidSelections =
+                listOf(
+                    request.copy(outputs = listOf(retained, retained)) to "delivery.selection",
+                    request.copy(outputs = listOf(retained.copy(identity = "0".repeat(64)))) to
+                        "delivery.package-changed",
+                    request.copy(target = target.copy(graphFingerprint = "earlier-course")) to "workspace.target",
+                )
+            for ((selection, code) in invalidSelections) {
+                val denied = server.prepareDelivery(selection).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                assertNull(denied.value)
+                assertEquals(code, denied.diagnostics.single().code)
+            }
+            assertReadOnlyDelivery(server, course, plan)
+            assertEquals(saved, Files.readString(packagePath))
+        }
+    }
+
+    private fun assertReadOnlyDelivery(
+        server: TestServer,
+        course: Path,
+        plan: DeliveryPlan,
+    ) {
+        val target = plan.request.target
+        val grant =
+            ActionGrant(target.workspace, "delivery.submit", true, plan.approvalFingerprint, "Review saved package")
+        for ((approval, code) in listOf(
+            grant.copy(trusted = false) to "delivery.unapproved",
+            grant to "delivery.read-only",
+        )) {
+            val denied =
+                server
+                    .submitDelivery(
+                        WorkflowRequest(Confirmed(plan, approval)),
+                    ).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            assertNull(denied.value)
+            assertEquals(OperationPhase.FAILED, denied.phase)
+            assertEquals(code, denied.diagnostics.single().code)
+        }
+        val receipt = DeliveryReceipt(plan, "reviewed", null, emptyList(), plan.diagnostics)
+        val foreign =
+            target.copy(
+                workspace = target.workspace.copy(root = course.resolveSibling("another-course").toUri()),
+            )
+        for ((selected, code) in listOf(target to "delivery.receipt", foreign to "delivery.target")) {
+            val status =
+                server
+                    .deliveryStatus(
+                        DeliveryStatusSelection(selected, receipt),
+                    ).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            assertNull(status.value)
+            assertEquals(code, status.diagnostics.single().code)
+        }
+    }
+
+    private fun withPublishedCourse(exercise: (TestServer, Editor, Path, TargetRef) -> Unit) {
         val course = Path.of(checkNotNull(System.getenv("SARGA_PACKAGE_ARTEFACT_PROJECT"))).toRealPath()
         session { server, editor ->
             val parameters =
@@ -138,7 +218,7 @@ class CourseDeliveryLanguageServerIntegrationTest {
                 value(server.openProject(OpenProject(course.toUri())).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS))
             val target = opened.targets.single { it.ref.target == "course" }.ref
             value(server.selectTarget(target).get(PROTOCOL_TIMEOUT_SECONDS, TimeUnit.SECONDS))
-            exercise(server, editor, course)
+            exercise(server, editor, course, target)
         }
     }
 

@@ -1,7 +1,9 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRenderChoice
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
@@ -12,6 +14,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
@@ -20,12 +23,12 @@ import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
+import java.nio.file.Files
 import java.nio.file.Path
 
 /**
  * Replays replies encoded by the installed SDK's option and review codec using the retained Blender scene and its
- * authored one-frame PNG product. The installed host has the tracked V5 discovery issue for this scene. The
- * integration suite checks that native rejection and separate saved-frame retrieval.
+ * authored one-frame PNG product. The integration suite checks the installed SDK and saved-frame retrieval.
  */
 @EnabledOnOs(OS.LINUX, OS.MAC)
 class SdkMediaOptionsTest {
@@ -211,6 +214,68 @@ class SdkMediaOptionsTest {
         replay.fail("media.render.options", "RENDER_OPTION_STALE")
         val changed = options.read(interval(choice), source) as Result.Failure
         assertEquals("RENDER_OPTION_STALE", changed.diagnostics.single().code)
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun requiresAnSdkWorkspaceAndReceiptBeforeOfferingMediaActions(declareWorkspace: Boolean) {
+        if (declareWorkspace) declareMediaWorkspace()
+        val media = SdkMedia(replay.channel)
+        val untracked = if (declareWorkspace) source.ref.copy(receiptId = null) else source.ref
+        val selected = request.copy(source = untracked, firstFrame = 0, lastFrame = 0)
+        val terminal = media.render(selected).events().use { it.toList().last() }
+
+        assertDiagnostic("sdk.unsupported", media.preview(selected))
+        assertDiagnostic("sdk.unsupported", media.renderOptions(selected))
+        assertDiagnostic("sdk.unsupported", checkNotNull(terminal.terminal))
+        assertTrue(terminal.outputs.isEmpty())
+        assertDiagnostic("sdk.unsupported", media.mediaHandoff(MediaHandoffSelection(untracked)))
+        assertEquals(0L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["preview", "options", "render", "handoff"])
+    fun preservesTheSdkReceiptDenialAtEachMediaEntryPoint(action: String) {
+        declareMediaWorkspace()
+        val media = SdkMedia(replay.channel)
+        val target = request.target
+        replay.fail("receipts.open", "RECEIPT_DIGEST_MISMATCH")
+        val result =
+            when (action) {
+                "preview" -> media.preview(request)
+                "options" -> media.renderOptions(request)
+                "handoff" -> media.mediaHandoff(MediaHandoffSelection(source.ref))
+                else -> {
+                    val approved =
+                        ActionGrant(target.workspace, "media.render", true, target.graphFingerprint, "Review Blender")
+                    val exact = request.copy(firstFrame = 0L, lastFrame = 0L, grant = approved)
+                    val terminal = media.render(exact).events().use { it.toList().last() }
+                    assertTrue(terminal.outputs.isEmpty())
+                    checkNotNull(terminal.terminal)
+                }
+            }
+
+        assertDiagnostic("RECEIPT_DIGEST_MISMATCH", result)
+        assertEquals(1L, replay.requestCount())
+        assertEquals(source.ref.receiptId, sdkIdeText(replay.payload(0), "receiptId"))
+        assertEquals(source.ref.identity, sdkIdeText(replay.payload(0), "expectedDigest"))
+    }
+
+    @Test
+    fun requiresAnOwningGraphAndACompleteRangeBeforeReviewingABlenderScene() {
+        val detached = source.copy(metadata = emptyMap())
+        assertDiagnostic("media.render-source", options.read(request, detached))
+        assertDiagnostic("media.render-selection", options.read(request.copy(lastFrame = 0), source))
+        assertEquals(0L, replay.requestCount())
+    }
+
+    private fun declareMediaWorkspace() {
+        Files.writeString(replay.scope.root.resolve("sarga.project.json"), """{"targets":[{"id":":main"}]}""")
+        replay.announceSession("recorded-sdk-host")
+    }
+
+    private fun assertDiagnostic(code: String, result: Result<*>) {
+        assertEquals(code, (result as Result.Failure).diagnostics.single().code)
     }
 
     private fun discover(): MediaRenderChoice {

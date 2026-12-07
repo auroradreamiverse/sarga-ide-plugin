@@ -19,4 +19,11 @@ data class ArtefactRef(
     val launch: LaunchArtefact? = null,
     /** Stage and inputs reported by the SDK for a native build receipt. */
     val buildEvidence: BuildReceiptEvidence? = null,
-)
+    /** Persisted identity for an SDK output opened from a Presentation board. */
+    val storyboardReceipt: PresentationReceiptRef? = null,
+) {
+    init {
+        require(storyboardReceipt == null ||
+            storyboardReceipt.digest == identity && storyboardReceipt.receiptId == receiptId)
+    }
+}

@@ -157,6 +157,92 @@ class SdkDebugSessionLifecycleTest {
     }
 
     @Test
+    fun cancelDuringReviewPreventsTheDebugAttachRequest() {
+        queueAttachPlan()
+        val operation =
+            replay.pauseReply(0).use {
+                debugger.attach(request()).also { selected ->
+                    replay.awaitRequest(0)
+                    assertTrue(selected.cancel() is Result.Success)
+                }
+            }
+
+        assertEquals(SDK_CANCELLED_CODE, failure(operation).diagnostics.single().code)
+        assertEquals(1L, replay.requestCount())
+        assertEquals("sdk.debug-stale", (debugger.detach(run) as Result.Failure).diagnostics.single().code)
+    }
+
+    @Test
+    fun detachesAnSdkSessionThatArrivesAfterCancellationOfItsAttachment() {
+        queueAttachPlan()
+        queueAttachment(native)
+        replay.respond(
+            "operation.cancel",
+            sdkIdeJson
+                .createObjectNode()
+                .put(
+                    "operationId",
+                    "course-attach-operation",
+                ).put("cancellationRequested", true),
+        )
+        val owner = sdkIdeText(native, "sessionId")
+        replay.respond("debug.control", detachReply(owner))
+        val operation =
+            replay.pauseReply(2).use {
+                debugger.attach(request()).also { selected ->
+                    replay.awaitRequest(2)
+                    assertTrue(selected.cancel() is Result.Success)
+                }
+            }
+
+        val terminal = operation.events().use { it.toList().last() }
+        assertEquals(OperationPhase.CANCELLED, terminal.phase)
+        assertEquals(SDK_CANCELLED_CODE, (terminal.terminal as Result.Failure).diagnostics.single().code)
+        assertEquals("course-attach-operation", sdkIdeText(replay.payload(3).required("operation"), "operationId"))
+        assertEquals(owner, sdkIdeText(replay.payload(4), "sessionId"))
+        assertEquals("detach", sdkIdeText(replay.payload(4), "action"))
+        assertEquals("sdk.debug-stale", (debugger.detach(run) as Result.Failure).diagnostics.single().code)
+        assertEquals(5L, replay.requestCount())
+    }
+
+    @Test
+    fun removesTheDebugOwnerOnlyAfterTheExactDetachCommandSucceeds() {
+        queueAttachPlan()
+        queueAttachment(native)
+        val attached = (result(debugger.attach(request())) as Result.Success).value
+        val detach = DebugCommand(run, "detach", null, null, null, null, attached.sessionId)
+        replay.respond("debug.control", detachReply(attached.sessionId).put("state", "paused"))
+        val refused = debugger.command(detach) as Result.Failure
+        assertEquals("sdk.debug-control", refused.diagnostics.single().code)
+        assertEquals("Sarga did not acknowledge the requested debugger state.", refused.diagnostics.single().message)
+
+        replay.respond("debug.control", detachReply(attached.sessionId))
+        val released = (debugger.command(detach) as Result.Success).value
+        assertEquals("terminated", released.mode)
+        assertEquals(attached.sessionId, sdkIdeText(replay.payload(3), "sessionId"))
+        assertEquals(attached.sessionId, sdkIdeText(replay.payload(4), "sessionId"))
+        assertEquals("sdk.debug-stale", failure(debugger.observe(reference())).diagnostics.single().code)
+        assertEquals(5L, replay.requestCount())
+    }
+
+    @ParameterizedTest
+    @CsvSource("cancelled,sdk.cancelled", "failed,sdk.debug-attach", "rejected,sdk.debug-attach")
+    fun rejectsAnAttachmentThatTerminatesWithoutAControlOwner(
+        status: String,
+        diagnostic: String,
+    ) {
+        queueAttachPlan()
+        queueAttachment(native, terminalStatus = status)
+        val events = debugger.attach(request()).events().use { it.toList() }
+        val terminal = events.last()
+        assertEquals(diagnostic, (terminal.terminal as Result.Failure).diagnostics.single().code)
+        assertEquals(if (status == "cancelled") OperationPhase.CANCELLED else OperationPhase.FAILED, terminal.phase)
+        assertTrue(events.all { it.snapshot == null })
+        assertEquals("sdk.debug-stale", (debugger.detach(run) as Result.Failure).diagnostics.single().code)
+        assertEquals(3L, replay.requestCount())
+    }
+
+    @Test
     fun detachesOnlyASecondAdmittedSessionAndKeepsTheOriginalControlOwner() {
         queueAttachPlan()
         queueAttachment(native)
@@ -435,7 +521,10 @@ class SdkDebugSessionLifecycleTest {
         return plan
     }
 
-    private fun queueAttachment(session: ObjectNode) {
+    private fun queueAttachment(
+        session: ObjectNode,
+        terminalStatus: String = "ok",
+    ) {
         val nativeId = "course-attach-operation"
         val accepted = sdkIdeJson.createObjectNode().put("status", "accepted").put("operationId", nativeId)
         accepted
@@ -447,11 +536,21 @@ class SdkDebugSessionLifecycleTest {
             sdkIdeJson
                 .createObjectNode()
                 .put("type", "terminal")
-                .put("status", "ok")
+                .put("status", terminalStatus)
                 .put("operationId", nativeId)
-        end.set<JsonNode>("result", session)
+        if (terminalStatus == "ok") end.set<JsonNode>("result", session)
         replay.records("debug.attach", listOf(accepted), 0)
-        replay.records("operation.observe", listOf(end), 0)
+        replay.records(
+            "operation.observe",
+            listOf(end),
+            if (terminalStatus ==
+                "ok"
+            ) {
+                0
+            } else {
+                sdkIdeFailureExit(terminalStatus)
+            },
+        )
     }
 
     private fun page(

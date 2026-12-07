@@ -26,6 +26,22 @@ class LspReadsTest {
     }
 
     @Test
+    fun keepsOtherPendingReadsWhenOneCompletes() {
+        val source = URI.create("file:///studio/acting/Preview.sarga")
+        LspReads().use { reads ->
+            val symbols = reads.track(source, CompletableFuture<List<String>>())
+            val references = reads.track(source, CompletableFuture<List<String>>())
+
+            assertTrue(symbols.complete(listOf("keyLight")))
+            assertFalse(references.isDone)
+            reads.cancel(source)
+
+            assertEquals(listOf("keyLight"), symbols.join())
+            assertTrue(references.isCancelled)
+        }
+    }
+
+    @Test
     fun cancelsOnlyTheChangedDocumentAndAllowsItsNextRead() {
         val affected = URI.create("file:///studio/acting/Preview.sarga")
         val unrelated = URI.create("file:///studio/desktop/Main.sarga")

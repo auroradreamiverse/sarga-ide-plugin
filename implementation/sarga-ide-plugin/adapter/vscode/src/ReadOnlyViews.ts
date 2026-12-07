@@ -70,6 +70,27 @@ export class ReadOnlyViews implements vscode.Disposable {
         this.openPanel(title, content, [...roots, script.with({ path: posix.dirname(script.path) })], false, { script, receive });
     }
 
+    presentationPanel(title: string, content: string, origins: readonly string[], active = true): vscode.WebviewPanel {
+        const sources = [...new Set(origins)].map(escapeHtml).join(" ");
+        const policy = sources ? `frame-src ${sources}; img-src ${sources}; media-src ${sources};` : "";
+        const panel = vscode.window.createWebviewPanel("sarga.presentation", title, {
+            viewColumn: vscode.ViewColumn.Beside, preserveFocus: !active,
+        }, { enableScripts: active, retainContextWhenHidden: active, localResourceRoots: [] });
+        this.panels.add(panel);
+        panel.onDidDispose(() => this.panels.delete(panel));
+        panel.webview.html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; ${policy} style-src 'unsafe-inline';">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title>
+<style>
+body { background: var(--vscode-editor-background); color: var(--vscode-editor-foreground); font-family: var(--vscode-font-family); }
+main { margin: 1rem; } a { color: var(--vscode-textLink-foreground); }
+iframe { border: 0; width: 100%; height: 82vh; color-scheme: light dark; }
+img, video { max-width: 100%; max-height: 82vh; }
+article { margin: 1rem 0; border-top: 1px solid var(--vscode-panel-border); }
+</style></head><body><main>${content}</main></body></html>`;
+        return panel;
+    }
+
     private openPanel(title: string, content: (webview: vscode.Webview) => string, roots: readonly vscode.Uri[], preserveFocus: boolean,
         player?: {
             readonly script: vscode.Uri;

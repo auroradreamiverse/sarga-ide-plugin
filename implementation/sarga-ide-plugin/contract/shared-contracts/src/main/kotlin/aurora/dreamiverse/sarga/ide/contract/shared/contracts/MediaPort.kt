@@ -4,6 +4,14 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 interface MediaPort {
     fun preview(request: MediaRequest): Result<MediaView>
 
+    fun presentationView(selection: PresentationViewSelection): Result<PresentationViewRef> =
+        Result.failure(listOf(Diagnostic("media.presentation-unavailable", "error",
+            "The workspace's Presentation host is unavailable.", null, null, null)))
+
+    fun presentationPreview(workspace: WorkspaceRef, ref: PresentationReceiptRef): Result<PresentationReceiptView> =
+        Result.failure(listOf(Diagnostic("media.presentation-unavailable", "error",
+            "The workspace's Presentation receipt provider is unavailable.", null, null, null)))
+
     /** Reads the SDK's products or reviews the selected frame interval. */
     fun renderOptions(request: MediaRequest): Result<List<MediaRenderChoice>>
 

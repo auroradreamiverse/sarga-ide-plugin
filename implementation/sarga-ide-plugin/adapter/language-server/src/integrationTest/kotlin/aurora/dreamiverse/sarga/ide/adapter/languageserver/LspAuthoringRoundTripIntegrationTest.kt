@@ -114,7 +114,7 @@ class LspAuthoringRoundTripIntegrationTest {
             service.didOpen(
                 DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, source)),
             )
-            assertEquals(SOURCE_VERSION, editor.diagnostics.next().version)
+            assertEquals(SOURCE_VERSION, editor.diagnostics.next(RESPONSE_TIMEOUT_SECONDS).version)
             assertContentModified(service, completed)
             service.didClose(DidCloseTextDocumentParams(document))
             assertDetachedAliasIsIgnored(service, editor, document, project, source)
@@ -278,7 +278,7 @@ class LspAuthoringRoundTripIntegrationTest {
             server.textDocumentService.didOpen(
                 DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", version, text)),
             )
-            val diagnostic = editor.diagnostics.next()
+            val diagnostic = editor.diagnostics.next(RESPONSE_TIMEOUT_SECONDS)
             assertEquals(document.uri, diagnostic.uri)
             assertEquals(version, diagnostic.version)
             assertFalse(diagnostic.diagnostics.any { it.severity == DiagnosticSeverity.Error })
@@ -341,7 +341,7 @@ class LspAuthoringRoundTripIntegrationTest {
                 service.didOpen(
                     DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, source)),
                 )
-                assertEquals(SOURCE_VERSION, editor.diagnostics.next().version)
+                assertEquals(SOURCE_VERSION, editor.diagnostics.next(RESPONSE_TIMEOUT_SECONDS).version)
                 val refactor = CodeActionContext(emptyList(), listOf(CodeActionKind.RefactorRewrite))
                 val selections = mapOf("ReviewShot" to "title", "ReviewFrame" to "width", "approvedFrame" to null)
                 for ((name, required) in selections) {
@@ -402,7 +402,7 @@ class LspAuthoringRoundTripIntegrationTest {
                 service.didOpen(
                     DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, source)),
                 )
-                assertEquals(SOURCE_VERSION, editor.diagnostics.next().version)
+                assertEquals(SOURCE_VERSION, editor.diagnostics.next(RESPONSE_TIMEOUT_SECONDS).version)
                 val start = source.lastIndexOf("BandShot")
                 val selection = Range(position(source, start), position(source, start + "BandShot".length))
                 val requested =
@@ -491,7 +491,7 @@ class LspAuthoringRoundTripIntegrationTest {
             service.didOpen(
                 DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, invalid)),
             )
-            val current = editor.diagnostics.next()
+            val current = editor.diagnostics.next(COLD_ANALYSIS_TIMEOUT_SECONDS)
             assertTrue(current.diagnostics.any { it.severity == DiagnosticSeverity.Error })
             val settings = project.resolve("build.gradle.kts")
             Files.writeString(settings, "\n// Graph configuration changed.\n", StandardOpenOption.APPEND)
@@ -560,7 +560,7 @@ class LspAuthoringRoundTripIntegrationTest {
             server.workspaceService.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(published)))
             val discovered = checkNotNull(editor.changes.next().project)
             assertEquals(project.toUri(), discovered.workspace.root)
-            val diagnostics = editor.diagnostics.next()
+            val diagnostics = editor.diagnostics.next(COLD_ANALYSIS_TIMEOUT_SECONDS)
             assertEquals(document.uri, diagnostics.uri)
             assertEquals(SOURCE_VERSION, diagnostics.version)
             assertTrue(
@@ -582,7 +582,7 @@ class LspAuthoringRoundTripIntegrationTest {
             server.workspaceService.didChangeWorkspaceFolders(DidChangeWorkspaceFoldersParams(added))
             val rediscovered = checkNotNull(editor.changes.next().project)
             assertEquals(project.toUri(), rediscovered.workspace.root)
-            val registered = editor.diagnostics.next()
+            val registered = editor.diagnostics.next(COLD_ANALYSIS_TIMEOUT_SECONDS)
             assertEquals(SOURCE_VERSION, registered.version)
             assertTrue(
                 registered.diagnostics.any { it.code?.left == "UNRESOLVED_REFERENCE" && it.range.start == missing },
@@ -735,7 +735,7 @@ class LspAuthoringRoundTripIntegrationTest {
                 val service = server.textDocumentService
                 val doc = TextDocumentIdentifier(authored.toUri().toString())
                 service.didOpen(DidOpenTextDocumentParams(TextDocumentItem(doc.uri, "sarga-kotlin", 1, source)))
-                editor.diagnostics.next()
+                editor.diagnostics.next(COLD_ANALYSIS_TIMEOUT_SECONDS)
 
                 val lens = position(source, source.indexOf("class StudioLens") + "class ".length + 1)
                 val type = await(service.prepareTypeHierarchy(TypeHierarchyPrepareParams(doc, lens))).single()
@@ -892,15 +892,17 @@ class LspAuthoringRoundTripIntegrationTest {
         }
 
         @Test
-        fun keepsOrganizeImportsUnavailableForTheJavaProject() {
+        fun honorsTheAdvertisedJavaEditorCapabilities() {
             val project = scaffoldAuthoringProject(sandbox).toRealPath()
             val path = project.resolve("src/main/sarga/example/Main.sarga")
             val java =
                 """
                 package example;
+                import java.util.Objects;
                 import java.io.File;
                 record MainModel(int first, int last) {
                     int count() { return last - first + 1; }
+                    int preview() { return this.count(); }
                 }
                 """.trimIndent()
             Files.writeString(path, java)
@@ -916,7 +918,9 @@ class LspAuthoringRoundTripIntegrationTest {
                     "id":":main",
                     "kind":"MODEL",
                     "providerClass":"example.MainModel",
-                    "sourceRoots":[{"id":"main","sargaRoot":"src/main/sarga","kotlinRoot":"src/main/kotlin"}]
+                    "sourceRoots":[
+                      {"id":"main","sargaRoot":"src/main/sarga","kotlinRoot":"src/main/kotlin","dialect":"java"}
+                    ]
                   }]
                 }
                 """.trimIndent(),
@@ -930,16 +934,51 @@ class LspAuthoringRoundTripIntegrationTest {
                 assertEquals(SourceDialect.JAVA, snapshot.dialect)
                 val target = snapshot.targets.single().ref
                 val selected = checkNotNull(await(server.selectTarget(target)).value)
-                assertFalse("editor.edits.preview.organizeImports" in selected.capabilities.available)
+                assertTrue("editor.complete" in selected.capabilities.available)
                 val service = server.textDocumentService
                 val opened = TextDocumentItem(document.uri, "sarga-java", SOURCE_VERSION, java)
                 service.didOpen(DidOpenTextDocumentParams(opened))
-                assertEquals(SOURCE_VERSION, editor.diagnostics.next().version)
+                val diagnostics = editor.diagnostics.next(RESPONSE_TIMEOUT_SECONDS)
+                assertEquals(SOURCE_VERSION, diagnostics.version)
+                assertTrue(diagnostics.diagnostics.none { it.severity == DiagnosticSeverity.Error })
 
-                val caret = Position(3, 10)
+                val invocation = java.lastIndexOf("count")
+                val countUse = position(java, invocation + 3)
+                val completions = await(service.completion(CompletionParams(document, countUse)))
+                val completion = completions.right.items.single { it.label == "count" }
+                val replacement = completion.textEdit.left
+                assertEquals("count", replacement.newText)
+                assertEquals(Range(position(java, invocation), position(java, invocation + 5)), replacement.range)
+                val definition = await(service.definition(DefinitionParams(document, countUse))).left
+                if ("editor.navigate" in selected.capabilities.available) {
+                    val location = definition.single()
+                    assertEquals(document.uri, location.uri)
+                    assertEquals(position(java, java.indexOf("count")), location.range.start)
+                } else {
+                    assertTrue(definition.isEmpty())
+                }
+                val hover = await(service.hover(HoverParams(document, countUse)))
+                if ("editor.describe" in selected.capabilities.available) {
+                    assertTrue(checkNotNull(hover).contents.right.value.contains("count()"))
+                } else {
+                    assertNull(hover)
+                }
+
+                val caret = position(java, java.indexOf("preview"))
                 val context = CodeActionContext(emptyList(), listOf(CodeActionKind.SourceOrganizeImports))
                 val actions = await(service.codeAction(CodeActionParams(document, Range(caret, caret), context)))
-                assertTrue(actions.isEmpty())
+                if ("editor.edits.preview.organizeImports" in selected.capabilities.available) {
+                    val pending = actions.single().right
+                    val workspaceEdit = pending.edit ?: await(service.resolveCodeAction(pending)).edit
+                    val edit = workspaceEdit.documentChanges.single().left
+                    assertEquals(document.uri, edit.textDocument.uri)
+                    assertEquals(SOURCE_VERSION, edit.textDocument.version)
+                    val sorted = edit.edits.single().left
+                    assertEquals(Range(Position(1, 0), Position(2, "import java.io.File;".length)), sorted.range)
+                    assertEquals("import java.io.File;\nimport java.util.Objects;", sorted.newText)
+                } else {
+                    assertTrue(actions.isEmpty())
+                }
                 val offset = java.indexOf("count")
                 val range = SourceRange(offset, offset)
                 val requested = AuthoringEditContextRequest(document.uri, SOURCE_VERSION, range, target)
@@ -1006,7 +1045,7 @@ class LspAuthoringRoundTripIntegrationTest {
         ) {
             val item = TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, source)
             service.didOpen(DidOpenTextDocumentParams(item))
-            assertEquals(SOURCE_VERSION, editor.diagnostics.next().version)
+            assertEquals(SOURCE_VERSION, editor.diagnostics.next(RESPONSE_TIMEOUT_SECONDS).version)
         }
 
         private fun assertIncompleteReviewDoesNotEdit(
@@ -1162,7 +1201,7 @@ class LspAuthoringRoundTripIntegrationTest {
         service.didOpen(
             DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, source)),
         )
-        val diagnostic = editor.diagnostics.next()
+        val diagnostic = editor.diagnostics.next(RESPONSE_TIMEOUT_SECONDS)
         assertEquals(document.uri, diagnostic.uri)
         assertEquals(SOURCE_VERSION, diagnostic.version)
         assertFalse(diagnostic.diagnostics.any { it.severity == DiagnosticSeverity.Error })

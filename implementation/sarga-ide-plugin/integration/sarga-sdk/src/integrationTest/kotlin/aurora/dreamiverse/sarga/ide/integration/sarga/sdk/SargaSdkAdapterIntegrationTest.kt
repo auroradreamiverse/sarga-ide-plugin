@@ -2,14 +2,19 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.InspectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationReceiptRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptOwner
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -237,6 +242,151 @@ class SargaSdkAdapterIntegrationTest {
             assertTrue(value(adapter.sourceRunEntries(authored, null)).isEmpty())
             assertTrue(value(adapter.sourcePipelineUses(authored, null, ownsSource = true)).isEmpty())
             assertTrue(Files.notExists(directory.resolve("build")))
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_HOME", matches = ".+")
+    fun providesTheInstalledGradleRepositoryAndKeepsLocalRunReviewAvailable() {
+        val selected = target()
+        val installed = Path.of(checkNotNull(System.getenv("SARGA_HOME"))).toRealPath()
+        SargaSdkAdapter().use { adapter ->
+            val home = checkNotNull(adapter.installedGradleHome())
+            assertEquals(installed, home)
+            assertTrue(Files.isDirectory(home.resolve("build-support/maven")))
+
+            val local = value(adapter.destinations(selected)).single()
+            val request = RunDestinationQuery(selected, legacyOnly = true)
+            assertEquals(listOf(local), value(adapter.destinationOptions(request)))
+            val unbuilt = value(adapter.resolve(sdkLocalLaunchRequest(selected)))
+            assertEquals(local, unbuilt.destination)
+            assertEquals("sdk.run-build-required", unbuilt.prerequisites.single().code)
+            assertEquals(null, unbuilt.resolvedBuild)
+            assertTrue(Files.notExists(directory.resolve("build")))
+
+            val missing = selected.workspace.copy(root = directory.resolve("removed-project").toUri())
+            assertEquals("sdk.connection", failureCode(adapter.declaredTargets(missing, selected.dialect)))
+        }
+    }
+
+    @Test
+    fun keepsSdkSelectionDiagnosticsAcrossReviewAndExecutionEntryPoints() {
+        val selected = target()
+        val missing = selected.copy(sdk = directory.resolve("removed-sdk").toString())
+        val path = Files.writeString(directory.resolve("Review.sarga"), "package example\nclass Review")
+        val source = SourceSnapshot(missing, path.toUri(), 1L, Files.readString(path))
+        val buildGrant = ActionGrant(missing.workspace, "compile", true, missing.graphFingerprint, "Review compile")
+        val build = BuildRequest(missing, "main", "main", "jvm", "any", null, "compile", buildGrant)
+        val launch = sdkLocalLaunchRequest(selected)
+        SargaSdkAdapter().use { adapter ->
+            val menu = value(adapter.resolve(launch))
+            val missingLaunch = menu.copy(request = launch.copy(target = missing))
+            val expected = (adapter.capabilities(missing) as Result.Failure).diagnostics.single()
+            val calls =
+                mapOf(
+                    "source run entry" to adapter.sourceRunEntries(source, null),
+                    "native source entry" to adapter.nativeSourceEntry(source, null),
+                    "source pipeline links" to adapter.sourcePipelineUses(source, null, ownsSource = true),
+                    "build actions" to adapter.actions(missing),
+                    "build check" to adapter.check(build),
+                    "destination options" to adapter.destinationOptions(RunDestinationQuery(missing)),
+                    "destinations" to adapter.destinations(missing),
+                    "pipeline source commands" to adapter.pipelineSources(missing.workspace, missing.sdk),
+                )
+            for ((action, result) in calls) {
+                assertEquals(expected, (result as Result.Failure).diagnostics.single(), action)
+            }
+            val terminalBuild = adapter.build(build).events().use { it.toList().last() }
+            val terminalRun =
+                adapter
+                    .launch(
+                        missingLaunch,
+                        missingLaunch.request.grant,
+                    ).events()
+                    .use { it.toList().last() }
+            for (event in listOf(terminalBuild, terminalRun)) {
+                assertEquals(OperationPhase.FAILED, event.phase)
+                assertTrue(event.outputs.isEmpty())
+                assertEquals(expected, (event.terminal as Result.Failure).diagnostics.single())
+            }
+            assertTrue(Files.notExists(directory.resolve("build")))
+        }
+    }
+
+    @Test
+    fun reopensBoardLinkedNativeEvidenceOnlyThroughTheIssuingSdkAndWorkspace() {
+        val project = InstalledSdkProject(directory)
+        val target = project.initialize()
+        val ref =
+            PresentationReceiptRef(
+                StoryboardReceiptOwner.SDK,
+                target.workspace.root,
+                "archived-animatic",
+                "a".repeat(64),
+            )
+        val other = Files.createDirectory(directory.resolve("other-gallery"))
+        SargaSdkAdapter().use { adapter ->
+            val rejected =
+                listOf(
+                    ref.copy(ownerKind = StoryboardReceiptOwner.PRESENTATION),
+                    ref.copy(workspace = other.toUri()),
+                )
+            for (unowned in rejected) {
+                assertEquals(
+                    "PRESENTATION_RESPONSE_INVALID",
+                    failureCode(adapter.openStoryboardSdkReceipt(target, unowned)),
+                )
+            }
+            val missing = target.copy(sdk = directory.resolve("removed-sdk").toString())
+            assertEquals("sdk.connection", failureCode(adapter.openStoryboardSdkReceipt(missing, ref)))
+
+            val undeclared = adapter.openStoryboardSdkReceipt(target, ref) as Result.Failure
+            assertEquals("PRESENTATION_RESPONSE_INVALID", undeclared.diagnostics.single().code)
+            assertEquals(
+                "Select the SDK target that produced the saved output.",
+                undeclared.diagnostics.single().message,
+            )
+            assertTrue(Files.notExists(project.root.resolve("build")))
+        }
+    }
+
+    @Test
+    fun returnsTheSdkStarterAsAReviewWithoutWritingIntoTheRequestedParent() {
+        val target = target()
+        val request =
+            ScaffoldRequest(
+                target.workspace,
+                directory.toUri(),
+                "ReviewLab",
+                "project",
+                target.sdk,
+                target.dialect,
+                null,
+                emptyList(),
+                emptySet(),
+                emptyList(),
+                wrapper = true,
+            )
+        SargaSdkAdapter().use { adapter ->
+            val files = value(adapter.prepareScaffold(request))
+            val paths = files.map { it.relativePath }.toSet()
+            assertTrue(paths.contains("settings.gradle.kts"), paths.toString())
+            assertTrue(paths.contains("build.gradle.kts"), paths.toString())
+            assertTrue(paths.none { it.startsWith("build/") || it.startsWith(".sarga/") }, paths.toString())
+            val settings = files.single { it.relativePath == "settings.gradle.kts" }
+            assertTrue(
+                settings.content
+                    .toByteArray()
+                    .decodeToString()
+                    .contains("rootProject.name = \"sarga-project\""),
+            )
+            assertTrue(files.single { it.relativePath == "gradlew" }.executable)
+            assertTrue(Files.notExists(directory.resolve(request.name)))
+            assertEquals("sdk.init", failureCode(adapter.prepareScaffold(request.copy(name = "../outside"))))
+            assertEquals(
+                "sdk.init",
+                failureCode(adapter.prepareScaffold(request.copy(sdk = directory.resolve("removed-sdk").toString()))),
+            )
         }
     }
 

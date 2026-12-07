@@ -29,16 +29,15 @@ class SdkEditorNavigationIntegrationTest {
         val request = SourceQuery(snapshot, "definition", point, null, null, null)
 
         SargaSdkAdapter().use { adapter ->
-            val language = value(adapter.bind(target)).language
-            val position = value(language.navigate(request)).items.single()
+            val position = value(adapter.navigate(request)).items.single()
             assertEquals("shadeValue", position.label)
             assertEquals(snapshot.version, position.source.revision)
             assertEquals("shadeValue", text.substring(position.source.range.start, position.source.range.end))
 
             val symbols =
-                value(language.navigate(request.copy(action = "workspaceSymbols", offset = null, text = "shadeValue")))
+                value(adapter.navigate(request.copy(action = "workspaceSymbols", offset = null, text = "shadeValue")))
             assertTrue(symbols.items.any { it.label == "shadeValue" && it.source.uri == snapshot.uri })
-            val plan = value(language.edit(request.copy(action = "rename", text = "keyLightShade")))
+            val plan = value(adapter.edit(request.copy(action = "rename", text = "keyLightShade")))
             assertFalse(plan.changes.isEmpty())
             assertTrue(plan.changes.all { it.span.revision == snapshot.version && it.replacement == "keyLightShade" })
             assertEquals(original, Files.readString(path))

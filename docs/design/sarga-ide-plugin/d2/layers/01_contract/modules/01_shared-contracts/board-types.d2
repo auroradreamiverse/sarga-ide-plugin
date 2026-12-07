@@ -6,7 +6,7 @@ direction: down
 StoryboardPort: "«interface»\nStoryboardPort" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ boards(target, cursor) → Result<Page<StoryboardView>>": ""
+  "+ boards(workspace, cursor) → Result<Page<StoryboardView>>": ""
   "+ open(board) → Result<StoryboardView>": ""
   "+ shot(board, id) → Result<StoryboardShot>": ""
   "+ shotAt(board, time) → Result<StoryboardShot>": ""
@@ -18,13 +18,13 @@ StoryboardPort: "«interface»\nStoryboardPort" {
 StoryboardView: "«record»\nStoryboardView" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ board: ArtefactRef": ""
+  "+ board: PresentationBoardRef": ""
   "+ title: String": ""
   "+ revision: String": ""
   "+ shots: List<StoryboardShot>": ""
   "+ outputs: List<ArtefactRef>": ""
   "+ groups: List<StoryboardGroup>": ""
-  "+ sdkIdentity: StoryboardIdentity?": ""
+  "+ identity: StoryboardIdentity": ""
   "+ diagnostics: List<Diagnostic>": ""
   "+ timing: StoryboardTiming?": ""
   "+ savedPreviews: List<SavedStoryboardPreview>": ""
@@ -75,7 +75,7 @@ StoryboardIdentity: "StoryboardIdentity" {
 StoryboardActionQuery: "StoryboardActionQuery" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ board: ArtefactRef": ""
+  "+ board: PresentationBoardRef": ""
   "+ shotId: String?": ""
 }
 
@@ -99,7 +99,7 @@ StoryboardActionReview: "StoryboardActionReview" {
 StoryboardProductionRequest: "StoryboardProductionRequest" {
   shape: class
   style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ board: ArtefactRef": ""
+  "+ board: PresentationBoardRef": ""
   "+ action: StoryboardAction": ""
   "+ grant: ActionGrant": ""
 }

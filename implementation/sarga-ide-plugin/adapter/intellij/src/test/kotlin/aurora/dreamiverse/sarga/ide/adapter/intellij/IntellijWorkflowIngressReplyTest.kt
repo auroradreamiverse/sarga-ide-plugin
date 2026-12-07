@@ -5,6 +5,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryChannel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
@@ -12,6 +13,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.google.gson.JsonObject
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.ActionUpdateThread
@@ -30,10 +32,13 @@ import com.intellij.openapi.wm.ToolWindow
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
 
 internal class IntellijWorkflowIngressReplyTest : IntellijNativeReplyTestCase() {
     fun testRegisteredWorkflowActionsCannotRunWithoutAnIntelliJProject() {
@@ -392,6 +397,62 @@ internal class IntellijWorkflowIngressReplyTest : IntellijNativeReplyTestCase() 
                 assertTrue(report.contains("Status · completed"))
             }
         }
+
+    fun testCancelledWorkflowWithdrawsItsProgressObserverAndProviderRequest() {
+        val selected = "course-packaging-review"
+        val token = CompletableDeferred<String>()
+        val pending = CompletableFuture<JsonObject>()
+        val reported = mutableListOf<SargaProgress>()
+        val change =
+            SargaProgress(
+                "review",
+                25,
+                emptyList(),
+                emptyList(),
+                null,
+                OperationPhase.RUNNING,
+                "course-package",
+            )
+        interact {
+            withTimeout(8_000) {
+                val job =
+                    async {
+                        requests.execute("Review Course package", selected, reported::add) { _, payload ->
+                            val request = decode<WorkflowInput<String>>(payload)
+                            assertEquals(selected, request.input)
+                            token.complete(request.progressToken)
+                            // A controlled outstanding reply lets the adapter cancel before a native operation finishes.
+                            pending
+                        }
+                    }
+                val id = token.await()
+                assertTrue(requests.progress(id, change))
+                assertEquals(listOf(change), reported)
+                job.cancelAndJoin()
+                while (!pending.isCancelled) delay(10)
+                assertFalse(requests.progress(id, change))
+            }
+        }
+        assertEquals(listOf(change), reported)
+    }
+
+    fun testRejectedWorkflowSubmissionLeavesNoActiveProgressObserver() {
+        val received = CompletableDeferred<String>()
+        val issue = IllegalStateException("Course plan changed before submission.")
+        val failure =
+            interact {
+                runCatching {
+                    requests.execute("Review Course package", "course-packaging-review", {}) { _, payload ->
+                        received.complete(decode<WorkflowInput<String>>(payload).progressToken)
+                        throw issue
+                    }
+                }.exceptionOrNull()
+            }
+        assertTrue(failure is IllegalStateException)
+        assertEquals(issue.message, failure?.message)
+        val progress = SargaProgress("review", 10, emptyList(), emptyList(), null)
+        assertFalse(requests.progress(interact { received.await() }, progress))
+    }
 
     private fun awaitTab(
         window: ToolWindow,

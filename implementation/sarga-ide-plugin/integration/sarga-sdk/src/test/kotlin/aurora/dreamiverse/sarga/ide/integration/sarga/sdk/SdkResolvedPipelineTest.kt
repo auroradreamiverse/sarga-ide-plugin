@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertInstanceOf
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
@@ -167,6 +169,122 @@ class SdkResolvedPipelineTest {
     }
 
     @Test
+    fun cancelsReviewBeforeSubmittingAStageToTheSdk() {
+        replay.respond(GRAPH, reviewedRunPage())
+        val revision = sdkIdeText(page, "graphRevision")
+        val selected = request.copy(stageId = "build-camera/materialize", graphRevision = revision)
+        val operation =
+            replay.pauseReply(0).use {
+                SdkOperation<PipelineRun>("pipeline") {
+                    resolved.run(replay.scope, selected, this) { true }
+                }.also { running ->
+                    replay.awaitRequest(0)
+                    assertTrue(running.cancel() is Result.Success)
+                }
+            }
+
+        val terminal = operation.events().use { it.toList().last() }
+        assertEquals(OperationPhase.CANCELLED, terminal.phase)
+        assertEquals(SDK_CANCELLED_CODE, (terminal.terminal as Result.Failure).diagnostics.single().code)
+        assertTrue(terminal.outputs.isEmpty())
+        assertEquals(1L, replay.requestCount())
+    }
+
+    @Test
+    fun observesTheAdmittedGraphAndPublishesItsRecordedStageReceipts() {
+        replay.respond(GRAPH, reviewedRunPage())
+        val rows = sdkPipelineFixture("blender-observe.json").toList()
+        val id = sdkIdeText(rows.last(), "operationId")
+        val revision = sdkIdeText(page, "graphRevision")
+        val admission = sdkIdeJson.createObjectNode().put("status", "accepted").put("operationId", id)
+        admission
+            .putObject("result")
+            .put("operationId", id)
+            .put("admittedRevision", revision)
+            .put("hostGeneration", "recorded-pipeline-owner")
+        replay.records("pipeline.start", listOf(admission), 0)
+        replay.records("operation.observe", rows, 0)
+
+        val selected = request.copy(graphRevision = revision)
+        val operation =
+            SdkOperation<PipelineRun>("pipeline") {
+                resolved.run(replay.scope, selected, this) { true }
+            }
+        val terminal = operation.events().use { it.toList().last() }
+        val run = assertInstanceOf<Result.Success<PipelineRun>>(terminal.terminal).value
+        val ids = rows.last().strings("receiptIds")
+        assertEquals(OperationPhase.COMPLETED, terminal.phase)
+        assertEquals(ids.toSet(), run.evidence.map { it.receiptId }.toSet())
+        assertEquals(run.evidence, terminal.outputs)
+        assertEquals(revision, run.graph?.revision)
+        assertTrue(replay.payload(1).required("inputBindings").isEmpty)
+        assertFalse(replay.payload(1).has("stageId"))
+        assertEquals(id, sdkIdeText(replay.payload(2).required("operation"), "operationId"))
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "exact,PIPELINE_PROFILE_UNAVAILABLE",
+        "format,pipeline.input-producer",
+        "format version,pipeline.input-producer",
+        "stage,pipeline.input-producer",
+        "graph,pipeline.input-producer",
+        "pipeline,pipeline.input-producer",
+        "output,pipeline.input-producer",
+        "replaced,artefact.modified",
+        "removed,artefact.removed",
+    )
+    fun requiresTheSavedSceneFromTheReviewedProducerBeforeAdmittingTheRender(
+        change: String,
+        diagnostic: String,
+    ) {
+        replay.respond(GRAPH, reviewedRunPage())
+        val revision = sdkIdeText(page, "graphRevision")
+        val completed = sdkPipelineFixture("blender-observe.json").last().required("result")
+        val scene = completed.items("stages").single { sdkIdeText(it, "stageId") == "build-scene/materialize" }
+        val receipt = scene.items("receipts").single().deepCopy<ObjectNode>()
+        val workflow = receipt.required("workflow") as ObjectNode
+        val local = Files.createDirectory(replay.scope.root.resolve("saved-scene"))
+        receipt.put("uri", local.toUri().toASCIIString())
+        when (change) {
+            "format" -> receipt.put("format", "sarga.blender.rendered-frame-files")
+            "format version" -> receipt.put("formatVersion", 2)
+            "stage" -> receipt.put("stageId", "build-camera/materialize")
+            "graph" -> workflow.put("graphRevision", "previous-graph")
+            "pipeline" -> workflow.put("pipelineRef", ":different-pipeline")
+            "output" -> workflow.put("outputId", "different-output")
+        }
+        val availability = if (change == "replaced" || change == "removed") change else "current"
+        val result =
+            sdkIdeJson
+                .createObjectNode()
+                .put("availability", availability)
+                .put("contentUri", local.toUri().toASCIIString())
+                .set<ObjectNode>("receipt", receipt)
+        val saved = SdkReceiptRecord(receipt, replay.scope, availability).summary(replay.target, emptyList()).ref
+        replay.respond("receipts.open", result)
+        if (change == "exact") replay.fail("pipeline.start", diagnostic)
+        val selection =
+            request.copy(
+                stageId = "render-review/render",
+                graphRevision = revision,
+                inputBindings = mapOf("native-dependencies[0]" to saved),
+            )
+
+        assertEquals(diagnostic, runFailure(selection) { true })
+        assertEquals(saved.receiptId, sdkIdeText(replay.payload(1), "receiptId"))
+        assertEquals(saved.identity, sdkIdeText(replay.payload(1), "expectedDigest"))
+        if (change == "exact") {
+            val admitted = replay.payload(2)
+            assertEquals(saved.receiptId, sdkIdeText(admitted.required("inputBindings"), "native-dependencies[0]"))
+            assertEquals("render-review/render", sdkIdeText(admitted, "stageId"))
+            assertEquals(3L, replay.requestCount())
+        } else {
+            assertEquals(2L, replay.requestCount())
+        }
+    }
+
+    @Test
     fun presentsOnlyTheReviewedCameraStageWhenNativeAdmissionIsRefused() {
         replay.respond(GRAPH, reviewedRunPage())
         replay.fail("pipeline.start", "PIPELINE_PROFILE_UNAVAILABLE")
@@ -179,6 +297,55 @@ class SdkResolvedPipelineTest {
         assertEquals("build-camera/materialize", sdkIdeText(sent, "stageId"))
         assertEquals(revision, sdkIdeText(sent.required("review"), "planRevision"))
         assertTrue(sent.required("inputBindings").isEmpty)
+    }
+
+    @Test
+    fun keepsTheNativeDiagnosticWhenTheReviewedGraphCannotBeResolvedAgain() {
+        reviewedRunPage()
+        replay.fail(GRAPH, "PIPELINE_GRAPH_CHANGED")
+        val selected = request.copy(graphRevision = sdkIdeText(page, "graphRevision"))
+
+        assertEquals("PIPELINE_GRAPH_CHANGED", runFailure(selected) { error("The graph failed before source review.") })
+        assertEquals(1L, replay.requestCount())
+        assertEquals(":review-frame", sdkIdeText(replay.payload(0), "pipelineRef"))
+    }
+
+    @Test
+    fun doesNotReturnAPartialGraphWhenTheSdkRejectsItsContinuation() {
+        val prefix = page.deepCopy().put("nextCursor", "retained-after-build-camera")
+        prefix.putArray("stages").add(page.items("stages").first())
+        prefix.putArray("edges")
+        prefix.putArray("exports")
+        replay.respond(GRAPH, prefix)
+        replay.fail(GRAPH, "CURSOR_EXPIRED")
+
+        val result = resolved.graph(replay.requests, request) as Result.Failure
+        assertEquals("CURSOR_EXPIRED", result.diagnostics.single().code)
+        assertEquals("retained-after-build-camera", sdkIdeText(replay.payload(1), "cursor"))
+        assertEquals(2L, replay.requestCount())
+    }
+
+    @Test
+    fun sendsTheExplicitProfileWhenTheReviewedRenderStageIsAdmitted() {
+        val replayScope = reviewedRunPage().required("scope")
+        val recorded = sdkPipelineFixture("blender-profile.json").deepCopy<ObjectNode>()
+        recorded.set<JsonNode>("scope", replayScope)
+        val profile = sdkIdeText(recorded, "profileId")
+        val revision = sdkIdeText(recorded, "graphRevision")
+        replay.respond(GRAPH, recorded)
+        replay.fail("pipeline.start", "PIPELINE_PROFILE_UNAVAILABLE")
+
+        assertEquals(
+            "PIPELINE_PROFILE_UNAVAILABLE",
+            runFailure(
+                request.copy(profile = profile, graphRevision = revision),
+            ) {
+                true
+            },
+        )
+        assertEquals(profile, sdkIdeText(replay.payload(0), "profileId"))
+        assertEquals(profile, sdkIdeText(replay.payload(1), "profileId"))
+        assertEquals(revision, sdkIdeText(replay.payload(1).required("review"), "planRevision"))
     }
 
     private fun reviewedRunPage(): ObjectNode {
@@ -268,6 +435,8 @@ class SdkResolvedPipelineTest {
     fun refusesToMergeUnrelatedOrIncompleteGraphPages(dimension: String) {
         val first = page.deepCopy().put("nextCursor", "next-page")
         first.putArray("stages").add(page.items("stages").first())
+        first.putArray("edges")
+        first.putArray("exports")
         val second = page.deepCopy()
         second.putArray("stages").addAll(page.items("stages").toList().drop(1))
         when (dimension) {
@@ -286,7 +455,14 @@ class SdkResolvedPipelineTest {
             )
         } else {
             replay.respond(GRAPH, second)
-            assertThrows(IllegalArgumentException::class.java) { resolved.graph(replay.requests, request) }
+            val failure =
+                assertThrows(IllegalArgumentException::class.java) {
+                    resolved.graph(replay.requests, request)
+                }
+            if (dimension == "loop") {
+                assertEquals("Sarga repeated a graph cursor.", failure.message)
+                assertEquals("next-page", sdkIdeText(replay.payload(1), "cursor"))
+            }
         }
     }
 

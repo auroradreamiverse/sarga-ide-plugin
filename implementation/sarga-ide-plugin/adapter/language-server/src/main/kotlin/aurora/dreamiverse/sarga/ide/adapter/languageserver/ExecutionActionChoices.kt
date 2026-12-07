@@ -3,6 +3,8 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceRunEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
@@ -250,7 +252,7 @@ internal class ExecutionActionChoices(
         } else {
             val role = target.gameTarget?.target?.role
             val query = RunDestinationQuery(target.ref, role = role)
-            when (val choices = execution.runCatalogue.destinationOptions(query)) {
+            when (val choices = execution.runCatalogue.destinationOptions(query, target)) {
                 is Result.Failure -> {
                     listOf(candidate(target, diagnostic = choices.diagnostics.firstOrNull()))
                 }
@@ -299,5 +301,18 @@ internal class ExecutionActionChoices(
 
     private companion object {
         val packageStages = setOf("package", "sign")
+    }
+}
+
+/** Keeps the standalone JVM launch choice out of native target menus and pickers. */
+internal fun RunDestinationAccess.destinationOptions(
+    query: RunDestinationQuery,
+    target: TargetModel,
+): Result<List<RunDestination>> {
+    val options = destinationOptions(query)
+    return if (options is Result.Success && target.gameTarget != null && !query.legacyOnly) {
+        Result.success(options.value.filterNot { it.id == "local" })
+    } else {
+        options
     }
 }

@@ -81,6 +81,27 @@ internal class IntellijEvidenceNavigationTest : IntellijSdkPlatformTestCase() {
         assertEmpty(editors.openFiles.toList())
     }
 
+    fun testNetworkFileAuthorityCannotActAsLocalSourceOrDependency() {
+        val uri = URI("file://remote/course/Beacon.sarga")
+        val span = SourceSpan(uri, 10, Range(0, 0), runSourceDigest("val beacon = 7"))
+        val source = interact { runCatching { views.source(uri, span) }.exceptionOrNull() }
+        val dependency = interact { runCatching { views.openDependencySource(uri) }.exceptionOrNull() }
+        assertEquals("The Sarga SDK did not return a local source.", source?.message)
+        assertEquals("The Sarga SDK did not return a local source.", dependency?.message)
+        assertEmpty(editors.openFiles.toList())
+    }
+
+    fun testReceiptPositionDoesNotNavigateToTheSameOffsetInAnotherSource() =
+        withSource { path, text ->
+            val start = text.indexOf("Beacon")
+            val span = sourceSpan(path.resolveSibling("Lighting.sarga"), text, start)
+            interact { views.source(path.toUri(), span) }
+            val editor = checkNotNull(editors.selectedTextEditor)
+            assertEquals(path, editors.openFiles.single().toNioPath())
+            assertEquals(text, editor.document.text)
+            assertEquals(0, editor.caretModel.offset)
+        }
+
     fun testSourceNavigationReportsRemovedFiles() =
         withSource { path, text ->
             val selected = sourceSpan(path, text, text.indexOf("Beacon"))
@@ -130,6 +151,16 @@ internal class IntellijEvidenceNavigationTest : IntellijSdkPlatformTestCase() {
             assertEquals(800, original.iconWidth)
             assertEquals(400, original.iconHeight)
             assertEquals(path.toString(), original.description)
+        }
+
+    fun testStoryboardThumbnailDoesNotEnlargeAVerifiedSmallPanel() =
+        withImage { path, original ->
+            ImageIO.write(BufferedImage(128, 64, BufferedImage.TYPE_INT_ARGB), "png", path.toFile())
+            val current = original.copy(identity = storyboardFileDigest(path))
+            val visible = checkNotNull(interact { views.storyboardImage(current) })
+            assertEquals(128, visible.iconWidth)
+            assertEquals(64, visible.iconHeight)
+            assertEquals(path.toString(), visible.description)
         }
 
     fun testStoryboardImageRefusesChangedBytesAndUnrecognizedFormats() =
@@ -301,6 +332,62 @@ internal class IntellijEvidenceNavigationTest : IntellijSdkPlatformTestCase() {
                 }
             }
         }
+
+    fun testRemovedSavedVideoRetainsReceiptDetailsWithoutOfferingPlayback() =
+        withSource { path, _ ->
+            val recording = path.resolveSibling("arrival-review.mov")
+            val receipt = ArtefactRef(recording.toUri(), "mov", "arrival-review", null, null, null)
+            val notice = Diagnostic("MEDIA_MISSING", "warning", "Saved review video is missing.", null, null, null)
+            val view = media(receipt, recording.toUri(), "video/quicktime").copy(diagnostics = listOf(notice))
+            withWindow { window ->
+                interact { views.media("Arrival review", view) }
+                val panel = checkNotNull(window.contentManager.selectedContent)
+                val details = checkNotNull(UIUtil.findComponentOfType(panel.component, JBTextArea::class.java))
+                assertEquals("Arrival review", panel.displayName)
+                assertTrue(details.text.contains(receipt.identity))
+                assertTrue(details.text.contains(notice.message))
+                assertEmpty(UIUtil.findComponentsOfType(panel.component, JButton::class.java))
+            }
+        }
+
+    fun testStoryboardStreamExposesNativeHandoffOnlyForItsReviewedOutput() {
+        val clip = Files.createTempFile("arrival-recorded-", ".wav").toRealPath()
+        val format = AudioFormat(8000f, 16, 1, true, false)
+        val frames = 800
+        val selected = CompletableDeferred<Path>()
+        try {
+            AudioInputStream(ByteArrayInputStream(ByteArray(frames * format.frameSize)), format, frames.toLong()).use {
+                AudioSystem.write(it, AudioFileFormat.Type.WAVE, clip.toFile())
+            }
+            withWindow { window ->
+                val note = "Arrival narration · saved audio · frame 8"
+                interact { views.storyboardStream("Narration without a native tool", clip, note, null) }
+                val unqualified = checkNotNull(window.contentManager.selectedContent)
+                assertEquals(note, UIUtil.findComponentOfType(unqualified.component, JBTextArea::class.java)?.text)
+                assertTrue(UIUtil.findComponentsOfType(unqualified.component, JButton::class.java).isEmpty())
+
+                interact {
+                    views.storyboardStream(
+                        "Narration with a reviewed native tool",
+                        clip,
+                        note,
+                    ) { selected.complete(clip) }
+                }
+                val qualified = checkNotNull(window.contentManager.selectedContent)
+                assertEquals("Narration with a reviewed native tool", qualified.displayName)
+                assertEquals(note, UIUtil.findComponentOfType(qualified.component, JBTextArea::class.java)?.text)
+                val open =
+                    UIUtil.findComponentsOfType(qualified.component, JButton::class.java).single {
+                        it.text == "Open in Native Tool"
+                    }
+                assertFalse(selected.isCompleted)
+                open.doClick()
+                assertEquals(clip, interact { selected.await() })
+            }
+        } finally {
+            Files.delete(clip)
+        }
+    }
 
     fun testHeadlessSavedAudioViewUsesItsLocalSourceAndPreservesTheEvidence() {
         val path = Files.createTempFile("arrival-recorded-", ".wav").toRealPath()

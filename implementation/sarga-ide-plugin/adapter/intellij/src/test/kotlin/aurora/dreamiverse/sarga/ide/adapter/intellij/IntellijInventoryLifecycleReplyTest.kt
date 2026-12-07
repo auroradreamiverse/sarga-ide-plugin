@@ -7,6 +7,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
@@ -29,6 +30,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.awt.KeyboardFocusManager
+import java.awt.event.KeyEvent
+import java.awt.event.MouseEvent
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -37,6 +41,136 @@ import javax.swing.tree.TreePath
 
 internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase() {
     private val controls get() = project.service<IntellijAdapter>()
+
+    fun testPresentationGalleryReplacesTargetBoardsAndSurvivesAStandaloneTransition() =
+        withInventory { fixture ->
+            val workspace = fixture.target.workspace
+            val presentation = PresentationWorkspaceSnapshot(workspace, null, null, null, emptyList())
+            val hybrid = fixture.snapshot.copy(presentation = presentation)
+            controls.projectChanged(ProjectChange(workspace.root, hybrid, false, presentation))
+            await { fixture.branch()?.selection()?.project == hybrid }
+            val branch = fixture.awaitProject()
+            assertEquals(1, branch.children().toList().count { it.toString() == "View Storyboards" })
+            assertFalse(
+                fixture.targetNode(branch).children().toList().any {
+                    it.toString() ==
+                        IntellijInventorySection.STORYBOARDS.title
+                },
+            )
+
+            controls.projectChanged(ProjectChange(workspace.root, null, false, presentation))
+            val root = fixture.tree.model.root as DefaultMutableTreeNode
+            await { root.children().toList().any { it.toString().endsWith(" · Presentation") } }
+            val standalone =
+                root
+                    .children()
+                    .toList()
+                    .map {
+                        it as DefaultMutableTreeNode
+                    }.single { it.toString().endsWith(" · Presentation") }
+            assertEquals(listOf("View Storyboards"), standalone.children().toList().map(Any::toString))
+            assertNull(branch.parent)
+
+            controls.projectChanged(ProjectChange(workspace.root, null, false))
+            await { standalone.parent == null }
+        }
+
+    fun testStandaloneGalleryOpensFromTheSelectedTreeRowOnEnterAndDoubleClick() =
+        withEvidenceWindow { window ->
+            withInventory { fixture ->
+                val workspace = fixture.target.workspace
+                val standalone = PresentationWorkspaceSnapshot(workspace, null, null, null, emptyList())
+                controls.projectChanged(ProjectChange(workspace.root, null, false, standalone))
+                val root = fixture.tree.model.root as DefaultMutableTreeNode
+                await { root.children().toList().any { it.toString().endsWith(" · Presentation") } }
+                val branch =
+                    root.children().toList().single {
+                        it.toString().endsWith(
+                            " · Presentation",
+                        )
+                    } as DefaultMutableTreeNode
+                val row = branch.getChildAt(0) as DefaultMutableTreeNode
+                val path = TreePath(row.path)
+                fixture.tree.setSize(500, 300)
+                fixture.tree.expandPath(TreePath(branch.path))
+                fixture.tree.selectionPath = path
+
+                fun expectGallery() {
+                    nativeReply(
+                        "projectStoryboards",
+                        IntellijProjectViewPage<StoryboardView>(emptyList(), null, "r9", emptyList()),
+                    ) {
+                        assertEquals(IntellijProjectViewQuery(workspace), decode<IntellijProjectViewQuery>(it))
+                    }
+                }
+                expectGallery()
+                KeyboardFocusManager.getCurrentKeyboardFocusManager().redispatchEvent(
+                    fixture.tree,
+                    KeyEvent(fixture.tree, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ENTER, '\n'),
+                )
+                await { window.contentManager.selectedContent?.displayName == "Sarga Storyboards" }
+                val first = checkNotNull(window.contentManager.selectedContent)
+                assertTrue(evidenceText(window, first.displayName).contains("No storyboards match"))
+
+                val bounds = checkNotNull(fixture.tree.getPathBounds(path))
+                expectGallery()
+                fixture.tree.dispatchEvent(
+                    MouseEvent(
+                        fixture.tree,
+                        MouseEvent.MOUSE_CLICKED,
+                        0,
+                        0,
+                        bounds.x + 3,
+                        bounds.y + 3,
+                        2,
+                        false,
+                        MouseEvent.BUTTON1,
+                    ),
+                )
+                await {
+                    window.contentManager.selectedContent?.let {
+                        it !== first &&
+                            it.displayName == "Sarga Storyboards"
+                    } ==
+                        true
+                }
+            }
+        }
+
+    fun testActivatingASdkTargetRowLeavesTheStandaloneGalleryUnopened() =
+        withEvidenceWindow { window ->
+            interact { project.service<IntellijEvidenceViews>().show("Retained Course Result", "Desktop package") }
+            val previous = checkNotNull(window.contentManager.selectedContent)
+            withInventory { fixture ->
+                val target = fixture.targetNode(fixture.awaitProject())
+                val path = TreePath(target.path)
+                val tree = fixture.tree
+                tree.setSize(500, 300)
+                tree.selectionPath = path
+
+                KeyboardFocusManager.getCurrentKeyboardFocusManager().redispatchEvent(
+                    tree,
+                    KeyEvent(tree, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ENTER, '\n'),
+                )
+                val bounds = checkNotNull(tree.getPathBounds(path))
+                tree.dispatchEvent(
+                    MouseEvent(
+                        tree,
+                        MouseEvent.MOUSE_CLICKED,
+                        0,
+                        0,
+                        bounds.x + 3,
+                        bounds.y + 3,
+                        2,
+                        false,
+                        MouseEvent.BUTTON1,
+                    ),
+                )
+
+                assertEquals(target.selection(), selection(tree))
+                assertSame(previous, window.contentManager.selectedContent)
+            }
+        }
 
     fun testSelectedProjectModuleTargetAndUnloadedSectionProvideTheirActualIntelliJContext() =
         withInventory { fixture ->

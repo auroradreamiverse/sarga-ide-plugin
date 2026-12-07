@@ -56,8 +56,8 @@ Keep a relevant action visible when a prerequisite is missing and explain the re
 |Show the resolved graph or source definition for the chosen pipeline. Offer conversion between supported source formats. A standalone definition can be inspected before any executable project binding is available.
 
 |Storyboard file, board, group, panel or shot
-|View Storyboards on the project, Open This Storyboard on a board source, Open Selected Shot, Preview Saved Media, View Timeline, Play Animatic, Produce Board, Produce Animatic, Render Selected Shots.
-|Open the viewer on the chosen board or entry. Offer production for the exact board, shot, timing profile and render settings declared by the provider.
+|View Storyboards, Open This Storyboard, Open Selected Shot, View Timeline, Play Animatic, Preview Saved Media, Export Animatic, and eligible native production actions.
+|Open the selected board or entry through the workspace's pinned Presentation host. Show export and native production as distinct reviewed actions with the exact source, revision and prerequisites.
 
 |Source asset, imported asset, or derived asset
 |Inspect Asset, Preview, Go to Source, View Dependencies and Uses, Import, Reimport, Convert, Open in Native Tool.
@@ -259,9 +259,9 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABNgAAAKaCAIAAABjlHN2AAAABmJ
 
 == Storyboards and creative previews
 
-* Provide *View Storyboards* on the selected project. Open an embedded gallery of every discoverable board from its modules, authored and packaged libraries, and saved outputs without making the user select a target first. Identify each board's project, owner, source, type and revision. Open a board, group, sheet, panel, shot, or linked asset in the IDE. Preserve the authored hierarchy, descriptions, reading order, notes, thumbnails, timing, dialogue or audio cues, and links to source and media.
-* Provide *Open This Storyboard* for a storyboard source and *Open Selected Shot* where a shot is selected. Show the resolved timeline with play, pause, seek, timecode, shot navigation, and available audio or media tracks. Reopen saved renders and animatics using their exact board, shot and receipt. Static boards provide page and panel navigation. Identify missing or unrendered media in context.
-* Offer declared production actions from the current board or shot, including *Produce Animatic* and *Render Selected Shots*. Run them with the selected board revision, scope and profile, then link the produced sheets, audio boards, cutscenes, frames or animatics both to the originating entry and to Results.
+* Provide *View Storyboards* for the current workspace, including a standalone Presentation project. Show board titles, types, sources, available covers and qualified identities from its pinned Presentation catalogue. Opening the gallery requires neither a Sarga build target nor a Gradle sync.
+* Provide *Open This Storyboard* for a registered source and *Open Selected Shot* for an exact entry. Open the Presentation view from the IDE. Preserve the authored hierarchy and notes through the host projection. Use the host's own view for timing, play, pause, seek and audio. Show static boards with their authored navigation and available media.
+* Offer *Export Animatic* through Presentation for the reviewed board, timeline, output and encoding. Offer SDK-native build, render and production actions only for declared native links with an eligible target. Reopen saved exports with Presentation and reopen native receipts with the SDK using the issuer, receipt ID and digest.
 * Browse Blender build outputs and preview the available images, render passes, frame sequences, animation, or 3D assets. Provide suitable image zoom, playback, or 3D orbit and fit controls where the available preview supports them.
 * Identify the producing target, run, and source when available. Let users open the native `.blend` output in the selected Blender installation. When a preview is unavailable, show the file, the reason, and the supported action.
 
@@ -356,9 +356,9 @@ Sarga provides the public operation contracts below. The presence of an operatio
 |`pipeline.graph`, `pipeline.start`, source compilation and conversion, `assets.search`, `assets.inspect`, `assets.recipes.list`, `assets.apply`, `assets.editor.open`.
 |Expose graph and contextual stage actions. Recipe availability depends on the selected source or receipt and tool provider. Preserve native diagnostics and declared dependencies.
 
-|Storyboards, saved playback and rendering
-|`storyboards.query`, `storyboards.timeline.resolve`, `storyboards.actions.list`, `storyboards.produce`, `media.query`, `media.frames.open`, `media.render.options`, `media.render`, `media.handoff.plan`, `media.handoff.open`.
-|Use existing target-scoped reads for the embedded project-wide gallery, timeline, player, render options and native handoff. The plugin combines target-scoped reads for cross-target browsing and embedded playback. Production providers and saved media depend on the board and selected SDK.
+|Storyboards, playback and export
+|Standalone Presentation provides the board catalogue, exact board queries, timeline and playback sessions, reviewed animatic export and its receipt API.
+|The IDE connects to the workspace's pinned Presentation host and displays its views. SDK media inspection, native production and native receipts retain their own routes and capability checks.
 
 |Saved outputs, logs and runtime inspection
 |`receipts.list`, `receipts.open`, `operation.observe`, `operation.cancel`, `runtime.inspect`, `runtime.capture`, `evidence.compare`. `receipts.publish` accepts registered external producers with their authority.

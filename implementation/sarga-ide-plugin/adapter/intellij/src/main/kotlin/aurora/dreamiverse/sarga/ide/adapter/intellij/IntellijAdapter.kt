@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
@@ -18,7 +19,6 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.lsp.api.LspClient
 import com.intellij.platform.lsp.api.LspClientManager
-import com.intellij.platform.lsp.api.LspClientManagerListener
 import com.intellij.platform.lsp.api.LspServerState
 import org.eclipse.lsp4j.DidChangeWorkspaceFoldersParams
 import org.eclipse.lsp4j.WorkspaceFolder
@@ -42,6 +42,9 @@ internal class IntellijAdapter(
     fun snapshots(): List<ProjectSnapshot> =
         projects.values.mapNotNull(ProjectChange::project).sortedBy { it.workspace.root.toString() }
 
+    fun presentationSnapshots(): List<PresentationWorkspaceSnapshot> =
+        projects.values.mapNotNull { it.presentation ?: it.project?.presentation }.sortedBy { it.workspace.root.toString() }
+
     fun observeProjectRoots() {
         ApplicationManager.getApplication().invokeLater {
             if (project.isDisposed || observing) return@invokeLater
@@ -52,24 +55,11 @@ internal class IntellijAdapter(
                     override fun rootsChanged(event: ModuleRootEvent) = refreshProjectRoots()
                 },
             )
-            LspClientManager.getInstance(project).addListener(
-                object : LspClientManagerListener {
-                    override fun serverStateChanged(lspClient: LspClient) {
-                        if (lspClient.providerClass == IntellijSourceFeatures::class.java &&
-                            lspClient.state == LspServerState.Running
-                        ) {
-                            refreshProjectRoots()
-                        }
-                    }
-                },
-                this,
-                false,
-            )
             applyProjectRoots()
         }
     }
 
-    private fun refreshProjectRoots() {
+    fun refreshProjectRoots() {
         ApplicationManager.getApplication().invokeLater {
             if (!project.isDisposed && observing) applyProjectRoots()
         }
@@ -83,9 +73,9 @@ internal class IntellijAdapter(
         removedRoots.removeAll { path -> current.any(path::startsWith) }
         for (root in projects.keys) {
             if (removed.any(root::startsWith) && current.none(root::startsWith)) {
-                val stale = projects.remove(root)?.project ?: continue
-                refreshHighlighting(root)
-                project.messageBus.syncPublisher(IntellijInventoryListener.TOPIC).projectChanged(stale.workspace.root)
+                val stale = projects.remove(root) ?: continue
+                if (stale.project != null) refreshHighlighting(root)
+                project.messageBus.syncPublisher(IntellijInventoryListener.TOPIC).projectChanged(stale.root)
             }
         }
 
@@ -174,11 +164,10 @@ internal class IntellijAdapter(
         path: Path,
         change: ProjectChange,
     ) {
-        val previous = if (change.project == null) projects.remove(path) else projects.put(path, change)
+        val previous = if (change.project == null && change.presentation == null) projects.remove(path) else projects.put(path, change)
         if (previous?.project?.dialect != change.project?.dialect) refreshHighlighting(path)
-        if (previous?.project != change.project) {
-            val affected = checkNotNull(change.project ?: previous?.project)
-            project.messageBus.syncPublisher(IntellijInventoryListener.TOPIC).projectChanged(affected.workspace.root)
+        if (previous?.project != change.project || previous?.presentation != change.presentation) {
+            project.messageBus.syncPublisher(IntellijInventoryListener.TOPIC).projectChanged(change.root)
         }
     }
 

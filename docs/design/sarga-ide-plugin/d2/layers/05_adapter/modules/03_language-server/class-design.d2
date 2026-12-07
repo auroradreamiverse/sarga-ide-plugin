@@ -162,7 +162,7 @@ SargaAuthoringRequests: "SargaAuthoringRequests" {
 LspAuthoringEdits: "LspAuthoringEdits" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
-  "+ context(source, range)": ""
+  "+ context(source, document, range)": ""
   "+ preview(source, document, request)": ""
   "+ actions(source, document, range, only, organizeImports)": ""
   "+ resolveOrganize(source, document, reviewedRevision)": ""
@@ -261,3 +261,16 @@ OrganizeImportsReview: "OrganizeImportsReview" {
 }
 
 LspAuthoringEdits -> OrganizeImportsReview: "pins native code-action resolve"
+
+PresentationCatalogue: "Presentation catalogue\nOne current workspace and pinned host" {style: {fill: "#d4f1e7"; stroke: "#45836c"}}
+SargaWorkflowRequests -> PresentationCatalogue: "browse or open exact board and entry"
+
+PresentationProjectPages: "PresentationProjectPages" {
+  shape: class
+  style: {fill: "#dce8ff"; stroke: "#435d77"}
+  "+ read(query, checkpoint) → Result<ProjectViewPage<StoryboardView>>": ""
+}
+PresentationCreativeClientApi: "«interface»\nPresentationCreativeClientApi"
+SargaWorkflowRequests -> PresentationProjectPages: "page one admitted workspace catalogue"
+PresentationProjectPages -> SargaWorkspaceService: "check exact workspace revision"
+PresentationProjectPages -> PresentationCreativeClientApi: "read the pinned provider continuation"

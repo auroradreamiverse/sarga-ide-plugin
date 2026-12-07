@@ -165,6 +165,41 @@ class JavaAuthoringSurfaceTest {
     }
 
     @Test
+    fun readsRecordSurfaceWithoutResolvingImportedImplementationTypes() {
+        val surface =
+            read(
+                "Preview.java",
+                """
+                package studio.preview;
+                import studio.engine.NativeProfile;
+                import studio.engine.NativeTool;
+
+                public record Preview(NativeProfile profile) {
+                    public static final String DEFAULT = "editor";
+                    public Preview { NativeTool.validate(profile); }
+
+                    public String target(String mode) {
+                        return switch (mode) {
+                            case "editor" -> NativeTool.editor(profile);
+                            default -> NativeTool.packaged(profile);
+                        };
+                    }
+                }
+                """,
+            )
+        val constructor = surface.single { it.kind == DeclarationKind.CONSTRUCTOR }
+        assertEquals(listOf(ParameterSyntax("profile", "NativeProfile")), constructor.parameters)
+        val accessor = surface.single { it.invocation == "profile" }
+        assertEquals("studio.preview.Preview", accessor.receiver)
+        assertEquals("NativeProfile", accessor.returnType)
+        val target = surface.single { it.invocation == "target" }
+        assertEquals(listOf(ParameterSyntax("mode", "String")), target.parameters)
+        assertEquals("String", target.returnType)
+        val default = surface.single { it.invocation == "Preview.DEFAULT" }
+        assertEquals(DeclarationKind.VALUE, default.kind)
+    }
+
+    @Test
     fun reportsAllJavaSyntaxErrorsWithTheirSourceLocations() {
         val source =
             """

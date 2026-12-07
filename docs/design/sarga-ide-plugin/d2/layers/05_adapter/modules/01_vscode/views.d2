@@ -60,7 +60,7 @@ VsCodeCreativeViews: "VsCodeCreativeViews" {
   "- asset(location, convert)": ""
   "- presentAsset(title, view)": ""
   "- storyboard(location, run)": ""
-  "- openStoryboardPlayback(ref, shotId, choose)": ""
+  "- openPresentationView(ref, entryId)": ""
   "+ projectStoryboards(workspace)": ""
   "+ results(selection)": ""
   "- produceStoryboard(target, board)": ""
@@ -86,15 +86,13 @@ ReadOnlyViews: "ReadOnlyViews" {
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ open(title, value)": ""
   "+ panel(title, content, resource)": ""
-  "+ storyboardPlayer(title, content, roots, script, receive?)": ""
   "+ dispose()": ""
 }
 
-StoryboardPlayback: "StoryboardPlayback" {
+VsCodePresentationView: "VsCodePresentationView" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
   "+ open(board, shot, markup, images, choose)": ""
-  "- openFrame(selection, request, bundle, webview, cancellation)": ""
 }
 
 StoryboardPlayer: "Storyboard player script" {
@@ -115,9 +113,9 @@ SargaRequests: "SargaRequests" {
 VsCodeRunDebugViews -> VsCodeTesting: "registers Testing"
 VsCodeRunDebugViews -> ReadOnlyViews: "shows receipts and inspection"
 VsCodeCreativeViews -> ReadOnlyViews: "graphs, receipts and storyboard details"
-VsCodeCreativeViews -> StoryboardPlayback: "selected storyboard revision and shot"
-StoryboardPlayback -> SargaRequests: "read exact media and frame evidence"
-StoryboardPlayback -> ReadOnlyViews: "open themed player"
+VsCodeCreativeViews -> VsCodePresentationView: "selected storyboard revision and shot"
+VsCodePresentationView -> SargaRequests: "request and close scoped Presentation lease"
+VsCodePresentationView -> ReadOnlyViews: "host Presentation view"
 ReadOnlyViews -> StoryboardPlayer: "load packaged player with a nonce"
 VsCodeDeliveryViews -> ReadOnlyViews: "provider receipts"
 VsCodeTesting -> SargaRequests: "discovers and runs tests"

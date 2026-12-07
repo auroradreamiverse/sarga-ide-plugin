@@ -5,6 +5,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaFrame
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import com.google.gson.JsonParser
 import org.eclipse.lsp4j.InitializedParams
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
@@ -65,6 +67,19 @@ class RetainedEvidenceLanguageServerIntegrationTest {
             assertFalse(menu.actions.any { it.id == "storyboard.open" })
             assertProductionChoices(server, shotQuery, menu)
 
+            val retainedShot = value(server.shot(ShotSelection(board.board, shot.id)))
+            assertEquals(shot, retainedShot)
+            val missingId = "removed-arrival"
+            val missingSelection = await(server.actionContext(boardSelection(shotQuery.copy(shotId = missingId))))
+            assertNull(missingSelection.value)
+            assertEquals("actions.shot", missingSelection.diagnostics.single().code)
+            val missingPreview = await(server.shotPreview(ShotPreview(board.board, missingId, Duration.ZERO)))
+            assertNull(missingPreview.value)
+            assertEquals("storyboard.shot", missingPreview.diagnostics.single().code)
+            val beforeTimeline = await(server.shotAt(BoardTime(board.board, Duration.ofSeconds(-1))))
+            assertNull(beforeTimeline.value)
+            assertEquals("storyboard.time", beforeTimeline.diagnostics.single().code)
+
             val earlier = board.board.copy(identity = "0".repeat(board.board.identity.length))
             val rejected = await(server.storyboard(earlier))
             assertNull(rejected.value)
@@ -108,6 +123,21 @@ class RetainedEvidenceLanguageServerIntegrationTest {
                     ?.launch
                     ?.buildFingerprint,
             )
+
+            val frame = SavedMediaFrame("beauty", "sarga.blender.render-tool", 0, "main")
+            val badEvidence =
+                listOf(
+                    ActionEvidenceSelection(result = retained.copy(receiptId = ""), frame = frame),
+                    ActionEvidenceSelection(result = retained, frame = frame.copy(ordinal = -1)),
+                    ActionEvidenceSelection(result = retained, frame = frame.copy(product = "")),
+                )
+            for (evidence in badEvidence) {
+                val subjectWithFrame = ActionContextSubject(evidence = evidence)
+                val denied = await(server.actionContext(ActionContextSelection(subjectWithFrame, opened.workspace)))
+                assertNull(denied.value)
+                assertEquals("actions.media-frame", denied.diagnostics.single().code)
+            }
+            assertEquals(menu, value(server.actionContext(query)))
 
             val earlier = opened.workspace.copy(revision = opened.workspace.revision - 1)
             val stale = await(server.actionContext(query.copy(workspace = earlier)))
@@ -158,6 +188,30 @@ class RetainedEvidenceLanguageServerIntegrationTest {
                 assertEquals(if (input.target == target) OperationPhase.FAILED else null, denied.phase)
                 assertEquals(code, denied.diagnostics.single().code)
             }
+
+            val detached = retained.copy(target = null)
+            val unowned = await(server.runExisting(WorkflowRequest(selected.copy(build = detached))))
+            assertNull(unowned.value)
+            assertEquals(OperationPhase.FAILED, unowned.phase)
+            assertEquals("artefact.scope", unowned.diagnostics.single().code)
+            val missingPackage = project.resolve("nonexistent-course-package").toUri()
+            val missing =
+                retained.copy(
+                    uri = missingPackage,
+                    identity = "0".repeat(64),
+                    receiptId = "discarded-course-build",
+                    launch = null,
+                )
+            val unavailable = await(server.openArtefact(missing))
+            assertNull(unavailable.value)
+            assertTrue(unavailable.diagnostics.isNotEmpty())
+            val neverLaunch = selected.copy(build = missing, destinationId = "unavailable-course-destination")
+            val refused = await(server.runExisting(WorkflowRequest(neverLaunch)))
+            assertNull(refused.value)
+            assertEquals(OperationPhase.FAILED, refused.phase)
+            assertEquals(unavailable.diagnostics, refused.diagnostics)
+            assertFalse(Files.exists(Path.of(missingPackage)))
+
             val selection = ActionEvidenceSelection(result = retained, asset = retained)
             val ambiguous = ActionContextSubject(evidence = selection)
             val rejected = await(server.actionContext(ActionContextSelection(ambiguous, opened.workspace)))
@@ -173,6 +227,8 @@ class RetainedEvidenceLanguageServerIntegrationTest {
         val record = Path.of(checkNotNull(System.getenv("SARGA_LSP_REGISTERED_STARTER_EVIDENCE")))
         val evidence = JsonParser.parseString(Files.readString(record)).asJsonObject
         val root = Path.of(URI(evidence.get("projectUri").asString)).toRealPath()
+        val declaration = root.resolve("sarga.project.json")
+        val reviewed = Files.readString(declaration)
         session { server, _ ->
             await(server.initialize(initialize(root)))
             server.initialized(InitializedParams())
@@ -192,6 +248,18 @@ class RetainedEvidenceLanguageServerIntegrationTest {
             assertTrue(contentBuild.candidates.isNotEmpty())
             assertTrue(contentBuild.candidates.all { it.target == content.ref })
 
+            for (game in live) {
+                val selection = ActionContextSelection(ActionContextSubject(target = game.ref), opened.workspace)
+                val menu = value(server.actionContext(selection))
+                assertEquals(game.ref, menu.scope.preferredTarget)
+                val actions = menu.actions.associateBy { it.id }
+                for (id in gameActionIds + setOf("game.build", "game.results")) {
+                    val choices = actions.getValue(id).candidates
+                    assertTrue(choices.isNotEmpty(), id)
+                    assertTrue(choices.all { it.target == game.ref }, id)
+                }
+            }
+
             val projectSubject = ActionContextSubject(resource = root.toUri())
             val rootMenu = value(server.actionContext(ActionContextSelection(projectSubject, opened.workspace)))
             val build = rootMenu.actions.single { it.id == "game.build" }
@@ -205,6 +273,7 @@ class RetainedEvidenceLanguageServerIntegrationTest {
                     }
                 }
             }
+            assertEquals(reviewed, Files.readString(declaration))
         }
     }
 

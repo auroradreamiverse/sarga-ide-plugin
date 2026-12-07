@@ -39,14 +39,15 @@ internal class SargaLanguageServer(
     private val closed = AtomicBoolean()
     private val pending = ConcurrentHashMap<URI, ProjectChange>()
     private val workspaces = SargaWorkspaceService(clients.project, executor, ::onProjectChanged, ::workspaceSymbols)
-    private val documents = SargaTextDocumentService(clients.authoring, workspaces, executor) { editor }
+    private val documents =
+        SargaTextDocumentService(clients.authoring, workspaces, executor) { editor.takeUnless { closed.get() } }
     private val operations = WorkflowOperations(executor, { editor }, ready::get)
     private val features = LspCapabilities(workspaces) { editor }
     private val actionContext =
         WorkspaceActionContext(
             workspaces,
             documents.actionSources,
-            WorkspaceActionCatalogue(ExecutionActionChoices(workspaces, clients)),
+            WorkspaceActionCatalogue(ExecutionActionChoices(workspaces, clients), clients.presentation),
             EvidenceActionChoices(clients),
             WorkflowActionContext(workspaces, operations, clients),
         )
@@ -141,13 +142,18 @@ internal class SargaLanguageServer(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         operations.close()
-        documents.close()
-        workspaces.close()
-        pending.clear()
+        try {
+            // End SDK requests before clearing document evaluations that may be waiting on them.
+            workspaces.close()
+        } finally {
+            documents.close()
+            pending.clear()
+        }
     }
 
     private fun onProjectChanged(change: ProjectChange) {
         if (closed.get()) return
+        if (change.project == null && change.presentation == null) operations.cancelWorkspace(change.root)
         documents.projectChanged(change.root)
         if (ready.get()) {
             editor?.projectChanged(change)

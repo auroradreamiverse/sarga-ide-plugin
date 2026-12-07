@@ -28,11 +28,14 @@ import org.eclipse.lsp4j.WorkspaceFoldersChangeEvent
 import org.eclipse.lsp4j.WorkspaceSymbolParams
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
@@ -201,6 +204,258 @@ class WorkspaceDiscoveryLanguageServerIntegrationTest {
                 assertNull(changes.last().project)
                 assertTrue(workspace.current(updated.workspace) is Result.Failure)
             }
+        }
+    }
+
+    @Test
+    fun discoversANewPresentationCatalogueAfterAnUnsuccessfulOpen() {
+        val folder = Files.createDirectory(sandbox.resolve("atelier")).toRealPath()
+        val catalogue = presentationCatalogue(folder)
+        val changes = mutableListOf<ProjectChange>()
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project, changes::add).use { workspace ->
+                workspace.discover(folder.toUri())
+                val absent = workspace.openPresentation(folder.toUri()) as Result.Failure
+                assertEquals("PRESENTATION_PROJECT_UNAVAILABLE", absent.diagnostics.single().code)
+                assertNull(workspace.presentationFor(folder.toUri()))
+
+                writePresentationCatalogue(catalogue)
+                workspace.didChangeWatchedFiles(watched(catalogue, FileChangeType.Created))
+                val discovered = checkNotNull(workspace.presentationFor(catalogue.toUri()))
+                assertEquals(folder.toUri(), discovered.workspace.root)
+                assertEquals(catalogue.toUri(), discovered.catalogue)
+                assertEquals(listOf(discovered), changes.mapNotNull { it.presentation })
+                assertEquals(Result.Success(discovered), workspace.currentPresentation(discovered.workspace))
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "gallery recheck before file notification: {0}")
+    @ValueSource(booleans = [false, true])
+    fun retiresADeletedPresentationCatalogueAndDiscoversItsReplacement(recheckFirst: Boolean) {
+        val folder = Files.createDirectory(sandbox.resolve("atelier")).toRealPath()
+        val catalogue = presentationCatalogue(folder)
+        writePresentationCatalogue(catalogue)
+        val changes = mutableListOf<ProjectChange>()
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project, changes::add).use { workspace ->
+                workspace.discover(folder.toUri())
+                val original = checkNotNull(workspace.presentationFor(catalogue.toUri()))
+                Files.delete(catalogue)
+                if (recheckFirst) {
+                    val removed = workspace.currentPresentation(original.workspace) as Result.Failure
+                    assertEquals("PRESENTATION_PROJECT_UNAVAILABLE", removed.diagnostics.single().code)
+                }
+                workspace.didChangeWatchedFiles(watched(catalogue, FileChangeType.Deleted))
+                assertNull(workspace.presentationFor(folder.toUri()))
+                val closed = changes.filter { it.project == null && it.presentation == null }
+                assertEquals(listOf(folder.toUri()), closed.map { it.root })
+
+                writePresentationCatalogue(catalogue)
+                workspace.didChangeWatchedFiles(watched(catalogue, FileChangeType.Created))
+                val reopened = checkNotNull(workspace.presentationFor(catalogue.toUri()))
+                assertNotEquals(original.workspace.id, reopened.workspace.id)
+                assertEquals(catalogue.toUri(), reopened.catalogue)
+                assertEquals(Result.Success(reopened), workspace.currentPresentation(reopened.workspace))
+                val stale = workspace.currentPresentation(original.workspace) as Result.Failure
+                assertEquals("workspace.revision", stale.diagnostics.single().code)
+            }
+        }
+    }
+
+    @Test
+    fun removingTheCatalogueFromAHybridWorkspaceKeepsItsSdkTargets() {
+        val folder = publishedProject(sandbox, SourceDialect.KOTLIN)
+        val catalogue = presentationCatalogue(folder)
+        writePresentationCatalogue(catalogue)
+        val source = folder.resolve("src/main/sarga/example/Main.sarga").toUri()
+        val changes = mutableListOf<ProjectChange>()
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project, changes::add).use { workspace ->
+                workspace.discover(folder.toUri())
+                val presentation = checkNotNull(workspace.presentationFor(catalogue.toUri()))
+                val original = checkNotNull(workspace.targetFor(source)).ref
+
+                Files.delete(catalogue)
+                workspace.didChangeWatchedFiles(watched(catalogue, FileChangeType.Deleted))
+                val current = checkNotNull(workspace.targetFor(source)).ref
+                assertEquals(original.workspace.id, current.workspace.id)
+                assertEquals(original.target, current.target)
+                assertTrue(workspace.requireTarget(current) is Result.Success)
+                assertNull(workspace.presentationFor(source))
+                val stale = workspace.currentPresentation(presentation.workspace) as Result.Failure
+                assertEquals("workspace.revision", stale.diagnostics.single().code)
+                assertTrue(changes.none { it.project == null && it.presentation == null })
+            }
+        }
+    }
+
+    @Test
+    fun rejectsNonlocalAndNonDirectoryWorkspaceRootsBeforeOpeningACatalogue() {
+        val folder = Files.createDirectory(sandbox.resolve("atelier")).toRealPath()
+        val catalogue = presentationCatalogue(folder)
+        writePresentationCatalogue(catalogue)
+        val changes = mutableListOf<ProjectChange>()
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project, changes::add).use { workspace ->
+                val invalid = listOf(URI.create("vscode-remote://studio/atelier"), catalogue.toUri())
+                for (root in invalid) {
+                    workspace.discover(root)
+                    val failed = workspace.openPresentation(root) as Result.Failure
+                    assertEquals("workspace.root", failed.diagnostics.single().code)
+                }
+                assertTrue(changes.isEmpty())
+                assertNull(workspace.presentationFor(catalogue.toUri()))
+
+                val opened = (workspace.openPresentation(folder.toUri()) as Result.Success).value
+                assertEquals(catalogue.toUri(), opened.catalogue)
+                assertEquals(listOf(opened), changes.mapNotNull { it.presentation })
+            }
+        }
+    }
+
+    @Test
+    fun rejectsPresentationReadsAndDiscoveryAfterDisposingTheWorkspace() {
+        val folder = Files.createDirectory(sandbox.resolve("atelier")).toRealPath()
+        val catalogue = presentationCatalogue(folder)
+        writePresentationCatalogue(catalogue)
+        val changes = mutableListOf<ProjectChange>()
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project, changes::add).use { workspace ->
+                val opened = (workspace.openPresentation(folder.toUri()) as Result.Success).value
+                assertEquals(catalogue.toUri(), opened.catalogue)
+                workspace.close()
+
+                workspace.discover(folder.toUri())
+                workspace.didChangeWatchedFiles(watched(catalogue))
+                val open = workspace.openPresentation(folder.toUri()) as Result.Failure
+                val current = workspace.currentPresentation(opened.workspace) as Result.Failure
+                assertEquals("workspace.closed", open.diagnostics.single().code)
+                assertEquals("workspace.closed", current.diagnostics.single().code)
+                assertNull(workspace.presentationFor(catalogue.toUri()))
+                assertEquals(listOf(opened), changes.mapNotNull { it.presentation })
+            }
+        }
+    }
+
+    @Test
+    fun resolvesAnExplicitPresentationFolderAliasWithoutDuplicatingTheGallery() {
+        val folder = Files.createDirectory(sandbox.resolve("atelier")).toRealPath()
+        val alias = Files.createSymbolicLink(sandbox.toRealPath().resolve("studio-alias"), folder)
+        val catalogue = presentationCatalogue(folder)
+        writePresentationCatalogue(catalogue)
+        val changes = mutableListOf<ProjectChange>()
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project, changes::add).use { workspace ->
+                val opened = workspace.openPresentation(alias.toUri()) as Result.Success
+                assertEquals(folder.toUri(), opened.value.workspace.root)
+                assertEquals(catalogue.toUri(), opened.value.catalogue)
+                assertEquals(
+                    opened.value,
+                    workspace.presentationFor(alias.resolve(folder.relativize(catalogue)).toUri()),
+                )
+                assertEquals(opened, workspace.openPresentation(folder.toUri()))
+                assertEquals(listOf(opened.value), changes.mapNotNull { it.presentation })
+            }
+        }
+    }
+
+    @Test
+    fun rejectsAnExplicitPresentationReadAfterTheCatalogueRevisionChanges() {
+        val folder = Files.createDirectory(sandbox.resolve("atelier")).toRealPath()
+        val catalogue = presentationCatalogue(folder)
+        writePresentationCatalogue(catalogue)
+        val changes = mutableListOf<ProjectChange>()
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project, changes::add).use { workspace ->
+                val original = (workspace.openPresentation(folder.toUri()) as Result.Success).value
+                Files.writeString(catalogue, Files.readString(catalogue).replace("Atelier", "Lighting Review"))
+                val stale = workspace.currentPresentation(original.workspace) as Result.Failure
+                assertEquals("workspace.revision", stale.diagnostics.single().code)
+                val updated = checkNotNull(workspace.presentationFor(catalogue.toUri()))
+                assertNotEquals(original.workspace.revision, updated.workspace.revision)
+                assertEquals(original.workspace.id, updated.workspace.id)
+                assertEquals(Result.Success(updated), workspace.currentPresentation(updated.workspace))
+                assertEquals(listOf(original, updated), changes.mapNotNull { it.presentation })
+            }
+        }
+    }
+
+    @Test
+    fun keepsSdkTargetsWhenAnExplicitGalleryRefreshFindsItsCatalogueRemoved() {
+        val folder = publishedProject(sandbox, SourceDialect.KOTLIN)
+        val catalogue = presentationCatalogue(folder)
+        writePresentationCatalogue(catalogue)
+        val source = folder.resolve("src/main/sarga/example/Main.sarga").toUri()
+        val changes = mutableListOf<ProjectChange>()
+        SargaClientComposition().use { clients ->
+            SargaWorkspaceService(clients.project, changes::add).use { workspace ->
+                val project = (workspace.open(folder.toUri()) as Result.Success).value
+                val gallery = checkNotNull(workspace.presentationFor(catalogue.toUri()))
+                val target = checkNotNull(workspace.targetFor(source))
+                Files.delete(catalogue)
+
+                val failed = workspace.currentPresentation(gallery.workspace) as Result.Failure
+                assertEquals("PRESENTATION_PROJECT_UNAVAILABLE", failed.diagnostics.single().code)
+                assertNull(workspace.presentationFor(source))
+                assertEquals(target, workspace.targetFor(source))
+                assertEquals(Result.Success(project.copy(presentation = null)), workspace.current(project.workspace))
+                assertTrue(changes.none { it.project == null && it.presentation == null })
+            }
+        }
+    }
+
+    @Test
+    fun keepsTheHybridGallerySeparateFromTheSelectedTargetAndBuildFile() {
+        val folder = publishedProject(sandbox, SourceDialect.KOTLIN)
+        val catalogue = presentationCatalogue(folder)
+        writePresentationCatalogue(catalogue)
+        val lock = Files.createDirectories(folder.resolve("gradle")).resolve("presentation.lock.json")
+        val digest = "f".repeat(64)
+        Files.writeString(
+            lock,
+            """{"schemaVersion":1,"pluginId":"aurora.dreamiverse.sarga.presentation",
+            "version":"99.2.0","manifestSha256":"$digest"}""",
+        )
+        session { server, _ ->
+            server.initialize(initialize(folder)).get(20, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+            val project = checkNotNull(server.openProject(OpenProject(folder.toUri())).get(20, TimeUnit.SECONDS).value)
+            val owner = checkNotNull(project.presentation).workspace
+            val target = project.targets.single().ref
+            val file = folder.resolve("build.gradle.kts")
+            assertTrue(Files.isRegularFile(file))
+            val folderSubject = ActionContextSubject(resource = folder.toUri())
+            val fileSubject = ActionContextSubject(resource = file.toUri())
+            val targetSubject = ActionContextSubject(target = target)
+
+            for (subject in listOf(folderSubject, fileSubject, targetSubject)) {
+                val context = ActionContextSelection(subject, project.workspace)
+                val reply = server.actionContext(context).get(20, TimeUnit.SECONDS)
+                val menu = checkNotNull(reply.value) { reply.diagnostics.joinToString { it.message } }
+                assertEquals(project.workspace, menu.scope.workspace)
+                val gallery = menu.actions.single { it.id == "storyboard.gallery" }
+                val view = gallery.candidates.single()
+                assertEquals(owner, view.workflow?.presentationWorkspace)
+                assertNull(view.target)
+                assertEquals("PRESENTATION_PIN_NOT_INSTALLED", gallery.diagnostic?.code)
+                val build = menu.actions.single { it.id == "build.target" }
+                assertEquals(listOf(target), build.candidates.map { it.target })
+                assertEquals(subject == folderSubject, menu.actions.any { it.id == "project.new" })
+            }
+
+            val oldWorkspace = project.workspace.copy(revision = project.workspace.revision - 1)
+            val stale =
+                server
+                    .actionContext(
+                        ActionContextSelection(targetSubject, oldWorkspace),
+                    ).get(20, TimeUnit.SECONDS)
+            assertNull(stale.value)
+            assertEquals("actions.workspace-stale", stale.diagnostics.single().code)
+            val wrongFilter = server.projectStoryboards(ProjectViewQuery(owner, target)).get(20, TimeUnit.SECONDS)
+            assertNull(wrongFilter.value)
+            assertEquals("project.view-filter", wrongFilter.diagnostics.single().code)
+            assertEquals(digest, checkNotNull(project.presentation?.installation).manifestDigest)
         }
     }
 
@@ -571,7 +826,7 @@ class WorkspaceDiscoveryLanguageServerIntegrationTest {
 
             val item = TextDocumentItem(rehearsalSource.toUri().toString(), "sarga-kotlin", 1, text)
             server.textDocumentService.didOpen(DidOpenTextDocumentParams(item))
-            val openedSource = editor.diagnostics.next()
+            val openedSource = editor.diagnostics.next(COLD_ANALYSIS_TIMEOUT_SECONDS)
             assertEquals(item.uri, openedSource.uri)
             assertEquals(item.version, openedSource.version)
             assertTrue(openedSource.diagnostics.none { it.severity == DiagnosticSeverity.Error }) {
@@ -606,6 +861,13 @@ class WorkspaceDiscoveryLanguageServerIntegrationTest {
             """.trimIndent(),
         )
         return project
+    }
+
+    private fun presentationCatalogue(root: Path): Path =
+        Files.createDirectories(root.resolve("src/main/storyboards")).resolve("library.yaml")
+
+    private fun writePresentationCatalogue(catalogue: Path) {
+        Files.writeString(catalogue, "schemaVersion: 2\nlibrary: {id: atelier, title: Atelier}\nboards: []\n")
     }
 
     private fun watched(

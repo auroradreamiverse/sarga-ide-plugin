@@ -11,12 +11,14 @@ archunit = "1.4.2"
 spotbugs = "4.10.5"
 findsecbugs = "1.14.0"
 jackson = "2.21.8"
+bouncycastle-openpgp = "1.87"
 
 [libraries]
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
 kotlin-compiler-embeddable = { module = "org.jetbrains.kotlin:kotlin-compiler-embeddable", version.ref = "kotlin" }
 jackson-bom = { module = "com.fasterxml.jackson:jackson-bom", version.ref = "jackson" }
 jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson" }
+bouncycastle-openpgp = { module = "org.bouncycastle:bcpg-jdk18on", version.ref = "bouncycastle-openpgp" }
 tm4e-core = { module = "org.eclipse:org.eclipse.tm4e.core", version = "0.18.0.202608200919" }
 gson = { module = "com.google.code.gson:gson", version = "2.13.1" }
 lsp4j = { module = "org.eclipse.lsp4j:org.eclipse.lsp4j", version = "1.0.0" }

@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.service.creative.storyboards
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Duration
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimelineItem
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardClock
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
@@ -48,6 +49,15 @@ internal class ShotSelection {
         }
     }
 
+    fun atTick(board: StoryboardView, entries: List<PresentationTimelineItem.Entry>, tick: Long): Result<StoryboardShot> {
+        val matches = entries.filter { tick in it.range }
+        return when (matches.size) {
+            0 -> storyboardFailure("storyboard.time", "No shot occupies this position in the selected timeline.")
+            1 -> select(board, matches.single().entryId)
+            else -> storyboardFailure("storyboard.time-ambiguous", "Choose a shot from the overlapping timeline entries.")
+        }
+    }
+
     private fun hasTimeline(
         board: StoryboardView,
         clock: StoryboardClock?,
@@ -73,11 +83,15 @@ internal class ShotSelection {
         clock: StoryboardClock,
         time: Duration,
     ): List<StoryboardShot> {
+        val tick = tick(clock, time)
+        return board.shots.filter { shot -> tick != null && shot.resolvedRange?.contains(tick) == true }
+    }
+
+    fun tick(clock: StoryboardClock, time: Duration): Long? {
         val rate = clock.ticksPerSecond.toBigInteger()
         val seconds = time.seconds.toBigInteger() * rate
         val subsecond = time.nano.toBigInteger() * rate / NANOS_PER_SECOND.toBigInteger()
-        val tick = runCatching { (clock.originTick.toBigInteger() + seconds + subsecond).longValueExact() }.getOrNull()
-        return board.shots.filter { shot -> tick != null && shot.resolvedRange?.contains(tick) == true }
+        return runCatching { (clock.originTick.toBigInteger() + seconds + subsecond).longValueExact() }.getOrNull()
     }
 }
 

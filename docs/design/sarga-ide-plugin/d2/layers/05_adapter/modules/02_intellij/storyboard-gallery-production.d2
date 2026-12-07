@@ -1,69 +1,29 @@
-# Storyboard gallery and production
 vars: {d2-config: {layout-engine: elk; pad: 26}}
 style.fill: "#f8faff"
 direction: down
-
-menu: "SargaWorkflowAction and SargaContextMenu\nStoryboardSourceAction" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
-  "+ dispatchContextual(project, selection, action, scope, choice)": ""
-  "+ actionPerformed(event)": ""
+classes: {
+  internal: {style: {fill: "#dce8ff"; stroke: "#435d77"; border-radius: 12; font-size: 15}}
+  presentation: {style: {fill: "#d4f1e7"; stroke: "#45836c"; border-radius: 12; font-size: 15}}
+  native: {style: {fill: "#f0e9fb"; stroke: "#805ba4"; border-radius: 12; font-size: 15}}
 }
 
-boards: "IntellijStoryboards" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
-  "+ gallery(workspace, target?, source?, digest?)": ""
-  "+ authored(file)": ""
-  "+ open(ref, shotId?, expectedRevision?)": ""
-  "+ contextual(action, scope, choice)": ""
-  "+ chooseProduction(board, shotId)": ""
-  "+ reviewProduction(choice)": ""
-  "- produce(board, shot, action)": ""
-  "- results(board, shotId)": ""
-}
-
-origin: "IntellijStoryboardOrigin" {
-  shape: class
-  style: {fill: "#dce8ff"; stroke: "#435d77"; font-color: "#14283e"}
-  "+ reference, revision, shotId": ""
-}
-
-views: "IntellijEvidenceViews" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
-  "+ storyboard(title, outline, initial?)": ""
-  "- storyboardThumbnail(ref)": ""
-}
-
-panel: "IntellijStoryboardPanel and IntellijStoryboardItem" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
-  "+ label, details, cover, children, actions": ""
-  "- updateSelection()": ""
-  "- treeNode(item)": ""
-}
-
-results: "IntellijScopedResults" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
-  "+ projectReceipts(workspace)": ""
-  "+ present(title, receipts, notes, openLogs?)": ""
-}
-
-server: "SargaWorkflowServer" {
-  shape: class
-  style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"}
-  "+ projectStoryboards(query)": ""
-  "+ storyboard(ref)": ""
-  "+ storyboardActions(query)": ""
-  "+ produceBoard(request)": ""
-  "+ shotPreview(selection)": ""
-}
-
-menu -> boards: "opens project, source or shot"
-boards -> origin: "keeps entry attribution"
-boards -> views: "presents ordered outline"
-views -> panel: "displays local verified cover"
-boards -> server: "reads and runs exact selections"
-boards -> results: "reopens retained outputs"
+actions: "IntellijStoryboards · IntellijPresentationGallery\nWorkspace gallery and exact board or entry" {class: internal}
+startup: "IntellijPresentationActivation\nTrusted project startup and gallery entry" {class: internal}
+provision: "IntellijPresentationProvisioner\nExact project pin and local store" {class: internal}
+bundle: "IntellijPresentationBundle\nDetached signature and payload hashes" {class: internal}
+staging: "IntellijPresentationBundleStager\nVerified macOS ARM64 ZIP input" {class: internal}
+gallery: "IntellijStoryboardPanel · IntellijStoryboardItem\nOne workspace catalogue and exact entry" {class: internal}
+server: "Shared language server\nCurrent workspace and Presentation provider" {class: presentation}
+results: "IntellijStoryboardOrigin · IntellijScopedResults\nSource board, entry and issuing receipt" {class: internal}
+export: "Presentation export\nReviewed timeline, settings and destination" {class: presentation}
+native: "Linked SDK output\nOwning target, receipt ID and digest" {class: native}
+startup -> provision: "Select release"
+staging -> bundle: "Verify input"
+provision -> bundle: "Verify release"
+provision -> actions: "Gallery ready"
+actions -> server: "Request catalogue or exact board"
+server -> gallery: "Return current records"
+gallery -> export: "Review export"
+gallery -> native: "Open linked SDK receipt"
+export -> results: "Presentation receipt"
+native -> results: "SDK receipt"

@@ -12,6 +12,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ComparisonView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
@@ -39,6 +40,12 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportReview
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationReceiptRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimeline
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
@@ -57,6 +64,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptOutput
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
@@ -108,6 +117,7 @@ import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import org.eclipse.lsp4j.jsonrpc.services.JsonRequest
 import org.eclipse.lsp4j.services.LanguageServer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -123,6 +133,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
@@ -255,6 +266,246 @@ class LanguageServerIntegrationTest {
             server.initialized(InitializedParams())
             protocolFailure(ResponseErrorCode.InvalidRequest, server.currentProject(reopened.workspace))
         }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
+    fun refusesWorkflowCommandsFromThePreviousTargetAfterReopeningTheSameProject() {
+        val project = scaffoldAuthoringProject(root).toRealPath()
+        Files.writeString(
+            project.resolve("sarga.project.json"),
+            """
+            {"schemaVersion":1,"projects":[{"projectPath":":","directory":""}],
+             "targets":[{"id":":main","kind":"MODEL","providerClass":"example.MainModel",
+                         "sourceRoots":[{"id":"main","sargaRoot":"src/main/sarga","kotlinRoot":"src/main/kotlin"}]}]}
+            """.trimIndent(),
+        )
+        val folder = WorkspaceFolder(project.toUri().toASCIIString(), "studio")
+        val buildDirectory = project.resolve("build")
+        session { server, editor ->
+            protocolReply(server.initialize(initialize(project)))
+            server.initialized(InitializedParams())
+            val original = checkNotNull(editor.changes.next().project)
+            val target = original.targets.single().ref
+            server.workspaceService.didChangeWorkspaceFolders(
+                DidChangeWorkspaceFoldersParams(WorkspaceFoldersChangeEvent(emptyList(), listOf(folder))),
+            )
+            assertNull(editor.changes.next().project)
+            server.workspaceService.didChangeWorkspaceFolders(
+                DidChangeWorkspaceFoldersParams(WorkspaceFoldersChangeEvent(listOf(folder), emptyList())),
+            )
+            val reopened = checkNotNull(editor.changes.next().project)
+            assertNotEquals(target.workspace.id, reopened.workspace.id)
+            assertEquals(
+                target.target,
+                reopened.targets
+                    .single()
+                    .ref.target,
+            )
+
+            val archive =
+                ArtefactRef(
+                    buildDirectory.resolve("preview.jar").toUri(),
+                    "sarga-plan-archive",
+                    "a".repeat(64),
+                    target,
+                    null,
+                    null,
+                    "reviewed-preview",
+                )
+            assertStaleExecutionRequests(server, archive)
+            assertStaleCreativeAndVerificationRequests(server, archive)
+            assertUnownedRequests(server, archive)
+            assertTrue(editor.progress.isEmpty())
+            assertFalse(Files.exists(buildDirectory))
+            assertEquals(reopened, protocolReply(server.currentProject(reopened.workspace)).value)
+        }
+    }
+
+    private fun assertStaleExecutionRequests(
+        server: TestServer,
+        archive: ArtefactRef,
+    ) {
+        val target = checkNotNull(archive.target)
+        val approval = ActionGrant(target.workspace, "run", true, target.graphFingerprint, "Review main")
+        val launch =
+            LaunchRequest(
+                target,
+                archive,
+                "local",
+                "main",
+                ":preview",
+                null,
+                emptyList(),
+                listOf("main"),
+                false,
+                approval,
+            )
+        val build =
+            BuildRequest(target, "main", "main", "jvm", "any", null, "compile", approval.copy(action = "compile"))
+        val run = RunRef("preview", archive, "local", "main", "recorded-process")
+        val trace = archive.copy(format = "sarga-unreal-insights", receiptId = "reviewed-trace")
+        val inspection = InspectionQuery(run, null, null, setOf("process"), null)
+        val runtimeCapture = RuntimeCapture(run, trace, null, null, "local", emptyMap(), "trace")
+        val debug = DebugRequest(run, null, archive.identity, approval)
+        val debugStack = DebugCommand(run, "stack", null, null, null, 1, "reviewed-debug")
+        val debugSession = DebugSessionRef(run, "reviewed-debug")
+        val buildAndRun = BuildRunRequest(build, launch)
+        val capture = CaptureRequest(inspection, "trace", null, approval)
+        val debugLaunch = DebugLaunchSelection(buildAndRun, "main")
+        assertStaleWorkflowReplies(
+            listOf(
+                "build actions" to server.buildActions(target),
+                "destination build actions" to server.destinationBuildActions(DestinationBuildQuery(target, "local")),
+                "legacy destinations" to server.destinations(target),
+                "destination options" to server.destinationOptions(RunDestinationQuery(target)),
+                "build validation" to server.validateBuild(build),
+                "stop run" to server.stopRun(run),
+                "debug command" to server.debugCommand(debugStack),
+                "detach debugger" to server.detachDebug(run),
+                "runtime inspection" to server.inspectRuntime(inspection),
+                "runtime comparison" to server.compareCaptures(Comparison(runtimeCapture, runtimeCapture)),
+                "native runtime tool" to server.openRuntimeTool(RuntimeToolSelection(run, "trace", approval)),
+                "saved Insights" to server.openSavedInsights(Confirmed(trace, approval)),
+                "build" to server.build(WorkflowRequest(build, "stale-build")),
+                "build and run" to server.buildAndRun(WorkflowRequest(buildAndRun, "stale-build-run")),
+                "run existing" to server.runExisting(WorkflowRequest(launch, "stale-run")),
+                "rerun" to server.rerun(WorkflowRequest(Confirmed(run, approval), "stale-rerun")),
+                "launch debugger" to server.launchDebug(WorkflowRequest(debugLaunch, "stale-debug-launch")),
+                "attach debugger" to server.attachDebug(WorkflowRequest(debug, "stale-debug")),
+                "observe debugger" to server.observeDebug(WorkflowRequest(debugSession, "stale-observe")),
+                "capture runtime" to server.captureRuntime(WorkflowRequest(capture)),
+            ),
+        )
+    }
+
+    private fun assertStaleCreativeAndVerificationRequests(
+        server: TestServer,
+        archive: ArtefactRef,
+    ) {
+        val target = checkNotNull(archive.target)
+        val approval = ActionGrant(target.workspace, "review", true, target.graphFingerprint, "Review saved preview")
+        val scene = archive.copy(format = "sarga.blender.native-asset-bundle", receiptId = "reviewed-scene")
+        val media = MediaRequest(target, scene, null, 0, 0, null, approval)
+        val asset = AssetView(scene, emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+        val view =
+            MediaView(
+                scene,
+                scene.uri,
+                "image",
+                CapabilitySet(emptySet(), emptyMap(), "earlier"),
+                null,
+                null,
+                emptyList(),
+                emptyList(),
+            )
+        val board = archive.copy(format = "storyboard", receiptId = "reviewed-board")
+        val preview =
+            StoryboardAction(
+                "preview",
+                "reviewed-action",
+                board.identity,
+                "opening",
+                "local",
+                target.target,
+                emptyList(),
+            )
+        val pipelineUri = Path.of(target.workspace.root).resolve("preview.yaml").toUri()
+        val pipeline =
+            PipelineRequest(
+                target,
+                archive.copy(format = "yaml", receiptId = null, uri = pipelineUri),
+                null,
+                emptyList(),
+                null,
+                approval,
+            )
+        val test = TestCaseRef("preview-smoke", "preview", target, listOf("main"), null)
+        val cases = TestRunRequest(listOf(test), archive, emptyList(), approval)
+        val conversion = AssetConversion(scene, target, "preview", null, approval)
+        assertStaleWorkflowReplies(
+            listOf(
+                "open receipt" to server.openArtefact(archive),
+                "project receipt" to server.projectArtefact(ArtefactProjectionQuery(archive, "types", limit = 1)),
+                "asset comparison" to server.compareAssets(Comparison(asset, asset)),
+                "asset search" to server.assets(AssetQuery(target, "preview", null, null, null)),
+                "pipeline graph" to server.pipelineGraph(pipeline),
+                "media preview" to server.previewMedia(media),
+                "media seek" to server.seek(MediaTime(view, Duration.ZERO)),
+                "media comparison" to server.compareMedia(Comparison(view, view)),
+                "list storyboards" to server.storyboards(BoardList(target)),
+                "open a storyboard" to server.storyboard(board),
+                "open a storyboard shot" to server.shot(ShotSelection(board, "opening")),
+                "resolve a storyboard position" to server.shotAt(BoardTime(board, Duration.ZERO)),
+                "preview a storyboard shot" to server.shotPreview(ShotPreview(board, "opening", Duration.ZERO)),
+                "list storyboard actions" to server.storyboardActions(StoryboardActionQuery(board, "opening")),
+                "open a native asset" to server.openNative(Confirmed(scene, approval)),
+                "test catalogue" to server.tests(target),
+                "test build catalogue" to server.testBuildChoices(TestBuildSelection(target, archive)),
+                "compare tests" to server.compareTests(ResultComparison(archive, archive, "test")),
+                "pipeline run" to server.runPipeline(WorkflowRequest(pipeline, "stale-pipeline")),
+                "asset conversion" to server.convertAsset(WorkflowRequest(conversion)),
+                "render media" to server.renderMedia(WorkflowRequest(media, "stale-render")),
+                "reviewed storyboard production" to
+                    server.produceStoryboard(
+                        WorkflowRequest(StoryboardProductionRequest(board, preview, approval), "stale-storyboard"),
+                    ),
+                "storyboard run" to
+                    server.runStoryboard(WorkflowRequest(Confirmed(board, approval), "stale-board-run")),
+                "run project tests" to server.runTests(WorkflowRequest(cases, "stale-tests")),
+            ),
+        )
+    }
+
+    private fun assertStaleWorkflowReplies(replies: List<Pair<String, CompletableFuture<out WorkflowReply<*>>>>) {
+        for ((action, response) in replies) {
+            val denied = protocolReply(response)
+            assertEquals("workspace.revision", denied.diagnostics.single().code, action)
+            assertNull(denied.value, action)
+            assertNull(denied.operationId, action)
+        }
+    }
+
+    private fun assertUnownedRequests(
+        server: TestServer,
+        archive: ArtefactRef,
+    ) {
+        val target = checkNotNull(archive.target)
+        val detached = archive.copy(target = null)
+        val grant = ActionGrant(target.workspace, "run", true, target.graphFingerprint, "Review main")
+        val run = RunRef("preview", detached, "local", "main", "recorded-process")
+        val board = detached.copy(format = "storyboard")
+        val action =
+            StoryboardAction(
+                "preview",
+                "reviewed-action",
+                board.identity,
+                "opening",
+                "local",
+                target.target,
+                emptyList(),
+            )
+        val production = StoryboardProductionRequest(board, action, grant)
+        val testRun = TestRunRequest(emptyList(), detached, emptyList(), grant)
+        val replies =
+            listOf(
+                "run again" to server.rerun(WorkflowRequest(Confirmed(run, grant), "unowned-run")),
+                "stop run" to server.stopRun(run),
+                "run board" to server.runStoryboard(WorkflowRequest(Confirmed(board, grant), "unowned-board")),
+                "produce board" to server.produceStoryboard(WorkflowRequest(production)),
+                "run tests" to server.runTests(WorkflowRequest(testRun)),
+                "retained tests" to server.retainedTests(detached),
+            )
+        for ((request, response) in replies) {
+            val denied = protocolReply(response)
+            assertEquals("workspace.target", denied.diagnostics.single().code, request)
+            assertNull(denied.value, request)
+            assertNull(denied.operationId, request)
+        }
+        val subject = ActionContextSubject(workflow = ActionWorkflowSelection(run = run))
+        val menu = protocolReply(server.actionContext(ActionContextSelection(subject)))
+        assertNull(menu.value)
+        assertEquals("actions.workflow", menu.diagnostics.single().code)
     }
 
     @Test
@@ -550,9 +801,12 @@ private fun connect(
 }
 
 private const val PROTOCOL_UPDATE_TIMEOUT_SECONDS = 20L
+internal const val COLD_ANALYSIS_TIMEOUT_SECONDS = 60L
 
-internal fun <T> LinkedBlockingQueue<T>.next(): T =
-    checkNotNull(poll(PROTOCOL_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) { "No protocol update arrived." }
+internal fun <T> LinkedBlockingQueue<T>.next(timeoutSeconds: Long = PROTOCOL_UPDATE_TIMEOUT_SECONDS): T =
+    checkNotNull(poll(timeoutSeconds, TimeUnit.SECONDS)) {
+        "No protocol update arrived within $timeoutSeconds seconds."
+    }
 
 internal interface TestServer :
     LanguageServer,
@@ -706,6 +960,32 @@ internal interface StandalonePipelineRequests {
 }
 
 internal interface StoryboardPreviewRequests {
+    @JsonRequest("sarga/project/openPresentation")
+    fun openPresentationProject(request: OpenProject): CompletableFuture<WorkflowReply<aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot>>
+
+    @JsonRequest("sarga/storyboards/board")
+    fun presentationBoard(ref: aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef): CompletableFuture<WorkflowReply<StoryboardView>>
+
+    @JsonRequest("sarga/storyboards/presentation")
+    fun presentationView(request: PresentationBoardViewQuery): CompletableFuture<WorkflowReply<aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationViewRef>>
+
+    @JsonRequest("sarga/storyboards/playback")
+    fun presentationPlayback(request: PresentationPlaybackWire): CompletableFuture<WorkflowReply<aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackSnapshot>>
+
+    @JsonRequest("sarga/storyboards/timeline")
+    fun presentationTimeline(query: PresentationTimelineQuery): CompletableFuture<WorkflowReply<PresentationTimeline>>
+
+    @JsonRequest("sarga/storyboards/exportPlan")
+    fun presentationExportPlan(selection: PresentationExportSelection): CompletableFuture<WorkflowReply<PresentationExportPlan>>
+
+    @JsonRequest("sarga/storyboards/export")
+    fun presentationExport(
+        request: WorkflowRequest<PresentationExportReview>,
+    ): CompletableFuture<WorkflowReply<PresentationReceiptRef>>
+
+    @JsonRequest("sarga/storyboards/receipt")
+    fun storyboardReceipt(query: StoryboardReceiptQuery): CompletableFuture<WorkflowReply<StoryboardReceiptOutput>>
+
     @JsonRequest("sarga/storyboards/project")
     fun projectStoryboards(query: ProjectViewQuery): CompletableFuture<WorkflowReply<ProjectViewPage<StoryboardView>>>
 

@@ -1,6 +1,8 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetInputReceipt
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
@@ -9,12 +11,17 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeAssetRecipe
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineNode
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineProducer
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSlot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineStageDetails
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
@@ -101,6 +108,43 @@ internal class IntellijAssetRecipeSelectionReplyTest : IntellijNativeReplyTestCa
             val details = evidenceText(window, "Converted Asset")
             assertTrue(details.contains(packageRef.uri.toString()))
             assertTrue(details.contains(packageRef.identity))
+        }
+
+    fun testGenericConversionDoesNotInventNativeProjectOrPackageInputs() =
+        withEvidenceWindow { window ->
+            val converted =
+                ref.copy(
+                    format = "gltf",
+                    uri = workspace.root.resolve("products/beacon.gltf"),
+                    receiptId = "beacon-gltf",
+                )
+            val conversion =
+                main.copy(
+                    id = "convert-beacon",
+                    action = "convert",
+                    profile = "gltf-export",
+                    destination = "scene-review",
+                    outputs = listOf(PipelineSlot("model", "gltf", 1, "file", null)),
+                    native = null,
+                )
+            asset(published.copy(recipes = listOf(conversion)))
+            nativeReply("convert", published.copy(asset = converted)) { payload ->
+                val request = decode<WorkflowInput<AssetConversion>>(payload).input
+                assertEquals(ref, request.source)
+                assertEquals(target, request.target)
+                assertEquals(conversion, request.reviewedRecipe)
+                assertNull(request.destination)
+            }
+            withReview({ note ->
+                assertTrue(note.contains("convert-beacon · recipe-r9"))
+                assertTrue(note.contains("Output · model · gltf@1 · file"))
+                assertFalse(note.contains("Unreal project"))
+                Messages.YES
+            }) {
+                interact { controls.contextual(IntellijCreativeAction.ASSET_CONVERT, choice(conversion)) }
+            }
+
+            assertTrue(evidenceText(window, "Converted Asset").contains(converted.uri.toString()))
         }
 
     fun testReimportReviewShowsThePriorReceiptInAdditionToSourceProjectSettingsAndDestination() {
@@ -313,6 +357,96 @@ internal class IntellijAssetRecipeSelectionReplyTest : IntellijNativeReplyTestCa
                 }
             assertEquals("The selected receipt has no current Unreal import or reimport stage.", outcome)
             assertTrue(evidenceText(window, "Sarga Asset").contains(ref.identity))
+        }
+
+    fun testLinkedAssetStageBindsTheExactReceiptAndUsesTheReviewedGraphRevision() =
+        withEvidenceWindow { window ->
+            val linked =
+                published.copy(
+                    metadata =
+                        published.metadata +
+                            mapOf(
+                                "pipelineRef" to ":course-assets",
+                                "workflowOutputId" to "asset",
+                                "workflowGraphRevision" to "graph-r9",
+                                "stageId" to "mesh",
+                                "formatVersion" to "2",
+                            ),
+                )
+            val definition = ref.copy(format = "pipeline", receiptId = null, identity = "course-pipeline")
+            val registration =
+                PipelineEntry(":course-assets", "Course Assets", "1", "project", true, definition, "pipeline-r9")
+            val binding = PipelineSlot("asset", "fbx", 2, "file", PipelineProducer("stage", "mesh", "asset"))
+            val stage =
+                PipelineNode(
+                    "import-beacon",
+                    "Import Beacon",
+                    mapOf("asset" to "fbx"),
+                    mapOf("content" to "unreal.asset"),
+                    null,
+                    null,
+                    sdkStage =
+                        PipelineStageDetails(
+                            ":import-beacon",
+                            "sarga.unreal.asset-import",
+                            1,
+                            "sarga.unreal",
+                            "unreal-editor",
+                            1,
+                            "unreal-mac",
+                            "course",
+                            listOf(binding),
+                            listOf(PipelineSlot("content", "unreal.asset", 1, "file", null)),
+                            null,
+                        ),
+                )
+            val graph = PipelineGraph(definition, "graph-r9", listOf(stage), emptyList(), inputRevision = "inputs-r9")
+            standaloneAsset(linked)
+            nativeReply("pipelines", Page(listOf(registration), null, "pipeline-r9")) {
+                assertEquals(registration.id, decode<PipelineQuery>(it).term)
+            }
+            nativeReply("pipelineGraph", graph) {
+                val request = decode<PipelineRequest>(it)
+                assertEquals(registration, request.registration)
+                assertNull(request.stageId)
+            }
+            select("Unreal Asset Stage") { labels ->
+                assertEquals(listOf("Import · Import Beacon"), labels)
+                labels.single()
+            }
+            val other = ref.copy(receiptId = "another-beacon", identity = "another-digest")
+            val evidence =
+                listOf(other, ref).map {
+                    ArtefactView(it, linked.metadata, emptyList(), emptyList(), null, false, emptyList())
+                }
+            nativeReply("artefacts", Page(evidence, null, "assets-r9")) {
+                assertEquals(ArtefactQuery(target, null, null, null), decode<ArtefactQuery>(it))
+            }
+            nativeReply(
+                "runPipeline",
+                PipelineRun(graph, definition, mapOf(stage.id to OperationPhase.REUSED), emptyList(), emptyList()),
+            ) {
+                val request = decode<WorkflowInput<PipelineRequest>>(it).input
+                assertEquals(stage.id, request.stageId)
+                assertEquals(graph.revision, request.graphRevision)
+                assertEquals(mapOf("asset" to ref), request.inputBindings)
+                assertEquals("pipeline.stage", request.grant?.action)
+            }
+
+            withSearch("Beacon") {
+                withReview({ prompt ->
+                    if (prompt.startsWith("Run ")) {
+                        assertTrue(prompt.contains("Import · Import Beacon at graph-r9"))
+                        assertTrue(prompt.contains("asset · beacon-fbx · beacon-digest"))
+                        assertFalse(prompt.contains("another-beacon"))
+                    }
+                    Messages.YES
+                }) {
+                    interact { controls.asset(null, convert = true) }
+                }
+            }
+
+            assertTrue(evidenceText(window, "Pipeline Evidence").lineSequence().any { it == "import-beacon  REUSED" })
         }
 
     fun testStandaloneNativeAssetCanDeclineWorkflowDiscoveryWithoutFallingBackToConversion() =

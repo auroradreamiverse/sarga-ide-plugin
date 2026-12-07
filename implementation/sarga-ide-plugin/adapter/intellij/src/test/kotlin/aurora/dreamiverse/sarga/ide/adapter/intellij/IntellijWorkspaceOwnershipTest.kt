@@ -12,6 +12,9 @@ import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.LightVirtualFile
 import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertNotEquals
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
@@ -120,29 +123,58 @@ internal class IntellijWorkspaceOwnershipTest : IntellijSdkPlatformTestCase() {
     fun testRemovingAContentRootDropsItsSnapshotAndItsLateServerNotifications() =
         withRoots { fixture ->
             val nested = requireFile(fixture.nested)
+            val source = requireFile(fixture.nestedFile)
+            publishDeclarations(fixture.nested, SourceDialect.JAVA)
             adapter.observeProjectRoots()
             UIUtil.dispatchAllInvocationEvents()
             ModuleRootModificationUtil.addContentRoot(module, nested)
-            UIUtil.dispatchAllInvocationEvents()
+            awaitDiscovery { adapter.dialect(source) == SourceDialect.JAVA }
+            val published = checkNotNull(adapter.projectFor(source)?.project)
+            assertEquals(fixture.nested.toUri(), published.workspace.root)
             assertTrue(adapter.descriptor().workspaceRoots.contains(fixture.nested))
-            adapter.projectChanged(
-                ProjectChange(fixture.nestedModel.workspace.root, fixture.nestedModel, false),
-                fromLanguageServer = true,
-            )
-            UIUtil.dispatchAllInvocationEvents()
-            assertEquals(fixture.nestedModel, adapter.projectFor(requireFile(fixture.nestedFile))?.project)
-            ModuleRootModificationUtil.updateModel(module) { model ->
-                model.contentEntries.firstOrNull { it.file == nested }?.let(model::removeContentEntry)
-            }
-            UIUtil.dispatchAllInvocationEvents()
+
+            dropContentRoot(nested)
+            awaitDiscovery { adapter.projectFor(source) == null }
             assertFalse(adapter.descriptor().workspaceRoots.contains(fixture.nested))
-            assertNull(adapter.projectFor(requireFile(fixture.nestedFile)))
             adapter.projectChanged(
-                ProjectChange(fixture.nestedModel.workspace.root, fixture.nestedModel, false),
+                ProjectChange(published.workspace.root, published, false),
                 fromLanguageServer = true,
             )
             UIUtil.dispatchAllInvocationEvents()
-            assertNull(adapter.projectFor(requireFile(fixture.nestedFile)))
+            assertNull(adapter.projectFor(source))
+        }
+
+    fun testRemovingAStandalonePresentationRootNotifiesTheProjectInventory() =
+        withRoots { fixture ->
+            val nested = requireFile(fixture.nested)
+            val catalogue =
+                Files
+                    .createDirectories(
+                        fixture.nested.resolve("src/main/storyboards"),
+                    ).resolve("library.yaml")
+            Files.writeString(catalogue, "schemaVersion: 2\nlibrary: {id: courtyard, title: Courtyard}\nboards: []\n")
+            val file = requireFile(catalogue)
+            val events = mutableListOf<URI>()
+            project.messageBus.connect(testRootDisposable).subscribe(
+                IntellijInventoryListener.TOPIC,
+                object : IntellijInventoryListener {
+                    override fun projectChanged(root: URI) {
+                        events.add(root)
+                    }
+                },
+            )
+            adapter.observeProjectRoots()
+            UIUtil.dispatchAllInvocationEvents()
+            ModuleRootModificationUtil.addContentRoot(module, nested)
+            awaitDiscovery { adapter.projectFor(file)?.presentation?.catalogue == catalogue.toUri() }
+            val snapshot = checkNotNull(adapter.projectFor(file)?.presentation)
+            val before = events.count { it == snapshot.workspace.root }
+
+            dropContentRoot(nested)
+            awaitDiscovery { adapter.projectFor(file) == null }
+            UIUtil.dispatchAllInvocationEvents()
+
+            assertEquals(before + 1, events.count { it == snapshot.workspace.root })
         }
 
     fun testRemovingANestedContentRootKeepsThePublishedProjectUnderItsEnclosingRoot() =
@@ -180,26 +212,29 @@ internal class IntellijWorkspaceOwnershipTest : IntellijSdkPlatformTestCase() {
         withRoots { fixture ->
             val nested = requireFile(fixture.nested)
             val file = requireFile(fixture.nestedFile)
+            publishDeclarations(fixture.nested, SourceDialect.JAVA)
             adapter.observeProjectRoots()
             adapter.observeProjectRoots()
             UIUtil.dispatchAllInvocationEvents()
             ModuleRootModificationUtil.addContentRoot(module, nested)
-            UIUtil.dispatchAllInvocationEvents()
-            publish(fixture.nestedModel)
+            awaitDiscovery { adapter.dialect(file) == SourceDialect.JAVA }
+            val snapshot = checkNotNull(adapter.projectFor(file)?.project)
             val events = mutableListOf<URI>()
             project.messageBus.connect(testRootDisposable).subscribe(
                 IntellijInventoryListener.TOPIC,
                 object : IntellijInventoryListener {
                     override fun projectChanged(root: URI) {
-                        if (root == fixture.nestedModel.workspace.root) events += root
+                        if (root == snapshot.workspace.root) events += root
                     }
                 },
             )
+
             dropContentRoot(nested)
+            awaitDiscovery { adapter.projectFor(file) == null }
+            adapter.retainProjectAfterDiscoveryFailure(snapshot)
             UIUtil.dispatchAllInvocationEvents()
-            adapter.retainProjectAfterDiscoveryFailure(fixture.nestedModel)
-            UIUtil.dispatchAllInvocationEvents()
-            assertEquals(listOf(fixture.nestedModel.workspace.root), events)
+
+            assertEquals(listOf(snapshot.workspace.root), events)
             assertNull(adapter.projectFor(file))
         }
 
@@ -207,25 +242,26 @@ internal class IntellijWorkspaceOwnershipTest : IntellijSdkPlatformTestCase() {
         withRoots { fixture ->
             val folder = requireFile(fixture.nested)
             val source = requireFile(fixture.nestedFile)
+            publishDeclarations(fixture.nested, SourceDialect.JAVA)
             adapter.observeProjectRoots()
             UIUtil.dispatchAllInvocationEvents()
             ModuleRootModificationUtil.addContentRoot(module, folder)
-            UIUtil.dispatchAllInvocationEvents()
-            publish(fixture.nestedModel)
+            awaitDiscovery { adapter.dialect(source) == SourceDialect.JAVA }
+            val previous = checkNotNull(adapter.projectFor(source)?.project)
+
             dropContentRoot(folder)
+            awaitDiscovery { adapter.projectFor(source) == null }
+            adapter.projectChanged(ProjectChange(previous.workspace.root, previous, false), fromLanguageServer = true)
             UIUtil.dispatchAllInvocationEvents()
             assertNull(adapter.projectFor(source))
+
+            publishDeclarations(fixture.nested, SourceDialect.KOTLIN)
             ModuleRootModificationUtil.addContentRoot(module, folder)
-            UIUtil.dispatchAllInvocationEvents()
-            val current =
-                fixture.nestedModel.copy(
-                    workspace = fixture.nestedModel.workspace.copy(revision = 8),
-                    dialect = SourceDialect.KOTLIN,
-                )
-            adapter.projectChanged(ProjectChange(current.workspace.root, current, false), fromLanguageServer = true)
-            UIUtil.dispatchAllInvocationEvents()
-            assertEquals(current, adapter.projectFor(source)?.project)
-            assertEquals(SourceDialect.KOTLIN, adapter.dialect(source))
+            awaitDiscovery { adapter.dialect(source) == SourceDialect.KOTLIN }
+
+            val current = checkNotNull(adapter.projectFor(source)?.project)
+            assertEquals(previous.workspace.root, current.workspace.root)
+            assertNotEquals(previous.workspace.id, current.workspace.id)
         }
 
     fun testDisposedAdapterDropsItsOwnerMapAndDoesNotReuseItsSelectedProject() =
@@ -255,6 +291,32 @@ internal class IntellijWorkspaceOwnershipTest : IntellijSdkPlatformTestCase() {
             )
             assertEquals(listOf(uncategorized.toString(), fixture.nested.fileName.toString()), folders.map { it.name })
         }
+
+    private fun awaitDiscovery(ready: () -> Boolean) {
+        interact(20_000) {
+            withTimeout(15_000) {
+                while (!ready()) delay(25)
+            }
+        }
+    }
+
+    private fun publishDeclarations(
+        root: Path,
+        dialect: SourceDialect,
+    ) {
+        Files.writeString(root.resolve("gradle.properties"), "sarga.dialect=${dialect.id}\n")
+        Files.writeString(
+            root.resolve("sarga.project.json"),
+            """
+            {
+              "schemaVersion": 1,
+              "dialect": "${dialect.id}",
+              "projects": [{"projectPath":":","directory":""}],
+              "targets": []
+            }
+            """.trimIndent(),
+        )
+    }
 
     private fun dropContentRoot(file: VirtualFile) {
         ModuleRootModificationUtil.updateModel(module) { model ->

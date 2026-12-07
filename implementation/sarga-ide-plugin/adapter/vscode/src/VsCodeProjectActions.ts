@@ -38,6 +38,8 @@ export class VsCodeProjectActions {
 
     async workspaceFor(resource: vscode.Uri): Promise<WorkspaceRef | undefined> {
         const change = await this.source.projectFor(resource);
+        if (change?.presentation) return change.presentation.workspace;
+        if (change?.project?.presentation) return change.project.presentation.workspace;
         if (change?.needsImport) throw new Error("Import the updated Sarga project before opening its storyboard.");
         return change?.project?.workspace;
     }

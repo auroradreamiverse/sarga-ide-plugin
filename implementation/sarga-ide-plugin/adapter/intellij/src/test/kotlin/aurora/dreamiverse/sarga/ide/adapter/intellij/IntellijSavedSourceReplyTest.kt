@@ -431,11 +431,9 @@ internal class IntellijSavedSourceReplyTest : IntellijNativeReplyTestCase() {
         }
 
     fun testSavedEntryUnderAnOpenIntelliJRootCanReopenAnUncachedOwnedWorkspaceFromTheSdk() =
-        withFile { fixture ->
+        withFile(publishSnapshot = false) { fixture ->
             val adapter = project.service<IntellijAdapter>()
             val file = checkNotNull(VfsUtil.findFile(fixture.path, true))
-            adapter.projectChanged(ProjectChange(fixture.target.workspace.root, null, false))
-            UIUtil.dispatchAllInvocationEvents()
             assertNull(adapter.projectFor(file))
             assertTrue(adapter.descriptor().workspaceRoots.contains(Path.of(fixture.target.workspace.root)))
             fixture.reopened()
@@ -617,6 +615,25 @@ internal class IntellijSavedSourceReplyTest : IntellijNativeReplyTestCase() {
             )
         }
 
+    fun testSavedEntryWithNoRolePreferenceUsesTheCurrentExactEntryRole() =
+        withFile { fixture ->
+            fixture.configuration.options.role = " "
+            val original = fixture.configuration.options.selection()
+            assertTrue(original.role.isBlank())
+            fixture.reopened()
+            nativeReply("actionContext", fixture.context, fixture::checkPosition)
+            nativeRead("destinationOptions", emptyList<RunDestination>()) {
+                assertEquals(
+                    RunDestinationQuery(fixture.target, null, entry = ":course-play", role = "client"),
+                    decode<RunDestinationQuery>(it),
+                )
+            }
+
+            assertEquals("The configured Sarga run destination is unavailable.", fixture.failure())
+            assertEquals(original, fixture.configuration.options.selection())
+            assertEquals(fixture.text, Files.readString(fixture.path))
+        }
+
     fun testSavedEntryCannotSelectADuplicateOrForeignCurrentCandidate() =
         withFile { fixture ->
             val route = fixture.context.actions.single()
@@ -705,7 +722,10 @@ internal class IntellijSavedSourceReplyTest : IntellijNativeReplyTestCase() {
         }
     }
 
-    private fun withFile(exercise: (SourceFixture) -> Unit) {
+    private fun withFile(
+        publishSnapshot: Boolean = true,
+        exercise: (SourceFixture) -> Unit,
+    ) {
         val original =
             environmentPath("SARGA_INTELLIJ_COURSE_PROJECT")
                 .resolve(Path.of("src", "main", "sarga", "example", "Course.sarga"))
@@ -718,7 +738,11 @@ internal class IntellijSavedSourceReplyTest : IntellijNativeReplyTestCase() {
         val fixture = SourceFixture(root, path)
         ModuleRootModificationUtil.addContentRoot(module, directory)
         try {
-            adapter.projectChanged(ProjectChange(fixture.target.workspace.root, fixture.snapshot, false))
+            if (publishSnapshot) {
+                adapter.projectChanged(
+                    ProjectChange(fixture.target.workspace.root, fixture.snapshot, false),
+                )
+            }
             UIUtil.dispatchAllInvocationEvents()
             checkNotNull(editors.openTextEditor(OpenFileDescriptor(project, file, fixture.range.start), true))
             exercise(fixture)

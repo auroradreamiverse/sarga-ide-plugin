@@ -9,6 +9,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.google.gson.Gson
+import com.google.gson.JsonNull
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidChangeWatchedFilesParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
@@ -302,7 +304,7 @@ class ActionContextLanguageServerIntegrationTest {
             val target = snapshot.targets.single { it.ref.target == "main" }.ref
             val documents = server.textDocumentService
             documents.didOpen(DidOpenTextDocumentParams(TextDocumentItem(resource.toString(), "sarga-kotlin", 1, text)))
-            editor.diagnostics.next()
+            editor.diagnostics.next(CONTEXT_TIMEOUT)
 
             val source = ActionContextSource(resource, 1, Range(0, 0))
             val request = ActionContextSelection(ActionContextSubject(source = source), snapshot.workspace)
@@ -541,13 +543,22 @@ class ActionContextLanguageServerIntegrationTest {
             val stage = graph.nodes.single { it.id == "package" }
             val reviewed = inspect.copy(graphRevision = graph.revision, stageId = stage.id)
 
-            fun menu(choose: PipelineContextSelection): WorkflowReply<ActionContextResult> {
+            fun menu(
+                choose: PipelineContextSelection,
+                owner: WorkspaceRef? = workspace,
+            ): WorkflowReply<ActionContextResult> {
                 val selection = ActionWorkflowSelection(pipeline = choose)
-                val context = ActionContextSelection(ActionContextSubject(workflow = selection), workspace)
+                val context = ActionContextSelection(ActionContextSubject(workflow = selection), owner)
                 return server.actionContext(context).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
             }
-            val result = checkNotNull(menu(PipelineContextSelection(reviewed, graph)).value)
+            val selected = PipelineContextSelection(reviewed, graph)
+            val result = checkNotNull(menu(selected).value)
             assertEquals(target, result.scope.preferredTarget)
+            assertEquals(selected.copy(request = reviewed.copy(grant = null)), result.scope.workflow?.pipeline)
+            assertEquals(result, menu(selected, owner = null).value)
+            val previousOwner = menu(selected, owner = workspace.copy(revision = workspace.revision - 1))
+            assertNull(previousOwner.value)
+            assertEquals("actions.workspace-stale", previousOwner.diagnostics.single().code)
             assertEquals(
                 setOf("pipeline.view", "pipeline.results", "pipeline.run-stage"),
                 result.actions.map { it.id }.toSet(),
@@ -680,6 +691,33 @@ class ActionContextLanguageServerIntegrationTest {
             val whole = checkNotNull(actions(prepared).value).actions.associateBy { it.id }
             val run = whole.getValue("pipeline.run").candidates.single()
             assertEquals(request.copy(grant = null), run.workflow?.pipeline)
+            val gson = Gson()
+            val optionalBindings = gson.toJsonTree(prepared).asJsonObject
+            optionalBindings.getAsJsonObject("request").add("inputBindings", JsonNull.INSTANCE)
+            val previousEditor = gson.fromJson(optionalBindings, PipelineContextSelection::class.java)
+            val normalized = checkNotNull(actions(previousEditor).value)
+            assertEquals(whole.values.toList(), normalized.actions)
+            assertEquals(
+                request.copy(grant = null),
+                normalized.scope.workflow
+                    ?.pipeline
+                    ?.request,
+            )
+            val unopened = request.copy(graphRevision = null)
+            for (review in listOf(PipelineContextSelection(unopened), prepared.copy(request = unopened))) {
+                val parent = checkNotNull(actions(review).value).actions.associateBy { it.id }
+                assertEquals(whole.keys, parent.keys)
+                assertEquals(
+                    unopened.copy(grant = null),
+                    parent
+                        .getValue("pipeline.run")
+                        .candidates
+                        .single()
+                        .workflow
+                        ?.pipeline,
+                )
+                assertEquals(whole.getValue("pipeline.run").diagnostic, parent.getValue("pipeline.run").diagnostic)
+            }
             val viewOnly = checkNotNull(actions(prepared.copy(request = request.copy(registration = null))).value)
             assertTrue(viewOnly.actions.single { it.id == "pipeline.run" }.diagnostic != null)
             val stage = prepared.copy(request = request.copy(stageId = "preview"))
@@ -704,12 +742,21 @@ class ActionContextLanguageServerIntegrationTest {
             val previousTarget = target.copy(graphFingerprint = "earlier-course-graph")
             val wrongOwner = pipeline.copy(target = previousTarget)
             val foreignOwner = prepared.copy(request = request.copy(pipeline = wrongOwner, registration = null))
+            val outside = pipeline.copy(uri = definition.toUri())
+            val alias = Files.createSymbolicLink(project.resolve("preview-alias.yaml"), saved)
+            val symbolic = pipeline.copy(uri = alias.toUri())
             val denied =
                 listOf(
                     prepared.copy(request = request.copy(registration = registered.copy(ref = foreignPipeline))) to
                         "actions.pipeline",
                     prepared.copy(graph = graph.copy(pipeline = foreignPipeline)) to "actions.pipeline-graph",
+                    prepared.copy(request = request.copy(graphRevision = "previous-acting-preview")) to
+                        "actions.pipeline-graph",
                     foreignOwner to "actions.pipeline",
+                    prepared.copy(request = request.copy(pipeline = outside, registration = null)) to
+                        "pipeline.source-changed",
+                    prepared.copy(request = request.copy(pipeline = symbolic, registration = null)) to
+                        "pipeline.source-changed",
                     stage.copy(graph = null) to "actions.pipeline-stage",
                     stage.copy(request = stage.request.copy(graphRevision = null)) to "actions.pipeline-stage",
                     stage.copy(request = stage.request.copy(stageId = "deleted-stage")) to "actions.pipeline-stage",
