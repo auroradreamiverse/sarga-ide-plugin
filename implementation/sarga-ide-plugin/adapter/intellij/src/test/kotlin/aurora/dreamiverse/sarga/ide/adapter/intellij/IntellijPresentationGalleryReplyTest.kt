@@ -334,6 +334,19 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
             assertTrue(window.contentManager.removeContent(shown, true))
         }
 
+    fun testUntimedBoardWithNoPublishedCoverStillShowsItsAuthoredShot() =
+        withEvidenceWindow { window ->
+            val shot = board.shots.single().copy(media = emptyList())
+            boardReply(board.copy(shots = listOf(shot), thumbnail = null, presentationTiming = null))
+            interact { gallery.open(exact) }
+            assertEquals("Arrival", window.contentManager.selectedContent?.displayName)
+            assertEquals(listOf(shot.title), childLabels(outline(window)))
+            chooseOutline(window, "Arrival")
+            assertEmpty(actionLabels(window))
+            chooseOutline(window, shot.title)
+            assertEmpty(actionLabels(window))
+        }
+
     fun testSdkReceiptResolvesTheExactActiveTargetWithoutASecondEditorialSelection() =
         withEvidenceWindow { window ->
             val target = TargetRef(workspace, ":course", "arrival", "sdk", "arrival-graph", SourceDialect.KOTLIN)
@@ -467,6 +480,24 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
         assertEquals(snapshot, interact { gallery.workspace(null) })
     }
 
+    fun testAuthoredCatalogueAloneSelectsTheIndependentWorkspaceFromAFileOrDirectory() {
+        val root = Files.createTempDirectory("sarga-editorial-catalogue-").toRealPath()
+        try {
+            val library = Files.createDirectories(root.resolve("src/main/storyboards")).resolve("library.yaml")
+            val content = "schemaVersion: 2\nlibrary: {id: arrival, title: Arrival}\nboards: []\n"
+            Files.writeString(library, content)
+            for (resource in listOf(library, library.parent)) {
+                val file = checkNotNull(VfsUtil.findFile(resource, true))
+                val snapshot = checkNotNull(interact { gallery.workspace(file) })
+                assertEquals(root.toUri(), snapshot.workspace.root)
+                assertEquals(library.toUri(), snapshot.catalogue)
+                assertEquals(runSourceDigest(content), snapshot.catalogueDigest)
+            }
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
     fun testLookupPrefersTheImportedWorkspaceOverAnUnrelatedProjectRoot() {
         val root = Files.createTempDirectory("sarga-editorial-owner-").toRealPath()
         val adapter = project.service<IntellijAdapter>()
@@ -518,6 +549,23 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
         assertFailure("Required value was null") { gallery.gallery(workspace) }
     }
 
+    fun testBoardOpenRejectsAnUnboundOrSubstitutedStoryboardWithoutChangingTheOutline() =
+        withEvidenceWindow { window ->
+            page(listOf(board))
+            interact { gallery.gallery(workspace) }
+            val previous = window.contentManager.selectedContent
+            val departure = exact.copy(boardId = "lotus/film/sequence/departure")
+            for ((identity, diagnostic) in listOf(
+                null to "Required value was null",
+                departure to "different storyboard selection",
+            )) {
+                boardReply(board.copy(presentationBoard = identity, presentationTiming = null))
+                assertFailure(diagnostic) { gallery.open(exact) }
+                assertSame(previous, window.contentManager.selectedContent)
+                assertEquals(listOf("Arrival"), childLabels(outline(window)))
+            }
+        }
+
     fun testGalleryOpensTheExactEntrySelectedByTheContextMenu() =
         withEvidenceWindow { window ->
             val entry = exact.copy(entryId = "street")
@@ -534,6 +582,25 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
 
             assertEquals("Arrival", window.contentManager.selectedContent?.displayName)
             assertEquals("Market Street", (tree(window).lastSelectedPathComponent as DefaultMutableTreeNode).toString())
+        }
+
+    fun testProjectStoryboardActionUsesPresentationWithoutRequestingAnSdkTarget() =
+        withEvidenceWindow { window ->
+            val editor = project.service<IntellijCreativeViews>()
+            val scoped =
+                PresentationWorkspaceSnapshot(workspace, board.board.uri, exact.sourceDigest, null, emptyList())
+            for (run in listOf(false, true)) {
+                nativeReply(
+                    "openPresentationProject",
+                    scoped,
+                ) { assertEquals(OpenProject(workspace.root), decode<OpenProject>(it)) }
+                page(listOf(board))
+                if (run) select("Choose a storyboard to export", DialogWrapper.CANCEL_EXIT_CODE) { it.single() }
+                interact { editor.storyboard(null, run) }
+
+                assertEquals("Sarga Storyboards", window.contentManager.selectedContent?.displayName)
+                assertEquals(listOf("Arrival"), childLabels(outline(window)))
+            }
         }
 
     fun testContextualPresentationGalleryUsesItsOwnWorkspaceInsteadOfTheFallbackProject() =

@@ -81,6 +81,27 @@ internal class IntellijEvidenceNavigationTest : IntellijSdkPlatformTestCase() {
         assertEmpty(editors.openFiles.toList())
     }
 
+    fun testNetworkFileAuthorityCannotActAsLocalSourceOrDependency() {
+        val uri = URI("file://remote/course/Beacon.sarga")
+        val span = SourceSpan(uri, 10, Range(0, 0), runSourceDigest("val beacon = 7"))
+        val source = interact { runCatching { views.source(uri, span) }.exceptionOrNull() }
+        val dependency = interact { runCatching { views.openDependencySource(uri) }.exceptionOrNull() }
+        assertEquals("The Sarga SDK did not return a local source.", source?.message)
+        assertEquals("The Sarga SDK did not return a local source.", dependency?.message)
+        assertEmpty(editors.openFiles.toList())
+    }
+
+    fun testReceiptPositionDoesNotNavigateToTheSameOffsetInAnotherSource() =
+        withSource { path, text ->
+            val start = text.indexOf("Beacon")
+            val span = sourceSpan(path.resolveSibling("Lighting.sarga"), text, start)
+            interact { views.source(path.toUri(), span) }
+            val editor = checkNotNull(editors.selectedTextEditor)
+            assertEquals(path, editors.openFiles.single().toNioPath())
+            assertEquals(text, editor.document.text)
+            assertEquals(0, editor.caretModel.offset)
+        }
+
     fun testSourceNavigationReportsRemovedFiles() =
         withSource { path, text ->
             val selected = sourceSpan(path, text, text.indexOf("Beacon"))
@@ -309,6 +330,23 @@ internal class IntellijEvidenceNavigationTest : IntellijSdkPlatformTestCase() {
                         },
                     )
                 }
+            }
+        }
+
+    fun testRemovedSavedVideoRetainsReceiptDetailsWithoutOfferingPlayback() =
+        withSource { path, _ ->
+            val recording = path.resolveSibling("arrival-review.mov")
+            val receipt = ArtefactRef(recording.toUri(), "mov", "arrival-review", null, null, null)
+            val notice = Diagnostic("MEDIA_MISSING", "warning", "Saved review video is missing.", null, null, null)
+            val view = media(receipt, recording.toUri(), "video/quicktime").copy(diagnostics = listOf(notice))
+            withWindow { window ->
+                interact { views.media("Arrival review", view) }
+                val panel = checkNotNull(window.contentManager.selectedContent)
+                val details = checkNotNull(UIUtil.findComponentOfType(panel.component, JBTextArea::class.java))
+                assertEquals("Arrival review", panel.displayName)
+                assertTrue(details.text.contains(receipt.identity))
+                assertTrue(details.text.contains(notice.message))
+                assertEmpty(UIUtil.findComponentsOfType(panel.component, JButton::class.java))
             }
         }
 
