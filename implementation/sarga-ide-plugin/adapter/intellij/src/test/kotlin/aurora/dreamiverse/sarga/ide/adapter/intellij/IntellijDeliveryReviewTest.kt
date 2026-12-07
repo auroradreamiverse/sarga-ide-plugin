@@ -367,6 +367,78 @@ internal class IntellijDeliveryReviewTest : IntellijSdkPlatformTestCase() {
         assertDeliveryRejected(exact.copy(delivery = checkNotNull(exact.delivery).copy(outputs = emptyList())))
     }
 
+    fun testSelectedLocalChannelWithoutARetainedPackageCannotReachSubmit() {
+        val source = environmentPath("SARGA_INTELLIJ_COURSE_PROJECT")
+        val scratch = Files.createTempDirectory("sarga-intellij-empty-delivery-").toRealPath()
+        val notices = mutableListOf<String>()
+        val previous =
+            TestDialogManager.setTestDialog { message ->
+                notices.add(message)
+                Messages.OK
+            }
+        try {
+            copyFixtureInputs(source, scratch)
+            val export = Files.createDirectory(scratch.resolve("local-export"))
+            addReviewChannels(scratch)
+            val snapshot = interact { requests.read { it.openProject(OpenProject(scratch.toUri())) } }
+            val target = snapshot.targets.single { it.ref.target == "course" }.ref
+            val file = checkNotNull(VfsUtil.findFile(scratch, true))
+            project.service<IntellijAdapter>().projectChanged(
+                ProjectChange(snapshot.workspace.root, snapshot.copy(active = target), false),
+            )
+            UIUtil.dispatchAllInvocationEvents()
+            val channel =
+                interact { requests.query<List<DeliveryChannel>>(target, SargaWorkflowServer::channels) }
+                    .single { it.id == "local-review" }
+            assertEquals(listOf("export"), channel.actions)
+            select("Distribution Channel") { labels -> labels.single { it.startsWith(channel.label + " ·") } }
+            interact { project.service<IntellijDelivery>().open(file) }
+            assertEquals(listOf("Sarga returned no eligible selections."), notices)
+            Files.list(export).use { assertEquals(0L, it.count()) }
+        } finally {
+            TestDialogManager.setTestDialog(previous)
+            scratch.toFile().deleteRecursively()
+        }
+    }
+
+    fun testRetainedDeliveryWithoutProviderIdKeepsTheChannelAndStatusVisibleForReview() =
+        withRetainedStatus { target, file ->
+            val old = receiptForStatus(target, "export-without-provider", "published").copy(native = null)
+            withStatusReceipts(listOf(old)) {
+                select("Retained Sarga Delivery", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                    assertEquals(listOf("${old.plan.channel.label} · published"), labels)
+                    labels.single()
+                }
+                interact { project.service<IntellijDelivery>().status(file) }
+            }
+        }
+
+    fun testDeliveryRejectsASelectionWhoseChannelIsNotRegisteredByTheSdk() {
+        val evidence = archiveSelection()
+        val original = checkNotNull(evidence.deliveryChannel)
+        val missing = original.copy(id = "unregistered-archive-channel")
+        val request = checkNotNull(evidence.delivery).copy(channelId = missing.id)
+        val expected =
+            interact {
+                runCatching {
+                    requests.query<DeliveryPlan>(
+                        request,
+                        SargaWorkflowServer::prepareDelivery,
+                    )
+                }.exceptionOrNull()
+            }
+        assertNotNull("The SDK does not recognize this channel.", expected)
+        val problem =
+            interact {
+                runCatching {
+                    project.service<IntellijDelivery>().contextual(
+                        evidence.copy(delivery = request, deliveryChannel = missing),
+                    )
+                }.exceptionOrNull()
+            }
+        assertEquals(expected?.message, problem?.message)
+    }
+
     private fun withRetainedStatus(use: (TargetRef, VirtualFile) -> Unit) {
         val evidence = environmentPath("SARGA_INTELLIJ_CREATIVE_EVIDENCE")
         val archived =

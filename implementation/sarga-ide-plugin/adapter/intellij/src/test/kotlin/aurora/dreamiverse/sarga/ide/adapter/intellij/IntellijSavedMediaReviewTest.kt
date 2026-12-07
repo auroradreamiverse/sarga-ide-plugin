@@ -579,6 +579,70 @@ internal class IntellijSavedMediaReviewTest : IntellijSdkPlatformTestCase() {
         assertEquals(before, interact { readSavedArtefacts(requests, scene.target) }.map { it.ref }.toSet())
     }
 
+    fun testTwoAvailableProductsWithTheSamePassKeepTheSelectedProductAndProfile() {
+        val scene = retainedScene()
+        val primary = renderChoice()
+        val depth = primary.copy(id = "depth-output", product = "depth", profile = "depth-profile")
+        assertEquals(primary.pass, depth.pass)
+        select("Sarga Render Product and Profile") { labels ->
+            assertEquals(
+                listOf(
+                    "${primary.product} · ${primary.profile} · ${primary.planes.joinToString()}",
+                    "depth · depth-profile · ${depth.planes.joinToString()}",
+                ),
+                labels,
+            )
+            labels.last()
+        }
+        withInput({ "0:0" }) {
+            val selection = interact { media.selectRenderRange(scene, listOf(primary, depth)) }
+            assertEquals(scene.copy(firstFrame = 0, lastFrame = 0, renderChoice = depth), selection)
+        }
+    }
+
+    fun testIntervalReviewCannotSubstituteTheProfileForAnOtherwiseMatchingRenderProduct() {
+        val scene = retainedScene()
+        val choice = renderChoice()
+        val pinned = scene.copy(firstFrame = 0, lastFrame = 0, renderChoice = choice)
+        val selected = checkNotNull(interact { media.selectRenderRange(pinned, listOf(choice)) })
+        val wrong =
+            choice.copy(
+                profile = "retired-blender-profile",
+                review = MediaReview("retired-profile-interval", choice.revision),
+            )
+        withApproval({ error("A changed profile cannot reach final approval: $it") }) {
+            assertEquals(
+                "Sarga returned a different render selection. Review the current product and frame range.",
+                failure { media.approveRenderRange(selected, wrong) },
+            )
+        }
+    }
+
+    fun testNativeHandoffOfTheVerifiedBundleCanDeclineTheExactChosenFrame() {
+        val bundle = retainedBundle()
+        val before = interact { readSavedArtefacts(requests, bundle.target) }.map { it.ref }.toSet()
+        var frameAsked = false
+        withInput({ prompt ->
+            if ("frame ordinal" in prompt) {
+                frameAsked = true
+                "0"
+            } else {
+                assertTrue(prompt.contains("declared product ID"))
+                "main"
+            }
+        }) {
+            withApproval({ prompt ->
+                assertTrue(prompt.contains("frame ordinal 0"))
+                assertTrue(prompt.contains(bundle.source.uri.toString()))
+                Messages.NO
+            }) {
+                interact { media.openNative(bundle) }
+            }
+        }
+        assertTrue(frameAsked)
+        assertEquals(before, interact { readSavedArtefacts(requests, bundle.target) }.map { it.ref }.toSet())
+    }
+
     private fun renderChoice(): MediaRenderChoice {
         val evidence = environmentPath("SARGA_INTELLIJ_MEDIA_EVIDENCE")
         val wire = JsonParser.parseString(Files.readString(evidence.resolve("fresh-options.jsonl"))).asJsonObject

@@ -528,6 +528,41 @@ internal class IntellijStoryboardGalleryTest : IntellijSdkPlatformTestCase() {
             assertTrue(details(window).text.contains(image.uri.toString()))
         }
 
+    fun testStandaloneProductionRoutesTheChosenShotThroughTheSdkPrerequisite() =
+        withStandaloneArrival { file, board, window ->
+            val shot = board.shots.single { it.id == "arrival" }
+            select("Sarga Storyboard") { it.single { choice -> choice == "${board.title} · ${board.revision}" } }
+            select("Storyboard Production Scope") { it.single { choice -> choice == "${shot.title} · ${shot.id}" } }
+            val previous = TestDialogManager.setTestDialog { error("Unavailable production requested approval: $it") }
+            try {
+                storyboardFailure(
+                    "STORYBOARD_PRODUCTION_STALE: The Unreal stage does not match the reviewed board, scope, or format.",
+                ) {
+                    project.service<IntellijCreativeViews>().storyboard(file, run = true)
+                }
+            } finally {
+                TestDialogManager.setTestDialog(previous)
+            }
+            assertEquals(board.title, window.contentManager.selectedContent?.displayName)
+            assertTrue(details(window).text.contains(board.revision))
+        }
+
+    fun testUnresolvedStoryboardOmitsTheTimelineButKeepsTheExactShot() {
+        val (_, board) = liveArrival()
+        val shot = board.shots.single { it.id == "arrival" }
+        assertNull(board.timing)
+        withWindow { window ->
+            interact { storyboards.open(board.board, shot.id, board.revision) }
+            val outline = selectedItem(tree(window))
+            assertTrue(outline.label.contains(shot.id))
+            assertFalse("View Timeline" in outline.actions)
+            assertTrue("Open Selected Shot" in outline.actions)
+            assertTrue("View Results" in outline.actions)
+            assertEquals(shot.title, window.contentManager.selectedContent?.displayName)
+            assertTrue(details(window).text.contains("Reading order ${shot.position}"))
+        }
+    }
+
     private fun withStandaloneArrival(use: (VirtualFile, StoryboardView, ToolWindow) -> Unit) {
         val (snapshot, board) = liveArrival()
         val target = checkNotNull(board.board.target)

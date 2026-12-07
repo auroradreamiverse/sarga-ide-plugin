@@ -14,6 +14,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineReceiptLineage
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
@@ -885,6 +886,90 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
 
     private inline fun <reified T> readEvidence(path: Path): T =
         decode(JsonParser.parseString(Files.readString(path)).asJsonObject.get("value"))
+
+    fun testPreviewCapabilitiesReopensTheExactBlenderFrameBundle() =
+        withSavedFrame { studio, receipt ->
+            val typed = ArtefactProjectionQuery(receipt.ref, "previewCapabilities")
+            val result = interact { requests.query<ArtefactView>(typed, SargaWorkflowServer::projectArtefact) }
+            assertEquals(receipt.ref, result.ref)
+            val projected = checkNotNull(result.projection)
+            assertEquals(typed.kind, projected.kind)
+            val target = checkNotNull(receipt.ref.target)
+            val options = interact { readSavedArtefacts(requests, target) }.map { it.ref }
+            withResultsWindow { window ->
+                select("Inspect Saved SDK Receipt") { labels -> labels.single { it == "Preview capabilities" } }
+                if (projected.nextCursor != null ||
+                    projected.items.any { item ->
+                        options.any { ref ->
+                            ref.receiptId != null && ref.receiptId != receipt.ref.receiptId &&
+                                ref.receiptId == item.relatedReceiptId &&
+                                (item.digest == null || item.digest == ref.identity)
+                        }
+                    }
+                ) {
+                    select("SDK Projection", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels -> labels.first() }
+                }
+                val scope = IntellijActionScope(studio.workspace, null, null, null, target)
+                interact { scoped.contextual("results.inspect", scope, resultCandidate(receipt.ref)) }
+                assertEquals("Preview capabilities", window.contentManager.selectedContent?.displayName)
+                assertEquals(wireJson.toJson(projected), selectedText(window))
+            }
+        }
+
+    fun testPipelineLineageCanOpenItsExactPreviouslyPublishedChildReceipt() =
+        withSavedCourseImport { _, receipt ->
+            val id = checkNotNull(receipt.ref.receiptId)
+            val lineage = PipelineReceiptLineage("blender-import", "content", receipt.ref, receipt.dependencyReceiptIds)
+            val full = interact { requests.query<ArtefactView>(receipt.ref, SargaWorkflowServer::artefact) }
+            withResultsWindow { window ->
+                select("Open Pipeline Stage Receipt") { labels ->
+                    assertEquals(1, labels.size)
+                    labels.single().also { label ->
+                        assertTrue(label.contains(id))
+                        assertTrue(label.contains(receipt.ref.identity))
+                    }
+                }
+                interact {
+                    IntellijArtefactProjection(
+                        requests,
+                        project.service(),
+                    ).openPipelineReceipt(listOf(lineage))
+                }
+                assertEquals("content", window.contentManager.selectedContent?.displayName)
+                assertEquals(IntellijEvidenceViews.describeReceipt(full), selectedText(window))
+            }
+        }
+
+    fun testDecliningThePipelineChildReceiptKeepsTheOriginalResultsSelected() =
+        withSavedCourseImport { _, receipt ->
+            val lineage = PipelineReceiptLineage("blender-import", "content", receipt.ref, receipt.dependencyReceiptIds)
+            withResultsWindow { window ->
+                interact { scoped.present("Retained Course assets", listOf(receipt)) }
+                val original = checkNotNull(window.contentManager.selectedContent)
+                select("Open Pipeline Stage Receipt", exit = DialogWrapper.CANCEL_EXIT_CODE) { it.single() }
+                interact {
+                    IntellijArtefactProjection(
+                        requests,
+                        project.service(),
+                    ).openPipelineReceipt(listOf(lineage))
+                }
+                assertSame(original, window.contentManager.selectedContent)
+                assertEquals(listOf(receipt.ref), displayedRefs(window))
+            }
+        }
+
+    fun testResultOpenFromTheReviewedContextUsesTheExactUnrealAsset() =
+        withSavedCourseImport { studio, receipt ->
+            val detailed = interact { requests.query<ArtefactView>(receipt.ref, SargaWorkflowServer::artefact) }
+            withResultsWindow { window ->
+                if (receipt.ref.receiptId != null) {
+                    select("Inspect Saved SDK Receipt", exit = DialogWrapper.CANCEL_EXIT_CODE) { it.first() }
+                }
+                val scope = IntellijActionScope(studio.workspace, null, null, null, receipt.ref.target)
+                interact { scoped.contextual("results.open", scope, resultCandidate(receipt.ref)) }
+                assertEquals(IntellijEvidenceViews.describeReceipt(detailed), selectedText(window))
+            }
+        }
 
     private fun withSavedFrame(verify: (ProjectSnapshot, ArtefactView) -> Unit) {
         assertTrue(GraphicsEnvironment.isHeadless())

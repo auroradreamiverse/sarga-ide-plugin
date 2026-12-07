@@ -334,6 +334,140 @@ internal class IntellijCreativeSourceReviewTest : IntellijSdkPlatformTestCase() 
             assertEquals(Files.readString(definition), checkNotNull(editor.selectedTextEditor).document.text)
         }
 
+    fun testStandaloneResultsReadsTheWholeSelectedProject() =
+        withCourse { course, window ->
+            val owner = course.target.workspace
+            val results = project.service<IntellijScopedResults>()
+            val expected = interact { results.projectReceipts(owner) }.items.map { it.ref }.toSet()
+            assertTrue(expected.isNotEmpty())
+            interact { project.service<IntellijCreativeViews>().results(course.file) }
+            assertEquals("Sarga Project Results", window.contentManager.selectedContent?.displayName)
+            assertEquals(expected, visible(window))
+        }
+
+    fun testContextualAssetInspectUsesTheSdkProvenanceForTheSelectedReceipt() =
+        withCourse { course, window ->
+            val saved = course.asset().ref
+            val view = interact { requests.query<AssetView>(saved, SargaWorkflowServer::asset) }
+            val creative = project.service<IntellijCreativeViews>()
+            interact { creative.contextual(IntellijCreativeAction.ASSET_INSPECT, course.assetChoice(saved)) }
+            val content = detail(window, "Sarga Asset")
+            assertTrue(content.contains(saved.identity))
+            assertTrue(content.contains(saved.uri.toString()))
+            view.provenance
+                ?.sources
+                .orEmpty()
+                .forEach { assertTrue(content.contains("Source · $it")) }
+            view.provenance
+                ?.dependencies
+                .orEmpty()
+                .forEach { assertTrue(content.contains("Input · ${it.receiptId}")) }
+        }
+
+    fun testContextualAssetWithoutAuthoredOriginsKeepsAllEditorsUnchanged() =
+        withCourse { course, _ ->
+            val saved = course.asset().ref
+            val view = interact { requests.query<AssetView>(saved, SargaWorkflowServer::asset) }
+            assertNull(saved.source)
+            assertTrue(
+                view.provenance
+                    ?.sources
+                    .orEmpty()
+                    .isEmpty(),
+            )
+            val before = FileEditorManager.getInstance(project).openFiles.toSet()
+            val notices = mutableListOf<String>()
+            val prompt =
+                TestDialogManager.setTestDialog { text ->
+                    notices.add(text)
+                    Messages.OK
+                }
+            try {
+                interact {
+                    project.service<IntellijCreativeViews>().contextual(
+                        IntellijCreativeAction.ASSET_SOURCE,
+                        course.assetChoice(saved),
+                    )
+                }
+            } finally {
+                TestDialogManager.setTestDialog(prompt)
+            }
+            assertEquals(listOf("Sarga returned no eligible selections."), notices)
+            assertEquals(before, FileEditorManager.getInstance(project).openFiles.toSet())
+        }
+
+    fun testNativeAssetReviewCanBeDeclinedWithoutOpeningAnyExternalTool() =
+        withCourse { course, window ->
+            val saved = course.asset().ref
+            val before = inventory(course.target)
+            val previous = window.contentManager.selectedContent
+            val received = mutableListOf<String>()
+            val dialog =
+                TestDialogManager.setTestDialog { message ->
+                    received.add(message)
+                    Messages.NO
+                }
+            try {
+                interact {
+                    project.service<IntellijCreativeViews>().contextual(
+                        IntellijCreativeAction.ASSET_NATIVE,
+                        course.assetChoice(saved),
+                    )
+                }
+            } finally {
+                TestDialogManager.setTestDialog(dialog)
+            }
+            val review = received.single()
+            assertTrue(review.contains(saved.identity))
+            assertTrue(review.contains(saved.uri.toString()))
+            assertTrue(review.contains(checkNotNull(saved.receiptId)))
+            assertSame(previous, window.contentManager.selectedContent)
+            assertEquals(before, inventory(course.target))
+        }
+
+    fun testEntryWithoutAnOwningTargetCannotReviewANativeAssetHandoff() =
+        withCourse { course, window ->
+            val saved = course.asset().ref
+            val choice = course.assetChoice(saved).copy(target = null)
+            val prior = window.contentManager.selectedContent
+            val error =
+                interact {
+                    runCatching {
+                        project.service<IntellijCreativeViews>().contextual(IntellijCreativeAction.ASSET_NATIVE, choice)
+                    }.exceptionOrNull()
+                }
+            assertEquals("Select the asset's Sarga target.", error?.message)
+            assertSame(prior, window.contentManager.selectedContent)
+        }
+
+    fun testStandaloneAssetHandoffReviewsTheExactReceiptBeforeOpeningTheTool() =
+        withCourse { course, _ ->
+            val saved = course.asset().ref
+            val before = inventory(course.target)
+            select("Sarga Native Tool Output") { labels ->
+                labels.single {
+                    it.contains(saved.identity) &&
+                        it.contains(saved.uri.toString())
+                }
+            }
+            select("Sarga Native Tool") { labels ->
+                assertEquals(listOf("Asset", "Media"), labels)
+                "Asset"
+            }
+            val previous =
+                TestDialogManager.setTestDialog { message ->
+                    assertTrue(message.contains(checkNotNull(saved.receiptId)))
+                    assertTrue(message.contains(saved.identity))
+                    Messages.NO
+                }
+            try {
+                interact { project.service<IntellijCreativeViews>().openNative(course.file) }
+            } finally {
+                TestDialogManager.setTestDialog(previous)
+            }
+            assertEquals(before, inventory(course.target))
+        }
+
     private fun withCourse(exercise: (Course, ToolWindow) -> Unit) {
         val evidence = environmentPath("SARGA_INTELLIJ_CREATIVE_EVIDENCE")
         val archived =
@@ -446,6 +580,12 @@ internal class IntellijCreativeSourceReviewTest : IntellijSdkPlatformTestCase() 
             val action = context.actions.single { it.id == "results.source" && it.diagnostic == null }
             return Triple(action.candidates.single { it.evidence?.ref == view.ref }, context.scope, view)
         }
+
+        fun assetChoice(ref: ArtefactRef): IntellijActionCandidate =
+            context(root.resolve("sarga.build.json"), "asset").copy(
+                evidence = IntellijEvidenceChoice(ref, null, null, null, null, null, null, null, null, null),
+                workflow = null,
+            )
 
         fun asset(): ArtefactView =
             interact { readSavedArtefacts(requests, target) }.single { it.metadata["stageId"] == "blender-import" }
