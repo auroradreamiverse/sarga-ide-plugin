@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -28,6 +29,36 @@ import java.util.concurrent.TimeUnit
 class StandalonePresentationLanguageServerIntegrationTest {
     @TempDir
     lateinit var temp: Path
+
+    @Test
+    fun opensTheCanonicalCatalogueFromAnEditorAliasAndRejectsRootsWithoutAWorkspace() {
+        val project = review(Files.createDirectory(temp.resolve("studio")).toRealPath())
+        val alias = Files.createSymbolicLink(temp.resolve("studio-alias"), project)
+        val catalogue = project.resolve("src/main/storyboards/library.yaml")
+        session { server, _ ->
+            server.initialize(initialize(project)).get(20, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+            for (root in listOf(URI.create("vscode-remote://studio/catalogue"), temp.resolve("missing").toUri())) {
+                assertDiagnostic("workspace.root", server.openPresentationProject(OpenProject(root)))
+            }
+
+            val real = value(server.openPresentationProject(OpenProject(project.toUri())))
+            val linked = value(server.openPresentationProject(OpenProject(alias.toUri())))
+            assertEquals(real, linked)
+            assertEquals(project.toUri(), linked.workspace.root)
+            assertEquals(catalogue.toUri(), linked.catalogue)
+            val subject = ActionContextSubject(resource = alias.resolve(project.relativize(catalogue)).toUri())
+            val context = value(server.actionContext(ActionContextSelection(subject, linked.workspace)))
+            assertEquals(linked.workspace, context.scope.workspace)
+            assertEquals(catalogue.toUri(), context.scope.resource)
+            val gallery =
+                context.actions
+                    .single { it.id == "storyboard.gallery" }
+                    .candidates
+                    .single()
+            assertEquals(linked.workspace, gallery.workflow?.presentationWorkspace)
+        }
+    }
 
     @Test
     fun keepsTheWorkspaceAndTheMissingPresentationPinVisibleWithoutASargaTarget() {
@@ -194,8 +225,7 @@ class StandalonePresentationLanguageServerIntegrationTest {
         }
     }
 
-    private fun review(): Path {
-        val workspace = temp.toRealPath()
+    private fun review(workspace: Path = temp.toRealPath()): Path {
         val path = Files.createDirectories(workspace.resolve("src/main/storyboards/lighting"))
         Files.writeString(
             path.parent.resolve("library.yaml"),

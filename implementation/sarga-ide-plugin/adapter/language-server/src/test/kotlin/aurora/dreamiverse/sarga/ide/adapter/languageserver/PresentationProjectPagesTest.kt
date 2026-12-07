@@ -176,10 +176,22 @@ class PresentationProjectPagesTest {
                 assertEquals(workspace, choice?.presentationWorkspace)
                 assertEquals(listOf(null, "next-board"), visited)
 
+                val changedCatalogue = selected.withCatalogue("atelier-v3")
+                val moved = summary(session.copy(workspace = workspace.copy(revision = 2)), "turntable")
+                val restarted = summary(session.copy(hostGeneration = "editor-two"), "turntable")
+                val otherVersion = summary(session.copy(presentationRevision = "0.2.0"), "turntable")
+                val otherDigest = summary(session.copy(manifestDigest = "b".repeat(64)), "turntable")
                 val invalid =
                     listOf(
                         Page(listOf(selected, selected), null, "atelier-v2") to complete,
                         Page(listOf(selected), "next-board", "atelier-v2") to complete,
+                        Page<StoryboardView>(emptyList(), "next-board", "atelier-v2") to complete,
+                        Page(listOf(moved), null, "atelier-v2") to complete,
+                        Page(listOf(otherVersion), null, "atelier-v2") to complete,
+                        Page(listOf(otherDigest), null, "atelier-v2") to complete,
+                        Page(listOf(changedCatalogue), null, "atelier-v2") to complete,
+                        leading to Result.success(Page(listOf(changedCatalogue), null, "atelier-v3")),
+                        leading to Result.success(Page(listOf(restarted), null, "atelier-v2")),
                         leading to Result.success(Page(listOf(selected), "next-board", "atelier-v2")),
                         leading to
                             Result.success(
@@ -204,10 +216,17 @@ class PresentationProjectPagesTest {
                 val unavailable = actions.presentationViews(snapshot.copy(installation = null), board).single()
                 assertEquals("PRESENTATION_PIN_NOT_INSTALLED", unavailable.diagnostic?.code)
                 assertEquals(unavailable.diagnostic, unavailable.candidates.single().diagnostic)
+                val warning = workspaceFailure("PRESENTATION_PIN_INVALID", "Review the catalogue pin.").diagnostics
+                val invalidPin = actions.presentationViews(snapshot.copy(problems = warning), board).single()
+                assertEquals(warning.single(), invalidPin.diagnostic)
+                assertEquals(warning.single(), invalidPin.candidates.single().diagnostic)
                 assertEquals(emptyList<String?>(), visited)
             }
         }
     }
+
+    private fun StoryboardView.withCatalogue(revision: String): StoryboardView =
+        copy(presentationBoard = checkNotNull(presentationBoard).copy(catalogueRevision = revision))
 
     private fun summary(
         session: PresentationSessionRef,

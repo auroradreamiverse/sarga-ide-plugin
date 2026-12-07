@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationCreativeClientApi
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
@@ -65,7 +66,10 @@ internal class WorkspaceActionCatalogue(
 
     private fun boardAt(project: PresentationWorkspaceSnapshot, resource: URI): PresentationBoardRef? {
         val client = presentation ?: return null
+        val installation = checkNotNull(project.installation)
         val seen = mutableSetOf<String>()
+        var session: PresentationSessionRef? = null
+        var revision: String? = null
         var exact: PresentationBoardRef? = null
         var cursor: String? = null
         do {
@@ -73,11 +77,26 @@ internal class WorkspaceActionCatalogue(
                 is Result.Failure -> return null
                 is Result.Success -> result.value
             }
-            val matches = page.items.filter { it.board.uri == resource }
-            if (matches.size > 1 || (exact != null && matches.isNotEmpty())) return null
-            matches.singleOrNull()?.presentationBoard?.let { exact = it }
+            if (revision != null && page.revision != revision) return null
+            val refs = page.items.map { it.presentationBoard ?: return null }
+            session = session ?: refs.firstOrNull()?.session
+            if (refs.any { ref ->
+                    ref.catalogueRevision != page.revision || ref.session != session ||
+                        ref.session.workspace != project.workspace ||
+                        ref.session.presentationRevision != installation.version ||
+                        ref.session.manifestDigest != installation.manifestDigest
+                }
+            ) {
+                return null
+            }
+            revision = page.revision
+            for ((index, item) in page.items.withIndex()) {
+                if (item.board.uri != resource) continue
+                if (exact != null) return null
+                exact = refs[index]
+            }
             cursor = page.next
-            if (cursor != null && !seen.add(cursor)) return null
+            if (cursor != null && (session == null || !seen.add(cursor))) return null
         } while (cursor != null)
         return exact
     }

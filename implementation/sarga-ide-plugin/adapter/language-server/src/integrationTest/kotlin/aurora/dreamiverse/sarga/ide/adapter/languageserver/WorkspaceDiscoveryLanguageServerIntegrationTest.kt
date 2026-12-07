@@ -291,6 +291,57 @@ class WorkspaceDiscoveryLanguageServerIntegrationTest {
     }
 
     @Test
+    fun keepsTheHybridGallerySeparateFromTheSelectedTargetAndBuildFile() {
+        val folder = publishedProject(sandbox, SourceDialect.KOTLIN)
+        val catalogue = presentationCatalogue(folder)
+        writePresentationCatalogue(catalogue)
+        val lock = Files.createDirectories(folder.resolve("gradle")).resolve("presentation.lock.json")
+        val digest = "f".repeat(64)
+        Files.writeString(
+            lock,
+            """{"schemaVersion":1,"pluginId":"aurora.dreamiverse.sarga.presentation",
+            "version":"99.2.0","manifestSha256":"$digest"}""",
+        )
+        session { server, _ ->
+            server.initialize(initialize(folder)).get(20, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+            val project = checkNotNull(server.openProject(OpenProject(folder.toUri())).get(20, TimeUnit.SECONDS).value)
+            val owner = checkNotNull(project.presentation).workspace
+            val target = project.targets.single().ref
+            val file = folder.resolve("build.gradle.kts")
+            assertTrue(Files.isRegularFile(file))
+            val folderSubject = ActionContextSubject(resource = folder.toUri())
+            val fileSubject = ActionContextSubject(resource = file.toUri())
+            val targetSubject = ActionContextSubject(target = target)
+
+            for (subject in listOf(folderSubject, fileSubject, targetSubject)) {
+                val context = ActionContextSelection(subject, project.workspace)
+                val reply = server.actionContext(context).get(20, TimeUnit.SECONDS)
+                val menu = checkNotNull(reply.value) { reply.diagnostics.joinToString { it.message } }
+                assertEquals(project.workspace, menu.scope.workspace)
+                val gallery = menu.actions.single { it.id == "storyboard.gallery" }
+                val view = gallery.candidates.single()
+                assertEquals(owner, view.workflow?.presentationWorkspace)
+                assertNull(view.target)
+                assertEquals("PRESENTATION_PIN_NOT_INSTALLED", gallery.diagnostic?.code)
+                val build = menu.actions.single { it.id == "build.target" }
+                assertEquals(listOf(target), build.candidates.map { it.target })
+                assertEquals(subject == folderSubject, menu.actions.any { it.id == "project.new" })
+            }
+
+            val oldWorkspace = project.workspace.copy(revision = project.workspace.revision - 1)
+            val stale =
+                server
+                    .actionContext(
+                        ActionContextSelection(targetSubject, oldWorkspace),
+                    ).get(20, TimeUnit.SECONDS)
+            assertNull(stale.value)
+            assertEquals("actions.workspace-stale", stale.diagnostics.single().code)
+            assertEquals(digest, checkNotNull(project.presentation?.installation).manifestDigest)
+        }
+    }
+
+    @Test
     fun keepsAnOpenProjectWhenTheEditorRemovesUnregisteredFolders() {
         val project = publishedProject(sandbox, SourceDialect.KOTLIN)
         val notes = Files.createDirectory(sandbox.resolve("unregistered"))

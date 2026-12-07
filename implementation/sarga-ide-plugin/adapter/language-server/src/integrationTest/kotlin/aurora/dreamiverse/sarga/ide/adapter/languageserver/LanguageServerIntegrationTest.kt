@@ -500,6 +500,10 @@ class LanguageServerIntegrationTest {
             assertNull(denied.value, request)
             assertNull(denied.operationId, request)
         }
+        val subject = ActionContextSubject(workflow = ActionWorkflowSelection(run = run))
+        val menu = protocolReply(server.actionContext(ActionContextSelection(subject)))
+        assertNull(menu.value)
+        assertEquals("actions.workflow", menu.diagnostics.single().code)
     }
 
     @Test
