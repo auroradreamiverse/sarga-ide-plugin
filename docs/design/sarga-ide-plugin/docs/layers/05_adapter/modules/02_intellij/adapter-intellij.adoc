@@ -28,7 +28,7 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAACV4AAAlwCAIAAAD2wyspAAAABmJ
 |`fileOpened(project, file, clientStarter)`
 
 |`SargaLspClientDescriptor`
-|Recognizes supported files and launches the packaged JVM server with direct arguments. The public `LspServerListener.serverInitialized(result)` callback asks the adapter to reconcile workspace roots changed during initialization. The Sarga action group opens a versioned review for Rename and Organize Imports.
+|Recognizes supported files and launches the packaged JVM server with direct arguments. The command locates the packaged language and debug server libraries relative to the installed adapter JAR. The public `LspServerListener.serverInitialized(result)` callback asks the adapter to reconcile workspace roots changed during initialization. The Sarga action group opens a versioned review for Rename and Organize Imports.
 |`isSupportedFile(file)` +
 `createInitializeParams()` +
 `createCommandLine()` +

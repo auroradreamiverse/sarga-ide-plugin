@@ -123,6 +123,25 @@ internal class IntellijProjectStartupTest : IntellijSdkPlatformTestCase() {
         }
     }
 
+    fun testPackagedCommandsUseTheServersNextToTheAdapterJar() {
+        val supportedServers = mapOf(
+            "language-server" to "aurora.dreamiverse.sarga.ide.adapter.languageserver.LanguageServerMain",
+            "debug-protocol" to "aurora.dreamiverse.sarga.ide.adapter.debugprotocol.DebugAdapterMain",
+        )
+        for ((server, mainClass) in supportedServers) {
+            val command = sargaServerCommand(server, mainClass, "--stdio")
+            val parameters = command.parametersList.list
+            assertEquals("-cp", parameters[0])
+            assertEquals(mainClass, parameters[2])
+            assertEquals("--stdio", parameters[3])
+            val libraries = Path.of(parameters[1]).parent
+            assertEquals("lib", libraries.fileName.toString())
+            assertEquals(server, libraries.parent.fileName.toString())
+            assertEquals("servers", libraries.parent.parent.fileName.toString())
+            assertTrue(Files.isRegularFile(libraries.resolve("adapter.$server.jar")))
+        }
+    }
+
     private fun awaitSnapshot(
         source: VirtualFile,
         dialect: SourceDialect,

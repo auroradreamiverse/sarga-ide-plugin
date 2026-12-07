@@ -1,9 +1,8 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import com.intellij.execution.configurations.GeneralCommandLine
-import com.intellij.ide.plugins.PluginManagerCore
+import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.components.service
-import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.lsp.api.Lsp4jServer
@@ -70,7 +69,9 @@ internal fun sargaServerCommand(
     mainClass: String,
     vararg args: String,
 ): GeneralCommandLine {
-    val plugin = checkNotNull(PluginManagerCore.getPlugin(PluginId.getId("aurora.dreamiverse.sarga.ide")))
+    val adapterJar = checkNotNull(PathManager.getJarForClass(SargaLspClientDescriptor::class.java)) {
+        "Could not locate the installed Sarga IntelliJ adapter."
+    }
     val java =
         Path.of(
             SystemProperties.getJavaHome(),
@@ -78,7 +79,7 @@ internal fun sargaServerCommand(
             if (com.intellij.openapi.util.SystemInfo.isWindows) "java.exe" else "java",
         )
     val libraries =
-        plugin.pluginPath
+        adapterJar.parent.parent
             .resolve("servers")
             .resolve(server)
             .resolve("lib")
