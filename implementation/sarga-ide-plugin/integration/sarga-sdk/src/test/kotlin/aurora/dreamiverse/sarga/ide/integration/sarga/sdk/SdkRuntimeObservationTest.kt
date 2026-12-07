@@ -82,6 +82,68 @@ class SdkRuntimeObservationTest {
     }
 
     @ParameterizedTest
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    @ValueSource(
+        strings = [
+            "exact frame", "different frame", "foreign owner",
+            "different revision", "different sequence", "text sequence",
+        ],
+    )
+    fun exposesACaptureReviewOnlyForTheRequestedFrameAndObservation(scenario: String) {
+        val sample = recorded("/sdk-batch/course-runtime-observation.json").put("mode", "live")
+        val reference = sample.required("observation") as ObjectNode
+        reference.put("ownerGeneration", "owner")
+        val option = sample.items("captureOptions").single() as ObjectNode
+        option
+            .put(
+                "id",
+                "unreal-frame",
+            ).put("format", "sarga-unreal-frame")
+            .put("selectionMode", "live")
+            .put("frame", 8)
+        when (scenario) {
+            "different frame" -> option.put("frame", 9)
+            "foreign owner" -> reference.put("ownerGeneration", "previous-host")
+            "different revision" -> reference.put("revision", "previous-checkpoint")
+            "different sequence" -> reference.put("sequence", sample.debugLong("sequence") + 1)
+            "text sequence" -> reference.put("sequence", sample.debugLong("sequence").toString())
+        }
+        SdkRequestReplay(root, "course").use { wire ->
+            val (query, selected) = selection(sample, wire.requests, "course")
+            val request =
+                query.copy(
+                    entity = "BeaconActor",
+                    captureFrame = 8,
+                    observedAt = sample.debugLong("sequence"),
+                )
+            wire.respond("runtime.inspect", sample)
+            if (scenario == "exact frame") {
+                val observation = selected.read(request).presentationValue()
+                assertEquals(8L, observation.captureOptions.single().frame)
+                assertEquals(listOf("unreal-frame"), observation.captureKinds)
+                assertEquals(
+                    option.requiredText("reviewRevision"),
+                    observation.captureReviewRevisions?.get("unreal-frame"),
+                )
+                assertEquals(request.entity, observation.entity)
+            } else {
+                val rejected = assertThrows(IllegalArgumentException::class.java) { selected.read(request) }
+                val expected =
+                    if (scenario == "different frame") {
+                        "Sarga reviewed a different capture or frame."
+                    } else {
+                        "Sarga reviewed a different runtime checkpoint or owner."
+                    }
+                assertEquals(expected, rejected.message)
+            }
+            val payload = wire.payload(0)
+            assertEquals(request.entity, payload.requiredText("entityId"))
+            assertEquals(8L, payload.long("captureFrame"))
+            assertEquals(request.observedAt, payload.long("observationSequence"))
+        }
+    }
+
+    @ParameterizedTest
     @CsvSource(
         "'', trace|unreal-log",
         "'bookmark,log', trace|unreal-log|unreal-insights",
