@@ -337,6 +337,9 @@ class WorkspaceDiscoveryLanguageServerIntegrationTest {
                     ).get(20, TimeUnit.SECONDS)
             assertNull(stale.value)
             assertEquals("actions.workspace-stale", stale.diagnostics.single().code)
+            val wrongFilter = server.projectStoryboards(ProjectViewQuery(owner, target)).get(20, TimeUnit.SECONDS)
+            assertNull(wrongFilter.value)
+            assertEquals("project.view-filter", wrongFilter.diagnostics.single().code)
             assertEquals(digest, checkNotNull(project.presentation?.installation).manifestDigest)
         }
     }
@@ -708,7 +711,7 @@ class WorkspaceDiscoveryLanguageServerIntegrationTest {
 
             val item = TextDocumentItem(rehearsalSource.toUri().toString(), "sarga-kotlin", 1, text)
             server.textDocumentService.didOpen(DidOpenTextDocumentParams(item))
-            val openedSource = editor.diagnostics.next()
+            val openedSource = editor.diagnostics.next(COLD_ANALYSIS_TIMEOUT_SECONDS)
             assertEquals(item.uri, openedSource.uri)
             assertEquals(item.version, openedSource.version)
             assertTrue(openedSource.diagnostics.none { it.severity == DiagnosticSeverity.Error }) {

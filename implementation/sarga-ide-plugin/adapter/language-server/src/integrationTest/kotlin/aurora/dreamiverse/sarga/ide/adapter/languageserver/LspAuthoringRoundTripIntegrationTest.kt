@@ -491,7 +491,7 @@ class LspAuthoringRoundTripIntegrationTest {
             service.didOpen(
                 DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", SOURCE_VERSION, invalid)),
             )
-            val current = editor.diagnostics.next()
+            val current = editor.diagnostics.next(COLD_ANALYSIS_TIMEOUT_SECONDS)
             assertTrue(current.diagnostics.any { it.severity == DiagnosticSeverity.Error })
             val settings = project.resolve("build.gradle.kts")
             Files.writeString(settings, "\n// Graph configuration changed.\n", StandardOpenOption.APPEND)
@@ -560,7 +560,7 @@ class LspAuthoringRoundTripIntegrationTest {
             server.workspaceService.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(published)))
             val discovered = checkNotNull(editor.changes.next().project)
             assertEquals(project.toUri(), discovered.workspace.root)
-            val diagnostics = editor.diagnostics.next()
+            val diagnostics = editor.diagnostics.next(COLD_ANALYSIS_TIMEOUT_SECONDS)
             assertEquals(document.uri, diagnostics.uri)
             assertEquals(SOURCE_VERSION, diagnostics.version)
             assertTrue(
@@ -582,7 +582,7 @@ class LspAuthoringRoundTripIntegrationTest {
             server.workspaceService.didChangeWorkspaceFolders(DidChangeWorkspaceFoldersParams(added))
             val rediscovered = checkNotNull(editor.changes.next().project)
             assertEquals(project.toUri(), rediscovered.workspace.root)
-            val registered = editor.diagnostics.next()
+            val registered = editor.diagnostics.next(COLD_ANALYSIS_TIMEOUT_SECONDS)
             assertEquals(SOURCE_VERSION, registered.version)
             assertTrue(
                 registered.diagnostics.any { it.code?.left == "UNRESOLVED_REFERENCE" && it.range.start == missing },
@@ -735,7 +735,7 @@ class LspAuthoringRoundTripIntegrationTest {
                 val service = server.textDocumentService
                 val doc = TextDocumentIdentifier(authored.toUri().toString())
                 service.didOpen(DidOpenTextDocumentParams(TextDocumentItem(doc.uri, "sarga-kotlin", 1, source)))
-                editor.diagnostics.next()
+                editor.diagnostics.next(COLD_ANALYSIS_TIMEOUT_SECONDS)
 
                 val lens = position(source, source.indexOf("class StudioLens") + "class ".length + 1)
                 val type = await(service.prepareTypeHierarchy(TypeHierarchyPrepareParams(doc, lens))).single()

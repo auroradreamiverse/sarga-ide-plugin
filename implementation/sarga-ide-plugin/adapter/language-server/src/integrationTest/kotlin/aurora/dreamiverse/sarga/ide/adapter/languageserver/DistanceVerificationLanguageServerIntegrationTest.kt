@@ -299,9 +299,18 @@ class DistanceVerificationLanguageServerIntegrationTest {
         }
         val test = selected.test
         val obsolete = checkNotNull(test.native).copy(catalogueRevision = "earlier-distance-catalogue")
-        val rejected = context(selected.copy(test = test.copy(native = obsolete)))
-        assertNull(rejected.value)
-        assertEquals("actions.test-revision", rejected.diagnostics.single().code)
+        val former =
+            listOf(
+                test.copy(native = obsolete),
+                test.copy(native = null),
+                test.copy(id = "removed-distance-case"),
+                test.copy(suite = "former-distance-suite"),
+            )
+        for (case in former) {
+            val rejected = context(selected.copy(test = case))
+            assertNull(rejected.value)
+            assertEquals("actions.test-revision", rejected.diagnostics.single().code)
+        }
 
         val build = checkNotNull(selected.build)
         val foreignBuild = build.copy(target = build.target.copy(graphFingerprint = "earlier-distance-graph"))

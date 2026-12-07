@@ -65,6 +65,30 @@ class LspSourceSelectionIntegrationTest {
         }
     }
 
+    @Test
+    fun rejectsThePreviousSelectionWhenAnEditorReopensTheSameVersion() {
+        val file = writeSource()
+        val uri = file.toUri()
+        val saved = Files.readString(file)
+        val request = ActionContextSource(uri, 1, Range(0, saved.indexOf('\n')))
+        withSources { sources, documents ->
+            documents.open(uri, 1, saved)
+            val older = value(sources.resolve(request))
+            documents.close(uri)
+            assertFalse(sources.isCurrent(older))
+            assertNull(sources.current(older.span))
+
+            val changed = saved.replace("slate", "heading")
+            documents.open(uri, 1, changed)
+            val reopened = value(sources.resolve(request))
+            assertFalse(sources.isCurrent(older))
+            assertTrue(sources.isCurrent(reopened))
+            assertEquals(changed, reopened.document.text)
+            assertFalse(older.contentFingerprint() == reopened.contentFingerprint())
+            assertEquals(saved, sources.saved(file)?.document?.text)
+        }
+    }
+
     @ParameterizedTest(name = "rejects a saved source selection with a {0}")
     @ValueSource(strings = ["linked file", "linked parent", "directory", "missing file", "remote URI", "wrong range"])
     fun refusesSavedSelectionsThatCannotBeProven(input: String) {

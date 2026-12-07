@@ -1,7 +1,10 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportEncoding
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackState
@@ -9,9 +12,13 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationReceip
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimingSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardClock
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptOwner
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTickRange
+import com.google.gson.Gson
 import org.eclipse.lsp4j.InitializedParams
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -100,6 +107,9 @@ class StandalonePresentationLanguageServerIntegrationTest {
 
             val unknownCursor = server.projectStoryboards(ProjectViewQuery(opened.workspace, cursor = "old-session"))
             assertDiagnostic("project.view-cursor", unknownCursor)
+            val span = SourceSpan(checkNotNull(opened.catalogue), null, Range(0, 0))
+            val sourceFiltered = server.projectStoryboards(ProjectViewQuery(opened.workspace, source = span))
+            assertDiagnostic("project.view-filter", sourceFiltered)
             val session = PresentationSessionRef(opened.workspace, "99.2.0", digest, "expired")
             val selected = PresentationBoardRef(session, "atelier/lights/ring/1.0", "previous", digest, digest)
             val playback = PresentationPlaybackRef(selected, digest, "ring-review")
@@ -158,6 +168,7 @@ class StandalonePresentationLanguageServerIntegrationTest {
             assertDiagnostic("PRESENTATION_PIN_NOT_INSTALLED", server.presentationTimeline(timeline))
             assertDiagnostic("PRESENTATION_PIN_NOT_INSTALLED", server.presentationExportPlan(export))
             assertDiagnostic("PRESENTATION_PIN_NOT_INSTALLED", server.storyboardReceipt(receipt))
+            val reviewed = assertExportReview(server, export)
             assertFalse(Files.exists(project.resolve(destination)))
 
             val catalogue = Path.of(checkNotNull(opened.catalogue))
@@ -172,7 +183,40 @@ class StandalonePresentationLanguageServerIntegrationTest {
             assertDiagnostic("workspace.revision", server.presentationTimeline(timeline))
             assertDiagnostic("workspace.revision", server.presentationExportPlan(export))
             assertDiagnostic("workspace.revision", server.storyboardReceipt(receipt))
+            assertDiagnostic("workspace.revision", server.presentationExport(WorkflowRequest(reviewed)))
+            assertFalse(Files.exists(project.resolve(destination)))
         }
+    }
+
+    private fun assertExportReview(
+        server: TestServer,
+        selection: PresentationExportSelection,
+    ): PresentationExportReview {
+        val plan =
+            PresentationExportPlan(
+                selection,
+                "ring-review-animatic",
+                "ring-export-plan",
+                selection.timelineDigest,
+                selection.destination,
+                null,
+                StoryboardClock(240, 0),
+            )
+        val owner = selection.timing.board.session.workspace
+        val grant = ActionGrant(owner, "export-animatic", true, plan.planRevision, "Review ring animatic")
+        val reviewed = PresentationExportReview(plan, grant)
+        val gson = Gson()
+        val wire = gson.toJsonTree(reviewed).asJsonObject
+        val formerWorkspace = owner.copy(revision = owner.revision - 1)
+        wire.getAsJsonObject("grant").add("workspace", gson.toJsonTree(formerWorkspace))
+        val wrongOwner = gson.fromJson(wire, PresentationExportReview::class.java)
+        assertDiagnostic("storyboard.export-scope", server.presentationExport(WorkflowRequest(wrongOwner)))
+        val oldPlan = reviewed.copy(grant = grant.copy(selectionFingerprint = "previous-plan"))
+        for (request in listOf(reviewed.copy(grant = grant.copy(trusted = false)), oldPlan)) {
+            assertDiagnostic("storyboard.unapproved", server.presentationExport(WorkflowRequest(request)))
+        }
+        assertDiagnostic("PRESENTATION_PIN_NOT_INSTALLED", server.presentationExport(WorkflowRequest(reviewed)))
+        return reviewed
     }
 
     @Test

@@ -13,6 +13,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTickRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.google.gson.Gson
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -37,7 +38,10 @@ class PresentationProjectPagesTest {
                 val session = PresentationSessionRef(workspace, "0.1.0", "a".repeat(64), "editor-one")
                 val first = summary(session, "ring")
                 val second = summary(session, "turntable")
-                var response = Page(listOf(second), null, "atelier-v2")
+                val secondPage = Page(listOf(second), null, "atelier-v2")
+                var response: Result<Page<StoryboardView>> = Result.success(secondPage)
+                // Pause the provider boundary at a deterministic point before the page is published.
+                var afterSecondPage: () -> Unit = {}
                 val provider =
                     object : PresentationCreativeClientApi by composition.presentation {
                         override fun boards(
@@ -45,15 +49,9 @@ class PresentationProjectPagesTest {
                             cursor: String?,
                         ): Result<Page<StoryboardView>> {
                             assertEquals(session.workspace, workspace)
-                            return Result.success(
-                                if (cursor ==
-                                    null
-                                ) {
-                                    Page(listOf(first), "next-board", "atelier-v2")
-                                } else {
-                                    response
-                                },
-                            )
+                            if (cursor == null) return Result.success(Page(listOf(first), "next-board", "atelier-v2"))
+                            afterSecondPage()
+                            return response
                         }
                     }
                 val pages = PresentationProjectPages(workspaces, provider)
@@ -81,11 +79,17 @@ class PresentationProjectPagesTest {
                     Page(emptyList(), "one-more", "atelier-v2"),
                     Page(listOf(second), "next-board", "atelier-v2"),
                 )) {
-                    response = stale
+                    response = Result.success(stale)
                     assertFailure("project.view-cursor", pages.read(following) {})
                 }
 
-                Files.writeString(file, Files.readString(file).replace("title: Atelier", "title: Atelier review"))
+                response = workspaceFailure("PRESENTATION_CATALOGUE_CHANGED", "Refresh the reviewed catalogue.")
+                assertFailure("PRESENTATION_CATALOGUE_CHANGED", pages.read(following) {})
+                response = Result.success(secondPage)
+                afterSecondPage = {
+                    Files.writeString(file, Files.readString(file).replace("title: Atelier", "title: Atelier review"))
+                }
+                assertFailure("workspace.revision", pages.read(following) {})
                 val updated = value(workspaces.openPresentation(project.toUri())).workspace
                 assertNotEquals(workspace, updated)
                 assertFailure("workspace.revision", pages.read(following) {})
@@ -128,6 +132,11 @@ class PresentationProjectPagesTest {
                 request.copy(kind = ""),
             )
         for (wire in incomplete) assertNull(wire.command(), wire.kind)
+        val gson = Gson()
+        val emptyLoop = gson.toJsonTree(request.copy(kind = "setLoop", range = loop)).asJsonObject
+        emptyLoop.getAsJsonObject("range").addProperty("endExclusive", loop.start)
+        val invalidLoop = gson.fromJson(emptyLoop, PresentationPlaybackWire::class.java)
+        assertNull(invalidLoop.command())
     }
 
     @Test

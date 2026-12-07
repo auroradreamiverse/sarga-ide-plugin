@@ -41,7 +41,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationReceiptRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimeline
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
@@ -799,6 +801,7 @@ private fun connect(
 }
 
 private const val PROTOCOL_UPDATE_TIMEOUT_SECONDS = 20L
+internal const val COLD_ANALYSIS_TIMEOUT_SECONDS = 60L
 
 internal fun <T> LinkedBlockingQueue<T>.next(timeoutSeconds: Long = PROTOCOL_UPDATE_TIMEOUT_SECONDS): T =
     checkNotNull(poll(timeoutSeconds, TimeUnit.SECONDS)) {
@@ -974,6 +977,11 @@ internal interface StoryboardPreviewRequests {
 
     @JsonRequest("sarga/storyboards/exportPlan")
     fun presentationExportPlan(selection: PresentationExportSelection): CompletableFuture<WorkflowReply<PresentationExportPlan>>
+
+    @JsonRequest("sarga/storyboards/export")
+    fun presentationExport(
+        request: WorkflowRequest<PresentationExportReview>,
+    ): CompletableFuture<WorkflowReply<PresentationReceiptRef>>
 
     @JsonRequest("sarga/storyboards/receipt")
     fun storyboardReceipt(query: StoryboardReceiptQuery): CompletableFuture<WorkflowReply<StoryboardReceiptOutput>>

@@ -9,6 +9,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.google.gson.Gson
+import com.google.gson.JsonNull
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidChangeWatchedFilesParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
@@ -689,6 +691,18 @@ class ActionContextLanguageServerIntegrationTest {
             val whole = checkNotNull(actions(prepared).value).actions.associateBy { it.id }
             val run = whole.getValue("pipeline.run").candidates.single()
             assertEquals(request.copy(grant = null), run.workflow?.pipeline)
+            val gson = Gson()
+            val optionalBindings = gson.toJsonTree(prepared).asJsonObject
+            optionalBindings.getAsJsonObject("request").add("inputBindings", JsonNull.INSTANCE)
+            val previousEditor = gson.fromJson(optionalBindings, PipelineContextSelection::class.java)
+            val normalized = checkNotNull(actions(previousEditor).value)
+            assertEquals(whole.values.toList(), normalized.actions)
+            assertEquals(
+                request.copy(grant = null),
+                normalized.scope.workflow
+                    ?.pipeline
+                    ?.request,
+            )
             val unopened = request.copy(graphRevision = null)
             for (review in listOf(PipelineContextSelection(unopened), prepared.copy(request = unopened))) {
                 val parent = checkNotNull(actions(review).value).actions.associateBy { it.id }

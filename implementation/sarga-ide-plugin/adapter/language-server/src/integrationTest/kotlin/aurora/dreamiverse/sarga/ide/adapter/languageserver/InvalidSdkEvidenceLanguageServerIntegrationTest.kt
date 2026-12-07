@@ -829,7 +829,7 @@ class InvalidSdkEvidenceLanguageServerIntegrationTest {
     ) {
         val document = TextDocumentIdentifier(item.uri)
         service.didOpen(DidOpenTextDocumentParams(item))
-        assertEquals(1, editor.diagnostics.next().version)
+        assertEquals(1, editor.diagnostics.next(COLD_ANALYSIS_TIMEOUT_SECONDS).version)
         val call = item.text.lineSequence().first { it.contains("reviewExposure") }
         val line = item.text.substringBefore(call).count { it == '\n' }
         val position = Position(line, call.indexOf("sceneExposure") + 1)

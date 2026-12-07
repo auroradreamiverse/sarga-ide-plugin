@@ -172,6 +172,30 @@ class RetainedEvidenceLanguageServerIntegrationTest {
                 assertEquals(if (input.target == target) OperationPhase.FAILED else null, denied.phase)
                 assertEquals(code, denied.diagnostics.single().code)
             }
+
+            val detached = retained.copy(target = null)
+            val unowned = await(server.runExisting(WorkflowRequest(selected.copy(build = detached))))
+            assertNull(unowned.value)
+            assertEquals(OperationPhase.FAILED, unowned.phase)
+            assertEquals("artefact.scope", unowned.diagnostics.single().code)
+            val missingPackage = project.resolve("nonexistent-course-package").toUri()
+            val missing =
+                retained.copy(
+                    uri = missingPackage,
+                    identity = "0".repeat(64),
+                    receiptId = "discarded-course-build",
+                    launch = null,
+                )
+            val unavailable = await(server.openArtefact(missing))
+            assertNull(unavailable.value)
+            assertTrue(unavailable.diagnostics.isNotEmpty())
+            val neverLaunch = selected.copy(build = missing, destinationId = "unavailable-course-destination")
+            val refused = await(server.runExisting(WorkflowRequest(neverLaunch)))
+            assertNull(refused.value)
+            assertEquals(OperationPhase.FAILED, refused.phase)
+            assertEquals(unavailable.diagnostics, refused.diagnostics)
+            assertFalse(Files.exists(Path.of(missingPackage)))
+
             val selection = ActionEvidenceSelection(result = retained, asset = retained)
             val ambiguous = ActionContextSubject(evidence = selection)
             val rejected = await(server.actionContext(ActionContextSelection(ambiguous, opened.workspace)))

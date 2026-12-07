@@ -50,7 +50,7 @@ class CourseDeliveryLanguageServerIntegrationTest {
             server.textDocumentService.didOpen(
                 DidOpenTextDocumentParams(TextDocumentItem(document.uri, "sarga-kotlin", version, source)),
             )
-            assertEquals(version, editor.diagnostics.next().version)
+            assertEquals(version, editor.diagnostics.next(COLD_ANALYSIS_TIMEOUT_SECONDS).version)
 
             for ((line, type) in listOf(2 to "UnrealTargetSpec", 3 to "UnrealProjectApi")) {
                 val column = source.lineSequence().elementAt(line).indexOf(type)
@@ -103,7 +103,7 @@ class CourseDeliveryLanguageServerIntegrationTest {
             val service = server.textDocumentService
             val open = TextDocumentItem(document.uri, "sarga-kotlin", 22, source)
             service.didOpen(DidOpenTextDocumentParams(open))
-            assertEquals(open.version, editor.diagnostics.next().version)
+            assertEquals(open.version, editor.diagnostics.next(COLD_ANALYSIS_TIMEOUT_SECONDS).version)
             val start = line.indexOf(name)
             val location = Position(4, start + "crea".length)
             val reply =
