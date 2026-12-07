@@ -461,6 +461,44 @@ internal class IntellijDeliverySelectionReplyTest : IntellijNativeReplyTestCase(
         }
     }
 
+    fun testRootOutputRetainsItsReceiptWithoutAnEmptyFileNameInThePicker() =
+        withEvidenceWindow { window ->
+            val localRoot = URI("file:///")
+            val rootOutput = receipt.copy(uri = localRoot, receiptId = "mounted-output")
+            channelRoute(channel)
+            outputs(listOf(output(rootOutput)))
+            val reviewed = request.copy(outputs = listOf(rootOutput))
+            select("Select Delivery Outputs") { labels ->
+                assertEquals(listOf("${rootOutput.format} · mounted-output · $localRoot"), labels)
+                labels.single()
+            }
+            nativeReply("prepareDelivery", plan.copy(request = reviewed)) {
+                assertEquals(reviewed, decode<DeliveryRequest>(it))
+            }
+            interact { controls.open(null) }
+            assertTrue(evidenceText(window, "Delivery Review").contains("mounted-output"))
+        }
+
+    fun testDeclinedRetainedDeliveryStatusDoesNotChangeTheExistingReceiptJournal() {
+        val earlier =
+            DeliveryReceipt(
+                plan,
+                "accepted",
+                receipt,
+                emptyList(),
+                emptyList(),
+                NativeDeliveryReceipt("sdk-delivery-9", "dedup", null, channel.destination),
+            )
+        withJournal(listOf(earlier)) {
+            projectSnapshot(target)
+            select("Retained Sarga Delivery", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                labels.single().also { assertTrue(it.endsWith("sdk-delivery-9")) }
+            }
+            interact { controls.status(null) }
+            assertEquals(listOf(earlier), journal())
+        }
+    }
+
     private fun projectSnapshot(active: TargetRef) {
         val model =
             TargetModel(active, listOf(workspace.root), emptyList(), emptyList(), emptyList(), channel.capabilities)

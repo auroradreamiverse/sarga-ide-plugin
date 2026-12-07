@@ -89,6 +89,43 @@ internal class IntellijStoryboardPanelInteractionTest : BasePlatformTestCase() {
         assertEquals("Exit evidence", detail(panel))
     }
 
+    fun testNavigationWalksVisibleRowsAndStopsAtBothEndsWithoutInvokingActions() {
+        val actions = mutableListOf<String>()
+        val first = shot("entrance", actions)
+        val second = shot("courtyard", actions)
+        val pane = panel(first, listOf(first, second))
+        val next = UIUtil.findComponentsOfType(pane, JButton::class.java).single { it.text == "Next" }
+        val previous = UIUtil.findComponentsOfType(pane, JButton::class.java).single { it.text == "Previous" }
+        assertEquals(first.details, detail(pane))
+        next.doClick(0)
+        assertEquals(second.details, detail(pane))
+        next.doClick(0)
+        assertEquals(second.details, detail(pane))
+        previous.doClick(0)
+        assertEquals(first.details, detail(pane))
+        previous.doClick(0)
+        assertEquals("Published board", detail(pane))
+        previous.doClick(0)
+        assertEquals("Published board", detail(pane))
+        assertEmpty(actions)
+    }
+
+    fun testNavigationDoesNotSelectAHiddenShotWhenItsGroupIsCollapsed() {
+        val actions = mutableListOf<String>()
+        val first = shot("entrance", actions)
+        val second = shot("courtyard", actions)
+        val act = IntellijStoryboardItem("Act one", "Group evidence", children = listOf(first))
+        val pane = panel(act, listOf(act, second))
+        val tree = tree(pane)
+        val group = checkNotNull(tree.selectionPath)
+        tree.collapsePath(group)
+        val next = UIUtil.findComponentsOfType(pane, JButton::class.java).single { it.text == "Next" }
+        next.doClick(0)
+        assertEquals(second.details, detail(pane))
+        assertFalse(tree.isExpanded(group))
+        assertEmpty(actions)
+    }
+
     private fun shot(
         id: String,
         actions: MutableList<String>,

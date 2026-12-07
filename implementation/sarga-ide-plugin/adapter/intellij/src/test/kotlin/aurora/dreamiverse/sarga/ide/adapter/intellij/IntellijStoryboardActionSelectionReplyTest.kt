@@ -281,6 +281,71 @@ internal class IntellijStoryboardActionSelectionReplyTest : IntellijNativeReplyT
             assertTrue(evidenceText(window, board.title).contains(board.revision))
         }
 
+    fun testStandaloneShotWithoutMediaKeepsItsEditorialEvidenceAndStartsNoPreview() =
+        withEvidenceWindow { window ->
+            val noPreview = board.copy(shots = listOf(shot.copy(media = emptyList())))
+            discoverStandalone(noPreview)
+            opened(noPreview)
+            select("Preview Storyboard") { choices -> choices.first() }
+            val notice = mutableListOf<String>()
+            withReview({ message ->
+                notice.add(message)
+                Messages.OK
+            }) {
+                interact { project.service<IntellijCreativeViews>().storyboard(null, run = false) }
+            }
+            assertEquals(listOf("Sarga returned no eligible selections."), notice)
+            assertTrue(evidenceText(window, board.title).contains(shot.title))
+        }
+
+    fun testStandaloneShotWithSingleMediaAndNoStartUsesTheExactMediaAtZero() =
+        withEvidenceWindow { window ->
+            val start = board.copy(shots = listOf(shot.copy(media = listOf(image), start = null)))
+            discoverStandalone(start)
+            opened(start)
+            select("Preview Storyboard") { choices -> choices.first() }
+            nativeReply("shotPreview", media(image)) {
+                val request = decode<ShotPreview>(it)
+                assertEquals(source, request.board)
+                assertEquals(shot.id, request.id)
+                assertEquals(java.time.Duration.ZERO, request.time)
+                assertEquals(image, request.media)
+            }
+            interact { project.service<IntellijCreativeViews>().storyboard(null, run = false) }
+            assertTrue(evidenceText(window, shot.title).contains(image.identity))
+        }
+
+    fun testStandaloneWholeBoardPreviewUsesTheOutputOwnersProjectWhenItIsReported() =
+        withEvidenceWindow { window ->
+            val sound = audio.copy(target = target.copy(module = ":sound", target = "mix"))
+            val ambient = board.copy(outputs = listOf(sound))
+            discoverStandalone(ambient)
+            opened(ambient)
+            select("Preview Storyboard") { choices -> choices.last() }
+            nativeReply("preview", media(sound)) {
+                assertEquals(
+                    MediaRequest(checkNotNull(sound.target), sound, null, null, null, null, null),
+                    decode<MediaRequest>(it),
+                )
+            }
+            interact { project.service<IntellijCreativeViews>().storyboard(null, run = false) }
+            assertTrue(evidenceText(window, board.title).contains(sound.identity))
+        }
+
+    fun testStandaloneWholeBoardPreviewWithoutAnOutputOwnerUsesTheCurrentBoardTarget() =
+        withEvidenceWindow { window ->
+            val readOnly = audio.copy(target = null)
+            val ambient = board.copy(outputs = listOf(readOnly))
+            discoverStandalone(ambient)
+            opened(ambient)
+            select("Preview Storyboard") { choices -> choices.last() }
+            nativeReply("preview", media(readOnly)) {
+                assertEquals(MediaRequest(target, readOnly, null, null, null, null, null), decode<MediaRequest>(it))
+            }
+            interact { project.service<IntellijCreativeViews>().storyboard(null, run = false) }
+            assertTrue(evidenceText(window, board.title).contains(readOnly.identity))
+        }
+
     fun testProductionResultsKeepBothRunsForTheSameShotAndSeparateTheOtherShotAndBoard() =
         withEvidenceWindow { window ->
             val second = shot.copy(id = "courtyard", position = 1, title = "Courtyard")

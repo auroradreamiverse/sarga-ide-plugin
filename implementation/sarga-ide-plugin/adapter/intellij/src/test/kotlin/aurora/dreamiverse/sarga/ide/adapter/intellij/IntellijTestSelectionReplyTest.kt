@@ -689,6 +689,63 @@ internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
             assertSame(before, window.contentManager.selectedContent)
         }
 
+    fun testSuiteReportsAnUnavailableCaseAndStillReviewsTheNextPublishedCase() =
+        withEvidenceWindow { window ->
+            val blocked = test.copy(id = "beaconBlocked", gradleTask = null, roles = listOf("client"))
+            val runnable = test.copy(id = "beaconSmoke")
+            val unrelated = test.copy(id = "otherSuite", suite = "integration")
+            cases(listOf(blocked, unrelated, runnable))
+            nativeReply("artefacts", Page(emptyList<ArtefactView>(), null, "saved-r9")) {
+                assertEquals(ArtefactQuery(target, null, null, null), decode<ArtefactQuery>(it))
+            }
+            val questions = mutableListOf<String>()
+            withReview({ note ->
+                questions.add(note)
+                Messages.NO
+            }) {
+                interact {
+                    val reviewed = IntellijContextTestSelection(runnable, suite = true)
+                    controls.contextual("test.run-suite", choice(selection = reviewed))
+                }
+            }
+            val failures = evidenceText(window, "Sarga Test Suite · ${test.suite}")
+            assertTrue(failures.contains(blocked.id))
+            assertFalse(failures.contains(unrelated.id))
+            assertEquals(1, questions.size)
+            assertTrue(questions.single().contains(runnable.id))
+        }
+
+    fun testRetainedEvidenceWithoutReceiptOrDurationKeepsTheExactAssertionAndArtifactIdentity() =
+        withEvidenceWindow { window ->
+            val direct = nativeJson.copy(receiptId = null)
+            val assertion =
+                aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeTestAssertion(
+                    "beacon-placed",
+                    true,
+                    null,
+                )
+            val selected =
+                cell.copy(
+                    native = retainedCell().copy(matrixReceipt = null, assertions = listOf(assertion)),
+                    duration = null,
+                    evidence = listOf(direct),
+                )
+            interact { controls.contextual("test.results", choice(result = selected)) }
+            val text = evidenceText(window, "Sarga Test Result")
+            assertTrue(text.contains("Passed · beacon-placed"))
+            assertTrue(text.contains("${direct.format} · ${direct.identity} · ${direct.uri}"))
+            assertFalse(text.contains("Duration"))
+            assertFalse(text.contains("Matrix ·"))
+        }
+
+    fun testMalformedComparisonDoesNotInferACellFromTestHistory() =
+        withEvidenceWindow { window ->
+            val before = window.contentManager.selectedContent
+            val problem = failure("test.compare", choice(result = cell.copy(evidence = emptyList())))
+            assertEquals("This cell has no saved result to compare.", problem)
+            assertSame(before, window.contentManager.selectedContent)
+        }
+
     private fun matrixButton(window: ToolWindow): JButton =
         UIUtil
             .findComponentsOfType(checkNotNull(window.contentManager.selectedContent).component, JButton::class.java)

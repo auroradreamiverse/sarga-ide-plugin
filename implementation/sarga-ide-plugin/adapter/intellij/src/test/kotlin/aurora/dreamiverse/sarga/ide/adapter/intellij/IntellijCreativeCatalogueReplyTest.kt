@@ -488,6 +488,50 @@ internal class IntellijCreativeCatalogueReplyTest : IntellijNativeReplyTestCase(
             }
         }
 
+    fun testAssetWithOneAttestedOriginOpensItWithoutAChooserOrAReplacementAssetRead() =
+        withLocalFiles("beacon-authoring") { files ->
+            val file = files.single()
+            val provenance = AssetProvenance(listOf(file.toUri()), emptyList(), emptyList(), emptyList(), true, false)
+            val found = asset.copy(provenance = provenance)
+            nativeReply("asset", found) { assertEquals(adopted, decode<ArtefactRef>(it)) }
+            interact { controls.contextual(IntellijCreativeAction.ASSET_SOURCE, choice(artefact = adopted)) }
+            assertTrue(FileEditorManager.getInstance(project).openFiles.any { it.path == file.toString() })
+        }
+
+    fun testUnavailableSoleAssetOriginDoesNotFallBackToItsAvailablePreview() =
+        withLocalFiles("available-preview") { files ->
+            val preview = files.single().toUri()
+            val origin = preview.resolve("deleted-beacon.sarga")
+            val missing =
+                asset.copy(
+                    previews = listOf(adopted.copy(uri = preview)),
+                    provenance = AssetProvenance(listOf(origin), emptyList(), emptyList(), emptyList(), true, false),
+                )
+            nativeReply("asset", missing) { assertEquals(adopted, decode<ArtefactRef>(it)) }
+            val before = FileEditorManager.getInstance(project).openFiles.toList()
+            assertEquals(
+                "The producing source is no longer available.",
+                failure { controls.contextual(IntellijCreativeAction.ASSET_SOURCE, choice(artefact = adopted)) },
+            )
+            assertEquals(before, FileEditorManager.getInstance(project).openFiles.toList())
+        }
+
+    fun testPipelineResultForOneGraphExcludesReceiptsThatLackAGraphWithoutCallingThemAnotherStage() =
+        withEvidenceWindow { window ->
+            val exact = output("beacon-exact", "import", "mesh")
+            val legacy =
+                output("beacon-legacy", "import", "mesh").let {
+                    it.copy(metadata = it.metadata - "workflowGraphRevision")
+                }
+            artefacts(null, listOf(exact, legacy))
+            interact { controls.pipelineResults(selected.copy(graphRevision = "graph-r9")) }
+            val text = evidenceText(window, "Results for Course Artefacts")
+            assertTrue(text.contains("Selected graph · graph-r9"))
+            assertTrue(text.contains("Some pipeline receipts do not report a graph revision."))
+            assertFalse(text.contains("do not report a producing stage or output ID"))
+            assertEquals(setOf(exact.ref), resultRefs(window))
+        }
+
     private fun failure(action: suspend () -> Unit): String? =
         interact { runCatching { action() }.exceptionOrNull()?.message }
 

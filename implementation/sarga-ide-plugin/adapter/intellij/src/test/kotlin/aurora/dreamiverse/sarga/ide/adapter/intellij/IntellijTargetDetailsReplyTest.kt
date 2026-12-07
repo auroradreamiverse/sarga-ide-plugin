@@ -208,6 +208,92 @@ internal class IntellijTargetDetailsReplyTest : IntellijNativeReplyTestCase() {
             assertFalse(summary.contains(binary.identity))
         }
 
+    fun testSelectingAnAttachedSourceUsesTheReportedDependencyFileInTheOwningModule() {
+        val root = Files.createTempDirectory("sarga-target-dependency-").toRealPath()
+        val path = Files.writeString(root.resolve("Geometry.sarga"), "val trackingRadius = 7")
+        try {
+            withEvidenceWindow { window ->
+                val attached = dependencies.first().copy(sources = path.toUri())
+                val owned = build.copy(dependencies = listOf(attached))
+                val snapshot = model.copy(targets = listOf(owned, empty))
+                val node = IntellijInventoryNode("Course", model, target = target)
+                current(snapshot)
+                select("Open Sarga Target Evidence") { labels ->
+                    assertEquals(
+                        listOf(
+                            "com.course:geometry:1.0 · Attached source",
+                            "com.course:geometry:1.0 · Compiled reference",
+                        ),
+                        labels,
+                    )
+                    labels.first()
+                }
+                interact { controls.open(model, node, null) }
+                assertTrue(evidenceText(window, "Sarga target · course").contains("com.course:geometry:1.0"))
+                val manager = FileEditorManager.getInstance(project)
+                val editor = manager.openFiles.single { it.path == path.toString() }
+                try {
+                    val document =
+                        com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getCachedDocument(
+                            editor,
+                        )
+                    assertEquals("val trackingRadius = 7", document?.text)
+                } finally {
+                    manager.closeFile(editor)
+                }
+            }
+        } finally {
+            Files.delete(path)
+            Files.delete(root)
+        }
+    }
+
+    fun testRootInventoryNodeShowsBothItsActiveAndInactiveTargets() =
+        withEvidenceWindow { window ->
+            val selected = IntellijInventoryNode("Course workspace", model)
+            current(model)
+            select("Open Sarga Target Evidence", DialogWrapper.CANCEL_EXIT_CODE) { labels -> labels.single() }
+            interact { controls.open(model, selected, null) }
+            val summary = evidenceText(window, "Sarga targets · course")
+            assertTrue(summary.contains("course"))
+            assertTrue(summary.contains("export"))
+        }
+
+    fun testTargetDetailsRejectsARemoteAttachedSourceWhilePreservingTheLocalTargetEvidence() =
+        withEvidenceWindow { window ->
+            val attached = dependencies.first().copy(sources = URI("https://course.invalid/attachments/source.jar"))
+            val snapshot = model.copy(targets = listOf(build.copy(dependencies = listOf(attached)), empty))
+            current(snapshot)
+            select("Open Sarga Target Evidence") { labels -> labels.single { it.endsWith("Attached source") } }
+            val manager = FileEditorManager.getInstance(project)
+            val before = manager.openFiles.toList()
+            val node = IntellijInventoryNode("Course", model, target = target)
+            val failure = interact { runCatching { controls.open(model, node, null) }.exceptionOrNull() }
+            assertEquals("The Sarga SDK did not return a local source.", failure?.message)
+            assertTrue(evidenceText(window, "Sarga target · course").contains(attached.coordinate))
+            assertEquals(before, manager.openFiles.toList())
+        }
+
+    fun testGlobalTargetSelectionCanDismissAnInactiveProjectWithoutReusingAnOldTarget() {
+        val projects = project.service<IntellijProjectActions>()
+        val snapshot = model.copy(active = null)
+        nativeRead("openProject", snapshot) {
+            assertEquals(OpenProject(Path.of(checkNotNull(project.basePath)).toUri()), decode<OpenProject>(it))
+        }
+        select("Sarga Target", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            assertEquals(listOf(":course · course · sdk", ":tools · export · sdk"), labels)
+            labels.last()
+        }
+        assertNull(interact { projects.activeTarget(null) })
+    }
+
+    fun testGlobalTargetSelectionUsesTheExactDiscoveredCandidateWhenNoneIsActive() {
+        val projects = project.service<IntellijProjectActions>()
+        nativeRead("openProject", model.copy(active = null))
+        select("Sarga Target") { labels -> labels.single { it.contains("export") } }
+        assertEquals(empty.ref, interact { projects.activeTarget(null) })
+    }
+
     private fun current(
         value: ProjectSnapshot,
         expected: WorkspaceRef = workspace,

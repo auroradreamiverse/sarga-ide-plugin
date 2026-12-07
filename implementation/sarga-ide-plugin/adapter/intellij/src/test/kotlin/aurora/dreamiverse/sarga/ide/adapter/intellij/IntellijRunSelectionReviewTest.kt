@@ -167,6 +167,29 @@ internal class IntellijRunSelectionReviewTest : IntellijSdkPlatformTestCase() {
         assertNoEligibleLaunchSelection { selection.launchInputs(noEntries, "editor") }
     }
 
+    fun testLaunchWithoutAnArchiveOrActionKeepsTheExactLocalTargetNameAsItsVariant() {
+        val inputs = IntellijRunSelection.LaunchInputs("client", null)
+        withReview(Messages.YES) { prompt ->
+            assertTrue(prompt.contains(destination.id))
+            assertTrue(prompt.contains("client"))
+            assertFalse(prompt.contains(receipt.identity))
+        }.use {
+            val launch = checkNotNull(interact { selection.launch(target, destination, inputs = inputs) })
+            assertEquals(target.target, launch.variant)
+            assertNull(launch.build)
+            assertNull(launch.entry)
+            assertEquals(listOf("client"), launch.roles)
+        }
+    }
+
+    fun testBlankConfiguredRoleReopensTheOnlyCaseSensitiveRoleFromTheSavedArchive() {
+        val launch = checkNotNull(receipt.launch).copy(roles = listOf("Editor"), entries = listOf(":course-play"))
+        withInput({ error("The exact archive role does not need free text: $it") }) {
+            val reviewed = interact { selection.launchInputs(receipt.copy(launch = launch), " ") }
+            assertEquals(IntellijRunSelection.LaunchInputs("Editor", ":course-play"), reviewed)
+        }
+    }
+
     fun testDeclinedLaunchReviewReturnsNoRequest() {
         withReview(Messages.NO) { prompt ->
             assertTrue(prompt.lines().containsAll(listOf(destination.id, "client", ":course-menu", receipt.identity)))

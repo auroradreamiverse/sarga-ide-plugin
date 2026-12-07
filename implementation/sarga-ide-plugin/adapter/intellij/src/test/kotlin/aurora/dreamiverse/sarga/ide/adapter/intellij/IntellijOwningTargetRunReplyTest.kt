@@ -27,6 +27,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.execution.filters.TextConsoleBuilderFactory
 import com.intellij.execution.impl.ConsoleViewImpl
+import com.intellij.execution.impl.EditorHyperlinkSupport
 import com.intellij.execution.ui.RunContentDescriptor
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
@@ -753,6 +754,112 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
             assertEmpty(controls.activeRuns(target))
         } finally {
             Disposer.dispose(console)
+        }
+    }
+
+    fun testRunConsoleLinksReopenTheSelectedSiblingResultsUsingItsCurrentSdkScope() =
+        withEvidenceWindow { window ->
+            val consoles = capture()
+            recordTwoRoles()
+            val log = workspace.root.resolve("logs/server.log")
+            val result =
+                IntellijContextRunResults(null, OperationPhase.COMPLETED, emptyList(), emptyList(), listOf(log), false)
+            val client = candidate.copy(workflow = workflow(run))
+            val sibling = candidate.copy(workflow = workflow(server).copy(runResults = result))
+            resultRoute(
+                server,
+                listOf(IntellijContextualAction("run.results", "Run Results", listOf(client, sibling), null)),
+            )
+            val console = consoles.single().executionConsole as ConsoleViewImpl
+            runResultLink(console, server)
+            interact(10_000) {
+                withTimeout(8_000) {
+                    while (window.contentManager.selectedContent?.displayName != "Sarga Run Results · server") {
+                        kotlinx.coroutines.delay(20)
+                    }
+                }
+            }
+            val shown = evidenceText(window, "Sarga Run Results · server")
+            assertTrue(shown.contains(server.id))
+            assertTrue(shown.contains(log.toString()))
+            assertFalse(shown.contains(run.id))
+        }
+
+    fun testRunConsoleResultLinkRejectsRemovedAndAmbiguousActionsBeforeOpeningOldResults() {
+        val consoleEntries = capture()
+        recordTwoRoles()
+        val console = consoleEntries.single().executionConsole as ConsoleViewImpl
+        val matching = candidate.copy(workflow = workflow(run))
+        val action = IntellijContextualAction("run.results", "Run Results", listOf(matching), null)
+        for (offered in listOf(emptyList(), listOf(action, action))) {
+            resultRoute(run, offered)
+            assertEquals("Sarga no longer offers Results for this run role.", runResultLinkDiagnostic(console, run))
+        }
+    }
+
+    fun testRunConsoleResultLinkCannotSubstituteASiblingOrAnAmbiguousRole() {
+        val consoleEntries = capture()
+        recordTwoRoles()
+        val console = consoleEntries.single().executionConsole as ConsoleViewImpl
+        val client = candidate.copy(workflow = workflow(run))
+        val companion = candidate.copy(workflow = workflow(server))
+        val unrelatedOwner =
+            candidate.copy(
+                workflow = workflow(run.copy(build = receipt.copy(target = target.copy(module = ":other")))),
+            )
+        for (offered in listOf(listOf(companion), listOf(client, client), listOf(unrelatedOwner))) {
+            resultRoute(run, listOf(IntellijContextualAction("run.results", "Run Results", offered, null)))
+            assertEquals("Sarga returned a different run selection.", runResultLinkDiagnostic(console, run))
+        }
+    }
+
+    fun testRunConsoleResultLinkSurfacesTheExactActionOrRoleDiagnostic() {
+        val consoleEntries = capture()
+        recordTwoRoles()
+        val console = consoleEntries.single().executionConsole as ConsoleViewImpl
+        val actionIssue = Diagnostic("RUN_NOT_RETAINED", "error", "The operation expired.", null, null, null)
+        val roleIssue = Diagnostic("ROLE_NOT_RETAINED", "error", "The client receipt expired.", null, null, null)
+        val matching = candidate.copy(workflow = workflow(run), diagnostic = roleIssue)
+        for ((whole, expected) in listOf(actionIssue to actionIssue, null to roleIssue)) {
+            resultRoute(run, listOf(IntellijContextualAction("run.results", "Run Results", listOf(matching), whole)))
+            assertEquals(expected.description(), runResultLinkDiagnostic(console, run))
+        }
+    }
+
+    private fun resultRoute(
+        selected: RunRef,
+        actions: List<IntellijContextualAction>,
+    ) {
+        nativeReply("actionContext", IntellijActionContext(scope, actions)) {
+            val subject = IntellijActionSubject(workflow = IntellijWorkflowSelection(run = selected))
+            assertEquals(IntellijActionSelection(subject, workspace), decode<IntellijActionSelection>(it))
+        }
+    }
+
+    private fun runResultLink(
+        console: ConsoleViewImpl,
+        run: RunRef,
+    ) {
+        console.flushDeferredText()
+        val editor = checkNotNull(console.editor)
+        val start = editor.document.text.indexOf("View Run Results · ${run.role}")
+        assertTrue("The console contains a Results link for ${run.role}.", start >= 0)
+        val links = checkNotNull(EditorHyperlinkSupport.get(editor))
+        val link = checkNotNull(links.getHyperlinkAt(start + 1))
+        link.navigate(project)
+    }
+
+    private fun runResultLinkDiagnostic(
+        console: ConsoleViewImpl,
+        run: RunRef,
+    ): String {
+        val diagnostic = CompletableDeferred<String>()
+        return withReview({ note ->
+            diagnostic.complete(note)
+            Messages.OK
+        }) {
+            runResultLink(console, run)
+            interact(10_000) { withTimeout(8_000) { diagnostic.await() } }
         }
     }
 

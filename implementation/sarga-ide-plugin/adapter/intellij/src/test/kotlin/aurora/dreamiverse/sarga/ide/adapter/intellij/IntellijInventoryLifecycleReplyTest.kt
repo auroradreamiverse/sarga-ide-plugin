@@ -303,6 +303,91 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
             assertEquals(IntellijInventorySelection.Storyboard(board.board), selection(fixture.tree)?.entry?.selection)
         }
 
+    fun testReopeningWorkspaceAfterRemovedPendingInventoryShowsOnlyTheNewRevision() =
+        withInventory { fixture ->
+            val workspace = fixture.target.workspace
+            val previous = fixture.awaitProject()
+            val section = fixture.storyboards()
+            val requested = CompletableFuture<Unit>()
+            val pending = CompletableFuture<Any>()
+            nativeExchange("storyboards") {
+                assertEquals(BoardList(fixture.target, null), decode<BoardList>(it))
+                requested.complete(Unit)
+                pending
+            }
+            fixture.tree.expandPath(TreePath(section.path))
+            await { requested.isDone }
+            controls.projectChanged(ProjectChange(workspace.root, null, false))
+            await { fixture.branch() == null }
+            val newWorkspace = workspace.copy(revision = workspace.revision + 1)
+            val newTarget = fixture.target.copy(workspace = newWorkspace, dialect = SourceDialect.JAVA)
+            val saved =
+                fixture.snapshot.copy(
+                    workspace = newWorkspace,
+                    dialect = newTarget.dialect,
+                    targets =
+                        listOf(
+                            fixture.snapshot.targets
+                                .single()
+                                .copy(ref = newTarget),
+                        ),
+                    active = newTarget,
+                )
+            controls.projectChanged(ProjectChange(workspace.root, saved, false))
+            val restored = fixture.awaitProject()
+            pending.complete(reply(Page(listOf(fixture.board("PriorArrival")), null, "inventory-r9")))
+            com.intellij.util.ui.UIUtil
+                .dispatchAllInvocationEvents()
+            assertNotSame(previous, restored)
+            assertNull(previous.parent)
+            assertEquals(saved, restored.selection().project)
+            val restoredModule = restored.getChildAt(0) as DefaultMutableTreeNode
+            val restoredTarget = restoredModule.getChildAt(0) as DefaultMutableTreeNode
+            val restoredSection = fixture.section(restoredTarget, IntellijInventorySection.STORYBOARDS)
+            assertEquals("Expand to load", restoredSection.getChildAt(0).toString())
+            val current = fixture.board("CurrentArrival").let { it.copy(board = it.board.copy(target = newTarget)) }
+            nativeReply("storyboards", Page(listOf(current), null, "inventory-r10")) {
+                assertEquals(BoardList(newTarget, null), decode<BoardList>(it))
+            }
+            fixture.tree.expandPath(TreePath(restoredSection.path))
+            assertEquals(
+                current.title,
+                fixture
+                    .awaitChild(restoredSection) {
+                        it is IntellijInventoryNode
+                    }.selection()
+                    .entry
+                    ?.title,
+            )
+        }
+
+    fun testInventoryBuildsProjectOrderIndependentlyOfDiscoveryOrder() =
+        withInventory { fixture ->
+            val workspace = fixture.target.workspace
+            val incoming =
+                listOf("zulu", "alpha").map { id ->
+                    val installed = workspace.copy(id = id, root = workspace.root.resolve("$id/"))
+                    fixture.snapshot.copy(workspace = installed, targets = emptyList(), active = null)
+                }
+            try {
+                for (other in incoming) controls.projectChanged(ProjectChange(other.workspace.root, other, false))
+                val root = fixture.tree.model.root as DefaultMutableTreeNode
+                val owners = (listOf(workspace) + incoming.map { it.workspace }).sortedBy { it.root.toString() }
+
+                fun shown(): List<WorkspaceRef> =
+                    root
+                        .children()
+                        .toList()
+                        .filterIsInstance<DefaultMutableTreeNode>()
+                        .map { it.selection().project.workspace }
+                        .filter { it in owners }
+                await { shown().size == owners.size }
+                assertEquals(owners, shown())
+            } finally {
+                for (other in incoming) controls.projectChanged(ProjectChange(other.workspace.root, null, false))
+            }
+        }
+
     private fun withInventory(check: (InventoryFixture) -> Unit) {
         val root = Files.createTempDirectory("sarga-inventory-").toRealPath()
         val fixture = InventoryFixture(root)

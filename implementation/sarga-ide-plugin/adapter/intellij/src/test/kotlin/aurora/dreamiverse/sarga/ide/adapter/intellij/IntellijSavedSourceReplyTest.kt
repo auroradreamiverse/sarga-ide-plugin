@@ -577,6 +577,92 @@ internal class IntellijSavedSourceReplyTest : IntellijNativeReplyTestCase() {
             assertEquals(fixture.text, Files.readString(fixture.path))
         }
 
+    fun testOpeningSavedEntryReportsTheCurrentRouteDiagnosticBeforeConsideringCandidates() =
+        withFile { fixture ->
+            val route = fixture.context.actions.single()
+            val issue = Diagnostic("ENTRY_DISABLED", "error", "Enable the current Course target.", null, null, null)
+            fixture.reopened()
+            nativeReply(
+                "actionContext",
+                fixture.context.copy(actions = listOf(route.copy(diagnostic = issue))),
+                fixture::checkPosition,
+            )
+            assertEquals(issue.description(), fixture.failure())
+            assertNull(
+                fixture.configuration.options
+                    .selection()
+                    .revisions,
+            )
+        }
+
+    fun testOpeningSavedEntryReportsItsOwnCandidateDiagnosticBeforeDestinationDiscovery() =
+        withFile { fixture ->
+            val route = fixture.context.actions.single()
+            val issue = Diagnostic("ENTRY_ROLE_CHANGED", "error", "The saved client was retired.", null, null, null)
+            val item = route.candidates.single()
+            val sibling = item.copy(role = "server")
+            fixture.reopened()
+            nativeReply(
+                "actionContext",
+                fixture.context.copy(
+                    actions = listOf(route.copy(candidates = listOf(sibling, item.copy(diagnostic = issue)))),
+                ),
+                fixture::checkPosition,
+            )
+            assertEquals(issue.description(), fixture.failure())
+            assertNull(
+                fixture.configuration.options
+                    .selection()
+                    .revisions,
+            )
+        }
+
+    fun testSavedEntryCannotSelectADuplicateOrForeignCurrentCandidate() =
+        withFile { fixture ->
+            val route = fixture.context.actions.single()
+            val item = route.candidates.single()
+            val candidates =
+                listOf(
+                    listOf(item, item),
+                    listOf(item.copy(target = fixture.target.copy(module = ":elsewhere"))),
+                    emptyList(),
+                )
+            for (offered in candidates) {
+                fixture.reopened()
+                nativeReply(
+                    "actionContext",
+                    fixture.context.copy(actions = listOf(route.copy(candidates = offered))),
+                    fixture::checkPosition,
+                )
+                assertEquals(
+                    "The SDK could not identify the same eligible entry. Select it again in the editor.",
+                    fixture.failure(),
+                )
+            }
+            assertNull(
+                fixture.configuration.options
+                    .selection()
+                    .revisions,
+            )
+        }
+
+    fun testSavedDebugConfigurationCannotFallBackToTheRunActionAfterDebugIsWithdrawn() =
+        withFile { fixture ->
+            fixture.reopened()
+            nativeReply("actionContext", fixture.context, fixture::checkPosition)
+            val error =
+                interact { runCatching { controls.execute(fixture.configuration, true, null) }.exceptionOrNull() }
+            assertEquals(
+                "The SDK could not identify the same eligible entry. Select it again in the editor.",
+                error?.message,
+            )
+            assertNull(
+                fixture.configuration.options
+                    .selection()
+                    .revisions,
+            )
+        }
+
     private class SourceFromFixture(
         fixture: SourceFixture,
         editor: com.intellij.openapi.editor.Editor,

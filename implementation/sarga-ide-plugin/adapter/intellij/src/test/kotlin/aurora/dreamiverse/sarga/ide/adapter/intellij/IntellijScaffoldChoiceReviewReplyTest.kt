@@ -325,6 +325,62 @@ internal class IntellijScaffoldChoiceReviewReplyTest : IntellijNativeReplyTestCa
         interact { projects.create("project", null) }
     }
 
+    fun testNewSubmoduleWithoutAnActiveWorkspaceTargetUsesTheSelectedDeclaredParentAndDefaultSdk() {
+        val noTargets = snapshot.copy(targets = emptyList(), active = null)
+        val choice = IntellijInventoryNode("Creative", noTargets, module = ":creative")
+        nativeRead("currentProject", noTargets) { assertEquals(workspace, decode<WorkspaceRef>(it)) }
+        nativeRead(
+            "projectStarters",
+            listOf(starter.copy(wrapperMode = "preserve", parentModuleIds = listOf(":creative"))),
+        ) {
+            assertEquals(
+                ScaffoldStarterQuery(workspace, workspace.root, "submodule", "sarga", SourceDialect.KOTLIN),
+                decode<ScaffoldStarterQuery>(it),
+            )
+        }
+        select("Sarga Starter") { labels -> labels.single { it.startsWith("starter ·") } }
+        select("Parent Gradle Module", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            assertEquals(listOf(":creative"), labels)
+            labels.single()
+        }
+        interact { projects.create("submodule", null, choice) }
+    }
+
+    fun testCancellingModuleNameAfterStarterReviewDoesNotAskForAWriteApproval() {
+        val selected = starter.copy(wrapperMode = "preserve")
+        nativeRead("openProject", snapshot)
+        catalog("module", listOf(selected))
+        select("Sarga Starter") { labels -> labels.single { it.startsWith("starter ·") } }
+        val dialogs =
+            com.intellij.openapi.ui.TestDialogManager.setTestInputDialog { message ->
+                assertEquals("Directory name", message)
+                null
+            }
+        try {
+            interact { projects.create("module", null) }
+        } finally {
+            com.intellij.openapi.ui.TestDialogManager
+                .setTestInputDialog(dialogs)
+        }
+    }
+
+    fun testInvalidDirectoryNameIsRejectedBeforeReviewingAChangeToTheProject() {
+        val selected = starter.copy(wrapperMode = "preserve")
+        nativeRead("openProject", snapshot)
+        catalog("module", listOf(selected))
+        select("Sarga Starter") { labels -> labels.single { it.startsWith("starter ·") } }
+        val dialogues =
+            com.intellij.openapi.ui.TestDialogManager
+                .setTestInputDialog { "../creative" }
+        try {
+            val failure = interact { runCatching { projects.create("module", null) }.exceptionOrNull() }
+            assertEquals("Use letters, digits, hyphens, or underscores in the directory name.", failure?.message)
+        } finally {
+            com.intellij.openapi.ui.TestDialogManager
+                .setTestInputDialog(dialogues)
+        }
+    }
+
     private fun withNestedModules(exercise: (ProjectSnapshot, com.intellij.openapi.vfs.VirtualFile) -> Unit) {
         val root = Files.createTempDirectory("sarga-scaffold-parents-").toRealPath()
         val creative = Files.createDirectory(root.resolve("creative"))

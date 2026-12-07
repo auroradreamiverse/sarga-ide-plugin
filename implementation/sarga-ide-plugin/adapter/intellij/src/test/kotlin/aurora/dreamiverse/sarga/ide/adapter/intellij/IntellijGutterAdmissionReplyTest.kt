@@ -517,6 +517,78 @@ internal class IntellijGutterAdmissionReplyTest : IntellijNativeReplyTestCase() 
             assertNull(producer.createConfigurationFromContext(producerContext(file, start, null)))
         }
 
+    fun testGutterKeepsTheWholeSourcePlanWhenTheUnrealSymbolSearchReturnsNoRanges() =
+        withSource(gameTarget = true) { file, document, snapshot ->
+            val owner = checkNotNull(snapshot.active)
+            val point = document.text.indexOfFirst { !it.isWhitespace() }
+            val location = SourceSpan(file.toNioPath().toUri(), 1, Range(point, point), runSourceDigest(document.text))
+            val plan = nativeEntry(owner, location).copy(entryId = ":preview-model")
+            reply(
+                owner,
+                document,
+                listOf(IntellijContextualAction("source.build-run-entry", "Run Plan", listOf(plan), null)),
+                location,
+            )
+            nativeSymbols(emptyList()) { assertEquals(location.uri.toString(), it.textDocument.uri) }
+            assertEmpty(entries.entries(file, document))
+            val admitted = awaitEntries(file, document).single()
+            assertEquals(IntellijEntryFamily.PLAN, admitted.entry.family)
+            assertEquals(plan.entryId, admitted.entry.entry)
+        }
+
+    fun testNativeGutterUnavailableSourceContextCannotAdmitAnAdvertisedAction() =
+        withSource { file, document, snapshot ->
+            val owner = checkNotNull(snapshot.active)
+            val uri = file.toNioPath().toUri()
+            val extent = Range(0, document.textLength)
+            val point = extent.start
+            val location = SourceSpan(uri, 1, Range(point, point), runSourceDigest(document.text))
+            val action = IntellijContextualAction("game.run", "Run Game", listOf(nativeEntry(owner, location)), null)
+            val admitted = CompletableDeferred<Unit>()
+            nativeReply(
+                "actionContext",
+                IntellijActionContext(
+                    IntellijActionScope(owner.workspace, uri, null, owner.module, owner),
+                    listOf(action),
+                ),
+            ) {
+                assertEquals(extent, decode<IntellijActionSelection>(it).subject.source?.range)
+                admitted.complete(Unit)
+            }
+            assertEmpty(entries.entries(file, document))
+            interact { admitted.await() }
+            UIUtil.dispatchAllInvocationEvents()
+            assertEmpty(entries.entries(file, document))
+        }
+
+    fun testRunConfigurationProducerUsesTheReportedPlanButDoesNotOfferDebugWhenOnlyAnotherRoleSupportsIt() =
+        withSource { file, document, snapshot ->
+            val owner = checkNotNull(snapshot.active)
+            val point = document.text.indexOfFirst { !it.isWhitespace() }
+            val location = SourceSpan(file.toNioPath().toUri(), 1, Range(point, point), runSourceDigest(document.text))
+            val plan = nativeEntry(owner, location).copy(entryId = ":preview-model")
+            val incompatible = plan.copy(role = "server")
+            reply(
+                owner,
+                document,
+                listOf(
+                    IntellijContextualAction("source.build-run-entry", "Run Plan", listOf(plan), null),
+                    IntellijContextualAction("source.debug-entry", "Debug Plan", listOf(incompatible), null),
+                ),
+                location,
+            )
+            assertEmpty(entries.entries(file, document))
+            assertEquals(2, awaitEntries(file, document).size)
+            val producer = SargaRunConfigurationProducer()
+            val expected = checkNotNull(producer.createConfigurationFromContext(producerContext(file, point, null)))
+            val configuration = expected.configurationSettings.configuration as SargaRunConfiguration
+            val selection = checkNotNull(configuration.options.selection().binding)
+            assertEquals(IntellijEntryFamily.PLAN, selection.family)
+            assertEquals(":preview-model", selection.entry)
+            assertEquals("client", selection.role)
+            assertFalse(selection.debugEligible)
+        }
+
     private fun nativeEntry(
         target: TargetRef,
         source: SourceSpan,

@@ -261,6 +261,25 @@ internal class IntellijVersionedEditReviewTest : IntellijSdkPlatformTestCase() {
         }
     }
 
+    fun testOpenReadOnlySecondDocumentCannotApproveAChangeInEitherFile() =
+        withEditReview { review, first, second ->
+            WriteCommandAction.runWriteCommandAction(project) { second.document.setReadOnly(true) }
+            try {
+                expectFailure(STALE_SARGA_EDIT) { review.plan(plan(first.change(), second.change())) }
+                assertOriginals(first, second)
+            } finally {
+                WriteCommandAction.runWriteCommandAction(project) { second.document.setReadOnly(false) }
+            }
+        }
+
+    fun testSecondDocumentClosedAfterReviewPreventsTheFirstWrite() =
+        withEditReview { review, first, second ->
+            val reviewed = interact { review.plan(plan(first.change(), second.change())) }
+            FileEditorManager.getInstance(project).closeFile(second.file)
+            expectFailure(STALE_SARGA_EDIT) { review.apply(reviewed, "Rename") {} }
+            assertOriginals(first, second)
+        }
+
     private fun opened(path: Path): Editable {
         val file = checkNotNull(VfsUtil.findFile(Files.writeString(path, "val beacon = 1\n"), true))
         val editor =

@@ -207,6 +207,46 @@ internal class IntellijPlaybackSelectionReplyTest : IntellijNativeReplyTestCase(
             assertTrue(note.contains(audio.uri.toString()))
         }
 
+    fun testCancellationReopeningAnExactSavedFrameBundleDoesNotReplaceEditorialView() =
+        withEvidenceWindow { window ->
+            interact { controls.open(catalogue, shot, chooseMedia = false) }
+            val before = window.contentManager.selectedContent
+            val (board, selected) = withMedia(animatic)
+            nativeExchange("preview") { body ->
+                assertEquals(animatic, decode<MediaRequest>(body).source)
+                java.util.concurrent.CompletableFuture.completedFuture(
+                    reply(
+                        null,
+                        phase = aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase.CANCELLED,
+                    ),
+                )
+            }
+            val cancelled =
+                interact {
+                    runCatching { controls.open(board, selected, chooseMedia = true) }.exceptionOrNull()
+                }
+            assertTrue(cancelled is kotlinx.coroutines.CancellationException)
+            assertSame(before, window.contentManager.selectedContent)
+        }
+
+    fun testBoardWithOnlyAThumbnailKeepsItAsStaticEvidenceAndNeverOffersAFrameTimeline() =
+        withEvidenceWindow { window ->
+            val board = catalogue.copy(shots = emptyList(), thumbnail = plate)
+            interact { controls.open(board, null, chooseMedia = false) }
+            assertEquals(board.title, window.contentManager.selectedContent?.displayName)
+            assertTrue(evidenceText(window, board.title).contains("No current playable media was published"))
+            val panel = checkNotNull(window.contentManager.selectedContent).component
+            val tree =
+                checkNotNull(
+                    com.intellij.util.ui.UIUtil.findComponentOfType(
+                        panel,
+                        com.intellij.ui.treeStructure.Tree::class.java,
+                    ),
+                )
+            val root = tree.model.root as javax.swing.tree.DefaultMutableTreeNode
+            assertEquals("plate.png", root.firstChild.toString())
+        }
+
     private fun withMedia(vararg refs: ArtefactRef): Pair<StoryboardView, StoryboardShot> {
         val entry =
             shot.copy(

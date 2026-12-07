@@ -9,6 +9,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.execution.impl.ConsoleViewImpl
+import com.intellij.execution.impl.EditorHyperlinkSupport
 import com.intellij.execution.ui.RunContentDescriptor
 import com.intellij.openapi.components.service
 import java.net.URI
@@ -178,6 +179,111 @@ internal class IntellijRuntimeEvidenceReplyTest : IntellijNativeReplyTestCase() 
             assertFalse(shown.contains("launch-r8"))
             assertFalse(shown.contains(other.identity))
         }
+
+    fun testMatchingRunReplyWithNoResultDoesNotReuseMenuCachedLiveLogs() {
+        val noPublishedResult = choice(run, results).copy(workflow = workflow(run))
+        answer(listOf(route(listOf(noPublishedResult))))
+        val shown = displayed { controls.showLogs(workflow(run, results, listOf(report), listOf(preview))) }
+        assertTrue(shown.contains("Sarga reported no current logs for the selected run role."))
+        assertFalse(shown.contains(preview.toString()))
+        assertFalse(shown.contains(report.identity))
+    }
+
+    fun testCancelledOperationReceiptReadKeepsThePreviouslySelectedRuntimeTab() =
+        withEvidenceWindow { window ->
+            val before = window.contentManager.selectedContent
+            nativeExchange("artefacts") { body ->
+                val query = decode<ArtefactQuery>(body)
+                assertEquals(run.nativeOperationId, query.operationId)
+                assertEquals(owner, query.target)
+                java.util.concurrent.CompletableFuture.completedFuture(
+                    reply(null, phase = OperationPhase.CANCELLED),
+                )
+            }
+            val error =
+                interact {
+                    runCatching {
+                        controls.showResults(
+                            run,
+                            results,
+                            project.service<IntellijScopedResults>(),
+                        )
+                    }.exceptionOrNull()
+                }
+            assertTrue(error is kotlinx.coroutines.CancellationException)
+            assertSame(before, window.contentManager.selectedContent)
+        }
+
+    fun testCurrentRunLogHyperlinkOpensOnlyTheRecordedLocalFileAndLeavesRemoteUrisAsText() {
+        val scratch =
+            java.nio.file.Files
+                .createTempDirectory("sarga-run-console-log-")
+                .toRealPath()
+        val path =
+            java.nio.file.Files.writeString(
+                scratch.resolve("client.log"),
+                "The reviewed Course client started.\n",
+            )
+        val remote = URI("sarga://retained/runtime/another.log")
+        val actual = results.copy(logs = emptyList(), liveLogs = listOf(path.toUri(), remote))
+        val descriptors = mutableListOf<RunContentDescriptor>()
+        captureRunConsoles { descriptors += it }
+        answer(listOf(route(listOf(choice(run, actual)))))
+        val manager =
+            com.intellij.openapi.fileEditor.FileEditorManager
+                .getInstance(project)
+        try {
+            interact { controls.showLogs(workflow(run)) }
+            val console = descriptors.single().executionConsole as ConsoleViewImpl
+            console.flushDeferredText()
+            val editor = checkNotNull(console.editor)
+            val document = editor.document
+            val links = checkNotNull(EditorHyperlinkSupport.get(editor))
+            val remoteOffset = document.text.indexOf(remote.toString())
+            assertTrue(remoteOffset >= 0)
+            assertNull(links.getHyperlinkAt(remoteOffset + 1))
+            val localOffset = document.text.indexOf(path.toUri().toString())
+            assertTrue(localOffset >= 0)
+            val link = checkNotNull(links.getHyperlinkAt(localOffset + 1))
+            link.navigate(project)
+            assertTrue(manager.openFiles.any { it.path == path.toString() })
+        } finally {
+            manager.openFiles.filter { it.path == path.toString() }.forEach(manager::closeFile)
+            java.nio.file.Files
+                .delete(path)
+            java.nio.file.Files
+                .delete(scratch)
+        }
+    }
+
+    fun testSdkLogLinkForADirectoryKeepsTheEditorClear() {
+        val scratch =
+            java.nio.file.Files
+                .createTempDirectory("sarga-run-console-directory-")
+                .toRealPath()
+        val descriptors = mutableListOf<RunContentDescriptor>()
+        captureRunConsoles { descriptors += it }
+        val real = results.copy(logs = emptyList(), liveLogs = listOf(scratch.toUri()))
+        answer(listOf(route(listOf(choice(run, real)))))
+        val manager =
+            com.intellij.openapi.fileEditor.FileEditorManager
+                .getInstance(project)
+        try {
+            val before = manager.openFiles.toList()
+            interact { controls.showLogs(workflow(run)) }
+            val console = descriptors.single().executionConsole as ConsoleViewImpl
+            console.flushDeferredText()
+            val editor = checkNotNull(console.editor)
+            val offset = editor.document.text.indexOf(scratch.toUri().toString())
+            assertTrue(offset >= 0)
+            val links = checkNotNull(EditorHyperlinkSupport.get(editor))
+            checkNotNull(links.getHyperlinkAt(offset + 1)).navigate(project)
+            assertEquals(before, manager.openFiles.toList())
+        } finally {
+            java.nio.file.Files
+                .delete(scratch)
+        }
+    }
 
     private fun answer(actions: List<IntellijContextualAction>) {
         nativeReply("actionContext", IntellijActionContext(scope, actions)) {
