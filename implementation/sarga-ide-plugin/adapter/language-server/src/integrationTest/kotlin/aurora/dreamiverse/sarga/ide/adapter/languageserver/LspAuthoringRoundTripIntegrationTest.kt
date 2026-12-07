@@ -892,12 +892,13 @@ class LspAuthoringRoundTripIntegrationTest {
         }
 
         @Test
-        fun exposesJavaCompletionAndRespectsUnavailableEditorActions() {
+        fun honorsTheAdvertisedJavaEditorCapabilities() {
             val project = scaffoldAuthoringProject(sandbox).toRealPath()
             val path = project.resolve("src/main/sarga/example/Main.sarga")
             val java =
                 """
                 package example;
+                import java.util.Objects;
                 import java.io.File;
                 record MainModel(int first, int last) {
                     int count() { return last - first + 1; }
@@ -934,8 +935,6 @@ class LspAuthoringRoundTripIntegrationTest {
                 val target = snapshot.targets.single().ref
                 val selected = checkNotNull(await(server.selectTarget(target)).value)
                 assertTrue("editor.complete" in selected.capabilities.available)
-                assertFalse("editor.navigate" in selected.capabilities.available)
-                assertFalse("editor.edits.preview.organizeImports" in selected.capabilities.available)
                 val service = server.textDocumentService
                 val opened = TextDocumentItem(document.uri, "sarga-java", SOURCE_VERSION, java)
                 service.didOpen(DidOpenTextDocumentParams(opened))
@@ -950,12 +949,36 @@ class LspAuthoringRoundTripIntegrationTest {
                 val replacement = completion.textEdit.left
                 assertEquals("count", replacement.newText)
                 assertEquals(Range(position(java, invocation), position(java, invocation + 5)), replacement.range)
-                assertTrue(await(service.definition(DefinitionParams(document, countUse))).left.isEmpty())
+                val definition = await(service.definition(DefinitionParams(document, countUse))).left
+                if ("editor.navigate" in selected.capabilities.available) {
+                    val location = definition.single()
+                    assertEquals(document.uri, location.uri)
+                    assertEquals(position(java, java.indexOf("count")), location.range.start)
+                } else {
+                    assertTrue(definition.isEmpty())
+                }
+                val hover = await(service.hover(HoverParams(document, countUse)))
+                if ("editor.describe" in selected.capabilities.available) {
+                    assertTrue(checkNotNull(hover).contents.right.value.contains("count()"))
+                } else {
+                    assertNull(hover)
+                }
 
-                val caret = Position(3, 10)
+                val caret = position(java, java.indexOf("preview"))
                 val context = CodeActionContext(emptyList(), listOf(CodeActionKind.SourceOrganizeImports))
                 val actions = await(service.codeAction(CodeActionParams(document, Range(caret, caret), context)))
-                assertTrue(actions.isEmpty())
+                if ("editor.edits.preview.organizeImports" in selected.capabilities.available) {
+                    val pending = actions.single().right
+                    val workspaceEdit = pending.edit ?: await(service.resolveCodeAction(pending)).edit
+                    val edit = workspaceEdit.documentChanges.single().left
+                    assertEquals(document.uri, edit.textDocument.uri)
+                    assertEquals(SOURCE_VERSION, edit.textDocument.version)
+                    val sorted = edit.edits.single().left
+                    assertEquals(Range(Position(1, 0), Position(2, "import java.io.File;".length)), sorted.range)
+                    assertEquals("import java.io.File;\nimport java.util.Objects;", sorted.newText)
+                } else {
+                    assertTrue(actions.isEmpty())
+                }
                 val offset = java.indexOf("count")
                 val range = SourceRange(offset, offset)
                 val requested = AuthoringEditContextRequest(document.uri, SOURCE_VERSION, range, target)
