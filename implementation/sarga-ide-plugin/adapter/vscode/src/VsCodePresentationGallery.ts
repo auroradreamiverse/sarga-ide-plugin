@@ -43,11 +43,13 @@ type StoryboardChoice = { label: string; detail?: string } & (
 export class VsCodePresentationGallery {
     private readonly leases: VsCodePresentationView;
 
-    constructor(private readonly requests: Pick<SargaRequests, "read" | "run">, private readonly views: ReadOnlyViews) {
+    constructor(private readonly requests: Pick<SargaRequests, "read" | "run">, private readonly views: ReadOnlyViews,
+        private readonly ensure?: (root: string) => Promise<void>) {
         this.leases = new VsCodePresentationView(requests, views);
     }
 
     async workspace(root: string): Promise<PresentationWorkspaceSnapshot | undefined> {
+        await this.ensure?.(root);
         try {
             return await this.requests.read<PresentationWorkspaceSnapshot>("sarga/project/openPresentation", { root });
         } catch (failure) {
@@ -58,6 +60,7 @@ export class VsCodePresentationGallery {
 
     async browse(workspace: WorkspaceRef, run: boolean, source: string | undefined,
         openNative: (ref: ArtefactRef) => Promise<void>, selectTarget: () => Promise<TargetRef | undefined>): Promise<void> {
+        await this.ensure?.(workspace.root);
         const boards: StoryboardView[] = [];
         const seen = new Set<string>();
         const ids = new Set<string>();

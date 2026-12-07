@@ -153,6 +153,7 @@ async function fileStat(uri: URI) {
 
 export const workspace = {
     isTrusted: true,
+    onDidGrantWorkspaceTrust: (_listener: () => void) => ({ dispose() {} }),
     get workspaceFolders() { return folders.map((uri, index) => ({ uri, name: basename(uri.fsPath), index })); },
     get textDocuments() { return [...documents.values()]; },
     getWorkspaceFolder(uri: URI) {

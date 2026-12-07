@@ -52,8 +52,9 @@ export class VsCodeCreativeViews {
         private readonly requests: Pick<SargaRequests, "command" | "read" | "run">,
         private readonly views: ReadOnlyViews,
         extensionUri?: vscode.Uri,
+        ensurePresentation?: (root: string) => Promise<void>,
     ) {
-        this.presentation = new VsCodePresentationGallery(requests, views);
+        this.presentation = new VsCodePresentationGallery(requests, views, ensurePresentation);
         if (extensionUri) this.playback = new StoryboardPlayback(requests, views,
             vscode.Uri.joinPath(extensionUri, "out", "src", "webview", "storyboard-player.js"));
     }
@@ -72,6 +73,12 @@ export class VsCodeCreativeViews {
             this.requests.command("sarga.renderMedia", location => this.media(location, true)),
             this.requests.command("sarga.openNative", location => this.openNative(location)),
         ];
+    }
+
+    async openWorkspaceStoryboards(root: vscode.Uri): Promise<void> {
+        const project = await this.presentation.workspace(root.toString());
+        if (project) await this.presentation.browse(project.workspace, false, undefined,
+            ref => this.openStoryboardNative(ref), () => this.projects.activeTarget(root));
     }
 
     contextualHandlers(open: (ref: ArtefactRef) => Promise<void>, openActions?: OpenActions): [string, ContextualActionHandler][] {

@@ -8,14 +8,23 @@ classes: {
 }
 
 workflow: "VsCodeCreativeViews · VsCodePresentationGallery\nWorkspace catalogue, exact selection and reviewed export" {class: internal}
+activation: "VsCodePresentationActivation\nTrusted local workspace with authored storyboards" {class: internal}
+bundle: "VerifiedPresentationBundle\nPinned publisher, detached signature and file hashes" {class: internal}
+provision: "PresentationProvisioning\nResolve the exact workspace lock or active release" {class: internal}
+store: "Per-user Presentation store\nImmutable release and atomic active selection" {class: presentation}
 rpc: "SargaRequests\nRequest scoped view through shared server" {class: internal}
 host: "Presentation host\nVerified lease, viewer, clock and audio" {class: presentation}
 bridge: "VsCodePresentationView\nAdmit origin and release view on close" {class: internal}
 surface: "ReadOnlyViews\nNative gallery and embedded view" {class: internal}
 browser: "External browser\nSame leased Presentation view" {class: presentation}
+activation -> provision: "Verify release"
+provision -> bundle: "Verify bundled or retained files"
+provision -> store: "Reuse or stage the verified release"
+activation -> workflow: "Open gallery"
 workflow -> rpc: "Select qualified board or entry"
 rpc -> host: "Open scoped Presentation view"
+host -> store: "Use the selected installation"
 host -> bridge: "Return verified lease"
-bridge -> surface: "Embed when available"
+bridge -> surface: "Embed"
 bridge -> browser: "Fallback"
 bridge -> rpc: "Close view"

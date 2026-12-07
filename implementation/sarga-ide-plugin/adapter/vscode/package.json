@@ -163,11 +163,13 @@
   },
   "scripts": {
     "compile": "tsc -p tsconfig.json",
-    "test:unit": "node --test out/test/AdapterCoreUnitTest.js",
+    "test:unit": "node --test out/test/AdapterCoreUnitTest.js out/test/PresentationProvisioningTest.js",
     "test:integration": "node --test --test-concurrency=1 --test-timeout=30000 out/test/WorkflowRequestsIntegrationTest.js out/test/LocalAdapterBehaviorTest.js",
     "verify:vsix": "env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET XDG_SESSION_TYPE=x11 xvfb-run -a node out/test/runHost.js"
   },
   "dependencies": {
+    "@openpgp/web-stream-tools": "0.3.1",
+    "openpgp": "6.3.3",
     "vscode-languageclient": "9.0.1"
   },
   "devDependencies": {
