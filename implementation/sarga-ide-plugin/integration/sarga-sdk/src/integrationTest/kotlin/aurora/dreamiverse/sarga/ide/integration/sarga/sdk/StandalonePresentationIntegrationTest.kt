@@ -529,6 +529,43 @@ class StandalonePresentationIntegrationTest {
     }
 
     @Test
+    fun keepsTheBoardCoverDistinctFromAnAuthoredPanelWithoutAnImage() {
+        val project = workshop()
+        val folder = Path.of(project.root).resolve("src/main/storyboards/arrival")
+        val document = folder.resolve("storyboard.yaml")
+        Files.writeString(
+            document,
+            Files.readString(document).replace(
+                "id: wide, image: media/arrival.png",
+                "id: wide, caption: An unillustrated arrival",
+            ),
+        )
+
+        isolatedBindings(project).use { binding ->
+            val route = RoutedPresentationStoryboards(binding)
+            val board = checkNotNull(route.open(boards(route, project)).verified().presentationBoard)
+            val view = route.openView(PresentationViewSelection(board)).verified()
+            assertEquals(board, view.board)
+            assertEquals(null, view.playback)
+            HttpClient.newHttpClient().use { client ->
+                val response = client.send(
+                    HttpRequest.newBuilder(view.viewUri).timeout(Duration.ofSeconds(5)).build(),
+                    HttpResponse.BodyHandlers.ofByteArray(),
+                )
+                assertEquals(200, response.statusCode())
+                assertArrayEquals(Files.readAllBytes(folder.resolve("media/arrival.png")), response.body())
+            }
+            val panel = route.open(board.copy(entryId = "wide")).verified()
+            assertTrue(panel.shots.single().media.isEmpty())
+            val selection = PresentationViewSelection(checkNotNull(panel.presentationBoard))
+            assertEquals("PRESENTATION_VIEW_UNAVAILABLE", route.openView(selection).failureCode())
+            val native = route.nativeBindings(board).verified().getValue("unreal.game.animatic")
+            assertEquals(listOf("wide"), native.entries.map { it.entryId })
+            assertEquals(board.sourceDigest, native.document.pin.sha256)
+        }
+    }
+
+    @Test
     fun routesRevisionBoundPlaybackControlsAndDisposesTheLease() {
         val project = workshop()
         isolatedBindings(project).use { binding ->

@@ -70,8 +70,10 @@ class SdkAuthoredSourceOperationsIntegrationTest {
 
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_LOTUSRING_PROJECT", matches = ".+")
-    fun attributesTheLotusPlanToItsQualifiedTypeAndSelectedDeclaration() {
-        val root = fixture("SARGA_LOTUSRING_PROJECT").resolve("lotus-ring").toRealPath()
+    fun attributesTheLotusPlanToItsQualifiedTypeAndSelectedDeclaration(
+        @TempDir temporary: Path,
+    ) {
+        val root = copyLotusProject(temporary, "lotus-source-operations")
         val workspace = WorkspaceRef("lotus-source-operations", root.toUri(), 1)
         SargaSdkAdapter().use { sdk ->
             val target = target(workspace, "component-band")
@@ -98,8 +100,10 @@ class SdkAuthoredSourceOperationsIntegrationTest {
 
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_LOTUSRING_PROJECT", matches = ".+")
-    fun linksTheLotusAssemblyOnlyToPipelinesThatBindItsOwnedInstance() {
-        val root = fixture("SARGA_LOTUSRING_PROJECT").resolve("lotus-ring").toRealPath()
+    fun linksTheLotusAssemblyOnlyToPipelinesThatBindItsOwnedInstance(
+        @TempDir temporary: Path,
+    ) {
+        val root = copyLotusProject(temporary, "lotus-pipeline-consumers")
         val workspace = WorkspaceRef("lotus-pipeline-consumers", root.toUri(), 1)
         SargaSdkAdapter().use { sdk ->
             val target = target(workspace, "direct-ring")

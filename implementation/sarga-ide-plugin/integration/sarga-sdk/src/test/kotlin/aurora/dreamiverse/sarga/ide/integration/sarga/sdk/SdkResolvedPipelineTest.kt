@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.assertInstanceOf
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
@@ -164,6 +166,100 @@ class SdkResolvedPipelineTest {
 
         assertEquals(diagnostic, runFailure(selected) { change != "source revision" })
         assertEquals(if (change == "unavailable receipt") 2L else 1L, replay.requestCount())
+    }
+
+    @Test
+    fun observesTheAdmittedGraphAndPublishesItsRecordedStageReceipts() {
+        replay.respond(GRAPH, reviewedRunPage())
+        val rows = sdkPipelineFixture("blender-observe.json").toList()
+        val id = sdkIdeText(rows.last(), "operationId")
+        val revision = sdkIdeText(page, "graphRevision")
+        val admission = sdkIdeJson.createObjectNode().put("status", "accepted").put("operationId", id)
+        admission
+            .putObject("result")
+            .put("operationId", id)
+            .put("admittedRevision", revision)
+            .put("hostGeneration", "recorded-pipeline-owner")
+        replay.records("pipeline.start", listOf(admission), 0)
+        replay.records("operation.observe", rows, 0)
+
+        val selected = request.copy(graphRevision = revision)
+        val operation =
+            SdkOperation<PipelineRun>("pipeline") {
+                resolved.run(replay.scope, selected, this) { true }
+            }
+        val terminal = operation.events().use { it.toList().last() }
+        val run = assertInstanceOf<Result.Success<PipelineRun>>(terminal.terminal).value
+        val ids = rows.last().strings("receiptIds")
+        assertEquals(OperationPhase.COMPLETED, terminal.phase)
+        assertEquals(ids.toSet(), run.evidence.map { it.receiptId }.toSet())
+        assertEquals(run.evidence, terminal.outputs)
+        assertEquals(revision, run.graph?.revision)
+        assertTrue(replay.payload(1).required("inputBindings").isEmpty)
+        assertFalse(replay.payload(1).has("stageId"))
+        assertEquals(id, sdkIdeText(replay.payload(2).required("operation"), "operationId"))
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "exact,PIPELINE_PROFILE_UNAVAILABLE",
+        "format,pipeline.input-producer",
+        "format version,pipeline.input-producer",
+        "stage,pipeline.input-producer",
+        "graph,pipeline.input-producer",
+        "pipeline,pipeline.input-producer",
+        "output,pipeline.input-producer",
+        "replaced,artefact.modified",
+        "removed,artefact.removed",
+    )
+    fun requiresTheSavedSceneFromTheReviewedProducerBeforeAdmittingTheRender(
+        change: String,
+        diagnostic: String,
+    ) {
+        replay.respond(GRAPH, reviewedRunPage())
+        val revision = sdkIdeText(page, "graphRevision")
+        val completed = sdkPipelineFixture("blender-observe.json").last().required("result")
+        val scene = completed.items("stages").single { sdkIdeText(it, "stageId") == "build-scene/materialize" }
+        val receipt = scene.items("receipts").single().deepCopy<ObjectNode>()
+        val workflow = receipt.required("workflow") as ObjectNode
+        val local = Files.createDirectory(replay.scope.root.resolve("saved-scene"))
+        receipt.put("uri", local.toUri().toASCIIString())
+        when (change) {
+            "format" -> receipt.put("format", "sarga.blender.rendered-frame-files")
+            "format version" -> receipt.put("formatVersion", 2)
+            "stage" -> receipt.put("stageId", "build-camera/materialize")
+            "graph" -> workflow.put("graphRevision", "previous-graph")
+            "pipeline" -> workflow.put("pipelineRef", ":different-pipeline")
+            "output" -> workflow.put("outputId", "different-output")
+        }
+        val availability = if (change == "replaced" || change == "removed") change else "current"
+        val result =
+            sdkIdeJson
+                .createObjectNode()
+                .put("availability", availability)
+                .put("contentUri", local.toUri().toASCIIString())
+                .set<ObjectNode>("receipt", receipt)
+        val saved = SdkReceiptRecord(receipt, replay.scope, availability).summary(replay.target, emptyList()).ref
+        replay.respond("receipts.open", result)
+        if (change == "exact") replay.fail("pipeline.start", diagnostic)
+        val selection =
+            request.copy(
+                stageId = "render-review/render",
+                graphRevision = revision,
+                inputBindings = mapOf("native-dependencies[0]" to saved),
+            )
+
+        assertEquals(diagnostic, runFailure(selection) { true })
+        assertEquals(saved.receiptId, sdkIdeText(replay.payload(1), "receiptId"))
+        assertEquals(saved.identity, sdkIdeText(replay.payload(1), "expectedDigest"))
+        if (change == "exact") {
+            val admitted = replay.payload(2)
+            assertEquals(saved.receiptId, sdkIdeText(admitted.required("inputBindings"), "native-dependencies[0]"))
+            assertEquals("render-review/render", sdkIdeText(admitted, "stageId"))
+            assertEquals(3L, replay.requestCount())
+        } else {
+            assertEquals(2L, replay.requestCount())
+        }
     }
 
     @Test
