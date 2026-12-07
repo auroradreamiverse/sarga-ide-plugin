@@ -17,7 +17,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.net.URI
@@ -102,16 +101,15 @@ class StoryboardScopeTest {
     }
 
     @Test
-    fun fallsBackOnlyForUnsupportedSavedBoards() {
+    fun preservesTheIssuerFailureForUnsupportedAndInvalidLegacyBoards() {
         val view = view()
         val saved = view.board.copy(uri = root.resolve("harbour.json").toUri(), format = "storyboard-json")
         val target = checkNotNull(saved.target)
         val unavailable = storyboardFailure("sdk.unsupported", "This SDK has no typed board catalogue.")
         val service = StoryboardService(BoundaryReplies(unavailable, unavailable, unavailable))
-        val empty = assertInstanceOf(Result.Success::class.java, service.boards(target, null))
-        assertTrue((empty.value as Page<*>).items.isEmpty())
-        assertEquals("storyboard.revision", failure(service.open(saved)))
-        assertEquals(Result.Success(emptyList<StoryboardAction>()), service.actions(StoryboardActionQuery(saved)))
+        assertEquals(unavailable, service.boards(target, null))
+        assertEquals(unavailable, service.open(saved))
+        assertEquals(unavailable, service.actions(StoryboardActionQuery(saved)))
         val distributed = saved.copy(uri = URI.create("https://example.invalid/harbour.json"))
         assertEquals(unavailable, service.open(distributed))
         assertEquals(unavailable, service.open(view.board))

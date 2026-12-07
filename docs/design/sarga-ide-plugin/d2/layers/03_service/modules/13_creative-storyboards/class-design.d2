@@ -7,15 +7,13 @@ classes: {
   native: {style: {fill: "#f0e9fb"; stroke: "#805ba4"; border-radius: 12; font-size: 15}}
 }
 
-port: "StoryboardPort\nWorkspace catalogue and exact board or entry" {class: internal}
-service: "StoryboardService\nResolve current identity and owner" {class: internal}
+port: "StoryboardPort · PresentationStoryboardPort\nWorkspace catalogue and exact board or entry" {class: internal}
+service: "StoryboardService · PresentationStoryboardService\nValidate the current board, host and review" {class: internal}
 select: "ShotSelection\nExact entry or resolved time selection" {class: internal}
-run: "StoryboardRunOperation\nBind explicit approval and observe issuer" {class: internal}
+run: "Presentation export operation\nPreserve issuer, sequencing and receipt identity" {class: internal}
 presentation: "PresentationStoryboardAccess\nCatalogue, view and reviewed export" {class: presentation}
-sdk: "SdkStoryboardAccess\nAdmitted linked native production" {class: native}
 port -> service: "Implemented by"
 service -> select: "Resolve authored entry"
 service -> presentation: "Read workspace catalogue and view"
 service -> run: "Route reviewed action"
 run -> presentation: "Export with exact plan"
-run -> sdk: "Produce linked native output"
