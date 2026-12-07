@@ -13,6 +13,9 @@ dependencies {
     implementation(project(":sarga-ide-plugin:shared.contracts"))
     implementation(libs.tm4e.core)
     implementation(libs.joni)
+    implementation(platform(libs.jackson.bom))
+    implementation(libs.jackson.databind)
+    implementation(libs.bouncycastle.openpgp)
     testImplementation(platform(libs.jackson.bom))
     testImplementation("junit:junit:4.13.2")
     testImplementation(project(":sarga-ide-plugin:integration.sarga-sdk"))
@@ -53,8 +56,10 @@ val catalogueResources =
                 .dir("src/main/resources/catalogue")
                 .asFile,
         )
-val grammarLicenses = project(":sarga-catalogue-generator:generation")
-    .layout.projectDirectory.dir("src/main/resources/grammars")
+val grammarLicenses =
+    project(":sarga-catalogue-generator:generation")
+        .layout.projectDirectory
+        .dir("src/main/resources/grammars")
 val grammarExtractor = rootProject.layout.projectDirectory.file("build-logic/scripts/extract-grammars.mjs")
 val syntaxDirectory = layout.buildDirectory.dir("syntaxes")
 val extractGrammars =
@@ -77,6 +82,41 @@ tasks.processResources {
 }
 
 val suppliedArchive = providers.gradleProperty("sargaIntellijZip").map { file(it) }
+val presentationBundle = providers.gradleProperty("sargaPresentationBundleDirectory")
+val presentationPublisher = providers.gradleProperty("sargaPresentationPublisherKey")
+val presentationFingerprint = providers.gradleProperty("sargaPresentationPublisherFingerprint")
+val presentationInputs = listOf(presentationBundle, presentationPublisher, presentationFingerprint)
+val bundlePresentation = presentationInputs.any { it.isPresent }
+val stagedPresentation = layout.buildDirectory.dir("presentation")
+val presentationBuildRuntime =
+    configurations.create("presentationBuildRuntime") {
+        isCanBeConsumed = false
+    }
+dependencies.add(presentationBuildRuntime.name, "org.jetbrains.kotlin:kotlin-stdlib:${libs.versions.kotlin.get()}")
+val stagePresentation =
+    tasks.register<JavaExec>("stagePresentation") {
+        dependsOn(tasks.classes)
+        onlyIf { bundlePresentation }
+        mainClass.set("aurora.dreamiverse.sarga.ide.adapter.intellij.IntellijPresentationBundleStager")
+        classpath = sourceSets.main.get().runtimeClasspath + presentationBuildRuntime
+        inputs.dir(presentationBundle.map { file(it) }).optional()
+        inputs.file(presentationPublisher.map { file(it) }).optional()
+        inputs.property("publisherFingerprint", presentationFingerprint.orElse(""))
+        outputs.dir(stagedPresentation)
+        doFirst {
+            require(presentationInputs.all { it.isPresent }) {
+                "The IntelliJ Presentation package requires a signed bundle, approved publisher key and fingerprint."
+            }
+        }
+        argumentProviders.add {
+            listOf(
+                file(presentationBundle.get()).absolutePath,
+                file(presentationPublisher.get()).absolutePath,
+                presentationFingerprint.get(),
+                stagedPresentation.get().asFile.absolutePath,
+            )
+        }
+    }
 
 tasks.withType<PrepareSandboxTask>().configureEach {
     for (name in listOf("language-server", "debug-protocol")) {
@@ -85,6 +125,10 @@ tasks.withType<PrepareSandboxTask>().configureEach {
         from(server.layout.buildDirectory.dir("install/${server.name}/lib")) {
             into(pluginName.map { "$it/servers/$name/lib" })
         }
+    }
+    if (bundlePresentation) {
+        dependsOn(stagePresentation)
+        from(stagedPresentation) { into(pluginName.map { "$it/presentation" }) }
     }
     if (name == "prepareTestSandbox" && suppliedArchive.isPresent) {
         inputs.file(suppliedArchive)
@@ -108,6 +152,7 @@ configurations.runtimeClasspath {
 }
 
 val buildArchive = tasks.named<Zip>("buildPlugin")
+if (bundlePresentation) buildArchive.configure { archiveClassifier.set("macos-arm64") }
 val verifiedArchive = layout.file(suppliedArchive).orElse(buildArchive.flatMap { it.archiveFile })
 val verificationReports = providers.gradleProperty("sargaIntellijVerificationReports").map { file(it) }
 

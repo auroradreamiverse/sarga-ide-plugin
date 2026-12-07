@@ -8,11 +8,19 @@ classes: {
 }
 
 actions: "IntellijStoryboards · IntellijPresentationGallery\nWorkspace gallery and exact board or entry" {class: internal}
+startup: "IntellijPresentationActivation\nTrusted project startup and gallery entry" {class: internal}
+provision: "IntellijPresentationProvisioner\nExact project pin and local store" {class: internal}
+bundle: "IntellijPresentationBundle\nDetached signature and payload hashes" {class: internal}
+staging: "IntellijPresentationBundleStager\nVerified macOS ARM64 ZIP input" {class: internal}
 gallery: "IntellijStoryboardPanel · IntellijStoryboardItem\nOne workspace catalogue and exact entry" {class: internal}
 server: "Shared language server\nCurrent workspace and Presentation provider" {class: presentation}
 results: "IntellijStoryboardOrigin · IntellijScopedResults\nSource board, entry and issuing receipt" {class: internal}
 export: "Presentation export\nReviewed timeline, settings and destination" {class: presentation}
 native: "Linked SDK output\nOwning target, receipt ID and digest" {class: native}
+startup -> provision: "Select release"
+staging -> bundle: "Verify input"
+provision -> bundle: "Verify release"
+provision -> actions: "Gallery ready"
 actions -> server: "Request catalogue or exact board"
 server -> gallery: "Return current records"
 gallery -> export: "Review export"

@@ -29,6 +29,7 @@ internal class IntellijPresentationGallery(private val project: Project) {
     private val requests get() = project.service<IntellijRequests>()
     private val views get() = project.service<IntellijEvidenceViews>()
     private val hosted = IntellijPresentationView(project)
+    private val activation = IntellijPresentationActivation(project)
 
     suspend fun workspace(file: VirtualFile?): PresentationWorkspaceSnapshot? {
         val known = file?.let(project.service<IntellijAdapter>()::projectFor)
@@ -38,6 +39,7 @@ internal class IntellijPresentationGallery(private val project: Project) {
                     .firstOrNull { Files.exists(it.resolve("gradle/presentation.lock.json")) ||
                         Files.exists(it.resolve("src/main/storyboards/library.yaml")) }?.toUri()
             } ?: project.basePath?.let { Path.of(it).toUri() } ?: return null
+        if (root.scheme == "file" && root.authority.isNullOrEmpty()) activation.provision(Path.of(root))
         return try {
             requests.query(OpenProject(root), SargaWorkflowServer::openPresentationProject)
         } catch (failure: Exception) {
@@ -46,6 +48,9 @@ internal class IntellijPresentationGallery(private val project: Project) {
     }
 
     suspend fun gallery(workspace: WorkspaceRef, source: URI? = null, run: Boolean = false, file: VirtualFile? = null) {
+        if (workspace.root.scheme == "file" && workspace.root.authority.isNullOrEmpty()) {
+            activation.provision(Path.of(workspace.root))
+        }
         val boards = mutableListOf<StoryboardView>()
         val seen = mutableSetOf<String>()
         val ids = mutableSetOf<String>()

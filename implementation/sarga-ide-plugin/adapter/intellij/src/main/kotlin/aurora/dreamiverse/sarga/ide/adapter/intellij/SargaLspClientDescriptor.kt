@@ -69,7 +69,7 @@ internal fun sargaServerCommand(
     mainClass: String,
     vararg args: String,
 ): GeneralCommandLine {
-    val adapterJar = checkNotNull(PathManager.getJarForClass(SargaLspClientDescriptor::class.java)) {
+    val plugin = checkNotNull(sargaPluginDirectory()) {
         "Could not locate the installed Sarga IntelliJ adapter."
     }
     val java =
@@ -79,10 +79,13 @@ internal fun sargaServerCommand(
             if (com.intellij.openapi.util.SystemInfo.isWindows) "java.exe" else "java",
         )
     val libraries =
-        adapterJar.parent.parent
+        plugin
             .resolve("servers")
             .resolve(server)
             .resolve("lib")
             .resolve("*")
     return GeneralCommandLine(java.toString(), "-cp", libraries.toString(), mainClass, *args)
 }
+
+internal fun sargaPluginDirectory(): Path? =
+    PathManager.getJarForClass(SargaLspClientDescriptor::class.java)?.parent?.parent
