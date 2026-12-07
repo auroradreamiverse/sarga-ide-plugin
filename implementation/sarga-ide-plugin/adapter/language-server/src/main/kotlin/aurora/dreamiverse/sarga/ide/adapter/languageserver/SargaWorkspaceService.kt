@@ -62,8 +62,10 @@ internal class SargaWorkspaceService(
             ?: return workspaceFailure("workspace.root", "Choose an existing local project folder.")
         if (path != canonical) aliases[checkNotNull(path)] = canonical
         val resolved = canonical.toUri()
-        roots.add(resolved)
-        return readPresentation(resolved)
+        val added = roots.add(resolved)
+        val result = readPresentation(resolved)
+        if (added && result is Result.Failure) roots.remove(resolved)
+        return result
     }
 
     @Synchronized
@@ -86,8 +88,11 @@ internal class SargaWorkspaceService(
         val result = projects.openPresentation(root)
         when (result) {
             is Result.Failure -> {
-                val previous = presentations.remove(root)
-                if (previous != null && snapshots[root] == null) projects.close(previous.workspace)
+                if (root in presentations && snapshots[root] == null) {
+                    remove(root)
+                } else {
+                    presentations.remove(root)
+                }
             }
             is Result.Success -> {
                 val previous = presentations.put(root, result.value)
