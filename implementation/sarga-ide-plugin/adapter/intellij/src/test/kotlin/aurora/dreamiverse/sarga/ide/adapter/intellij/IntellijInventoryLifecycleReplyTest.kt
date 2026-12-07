@@ -137,6 +137,41 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
             }
         }
 
+    fun testActivatingASdkTargetRowLeavesTheStandaloneGalleryUnopened() =
+        withEvidenceWindow { window ->
+            interact { project.service<IntellijEvidenceViews>().show("Retained Course Result", "Desktop package") }
+            val previous = checkNotNull(window.contentManager.selectedContent)
+            withInventory { fixture ->
+                val target = fixture.targetNode(fixture.awaitProject())
+                val path = TreePath(target.path)
+                val tree = fixture.tree
+                tree.setSize(500, 300)
+                tree.selectionPath = path
+
+                KeyboardFocusManager.getCurrentKeyboardFocusManager().redispatchEvent(
+                    tree,
+                    KeyEvent(tree, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ENTER, '\n'),
+                )
+                val bounds = checkNotNull(tree.getPathBounds(path))
+                tree.dispatchEvent(
+                    MouseEvent(
+                        tree,
+                        MouseEvent.MOUSE_CLICKED,
+                        0,
+                        0,
+                        bounds.x + 3,
+                        bounds.y + 3,
+                        2,
+                        false,
+                        MouseEvent.BUTTON1,
+                    ),
+                )
+
+                assertEquals(target.selection(), selection(tree))
+                assertSame(previous, window.contentManager.selectedContent)
+            }
+        }
+
     fun testSelectedProjectModuleTargetAndUnloadedSectionProvideTheirActualIntelliJContext() =
         withInventory { fixture ->
             val branch = fixture.awaitProject()

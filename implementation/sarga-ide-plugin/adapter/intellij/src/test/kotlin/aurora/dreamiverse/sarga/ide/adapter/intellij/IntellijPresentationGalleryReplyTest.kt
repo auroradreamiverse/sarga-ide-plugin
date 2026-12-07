@@ -180,7 +180,7 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
                     0,
                     emptyList(),
                 )
-            for (closeResult in listOf("success", "stale", "expired")) {
+            for (closeResult in listOf("success", "stale", "stale-twice", "expired")) {
                 boardReply()
                 interact { gallery.open(exact) }
                 chooseOutline(window, "Arrival")
@@ -206,6 +206,12 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
                             "close",
                             "playing-3",
                         ) { closed.set(true) }
+                    }
+
+                    "stale-twice" -> {
+                        playbackReject(position.ref, "playing-2", "PLAYBACK_STATE_STALE")
+                        playbackReply(position.copy(stateRevision = "playing-3"), "snapshot")
+                        playbackReject(position.ref, "playing-3", "PLAYBACK_STATE_STALE") { closed.set(true) }
                     }
 
                     else -> {
@@ -410,6 +416,133 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
         ) { assertEquals(OpenProject(workspace.root), decode<OpenProject>(it)) }
         assertEquals(snapshot, interact { gallery.workspace(null) })
     }
+
+    fun testLookupPrefersTheImportedWorkspaceOverAnUnrelatedProjectRoot() {
+        val root = Files.createTempDirectory("sarga-editorial-owner-").toRealPath()
+        val adapter = project.service<IntellijAdapter>()
+        val selected = workspace.copy(root = root.toUri())
+        try {
+            val authored = Files.writeString(root.resolve("arrival.yaml"), "title: Arrival\n")
+            val file = checkNotNull(VfsUtil.findFile(authored, true))
+            val sdk = ProjectSnapshot(selected, SourceDialect.JAVA, emptyList(), null, emptyList())
+            val presentation = PresentationWorkspaceSnapshot(selected, null, null, null, emptyList())
+
+            adapter.projectChanged(ProjectChange(selected.root, sdk, false))
+            UIUtil.dispatchAllInvocationEvents()
+            nativeReject("openPresentationProject", diagnostic("PRESENTATION_PROJECT_UNAVAILABLE")) {
+                assertEquals(OpenProject(selected.root), decode<OpenProject>(it))
+            }
+            assertNull(interact { gallery.workspace(file) })
+
+            adapter.projectChanged(ProjectChange(selected.root, null, false, presentation))
+            UIUtil.dispatchAllInvocationEvents()
+            nativeReply("openPresentationProject", presentation) {
+                assertEquals(OpenProject(selected.root), decode<OpenProject>(it))
+            }
+            assertEquals(presentation, interact { gallery.workspace(file) })
+        } finally {
+            adapter.projectChanged(ProjectChange(selected.root, null, false))
+            UIUtil.dispatchAllInvocationEvents()
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    fun testAuthoredLocatorKeepsBothBoardsWhenTheSourceDeclaresMoreThanOne() =
+        withEvidenceWindow { window ->
+            val second = exact.copy(boardId = "lotus/film/sequence/departure")
+            val departure = board.copy(title = "Departure", presentationBoard = second, presentationTiming = null)
+            page(listOf(board, departure))
+
+            interact { gallery.gallery(workspace, source = board.board.uri) }
+
+            assertEquals("Sarga Storyboards", window.contentManager.selectedContent?.displayName)
+            assertEquals(listOf("Arrival", "Departure"), childLabels(outline(window)))
+            chooseOutline(window, "Departure")
+            nativeReply("presentationBoard", departure) { assertEquals(second, decode<PresentationBoardRef>(it)) }
+            button(window, "Open Storyboard").doClick()
+            awaitTitle(window, "Departure")
+        }
+
+    fun testGalleryRejectsAnSdkBoardWithoutAPresentationIdentity() {
+        page(listOf(board.copy(presentationBoard = null, presentationTiming = null)))
+        assertFailure("Required value was null") { gallery.gallery(workspace) }
+    }
+
+    fun testGalleryOpensTheExactEntrySelectedByTheContextMenu() =
+        withEvidenceWindow { window ->
+            val entry = exact.copy(entryId = "street")
+            val reply = board.copy(presentationBoard = entry, presentationTiming = null)
+            val editorial = mapOf("presentationBoard" to entry)
+            val candidate =
+                decode<IntellijActionCandidate>(
+                    wireJson.toJsonTree(mapOf("label" to "Open This Storyboard", "workflow" to editorial)),
+                )
+            val scope = IntellijActionScope(workspace, board.board.uri, null, null, null)
+            nativeReply("presentationBoard", reply) { assertEquals(entry, decode<PresentationBoardRef>(it)) }
+
+            interact { project.service<IntellijStoryboards>().contextual("storyboard.open-board", scope, candidate) }
+
+            assertEquals("Arrival", window.contentManager.selectedContent?.displayName)
+            assertEquals("Market Street", (tree(window).lastSelectedPathComponent as DefaultMutableTreeNode).toString())
+        }
+
+    fun testContextualPresentationGalleryUsesItsOwnWorkspaceInsteadOfTheFallbackProject() =
+        withEvidenceWindow { window ->
+            val editorial = mapOf("presentationWorkspace" to workspace)
+            val candidate =
+                decode<IntellijActionCandidate>(
+                    wireJson.toJsonTree(mapOf("label" to "View Storyboards", "workflow" to editorial)),
+                )
+            val scope = IntellijActionScope(workspace.copy(revision = 8), workspace.root, null, null, null)
+            page(listOf(board))
+
+            interact { project.service<IntellijStoryboards>().contextual("storyboard.gallery", scope, candidate) }
+
+            assertEquals("Sarga Storyboards", window.contentManager.selectedContent?.displayName)
+            assertEquals(listOf("Arrival"), childLabels(outline(window)))
+        }
+
+    fun testExportRejectsAnUntimedBoardBeforeRequestingAnExportPlan() {
+        page(listOf(board))
+        boardReply(board.copy(presentationTiming = null))
+        select("Choose a storyboard to export") { it.single() }
+        assertFailure("no timed animatic export") { gallery.gallery(workspace, run = true) }
+    }
+
+    fun testExportKeepsTheBoardViewWhenTheReceiptReportsStaleOutput() =
+        withEvidenceWindow { window ->
+            boardReply()
+            interact { gallery.open(exact) }
+            val source = checkNotNull(window.contentManager.selectedContent)
+            val plan = exportPlan().copy(previousOutputDigest = null)
+            val receipt =
+                PresentationReceiptRef(
+                    StoryboardReceiptOwner.PRESENTATION,
+                    workspace.root,
+                    "arrival-animatic",
+                    "f".repeat(64),
+                )
+            page(listOf(board))
+            boardReply()
+            timelineReply()
+            planReply(plan)
+            select("Choose a storyboard to export") { it.single() }
+            select("Animatic format") { it.single { name -> "WEBM" in name } }
+            nativeReply("presentationExport", receipt) { payload ->
+                val approved = decode<WorkflowInput<PresentationExportReview>>(payload).input
+                assertEquals(plan, approved.plan)
+                assertEquals(plan.planRevision, approved.grant.selectionFingerprint)
+            }
+            receiptReply(receipt, PresentationReceiptView(receipt, null, "stale"))
+
+            withReview({ note ->
+                assertFalse(note.contains("Replace output"))
+                Messages.YES
+            }) {
+                assertFailure("Presentation export is stale") { gallery.gallery(workspace, run = true) }
+            }
+            assertSame(source, window.contentManager.selectedContent)
+        }
 
     private fun page(
         items: List<StoryboardView>,
