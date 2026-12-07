@@ -5,6 +5,10 @@ import java.util.HexFormat
 
 /** Exposes the open, import, target selection and creation interactions. */
 interface ProjectClientApi {
+    fun openPresentation(root: Uri): Result<PresentationWorkspaceSnapshot> =
+        Result.failure(listOf(Diagnostic("PRESENTATION_PROJECT_UNAVAILABLE", "error",
+            "The workspace does not expose a Presentation project.", null, null, null)))
+
     /** Reads published facts and invalidates prepared state when a watched Gradle input changed. */
     fun open(
         root: Uri,

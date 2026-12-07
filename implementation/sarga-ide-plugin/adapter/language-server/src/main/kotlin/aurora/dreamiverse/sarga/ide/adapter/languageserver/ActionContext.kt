@@ -161,6 +161,8 @@ internal data class ContextualWorkflowChoice(
     val capture: RuntimeCaptureOption? = null,
     val sourceReceipts: ArtefactQuery? = null,
     val sourcePipelines: SourcePipelineQuery? = null,
+    val presentationWorkspace: WorkspaceRef? = null,
+    val presentationBoard: aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef? = null,
 )
 
 internal data class ContextualRunResults(

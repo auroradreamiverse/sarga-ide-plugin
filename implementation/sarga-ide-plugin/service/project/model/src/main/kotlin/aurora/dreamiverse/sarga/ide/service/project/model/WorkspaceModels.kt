@@ -47,9 +47,11 @@ internal class WorkspaceModels {
     }
 
     @Synchronized
-    fun clearPresentation(root: Uri) {
-        presentation.remove(root)
-        active[root]?.takeIf { it.presentation != null }?.let { active[root] = it.copy(presentation = null) }
+    fun clearPresentation(root: Uri): WorkspaceRef? {
+        val removed = presentation.remove(root)
+        val project = active[root]
+        if (project?.presentation != null) active[root] = project.copy(presentation = null)
+        return removed?.workspace?.takeIf { project == null }
     }
 
     @Synchronized

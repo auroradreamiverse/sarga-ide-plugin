@@ -55,7 +55,7 @@ class ProjectModelService(
     override fun openPresentation(root: Uri): Result<PresentationWorkspaceSnapshot> {
         val directory = directory(root) ?: return projectFailure("project.root", "Choose an existing local project directory.")
         if (!presentationDeclared(directory)) {
-            snapshots.clearPresentation(directory.toUri())
+            snapshots.clearPresentation(directory.toUri())?.let(sdk::close)
             return projectFailure("PRESENTATION_PROJECT_UNAVAILABLE", "The workspace has no Presentation catalogue or lock.")
         }
         return Result.success(discoverPresentation(directory))

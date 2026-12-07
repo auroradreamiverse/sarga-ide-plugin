@@ -46,7 +46,7 @@ internal class SargaLanguageServer(
         WorkspaceActionContext(
             workspaces,
             documents.actionSources,
-            WorkspaceActionCatalogue(ExecutionActionChoices(workspaces, clients)),
+            WorkspaceActionCatalogue(ExecutionActionChoices(workspaces, clients), clients.presentation),
             EvidenceActionChoices(clients),
             WorkflowActionContext(workspaces, operations, clients),
         )
@@ -148,6 +148,7 @@ internal class SargaLanguageServer(
 
     private fun onProjectChanged(change: ProjectChange) {
         if (closed.get()) return
+        if (change.project == null && change.presentation == null) operations.cancelWorkspace(change.root)
         documents.projectChanged(change.root)
         if (ready.get()) {
             editor?.projectChanged(change)

@@ -109,13 +109,14 @@ internal class WorkspaceActionContext(
         resource: URI,
     ): Result<ActionContextResult> {
         val current = workspaces.projectFor(resource)
+        val presentation = workspaces.presentationFor(resource)
         val local = workspacePath(workspaces.sourceUri(resource))
         return when {
             local == null -> {
                 invalidResource()
             }
 
-            request.workspace != null && request.workspace != current?.workspace -> {
+            request.workspace != null && request.workspace != (current?.workspace ?: presentation?.workspace) -> {
                 stale()
             }
 
@@ -149,7 +150,8 @@ internal class WorkspaceActionContext(
         val preferred = project?.active?.takeIf { active -> candidates.any { it.ref == active } }
         val isSource = path.fileName.toString().endsWith(".sarga", ignoreCase = true)
         val resolved = source ?: path.takeIf { isSource && candidates.isNotEmpty() }?.let(sources::saved)
-        val scope = ActionContextScope(project?.workspace, path.toUri(), resolved?.span, module, preferred)
+        val presentation = workspaces.presentationFor(resource)
+        val scope = ActionContextScope(project?.workspace ?: presentation?.workspace, path.toUri(), resolved?.span, module, preferred)
         val directory = Files.isDirectory(path)
         val options =
             when {
@@ -160,7 +162,7 @@ internal class WorkspaceActionContext(
         return if (resolved != null && !sources.isCurrent(resolved)) {
             workspaceFailure("actions.source-stale", "Select the action in the current source revision.")
         } else {
-            publish(scope, options)
+            publish(scope, (options + actions.presentationViews(presentation, path.toUri())).distinctBy { it.id })
         }
     }
 

@@ -24,7 +24,10 @@ internal object WorkspaceDiscovery {
         )
 
     val watchPatterns: List<String> =
-        (declarations + gradleInputs).map { "**/$it" } + listOf("**/*.versions.toml", "**/dependency-locks/*.lockfile")
+        (declarations + gradleInputs).map { "**/$it" } + listOf(
+            "**/*.versions.toml", "**/dependency-locks/*.lockfile",
+            "**/gradle/presentation.lock.json", "**/src/main/storyboards/library.yaml",
+        )
 
     fun projects(folder: Path): List<Path> {
         val candidates = mutableListOf<Path>()
@@ -60,9 +63,20 @@ internal object WorkspaceDiscovery {
     ): Boolean =
         Files.isRegularFile(directory.resolve("sarga.project.json"), NOFOLLOW_LINKS) ||
             Files.isRegularFile(directory.resolve("sarga.build.json"), NOFOLLOW_LINKS) ||
+            presentation(directory) ||
             ((parent == null || hasGradleSettings(directory)) && sargaGradleProject(directory))
 
-    fun watches(path: Path): Boolean = path.fileName.toString() in declarations || changesGradle(path)
+    fun presentation(directory: Path): Boolean =
+        listOf("src/main/storyboards/library.yaml", "gradle/presentation.lock.json")
+            .any { Files.isRegularFile(directory.resolve(it), NOFOLLOW_LINKS) }
+
+    fun presentationRoot(path: Path): Path? = when {
+        path.endsWith("gradle/presentation.lock.json") -> path.parent?.parent
+        path.endsWith("src/main/storyboards/library.yaml") -> path.parent?.parent?.parent?.parent
+        else -> null
+    }
+
+    fun watches(path: Path): Boolean = presentationRoot(path) != null || path.fileName.toString() in declarations || changesGradle(path)
 
     fun changesGradle(path: Path): Boolean {
         val name = path.fileName.toString()

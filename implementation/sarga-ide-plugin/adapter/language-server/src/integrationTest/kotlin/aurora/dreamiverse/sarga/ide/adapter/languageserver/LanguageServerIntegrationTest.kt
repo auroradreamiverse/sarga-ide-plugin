@@ -706,6 +706,18 @@ internal interface StandalonePipelineRequests {
 }
 
 internal interface StoryboardPreviewRequests {
+    @JsonRequest("sarga/project/openPresentation")
+    fun openPresentationProject(request: OpenProject): CompletableFuture<WorkflowReply<aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot>>
+
+    @JsonRequest("sarga/storyboards/board")
+    fun presentationBoard(ref: aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef): CompletableFuture<WorkflowReply<StoryboardView>>
+
+    @JsonRequest("sarga/storyboards/presentation")
+    fun presentationView(request: PresentationBoardViewQuery): CompletableFuture<WorkflowReply<aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationViewRef>>
+
+    @JsonRequest("sarga/storyboards/playback")
+    fun presentationPlayback(request: PresentationPlaybackWire): CompletableFuture<WorkflowReply<aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackSnapshot>>
+
     @JsonRequest("sarga/storyboards/project")
     fun projectStoryboards(query: ProjectViewQuery): CompletableFuture<WorkflowReply<ProjectViewPage<StoryboardView>>>
 
