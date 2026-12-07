@@ -118,6 +118,33 @@ class SdkRunEventsTest {
     }
 
     @Test
+    fun updatesTheTrackedRunAfterReadinessWithoutReplacingItsCompanionRole() {
+        val roles = observe(records, 130).roles
+        val started = roles.first()
+        val ready = roles.last()
+        val companion =
+            ready.copy(
+                role = "server",
+                processId = "server-process",
+                nativeBinding = ready.nativeBinding?.copy(roleId = "server"),
+            )
+        val companionPlan = reviewed.copy(role = companion.role)
+        val tracked = SdkNativeRunTracker()
+        tracked.record(started, reviewed)
+        tracked.record(companion, companionPlan)
+        assertEquals(reviewed, tracked.find(started))
+
+        tracked.record(ready, reviewed)
+
+        assertNull(tracked.find(started))
+        assertEquals(reviewed, tracked.find(ready))
+        assertEquals(companionPlan, tracked.find(companion))
+        tracked.clear()
+        assertNull(tracked.find(ready))
+        assertNull(tracked.find(companion))
+    }
+
+    @Test
     fun allowsTheNativeProcessAndWorldToBecomeKnownAtTheReadyTransition() {
         val first = snapshot(records.first())
         first.remove("debugBinding")

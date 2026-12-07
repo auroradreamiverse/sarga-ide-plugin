@@ -132,6 +132,34 @@ class SdkRetainedTestMatrixTest {
     }
 
     @ParameterizedTest
+    @CsvSource(
+        "unowned result,testing.matrix",
+        "local log,sdk.unsupported",
+        "receipt removed,ARTEFACT_RECEIPT_MISSING",
+        "build selection replaced,TEST_BUILD_CHANGED",
+    )
+    fun refusesToReopenAnUnverifiableDistanceMatrixBeforeReadingItsCells(
+        selection: String,
+        diagnostic: String,
+    ) {
+        val offered =
+            when (selection) {
+                "unowned result" -> fixture.matrix.copy(target = null)
+                "local log" -> fixture.matrix.copy(receiptId = null, nativeOperationId = null)
+                else -> fixture.matrix
+            }
+        val expectsSdk = offered.receiptId != null && offered.target != null
+        if (expectsSdk) wire.fail("receipts.open", diagnostic)
+
+        assertEquals(diagnostic, failure(fixture.testing.retained(offered)))
+        assertEquals(if (expectsSdk) 1L else 0L, wire.requestCount())
+        if (expectsSdk) {
+            assertEquals(fixture.matrix.receiptId, sdkIdeText(wire.payload(0), "receiptId"))
+            assertEquals(fixture.matrix.identity, sdkIdeText(wire.payload(0), "expectedDigest"))
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(
         strings = [
             "digest",
