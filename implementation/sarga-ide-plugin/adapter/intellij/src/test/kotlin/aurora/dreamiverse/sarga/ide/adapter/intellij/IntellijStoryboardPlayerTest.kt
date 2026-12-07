@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaTimebase
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.UIUtil
@@ -284,6 +285,76 @@ class IntellijStoryboardPlayerTest : BasePlatformTestCase() {
             assertEquals("Play", playback.text)
             assertEquals(12L, positions.last())
             assertEquals("Verified 12", status(player))
+        } finally {
+            player.dispose()
+        }
+    }
+
+    fun testPlayClockAdvancesToTheFinalVerifiedFrameAndStops() {
+        val clock = checkNotNull(IntellijPlaybackClock.timeline(30, listOf(8L..16L)))
+        val loaded = mutableListOf<Long>()
+        val completed = java.util.concurrent.CompletableFuture<Unit>()
+        val player =
+            IntellijStoryboardPlayer(clock, 8, "Arrival", emptyList(), { tick ->
+                loaded += tick
+                if (tick == clock.last) completed.complete(Unit)
+                IntellijPlaybackFrame(image("frame-$tick"), "Verified $tick")
+            }, null)
+        try {
+            dispatch()
+            val button = descendants(player).filterIsInstance<JButton>().single()
+            button.doClick(0)
+            PlatformTestUtil.waitForFuture(completed, 5_000)
+            dispatch()
+            val stopped = java.util.concurrent.CompletableFuture<Unit>()
+            val observe =
+                javax.swing.Timer(20) {
+                    if (button.text == "Play") stopped.complete(Unit)
+                }
+            observe.start()
+            try {
+                PlatformTestUtil.waitForFuture(stopped, 5_000)
+            } finally {
+                observe.stop()
+            }
+            assertEquals("Verified 16", status(player))
+            assertTrue(label(player, "Timecode").text.endsWith("ticks 16"))
+            assertTrue(loaded.zipWithNext().all { (before, after) -> after > before })
+        } finally {
+            player.dispose()
+        }
+    }
+
+    fun testHierarchyNotificationStopsPlaybackWithoutDiscardingTheSelectedFrame() {
+        val player = player { tick -> IntellijPlaybackFrame(image("frame-$tick"), "Verified $tick") }
+        try {
+            dispatch()
+            val button = descendants(player).filterIsInstance<JButton>().single { it.text == "Play" }
+            button.doClick(0)
+            assertEquals("Pause", button.text)
+            val shown =
+                java.awt.event.HierarchyEvent(
+                    player,
+                    java.awt.event.HierarchyEvent.HIERARCHY_CHANGED,
+                    player,
+                    null,
+                    java.awt.event.HierarchyEvent.PARENT_CHANGED
+                        .toLong(),
+                )
+            val hidden =
+                java.awt.event.HierarchyEvent(
+                    player,
+                    java.awt.event.HierarchyEvent.HIERARCHY_CHANGED,
+                    player,
+                    null,
+                    java.awt.event.HierarchyEvent.SHOWING_CHANGED
+                        .toLong(),
+                )
+            player.hierarchyListeners.forEach { it.hierarchyChanged(shown) }
+            assertEquals("Pause", button.text)
+            player.hierarchyListeners.forEach { it.hierarchyChanged(hidden) }
+            assertEquals("Play", button.text)
+            assertEquals("Verified 8", status(player))
         } finally {
             player.dispose()
         }

@@ -11,9 +11,13 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.codeInsight.daemon.LineMarkerInfo
+import com.intellij.execution.actions.ConfigurationContext
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Document
+import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.roots.ModuleRootModificationUtil
@@ -140,6 +144,95 @@ internal class IntellijGutterAdmissionReplyTest : IntellijNativeReplyTestCase() 
             IntellijRunLineMarkers().collectSlowLineMarkers(listOf(psi), markers)
             assertEmpty(markers)
         }
+
+    fun testTwoSdkEntriesUseOnlyTheCaretLineAndDoNotInventADefaultOrOfferDebugOnly() =
+        withSource { file, document, snapshot ->
+            val owner = checkNotNull(snapshot.active)
+            val text = document.text
+            val lines =
+                text
+                    .lineSequence()
+                    .withIndex()
+                    .filter { it.value.isNotBlank() }
+                    .take(
+                        3,
+                    ).map { it.index }
+                    .toList()
+            assertEquals(3, lines.size)
+            val first = document.getLineStartOffset(lines[0])
+            val second = document.getLineStartOffset(lines[1])
+            val noEntry = document.getLineStartOffset(lines[2])
+            val point = SourceSpan(file.toNioPath().toUri(), 1, Range(first, first), runSourceDigest(text))
+            val run =
+                IntellijActionCandidate(
+                    "Authored Course",
+                    owner,
+                    null,
+                    null,
+                    ":course-play",
+                    null,
+                    "client",
+                    false,
+                    null,
+                    null,
+                    null,
+                    null,
+                    point,
+                )
+            val alternative =
+                run.copy(
+                    label = "Authored Review",
+                    entryId = ":course-review",
+                    nativeEntryLocation = point.copy(range = Range(second, second)),
+                )
+            val debugOnly =
+                run.copy(
+                    label = "Debug Replay",
+                    entryId = ":debug-replay",
+                    nativeEntryLocation = point.copy(range = Range(noEntry, noEntry)),
+                )
+            val actions =
+                listOf(
+                    IntellijContextualAction("game.run", "Run Game", listOf(run, alternative), null),
+                    IntellijContextualAction("game.debug", "Debug Game", listOf(run, debugOnly), null),
+                )
+            reply(owner, document, actions, point)
+            assertEmpty(entries.entries(file, document))
+            assertEquals(4, awaitEntries(file, document).size)
+            val producer = SargaRunConfigurationProducer()
+            val editor = checkNotNull(FileEditorManager.getInstance(project).selectedTextEditor)
+            assertNull(producer.createConfigurationFromContext(producerContext(file, first, null)))
+            val expected = listOf(Triple(first, ":course-play", true), Triple(second, ":course-review", false))
+            for ((offset, entry, debug) in expected) {
+                editor.caretModel.moveToOffset(offset)
+                val context = producerContext(file, offset, editor)
+                val offered = checkNotNull(producer.createConfigurationFromContext(context))
+                val config = offered.configurationSettings.configuration as SargaRunConfiguration
+                val binding = checkNotNull(config.options.selection().binding)
+                assertEquals(entry, binding.entry)
+                assertEquals(debug, binding.debugEligible)
+                assertEquals(Range(offset, offset), binding.source?.range)
+                assertTrue(producer.isConfigurationFromContext(config, context))
+            }
+            editor.caretModel.moveToOffset(noEntry)
+            assertNull(producer.createConfigurationFromContext(producerContext(file, noEntry, editor)))
+        }
+
+    private fun producerContext(
+        file: VirtualFile,
+        offset: Int,
+        editor: Editor?,
+    ): ConfigurationContext {
+        val psi = checkNotNull(PsiManager.getInstance(project).findFile(file))
+        val data =
+            SimpleDataContext
+                .builder()
+                .add(CommonDataKeys.PROJECT, project)
+                .add(CommonDataKeys.VIRTUAL_FILE, file)
+                .add(CommonDataKeys.PSI_ELEMENT, checkNotNull(psi.findElementAt(offset)))
+        if (editor != null) data.add(CommonDataKeys.EDITOR, editor)
+        return ConfigurationContext.getFromContext(data.build())
+    }
 
     private fun reply(
         owner: TargetRef,
