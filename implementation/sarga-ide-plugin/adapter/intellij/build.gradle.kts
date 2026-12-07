@@ -173,6 +173,14 @@ tasks.withType<Test>().configureEach {
 }
 
 tasks.named<Test>("test") {
+    filter {
+        if (!providers.environmentVariable("SARGA_INTELLIJ_PRESENTATION_CANDIDATE_STORE").isPresent) {
+            excludeTestsMatching("*.IntellijPresentationStartupTest.testCandidateZipProvisionsPresentation")
+        }
+        if (!providers.environmentVariable("SARGA_INTELLIJ_PRESENTATION_PROJECT").isPresent) {
+            excludeTestsMatching("*.IntellijPresentationStartupTest.testInstalledZipProvisionsAndReadsLotusRingWithoutAnSdk")
+        }
+    }
     if (suppliedArchive.isPresent) {
         inputs.file(suppliedArchive)
         systemProperty("sarga.intellij.zip", suppliedArchive.get().absolutePath)
