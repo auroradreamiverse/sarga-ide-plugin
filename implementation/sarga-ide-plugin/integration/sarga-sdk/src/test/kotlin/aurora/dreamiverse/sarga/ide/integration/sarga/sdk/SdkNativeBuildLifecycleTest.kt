@@ -391,6 +391,22 @@ class SdkNativeBuildLifecycleTest {
         assertEquals(0L, replay.requestCount())
     }
 
+    @Test
+    fun requiresADestinationBoundActionBeforeReviewingOrStartingItsBuild() {
+        val selected = request.copy(destinationId = "local-desktop")
+
+        val review = adapter.check(selected) as Result.Failure
+        val terminal = build(selected).last()
+        val failure = terminal.terminal as Result.Failure
+
+        assertEquals("sdk.build-selection", review.diagnostics.single().code)
+        assertEquals("Review the SDK build action for the selected destination.", review.diagnostics.single().message)
+        assertEquals(review.diagnostics, failure.diagnostics)
+        assertEquals(OperationPhase.FAILED, terminal.phase)
+        assertTrue(terminal.outputs.isEmpty())
+        assertEquals(0L, replay.requestCount())
+    }
+
     @ParameterizedTest
     @CsvSource(
         "failed,Sarga returned no diagnostic for the build failure.",

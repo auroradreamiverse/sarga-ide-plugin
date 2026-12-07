@@ -106,6 +106,40 @@ class SdkRuntimeInsightsTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = ["removed receipt", "unrecorded capture", "changed capture"])
+    fun reportsTheExactFailureForAnApprovedButUnavailableInsightsTrace(state: String) {
+        val workspace = replay.target.workspace
+        val grant = ActionGrant(workspace, "inspection.open-native", true, ref.identity, "Open the saved Course trace")
+        val inspection = SdkNativeInspection(replay.channel)
+        val offered =
+            when (state) {
+                "removed receipt" -> {
+                    replay.fail("receipts.open", "RECEIPT_NOT_FOUND")
+                    ref
+                }
+
+                "unrecorded capture" -> ref.copy(receiptId = null)
+                else -> {
+                    retained.put("availability", "stale")
+                    replay.respond("receipts.open", retained)
+                    ref
+                }
+            }
+
+        val rejected = inspection.openSavedInsights(offered, grant) as Result.Failure
+        val diagnostic = rejected.diagnostics.single()
+        val expected = if (state == "removed receipt") "RECEIPT_NOT_FOUND" else "sdk.runtime-insights"
+        assertEquals(expected, diagnostic.code)
+        if (state == "unrecorded capture") {
+            assertEquals("Select a saved SDK capture receipt.", diagnostic.message)
+            assertEquals(0L, replay.requestCount())
+        } else {
+            assertEquals(1L, replay.requestCount())
+            if (state == "changed capture") assertEquals("The saved Insights capture changed.", diagnostic.message)
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(booleans = [false, true])
     fun explainsWhyAReceiptWithoutAnOriginalObservationCannotBeOpened(explicitNull: Boolean) {
         val receipt = retained.required("receipt") as ObjectNode

@@ -146,6 +146,38 @@ class PresentationInstallationTest {
     }
 
     @Test
+    fun reportsTheLockedPresentationReleaseUntilItsInstallReceiptIsRemoved() {
+        val active = provision("1.2.0")
+        val locked = provision("1.1.0")
+        val project = workspace()
+        val activePin = store().resolve("active.json")
+        write(activePin, selection(active))
+        val lock = Path.of(project.root).resolve("gradle/presentation.lock.json")
+        write(lock, selection(locked))
+        val receipt = store().resolve("releases/${locked.version}/${locked.manifestDigest}/presentation-install.json")
+
+        PresentationBindings(installer()).use { binding ->
+            val available = binding.inspect(project).presentationValue()
+            assertEquals(locked.version, available.version)
+            assertEquals(locked.manifestDigest, available.manifestDigest)
+            assertEquals(true, available.available)
+
+            Files.delete(receipt)
+            assertEquals(available.copy(available = false), binding.inspect(project).presentationValue())
+
+            Files.delete(lock)
+            val fallback = binding.inspect(project).presentationValue()
+            assertEquals(active.version, fallback.version)
+            assertEquals(active.manifestDigest, fallback.manifestDigest)
+            assertEquals(true, fallback.available)
+
+            Files.delete(activePin)
+            val unselected = assertInstanceOf(Result.Failure::class.java, binding.inspect(project))
+            assertEquals("PRESENTATION_PIN_NOT_INSTALLED", unselected.diagnostics.single().code)
+        }
+    }
+
+    @Test
     fun refusesToSubstituteAnActiveReleaseForAMissingWorkspacePin() {
         val active = provision("1.2.0")
         val missing = PresentationSelection("1.1.0", "b".repeat(64))
