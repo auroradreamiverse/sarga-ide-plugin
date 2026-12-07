@@ -849,8 +849,8 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAADoIAAApaCAIAAAANCm2gAAAALWV
 |`selection(workspace)`, `discover(selection)`; missing pinned versions return `PRESENTATION_PIN_NOT_INSTALLED` without resolving another release.
 
 |`PresentationBindings`
-|Own the Presentation host for an opened workspace and admitted release. Replace the session when workspace identity or the selected bundle changes and close it with the workspace.
-|`open(workspace)`, `release(workspace)`, `close()`
+|Own the Presentation host for an opened workspace and admitted release. Replace the session when workspace identity or the selected bundle changes and close it with the workspace. Recheck the retained release when a cached host has exited.
+|`inspect(workspace)`, `open(workspace)`, `release(workspace)`, `close()`
 
 |`PresentationHost`
 |Start the verified application directly. Qualify its readiness, host kind, workspace, installed revision and generation. Send bounded and correlated v1 requests and observe its operation frames.

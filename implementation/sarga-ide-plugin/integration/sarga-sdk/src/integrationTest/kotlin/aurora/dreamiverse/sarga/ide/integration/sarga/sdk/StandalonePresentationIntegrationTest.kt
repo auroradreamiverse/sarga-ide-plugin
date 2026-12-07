@@ -1,11 +1,13 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportEncoding
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackState
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationStoryboardAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationViewSelection
@@ -373,6 +375,302 @@ class StandalonePresentationIntegrationTest {
         val wrongVersion = release.copy(selection = release.selection.copy(version = "9.0.0"))
         assertThrows<IllegalArgumentException> { PresentationHost.start(project, wrongVersion).close() }
     }
+
+    @Test
+    fun replacesAnEndedSessionAndRechecksThePinnedReleaseBeforeReportingAvailability() {
+        val project = workshop()
+        val release = application(project)
+        var available = true
+        writeLock(project, release.selection)
+
+        PresentationBindings(resolveRelease = { pin ->
+            if (available && pin == release.selection) Result.success(release) else missingRelease(pin)
+        }).use { binding ->
+            val first = binding.open(project).verified()
+            assertEquals(first.ref, binding.open(project).verified().ref)
+            assertTrue(binding.inspect(project).verified().available)
+            first.close()
+            available = false
+            assertFalse(binding.inspect(project).verified().available)
+            assertEquals("PRESENTATION_PIN_NOT_INSTALLED", binding.open(project).failureCode())
+
+            available = true
+            val reopened = binding.open(project).verified()
+            assertNotEquals(first.ref.hostGeneration, reopened.ref.hostGeneration)
+            assertEquals("OWNER_EXPIRED", binding.bound(first.ref).failureCode())
+
+            val newerWorkspace = project.copy(revision = project.revision + 1)
+            val renewed = binding.open(newerWorkspace).verified()
+            assertEquals(newerWorkspace, renewed.ref.workspace)
+            assertFalse(reopened.isAlive)
+
+            val unavailable = release.selection.copy(manifestDigest = "0".repeat(64))
+            writeLock(project, unavailable)
+            val facts = binding.inspect(newerWorkspace).verified()
+            assertEquals(unavailable.manifestDigest, facts.manifestDigest)
+            assertFalse(facts.available)
+            assertEquals("PRESENTATION_PIN_NOT_INSTALLED", binding.open(newerWorkspace).failureCode())
+            assertFalse(renewed.isAlive)
+        }
+    }
+
+    @Test
+    fun routesStaticViewsAndExactBoardBindingsThroughTheStandaloneHost() {
+        val project = workshop()
+        val root = Path.of(project.root).resolve("src/main/storyboards")
+        val library = root.resolve("library.yaml")
+        Files.writeString(
+            library,
+            Files
+                .readString(library)
+                .lineSequence()
+                .filterNot { "cover:" in it }
+                .joinToString("\n"),
+        )
+
+        isolatedBindings(project).use { binding ->
+            val route = RoutedPresentationStoryboards(binding)
+            val selected = boards(route, project)
+            assertEquals(
+                "STORYBOARD_NOT_FOUND",
+                route.open(selected.copy(boardId = "workshop/design/other/1.0")).failureCode(),
+            )
+            val board = checkNotNull(route.open(selected).verified().presentationBoard)
+            assertEquals(
+                "PRESENTATION_VIEW_UNAVAILABLE",
+                route.openView(PresentationViewSelection(board)).failureCode(),
+            )
+            assertEquals("STORYBOARD_ENTRY_NOT_FOUND", route.open(board.copy(entryId = "unwritten")).failureCode())
+            val panel = route.open(board.copy(entryId = "wide")).verified()
+            val exactPanel = checkNotNull(panel.presentationBoard)
+            val view = route.openView(PresentationViewSelection(exactPanel)).verified()
+            assertEquals(exactPanel, view.board)
+            assertEquals(null, view.playback)
+            HttpClient.newHttpClient().use { client ->
+                val response =
+                    client.send(
+                        HttpRequest.newBuilder(view.viewUri).timeout(Duration.ofSeconds(5)).build(),
+                        HttpResponse.BodyHandlers.ofByteArray(),
+                    )
+                assertEquals(200, response.statusCode())
+                assertArrayEquals(Files.readAllBytes(root.resolve("arrival/media/arrival.png")), response.body())
+            }
+            val action = route.nativeBindings(exactPanel).verified().getValue("unreal.game.animatic")
+            assertEquals(exactPanel.sourceDigest, action.document.pin.sha256)
+            assertEquals(exactPanel.entryRevision, action.entries.single().entryRevision)
+            assertEquals(
+                "PRESENTATION_RESPONSE_INVALID",
+                route.nativeBindings(exactPanel.copy(sourceDigest = "f".repeat(64))).failureCode(),
+            )
+        }
+    }
+
+    @Test
+    fun routesRevisionBoundPlaybackControlsAndDisposesTheLease() {
+        val project = workshop()
+        isolatedBindings(project).use { binding ->
+            val route = RoutedPresentationStoryboards(binding)
+            val current = route.open(boards(route, project)).verified()
+            val timing = checkNotNull(current.presentationTiming)
+            val window = StoryboardTickRange(6, 12)
+            val timeline = route.resolveTimeline(PresentationTimelineQuery(timing, window)).verified()
+            assertEquals(window, timeline.window)
+            val all = route.resolveTimeline(PresentationTimelineQuery(timing)).verified()
+            val view = route.openView(PresentationViewSelection(timing.board, timing, all.timelineDigest, 4)).verified()
+            val initial = checkNotNull(view.playback)
+            assertEquals(4L, initial.tick)
+            assertEquals(PresentationPlaybackState.PAUSED, initial.state)
+
+            var snapshot = initial
+
+            fun apply(command: PresentationPlaybackCommand) {
+                snapshot =
+                    route
+                        .controlPlayback(
+                            PresentationPlaybackRequest(snapshot.ref, command, snapshot.stateRevision),
+                        ).verified()
+            }
+
+            apply(PresentationPlaybackCommand.Seek(9))
+            assertEquals(9L, snapshot.tick)
+            assertEquals(
+                "PLAYBACK_STATE_STALE",
+                route
+                    .controlPlayback(
+                        PresentationPlaybackRequest(
+                            snapshot.ref,
+                            PresentationPlaybackCommand.Step(true),
+                            initial.stateRevision,
+                        ),
+                    ).failureCode(),
+            )
+            apply(PresentationPlaybackCommand.Step(false))
+            assertEquals(0L, snapshot.tick)
+            apply(PresentationPlaybackCommand.Step(true))
+            assertEquals(0L, snapshot.tick)
+            val loop = StoryboardTickRange(3, 12)
+            apply(PresentationPlaybackCommand.SetLoop(loop))
+            assertEquals(loop, snapshot.loop)
+            assertEquals(3L, snapshot.tick)
+            apply(PresentationPlaybackCommand.Play)
+            assertTrue(
+                snapshot.state in
+                    setOf(
+                        PresentationPlaybackState.WAITING_FOR_OUTPUT,
+                        PresentationPlaybackState.PLAYING,
+                    ),
+            )
+            apply(PresentationPlaybackCommand.Pause)
+            assertEquals(PresentationPlaybackState.PAUSED, snapshot.state)
+            apply(PresentationPlaybackCommand.ClearLoop)
+            assertEquals(null, snapshot.loop)
+            val currentState =
+                route.controlPlayback(
+                    PresentationPlaybackRequest(snapshot.ref, PresentationPlaybackCommand.Snapshot),
+                )
+            assertEquals(snapshot, currentState.verified())
+            apply(PresentationPlaybackCommand.Close)
+            assertEquals(PresentationPlaybackState.CLOSED, snapshot.state)
+            assertEquals(
+                "OWNER_EXPIRED",
+                route
+                    .controlPlayback(
+                        PresentationPlaybackRequest(snapshot.ref, PresentationPlaybackCommand.Snapshot),
+                    ).failureCode(),
+            )
+            binding.release(project)
+            assertEquals("OWNER_EXPIRED", route.open(timing.board).failureCode())
+        }
+    }
+
+    @Test
+    fun approvesOnlyTheExactExportAndReopensTheSavedOutputInANewSession() {
+        val project = workshop()
+        isolatedBindings(project).use { binding ->
+            val route = RoutedPresentationStoryboards(binding)
+            val board = route.open(boards(route, project)).verified()
+            val timing = checkNotNull(board.presentationTiming)
+            val timeline = route.resolveTimeline(PresentationTimelineQuery(timing)).verified()
+            val output = "build/presentation/animatics/reviewed-arrival.mp4"
+            val selection =
+                PresentationExportSelection(
+                    timing,
+                    timeline.timelineDigest,
+                    timeline.range,
+                    PresentationExportEncoding("mp4", "av1", 64, 64, 24, 1, null, null),
+                    output,
+                )
+            val plan = route.exportPlan(selection).verified()
+            assertEquals(output, plan.destination)
+            assertEquals(null, plan.previousOutputDigest)
+            val grant = ActionGrant(project, "export-animatic", true, plan.planRevision, "Export the reviewed Arrival")
+            val changes =
+                listOf(
+                    grant.copy(trusted = false),
+                    grant.copy(action = "open"),
+                    grant.copy(selectionFingerprint = "different-plan"),
+                    grant.copy(confirmation = ""),
+                )
+            val path = Path.of(project.root).resolve(output)
+            for (changed in changes) {
+                val rejected = route.export(PresentationExportReview(plan, changed)).events().use { it.toList().last() }
+                assertEquals("PRESENTATION_RESPONSE_INVALID", checkNotNull(rejected.terminal).failureCode())
+                assertTrue(Files.notExists(path))
+            }
+
+            val events = route.export(PresentationExportReview(plan, grant)).events().use { it.toList() }
+            assertTrue(events.any { it.phase == OperationPhase.RUNNING })
+            assertEquals(OperationPhase.COMPLETED, events.last().phase)
+            val receipt = checkNotNull(events.last().terminal).verified()
+            assertEquals(StoryboardReceiptOwner.PRESENTATION, receipt.ownerKind)
+            assertEquals(artefactDigest(path), receipt.digest)
+            assertEquals(receipt.digest, route.exportPlan(selection).verified().previousOutputDigest)
+            binding.release(project)
+            val reopened = route.openReceipt(project, receipt).verified()
+            assertEquals("current", reopened.availability)
+            assertNotNull(reopened.viewUri)
+            assertEquals(
+                "RECEIPT_DIGEST_MISMATCH",
+                route.openReceipt(project, receipt.copy(digest = "0".repeat(64))).failureCode(),
+            )
+            Files.writeString(path, "modified export")
+            val changed = route.openReceipt(project, receipt).verified()
+            assertEquals("stale", changed.availability)
+            assertEquals(null, changed.viewUri)
+            Files.delete(path)
+            assertEquals("missing", route.openReceipt(project, receipt).verified().availability)
+        }
+    }
+
+    @Test
+    fun combinesConsecutivePagesOfAnAuthoredBoardAndRejectsAnOldRevision() {
+        val project = workshop()
+        val document = Path.of(project.root).resolve("src/main/storyboards/arrival/storyboard.yaml")
+        val panelIds = (1..53).map { "arrival-beat-$it" }
+        val panels = panelIds.joinToString("\n") { "  - {id: $it, caption: $it}" }
+        Files.writeString(document, "schemaVersion: 3\nmetadata: {id: arrival}\npanels:\n$panels\n")
+        val library = document.parent.parent.resolve("library.yaml")
+        val entries = Files.readString(library).lineSequence().filterNot { "cover:" in it }
+        Files.writeString(library, entries.joinToString("\n"))
+
+        isolatedBindings(project).use { binding ->
+            val route = RoutedPresentationStoryboards(binding)
+            val selected = boards(route, project)
+            val opened = route.open(selected).verified()
+            val board = checkNotNull(opened.presentationBoard)
+            assertEquals(panelIds, opened.shots.map { it.id })
+            assertEquals(null, opened.presentationTiming)
+            assertEquals(
+                panelIds.last(),
+                route
+                    .open(board.copy(entryId = panelIds.last()))
+                    .verified()
+                    .shots
+                    .single()
+                    .id,
+            )
+            Files.writeString(
+                document,
+                Files.readString(document).replace("caption: arrival-beat-53", "caption: Final frame"),
+            )
+            assertEquals("STORYBOARD_TIMING_STALE", route.open(board).failureCode())
+            val refreshed = route.open(boards(route, project)).verified()
+            assertEquals("Final frame", refreshed.shots.last().title)
+            assertNotEquals(board.boardRevision, refreshed.presentationBoard?.boardRevision)
+        }
+    }
+
+    private fun isolatedBindings(project: WorkspaceRef): PresentationBindings {
+        val release = application(project)
+        if (System.getenv("SARGA_TEST_PRESENTATION_APPLICATION") == null) return PresentationBindings()
+        // The installer boundary needs a current signed bundle. Use the retained, verified executable only
+        // for the process checks. Workspace pin selection, startup, requests, and teardown remain real.
+        writeLock(project, release.selection)
+        return PresentationBindings(resolveRelease = { pin ->
+            if (pin == release.selection) Result.success(release) else missingRelease(pin)
+        })
+    }
+
+    private fun writeLock(
+        project: WorkspaceRef,
+        pin: PresentationSelection,
+    ) {
+        val directory = Files.createDirectories(Path.of(project.root).resolve("gradle"))
+        val fields =
+            mapOf(
+                "schemaVersion" to 1,
+                "pluginId" to "aurora.dreamiverse.sarga.presentation",
+                "version" to pin.version,
+                "manifestSha256" to pin.manifestDigest,
+            )
+        Files.write(directory.resolve("presentation.lock.json"), sdkIdeJson.writeValueAsBytes(fields))
+    }
+
+    private fun missingRelease(pin: PresentationSelection): Result<PresentationRelease> =
+        sdkFailure(
+            "PRESENTATION_PIN_NOT_INSTALLED",
+            "Presentation ${pin.version} (${pin.manifestDigest}) is unavailable.",
+        )
 
     private fun application(workspace: WorkspaceRef): PresentationRelease {
         val fixture = System.getenv("SARGA_TEST_PRESENTATION_APPLICATION")

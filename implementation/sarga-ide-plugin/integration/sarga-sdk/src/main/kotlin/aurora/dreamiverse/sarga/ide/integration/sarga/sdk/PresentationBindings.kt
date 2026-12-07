@@ -8,17 +8,18 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 /** Selects and disposes the independently installed Presentation host for each workspace. */
 internal class PresentationBindings(
     private val installation: PresentationInstallation = PresentationInstallation(),
+    private val resolveRelease: (PresentationSelection) -> Result<PresentationRelease> = installation::discover,
 ) : AutoCloseable {
     private val active = mutableMapOf<WorkspaceRef, PresentationHost>()
 
     @Synchronized
     fun inspect(workspace: WorkspaceRef): Result<PresentationInstallationRef> = try {
         val pin = installation.selection(workspace).presentationValue()
-        val cached = active[workspace]?.ref
+        val cached = active[workspace]?.takeIf(PresentationHost::isAlive)?.ref
         val available = if (cached?.presentationRevision == pin.version && cached.manifestDigest == pin.manifestDigest) {
             true
         } else {
-            when (val release = installation.discover(pin)) {
+            when (val release = resolveRelease(pin)) {
                 is Result.Success -> true
                 is Result.Failure -> {
                     if (release.diagnostics.any { it.code != "PRESENTATION_PIN_NOT_INSTALLED" }) {
@@ -52,7 +53,7 @@ internal class PresentationBindings(
                 }
             }
             release(workspace)
-            when (val installed = installation.discover(selected)) {
+            when (val installed = resolveRelease(selected)) {
                 is Result.Failure -> installed
                 is Result.Success -> {
                     val host = PresentationHost.start(workspace, installed.value)
