@@ -19,6 +19,29 @@ import org.junit.Assert.assertThrows as expectFailure
 
 /** Loads the installed ZIP in the IntelliJ platform fixture with an empty standalone store. */
 internal class IntellijPresentationStartupTest : IntellijSdkPlatformTestCase() {
+    fun testCandidateZipProvisionsPresentation() {
+        val selected = System.getenv("SARGA_INTELLIJ_PRESENTATION_CANDIDATE_STORE")
+        assumeTrue("Requires the packaged macOS candidate and an empty store", !selected.isNullOrBlank())
+        val store = Path.of(checkNotNull(selected))
+        val assets = checkNotNull(sargaPluginDirectory()).resolve("presentation")
+        assertTrue(GraphicsEnvironment.isHeadless())
+        assertTrue(Files.notExists(store))
+        val scratch = Files.createTempDirectory("sarga-intellij-candidate").toRealPath()
+        try {
+            Files.createDirectories(scratch.resolve("src/main/storyboards"))
+            val installer = IntellijPresentationProvisioner(assets, store)
+            val installed = checkNotNull(installer.ensure(scratch))
+            val release = store.resolve("releases").resolve(installed.version).resolve(installed.manifestSha256)
+            assertTrue(Files.isExecutable(release.resolve("application/bin/sarga-presentation")))
+            val receipt = release.resolve(PRESENTATION_RECEIPT)
+            val original = Files.readAttributes(receipt, BasicFileAttributes::class.java).fileKey()
+            assertEquals(installed, installer.ensure(scratch))
+            assertEquals(original, Files.readAttributes(receipt, BasicFileAttributes::class.java).fileKey())
+        } finally {
+            scratch.toFile().deleteRecursively()
+        }
+    }
+
     fun testInstalledZipProvisionsAndReadsLotusRingWithoutAnSdk() {
         val source = System.getenv("SARGA_INTELLIJ_PRESENTATION_PROJECT") ?: ""
         val store = System.getenv("SARGA_PRESENTATION_HOME") ?: ""

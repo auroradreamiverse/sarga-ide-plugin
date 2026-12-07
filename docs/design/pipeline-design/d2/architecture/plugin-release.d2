@@ -109,8 +109,8 @@ candidate_catalogue: "" {
   top: 276
   width: 920
   height: 109
-  title: "Pin the SDK and generate catalogues" {class: heading}
-  details: "Resolve Sarga by OCI digest and check out its exact revision.\nGenerate and verify both dialects in the job workspace." {class: details}
+  title: "Pin Sarga, catalogues and Presentation" {class: heading}
+  details: "Extract the pinned macOS ARM64 Sarga package.\nGenerate both dialects and verify the signed Presentation input." {class: details}
 }
 
 candidate_build: "" {
@@ -120,7 +120,7 @@ candidate_build: "" {
   width: 920
   height: 109
   title: "Build and verify both archives" {class: heading}
-  details: "Use the existing editor packaging and clean headless hosts.\nCheck VSIX numeric version, IntelliJ version and IDE range." {class: details}
+  details: "Bundle Presentation in the VSIX and IntelliJ ZIP.\nCheck both archives on macOS ARM64 without opening either editor." {class: details}
 }
 
 candidate_stage: "" {
@@ -140,7 +140,7 @@ candidate_tester: "" {
   width: 920
   height: 109
   title: "Tester download by OCI digest" {class: heading}
-  details: "Check the two SHA-256 digests, plugin commit, CI run and attempt,\nUTC start, Sarga revision and distribution digest, and catalogue digest." {class: details}
+  details: "Check the two SHA-256 digests, plugin commit, CI run and attempt,\nUTC start, Sarga, catalogue and signed Presentation pins." {class: details}
 }
 
 candidate_origin -> candidate_catalogue: "New candidate" {class: flow}

@@ -1,5 +1,6 @@
 import { verifyAuthoringHost } from "./runAuthoringHost";
 import { verifyTestControllerHost } from "./runTestControllerHost";
+import { verifyCandidateHost } from "./verifyCandidateHost";
 import { execFile } from "node:child_process";
 import { access, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -56,6 +57,10 @@ async function main(): Promise<void> {
         );
         if (installed.length !== 1) throw new Error("Expected one installed Sarga VSIX.");
         const extension = join(extensions, installed[0].name);
+        if (process.env.SARGA_VSCODE_CANDIDATE_HEADLESS === "1") {
+            await verifyCandidateHost(extension, profile, kotlin);
+            return;
+        }
         await runTests({
             vscodeExecutablePath,
             extensionDevelopmentPath: extension,

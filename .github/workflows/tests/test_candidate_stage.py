@@ -52,6 +52,9 @@ class FixtureRegistry:
             "manifestVersions": {"vscode": "1.5.0", "intellij": version},
             "catalogueDigest": "a" * 64, "sargaSource": "b" * 40,
             "sargaSdk": {"sourceRevision": "b" * 40, "distributionDigest": self.sdk, "version": "2.0.0-rc.3"},
+            "presentation": {"host": "macos-arm64", "version": "1.0.0",
+                             "distributionDigest": "sha256:" + "3" * 64, "manifestSha256": "4" * 64,
+                             "publisherFingerprint": "C" * 40},
             "originatingCI": {"commit": ci.commit, "run": 60, "attempt": 2, "jobs": ci.jobs, "startedAt": ci.started_at},
             "packages": {editor: {"file": layer["annotations"][TITLE], "bytes": layer["size"],
                                   "sha256": layer["digest"].removeprefix("sha256:")}

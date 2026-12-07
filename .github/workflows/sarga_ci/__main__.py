@@ -17,6 +17,7 @@ from sarga_ci.release.catalogue_source import SARGA_REPOSITORY, SargaSource, Sar
 from sarga_ci.release.ci_evidence import ReleaseCiEvidence
 from sarga_ci.release.github import GitHubRepository
 from sarga_ci.release.packages import EditorPackageBuild
+from sarga_ci.release.presentation import PresentationPackageInput
 from sarga_ci.release.publication import GitHubPublication, ReleaseIdentity, ReleaseStage, StagedRelease
 from sarga_ci.release.request import ReleaseRequest
 from sarga_ci.release.verification import PackageInspection
@@ -98,7 +99,7 @@ def main() -> int:
     release.add_argument("attempt", type=int)
 
     qualification = commands.add_parser("candidate")
-    qualification.add_argument("action", choices=["dispatch", "admit", "sdk", "catalogue", "stage"])
+    qualification.add_argument("action", choices=["dispatch", "admit", "sdk", "presentation", "catalogue", "stage"])
     qualification.add_argument("commit")
     qualification.add_argument("version")
     qualification.add_argument("run", type=int)
@@ -130,6 +131,7 @@ def main() -> int:
     packages.add_argument("--reuse", action="store_true")
     packages.add_argument("--offline", action="store_true")
     packages.add_argument("--catalogue-directory", type=Path)
+    packages.add_argument("--presentation-input", type=PresentationPackageInput)
 
     ci = commands.add_parser("release-ci-evidence")
     ci.add_argument("base")
@@ -146,6 +148,7 @@ def main() -> int:
     verification.add_argument("packages", type=Path)
     verification.add_argument("evidence", type=Path)
     verification.add_argument("--catalogue-directory", type=Path)
+    verification.add_argument("--presentation-input", type=PresentationPackageInput)
 
     lookup = commands.add_parser("find-staged-release")
     stage = commands.add_parser("stage-release")
@@ -241,7 +244,8 @@ def main() -> int:
                 SargaSource(args.source, args.distribution).verify_checkout(args.checkout)
             case "editor-packages":
                 build = EditorPackageBuild(GitHistory(repository), args.commit, args.version,
-                                           args.catalogue_digest, args.sarga_source, args.catalogue_directory)
+                                           args.catalogue_digest, args.sarga_source, args.catalogue_directory,
+                                           args.presentation_input)
                 if args.reuse:
                     build.verify_receipt(args.directory)
                 else:
@@ -254,7 +258,8 @@ def main() -> int:
                 args.report.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
             case "verify-editor-packages":
                 build = EditorPackageBuild(GitHistory(repository), args.commit, args.version,
-                                           args.catalogue_digest, args.sarga_source, args.catalogue_directory)
+                                           args.catalogue_digest, args.sarga_source, args.catalogue_directory,
+                                           args.presentation_input)
                 components = PackageInspection(build).verify(args.packages, args.evidence)
                 DependencyScan(repository).scan_bom(args.evidence / "packaged.cdx.json", components, args.evidence)
             case "find-staged-release":

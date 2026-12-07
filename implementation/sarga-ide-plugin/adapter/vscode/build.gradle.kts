@@ -187,6 +187,10 @@ tasks.register<Exec>("verifyVsix") {
     description = "Install and verify a supplied VSIX in an isolated editor profile."
     dependsOn(compileTypeScript)
     workingDir(adapterRoot)
-    commandLine(npm, "run", "verify:vsix")
+    if (providers.environmentVariable("SARGA_VSCODE_CANDIDATE_HEADLESS").isPresent) {
+        commandLine("node", "out/test/runHost.js")
+    } else {
+        commandLine(npm, "run", "verify:vsix")
+    }
 }
 tasks.clean { delete("out") }
