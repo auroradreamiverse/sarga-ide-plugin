@@ -30,6 +30,71 @@ class ProjectModelServiceIntegrationTest {
     lateinit var root: Path
 
     @Test
+    fun `opens a Presentation workspace without Gradle targets and tracks catalogue changes`() {
+        val catalogue = presentationCatalogue()
+        GradleAdapter().use { gradle ->
+            SargaSdkAdapter().use { sdk ->
+                val project = ProjectModelService(gradle, sdk, sdk)
+                val first = success(project.openPresentation(root.resolve(".").toUri()))
+                assertEquals(root.toRealPath().toUri(), first.workspace.root)
+                assertEquals(catalogue.toRealPath().toUri(), first.catalogue)
+                assertEquals(first, success(project.openPresentation(root.toUri())))
+                val sarga = assertInstanceOf(Result.Failure::class.java, project.open(root.toUri()))
+                assertEquals("PRESENTATION_ONLY_PROJECT", sarga.diagnostics.single().code)
+
+                Files.writeString(catalogue, "schemaVersion: 2\nlibrary: {id: workshop, title: Workshop review}\nboards: []\n")
+                val changed = success(project.openPresentation(root.toUri()))
+                assertEquals(first.workspace.id, changed.workspace.id)
+                assertEquals(first.workspace.revision + 1, changed.workspace.revision)
+                assertNotEquals(first.catalogueDigest, changed.catalogueDigest)
+                project.close(changed.workspace)
+                assertNotEquals(changed.workspace.id, success(project.openPresentation(root.toUri())).workspace.id)
+            }
+        }
+    }
+
+    @Test
+    fun `shares the imported workspace identity without assigning the Sarga dialect to Presentation`() {
+        presentationCatalogue()
+        settings("java")
+        GradleAdapter().use { gradle ->
+            SargaSdkAdapter().use { sdk ->
+                val project = ProjectModelService(gradle, sdk, sdk)
+                val presentation = success(project.openPresentation(root.toUri()))
+                val hybrid = success(project.open(root.toUri()))
+                assertEquals(SourceDialect.JAVA, hybrid.dialect)
+                assertEquals(hybrid.workspace, hybrid.presentation?.workspace)
+                assertEquals(presentation.workspace.id, hybrid.workspace.id)
+                assertEquals(hybrid.presentation, success(project.openPresentation(root.toUri())))
+            }
+        }
+    }
+
+    @Test
+    fun `retains a missing workspace pin for the editor to display`() {
+        val lock = Files.createDirectories(root.resolve("gradle")).resolve("presentation.lock.json")
+        val digest = "f".repeat(64)
+        Files.writeString(lock, """{"schemaVersion":1,"pluginId":"aurora.dreamiverse.sarga.presentation",
+            "version":"99.1.0","manifestSha256":"$digest"}""")
+        GradleAdapter().use { gradle ->
+            SargaSdkAdapter().use { sdk ->
+                val project = ProjectModelService(gradle, sdk, sdk)
+                val discovery = success(project.openPresentation(root.toUri()))
+                val installed = checkNotNull(discovery.installation)
+                assertEquals("99.1.0", installed.version)
+                assertEquals(digest, installed.manifestDigest)
+                assertFalse(installed.available)
+                assertNull(discovery.catalogue)
+            }
+        }
+    }
+
+    private fun presentationCatalogue(): Path = Files.writeString(
+        Files.createDirectories(root.resolve("src/main/storyboards")).resolve("library.yaml"),
+        "schemaVersion: 2\nlibrary: {id: workshop, title: Workshop}\nboards: []\n",
+    )
+
+    @Test
     fun `imports a multi-module project and rebinds the project and source targets after a dialect change`() {
         val source = writeProject()
         GradleAdapter().use { gradle ->

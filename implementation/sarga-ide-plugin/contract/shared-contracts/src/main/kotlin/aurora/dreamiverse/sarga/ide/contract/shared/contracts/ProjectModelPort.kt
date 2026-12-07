@@ -2,6 +2,11 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
 /** Exposes project import and target selection to clients. */
 interface ProjectModelPort {
+    /** Opens the separately declared Presentation project, including workspaces without Sarga code. */
+    fun openPresentation(root: Uri): Result<PresentationWorkspaceSnapshot> =
+        Result.failure(listOf(Diagnostic("PRESENTATION_PROJECT_UNAVAILABLE", "error",
+            "The workspace does not expose a Presentation project.", null, null, null)))
+
     /** Reads published facts and invalidates prepared state when a watched Gradle input changed. */
     fun open(
         root: Uri,

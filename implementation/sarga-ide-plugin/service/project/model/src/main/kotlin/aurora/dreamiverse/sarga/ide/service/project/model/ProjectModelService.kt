@@ -2,8 +2,10 @@ package aurora.dreamiverse.sarga.ide.service.project.model
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildActionAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectModelPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -14,7 +16,11 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
+import java.util.Properties
 
 class ProjectModelService(
     private val gradle: GradleAccess,
@@ -30,18 +36,81 @@ class ProjectModelService(
         root: Uri,
         gradleInputsChanged: Boolean,
     ): Result<ProjectSnapshot> {
-        val directory = try {
-            Path.of(root).toRealPath().takeIf(Files::isDirectory)
-        } catch (_: Exception) {
-            null
-        } ?: return projectFailure("project.root", "Choose an existing local project directory.")
+        val directory = directory(root) ?: return projectFailure("project.root", "Choose an existing local project directory.")
         val uri = directory.toUri()
+        val standalone = presentationDeclared(directory)
+        if (standalone && !sargaDeclared(directory)) {
+            return projectFailure("PRESENTATION_ONLY_PROJECT", "Open the workspace through the Presentation catalogue.")
+        }
         return when (val dialect = gradle.dialect(uri)) {
             is Result.Failure -> dialect
             is Result.Success -> {
+                if (standalone) discoverPresentation(directory) else snapshots.clearPresentation(uri)
                 loadDeclared(uri, dialect.value, gradleInputsChanged)
             }
         }
+    }
+
+    @Synchronized
+    override fun openPresentation(root: Uri): Result<PresentationWorkspaceSnapshot> {
+        val directory = directory(root) ?: return projectFailure("project.root", "Choose an existing local project directory.")
+        if (!presentationDeclared(directory)) {
+            snapshots.clearPresentation(directory.toUri())
+            return projectFailure("PRESENTATION_PROJECT_UNAVAILABLE", "The workspace has no Presentation catalogue or lock.")
+        }
+        return Result.success(discoverPresentation(directory))
+    }
+
+    private fun discoverPresentation(directory: Path): PresentationWorkspaceSnapshot {
+        val workspace = snapshots.reference(directory.toUri())
+        val catalogue = directory.resolve(PRESENTATION_CATALOGUE)
+        val problems = mutableListOf<Diagnostic>()
+        val localCatalogue = catalogue.takeIf { Files.exists(it, NOFOLLOW_LINKS) }
+        val digest = localCatalogue?.let { path ->
+            try {
+                require(path.toRealPath() == path && Files.isRegularFile(path, NOFOLLOW_LINKS))
+                val data = Files.newInputStream(path, NOFOLLOW_LINKS).use { it.readNBytes(CATALOGUE_LIMIT + 1) }
+                require(data.size in 1..CATALOGUE_LIMIT)
+                HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data))
+            } catch (_: Exception) {
+                problems += projectFailure("PRESENTATION_CATALOGUE_INVALID", "The Presentation catalogue could not be read.").diagnostics
+                null
+            }
+        }
+        val installed = when (val result = sdk.presentationInstallation(workspace)) {
+            is Result.Success -> result.value
+            is Result.Failure -> {
+                problems += result.diagnostics
+                null
+            }
+        }
+        return snapshots.publishPresentation(PresentationWorkspaceSnapshot(
+            workspace, localCatalogue?.takeIf { digest != null }?.toUri(), digest, installed, problems,
+        ))
+    }
+
+    private fun directory(root: Uri): Path? = try {
+        Path.of(root).toRealPath().takeIf(Files::isDirectory)
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun presentationDeclared(directory: Path): Boolean =
+        listOf(PRESENTATION_CATALOGUE, "gradle/presentation.lock.json").any {
+            Files.exists(directory.resolve(it), NOFOLLOW_LINKS)
+        }
+
+    private fun sargaDeclared(directory: Path): Boolean {
+        if (Files.exists(directory.resolve("sarga.project.json"), NOFOLLOW_LINKS) ||
+            Files.isDirectory(directory.resolve("src/main/sarga"), NOFOLLOW_LINKS)) return true
+        val properties = directory.resolve("gradle.properties")
+        return Files.isRegularFile(properties, NOFOLLOW_LINKS) &&
+            runCatching {
+                Files.newInputStream(properties, NOFOLLOW_LINKS).use { input ->
+                    val bytes = input.readNBytes(PROPERTIES_LIMIT + 1)
+                    bytes.size <= PROPERTIES_LIMIT && Properties().apply { load(bytes.inputStream()) }.containsKey("sarga.dialect")
+                }
+            }.getOrDefault(false)
     }
 
     private fun loadDeclared(
@@ -54,6 +123,8 @@ class ProjectModelService(
         val previous =
             if (current.dialect != dialect && discovered is Result.Failure) {
                 close(current.workspace)
+                val directory = Path.of(root)
+                if (presentationDeclared(directory)) discoverPresentation(directory)
                 snapshots.open(root, dialect).workspace
             } else {
                 current.workspace
@@ -115,5 +186,11 @@ class ProjectModelService(
     private fun finish(workspace: WorkspaceRef, terminal: Result<ProjectSnapshot>) {
         if (terminal is Result.Failure) snapshots.report(workspace, terminal)
         imports.remove(workspace)
+    }
+
+    private companion object {
+        const val PRESENTATION_CATALOGUE = "src/main/storyboards/library.yaml"
+        const val CATALOGUE_LIMIT = 4 * 1024 * 1024
+        const val PROPERTIES_LIMIT = 64 * 1024
     }
 }

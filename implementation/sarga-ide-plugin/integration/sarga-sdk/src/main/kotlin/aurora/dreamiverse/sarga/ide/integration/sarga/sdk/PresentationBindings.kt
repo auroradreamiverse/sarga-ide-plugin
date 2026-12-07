@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationSessionRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationInstallationRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 
@@ -9,6 +10,30 @@ internal class PresentationBindings(
     private val installation: PresentationInstallation = PresentationInstallation(),
 ) : AutoCloseable {
     private val active = mutableMapOf<WorkspaceRef, PresentationHost>()
+
+    @Synchronized
+    fun inspect(workspace: WorkspaceRef): Result<PresentationInstallationRef> = try {
+        val pin = installation.selection(workspace).presentationValue()
+        val cached = active[workspace]?.ref
+        val available = if (cached?.presentationRevision == pin.version && cached.manifestDigest == pin.manifestDigest) {
+            true
+        } else {
+            when (val release = installation.discover(pin)) {
+                is Result.Success -> true
+                is Result.Failure -> {
+                    if (release.diagnostics.any { it.code != "PRESENTATION_PIN_NOT_INSTALLED" }) {
+                        throw PresentationFailure(release.diagnostics)
+                    }
+                    false
+                }
+            }
+        }
+        Result.success(PresentationInstallationRef(pin.version, pin.manifestDigest, available))
+    } catch (failure: PresentationFailure) {
+        Result.failure(failure.diagnostics)
+    } catch (failure: Exception) {
+        sdkFailure("PRESENTATION_PIN_INVALID", failure)
+    }
 
     @Synchronized
     fun open(workspace: WorkspaceRef): Result<PresentationHost> {

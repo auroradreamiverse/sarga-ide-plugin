@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.service.project.model
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeclaredProjectTargets
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleBuildModel
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
@@ -15,13 +16,41 @@ import java.util.UUID
 internal class WorkspaceModels {
     private val active = mutableMapOf<Uri, ProjectSnapshot>()
     private val declared = mutableMapOf<Uri, DeclaredEvidence>()
+    private val presentation = mutableMapOf<Uri, PresentationWorkspaceSnapshot>()
 
     @Synchronized
     fun open(root: Uri, dialect: SourceDialect): ProjectSnapshot =
         active.getOrPut(root) {
-            val workspace = WorkspaceRef(UUID.randomUUID().toString(), root, 0)
-            ProjectSnapshot(workspace, dialect, emptyList(), null, emptyList())
+            val workspace = reference(root)
+            ProjectSnapshot(workspace, dialect, emptyList(), null, emptyList(), presentation = presentation[root])
         }
+
+    @Synchronized
+    fun reference(root: Uri): WorkspaceRef = active[root]?.workspace ?: presentation[root]?.workspace
+        ?: WorkspaceRef(UUID.randomUUID().toString(), root, 0)
+
+    @Synchronized
+    fun publishPresentation(candidate: PresentationWorkspaceSnapshot): PresentationWorkspaceSnapshot {
+        val root = candidate.workspace.root
+        val previous = presentation[root]
+        if (previous != null && previous == candidate) return previous
+        val project = active[root]
+        val workspace = when {
+            project != null -> project.workspace
+            previous == null -> candidate.workspace
+            else -> previous.workspace.copy(revision = previous.workspace.revision + 1)
+        }
+        val current = candidate.copy(workspace = workspace)
+        presentation[root] = current
+        if (project != null) active[root] = project.copy(presentation = current)
+        return current
+    }
+
+    @Synchronized
+    fun clearPresentation(root: Uri) {
+        presentation.remove(root)
+        active[root]?.takeIf { it.presentation != null }?.let { active[root] = it.copy(presentation = null) }
+    }
 
     @Synchronized
     fun find(root: Uri): ProjectSnapshot? = active[root]
@@ -56,6 +85,7 @@ internal class WorkspaceModels {
                     active = null,
                     problems = problems.toList(),
                     declaredModules = published?.modules.orEmpty().toMap(),
+                    presentation = presentation[previous.root]?.copy(workspace = comparison),
                 )
             val evidence = DeclaredEvidence(published?.fingerprint, snapshot)
             publishDiscovered(current, evidence, forceRevision = gradleInputsChanged && published != null)
@@ -73,8 +103,10 @@ internal class WorkspaceModels {
 
         val workspace = if (previousEvidence == null) previous else previous.copy(revision = previous.revision + 1)
         val rebound = evidence.snapshot.targets.bindTo(workspace)
-        val updated =
-            evidence.snapshot.copy(workspace = workspace, targets = rebound, active = rebound.retaining(current.active))
+        val updated = evidence.snapshot.copy(
+            workspace = workspace, targets = rebound, active = rebound.retaining(current.active),
+            presentation = rebindPresentation(workspace),
+        )
         declared[previous.root] = evidence
         active[previous.root] = updated
         return Result.success(updated)
@@ -99,6 +131,7 @@ internal class WorkspaceModels {
                 active = targets.retaining(current.active) ?: imported.active,
                 targets = targets,
                 declaredModules = current.declaredModules,
+                presentation = rebindPresentation(imported.workspace),
             )
         active[previous.root] = next
         return Result.success(next)
@@ -125,11 +158,16 @@ internal class WorkspaceModels {
 
     @Synchronized
     fun discard(workspace: WorkspaceRef): WorkspaceRef? {
-        val previous = active[workspace.root]?.workspace?.takeIf { it.id == workspace.id } ?: return null
+        val previous = (active[workspace.root]?.workspace ?: presentation[workspace.root]?.workspace)
+            ?.takeIf { it.id == workspace.id } ?: return null
         active.remove(workspace.root)
         declared.remove(workspace.root)
+        presentation.remove(workspace.root)
         return previous
     }
+
+    private fun rebindPresentation(workspace: WorkspaceRef): PresentationWorkspaceSnapshot? =
+        presentation[workspace.root]?.copy(workspace = workspace)?.also { presentation[workspace.root] = it }
 
     private fun readCurrent(workspace: WorkspaceRef): ProjectSnapshot? =
         active[workspace.root]?.takeIf { it.workspace == workspace }

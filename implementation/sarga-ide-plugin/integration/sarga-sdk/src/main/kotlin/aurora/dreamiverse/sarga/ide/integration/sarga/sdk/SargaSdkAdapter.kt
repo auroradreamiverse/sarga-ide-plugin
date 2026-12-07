@@ -17,6 +17,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationReceiptRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationInstallationRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationStoryboardAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -68,6 +69,9 @@ class SargaSdkAdapter(
 
     /** Reports the installed CLI's bundled Gradle repository to the editor composition. */
     fun installedGradleHome(): Path? = sessions.installedGradleHome()
+
+    override fun presentationInstallation(workspace: WorkspaceRef): Result<PresentationInstallationRef> =
+        presentationBindings.inspect(workspace)
 
     /** Reopens linked native output through the SDK's generic retained receipt API. */
     fun openStoryboardSdkReceipt(target: TargetRef, ref: PresentationReceiptRef): Result<ArtefactRef> = presentationResult {
