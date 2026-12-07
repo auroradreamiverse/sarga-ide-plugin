@@ -4,9 +4,11 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationCreativeClientApi
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationInstallationRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackCommand
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationSessionRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTickRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
@@ -113,6 +115,85 @@ class PresentationProjectPagesTest {
                 request.copy(kind = "setLoop", range = loop) to PresentationPlaybackCommand.SetLoop(loop),
             )
         for ((wire, command) in commands) assertEquals(command, wire.command())
+    }
+
+    @Test
+    fun offersAnAuthoredBoardOnlyWhenTheCurrentCatalogueIdentifiesItExactlyOnce() {
+        val workspace = WorkspaceRef("atelier", temp.toRealPath().toUri(), 1)
+        val installation = PresentationInstallationRef("0.1.0", "a".repeat(64), true)
+        val snapshot =
+            PresentationWorkspaceSnapshot(
+                workspace,
+                workspace.root.resolve("library.yaml"),
+                null,
+                installation,
+                emptyList(),
+            )
+        val session = PresentationSessionRef(workspace, installation.version, installation.manifestDigest, "editor-one")
+        val first = summary(session, "ring")
+        val selected = summary(session, "turntable")
+        val board = selected.board.uri
+        SargaClientComposition().use { composition ->
+            SargaWorkspaceService(composition.project, changed = {}).use { workspaces ->
+                val complete = Result.success(Page(listOf(selected), null, "atelier-v2"))
+                var leading = Page(listOf(first), "next-board", "atelier-v2")
+                var following: Result<Page<StoryboardView>> = complete
+                val visited = mutableListOf<String?>()
+                val provider =
+                    object : PresentationCreativeClientApi by composition.presentation {
+                        override fun boards(
+                            workspace: WorkspaceRef,
+                            cursor: String?,
+                        ): Result<Page<StoryboardView>> {
+                            assertEquals(session.workspace, workspace)
+                            visited.add(cursor)
+                            return if (cursor == null) Result.success(leading) else following
+                        }
+                    }
+                val actions = WorkspaceActionCatalogue(ExecutionActionChoices(workspaces, composition), provider)
+                val exact = actions.presentationViews(snapshot, board)
+                assertEquals(listOf("storyboard.gallery", "storyboard.open-board"), exact.map { it.id })
+                val choice =
+                    exact
+                        .last()
+                        .candidates
+                        .single()
+                        .workflow
+                assertEquals(selected.presentationBoard, choice?.presentationBoard)
+                assertEquals(workspace, choice?.presentationWorkspace)
+                assertEquals(listOf(null, "next-board"), visited)
+
+                val invalid =
+                    listOf(
+                        Page(listOf(selected, selected), null, "atelier-v2") to complete,
+                        Page(listOf(selected), "next-board", "atelier-v2") to complete,
+                        leading to Result.success(Page(listOf(selected), "next-board", "atelier-v2")),
+                        leading to
+                            Result.success(
+                                Page(listOf(selected.copy(presentationBoard = null)), null, "atelier-v2"),
+                            ),
+                        Page(listOf(selected), "next-board", "atelier-v2") to
+                            workspaceFailure("PRESENTATION_CATALOGUE_CHANGED", "The authored catalogue changed."),
+                    )
+                for ((firstPage, secondPage) in invalid) {
+                    leading = firstPage
+                    following = secondPage
+                    assertEquals(listOf("storyboard.gallery"), actions.presentationViews(snapshot, board).map { it.id })
+                }
+
+                visited.clear()
+                for (resource in listOf(null, snapshot.catalogue, workspace.root.resolve("turntable.png"))) {
+                    assertEquals(
+                        listOf("storyboard.gallery"),
+                        actions.presentationViews(snapshot, resource).map { it.id },
+                    )
+                }
+                val unavailable = actions.presentationViews(snapshot.copy(installation = null), board).single()
+                assertEquals("PRESENTATION_PIN_NOT_INSTALLED", unavailable.diagnostic?.code)
+                assertEquals(unavailable.diagnostic, unavailable.candidates.single().diagnostic)
+                assertEquals(emptyList<String?>(), visited)
+            }
+        }
     }
 
     private fun summary(

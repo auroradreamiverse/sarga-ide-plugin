@@ -680,6 +680,21 @@ class ActionContextLanguageServerIntegrationTest {
             val whole = checkNotNull(actions(prepared).value).actions.associateBy { it.id }
             val run = whole.getValue("pipeline.run").candidates.single()
             assertEquals(request.copy(grant = null), run.workflow?.pipeline)
+            val unopened = request.copy(graphRevision = null)
+            for (review in listOf(PipelineContextSelection(unopened), prepared.copy(request = unopened))) {
+                val parent = checkNotNull(actions(review).value).actions.associateBy { it.id }
+                assertEquals(whole.keys, parent.keys)
+                assertEquals(
+                    unopened.copy(grant = null),
+                    parent
+                        .getValue("pipeline.run")
+                        .candidates
+                        .single()
+                        .workflow
+                        ?.pipeline,
+                )
+                assertEquals(whole.getValue("pipeline.run").diagnostic, parent.getValue("pipeline.run").diagnostic)
+            }
             val viewOnly = checkNotNull(actions(prepared.copy(request = request.copy(registration = null))).value)
             assertTrue(viewOnly.actions.single { it.id == "pipeline.run" }.diagnostic != null)
             val stage = prepared.copy(request = request.copy(stageId = "preview"))
@@ -704,12 +719,21 @@ class ActionContextLanguageServerIntegrationTest {
             val previousTarget = target.copy(graphFingerprint = "earlier-course-graph")
             val wrongOwner = pipeline.copy(target = previousTarget)
             val foreignOwner = prepared.copy(request = request.copy(pipeline = wrongOwner, registration = null))
+            val outside = pipeline.copy(uri = definition.toUri())
+            val alias = Files.createSymbolicLink(project.resolve("preview-alias.yaml"), saved)
+            val symbolic = pipeline.copy(uri = alias.toUri())
             val denied =
                 listOf(
                     prepared.copy(request = request.copy(registration = registered.copy(ref = foreignPipeline))) to
                         "actions.pipeline",
                     prepared.copy(graph = graph.copy(pipeline = foreignPipeline)) to "actions.pipeline-graph",
+                    prepared.copy(request = request.copy(graphRevision = "previous-acting-preview")) to
+                        "actions.pipeline-graph",
                     foreignOwner to "actions.pipeline",
+                    prepared.copy(request = request.copy(pipeline = outside, registration = null)) to
+                        "pipeline.source-changed",
+                    prepared.copy(request = request.copy(pipeline = symbolic, registration = null)) to
+                        "pipeline.source-changed",
                     stage.copy(graph = null) to "actions.pipeline-stage",
                     stage.copy(request = stage.request.copy(graphRevision = null)) to "actions.pipeline-stage",
                     stage.copy(request = stage.request.copy(stageId = "deleted-stage")) to "actions.pipeline-stage",
