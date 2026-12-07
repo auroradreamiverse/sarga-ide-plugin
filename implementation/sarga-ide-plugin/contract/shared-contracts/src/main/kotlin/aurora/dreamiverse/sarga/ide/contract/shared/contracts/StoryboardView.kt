@@ -22,4 +22,12 @@ data class StoryboardView(
     val thumbnail: ArtefactRef? = null,
     /** Authored board description, when present in the SDK catalogue. */
     val description: String? = null,
-)
+    /** Workspace-scoped selection supplied by the standalone Presentation host. */
+    val presentationBoard: PresentationBoardRef? = null,
+    val presentationTiming: PresentationTimingSelection? = null,
+) {
+    init {
+        require(presentationBoard?.boardRevision == null || presentationBoard.boardRevision == revision)
+        require(presentationTiming == null || presentationTiming.board == presentationBoard)
+    }
+}

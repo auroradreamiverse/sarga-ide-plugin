@@ -48,4 +48,10 @@ data class StoryboardPreviewContent(
     val digest: String,
     val receiptId: String? = null,
     val format: String? = null,
-)
+    /** Durable reference used to acquire a new view or SDK media grant. */
+    val receipt: PresentationReceiptRef? = null,
+) {
+    init {
+        require(receipt == null || (digest == receipt.digest && (receiptId == null || receiptId == receipt.receiptId)))
+    }
+}

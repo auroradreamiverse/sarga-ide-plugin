@@ -81,3 +81,45 @@ data class StoryboardCuePosition(
     val tick: Long,
     val durationTicks: Long? = null,
 )
+
+/** Source, board and authored timing revision required by the Presentation wire request. */
+data class PresentationTimingSelection(
+    val board: PresentationBoardRef,
+    val timingRevision: String,
+) {
+    init {
+        require(board.boardRevision != null && isPresentationDigest(timingRevision))
+    }
+}
+
+data class PresentationTimelineQuery(
+    val selection: PresentationTimingSelection,
+    val window: StoryboardTickRange? = null,
+    val cursor: String? = null,
+)
+
+/** A page of the host's resolved timeline in wire order. */
+data class PresentationTimeline(
+    val selection: PresentationTimingSelection,
+    val timelineDigest: String,
+    val clock: StoryboardClock,
+    val range: StoryboardTickRange,
+    val window: StoryboardTickRange?,
+    val items: Page<PresentationTimelineItem>,
+) {
+    init {
+        require(isPresentationDigest(timelineDigest))
+    }
+}
+
+sealed interface PresentationTimelineItem {
+    val entryId: String
+
+    data class Entry(override val entryId: String, val range: StoryboardTickRange) : PresentationTimelineItem
+
+    data class Cue(
+        override val entryId: String,
+        val position: StoryboardCuePosition,
+        val sourceStartTick: Long?,
+    ) : PresentationTimelineItem
+}

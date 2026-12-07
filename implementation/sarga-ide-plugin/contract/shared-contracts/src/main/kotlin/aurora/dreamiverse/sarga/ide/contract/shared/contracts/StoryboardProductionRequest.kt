@@ -63,3 +63,26 @@ data class StoryboardProductionRequest(
     val action: StoryboardAction,
     val grant: ActionGrant,
 )
+
+/** Native request inputs verified by the SDK using the declared target and exact linked board cut. */
+data class StoryboardNativeSelection(
+    val target: TargetRef,
+    val binding: BoardCutBinding,
+    val actionId: String,
+) {
+    init {
+        require(actionId.isNotBlank())
+    }
+}
+
+/** Reviewed native action. The portable input has no live Presentation session or media grants. */
+data class NativeStoryboardProductionRequest(
+    val selection: StoryboardNativeSelection,
+    val action: StoryboardAction,
+    val grant: ActionGrant,
+) {
+    init {
+        require(action.id == selection.actionId && action.boardRevision == selection.binding.boardRevision)
+        require(grant.workspace == selection.target.workspace)
+    }
+}
