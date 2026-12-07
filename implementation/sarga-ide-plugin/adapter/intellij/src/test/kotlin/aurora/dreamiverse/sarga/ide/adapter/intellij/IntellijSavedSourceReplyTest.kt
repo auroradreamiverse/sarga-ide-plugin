@@ -1,0 +1,233 @@
+package aurora.dreamiverse.sarga.ide.adapter.intellij
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.execution.RunManager
+import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.components.service
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.roots.ModuleRootModificationUtil
+import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.util.ui.UIUtil
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
+
+internal class IntellijSavedSourceReplyTest : IntellijNativeReplyTestCase() {
+    private val controls get() = project.service<IntellijNativeEntries>()
+    private val stale =
+        Diagnostic("actions.source-stale", "error", "Wait for the current editor version.", null, null, null)
+    private val unavailable =
+        Diagnostic("actions.source-not-owned", "error", "Choose the current SDK project.", null, null, null)
+    private val capabilities = CapabilitySet(emptySet(), emptyMap(), "registered")
+
+    fun testSavedSourceContextRetriesOnlyTheSdkStaleSnapshotDiagnostic() =
+        withFile { fixture ->
+            fixture.reopened()
+            nativeReject("actionContext", stale, fixture::checkPosition)
+            nativeReject("actionContext", stale, fixture::checkPosition)
+            nativeReply("actionContext", fixture.context, fixture::checkPosition)
+            nativeRead("destinationOptions", emptyList<RunDestination>()) {
+                assertEquals(
+                    RunDestinationQuery(fixture.target, null, entry = ":course-play", role = "client"),
+                    decode<RunDestinationQuery>(it),
+                )
+            }
+            assertEquals("The configured Sarga run destination is unavailable.", fixture.failure())
+        }
+
+    fun testOtherSourceLookupFailuresArePreservedWithoutRetryingOrSelectingAProjectDefault() =
+        withFile { fixture ->
+            for (issue in listOf(
+                unavailable,
+                unavailable.copy(code = "SOURCE_DELETED"),
+                unavailable.copy(code = "SOURCE_AUTHORITY_CHANGED"),
+            )) {
+                fixture.reopened()
+                nativeReject("actionContext", issue, fixture::checkPosition)
+                assertEquals(issue.description(), fixture.failure())
+            }
+        }
+
+    fun testSavedEntryRejectsAnUnsavedBufferBeforeContactingItsSourceContext() =
+        withFile { fixture ->
+            val editor = FileEditorManager.getInstance(project).selectedTextEditor
+            val document = checkNotNull(editor).document
+            val original = document.text
+            try {
+                WriteCommandAction.runWriteCommandAction(
+                    project,
+                ) { document.insertString(0, "// Unsaved review comment\n") }
+                fixture.reopened()
+                assertEquals("Save the authored Sarga source first.", fixture.failure())
+            } finally {
+                WriteCommandAction.runWriteCommandAction(project) { document.setText(original) }
+                com.intellij.openapi.fileEditor.FileDocumentManager
+                    .getInstance()
+                    .saveDocument(document)
+            }
+        }
+
+    fun testSavedEntryCannotReuseADeletedOrNonlocalAuthoredSource() =
+        withFile { fixture ->
+            val pin = checkNotNull(fixture.binding.source)
+            val cases =
+                listOf(
+                    URI("https://course.invalid/Course.sarga") to "Select a local Sarga workspace or source file.",
+                    fixture.path.resolveSibling("Retired.sarga").toUri() to
+                        "The saved Sarga source or workspace is unavailable.",
+                )
+            for ((uri, message) in cases) {
+                fixture.configuration.options.bind(fixture.binding.copy(source = pin.copy(uri = uri)))
+                fixture.reopened()
+                assertEquals(uri.toString(), message, fixture.failure())
+            }
+        }
+
+    fun testSavedEntryDoesNotSearchAnAuthoredFileOutsideItsWorkspace() =
+        withFile { fixture ->
+            val outside = Files.createTempFile("another-course-source-", ".sarga").toRealPath()
+            try {
+                Files.writeString(outside, fixture.text)
+                val pin = IntellijRunSourcePin.from(outside.toUri(), fixture.text, fixture.range)
+                fixture.configuration.options.bind(fixture.binding.copy(source = pin))
+                fixture.reopened()
+                assertEquals("The authored entry no longer belongs to the saved Sarga project.", fixture.failure())
+            } finally {
+                Files.delete(outside)
+            }
+        }
+
+    fun testExpectedAuthoredRangeMustStillBeUniquelyIdentifiableInTheSavedSource() =
+        withFile { fixture ->
+            val start = fixture.range.start
+            val end = fixture.range.end
+            val wrong = fixture.text.replaceRange(start, end, "?".repeat(end - start))
+            val mismatched = IntellijRunSourcePin.from(fixture.path.toUri(), wrong, fixture.range)
+            fixture.configuration.options.bind(fixture.binding.copy(source = mismatched))
+            fixture.reopened()
+            assertEquals("The authored selection changed. Select the current entry in the editor.", fixture.failure())
+        }
+
+    private fun withFile(exercise: (SourceFixture) -> Unit) {
+        val original =
+            environmentPath("SARGA_INTELLIJ_COURSE_PROJECT")
+                .resolve(Path.of("src", "main", "sarga", "example", "Course.sarga"))
+        val root = Files.createTempDirectory("sarga-entry-source-").toRealPath()
+        val path = Files.copy(original, root.resolve("Course.sarga"))
+        val file = checkNotNull(VfsUtil.findFile(path, true))
+        val directory = checkNotNull(VfsUtil.findFile(root, true))
+        val editors = FileEditorManager.getInstance(project)
+        val adapter = project.service<IntellijAdapter>()
+        val fixture = SourceFixture(root, path)
+        ModuleRootModificationUtil.addContentRoot(module, directory)
+        try {
+            adapter.projectChanged(ProjectChange(fixture.target.workspace.root, fixture.snapshot, false))
+            UIUtil.dispatchAllInvocationEvents()
+            checkNotNull(editors.openTextEditor(OpenFileDescriptor(project, file, fixture.range.start), true))
+            exercise(fixture)
+        } finally {
+            editors.closeFile(file)
+            adapter.projectChanged(ProjectChange(fixture.target.workspace.root, null, false))
+            UIUtil.dispatchAllInvocationEvents()
+            ModuleRootModificationUtil.updateModel(module) { model ->
+                model.contentEntries.firstOrNull { it.file == directory }?.let(model::removeContentEntry)
+            }
+            Files.delete(path)
+            Files.delete(root)
+        }
+    }
+
+    private inner class SourceFixture(
+        root: Path,
+        val path: Path,
+    ) {
+        val text = Files.readString(path)
+        private val offset = text.indexOf("class ").takeIf { it >= 0 } ?: text.indexOfFirst { !it.isWhitespace() }
+        val range = Range(offset, offset + 1)
+        val target =
+            TargetRef(
+                WorkspaceRef("course", root.toUri(), 9),
+                ":course",
+                "course",
+                "sdk",
+                "graph-r9",
+                SourceDialect.KOTLIN,
+            )
+        val snapshot =
+            ProjectSnapshot(
+                target.workspace,
+                target.dialect,
+                listOf(TargetModel(target, listOf(root.toUri()), emptyList(), emptyList(), emptyList(), capabilities)),
+                target,
+                emptyList(),
+            )
+        private val span = SourceSpan(path.toUri(), 1, range, runSourceDigest(text))
+        private val candidate =
+            IntellijActionCandidate(
+                "Course entry",
+                target,
+                null,
+                null,
+                ":course-play",
+                null,
+                "client",
+                false,
+                null,
+                null,
+                null,
+                null,
+                span,
+            )
+        val context =
+            IntellijActionContext(
+                IntellijActionScope(target.workspace, span.uri, span, target.module, target),
+                listOf(IntellijContextualAction("game.run", "Run Game", listOf(candidate), null)),
+            )
+        val binding =
+            checkNotNull(
+                IntellijRunEntry.from(candidate, "game.run", IntellijRunSourcePin.from(path.toUri(), text, range)),
+            )
+        val configuration =
+            (
+                RunManager
+                    .getInstance(
+                        project,
+                    ).createConfiguration("Saved Course", SargaRunConfigurationType::class.java)
+                    .configuration as SargaRunConfiguration
+            ).apply {
+                options.bind(binding)
+                options.destination = "retired-desktop"
+            }
+
+        fun reopened() {
+            nativeRead(
+                "openProject",
+                snapshot,
+            ) { assertEquals(OpenProject(target.workspace.root), decode<OpenProject>(it)) }
+        }
+
+        fun failure(): String? =
+            interact {
+                runCatching { controls.execute(configuration, false, null) }.exceptionOrNull()?.message
+            }
+
+        fun checkPosition(body: com.google.gson.JsonElement) {
+            val selection = decode<IntellijActionSelection>(body)
+            assertEquals(target.workspace, selection.workspace)
+            val source = checkNotNull(selection.subject.source)
+            assertEquals(path.toUri(), source.uri)
+            assertEquals(range, source.range)
+        }
+    }
+}

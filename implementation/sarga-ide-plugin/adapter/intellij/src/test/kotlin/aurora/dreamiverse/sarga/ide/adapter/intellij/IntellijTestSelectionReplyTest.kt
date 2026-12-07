@@ -1,0 +1,297 @@
+package aurora.dreamiverse.sarga.ide.adapter.intellij
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.openapi.components.service
+import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.ui.Messages
+import java.net.URI
+
+internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
+    private val controls get() = project.service<IntellijTesting>()
+    private val workspace = WorkspaceRef("course", URI("file:///course/"), 9)
+    private val target = TargetRef(workspace, ":course", "course", "sdk", "graph-r9", SourceDialect.KOTLIN)
+    private val test = TestCaseRef("courseGeometry", "geometry", target, emptyList(), null, ":course:test")
+    private val native = test.copy(id = "nativeEntry", gradleTask = null, roles = listOf("client"))
+    private val desktop =
+        RunDestination(
+            "desktop-packaged",
+            "macos",
+            "desktop",
+            "15.0",
+            "arm64",
+            CapabilitySet(emptySet(), emptyMap(), "registered"),
+        )
+    private val matrix = ref("course-matrix", "sarga-test-matrix", "course-matrix-r9")
+    private val old = ref("old-course-matrix", "sarga-test-matrix", "course-matrix-r8")
+    private val nativeJson = ref("course-evidence.json", "runtime-test-output", "course-evidence-r9")
+    private val cell = TestCaseResult(test, null, desktop, "failed", null, emptyList(), listOf(matrix))
+    private val unavailable = Diagnostic("CATALOGUE_RACE", "error", "Discover the current suite.", null, null, null)
+
+    fun testTestDispatchRequiresExactCaseSuiteAndBuildSelectionsBeforeCallingTheProvider() {
+        val missing = IntellijContextTestSelection(test)
+        val demands =
+            listOf(
+                "test.run-case" to choice(),
+                "test.run-suite" to choice(),
+                "test.run-case" to choice(selection = missing.copy(suite = true)),
+                "test.run-suite" to choice(selection = missing),
+                "test.run-case" to
+                    choice(
+                        selection =
+                            missing.copy(
+                                build = TestBuildSelection(target.copy(target = "server"), nativeJson),
+                            ),
+                    ),
+                "test.run-suite" to
+                    choice(
+                        selection =
+                            missing.copy(
+                                suite = true,
+                                build = TestBuildSelection(target.copy(module = ":tools"), nativeJson),
+                            ),
+                    ),
+            )
+        val expected =
+            listOf(
+                "Select the exact test case or suite.",
+                "Select the exact test case or suite.",
+                "The selected test scope changed.",
+                "The selected test scope changed.",
+                "The test build belongs to a different target.",
+                "The test build belongs to a different target.",
+            )
+        for ((request, selection) in demands.zip(expected)) {
+            assertEquals(selection, failure(request.first, request.second))
+        }
+    }
+
+    fun testContextualCaseRejectsEveryStaleOrAmbiguousCatalogueBeforeOpeningApproval() {
+        val variations =
+            listOf(
+                emptyList(),
+                listOf(test.copy(id = "other")),
+                listOf(test.copy(suite = "collision")),
+                listOf(test.copy(target = target.copy(module = ":other"))),
+                listOf(test.copy(target = target.copy(target = "server"))),
+                listOf(test.copy(target = target.copy(graphFingerprint = "graph-r10"))),
+                listOf(test, test),
+            )
+        for (offered in variations) {
+            cases(offered)
+            assertEquals(
+                offered.toString(),
+                "The selected test catalogue changed. Discover its tests again.",
+                failure("test.run-case", choice(selection = IntellijContextTestSelection(test))),
+            )
+        }
+    }
+
+    fun testSuiteReviewHandlesTheExactOwnedDeclaredCasesAndExcludesOtherTargetsAndSuites() =
+        withEvidenceWindow {
+            val expanded =
+                listOf(
+                    test.copy(id = "meshIntegrity"),
+                    test.copy(id = "surfaceNormal"),
+                )
+            val foreign =
+                listOf(
+                    test.copy(id = "notThisSuite", suite = "lighting"),
+                    test.copy(id = "wrongModule", target = target.copy(module = ":other")),
+                    test.copy(id = "wrongTarget", target = target.copy(target = "server")),
+                )
+            cases(listOf(test) + expanded + foreign)
+            val seen = mutableListOf<String>()
+            withReview({ note ->
+                seen += note
+                Messages.NO
+            }) {
+                interact {
+                    controls.contextual(
+                        "test.run-suite",
+                        choice(selection = IntellijContextTestSelection(test, suite = true)),
+                    )
+                }
+            }
+            assertEquals(
+                (listOf(test) + expanded).map { "Run this Sarga test?\ngeometry · ${it.id}" },
+                seen,
+            )
+        }
+
+    fun testSuiteReportsAProviderProblemForOneCaseAndStillReviewsTheOtherCase() =
+        withEvidenceWindow { window ->
+            cases(listOf(test, native, test.copy(id = "meshIntegrity")))
+            nativeReply("artefacts", Page<ArtefactView>(emptyList(), null, "results-r9")) {
+                assertEquals(ArtefactQuery(target, null, null, null), decode<ArtefactQuery>(it))
+            }
+            val reviewed = mutableListOf<String>()
+            withReview({ note ->
+                reviewed += note
+                Messages.NO
+            }) {
+                interact {
+                    controls.contextual(
+                        "test.run-suite",
+                        choice(selection = IntellijContextTestSelection(test, suite = true)),
+                    )
+                }
+            }
+            assertEquals(listOf("courseGeometry", "meshIntegrity"), reviewed.map { it.substringAfterLast(" · ") })
+            assertTrue(
+                evidenceText(
+                    window,
+                    "Sarga Test Suite · geometry",
+                ).contains("nativeEntry · Sarga reported no current build receipt eligible for this test."),
+            )
+        }
+
+    fun testNativeTestCatalogueNeverSubstitutesAnotherBuildOrFillsInMissingCells() {
+        val selected = IntellijContextTestSelection(native, TestBuildSelection(target, nativeJson))
+        val cases =
+            listOf(
+                listOf(native.copy(id = "another")) to "The selected test catalogue changed. Discover its tests again.",
+                listOf(native, native.copy(source = null)) to
+                    "The selected test catalogue changed. Discover its tests again.",
+                listOf(native) to "The selected build does not declare this test case.",
+            )
+        for ((offered, expected) in cases) {
+            nativeReply("testsForBuild", offered) {
+                assertEquals(TestBuildSelection(target, nativeJson), decode<TestBuildSelection>(it))
+            }
+            assertEquals(expected, failure("test.run-case", choice(selection = selected)))
+        }
+    }
+
+    fun testTestComparisonKeepsOnlyCurrentPeersForTheExactReceiptOwner() {
+        val peers =
+            listOf(
+                row(matrix),
+                row(matrix.copy(identity = "changed-same-receipt")),
+                row(old.copy(target = target.copy(module = ":other"))),
+                row(old.copy(target = target.copy(target = "server"))),
+                row(old).copy(metadata = mapOf("availability" to "stale")),
+            )
+        nativeReply("artefacts", Page(peers, null, "results-r9")) {
+            assertEquals(ArtefactQuery(target, matrix.format, null, null), decode<ArtefactQuery>(it))
+        }
+        assertEquals(
+            "No other saved Sarga test result is available for this target and format.",
+            failure("test.compare", choice(result = cell)),
+        )
+    }
+
+    fun testUnreceiptedComparisonUsesTheExactUriAndAllowsCancellingAStandalonePeer() {
+        val before = matrix.copy(receiptId = null)
+        val candidate = old.copy(receiptId = null)
+        nativeReply(
+            "artefacts",
+            Page(
+                listOf(row(before), row(before.copy(identity = "changed-same-uri")), row(candidate)),
+                null,
+                "results-r9",
+            ),
+        ) {
+            assertEquals(ArtefactQuery(target, matrix.format, null, null), decode<ArtefactQuery>(it))
+        }
+        select("Compare Sarga Test Results", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            assertEquals(listOf("${candidate.identity} · ${candidate.uri}"), labels)
+            labels.single()
+        }
+        interact { controls.contextual("test.compare", choice(result = cell.copy(evidence = listOf(before)))) }
+    }
+
+    fun testRetryStopsCompletedSuccessfulAndInfrastructureFailedCellsBeforeReview() {
+        for (status in listOf("passed", "error", "running", "completed", "unknown", "timeout")) {
+            assertEquals(
+                status,
+                "Select a failed or interrupted Sarga test cell.",
+                failure("test.retry", choice(result = cell.copy(status = status))),
+            )
+        }
+    }
+
+    fun testNoSavedTestCellEvidenceOrOwnerCanBeInferredFromTheCurrentProject() {
+        assertEquals(
+            "This cell has no saved result to compare.",
+            failure("test.compare", choice(result = cell.copy(evidence = emptyList()))),
+        )
+        assertEquals(
+            "The saved test result does not identify a target.",
+            failure("test.compare", choice(result = cell.copy(evidence = listOf(matrix.copy(target = null))))),
+        )
+        assertEquals(
+            unavailable.description(),
+            failure("test.retry", choice(result = cell).copy(diagnostic = unavailable)),
+        )
+    }
+
+    private fun cases(offered: List<TestCaseRef>) {
+        nativeReply("tests", offered) { assertEquals(target, decode<TargetRef>(it)) }
+    }
+
+    private fun choice(
+        selection: IntellijContextTestSelection? = null,
+        result: TestCaseResult? = null,
+    ): IntellijActionCandidate =
+        IntellijActionCandidate(
+            "Course test",
+            target,
+            null,
+            null,
+            null,
+            null,
+            null,
+            false,
+            null,
+            null,
+            null,
+            IntellijWorkflowChoice(
+                null,
+                null,
+                null,
+                null,
+                selection,
+                result,
+                null,
+                null,
+                null,
+                null,
+                emptyList(),
+                emptyList(),
+                null,
+                null,
+                null,
+                null,
+            ),
+            null,
+        )
+
+    private fun failure(
+        action: String,
+        selection: IntellijActionCandidate,
+    ): String? =
+        withReview({ note -> error("Unexpected review: $note") }) {
+            interact { runCatching { controls.contextual(action, selection) }.exceptionOrNull()?.message }
+        }
+
+    private fun ref(
+        path: String,
+        format: String,
+        id: String,
+    ): ArtefactRef = ArtefactRef(workspace.root.resolve(path), format, "digest-$id", target, null, null, id)
+
+    private fun row(ref: ArtefactRef) =
+        ArtefactView(ref, mapOf("availability" to "current"), emptyList(), emptyList(), null, false, emptyList())
+}
