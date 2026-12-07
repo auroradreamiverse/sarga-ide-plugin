@@ -595,6 +595,98 @@ internal class IntellijScopedResultReplyTest : IntellijNativeReplyTestCase() {
             }
         }
 
+    fun testRelatedReceiptsAlreadyVisibleInResultsDoNotRequeryTheProjectInventory() =
+        withEvidenceWindow { window ->
+            val baked = row("retained-mesh")
+            val shader = row("retained-material")
+            val parent = receipt.copy(dependencyReceiptIds = listOf("retained-mesh", "retained-material"))
+            reopen(parent)
+            context(parent.ref)
+            select("Sarga Result Actions") { labels ->
+                assertEquals(listOf("Open Related Input"), labels)
+                labels.single()
+            }
+            interact {
+                results.present(
+                    "Retained Package Dependencies",
+                    listOf(parent, baked, shader, row("unrelated")),
+                )
+            }
+            val tree =
+                checkNotNull(
+                    UIUtil.findComponentOfType(
+                        checkNotNull(window.contentManager.selectedContent).component,
+                        Tree::class.java,
+                    ),
+                )
+            val nodes = (tree.model.root as DefaultMutableTreeNode).depthFirstEnumeration().toList()
+            val selection =
+                nodes.filterIsInstance<DefaultMutableTreeNode>().single {
+                    (it.userObject as? IntellijResultRow)?.artefact?.ref ==
+                        parent.ref
+                }
+            tree.selectionPath = javax.swing.tree.TreePath(selection.path)
+            click(window, IntellijResultCommand.ACTIONS)
+            val title = "Inputs for ${parent.ref.receiptId}"
+            await(title) { window.title() == title }
+            assertEquals(setOf(baked.ref, shader.ref), displayed(window).toSet())
+            assertFalse(evidenceText(window, title).contains("Related receipt unavailable"))
+        }
+
+    fun testResultWithoutAnOwningTargetCannotSearchAnotherProjectsStageOrInputReceipts() =
+        withEvidenceWindow { window ->
+            val unattested =
+                receipt.copy(
+                    ref = receipt.ref.copy(target = null),
+                    dependencyReceiptIds = listOf("mesh"),
+                    metadata = mapOf("stageId" to "package", "availability" to "current"),
+                )
+            for ((action, expected) in listOf(
+                "View Producing Stage" to "Select a receipt with its original target.",
+                "Open Related Input" to "Required value was null.",
+            )) {
+                reopen(unattested)
+                context(unattested.ref)
+                select("Sarga Result Actions") { labels ->
+                    assertEquals(listOf("View Producing Stage", "Open Related Input"), labels)
+                    labels.single { it == action }
+                }
+                present(window, unattested)
+                assertEquals(expected, clickMessage(window, IntellijResultCommand.ACTIONS))
+                assertEquals("Retained Package", window.title())
+                assertEquals(listOf(unattested.ref), displayed(window))
+            }
+        }
+
+    fun testResultInspectionOpensTheExactRetainedMatrixThroughItsOwnTestView() =
+        withEvidenceWindow { window ->
+            val matrix = receipt.copy(ref = receipt.ref.copy(format = "sarga-test-matrix"))
+            reopen(matrix)
+            nativeReply(
+                "retainedTests",
+                emptyList<aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult>(),
+            ) {
+                assertEquals(matrix.ref, decode<ArtefactRef>(it))
+            }
+            interact { results.contextual("results.inspect", scope, candidate(matrix.ref)) }
+            val summary = evidenceText(window, "Sarga Test Matrix")
+            assertTrue(summary.contains(checkNotNull(matrix.ref.receiptId)))
+            assertTrue(summary.contains(matrix.ref.identity))
+            assertTrue(summary.contains(matrix.ref.uri.toString()))
+        }
+
+    fun testCancellingTheProducingSourcePickerNeverOpensTheOtherAttestedFile() =
+        withFiles("course-source", "generated-source") { files ->
+            val view = receipt.copy(sources = files.map(Path::toUri))
+            reopen(view)
+            select("Producing Source", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(files.map { it.toUri().toString() }, labels)
+                labels.last()
+            }
+            interact { results.contextual("results.source", scope, candidate(view.ref)) }
+            assertTrue(files.none(::isOpen))
+        }
+
     private fun row(
         id: String,
         owner: TargetRef = target,

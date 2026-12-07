@@ -464,6 +464,41 @@ internal class IntellijGutterAdmissionReplyTest : IntellijNativeReplyTestCase() 
             assertTrue(producer.isConfigurationFromContext(config, context))
         }
 
+    fun testGutterRunOnlyMarkerAndPlainPsiContextHaveDifferentEditorActions() =
+        withSource { file, document, snapshot ->
+            val owner = checkNotNull(snapshot.active)
+            val start = document.text.indexOfFirst { !it.isWhitespace() }
+            val location = SourceSpan(file.toNioPath().toUri(), 1, Range(start, start), runSourceDigest(document.text))
+            val run = nativeEntry(owner, location)
+            reply(
+                owner,
+                document,
+                listOf(IntellijContextualAction("game.run", "Run Game", listOf(run), null)),
+                location,
+            )
+            assertEmpty(entries.entries(file, document))
+            awaitEntries(file, document)
+            val markers = mutableListOf<LineMarkerInfo<*>>()
+            val provider = IntellijRunLineMarkers()
+            provider.collectSlowLineMarkers(emptyList(), markers)
+            assertEmpty(markers)
+            provider.collectSlowLineMarkers(
+                listOf(checkNotNull(PsiManager.getInstance(project).findFile(file))),
+                markers,
+            )
+            assertEquals("Run Sarga Entry", markers.single().lineMarkerTooltip)
+            val notes =
+                com.intellij.psi.PsiFileFactory
+                    .getInstance(project)
+                    .createFileFromText(
+                        "Notes.txt",
+                        com.intellij.openapi.fileTypes.PlainTextFileType.INSTANCE,
+                        "Scene notes",
+                    )
+            val context = ConfigurationContext(notes)
+            assertNull(SargaRunConfigurationProducer().createConfigurationFromContext(context))
+        }
+
     private fun nativeEntry(
         target: TargetRef,
         source: SourceSpan,

@@ -10,9 +10,29 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.DataContext
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
+import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.openapi.wm.ToolWindow
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.net.URI
+import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
 
 internal class IntellijMenuReviewReplyTest : IntellijNativeReplyTestCase() {
     private val controls get() = project.service<IntellijMenuContext>()
@@ -202,6 +222,189 @@ internal class IntellijMenuReviewReplyTest : IntellijNativeReplyTestCase() {
         }
         for (unknown in listOf("", "game.preview-platform", "project.release", "test.deploy", "sarga.run.raw")) {
             assertFalse(unknown, SargaWorkflowAction.supportsContextual(unknown))
+        }
+    }
+
+    fun testNativeMenuShowsSdkFailureOnTheBackgroundUpdateThread() {
+        val menu = SargaContextMenu()
+        assertEquals(ActionUpdateThread.BGT, menu.actionUpdateThread)
+        val event = popup()
+        nativeReject("actionContext", replaced) {
+            assertEquals(
+                IntellijActionSelection(IntellijActionSubject(target = target), workspace),
+                decode<IntellijActionSelection>(it),
+            )
+        }
+        val failed =
+            awaitMenu(
+                menu,
+                event,
+            ) {
+                it.templatePresentation.text
+                    .orEmpty()
+                    .contains(replaced.message)
+            }.single()
+        assertEquals(IntellijMenuState.Failure(replaced.description()), controls.cached(anchor))
+        val update = menuEvent(event.dataContext)
+        failed.update(update)
+        assertFalse(update.presentation.isEnabled)
+        assertEquals(ActionUpdateThread.BGT, failed.actionUpdateThread)
+        failed.actionPerformed(update)
+    }
+
+    fun testNativeTargetMenuKeepsExactCandidateDiagnosticAndIgnoresUnimplementedCommands() {
+        val menu = SargaContextMenu()
+        val event = popup()
+        val blocked = action.copy(candidates = listOf(exact.copy(diagnostic = pending)))
+        val unavailable = action.copy(id = "game.preview-platform", label = "Unregistered launch")
+        answer(scope, listOf(blocked, unavailable))
+        val displayed = awaitMenu(menu, event) { it.templatePresentation.text == blocked.label }
+        assertEquals(listOf(blocked.label), displayed.map { it.templatePresentation.text })
+        val update = menuEvent(event.dataContext)
+        displayed.single().update(update)
+        assertFalse(update.presentation.isEnabled)
+        assertEquals(pending.description(), update.presentation.description)
+        assertEquals(ActionUpdateThread.BGT, displayed.single().actionUpdateThread)
+    }
+
+    fun testNativeWorkspaceMenuCanOpenOverallResultsDespiteOneTargetsDiagnostic() =
+        withEvidenceWindow { window ->
+            val menu = SargaContextMenu()
+            val root = node.copy(target = null)
+            val rootScope = scope.copy(resource = workspace.root)
+            val event = popup(root)
+            val partlyBlocked = action.copy(diagnostic = pending)
+            repeat(2) {
+                nativeReply("actionContext", IntellijActionContext(rootScope, listOf(partlyBlocked))) {
+                    val selection = decode<IntellijActionSelection>(it)
+                    assertEquals(workspace, selection.workspace)
+                    assertNull(selection.subject.target)
+                }
+            }
+            nativeReply(
+                "projectResults",
+                IntellijProjectViewPage<ArtefactView>(emptyList(), null, "project-results", emptyList()),
+            ) {
+                assertEquals(IntellijProjectViewQuery(workspace), decode<IntellijProjectViewQuery>(it))
+            }
+            val results = awaitMenu(menu, event) { it.templatePresentation.text == action.label }.single()
+            val state = menuEvent(event.dataContext)
+            results.update(state)
+            assertTrue(state.presentation.isEnabled)
+            assertNull(state.presentation.description)
+            val noProject = menuEvent(DataContext.EMPTY_CONTEXT)
+            results.actionPerformed(noProject)
+            results.actionPerformed(state)
+            awaitResults(window, "Sarga Project Results")
+        }
+
+    fun testMenuCacheCannotPublishAnOldTargetReplyAfterMovingToAnotherNode() {
+        val menu = SargaContextMenu()
+        val waiting = CompletableDeferred<IntellijActionSelection>()
+        val pending = CompletableFuture<com.google.gson.JsonObject>()
+        nativeExchange("actionContext") {
+            waiting.complete(decode<IntellijActionSelection>(it))
+            pending
+        }
+        controls.cached(anchor)
+        val old = interact(15_000) { withTimeout(12_000) { waiting.await() } }
+        assertEquals(IntellijActionSelection(IntellijActionSubject(target = target), workspace), old)
+        val next = node.copy(title = "Tablet", target = tablet)
+        val current = action.copy(label = "View Tablet Results", candidates = listOf(other))
+        nativeReply("actionContext", IntellijActionContext(scope.copy(preferredTarget = tablet), listOf(current))) {
+            assertEquals(tablet, decode<IntellijActionSelection>(it).subject.target)
+        }
+        val second = popup(next)
+        val newSelection = checkNotNull(IntellijActionAnchor.capture(second))
+        assertEquals(tablet, newSelection.node?.target)
+        assertSame(IntellijMenuState.Loading, controls.cached(newSelection))
+        pending.complete(reply(IntellijActionContext(scope, listOf(action))))
+        val latest =
+            awaitMenu(menu, second) { row ->
+                assertFalse(
+                    "The previous target must never be shown for the current node.",
+                    row.templatePresentation.text == action.label,
+                )
+                row.templatePresentation.text == current.label
+            }
+        assertEquals(listOf(current.label), latest.map { it.templatePresentation.text })
+        assertEquals(listOf(current.label), menu.getChildren(second).map { it.templatePresentation.text })
+    }
+
+    fun testMenuInvocationRejectsAnEditedBufferBeforeItCanDispatchTheSdkReply() {
+        val root = Files.createTempDirectory("sarga-menu-authoring-").toRealPath()
+        val path = Files.writeString(root.resolve("Course.sarga"), "fun lighting() = 8\n")
+        val file = checkNotNull(VfsUtil.findFile(path, true))
+        val document = EditorFactory.getInstance().createDocument(Files.readString(path))
+        val source =
+            IntellijActionSource(
+                document,
+                document.modificationStamp,
+                aurora.dreamiverse.sarga.ide.contract.shared.contracts
+                    .Range(0, 3),
+            )
+        val selected = IntellijActionAnchor(file, null, workspace, source)
+        try {
+            nativeExchange("actionContext") {
+                assertEquals(
+                    path,
+                    java.nio.file.Path
+                        .of(checkNotNull(decode<IntellijActionSelection>(it).subject.source).uri),
+                )
+                val deferred = CompletableFuture<com.google.gson.JsonObject>()
+                ApplicationManager.getApplication().invokeLater {
+                    WriteCommandAction.runWriteCommandAction(project) { document.insertString(0, "// edited\n") }
+                    deferred.complete(reply(IntellijActionContext(scope, listOf(action))))
+                }
+                deferred
+            }
+            assertEquals(
+                "The Sarga selection changed. Open the menu again.",
+                interact { runCatching { controls.invoke(selected, action.id) }.exceptionOrNull()?.message },
+            )
+            assertEquals("fun lighting() = 8\n", Files.readString(path))
+        } finally {
+            Files.delete(path)
+            Files.delete(root)
+        }
+    }
+
+    private fun popup(selection: IntellijInventoryNode = node): AnActionEvent =
+        menuEvent(
+            SimpleDataContext
+                .builder()
+                .add(CommonDataKeys.PROJECT, project)
+                .add(inventoryNodeKey, selection)
+                .build(),
+        )
+
+    private fun menuEvent(data: DataContext) =
+        AnActionEvent.createFromDataContext(ActionPlaces.TOOLWINDOW_POPUP, null, data)
+
+    private fun awaitMenu(
+        menu: SargaContextMenu,
+        event: AnActionEvent,
+        match: (AnAction) -> Boolean,
+    ): List<AnAction> =
+        interact {
+            withTimeout(8_000) {
+                var options = withContext(Dispatchers.EDT) { menu.getChildren(event).toList() }
+                while (options.none(match)) {
+                    delay(20)
+                    options = withContext(Dispatchers.EDT) { menu.getChildren(event).toList() }
+                }
+                options
+            }
+        }
+
+    private fun awaitResults(
+        window: ToolWindow,
+        title: String,
+    ) {
+        interact {
+            withTimeout(8_000) {
+                while (window.contentManager.selectedContent?.displayName != title) delay(20)
+            }
         }
     }
 

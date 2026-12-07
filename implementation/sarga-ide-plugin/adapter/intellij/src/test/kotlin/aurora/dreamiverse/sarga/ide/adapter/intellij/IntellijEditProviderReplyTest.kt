@@ -1,12 +1,15 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditorActionSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditorEditCandidate
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.google.gson.JsonElement
@@ -339,6 +342,106 @@ internal class IntellijEditProviderReplyTest : IntellijNativeReplyTestCase() {
             assertEquals(fixture.original, Files.readString(fixture.path))
         }
 
+    fun testMoveRejectsAnOwnerThatWasRemovedOrReplacedBeforeDestinationDiscovery() =
+        withSource { fixture ->
+            for (owners in listOf(
+                emptyList(),
+                listOf(
+                    fixture.owner(listOf(fixture.path.parent.toUri())).let {
+                        it.copy(ref = it.ref.copy(graphFingerprint = "graph-r10"))
+                    },
+                ),
+                listOf(fixture.owner(emptyList()), fixture.owner(listOf(fixture.path.parent.toUri()))),
+            )) {
+                fixture.context(symbol = fixture.symbol)
+                fixture.targetSnapshot(owners)
+                assertEquals(STALE_SARGA_EDIT, fixture.invoke(IntellijSourceAction.MOVE))
+                fixture.assertUntouched()
+            }
+        }
+
+    fun testMoveIgnoresUnusableSourceRootsAndOpenDocumentsOutsideTheDeclaredOwner() =
+        withSource { fixture ->
+            for (roots in listOf(
+                emptyList(),
+                listOf(java.net.URI("https://course.invalid/published")),
+                listOf(fixture.path.toUri()),
+                listOf(
+                    fixture.path.parent
+                        .resolve("other")
+                        .toUri(),
+                ),
+            )) {
+                fixture.context(symbol = fixture.symbol)
+                fixture.targetSnapshot(listOf(fixture.owner(roots)))
+                assertEquals(
+                    "Open a destination file in the selected Sarga target.",
+                    fixture.invoke(IntellijSourceAction.MOVE),
+                )
+                fixture.assertUntouched()
+            }
+        }
+
+    fun testMovePickerLimitsCandidatesToTheOwnedSargaSourceRootAndKeepsTheExactDestinationRevision() =
+        withSource { fixture ->
+            val owner = Files.createDirectory(fixture.path.parent.resolve("lighting"))
+            val eligible = Files.writeString(owner.resolve("Lights.sarga"), "package scene\n")
+            val outside = Files.writeString(fixture.path.parent.resolve("Other.sarga"), "package scene\n")
+            val notes = Files.writeString(owner.resolve("notes.txt"), "Keep the lighting notes.\n")
+            val manager = FileEditorManager.getInstance(project)
+            val opened = listOf(eligible, outside, notes).map { checkNotNull(VfsUtil.findFile(it, true)) }
+            try {
+                for (file in opened) manager.openTextEditor(OpenFileDescriptor(project, file, 0), true)
+                manager.openTextEditor(
+                    OpenFileDescriptor(project, fixture.file, fixture.editor.caretModel.offset),
+                    true,
+                )
+                fixture.context(symbol = fixture.symbol)
+                fixture.targetSnapshot(
+                    listOf(fixture.owner(listOf(java.net.URI("https://course.invalid/foreign"), owner.toUri()))),
+                )
+                val target = opened.first()
+                val contents =
+                    checkNotNull(
+                        com.intellij.openapi.fileEditor.FileDocumentManager
+                            .getInstance()
+                            .getCachedDocument(target),
+                    )
+                val version = interact { requests.client().getDocumentVersion(contents) }
+                val end = contents.textLength
+                val request =
+                    EditorActionSelection(
+                        symbolId = fixture.symbol.symbolId,
+                        destination = SourceSpan(eligible.toUri(), version.toLong(), Range(end, end)),
+                    )
+                select("Move Sarga Declaration") { candidates ->
+                    assertEquals(listOf(eligible.toString()), candidates)
+                    candidates.single()
+                }
+                fixture.preview("move", request, "move-r9")
+                assertNull(withReview({ Messages.NO }) { fixture.invoke(IntellijSourceAction.MOVE) })
+                assertEquals("package scene\n", contents.text)
+                assertEquals("package scene\n", Files.readString(eligible))
+                assertEquals("Keep the lighting notes.\n", Files.readString(notes))
+                fixture.assertUntouched()
+            } finally {
+                opened.forEach(manager::closeFile)
+                listOf(eligible, outside, notes, owner).forEach(Files::delete)
+            }
+        }
+
+    fun testInlineUsageCanBeDismissedWithoutClosingTheEditorOrRequestingAnEdit() =
+        withSource { fixture ->
+            fixture.context(symbol = fixture.symbol)
+            select("Inline Sarga Symbol", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(listOf("Selected use", "All uses in scope"), labels)
+                labels.last()
+            }
+            assertNull(fixture.invoke(IntellijSourceAction.INLINE))
+            assertTrue(FileEditorManager.getInstance(project).isFileOpen(fixture.file))
+            fixture.assertUntouched()
+        }
+
     private fun <T> withInput(
         value: String?,
         exercise: () -> T,
@@ -389,6 +492,35 @@ internal class IntellijEditProviderReplyTest : IntellijNativeReplyTestCase() {
         private val target = TargetRef(workspace, ":course", "course", "sdk", "graph-r9", SourceDialect.KOTLIN)
         private val source = SourceSpan(path.toUri(), 1, selected, runSourceDigest(original))
         val symbol = SourceMatch("entrance", "function", source, null, "course::entrance")
+
+        fun owner(roots: List<java.net.URI>) =
+            TargetModel(
+                target,
+                roots,
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                CapabilitySet(emptySet(), emptyMap(), "registered"),
+            )
+
+        fun targetSnapshot(owners: List<TargetModel>) =
+            nativeRead(
+                "currentProject",
+                ProjectSnapshot(
+                    workspace,
+                    target.dialect,
+                    owners,
+                    target.takeIf { ref ->
+                        owners.any {
+                            it.ref ==
+                                ref
+                        }
+                    },
+                    emptyList(),
+                ),
+            ) {
+                assertEquals(workspace, decode<WorkspaceRef>(it))
+            }
 
         fun proposal(
             id: String,

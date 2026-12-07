@@ -481,6 +481,87 @@ internal class IntellijPipelineGraphReviewReplyTest : IntellijNativeReplyTestCas
             }
         }
 
+    fun testResolvedStageInspectionReopensTheExactGraphAndStageThroughTheNativeAction() =
+        withEvidenceWindow { window ->
+            showResolvedGraph()
+            select("Pipeline Stage") { labels ->
+                assertEquals(listOf(producer.label, stage.label), labels)
+                labels.last()
+            }
+            stageContext(
+                IntellijContextualAction("pipeline.view", "Inspect Selected Stage", listOf(choice(request)), null),
+            )
+            select("Actions for ${stage.label}") { labels -> labels.single() }
+            graphReply(request, graph)
+            withReview({ note ->
+                assertEquals("Open ${registration.name} at ${ref.identity}?", note)
+                Messages.YES
+            }) {
+                button(window, "Stage Actions").doClick(0)
+                awaitResults(window, stage.label)
+                val details = evidenceText(window, stage.label)
+                assertTrue(details.contains("Selected stage · ${stage.id} · ${stage.label}"))
+                assertTrue(details.contains("Resolved graph · ${graph.revision}"))
+            }
+        }
+
+    fun testWholeGraphResultsActionCanCancelWithoutOpeningAnyRecordedReceipts() =
+        withEvidenceWindow { window ->
+            showResolvedGraph()
+            val dismissed = CompletableDeferred<Unit>()
+            select("Results Scope", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(listOf("Whole pipeline", producer.label, stage.label), labels)
+                dismissed.complete(Unit)
+                labels.last()
+            }
+            button(window, "View Pipeline Results").doClick(0)
+            interact { dismissed.await() }
+            assertEquals(registration.name, window.contentManager.selectedContent?.displayName)
+        }
+
+    fun testStageResultsButtonUsesItsSelectedGraphWithoutASecondStageSelection() =
+        withEvidenceWindow { window ->
+            graphReply(request, graph)
+            assertNull(run(IntellijCreativeAction.PIPELINE_VIEW, request))
+            val output =
+                input().let { row ->
+                    row.copy(metadata = row.metadata + mapOf("stageId" to stage.id, "workflowOutputId" to "beacon"))
+                }
+            nativeReply("artefacts", Page(listOf(output), null, "saved-r9")) {
+                assertEquals(ArtefactQuery(target, null, null, null, stageId = stage.id), decode<ArtefactQuery>(it))
+            }
+            button(window, "View Pipeline Results").doClick(0)
+            awaitResults(window, "Results for ${stage.id}")
+            val report = evidenceText(window, "Results for ${stage.id}")
+            assertTrue(report.contains("Selected graph · ${graph.revision}"))
+            val tree =
+                checkNotNull(
+                    UIUtil.findComponentOfType(
+                        checkNotNull(window.contentManager.selectedContent).component,
+                        com.intellij.ui.treeStructure.Tree::class.java,
+                    ),
+                )
+            val root = tree.model.root as javax.swing.tree.DefaultMutableTreeNode
+            val rows =
+                root.depthFirstEnumeration().toList().mapNotNull {
+                    ((it as javax.swing.tree.DefaultMutableTreeNode).userObject as? IntellijResultRow)?.artefact?.ref
+                }
+            assertEquals(listOf(output.ref), rows)
+        }
+
+    fun testGraphRegistrationCannotBeOpenedUnderADifferentPreparedTarget() {
+        val wrongOwner = target.copy(target = "review")
+        for (intent in listOf(
+            IntellijCreativeAction.PIPELINE_VIEW,
+            IntellijCreativeAction.PIPELINE_RUN,
+            IntellijCreativeAction.PIPELINE_STAGE,
+        )) {
+            val chosen = choice(request).copy(target = wrongOwner)
+            val note = interact { runCatching { controls.contextual(intent, chosen) }.exceptionOrNull()?.message }
+            assertEquals("The pipeline belongs to a different target.", note)
+        }
+    }
+
     private fun showResolvedGraph() {
         val selection = request.copy(stageId = null, graphRevision = null)
         graphReply(selection, graph)

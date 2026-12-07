@@ -227,6 +227,139 @@ internal class IntellijSavedLaunchChoiceReplyTest : IntellijNativeReplyTestCase(
         assertEquals(issue.message, denied?.message)
     }
 
+    fun testSavedArchiveCanSelectAnAdvertisedRoleAndEntryWhenNeitherIsPinned() {
+        val choices =
+            metadata.copy(
+                roles = listOf("client", "server"),
+                entries = listOf(":course-play", ":course-menu"),
+            )
+        val archived = receipt.copy(launch = choices)
+        val unbound = withReceipt(candidate.copy(role = null, entryId = null), archived)
+        nativeReply("artefact", row(archived)) { assertEquals(archived, decode<ArtefactRef>(it)) }
+        select("Runtime Role") { labels ->
+            assertEquals(choices.roles, labels)
+            labels.last()
+        }
+        select("Launch Entry") { labels ->
+            assertEquals(choices.entries, labels)
+            labels.last()
+        }
+        destinations(listOf(packaged), build = archived, entry = ":course-menu", role = "server")
+        val reviewed =
+            withReview({ note ->
+                assertTrue(note.lines().containsAll(listOf(packaged.id, "server", ":course-menu", archived.identity)))
+                Messages.YES
+            }) { interact { controls.contextualSavedLaunch(target, unbound, packaged.id) } }
+        assertEquals(archived, reviewed?.build)
+        assertEquals(listOf("server"), reviewed?.roles)
+        assertEquals(":course-menu", reviewed?.entry)
+        assertEquals(packaged.id, reviewed?.destinationId)
+    }
+
+    fun testSavedArchiveDoesNotDiscoverADestinationIfTheRoleOrEntryPickerIsDismissed() {
+        val choices =
+            metadata.copy(
+                roles = listOf("client", "server"),
+                entries = listOf(":course-play", ":course-menu"),
+            )
+        val archived = receipt.copy(launch = choices)
+        val unbound = withReceipt(candidate.copy(role = null, entryId = null), archived)
+        for (stage in listOf("Runtime Role", "Launch Entry")) {
+            nativeReply("artefact", row(archived)) { assertEquals(archived, decode<ArtefactRef>(it)) }
+            select(
+                "Runtime Role",
+                if (stage ==
+                    "Runtime Role"
+                ) {
+                    DialogWrapper.CANCEL_EXIT_CODE
+                } else {
+                    DialogWrapper.OK_EXIT_CODE
+                },
+            ) { labels ->
+                assertEquals(choices.roles, labels)
+                labels.last()
+            }
+            if (stage == "Launch Entry") {
+                select(stage, DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                    assertEquals(choices.entries, labels)
+                    labels.last()
+                }
+            }
+            assertNull(interact { controls.contextualSavedLaunch(target, unbound, packaged.id) })
+        }
+    }
+
+    fun testSavedArchiveWithNoEligibleManagedHostStopsBeforeTheRunReview() {
+        val selection = withReceipt(candidate, receipt)
+        nativeReply("artefact", row(receipt)) { assertEquals(receipt, decode<ArtefactRef>(it)) }
+        destinations(emptyList(), build = receipt, entry = candidate.entryId, role = candidate.role)
+        assertNull(
+            withReview({ message ->
+                assertEquals("Sarga returned no eligible selections.", message)
+                Messages.OK
+            }) { interact { controls.contextualSavedLaunch(target, selection, "") } },
+        )
+    }
+
+    fun testLocalPlanLaunchReviewKeepsItsOwnBuildDefinitionAndHostWithoutANativeDestinationPin() {
+        val choice = candidate.copy(buildAction = plan)
+        destinations(listOf(local), entry = choice.entryId, role = choice.role)
+        nativeRead("buildActions", listOf(plan)) { assertEquals(target, decode<TargetRef>(it)) }
+        val prompts = mutableListOf<String>()
+        val reviewed =
+            withReview({ note ->
+                prompts += note
+                Messages.YES
+            }) { interact { controls.contextualBuildAndLaunch(target, choice, local.id, false) } }
+        assertEquals(plan, reviewed?.build?.declaredAction)
+        assertEquals(plan.inputRevision, reviewed?.build?.declaredAction?.inputRevision)
+        assertNull(reviewed?.build?.destinationId)
+        assertEquals(local.id, reviewed?.launch?.destinationId)
+        assertEquals(listOf("client"), reviewed?.launch?.roles)
+        assertEquals(":course-play", reviewed?.launch?.entry)
+        assertEquals(2, prompts.size)
+    }
+
+    fun testConfiguredBlankRoleAndEntryDeriveFromTheCurrentPlanWhileKeepingTheChosenLocalHost() {
+        val configuration = ConfiguredRun(target.module, target.target, local.id, "", "", "")
+        destinations(listOf(local))
+        nativeRead("buildActions", listOf(plan)) { assertEquals(target, decode<TargetRef>(it)) }
+        select("Sarga Build Action") { labels -> labels.single { it.startsWith(plan.id) } }
+        val prior =
+            com.intellij.openapi.ui.TestDialogManager.setTestInputDialog { text ->
+                assertEquals("Leave empty to use the archive's single entry", text)
+                ""
+            }
+        try {
+            val result = withReview({ Messages.YES }) { interact { controls.buildAndLaunch(target, configuration) } }
+            assertEquals(plan, result?.build?.declaredAction)
+            assertEquals(local.id, result?.launch?.destinationId)
+            assertEquals(listOf("client"), result?.launch?.roles)
+            assertNull(result?.launch?.entry)
+        } finally {
+            com.intellij.openapi.ui.TestDialogManager
+                .setTestInputDialog(prior)
+        }
+    }
+
+    fun testNativeEntryLosesItsBuildReviewWhenMultipleEligibleActionsAreDismissed() {
+        val explicit = candidate.copy(buildAction = null)
+        val alternate = plan.copy(variant = "preview")
+        destinations(listOf(local), entry = explicit.entryId, role = explicit.role)
+        nativeRead("buildActions", listOf(plan, alternate))
+        select("Sarga Build Action", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            assertEquals(listOf(plan, alternate).map(IntellijBuildChoices(requests)::label), labels)
+            labels.last()
+        }
+        assertNull(interact { controls.contextualBuildAndLaunch(target, explicit, local.id, false) })
+    }
+
+    private fun withReceipt(
+        choice: IntellijActionCandidate,
+        ref: ArtefactRef,
+    ): IntellijActionCandidate =
+        choice.copy(evidence = IntellijEvidenceChoice(ref, null, null, null, null, null, null, null, null, null))
+
     private fun row(ref: ArtefactRef) =
         ArtefactView(ref, emptyMap(), emptyList(), emptyList(), null, false, emptyList())
 

@@ -159,6 +159,98 @@ internal class IntellijEditorPresentationTest : IntellijSdkPlatformTestCase() {
             }
         }
 
+    fun testKotlinHighlightingLexerRestartsWithinAMultilineCommentAndStopsAtTheRequestedOffset() =
+        withDirectories { root ->
+            val text = "/* 🪷 storyboard\nval is part of the comment */\nval radius = 72\n"
+            val source = file(root.resolve("Board.sarga"), text)
+            val workspace = WorkspaceRef("board", root.toUri(), 1)
+            publish(workspace, SourceDialect.KOTLIN)
+            try {
+                val lexer =
+                    SargaEditorHighlighterProvider()
+                        .getEditorHighlighter(
+                            project,
+                            SargaFileType,
+                            source,
+                            EditorColorsManager.getInstance().globalScheme,
+                        ).syntaxHighlighter.highlightingLexer
+                val start = text.indexOf("part")
+                val end = text.lastIndexOf("72") + 1
+                lexer.start(text, start, end, 1)
+                assertEquals(text, lexer.bufferSequence)
+                assertEquals(end, lexer.bufferEnd)
+                assertEquals(start, lexer.tokenStart)
+                assertTrue(lexer.tokenType.toString().startsWith("comment"))
+                val scanned = StringBuilder()
+                val scopes = mutableListOf<String>()
+                while (lexer.tokenType != null) {
+                    assertTrue(lexer.tokenEnd <= end)
+                    scopes += lexer.tokenType.toString()
+                    scanned.append(lexer.bufferSequence.subSequence(lexer.tokenStart, lexer.tokenEnd))
+                    lexer.advance()
+                }
+                assertEquals(text.substring(start, end), scanned.toString())
+                assertEquals(end, lexer.tokenEnd)
+                assertEquals("constant.numeric", scopes.last())
+            } finally {
+                close(workspace)
+            }
+        }
+
+    fun testJavaHighlightingLexerCoversEveryCharacterAndResetsBetweenEmptyAndEditedBuffers() =
+        withDirectories { root ->
+            val text =
+                """
+                /** Arrival storyboard. */
+                public class Course {
+                    int frame = 17;
+                    String caption = "Arrival";
+                }
+                """.trimIndent()
+            val source = file(root.resolve("Course.sarga"), text)
+            val workspace = WorkspaceRef("course", root.toUri(), 1)
+            publish(workspace, SourceDialect.JAVA)
+            try {
+                val lexer =
+                    SargaEditorHighlighterProvider()
+                        .getEditorHighlighter(
+                            project,
+                            SargaFileType,
+                            source,
+                            EditorColorsManager.getInstance().globalScheme,
+                        ).syntaxHighlighter.highlightingLexer
+                lexer.start("", 0, 0, 0)
+                assertNull(lexer.tokenType)
+                assertEquals(0, lexer.tokenEnd)
+                lexer.start(text, 0, text.length, 0)
+                val scanned = StringBuilder()
+                while (lexer.tokenType != null) {
+                    assertEquals(scanned.length, lexer.tokenStart)
+                    assertTrue(lexer.tokenEnd > lexer.tokenStart)
+                    assertTrue(lexer.tokenEnd <= text.length)
+                    scanned.append(lexer.bufferSequence.subSequence(lexer.tokenStart, lexer.tokenEnd))
+                    lexer.advance()
+                }
+                assertEquals(text, scanned.toString())
+                assertEquals(SourceDialect.JAVA, controls.dialect(source))
+                assertEquals(text.length, lexer.bufferEnd)
+
+                val shortened = text.substringBefore("int frame").trimEnd()
+                lexer.start(shortened, 0, shortened.length, 0)
+                assertEquals(shortened, lexer.bufferSequence)
+                var end = 0
+                while (lexer.tokenType != null) {
+                    assertEquals(end, lexer.tokenStart)
+                    end = lexer.tokenEnd
+                    lexer.advance()
+                }
+                assertEquals(shortened.length, end)
+                assertEquals(end, lexer.bufferEnd)
+            } finally {
+                close(workspace)
+            }
+        }
+
     private fun publish(
         workspace: WorkspaceRef,
         dialect: SourceDialect,

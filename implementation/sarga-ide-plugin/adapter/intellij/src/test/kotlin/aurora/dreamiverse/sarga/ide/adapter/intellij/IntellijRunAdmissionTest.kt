@@ -365,6 +365,21 @@ internal class IntellijRunAdmissionTest : IntellijSdkPlatformTestCase() {
         assertEquals(before, receipts(course.target))
     }
 
+    fun testDetachingThePendingRunWhileItsDestinationPickerIsOpenLeavesNoNewReceipt() {
+        val course = course()
+        val settings = configured(course)
+        lateinit var launched: ProcessHandler
+        val before = receipts(course.target)
+        select("Sarga Run Destination", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            launched.detachProcess()
+            labels.first()
+        }
+        rejectApprovals {
+            assertEquals(RunExit(130, ""), execute(settings) { launched = it })
+        }
+        assertEquals(before, receipts(course.target))
+    }
+
     fun testChangingTheSavedConfigurationAtFinalReviewCancelsBeforeSdkExecution() {
         val course = course()
         val settings = configured(course) { it.destination = "desktop-packaged" }

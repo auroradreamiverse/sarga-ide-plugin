@@ -262,6 +262,47 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
         }
     }
 
+    fun testCollapsingAnInFlightInventoryCancelsOnlyItsOwnLookupAndReopensTheUpdatedPage() =
+        withInventory { fixture ->
+            val section = fixture.storyboards()
+            val path = TreePath(section.path)
+            val requested = CompletableFuture<Unit>()
+            val pending = CompletableFuture<Any>()
+            nativeExchange("storyboards") {
+                assertEquals(BoardList(fixture.target, null), decode<BoardList>(it))
+                requested.complete(Unit)
+                pending
+            }
+            fixture.tree.expandPath(path)
+            await { requested.isDone }
+            fixture.tree.collapsePath(path)
+            assertFalse(fixture.tree.isExpanded(path))
+            pending.complete(reply(Page(listOf(fixture.board("PreviousArrival")), null, "old-catalogue")))
+            val current = fixture.board("CurrentArrival")
+            fixture.boards(listOf(current))
+            fixture.tree.expandPath(path)
+            val node = fixture.awaitChild(section) { it is IntellijInventoryNode }
+            assertEquals(current.title, node.selection().entry?.title)
+            assertEquals(IntellijInventorySelection.Storyboard(current.board), node.selection().entry?.selection)
+        }
+
+    fun testInventoryIgnoresDuplicateProjectNotificationsForTheSameSnapshot() =
+        withInventory { fixture ->
+            val selected = fixture.storyboards()
+            val board = fixture.board("Arrival")
+            fixture.boards(listOf(board))
+            fixture.tree.expandPath(TreePath(selected.path))
+            val child = fixture.awaitChild(selected) { it is IntellijInventoryNode }
+            val publisher = project.messageBus.syncPublisher(IntellijInventoryListener.TOPIC)
+            val path = TreePath(child.path)
+            fixture.tree.selectionPath = path
+            repeat(2) { publisher.projectChanged(fixture.target.workspace.root) }
+            com.intellij.util.ui.UIUtil
+                .dispatchAllInvocationEvents()
+            assertSame(child, fixture.tree.lastSelectedPathComponent)
+            assertEquals(IntellijInventorySelection.Storyboard(board.board), selection(fixture.tree)?.entry?.selection)
+        }
+
     private fun withInventory(check: (InventoryFixture) -> Unit) {
         val root = Files.createTempDirectory("sarga-inventory-").toRealPath()
         val fixture = InventoryFixture(root)

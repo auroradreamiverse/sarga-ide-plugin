@@ -26,6 +26,7 @@ import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -593,6 +594,100 @@ internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
         }
         assertEquals("Select the exact Sarga test target.", failure("test.run", base.copy(target = null)))
     }
+
+    fun testSavedMatrixCellSelectionCanCancelBeforeResolvingAnyAction() =
+        withEvidenceWindow { window ->
+            val selected = cell.copy(test = native, native = retainedCell())
+            nativeReply("retainedTests", listOf(selected)) { assertEquals(matrix, decode<ArtefactRef>(it)) }
+            interact { controls.matrix(matrix) }
+            val dismissed = CompletableDeferred<Unit>()
+            select("Saved Sarga Test Cells", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertTrue(labels.single().contains(selected.test.id))
+                dismissed.complete(Unit)
+                labels.single()
+            }
+            matrixButton(window).doClick(0)
+            interact { dismissed.await() }
+            assertTrue(evidenceText(window, "Sarga Test Matrix").contains(checkNotNull(matrix.receiptId)))
+        }
+
+    fun testSavedMatrixActionShowsTheCurrentActionDiagnosticBeforeTheCandidateDiagnostic() =
+        withEvidenceWindow { window ->
+            val selected = cell.copy(test = native, native = retainedCell())
+            val replaced = unavailable.copy(code = "CELL_CHANGED", message = "Reopen the current retained cell.")
+            nativeReply("retainedTests", listOf(selected)) { assertEquals(matrix, decode<ArtefactRef>(it)) }
+            interact { controls.matrix(matrix) }
+            for ((actionIssue, candidateIssue) in listOf(
+                unavailable to replaced,
+                unavailable to null,
+                null to replaced,
+            )) {
+                select("Saved Sarga Test Cells") { it.single() }
+                retryActions(
+                    selected,
+                    listOf(
+                        IntellijContextualAction(
+                            "test.retry",
+                            "Retry",
+                            listOf(choice(result = selected).copy(diagnostic = candidateIssue)),
+                            actionIssue,
+                        ),
+                    ),
+                )
+                val expected = checkNotNull(actionIssue ?: candidateIssue).description()
+                select("Actions for ${native.id}") { labels ->
+                    assertEquals(listOf("Retry · $expected"), labels)
+                    labels.single()
+                }
+                val reported = CompletableDeferred<String>()
+                withReview({ note ->
+                    reported.complete(note)
+                    Messages.OK
+                }) {
+                    matrixButton(window).doClick(0)
+                    assertEquals(expected, interact { reported.await() })
+                }
+                assertEquals("Sarga Test Matrix", window.contentManager.selectedContent?.displayName)
+            }
+        }
+
+    fun testSavedMatrixCanDismissItsExactAdmittedActionBeforeRetryOrResultReview() =
+        withEvidenceWindow { window ->
+            val selected = cell.copy(test = native, native = retainedCell())
+            nativeReply("retainedTests", listOf(selected))
+            interact { controls.matrix(matrix) }
+            select("Saved Sarga Test Cells") { it.single() }
+            retryActions(
+                selected,
+                listOf(IntellijContextualAction("test.retry", "Retry", listOf(choice(result = selected)), null)),
+            )
+            val dismissed = CompletableDeferred<Unit>()
+            select("Actions for ${native.id}", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(listOf("Retry"), labels)
+                dismissed.complete(Unit)
+                labels.single()
+            }
+            matrixButton(window).doClick(0)
+            interact { dismissed.await() }
+            assertEquals("Sarga Test Matrix", window.contentManager.selectedContent?.displayName)
+        }
+
+    fun testRetainedMatrixCancelledByTheSdkLeavesTheExistingToolWindowAlone() =
+        withEvidenceWindow { window ->
+            val before = window.contentManager.selectedContent
+            nativeExchange("retainedTests") {
+                assertEquals(matrix, decode<ArtefactRef>(it))
+                java.util.concurrent.CompletableFuture.completedFuture(
+                    reply(
+                        null,
+                        phase = aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase.CANCELLED,
+                    ),
+                )
+            }
+            val cancelled = interact { runCatching { controls.matrix(matrix) }.exceptionOrNull() }
+            assertTrue(cancelled is kotlinx.coroutines.CancellationException)
+            assertSame(before, window.contentManager.selectedContent)
+        }
 
     private fun matrixButton(window: ToolWindow): JButton =
         UIUtil
