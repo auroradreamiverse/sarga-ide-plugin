@@ -19,6 +19,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
@@ -64,6 +65,19 @@ class RetainedEvidenceLanguageServerIntegrationTest {
             assertTrue(menu.actions.any { it.id == "storyboard.open-shot" })
             assertFalse(menu.actions.any { it.id == "storyboard.open" })
             assertProductionChoices(server, shotQuery, menu)
+
+            val retainedShot = value(server.shot(ShotSelection(board.board, shot.id)))
+            assertEquals(shot, retainedShot)
+            val missingId = "removed-arrival"
+            val missingSelection = await(server.actionContext(boardSelection(shotQuery.copy(shotId = missingId))))
+            assertNull(missingSelection.value)
+            assertEquals("actions.shot", missingSelection.diagnostics.single().code)
+            val missingPreview = await(server.shotPreview(ShotPreview(board.board, missingId, Duration.ZERO)))
+            assertNull(missingPreview.value)
+            assertEquals("storyboard.shot", missingPreview.diagnostics.single().code)
+            val beforeTimeline = await(server.shotAt(BoardTime(board.board, Duration.ofSeconds(-1))))
+            assertNull(beforeTimeline.value)
+            assertEquals("storyboard.time", beforeTimeline.diagnostics.single().code)
 
             val earlier = board.board.copy(identity = "0".repeat(board.board.identity.length))
             val rejected = await(server.storyboard(earlier))
