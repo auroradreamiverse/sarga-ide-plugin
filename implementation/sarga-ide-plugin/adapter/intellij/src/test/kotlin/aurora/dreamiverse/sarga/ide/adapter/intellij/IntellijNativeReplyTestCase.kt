@@ -47,9 +47,9 @@ internal abstract class IntellijNativeReplyTestCase : IntellijSdkPlatformTestCas
                 Proxy.newProxyInstance(protocol.classLoader, arrayOf(protocol)) { _, method, args ->
                     val response = dispatch(server, method, args)
                     if (method.name == "getTextDocumentService" && response is TextDocumentService &&
-                        synchronized(pending) { "documentSymbol" in controlled }
+                        synchronized(pending) { controlled.any(textDocumentReplies::contains) }
                     ) {
-                        testSymbols(response)
+                        wrapTextDocuments(response)
                     } else {
                         response
                     }
@@ -100,7 +100,7 @@ internal abstract class IntellijNativeReplyTestCase : IntellijSdkPlatformTestCas
         }
     }
 
-    private fun testSymbols(delegate: TextDocumentService): TextDocumentService {
+    private fun wrapTextDocuments(delegate: TextDocumentService): TextDocumentService {
         val protocol = TextDocumentService::class.java
         return Proxy.newProxyInstance(protocol.classLoader, arrayOf(protocol)) { _, method, args ->
             dispatch(delegate, method, args)
@@ -209,6 +209,10 @@ internal abstract class IntellijNativeReplyTestCase : IntellijSdkPlatformTestCas
         val text = checkNotNull(UIUtil.findComponentOfType(content.component, JBTextArea::class.java))
         assertFalse(text.isEditable)
         return text.text
+    }
+
+    private companion object {
+        val textDocumentReplies = setOf("documentSymbol", "implementation")
     }
 
     private data class Exchange(

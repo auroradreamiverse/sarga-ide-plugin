@@ -24,6 +24,7 @@ import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -371,6 +372,131 @@ internal class IntellijPipelineGraphReviewReplyTest : IntellijNativeReplyTestCas
                 assertEquals(listOf("View Pipeline Results"), buttons.map(JButton::getText))
             }
         }
+
+    fun testResolvedGraphCanCancelStageSelectionWithoutRequestingItsActions() =
+        withEvidenceWindow { window ->
+            showResolvedGraph()
+            val dismissed = CompletableDeferred<Unit>()
+            select("Pipeline Stage", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(listOf(producer.label, stage.label), labels)
+                dismissed.complete(Unit)
+                labels.last()
+            }
+            button(window, "Stage Actions").doClick(0)
+            interact { dismissed.await() }
+            assertEquals(registration.name, window.contentManager.selectedContent?.displayName)
+        }
+
+    fun testResolvedStageCanCancelTheAdmittedActionBeforeAnyReadOrExecution() =
+        withEvidenceWindow { window ->
+            showResolvedGraph()
+            select("Pipeline Stage") { it.last() }
+            stageContext(
+                IntellijContextualAction("pipeline.results", "Open Stage Results", listOf(choice(request)), null),
+            )
+            val dismissed = CompletableDeferred<Unit>()
+            select("Actions for ${stage.label}", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                dismissed.complete(Unit)
+                labels.single()
+            }
+            button(window, "Stage Actions").doClick(0)
+            interact { dismissed.await() }
+            assertEquals(registration.name, window.contentManager.selectedContent?.displayName)
+        }
+
+    fun testResolvedStageReportsItsCurrentActionAndCandidateDiagnosticsWithoutOpeningResults() =
+        withEvidenceWindow { window ->
+            val warning = unavailable.copy(code = "STAGE_INPUT_CHANGED", message = "Select the current Beacon mesh.")
+            for ((actionIssue, candidateIssue) in listOf(
+                unavailable to warning,
+                null to warning,
+                unavailable to null,
+            )) {
+                showResolvedGraph()
+                select("Pipeline Stage") { it.last() }
+                stageContext(
+                    IntellijContextualAction(
+                        "pipeline.results",
+                        "Open Stage Results",
+                        listOf(choice(request).copy(diagnostic = candidateIssue)),
+                        actionIssue,
+                    ),
+                )
+                val selected = checkNotNull(actionIssue ?: candidateIssue)
+                select("Actions for ${stage.label}") { options ->
+                    assertEquals("Open Stage Results · ${selected.description()}", options.single())
+                    options.single()
+                }
+                val reported = CompletableDeferred<String>()
+                withReview({ note ->
+                    reported.complete(note)
+                    Messages.OK
+                }) {
+                    button(window, "Stage Actions").doClick(0)
+                    assertEquals(selected.description(), interact { reported.await() })
+                }
+                assertEquals(registration.name, window.contentManager.selectedContent?.displayName)
+            }
+        }
+
+    fun testSelectedStageViewOffersOnlyItsOwnStageActionsWithoutASecondStagePicker() =
+        withEvidenceWindow { window ->
+            graphReply(request, graph)
+            assertNull(run(IntellijCreativeAction.PIPELINE_VIEW, request))
+            stageContext(
+                IntellijContextualAction("pipeline.results", "Open Stage Results", listOf(choice(request)), null),
+            )
+            val dismissed = CompletableDeferred<String>()
+            select("Actions for ${stage.label}", DialogWrapper.CANCEL_EXIT_CODE) { rows ->
+                rows.single().also { dismissed.complete(it) }
+            }
+            button(window, "Stage Actions").doClick(0)
+            assertEquals("Open Stage Results", interact { dismissed.await() })
+        }
+
+    fun testPipelineResultsReportEachMissingLineageFieldIndependently() =
+        withEvidenceWindow { window ->
+            val complete =
+                input().let { row ->
+                    row.copy(metadata = row.metadata + mapOf("stageId" to stage.id, "workflowOutputId" to "beacon"))
+                }
+            for (missing in listOf(
+                setOf("stageId"),
+                setOf("workflowOutputId"),
+                setOf("workflowGraphRevision"),
+                emptySet(),
+            )) {
+                inventory(listOf(complete.copy(metadata = complete.metadata - missing)))
+                interact { controls.pipelineResults(request.copy(stageId = null, graphRevision = null)) }
+                val shown = evidenceText(window, "Results for ${registration.name}")
+                assertTrue(shown.contains("Showing recorded graph revisions."))
+                assertEquals(
+                    missing.contains("workflowGraphRevision"),
+                    shown.contains("Some pipeline receipts do not report a graph revision."),
+                )
+                assertEquals(
+                    missing.any { it in setOf("stageId", "workflowOutputId") },
+                    shown.contains("Some pipeline receipts do not report a producing stage or output ID."),
+                )
+            }
+        }
+
+    private fun showResolvedGraph() {
+        val selection = request.copy(stageId = null, graphRevision = null)
+        graphReply(selection, graph)
+        assertNull(run(IntellijCreativeAction.PIPELINE_VIEW, selection))
+    }
+
+    private fun stageContext(action: IntellijContextualAction) {
+        val scope = IntellijActionScope(workspace, null, null, target.module, target)
+        nativeReply("actionContext", IntellijActionContext(scope, listOf(action))) { payload ->
+            val workflow = IntellijWorkflowSelection(pipeline = IntellijPipelineSelection(request, graph))
+            assertEquals(
+                IntellijActionSelection(IntellijActionSubject(workflow = workflow), workspace),
+                decode<IntellijActionSelection>(payload),
+            )
+        }
+    }
 
     private fun button(
         window: ToolWindow,

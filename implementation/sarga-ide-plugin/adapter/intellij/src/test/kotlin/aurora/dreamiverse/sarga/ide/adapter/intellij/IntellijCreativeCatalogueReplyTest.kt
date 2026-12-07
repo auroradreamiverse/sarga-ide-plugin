@@ -370,6 +370,124 @@ internal class IntellijCreativeCatalogueReplyTest : IntellijNativeReplyTestCase(
             }
         }
 
+    fun testContextualPipelineActionsRequireTheSelectionLevelTheyAdvertise() {
+        val missing = choice().copy(target = null)
+        val cases =
+            listOf(
+                IntellijCreativeAction.PIPELINE_INSPECT to "Select a saved pipeline definition.",
+                IntellijCreativeAction.PIPELINE_VALIDATE to "Select a saved pipeline definition.",
+                IntellijCreativeAction.PIPELINE_CONVERT to "Select a saved pipeline definition.",
+                IntellijCreativeAction.PIPELINE_VIEW to "Select the Sarga pipeline target.",
+                IntellijCreativeAction.PIPELINE_RUN to "Select the Sarga pipeline target.",
+                IntellijCreativeAction.PIPELINE_STAGE to "Select the Sarga pipeline target.",
+                IntellijCreativeAction.PIPELINE_SOURCE_USES to "Select the producing or consuming source.",
+                IntellijCreativeAction.ASSET_BROWSE to "Select the Sarga asset target.",
+                IntellijCreativeAction.ASSET_SOURCE to "Select an exact saved Sarga asset.",
+                IntellijCreativeAction.ASSET_PREVIEW to "Select an exact saved Sarga asset.",
+            )
+        for ((action, reason) in cases) {
+            assertEquals(action.id, reason, failure { controls.contextual(action, missing) })
+        }
+        assertEquals(
+            "Select a stage in the resolved pipeline graph.",
+            failure { controls.contextual(IntellijCreativeAction.PIPELINE_STAGE, choice()) },
+        )
+    }
+
+    fun testAnSdkDiagnosticStopsAnOtherwiseWellFormedAssetActionBeforeTheReceiptIsRead() {
+        for (action in listOf(
+            IntellijCreativeAction.ASSET_INSPECT,
+            IntellijCreativeAction.ASSET_SOURCE,
+            IntellijCreativeAction.ASSET_PREVIEW,
+            IntellijCreativeAction.ASSET_NATIVE,
+            IntellijCreativeAction.ASSET_REIMPORT,
+        )) {
+            assertEquals(
+                action.id,
+                changed.description(),
+                failure { controls.contextual(action, choice(artefact = adopted).copy(diagnostic = changed)) },
+            )
+        }
+    }
+
+    fun testNativeAssetActionsDoNotInferAnOwnerFromThePreviouslyOpenedReceipt() {
+        val unowned = choice(artefact = adopted).copy(target = null)
+        for ((action, reason) in listOf(
+            IntellijCreativeAction.ASSET_NATIVE to "Select the asset's Sarga target.",
+            IntellijCreativeAction.ASSET_IMPORT to "Select the asset's Sarga target.",
+            IntellijCreativeAction.ASSET_REIMPORT to "Select the asset's Sarga target.",
+            IntellijCreativeAction.ASSET_CONVERT to "Select the asset's Sarga target.",
+        )) {
+            nativeReply("asset", asset) { assertEquals(adopted, decode<ArtefactRef>(it)) }
+            assertEquals(action.id, reason, failure { controls.contextual(action, unowned) })
+        }
+    }
+
+    fun testAssetSourcePrefersTheAuthoredRangeOverItsImportedDependencies() =
+        withLocalFiles("beacon-authoring", "beacon-imported") { (authoring, dependency) ->
+            val pinned = adopted.copy(source = SourceSpan(authoring.toUri(), 1, Range(0, 0), "saved-authoring"))
+            val view =
+                asset.copy(
+                    asset = pinned,
+                    provenance =
+                        AssetProvenance(
+                            listOf(dependency.toUri()),
+                            emptyList(),
+                            emptyList(),
+                            emptyList(),
+                            true,
+                            true,
+                        ),
+                )
+            nativeReply("asset", view) { assertEquals(pinned, decode<ArtefactRef>(it)) }
+            interact { controls.contextual(IntellijCreativeAction.ASSET_SOURCE, choice(artefact = pinned)) }
+            val opened = FileEditorManager.getInstance(project).openFiles.map { it.path }
+            assertTrue(authoring.toString() in opened)
+            assertFalse(dependency.toString() in opened)
+        }
+
+    fun testAssetPreviewWithOnlyRemoteOrForeignAuthorityMatchesDoesNotOpenAnySource() =
+        withEvidenceWindow { window ->
+            val before = FileEditorManager.getInstance(project).openFiles.toSet()
+            val omitted = listOf(URI("https://course.invalid/beacon.png"), URI("file://remote/course/beacon.png"))
+            nativeReply("asset", asset.copy(previews = omitted.map { adopted.copy(uri = it) }))
+            interact { controls.contextual(IntellijCreativeAction.ASSET_PREVIEW, choice(artefact = adopted)) }
+            assertTrue(evidenceText(window, "Sarga Asset Preview").contains(adopted.identity))
+            assertEquals(before, FileEditorManager.getInstance(project).openFiles.toSet())
+        }
+
+    fun testCancellingAnAssetSourceOrPreviewChoiceLeavesAllTheCandidateFilesClosed() =
+        withLocalFiles("beacon-authoring", "beacon-imported") { files ->
+            withEvidenceWindow {
+                val view =
+                    asset.copy(
+                        previews = files.map { adopted.copy(uri = it.toUri()) },
+                        provenance =
+                            AssetProvenance(
+                                files.map(Path::toUri),
+                                emptyList(),
+                                emptyList(),
+                                emptyList(),
+                                true,
+                                true,
+                            ),
+                    )
+                for ((action, picker) in listOf(
+                    IntellijCreativeAction.ASSET_SOURCE to "Sarga Asset Source",
+                    IntellijCreativeAction.ASSET_PREVIEW to "Sarga Asset Previews",
+                )) {
+                    nativeReply("asset", view)
+                    select(picker, DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                        assertEquals(2, labels.size)
+                        labels.last()
+                    }
+                    interact { controls.contextual(action, choice(artefact = adopted)) }
+                    val opened = FileEditorManager.getInstance(project).openFiles.map { it.path }
+                    assertTrue(files.none { it.toString() in opened })
+                }
+            }
+        }
+
     private fun failure(action: suspend () -> Unit): String? =
         interact { runCatching { action() }.exceptionOrNull()?.message }
 

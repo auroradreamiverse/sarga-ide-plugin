@@ -10,6 +10,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.google.gson.JsonElement
+import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -20,11 +21,17 @@ import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
+import org.eclipse.lsp4j.ImplementationParams
+import org.eclipse.lsp4j.Location
+import org.eclipse.lsp4j.LocationLink
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
+import org.eclipse.lsp4j.jsonrpc.messages.Either
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import org.eclipse.lsp4j.Range as LspRange
 
 internal class IntellijEditProviderReplyTest : IntellijNativeReplyTestCase() {
     private val controls get() = project.service<IntellijSourceActions>()
@@ -202,6 +209,136 @@ internal class IntellijEditProviderReplyTest : IntellijNativeReplyTestCase() {
             fixture.assertUntouched()
         }
 
+    fun testImplementationLinkOpensTheSelectionRangeInsideTheReportedDeclaration() =
+        withSource { fixture ->
+            val declaration = LspRange(Position(0, 0), Position(3, 0))
+            val selection = LspRange(Position(2, 7), Position(2, 11))
+            fixture.implementation(
+                Either.forRight(listOf(LocationLink(fixture.path.toUri().toString(), declaration, selection))),
+            )
+            assertNull(fixture.invoke(IntellijSourceAction.IMPLEMENTATION))
+            assertEquals(fixture.editor.document.getLineStartOffset(2) + 7, fixture.editor.caretModel.offset)
+            fixture.assertUntouched()
+        }
+
+    fun testImplementationOffersExactLinksAndKeepsTheCaretUntilAChoiceIsAccepted() =
+        withSource { fixture ->
+            val caret = fixture.editor.caretModel.offset
+            val links =
+                listOf(1, 2).map { line ->
+                    val range = LspRange(Position(line, 7), Position(line, 11))
+                    LocationLink(fixture.path.toUri().toString(), range, range)
+                }
+            fixture.implementation(Either.forRight(links))
+            select("Go to Sarga Implementation", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(links.map { "${it.targetUri} · line ${it.targetSelectionRange.start.line + 1}" }, labels)
+                labels.last()
+            }
+            assertNull(fixture.invoke(IntellijSourceAction.IMPLEMENTATION))
+            assertEquals(caret, fixture.editor.caretModel.offset)
+            fixture.assertUntouched()
+        }
+
+    fun testImplementationReportsAnEmptyNativeResultWithoutReusingAnEarlierLocation() =
+        withSource { fixture ->
+            val empty: List<Either<List<Location>, List<LocationLink>>?> =
+                listOf(null, Either.forLeft(emptyList()), Either.forRight(emptyList()))
+            for (response in empty) {
+                fixture.implementation(response)
+                val message =
+                    withReview({ note ->
+                        assertEquals("Sarga found no implementation at the current selection.", note)
+                        Messages.OK
+                    }) { fixture.invoke(IntellijSourceAction.IMPLEMENTATION) }
+                assertNull(message)
+                fixture.assertUntouched()
+            }
+        }
+
+    fun testImplementationRejectsALinkToARemovedFile() =
+        withSource { fixture ->
+            val range = LspRange(Position(0, 0), Position(0, 1))
+            val uri =
+                fixture.path
+                    .resolveSibling("Removed.sarga")
+                    .toUri()
+                    .toString()
+            fixture.implementation(Either.forRight(listOf(LocationLink(uri, range, range))))
+            assertEquals(
+                "The implementation source reported by Sarga is unavailable.",
+                fixture.invoke(IntellijSourceAction.IMPLEMENTATION),
+            )
+            fixture.assertUntouched()
+        }
+
+    fun testImplementationRejectsAReplyWhenTheEditorSelectionChangesWhileItIsPending() =
+        withSource { fixture ->
+            val range = LspRange(Position(0, 0), Position(0, 7))
+            val anchor = fixture.anchor()
+            val document = fixture.editor.document
+            nativeExchange("implementation") { payload ->
+                fixture.checkImplementation(payload)
+                val pending = CompletableFuture<Either<List<Location>, List<LocationLink>>>()
+                com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
+                    fixture.editor.selectionModel.setSelection(
+                        document.getLineStartOffset(2),
+                        document.getLineEndOffset(2),
+                    )
+                    pending.complete(Either.forLeft(listOf(Location(fixture.path.toUri().toString(), range))))
+                }
+                pending
+            }
+            assertEquals(STALE_SARGA_EDIT, fixture.invoke(IntellijSourceAction.IMPLEMENTATION, anchor))
+            assertEquals(document.getLineStartOffset(2), fixture.editor.selectionModel.selectionStart)
+            fixture.assertUntouched()
+        }
+
+    fun testSourceNavigationRequiresAnOpenEditorAndExactDocumentIdentity() =
+        withSource { fixture ->
+            val anchor = fixture.anchor()
+            val range = checkNotNull(anchor.source)
+            val manager = FileEditorManager.getInstance(project)
+            val differentDocument =
+                com.intellij.openapi.editor.EditorFactory
+                    .getInstance()
+                    .createDocument(fixture.original)
+            for (missing in listOf(
+                anchor.copy(file = null),
+                anchor.copy(source = null),
+                anchor.copy(
+                    source = range.copy(document = differentDocument, stamp = differentDocument.modificationStamp),
+                ),
+                anchor.copy(source = range.copy(caret = fixture.editor.caretModel.offset + 1)),
+            )) {
+                assertEquals(STALE_SARGA_EDIT, fixture.invoke(IntellijSourceAction.IMPLEMENTATION, missing))
+            }
+            manager.closeFile(fixture.file)
+            assertEquals(STALE_SARGA_EDIT, fixture.invoke(IntellijSourceAction.IMPLEMENTATION, anchor))
+        }
+
+    fun testAnUnchangedSelectionCanStillNavigateWithoutALegacyCaretPin() =
+        withSource { fixture ->
+            val anchor = fixture.anchor()
+            val range = LspRange(Position(1, 0), Position(1, 6))
+            fixture.implementation(Either.forLeft(listOf(Location(fixture.path.toUri().toString(), range))))
+            val withoutCaret = anchor.copy(source = checkNotNull(anchor.source).copy(caret = null))
+            assertNull(fixture.invoke(IntellijSourceAction.IMPLEMENTATION, withoutCaret))
+            assertEquals(fixture.editor.document.getLineStartOffset(1), fixture.editor.caretModel.offset)
+            fixture.assertUntouched()
+        }
+
+    fun testSavedNavigationRejectsABufferEditedAfterTheMenuOpened() =
+        withSource { fixture ->
+            val anchor = fixture.anchor()
+            val document = fixture.editor.document
+            WriteCommandAction.runWriteCommandAction(
+                project,
+            ) { document.insertString(document.textLength, "// changed\n") }
+            assertEquals(STALE_SARGA_EDIT, fixture.invoke(IntellijSourceAction.IMPLEMENTATION, anchor))
+            assertEquals(fixture.original + "// changed\n", document.text)
+            assertEquals(fixture.original, Files.readString(fixture.path))
+        }
+
     private fun <T> withInput(
         value: String?,
         exercise: () -> T,
@@ -292,25 +429,34 @@ internal class IntellijEditProviderReplyTest : IntellijNativeReplyTestCase() {
             return IntellijVersionedEdit(listOf(IntellijDocumentEdit(document, listOf(change))), null)
         }
 
-        fun invoke(action: IntellijSourceAction): String? {
-            val anchor =
-                IntellijActionAnchor(
-                    file,
-                    null,
-                    workspace,
-                    IntellijActionSource(editor.document, editor.document.modificationStamp, selected, caret),
-                )
-            return interact {
-                runCatching {
-                    controls.perform(
-                        action,
-                        anchor,
-                        target,
-                        target,
-                    )
-                }.exceptionOrNull()?.message
+        fun anchor() =
+            IntellijActionAnchor(
+                file,
+                null,
+                workspace,
+                IntellijActionSource(editor.document, editor.document.modificationStamp, selected, caret),
+            )
+
+        fun implementation(result: Either<List<Location>, List<LocationLink>>?) {
+            nativeExchange("implementation") { payload ->
+                checkImplementation(payload)
+                CompletableFuture.completedFuture(result)
             }
         }
+
+        fun checkImplementation(payload: JsonElement) {
+            val request = decode<ImplementationParams>(payload)
+            assertEquals(path, Path.of(java.net.URI(request.textDocument.uri)))
+            assertEquals(Position(3, 4), request.position)
+        }
+
+        fun invoke(
+            action: IntellijSourceAction,
+            anchor: IntellijActionAnchor = anchor(),
+        ): String? =
+            interact {
+                runCatching { controls.perform(action, anchor, target, target) }.exceptionOrNull()?.message
+            }
 
         fun assertUntouched() {
             assertEquals(original, editor.document.text)

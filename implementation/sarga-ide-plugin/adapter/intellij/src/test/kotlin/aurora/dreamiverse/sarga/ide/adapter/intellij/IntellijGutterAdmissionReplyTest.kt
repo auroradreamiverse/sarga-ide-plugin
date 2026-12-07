@@ -17,6 +17,7 @@ import com.intellij.execution.actions.ConfigurationContext
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
@@ -27,6 +28,7 @@ import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiManager
 import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -39,6 +41,7 @@ import org.eclipse.lsp4j.SymbolKind
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 
 internal class IntellijGutterAdmissionReplyTest : IntellijNativeReplyTestCase() {
     private val sourcePath = Path.of("src", "main", "sarga", "example", "Course.sarga")
@@ -333,6 +336,139 @@ internal class IntellijGutterAdmissionReplyTest : IntellijNativeReplyTestCase() 
             assertEquals(origins.map { it.second }, found.map { it.entry.entry })
             assertTrue(found.all { it.entry.family == IntellijEntryFamily.GAME })
         }
+
+    fun testReopeningASourceAfterAnEditCannotKeepThePendingPriorRevisionEntry() =
+        withSource { file, document, snapshot ->
+            val owner = checkNotNull(snapshot.active)
+            val span = SourceSpan(file.toNioPath().toUri(), 1, Range(0, 0), runSourceDigest(document.text))
+            val old = nativeEntry(owner, span, ":course-preview")
+            val started = CompletableDeferred<Unit>()
+            val pending = CompletableFuture<com.google.gson.JsonObject>()
+            nativeExchange("actionContext") {
+                assertEquals(runSourceDigest(document.text), span.contentDigest)
+                started.complete(Unit)
+                pending
+            }
+            assertEmpty(entries.entries(file, document))
+            interact { started.await() }
+            WriteCommandAction.runWriteCommandAction(project) { document.insertString(0, "// edited\n") }
+            val moved = span.copy(range = Range(10, 10), contentDigest = runSourceDigest(document.text))
+            val current = nativeEntry(owner, moved, ":course-edited-preview")
+            reply(
+                owner,
+                document,
+                listOf(IntellijContextualAction("game.run", "Run Game", listOf(current), null)),
+                moved,
+            )
+            assertEmpty(entries.entries(file, document))
+            pending.complete(
+                reply(
+                    IntellijActionContext(
+                        IntellijActionScope(owner.workspace, span.uri, span, owner.module, owner),
+                        listOf(IntellijContextualAction("game.run", "Run Game", listOf(old), null)),
+                    ),
+                ),
+            )
+            val offered = awaitEntries(file, document).single()
+            assertEquals(current.entryId, offered.entry.entry)
+            assertEquals(moved.range, offered.entry.source?.range)
+            assertFalse(Files.readString(file.toNioPath()).startsWith("// edited"))
+        }
+
+    fun testGutterDoesNotRequestAnEntryForAnUnownedOrEmptySource() =
+        withSource { file, document, snapshot ->
+            WriteCommandAction.runWriteCommandAction(project) { document.setText("") }
+            assertEmpty(entries.entries(file, document))
+            val adapter = project.service<IntellijAdapter>()
+            adapter.projectChanged(ProjectChange(snapshot.workspace.root, null, false))
+            UIUtil.dispatchAllInvocationEvents()
+            assertNull(adapter.projectFor(file))
+            assertEmpty(entries.entries(file, document))
+        }
+
+    fun testRunConfigurationProducerRejectsUnboundAndForeignSavedPinsForTheSameEditor() =
+        withSource { file, document, snapshot ->
+            val owner = checkNotNull(snapshot.active)
+            val text = document.text
+            val start = text.indexOfFirst { !it.isWhitespace() }
+            val location = SourceSpan(file.toNioPath().toUri(), 1, Range(start, start), runSourceDigest(text))
+            val run = nativeEntry(owner, location)
+            reply(
+                owner,
+                document,
+                listOf(IntellijContextualAction("game.run", "Run Game", listOf(run), null)),
+                location,
+            )
+            assertEmpty(entries.entries(file, document))
+            awaitEntries(file, document)
+            val producer = SargaRunConfigurationProducer()
+            val context = producerContext(file, start, null)
+            val offered = checkNotNull(producer.createConfigurationFromContext(context))
+            val configuration = offered.configurationSettings.configuration as SargaRunConfiguration
+            val binding = checkNotNull(configuration.options.selection().binding)
+            val source = checkNotNull(binding.source)
+            assertTrue(producer.isConfigurationFromContext(configuration, context))
+            val invalid =
+                listOf(
+                    binding.copy(source = null),
+                    binding.copy(source = source.copy(uri = location.uri.resolve("Other.sarga"))),
+                    binding.copy(source = source.copy(range = Range(start + 1, start + 1))),
+                    binding.copy(entry = ":alternate"),
+                    binding.copy(target = "preview"),
+                    binding.copy(role = "server"),
+                )
+            for (pinned in invalid) {
+                configuration.options.bind(pinned)
+                assertFalse(pinned.toString(), producer.isConfigurationFromContext(configuration, context))
+            }
+            configuration.options.entryBinding = null
+            assertFalse(producer.isConfigurationFromContext(configuration, context))
+        }
+
+    fun testSingleAuthoredEntryCanBeUsedFromItsFileEvenWhenTheCaretIsElsewhere() =
+        withSource { file, document, snapshot ->
+            val owner = checkNotNull(snapshot.active)
+            val text = document.text
+            val start = text.indexOfFirst { !it.isWhitespace() }
+            val location = SourceSpan(file.toNioPath().toUri(), 1, Range(start, start), runSourceDigest(text))
+            val run = nativeEntry(owner, location)
+            reply(
+                owner,
+                document,
+                listOf(IntellijContextualAction("game.run", "Run Game", listOf(run), null)),
+                location,
+            )
+            assertEmpty(entries.entries(file, document))
+            awaitEntries(file, document)
+            val editor = checkNotNull(FileEditorManager.getInstance(project).selectedTextEditor)
+            editor.caretModel.moveToOffset(document.getLineStartOffset(document.lineCount - 1))
+            val producer = SargaRunConfigurationProducer()
+            val context = producerContext(file, start, editor)
+            val offer = checkNotNull(producer.createConfigurationFromContext(context))
+            val config = offer.configurationSettings.configuration as SargaRunConfiguration
+            assertEquals(
+                location.range,
+                config.options
+                    .selection()
+                    .binding
+                    ?.source
+                    ?.range,
+            )
+            assertEquals(
+                run.entryId,
+                config.options
+                    .selection()
+                    .binding
+                    ?.entry,
+            )
+            assertTrue(producer.isConfigurationFromContext(config, context))
+        }
+
+    private fun nativeEntry(
+        target: TargetRef,
+        source: SourceSpan,
+        id: String = ":course-play",
+    ) = IntellijActionCandidate("Course", target, null, null, id, null, "client", false, null, null, null, null, source)
 
     private fun producerContext(
         file: VirtualFile,

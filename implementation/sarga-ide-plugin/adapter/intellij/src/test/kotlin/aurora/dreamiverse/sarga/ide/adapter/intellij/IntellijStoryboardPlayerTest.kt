@@ -360,6 +360,76 @@ class IntellijStoryboardPlayerTest : BasePlatformTestCase() {
         }
     }
 
+    fun testClearedShotSelectionContinuesToShowTheCurrentFrame() {
+        val requested = mutableListOf<Long>()
+        val player =
+            player { position ->
+                requested += position
+                IntellijPlaybackFrame(image("frame-$position"), "Verified $position")
+            }
+        try {
+            dispatch()
+            val markers = component<JComboBox<*>>(player)
+            markers.selectedIndex = 1
+            dispatch()
+            markers.selectedIndex = -1
+            dispatch()
+            assertEquals(listOf(8L, 12L), requested)
+            assertEquals("Verified 12", status(player))
+        } finally {
+            player.dispose()
+        }
+    }
+
+    fun testClosingPlaybackCancelsTheHandedOffPositionWithoutRequestingAnotherOne() {
+        val requested = mutableListOf<Long>()
+        var cancelled = false
+        val player =
+            player(native = { position ->
+                requested += position
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled = true
+                }
+            }) { position -> IntellijPlaybackFrame(image("frame-$position"), "Verified $position") }
+        try {
+            dispatch()
+            descendants(player).filterIsInstance<JButton>().single { it.text == "Open in Native Tool" }.doClick(0)
+            dispatch()
+            assertEquals(listOf(8L), requested)
+        } finally {
+            player.dispose()
+            dispatch()
+        }
+        assertTrue(cancelled)
+        assertEquals(listOf(8L), requested)
+    }
+
+    fun testAnUnpublishedTimelineTickReportsItsUnitAndKeepsTheNextFrameSeekable() {
+        val clock = checkNotNull(IntellijPlaybackClock.timeline(24, listOf(8L..9L, 12L..14L)))
+        val published = mutableListOf<Long>()
+        val player =
+            IntellijStoryboardPlayer(clock, 8, "Arrival", emptyList(), { tick ->
+                published += tick
+                IntellijPlaybackFrame(image("tick-$tick"), "Verified $tick")
+            }, null)
+        try {
+            dispatch()
+            val slider = component<JSlider>(player)
+            slider.value = 2
+            dispatch()
+            assertEquals("Ticks 10 unavailable", status(player))
+            assertEquals(listOf(8L), published)
+            slider.value = 4
+            dispatch()
+            assertEquals("Verified 12", status(player))
+            assertEquals(listOf(8L, 12L), published)
+        } finally {
+            player.dispose()
+        }
+    }
+
     private fun player(
         native: (suspend (Long) -> Unit)? = null,
         load: suspend (Long) -> IntellijPlaybackFrame,
