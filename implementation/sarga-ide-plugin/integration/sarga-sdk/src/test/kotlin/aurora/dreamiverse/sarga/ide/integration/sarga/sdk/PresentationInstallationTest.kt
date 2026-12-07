@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
@@ -72,11 +73,59 @@ class PresentationInstallationTest {
         assertThrows<com.fasterxml.jackson.core.JsonProcessingException> { installer().selection(workspace) }
     }
 
+    @Test
+    fun reportsAnUninstalledPresentationWhenTheWorkspaceAndStoreHaveNoSelection() {
+        val result = assertInstanceOf(Result.Failure::class.java, installer().selection(workspace()))
+        assertEquals("PRESENTATION_PIN_NOT_INSTALLED", result.diagnostics.single().code)
+    }
+
+    @Test
+    fun rejectsAnInstalledReleaseWithoutItsPublisherMaterial() {
+        val pin = provision("1.2.0")
+        val release = store().resolve("releases/${pin.version}/${pin.manifestDigest}")
+        val publisher = release.resolve("presentation-publisher.asc")
+        val original = Files.readAllBytes(publisher)
+
+        Files.delete(publisher)
+        assertThrows<IllegalArgumentException> { installer().discover(pin) }
+        Files.write(publisher, original.reversedArray())
+        assertThrows<IllegalArgumentException> { installer().discover(pin) }
+        Files.write(publisher, original)
+        assertEquals(pin, installer().discover(pin).presentationValue().selection)
+    }
+
+    @Test
+    fun rejectsAReceiptThatDoesNotPinTheSignedManifestFiles() {
+        val pin = provision("1.2.0")
+        val release = store().resolve("releases/${pin.version}/${pin.manifestDigest}")
+        val receipt = release.resolve("presentation-install.json")
+        val inventory = sdkIdeJson.readTree(receipt.toFile()) as ObjectNode
+        (inventory.path("files") as ObjectNode).remove("presentation-manifest.sig")
+        write(receipt, inventory)
+
+        val failure = assertThrows<IllegalArgumentException> { installer().discover(pin) }
+        assertEquals("The Presentation inventory has no valid file pin for presentation-manifest.sig.", failure.message)
+    }
+
+    @Test
+    fun rejectsAnOversizedOrLinkedWorkspaceLock() {
+        val pin = provision("1.2.0")
+        val active = store().resolve("active.json")
+        write(active, selection(pin))
+        val workspace = workspace()
+        val lock = Files.createDirectories(Path.of(workspace.root).resolve("gradle")).resolve("presentation.lock.json")
+        Files.writeString(lock, " ".repeat(16_385))
+        assertThrows<IllegalArgumentException> { installer().selection(workspace) }
+        Files.delete(lock)
+        Files.createSymbolicLink(lock, active)
+        assertThrows<IllegalArgumentException> { installer().selection(workspace) }
+    }
+
     private fun workspace(): WorkspaceRef = Files.createDirectory(temp.resolve("workspace")).let {
         WorkspaceRef("course", it.toUri(), 1)
     }
 
-    private fun store(): Path = temp.resolve("presentation")
+    private fun store(): Path = temp.toRealPath().resolve("presentation")
 
     private fun installer(): PresentationInstallation =
         PresentationInstallation(mapOf("SARGA_PRESENTATION_HOME" to store().toString()), temp, "linux-x64")

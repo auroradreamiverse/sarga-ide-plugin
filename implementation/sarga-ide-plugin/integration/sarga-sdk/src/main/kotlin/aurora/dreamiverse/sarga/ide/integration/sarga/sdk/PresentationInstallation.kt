@@ -74,11 +74,14 @@ internal class PresentationInstallation(
         require(manifest.path("schemaVersion").intValue() == 1 && manifest.requiredText("pluginId") == PLUGIN_ID)
         require(manifest.requiredText("kind") == "presentation-bundle" && manifest.requiredText("version") == pin.version)
         require(manifest.requiredText("publisherFingerprint") == receipt.requiredText("publisherFingerprint"))
-        require(manifest.path("javaMajor").intValue() in 21..Runtime.version().feature()) {
-            "The installed Presentation application requires a newer Java runtime."
+        val javaMajor = manifest.path("javaMajor")
+        require(javaMajor.isInt && javaMajor.intValue() in 21..Runtime.version().feature()) {
+            "The Presentation manifest must declare a compatible Java runtime."
         }
         val files = manifest.path("files")
-        require(files.isObject && manifest.path("hosts").path(platform).isObject)
+        require(files.isObject && manifest.path("hosts").path(platform).isObject) {
+            "The Presentation manifest has no application inventory for $platform."
+        }
         val jars = applicationJars(release, files, retained, pin.version)
         val java = Path.of(System.getProperty("java.home"), "bin", if (platform == "windows-x64") "java.exe" else "java")
         require(Files.isRegularFile(java) && Files.isExecutable(java))
@@ -123,7 +126,9 @@ internal class PresentationInstallation(
         environment[name]?.takeIf(String::isNotBlank)?.let(Path::of) ?: fallback
 
     private fun verifyFile(file: Path, pin: JsonNode) {
-        require(pin.isObject && pin.path("size").isIntegralNumber && pin.path("size").canConvertToLong())
+        require(pin.isObject && pin.path("size").isIntegralNumber && pin.path("size").canConvertToLong()) {
+            "The Presentation inventory has no valid file pin for ${file.fileName}."
+        }
         require(Files.isRegularFile(file, NOFOLLOW_LINKS) && file.toRealPath() == file &&
             Files.size(file) == pin.path("size").longValue() && sha256(file) == pin.requiredText("sha256")) {
             "The retained Presentation file differs from its manifest: ${file.fileName}."
