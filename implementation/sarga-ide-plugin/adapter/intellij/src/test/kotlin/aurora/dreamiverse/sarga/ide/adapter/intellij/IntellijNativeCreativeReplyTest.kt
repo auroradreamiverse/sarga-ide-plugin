@@ -801,6 +801,99 @@ internal class IntellijNativeCreativeReplyTest : IntellijNativeReplyTestCase() {
             assertTrue(window.contentManager.contents.none { it.displayName == "Pipeline Evidence" })
         }
 
+    fun testLastPipelineReceiptsWithoutAnOlderProgressSnapshotKeepStageAndDependencyIdentity() =
+        withEvidenceWindow { window ->
+            queueStageGraph()
+            val cook =
+                output.copy(
+                    uri = workspace.root.resolve("products/Course.app"),
+                    receiptId = "beacon-cook",
+                    identity = "cooked-course",
+                )
+            val lineage =
+                listOf(
+                    PipelineReceiptLineage("import", "asset", output, listOf(checkNotNull(input.receiptId))),
+                    PipelineReceiptLineage("cook", "package", cook, listOf(checkNotNull(output.receiptId))),
+                )
+            val final =
+                PipelineRun(
+                    graph,
+                    pipeline,
+                    mapOf("cook" to OperationPhase.COMPLETED),
+                    emptyList(),
+                    emptyList(),
+                    mapOf("import" to listOf(output), "cook" to listOf(cook, output)),
+                    lineage,
+                )
+            nativeExchange("runPipeline") { body ->
+                val request = decode<WorkflowInput<PipelineRequest>>(body)
+                assertEquals(registration, request.input.registration)
+                assertTrue(
+                    requests.progress(
+                        request.progressToken,
+                        SargaProgress("cook", 95, listOf(cook), emptyList(), null, OperationPhase.RUNNING, "cook-op"),
+                    ),
+                )
+                CompletableFuture.completedFuture(reply(final))
+            }
+            select("Open Pipeline Stage Receipt", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(
+                    lineage.map {
+                        "${it.stageId} · ${it.outputId} · ${it.receipt.receiptId} · ${it.receipt.identity}"
+                    },
+                    labels,
+                )
+                labels.last()
+            }
+            withReview(
+                { Messages.YES },
+            ) { interact { creative.contextual(IntellijCreativeAction.PIPELINE_RUN, pipelineChoice()) } }
+            val shown = evidenceText(window, "Pipeline Evidence")
+            val count = shown.lines().count { it.endsWith(" · ${output.uri}") }
+            assertEquals(1, count)
+            assertTrue(shown.contains("cook · package · ${cook.receiptId}"))
+            assertTrue(shown.contains("Input receipt · ${output.receiptId}"))
+        }
+
+    fun testPipelineProgressStagesKeepTheirLastWarningsWhenTheSdkRejectsTheOperation() =
+        withEvidenceWindow { window ->
+            queueStageGraph()
+            val warning = issue("INPUT_FROM_BUILD", "Reused the retained mesh.")
+            val partial = PipelineRun(graph, pipeline, emptyMap(), emptyList(), listOf(warning))
+            val failure = issue("COOK_FAILED", "Review the output configuration.")
+            nativeExchange("runPipeline") { body ->
+                val request = decode<WorkflowInput<PipelineRequest>>(body)
+                assertTrue(
+                    requests.progress(
+                        request.progressToken,
+                        SargaProgress(
+                            "cook",
+                            null,
+                            emptyList(),
+                            emptyList(),
+                            wireJson.toJsonTree(partial),
+                            OperationPhase.RUNNING,
+                            "cook-op",
+                        ),
+                    ),
+                )
+                CompletableFuture.completedFuture(reply(null, listOf(failure), OperationPhase.FAILED))
+            }
+            val failed =
+                withReview({ Messages.YES }) {
+                    interact {
+                        runCatching {
+                            creative.contextual(
+                                IntellijCreativeAction.PIPELINE_RUN,
+                                pipelineChoice(),
+                            )
+                        }.exceptionOrNull()
+                    }
+                }
+            assertEquals(failure.description(), failed?.message)
+            assertTrue(evidenceText(window, "Pipeline Evidence").contains(warning.message))
+        }
+
     fun testPlanAndJvmProjectionChoicesReflectEachPublishedReceiptFormat() =
         withEvidenceWindow { window ->
             val known =

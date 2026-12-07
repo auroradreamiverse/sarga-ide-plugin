@@ -579,6 +579,37 @@ internal class IntellijPipelineGraphReviewReplyTest : IntellijNativeReplyTestCas
         }
     }
 
+    fun testStageResultsActionCannotUseAnUnboundCandidateAfterTheExactStageWasSelected() =
+        withEvidenceWindow { window ->
+            graphReply(request, graph)
+            assertNull(run(IntellijCreativeAction.PIPELINE_VIEW, request))
+            val candidate = choice(request).copy(workflow = null)
+            nativeReply(
+                "actionContext",
+                IntellijActionContext(
+                    IntellijActionScope(workspace, null, null, target.module, target),
+                    listOf(IntellijContextualAction("pipeline.results", "Open Stage Results", listOf(candidate), null)),
+                ),
+            ) {
+                val subject = IntellijWorkflowSelection(pipeline = IntellijPipelineSelection(request, graph))
+                assertEquals(
+                    IntellijActionSelection(IntellijActionSubject(workflow = subject), workspace),
+                    decode<IntellijActionSelection>(it),
+                )
+            }
+            select("Actions for ${stage.label}") { labels -> labels.single() }
+            val rejected = CompletableDeferred<String>()
+            withReview({ message ->
+                rejected.complete(message)
+                Messages.OK
+            }) {
+                button(window, "Stage Actions").doClick(0)
+                val note = interact { withTimeout(8_000) { rejected.await() } }
+                assertEquals("Required value was null.", note)
+            }
+            assertEquals(stage.label, window.contentManager.selectedContent?.displayName)
+        }
+
     private fun button(
         window: ToolWindow,
         label: String,

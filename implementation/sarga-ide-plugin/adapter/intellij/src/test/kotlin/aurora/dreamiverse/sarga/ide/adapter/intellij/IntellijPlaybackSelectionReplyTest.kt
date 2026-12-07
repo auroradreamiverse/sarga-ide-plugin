@@ -247,6 +247,40 @@ internal class IntellijPlaybackSelectionReplyTest : IntellijNativeReplyTestCase(
             assertEquals("plate.png", root.firstChild.toString())
         }
 
+    fun testLegacyStoryboardWithNoOptionalMediaStillShowsTheSelectedShotAndWholeBoard() =
+        withEvidenceWindow { window ->
+            val raw =
+                wireJson.toJsonTree(catalogue).asJsonObject.apply {
+                    remove("diagnostics")
+                    getAsJsonArray("shots").single().asJsonObject.apply {
+                        remove("media")
+                        remove("resolvedCues")
+                    }
+                }
+            val older = decode<StoryboardView>(raw)
+            val selected = older.shots.single()
+            interact { controls.open(older, selected, chooseMedia = false) }
+            val shotNote = evidenceText(window, selected.title)
+            assertTrue(shotNote.contains("Shot · ${selected.id}"))
+            assertTrue(shotNote.contains(older.revision))
+            assertFalse(shotNote.contains("tick"))
+            interact { controls.open(older, null, chooseMedia = false) }
+            val boardNote = evidenceText(window, older.title)
+            assertTrue(boardNote.contains("No current playable media was published"))
+            assertFalse(boardNote.contains("voice-track"))
+        }
+
+    fun testSavedFrameBundleWithoutLegacyMetadataKeepsTheOriginalReceiptAndNeverGuessesAPass() =
+        withEvidenceWindow { window ->
+            val (board, selected) = withMedia(animatic)
+            val raw = wireJson.toJsonTree(playable).asJsonObject.apply { remove("metadata") }
+            nativeReply("preview", raw) { assertEquals(animatic, decode<MediaRequest>(it).source) }
+            interact { controls.open(board, selected, chooseMedia = true) }
+            val shown = evidenceText(window, selected.title)
+            assertTrue(shown.contains("The saved preview has no verified frame interval."))
+            assertTrue(shown.contains(checkNotNull(animatic.receiptId)))
+        }
+
     private fun withMedia(vararg refs: ArtefactRef): Pair<StoryboardView, StoryboardShot> {
         val entry =
             shot.copy(

@@ -280,6 +280,36 @@ internal class IntellijVersionedEditReviewTest : IntellijSdkPlatformTestCase() {
             assertOriginals(first, second)
         }
 
+    fun testVersionedPlanRejectsAnOpenUnrelatedFileWithoutChangingTheSargaDocument() =
+        withEditReview { review, first, second ->
+            val selected = first.file.toNioPath().resolveSibling("DesignNotes.txt")
+            val file = checkNotNull(VfsUtil.findFile(Files.writeString(selected, first.original), true))
+            val manager = FileEditorManager.getInstance(project)
+            try {
+                checkNotNull(manager.openTextEditor(OpenFileDescriptor(project, file, 0), true))
+                val plain = VersionedTextDocumentIdentifier(selected.toUri().toString(), first.version)
+                val offered = plan(first.change(), IntellijDocumentEdit(plain, listOf(replaceName("rename"))))
+                expectFailure(STALE_SARGA_EDIT) { review.plan(offered) }
+                assertOriginals(first, second)
+                assertEquals(first.original, Files.readString(selected))
+            } finally {
+                manager.closeFile(file)
+                Files.delete(selected)
+            }
+        }
+
+    fun testReviewedPlanThenChangedReadOnlyStatePreventsEveryWrite() =
+        withEditReview { review, first, second ->
+            val reviewed = interact { review.plan(plan(first.change(), second.change())) }
+            WriteCommandAction.runWriteCommandAction(project) { second.document.setReadOnly(true) }
+            try {
+                expectFailure(STALE_SARGA_EDIT) { review.apply(reviewed, "Rename") {} }
+                assertOriginals(first, second)
+            } finally {
+                WriteCommandAction.runWriteCommandAction(project) { second.document.setReadOnly(false) }
+            }
+        }
+
     private fun opened(path: Path): Editable {
         val file = checkNotNull(VfsUtil.findFile(Files.writeString(path, "val beacon = 1\n"), true))
         val editor =

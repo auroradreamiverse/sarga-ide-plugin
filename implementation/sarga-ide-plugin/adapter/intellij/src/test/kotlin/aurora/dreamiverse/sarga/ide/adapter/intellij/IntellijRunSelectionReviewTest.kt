@@ -190,6 +190,39 @@ internal class IntellijRunSelectionReviewTest : IntellijSdkPlatformTestCase() {
         }
     }
 
+    fun testLegacyRunWithADismissedRoleDoesNotShowTheLaunchApproval() {
+        val prior = TestDialogManager.setTestDialog { error("Dismissed role prompted for approval: $it") }
+        try {
+            val questions = mutableListOf<String>()
+            withInput({ message ->
+                questions.add(message)
+                null
+            }) {
+                assertNull(interact { selection.launch(target, destination) })
+            }
+            assertEquals(listOf("Role to launch"), questions)
+        } finally {
+            TestDialogManager.setTestDialog(prior)
+        }
+    }
+
+    fun testLegacyRunRightAfterFreeTextRoleCanStillDeclineTheExactLocalRequest() {
+        val inputs = mutableListOf<String>()
+        withInput({ question ->
+            inputs.add(question)
+            "  editor  "
+        }) {
+            withReview(Messages.NO) { prompt ->
+                assertTrue(prompt.contains("editor"))
+                assertTrue(prompt.contains(destination.id))
+                assertFalse(prompt.contains(receipt.identity))
+            }.use {
+                assertNull(interact { selection.launch(target, destination) })
+            }
+        }
+        assertEquals(listOf("Role to launch"), inputs)
+    }
+
     fun testDeclinedLaunchReviewReturnsNoRequest() {
         withReview(Messages.NO) { prompt ->
             assertTrue(prompt.lines().containsAll(listOf(destination.id, "client", ":course-menu", receipt.identity)))

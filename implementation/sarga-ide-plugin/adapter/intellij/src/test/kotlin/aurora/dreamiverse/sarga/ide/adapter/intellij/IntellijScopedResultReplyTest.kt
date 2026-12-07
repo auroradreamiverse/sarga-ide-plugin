@@ -719,6 +719,45 @@ internal class IntellijScopedResultReplyTest : IntellijNativeReplyTestCase() {
             assertTrue(evidenceText(window, "Saved Artefact").contains("recorded-matrix"))
         }
 
+    fun testLegacyResultCanListItsPinnedInputWithoutSubstitutingANewReceiptForTheParent() =
+        withEvidenceWindow { window ->
+            val dependency = row("retained-mesh")
+            val parent =
+                receipt.copy(
+                    ref = receipt.ref.copy(receiptId = null, identity = "legacy-package"),
+                    dependencyReceiptIds = listOf(checkNotNull(dependency.ref.receiptId)),
+                )
+            reopen(parent)
+            context(parent.ref)
+            select("Sarga Result Actions") { labels ->
+                assertEquals(listOf("Open Related Input"), labels)
+                labels.single()
+            }
+            page(null, listOf(dependency), null)
+            present(window, parent)
+            click(window, IntellijResultCommand.ACTIONS)
+            await("legacy package inputs") { window.title() == "Inputs for legacy-package" }
+            assertEquals(listOf(dependency.ref), displayed(window))
+        }
+
+    fun testResultActionWithoutAnExactCandidateNeverUsesANewCandidateThatAppearsAfterSelection() =
+        withEvidenceWindow { window ->
+            val action = IntellijContextualAction("results.inspect", "Inspect", emptyList(), null)
+            reopen(receipt)
+            context(receipt.ref, listOf(action))
+            context(receipt.ref, listOf(action.copy(candidates = listOf(candidate(receipt.ref)))))
+            select("Sarga Result Actions") { labels ->
+                assertEquals(listOf("Inspect"), labels)
+                labels.single()
+            }
+            present(window, receipt)
+            assertEquals(
+                "The saved result action changed. Open Results again.",
+                clickMessage(window, IntellijResultCommand.ACTIONS),
+            )
+            assertEquals("Retained Package", window.title())
+        }
+
     private fun row(
         id: String,
         owner: TargetRef = target,

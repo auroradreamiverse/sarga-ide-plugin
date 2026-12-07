@@ -467,6 +467,85 @@ internal class IntellijDebuggerTransportTest : IntellijSdkPlatformTestCase() {
     fun testMissingNativeBreakpointBindingDoesNotPreventLaterExactRegistration() =
         verifyBreakpointRecovery("unreported-breakpoint")
 
+    fun testPackagedDebuggerRejectsAnUnapprovedAttachWithoutKeepingTheOwnedSession() =
+        withDebugger { fixture ->
+            val selection =
+                aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest(
+                    fixture.run,
+                    null,
+                    fixture.run.build.identity,
+                    aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant(
+                        fixture.target.workspace,
+                        "debug.attach",
+                        false,
+                        fixture.target.graphFingerprint,
+                        "declined",
+                    ),
+                )
+            val session =
+                openPackaged(fixture) {
+                    SargaDebugProcess.start(project, fixture.target, selection)
+                }
+            await("the native adapter to reject the unapproved attach") {
+                consoleText(session).contains("Approve the exact run, build and debugger context.")
+            }
+            await("the unapproved attach to close") { !isActive(session) }
+        }
+
+    fun testPackagedDebuggerAdoptionRejectsAConfigurationWithoutAStoppedThread() =
+        withDebugger { fixture ->
+            val target = fixture.target
+            val stopped =
+                aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot(
+                    fixture.run,
+                    "paused",
+                    1,
+                    aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet(
+                        emptySet(),
+                        emptyMap(),
+                        "registered",
+                    ),
+                    emptyList(),
+                    emptyList(),
+                    emptyList(),
+                    emptyList(),
+                    "recorded-debug-session",
+                )
+            val request =
+                aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionAdoption(
+                    stopped,
+                    aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant(
+                        target.workspace,
+                        "debug.launch",
+                        true,
+                        target.graphFingerprint,
+                        "reviewed",
+                    ),
+                )
+            val session =
+                openPackaged(fixture) {
+                    SargaDebugProcess.launch(project, target, request)
+                }
+            await("the native adapter to reject the missing configuration stop") {
+                consoleText(session).contains("Select the approved configuration stop.")
+            }
+            await("the rejected adoption to close") { !isActive(session) }
+        }
+
+    private suspend fun openPackaged(
+        fixture: DebuggerFixture,
+        start: suspend () -> Unit,
+    ): XDebugSession =
+        withContext(Dispatchers.EDT) {
+            val manager = XDebuggerManager.getInstance(project)
+            val before = manager.debugSessions.toSet()
+            start()
+            val session = manager.debugSessions.single { it !in before }
+            fixture.session = session
+            (session as XDebugSessionImpl).runWhenTabReady { fixture.tab = it }
+            session
+        }
+
     private fun verifyBreakpointRecovery(scenario: String) =
         withDebugger(scenario) { fixture ->
             val manager = XDebuggerManager.getInstance(project).breakpointManager

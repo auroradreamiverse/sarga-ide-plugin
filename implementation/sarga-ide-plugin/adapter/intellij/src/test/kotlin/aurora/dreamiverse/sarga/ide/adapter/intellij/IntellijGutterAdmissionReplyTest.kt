@@ -589,6 +589,30 @@ internal class IntellijGutterAdmissionReplyTest : IntellijNativeReplyTestCase() 
             assertFalse(selection.debugEligible)
         }
 
+    fun testSameLinePlanAndGameEntriesRemainAmbiguousToTheNativeRunConfigurationProducer() =
+        withSource { file, document, snapshot ->
+            val owner = checkNotNull(snapshot.active)
+            val start = document.text.indexOfFirst { !it.isWhitespace() }
+            val pin = SourceSpan(file.toNioPath().toUri(), 1, Range(start, start), runSourceDigest(document.text))
+            val plan = nativeEntry(owner, pin, ":preview-model")
+            val game = nativeEntry(owner, pin, ":course-play")
+            reply(
+                owner,
+                document,
+                listOf(
+                    IntellijContextualAction("source.build-run-entry", "Run Plan", listOf(plan), null),
+                    IntellijContextualAction("game.run", "Run Game", listOf(game), null),
+                ),
+                pin,
+            )
+            assertEmpty(entries.entries(file, document))
+            assertEquals(setOf(plan.entryId, game.entryId), awaitEntries(file, document).map { it.entry.entry }.toSet())
+            val editor = checkNotNull(FileEditorManager.getInstance(project).selectedTextEditor)
+            editor.caretModel.moveToOffset(start)
+            val producer = SargaRunConfigurationProducer()
+            assertNull(producer.createConfigurationFromContext(producerContext(file, start, editor)))
+        }
+
     private fun nativeEntry(
         target: TargetRef,
         source: SourceSpan,

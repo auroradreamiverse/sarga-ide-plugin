@@ -388,6 +388,53 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
             }
         }
 
+    fun testInventoryPopupActsOnTheClickedSectionInsteadOfThePreviouslySelectedTarget() =
+        withInventory { fixture ->
+            val root = fixture.awaitProject()
+            val target = fixture.targetNode(root)
+            val section = fixture.section(target, IntellijInventorySection.STORYBOARDS)
+            val tree = fixture.tree
+            tree.setSize(650, 400)
+            tree.expandPath(TreePath(target.path))
+            tree.selectionPath = TreePath(target.path)
+            val row = checkNotNull(tree.getPathBounds(TreePath(section.path)))
+            val nativePopupHandlers = tree.mouseListeners.filterIsInstance<com.intellij.ui.PopupHandler>()
+            // Keep the headless tree selection path while omitting the popup window itself.
+            nativePopupHandlers.forEach(tree::removeMouseListener)
+            try {
+                val click =
+                    java.awt.event.MouseEvent(
+                        tree,
+                        java.awt.event.MouseEvent.MOUSE_RELEASED,
+                        1L,
+                        0,
+                        row.x + 1,
+                        row.y + 1,
+                        1,
+                        true,
+                        java.awt.event.MouseEvent.BUTTON3,
+                    )
+                tree.dispatchEvent(click)
+                assertEquals(section.selection(), selection(tree))
+                val blank =
+                    java.awt.event.MouseEvent(
+                        tree,
+                        java.awt.event.MouseEvent.MOUSE_RELEASED,
+                        2L,
+                        0,
+                        row.x + 1,
+                        tree.height - 1,
+                        1,
+                        true,
+                        java.awt.event.MouseEvent.BUTTON3,
+                    )
+                tree.dispatchEvent(blank)
+                assertNull(selection(tree))
+            } finally {
+                nativePopupHandlers.forEach(tree::addMouseListener)
+            }
+        }
+
     private fun withInventory(check: (InventoryFixture) -> Unit) {
         val root = Files.createTempDirectory("sarga-inventory-").toRealPath()
         val fixture = InventoryFixture(root)

@@ -258,6 +258,141 @@ internal class IntellijWorkflowIngressReplyTest : IntellijNativeReplyTestCase() 
             }
         }
 
+    fun testRegisteredImportReopensTheClickedDirectoryAndSelectsTheReportedActiveTarget() =
+        withProject(needsImport = true) { fixture ->
+            val owner = fixture.target.workspace
+            nativeRead(
+                "openProject",
+                fixture.snapshot,
+            ) { assertEquals(OpenProject(owner.root), decode<OpenProject>(it)) }
+            val selected = CompletableDeferred<TargetRef>()
+            nativeRead("selectTarget", fixture.snapshot.targets.single()) { selected.complete(decode<TargetRef>(it)) }
+            fixture.fire("Sarga.ImportProject")
+            assertEquals(fixture.target, interact { withTimeout(8_000) { selected.await() } })
+            interact {
+                withTimeout(8_000) {
+                    val adapter = project.service<IntellijAdapter>()
+                    while (adapter.projectFor(fixture.file)?.needsImport == true) delay(15)
+                }
+            }
+            assertEquals(fixture.snapshot, project.service<IntellijAdapter>().projectFor(fixture.file)?.project)
+        }
+
+    fun testRegisteredImportKeepsTheDiscoveredProjectWhenItsTargetPickerIsDismissed() =
+        withProject(needsImport = true) { fixture ->
+            val owner = fixture.target.workspace
+            val noSelection = fixture.snapshot.copy(active = null)
+            nativeRead("openProject", noSelection) { assertEquals(OpenProject(owner.root), decode<OpenProject>(it)) }
+            val dismissed = CompletableDeferred<Unit>()
+            select("Sarga Target", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(listOf(":course · course · sdk"), labels)
+                dismissed.complete(Unit)
+                labels.single()
+            }
+            fixture.fire("Sarga.ImportProject")
+            interact { withTimeout(8_000) { dismissed.await() } }
+            UIUtil.dispatchAllInvocationEvents()
+            assertEquals(noSelection, project.service<IntellijAdapter>().projectFor(fixture.file)?.project)
+        }
+
+    fun testRegisteredNewSubmoduleRequestsOnlyStartersForItsOwnerAndPreservesTheProjectOnDismissal() =
+        withProject { fixture ->
+            val owner = fixture.target.workspace
+            val dismissed = CompletableDeferred<Unit>()
+            val starter =
+                aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter(
+                    "empty",
+                    1,
+                    "installed",
+                    "preserve",
+                    listOf(":course"),
+                    emptyList(),
+                    emptyList(),
+                )
+            nativeRead("projectStarters", listOf(starter)) {
+                val query = decode<aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery>(it)
+                assertEquals(owner, query.workspace)
+                assertEquals(owner.root, query.parent)
+                assertEquals("submodule", query.kind)
+                assertEquals(fixture.target.sdk, query.sdk)
+                assertEquals(fixture.target.dialect, query.dialect)
+            }
+            select("Sarga Starter", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(listOf("Empty submodule"), labels)
+                dismissed.complete(Unit)
+                labels.single()
+            }
+            fixture.fire("Sarga.NewSubmodule")
+            interact { withTimeout(8_000) { dismissed.await() } }
+            Files.list(fixture.file.toNioPath()).use { assertEquals(0L, it.count()) }
+        }
+
+    fun testContextualRunResultsKeepsItsRetainedClientBuildAndNeverOpensTheActiveTargetInventory() =
+        withProject { fixture ->
+            withEvidenceWindow { window ->
+                val owner = fixture.target.workspace
+                val build =
+                    ArtefactRef(
+                        owner.root.resolve("retained/Course.app"),
+                        "unreal.game.archive",
+                        "course-build",
+                        fixture.target,
+                        null,
+                        null,
+                        "course-package",
+                    )
+                val run =
+                    aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef(
+                        "saved-course",
+                        build,
+                        "desktop-packaged",
+                        "client",
+                        "37",
+                    )
+                val result =
+                    IntellijContextRunResults(
+                        null,
+                        aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase.COMPLETED,
+                        listOf(build),
+                        emptyList(),
+                        emptyList(),
+                        false,
+                    )
+                val workflow =
+                    decode<IntellijWorkflowChoice>(
+                        wireJson.toJsonTree(
+                            mapOf(
+                                "run" to run,
+                                "runResults" to result,
+                            ),
+                        ),
+                    )
+                val choice =
+                    IntellijActionCandidate(
+                        "Run Results",
+                        fixture.target,
+                        null,
+                        null,
+                        null,
+                        null,
+                        run.role,
+                        false,
+                        null,
+                        null,
+                        null,
+                        workflow,
+                        null,
+                    )
+                val node = IntellijInventoryNode(owner.id, fixture.snapshot, target = fixture.target)
+                val scope = IntellijActionScope(owner, owner.root, null, fixture.target.module, fixture.target)
+                val anchor = IntellijActionAnchor(fixture.file, node, owner)
+                interact { SargaWorkflowAction.dispatchContextual(project, anchor, "run.results", scope, choice) }
+                val report = evidenceText(window, "Sarga Run Results · client")
+                assertTrue(report.contains("saved-course · client · desktop-packaged"))
+                assertTrue(report.contains("Status · completed"))
+            }
+        }
+
     private fun awaitTab(
         window: ToolWindow,
         title: String,

@@ -369,6 +369,84 @@ internal class IntellijMenuReviewReplyTest : IntellijNativeReplyTestCase() {
         }
     }
 
+    fun testSavedPipelineDefinitionMenuPreservesTheDigestAndFiltersUnknownSdkActions() {
+        val content = "schema: sarga.pipeline/v1\nid: arrival\n"
+        withMenuFile("arrival.yaml", content) { file ->
+            val expected =
+                aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceSelection(
+                    file.toNioPath().toUri(),
+                    runSourceDigest(content),
+                )
+            val inspect = IntellijContextualAction("pipeline.open-definition", "Open definition", emptyList(), null)
+            val unsupported = inspect.copy(id = "pipeline.legacy-private", label = "Legacy private action")
+            nativeReply("actionContext", IntellijActionContext(scope, listOf(unsupported, inspect))) {
+                val selection = decode<IntellijActionSelection>(it)
+                assertEquals(expected, selection.subject.workflow?.pipelineSource)
+                assertNull(selection.workspace)
+            }
+            select("Saved Pipeline Definition", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(listOf(inspect.label), labels)
+                labels.single()
+            }
+            interact { controls.definition(file) }
+            assertEquals(content, Files.readString(file.toNioPath()))
+        }
+    }
+
+    fun testSavedPipelineDefinitionMenuCannotDispatchAfterItsEditorBufferChanges() {
+        val content = "schema: sarga.pipeline/v1\nid: arrival\n"
+        withMenuFile("arrival.yaml", content) { file ->
+            val docs =
+                com.intellij.openapi.fileEditor.FileDocumentManager
+                    .getInstance()
+            val document = checkNotNull(docs.getDocument(file))
+            val selected = IntellijContextualAction("pipeline.open-definition", "Open definition", emptyList(), null)
+            nativeReply("actionContext", IntellijActionContext(scope, listOf(selected)))
+            select("Saved Pipeline Definition") { labels ->
+                WriteCommandAction.runWriteCommandAction(project) { document.insertString(0, "# changed\n") }
+                labels.single()
+            }
+            val error = interact { runCatching { controls.definition(file) }.exceptionOrNull() }
+            assertEquals("The Sarga selection changed. Open the menu again.", error?.message)
+            assertTrue(document.text.startsWith("# changed\n"))
+            assertEquals(content, Files.readString(file.toNioPath()))
+            WriteCommandAction.runWriteCommandAction(project) { document.setText(content) }
+        }
+    }
+
+    fun testRemovedSelectedResourceCannotInvokeAnAlreadyCachedContextAction() =
+        withMenuFile("Course.sarga", "val arrival = 8") { file ->
+            val resource = IntellijActionAnchor(file, node, workspace)
+            val ready = IntellijActionContext(scope, listOf(action))
+            answer(scope, listOf(action))
+            controls.cached(resource)
+            interact {
+                withTimeout(8_000) {
+                    while (controls.cached(resource) != IntellijMenuState.Ready(ready)) delay(20)
+                }
+            }
+            WriteCommandAction.runWriteCommandAction(project) { file.delete(this) }
+            val failure = interact { runCatching { controls.invoke(resource, action.id) }.exceptionOrNull() }
+            assertEquals("The Sarga selection changed. Open the menu again.", failure?.message)
+        }
+
+    private fun withMenuFile(
+        name: String,
+        text: String,
+        exercise: (com.intellij.openapi.vfs.VirtualFile) -> Unit,
+    ) {
+        val root = Files.createTempDirectory("sarga-menu-resources-").toRealPath()
+        val path = Files.writeString(root.resolve(name), text)
+        try {
+            com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
+                .allowRootAccess(testRootDisposable, root.toString())
+            exercise(checkNotNull(VfsUtil.findFile(path, true)))
+        } finally {
+            Files.deleteIfExists(path)
+            Files.delete(root)
+        }
+    }
+
     private fun popup(selection: IntellijInventoryNode = node): AnActionEvent =
         menuEvent(
             SimpleDataContext

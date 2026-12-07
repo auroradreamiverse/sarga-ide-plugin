@@ -29,6 +29,7 @@ import com.intellij.execution.filters.TextConsoleBuilderFactory
 import com.intellij.execution.impl.ConsoleViewImpl
 import com.intellij.execution.impl.EditorHyperlinkSupport
 import com.intellij.execution.ui.RunContentDescriptor
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
@@ -860,6 +861,254 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
         }) {
             runResultLink(console, run)
             interact(10_000) { withTimeout(8_000) { diagnostic.await() } }
+        }
+    }
+
+    fun testStandaloneBuildUsesExplicitLegacyCompileWhenTheSdkPublishesNoNativeAction() {
+        val consoles = capture()
+        currentProject()
+        nativeRead("buildActions", emptyList<BuildAction>()) { assertEquals(target, decode<TargetRef>(it)) }
+        val prompts = mutableListOf<String>()
+        val restored =
+            com.intellij.openapi.ui.TestDialogManager.setTestInputDialog { prompt ->
+                assertTrue(prompt.contains("SDK compile"))
+                "compile"
+            }
+        try {
+            nativeExchange("build") {
+                val request = decode<WorkflowInput<BuildRequest>>(it).input
+                assertNull(request.declaredAction)
+                assertEquals("compile", request.action)
+                assertEquals("jvm", request.platform)
+                assertEquals(target, request.target)
+                CompletableFuture.completedFuture(reply(BuildOutput(request, null, emptyList(), false, emptyList())))
+            }
+            withReview({ note ->
+                prompts.add(note)
+                Messages.YES
+            }) { interact { controls.build(null) } }
+            assertTrue(
+                consoleText(
+                    consoles.single(),
+                ).contains("Build output without a launch entry · completed · client · compile"),
+            )
+            assertTrue(prompts.single().contains("jvm · any"))
+        } finally {
+            com.intellij.openapi.ui.TestDialogManager
+                .setTestInputDialog(restored)
+        }
+    }
+
+    fun testCompatibilityDestinationCannotBeCopiedIntoANativeBuildOnlyRequest() {
+        val consoles = capture()
+        nativeExchange("build") {
+            val request = decode<WorkflowInput<BuildRequest>>(it).input
+            assertEquals(build, request.declaredAction)
+            assertNull(request.destinationId)
+            CompletableFuture.completedFuture(reply(BuildOutput(request, null, emptyList(), false, emptyList())))
+        }
+        val local = destination.copy(id = "local-desktop", kind = "local")
+        withReview({ note ->
+            assertFalse(note.contains("Destination · local-desktop"))
+            Messages.YES
+        }) { invoke(IntellijExecutionAction.PACKAGE_GAME, candidate.copy(destination = local)) }
+        assertTrue(consoleText(consoles.single()).contains(build.id))
+    }
+
+    fun testReviewedBuildPrintsEachReceiptOnceWhenProgressAndCompletionRepeatIt() {
+        val consoles = capture()
+        nativeExchange("build") {
+            val command = decode<WorkflowInput<BuildRequest>>(it)
+            val requested = command.input
+            assertEquals(build, requested.declaredAction)
+            val repeated =
+                SargaProgress(
+                    "build-output",
+                    90,
+                    listOf(receipt, receipt),
+                    emptyList(),
+                    null,
+                    OperationPhase.REUSED,
+                    "receipt-progress",
+                )
+            assertTrue(requests.progress(command.progressToken, repeated))
+            CompletableFuture.completedFuture(
+                reply(BuildOutput(requested, null, listOf(receipt, receipt), true, emptyList())),
+            )
+        }
+        withReview({ Messages.YES }) { invoke(IntellijExecutionAction.PACKAGE_GAME) }
+        val text = consoleText(consoles.single())
+        assertEquals(1, text.lines().count { it.endsWith(receipt.uri.toString()) })
+        assertTrue(text.contains("Build reused · 90%"))
+        assertTrue(text.contains("Build output without a launch entry · reused"))
+    }
+
+    fun testStopBeforeStartPassesTheExactReviewedSdkSnapshotToThePackagedDebugger() =
+        withLocalDebugRequest { request, localRun ->
+            val owner = request.launch.target
+            val invalidStop =
+                aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot(
+                    localRun,
+                    "running",
+                    1,
+                    caps,
+                    emptyList(),
+                    emptyList(),
+                    emptyList(),
+                    emptyList(),
+                    "invalid-stop",
+                )
+            nativeReply("launchDebug", invalidStop) { body ->
+                val input = body.asJsonObject.getAsJsonObject("input")
+                val reviewed = decode<BuildRunRequest>(input.get("request"))
+                assertEquals(request.build, reviewed.build)
+                assertEquals(request.launch, reviewed.launch)
+                assertEquals("debug.launch", reviewed.debugGrant?.action)
+                assertEquals(localRun.role, input.get("role").asString)
+            }
+            val session = openReviewedDebug(request, DebugStartup.STOP_BEFORE_START)
+            assertTrue(controls.activeRuns(owner).contains(localRun))
+            awaitDebugDiagnostic(session, "Select the approved configuration stop.")
+        }
+
+    fun testAttachAfterStartUsesOnlyTheRequestedRoleFromTheAdmittedSdkOperation() =
+        withLocalDebugRequest { request, localRun ->
+            val owner = request.launch.target
+            val other = localRun.copy(id = "sibling", role = "server")
+            val reviewed =
+                localRun.copy(
+                    processId = "",
+                    sdkReview =
+                        aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunReview(
+                            "headless-fixture",
+                            "generation",
+                            "sdk",
+                            owner.graphFingerprint,
+                            "build",
+                            "review",
+                            localRun.build.identity,
+                        ),
+                )
+            nativeExchange("buildAndRun") { body ->
+                val operation = decode<WorkflowInput<BuildRunRequest>>(body)
+                assertEquals(request.launch, operation.input.launch)
+                assertEquals("debug.attach", operation.input.debugGrant?.action)
+                val ready = session(operation.input, listOf(other, reviewed))
+                assertTrue(
+                    requests.progress(
+                        operation.progressToken,
+                        SargaProgress(
+                            "ready",
+                            100,
+                            emptyList(),
+                            emptyList(),
+                            wireJson.toJsonTree(ready),
+                            OperationPhase.RUNNING,
+                            "debug-ready",
+                        ),
+                    ),
+                )
+                CompletableFuture.completedFuture(reply(ready.copy(phase = OperationPhase.COMPLETED)))
+            }
+            val session = openReviewedDebug(request, DebugStartup.ATTACH_AFTER_START)
+            assertTrue(session.sessionName.contains("client"))
+            assertFalse(session.sessionName.contains("server"))
+            awaitDebugDiagnostic(session, "Approve the exact run, build and debugger context.")
+        }
+
+    private fun withLocalDebugRequest(exercise: (BuildRunRequest, RunRef) -> Unit) {
+        val consoles = capture()
+        val scratch =
+            java.nio.file.Files
+                .createTempDirectory("sarga-intellij-debug-review-")
+                .toRealPath()
+        val manager =
+            com.intellij.xdebugger.XDebuggerManager
+                .getInstance(project)
+        val before = manager.debugSessions.toSet()
+        try {
+            val owner = target.copy(workspace = workspace.copy(root = scratch.toUri()))
+            val saved = receipt.copy(uri = scratch.resolve("Course.app").toUri(), target = owner)
+            val access =
+                IntellijPreparedEntry(
+                    owner,
+                    build,
+                    destination,
+                    IntellijRunSelection.LaunchInputs("client", ":course-play"),
+                )
+            val request =
+                withReview({ Messages.YES }) {
+                    checkNotNull(interact { IntellijRunSelection(requests).reviewEntry(access, emptyList()) })
+                }
+            exercise(request, run.copy(build = saved))
+        } finally {
+            manager.debugSessions.filter { it !in before }.forEach { it.stop() }
+            consoles.forEach(Disposer::dispose)
+            java.nio.file.Files
+                .delete(scratch)
+        }
+    }
+
+    private fun openReviewedDebug(
+        request: BuildRunRequest,
+        mode: DebugStartup,
+    ): com.intellij.xdebugger.XDebugSession {
+        val manager =
+            com.intellij.xdebugger.XDebuggerManager
+                .getInstance(project)
+        val before = manager.debugSessions.toSet()
+        return withReview({ Messages.YES }) {
+            interact(18_000) {
+                val started = controls.debugEntry(request, mode) {}
+                assertTrue(started)
+                manager.debugSessions.single { it !in before }
+            }
+        }
+    }
+
+    private fun awaitDebugDiagnostic(
+        session: com.intellij.xdebugger.XDebugSession,
+        diagnostic: String,
+    ) {
+        val manager =
+            com.intellij.xdebugger.XDebuggerManager
+                .getInstance(project)
+        val native = session as com.intellij.xdebugger.impl.XDebugSessionImpl
+        var tab: com.intellij.xdebugger.impl.ui.XDebugSessionTab? = null
+        native.runWhenTabReady { tab = it }
+        try {
+            interact(20_000) {
+                withTimeout(15_000) {
+                    var complete = false
+                    while (!complete) {
+                        complete =
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.EDT) {
+                                val console = session.consoleView as ConsoleViewImpl
+                                console.flushDeferredText()
+                                console.editor
+                                    ?.document
+                                    ?.text
+                                    .orEmpty()
+                                    .contains(diagnostic) &&
+                                    session !in manager.debugSessions
+                            }
+                        if (!complete) kotlinx.coroutines.delay(20)
+                    }
+                }
+            }
+        } finally {
+            tab?.let { current ->
+                val executor =
+                    com.intellij.execution.executors.DefaultDebugExecutor
+                        .getDebugExecutorInstance()
+                val contents =
+                    com.intellij.execution.ui.RunContentManager
+                        .getInstance(project)
+                val removed = current.runContentDescriptor?.let { contents.removeRunContent(executor, it) }
+                if (removed != true) Disposer.dispose(current)
+            }
+            val console = session.consoleView as? ConsoleViewImpl
+            if (console?.editor != null) Disposer.dispose(console)
         }
     }
 

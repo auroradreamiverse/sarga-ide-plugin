@@ -203,6 +203,59 @@ internal class IntellijWorkspaceOwnershipTest : IntellijSdkPlatformTestCase() {
             assertNull(adapter.projectFor(file))
         }
 
+    fun testReaddingAnIntelliJContentRootAllowsOnlyTheNewPublishedSargaWorkspaceToOwnIt() =
+        withRoots { fixture ->
+            val folder = requireFile(fixture.nested)
+            val source = requireFile(fixture.nestedFile)
+            adapter.observeProjectRoots()
+            UIUtil.dispatchAllInvocationEvents()
+            ModuleRootModificationUtil.addContentRoot(module, folder)
+            UIUtil.dispatchAllInvocationEvents()
+            publish(fixture.nestedModel)
+            dropContentRoot(folder)
+            UIUtil.dispatchAllInvocationEvents()
+            assertNull(adapter.projectFor(source))
+            ModuleRootModificationUtil.addContentRoot(module, folder)
+            UIUtil.dispatchAllInvocationEvents()
+            val current =
+                fixture.nestedModel.copy(
+                    workspace = fixture.nestedModel.workspace.copy(revision = 8),
+                    dialect = SourceDialect.KOTLIN,
+                )
+            adapter.projectChanged(ProjectChange(current.workspace.root, current, false), fromLanguageServer = true)
+            UIUtil.dispatchAllInvocationEvents()
+            assertEquals(current, adapter.projectFor(source)?.project)
+            assertEquals(SourceDialect.KOTLIN, adapter.dialect(source))
+        }
+
+    fun testDisposedAdapterDropsItsOwnerMapAndDoesNotReuseItsSelectedProject() =
+        withRoots { fixture ->
+            val isolated = IntellijAdapter(project)
+            val workspace = fixture.nestedModel.workspace
+            isolated.projectChanged(ProjectChange(workspace.root, fixture.nestedModel, false))
+            UIUtil.dispatchAllInvocationEvents()
+            val source = requireFile(fixture.nestedFile)
+            assertEquals(workspace, isolated.projectFor(source)?.project?.workspace)
+            isolated.dispose()
+            assertNull(isolated.projectFor(source))
+            assertEmpty(isolated.snapshots())
+        }
+
+    fun testLanguageClientAdvertisesExplicitFolderNamesIncludingAnUnnamedFilesystemRoot() =
+        withRoots { fixture ->
+            val uncategorized = checkNotNull(fixture.scratch.root)
+            val folders =
+                SargaLspClientDescriptor(
+                    project,
+                    linkedSetOf(uncategorized, fixture.nested),
+                ).createInitializeParams().workspaceFolders
+            assertEquals(
+                listOf(uncategorized.toUri().toString(), fixture.nested.toUri().toString()),
+                folders.map { it.uri },
+            )
+            assertEquals(listOf(uncategorized.toString(), fixture.nested.fileName.toString()), folders.map { it.name })
+        }
+
     private fun dropContentRoot(file: VirtualFile) {
         ModuleRootModificationUtil.updateModel(module) { model ->
             model.contentEntries.firstOrNull { it.file == file }?.let(model::removeContentEntry)

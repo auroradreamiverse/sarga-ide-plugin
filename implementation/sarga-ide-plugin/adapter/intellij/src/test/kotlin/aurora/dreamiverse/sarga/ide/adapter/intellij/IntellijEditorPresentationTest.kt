@@ -10,6 +10,9 @@ import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.platform.lsp.api.customization.LspCodeActionsSupport
+import com.intellij.platform.lsp.api.customization.LspOptimizeImportsDisabled
+import com.intellij.platform.lsp.api.customization.LspRenameDisabled
 import com.intellij.psi.PsiFileFactory
 import com.intellij.testFramework.LightVirtualFile
 import com.intellij.util.ui.UIUtil
@@ -19,6 +22,33 @@ import com.intellij.openapi.editor.DefaultLanguageHighlighterColors as Colors
 
 internal class IntellijEditorPresentationTest : IntellijSdkPlatformTestCase() {
     private val controls get() = project.service<IntellijAdapter>()
+
+    fun testPlatformIntentionRetainsQuickFixesButSuppressesUnreviewedNativeWorkspaceEdits() {
+        val client = interact { requests.client() }
+        val descriptor = client.descriptor as SargaLspClientDescriptor
+        val customization = descriptor.lspCustomization
+        val actions = customization.codeActionsCustomizer as LspCodeActionsSupport
+        val organize =
+            org.eclipse.lsp4j.CodeAction("Organize imports").apply {
+                kind = org.eclipse.lsp4j.CodeActionKind.SourceOrganizeImports
+            }
+        val rewrite =
+            org.eclipse.lsp4j.CodeAction("Rewrite declaration").apply {
+                kind = org.eclipse.lsp4j.CodeActionKind.RefactorRewrite
+            }
+        val quickFix =
+            org.eclipse.lsp4j.CodeAction("Fix source reference").apply {
+                kind = org.eclipse.lsp4j.CodeActionKind.QuickFix
+            }
+        assertNull(actions.createIntentionAction(client, organize))
+        assertNull(actions.createIntentionAction(client, rewrite))
+        assertEquals(quickFix.title, actions.createIntentionAction(client, quickFix)?.text)
+        assertSame(
+            LspOptimizeImportsDisabled,
+            customization.optimizeImportsCustomizer,
+        )
+        assertSame(LspRenameDisabled, customization.renameCustomizer)
+    }
 
     fun testEmptySargaSourceStillHasANativePsiFileWithItsOwnLanguageAndNoToken() {
         val psi = PsiFileFactory.getInstance(project).createFileFromText("Build.sarga", SargaLanguage, "")
