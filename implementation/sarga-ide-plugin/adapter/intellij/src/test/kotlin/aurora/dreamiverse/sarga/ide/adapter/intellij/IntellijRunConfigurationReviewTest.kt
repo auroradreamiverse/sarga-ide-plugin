@@ -156,6 +156,27 @@ internal class IntellijRunConfigurationReviewTest : BasePlatformTestCase() {
         assertTrue(process.isProcessTerminated)
     }
 
+    fun testOpeningALegacyRunConfigurationWithBlankPinsAndArgumentsShowsUnboundDefaults() {
+        val configuration = configuration().configuration as SargaRunConfiguration
+        val options = configuration.options
+        options.entryBinding = " "
+        options.reviewedRevisions = " "
+        options.argumentText = " "
+        val saved = options.selection()
+        assertNull(saved.binding)
+        assertNull(saved.revisions)
+        assertEquals("[]", saved.argumentText)
+        val editor = configuration.configurationEditor
+        try {
+            editor.resetFrom(configuration)
+            assertEquals("[]", field(editor.component, "Launch arguments (JSON array)").text)
+            assertFalse(field(editor.component, "Launch arguments (JSON array)").isEnabled)
+            assertFalse(SargaProgramRunner().canRun(DefaultDebugExecutor.EXECUTOR_ID, configuration))
+        } finally {
+            Disposer.dispose(editor)
+        }
+    }
+
     private fun configuration(): RunnerAndConfigurationSettings =
         RunManager.getInstance(project).createConfiguration("Course Desktop", SargaRunConfigurationType::class.java)
 

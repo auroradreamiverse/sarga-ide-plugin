@@ -829,6 +829,28 @@ internal class IntellijSourceActionsTest : IntellijSdkPlatformTestCase() {
             assertSame(source.editor, FileEditorManager.getInstance(project).selectedTextEditor)
         }
 
+    fun testMoveDestinationPickerOmitsOpenNonSargaDocumentsEvenWithinTheSelectedSourceRoot() =
+        withSources(
+            mapOf(
+                "Refactor.sarga" to REFACTOR_SOURCE,
+                "Destination.sarga" to DESTINATION_SOURCE,
+                "Notes.txt" to "Notes about Course material lighting.\n",
+            ),
+        ) { studio, directory ->
+            val plain = open(directory.resolve("Notes.txt"))
+            val destination = open(directory.resolve("Destination.sarga"))
+            val source = open(directory.resolve("Refactor.sarga"))
+            selectText(source.editor, "movableShade")
+            select("Move Sarga Declaration", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertFalse(labels.any { it == plain.file.path })
+                labels.single { it == destination.file.path }
+            }
+            withoutReview(source, studio, IntellijSourceAction.MOVE)
+            assertEquals(REFACTOR_SOURCE, source.editor.document.text)
+            assertEquals(DESTINATION_SOURCE, destination.editor.document.text)
+            assertEquals("Notes about Course material lighting.\n", plain.editor.document.text)
+        }
+
     private fun awaitContext(
         source: OpenSource,
         studio: ProjectSnapshot,

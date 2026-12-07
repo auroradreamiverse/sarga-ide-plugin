@@ -1,6 +1,8 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
@@ -10,8 +12,10 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DestinationBuildQu
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchArtefact
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeBuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
@@ -21,10 +25,12 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.execution.filters.TextConsoleBuilderFactory
 import com.intellij.execution.ui.RunContentDescriptor
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.util.Disposer
 import java.net.URI
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -310,6 +316,91 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
         currentProject(active = false)
         select("Sarga Target", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels -> labels.single() }
         interact { controls.inspect(null, capture = false) }
+    }
+
+    fun testArchivedLaunchBindsTheExactSavedPackageAndDiscoveredDestinationBeforeAnyRuntimeAction() {
+        val consoles = capture()
+        currentProject()
+        val saved =
+            receipt.copy(
+                launch = LaunchArtefact(listOf(":course-play"), listOf("client"), build.variant, build.profile),
+            )
+        val incompatible = receipt.copy(format = "sarga.unreal.project", receiptId = "descriptor")
+        val verified = ArtefactView(saved, emptyMap(), emptyList(), emptyList(), null, false, emptyList())
+        nativeReply("artefacts", Page(listOf(verified.copy(ref = incompatible), verified), null, "saved-r9")) {
+            assertEquals(ArtefactQuery(target, null, null, null), decode<ArtefactQuery>(it))
+        }
+        select("Exact Saved Build") { labels ->
+            assertEquals(listOf("${saved.format} · ${saved.identity} · ${saved.uri}"), labels)
+            labels.single()
+        }
+        nativeRead("destinationOptions", listOf(destination)) {
+            assertEquals(
+                RunDestinationQuery(target, saved, entry = ":course-play", role = "client"),
+                decode<RunDestinationQuery>(it),
+            )
+        }
+        select("Sarga Run Destination") { labels -> labels.single() }
+        nativeExchange("runExisting") {
+            val request = decode<WorkflowInput<LaunchRequest>>(it).input
+            assertEquals(saved, request.build)
+            assertEquals(destination.id, request.destinationId)
+            assertEquals(":course-play", request.entry)
+            assertEquals(listOf("client"), request.roles)
+            val snapshot =
+                RunSession(
+                    "course-session",
+                    LaunchPlan(request, destination, saved, emptyList()),
+                    listOf(run),
+                    OperationPhase.RUNNING,
+                    emptyList(),
+                )
+            CompletableFuture.completedFuture(reply(snapshot))
+        }
+        withReview({ note ->
+            assertTrue(note.contains(saved.identity))
+            assertTrue(note.contains(destination.id))
+            Messages.YES
+        }) { interact { controls.launchSaved(null) } }
+        assertEquals(listOf("Run saved course"), consoles.map { it.displayName })
+        assertEquals(listOf(run), controls.activeRuns(target))
+    }
+
+    fun testConfiguredRunWithAnUnrelatedActiveTargetRequiresASelectionWithinItsOwnModule() {
+        val alternative = target.copy(target = "preview")
+        val active = target.copy(module = ":tools", target = "preview")
+        val entries =
+            listOf(target, alternative, active).map {
+                TargetModel(it, listOf(workspace.root), emptyList(), emptyList(), emptyList(), caps)
+            }
+        val snapshot = ProjectSnapshot(workspace, target.dialect, entries, active, emptyList())
+        nativeRead("openProject", snapshot)
+        select("Sarga Target", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            assertEquals(listOf(":course · course", ":course · preview"), labels)
+            labels.last()
+        }
+        val settings = ConfiguredRun(target.module, "", destination.id, "client", build.id, "")
+        val console = TextConsoleBuilderFactory.getInstance().createBuilder(project).console
+        try {
+            assertFalse(interact { controls.configured(settings, console) })
+        } finally {
+            Disposer.dispose(console)
+        }
+    }
+
+    fun testMissingOrExpiredOperationContextDoesNotCancelAnotherOperationOrOpenProgress() {
+        val consoles = capture()
+        val noOperation = candidate.copy(workflow = workflow(run))
+        for (command in listOf(IntellijExecutionAction.PROGRESS, IntellijExecutionAction.CANCEL)) {
+            for (choice in listOf(candidate, noOperation)) {
+                val failure =
+                    interact {
+                        runCatching { controls.contextual(command, scope, choice, anchor) }.exceptionOrNull()
+                    }
+                assertTrue(failure is IllegalStateException)
+                assertTrue(consoles.isEmpty())
+            }
+        }
     }
 
     private fun currentProject(active: Boolean = true) {

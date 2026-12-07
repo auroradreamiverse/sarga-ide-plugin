@@ -663,6 +663,62 @@ internal class IntellijNativeCreativeReplyTest : IntellijNativeReplyTestCase() {
             assertNull(window.contentManager.selectedContent)
         }
 
+    fun testPipelineFromAnEarlierSdkKeepsNativeSlotsWhenOptionalParametersAndExportsAreAbsent() =
+        withEvidenceWindow { window ->
+            val stage = graph.nodes.last()
+            val oldStage = stage.copy(sdkStage = checkNotNull(stage.sdkStage).copy(location = null))
+            val earlier =
+                wireJson
+                    .toJsonTree(
+                        graph.copy(
+                            nodes = listOf(graph.nodes.first(), oldStage),
+                            handoffs = graph.handoffs.map { it.copy(contract = null) },
+                        ),
+                    ).asJsonObject
+                    .apply {
+                        remove("exports")
+                        getAsJsonArray("nodes").forEach { it.asJsonObject.remove("parameterTypes") }
+                    }
+            nativeReply("pipelineGraph", earlier) {
+                val sent = decode<PipelineRequest>(it)
+                assertEquals(pipeline, sent.pipeline)
+                assertEquals(graph.revision, sent.graphRevision)
+            }
+            withReview({ Messages.YES }) {
+                interact { creative.contextual(IntellijCreativeAction.PIPELINE_VIEW, pipelineChoice("import")) }
+            }
+            val shown = evidenceText(window, stage.label)
+            assertTrue(shown.contains("Selected stage · import · Import Beacon"))
+            assertTrue(shown.contains(input.format))
+            assertTrue(shown.contains(output.format))
+            assertFalse(shown.contains("Pipeline outputs"))
+            assertFalse(shown.contains("Parameter package"))
+        }
+
+    fun testUnversionedPipelineInputUsesOnlyAnUnversionedReceiptFromTheExactProducer() =
+        withEvidenceWindow {
+            val node = graph.nodes.last()
+            val stage = checkNotNull(node.sdkStage)
+            val generic = node.copy(sdkStage = stage.copy(inputs = stage.inputs.map { it.copy(version = null) }))
+            val unversioned = graph.copy(nodes = listOf(graph.nodes.first(), generic))
+            queueStageGraph(unversioned)
+            val incompatible = row(input.copy(identity = "new-input"), expectedInputs)
+            val expected = row(input, expectedInputs - "formatVersion")
+            nativeReply("artefacts", Page(listOf(incompatible, expected), null, "saved-r9"))
+            select("Saved input for project") { labels ->
+                assertEquals(listOf("${input.format} · ${input.identity} · ${input.uri}"), labels)
+                labels.single()
+            }
+            withReview({ note ->
+                if (note.startsWith("Run ")) {
+                    assertTrue(note.contains("project · ${input.receiptId} · ${input.identity}"))
+                    Messages.NO
+                } else {
+                    Messages.YES
+                }
+            }) { interact { creative.contextual(IntellijCreativeAction.PIPELINE_STAGE, pipelineChoice("import")) } }
+        }
+
     fun testEmptyPipelineResultDoesNotReplaceTheInspectedGraphWithAnEmptyEvidenceTab() =
         withEvidenceWindow { window ->
             queueStageGraph()

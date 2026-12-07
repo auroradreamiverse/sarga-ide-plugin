@@ -402,6 +402,66 @@ internal class IntellijScopedResultReplyTest : IntellijNativeReplyTestCase() {
         )
     }
 
+    fun testResultMenuUsesAuthoredSourceInventoryWithoutOpeningAnUnrelatedReceipt() =
+        withEvidenceWindow { window ->
+            val source = SourceSpan(workspace.root.resolve("Course.sarga"), 9, Range(0, 7), "source-r9")
+            val query = ArtefactQuery(target, null, null, null, source = source)
+            val workflow =
+                decode<IntellijWorkflowChoice>(
+                    wireJson.toJsonTree(
+                        mapOf(
+                            "sourceReceipts" to query,
+                            "artefacts" to emptyList<ArtefactRef>(),
+                            "logUris" to emptyList<URI>(),
+                        ),
+                    ),
+                )
+            val pinned = candidate(receipt.ref).copy(workflow = workflow)
+            scoped(query, listOf(receipt))
+            interact { results.contextual("results.source", scope, pinned) }
+            assertEquals("Results from This Source", window.title())
+            assertEquals(listOf(receipt.ref), displayed(window))
+        }
+
+    fun testMissingOrDisabledResultContextCannotReuseSelectionFromPreviouslyOpenedReceipt() =
+        withEvidenceWindow { window ->
+            present(window, receipt)
+            val previous = window.contentManager.selectedContent
+            val base = candidate(receipt.ref)
+            for ((action, choice, expected) in listOf(
+                Triple("results.open", null, "Select the exact Sarga result."),
+                Triple("results.source", base.copy(evidence = null), "Select the exact saved result."),
+                Triple("results.open", base.copy(diagnostic = revise), revise.description()),
+                Triple("results.delivery", base.copy(diagnostic = revise), revise.description()),
+                Triple("results.open-native", base, "Select the verified native media receipt."),
+            )) {
+                assertEquals(expected, fails { results.contextual(action, scope, choice) })
+                assertSame(previous, window.contentManager.selectedContent)
+            }
+        }
+
+    fun testProjectAndGameResultsCannotInferAnOwnerFromTheCurrentIDEFile() {
+        val missing = IntellijActionScope(null, null, null, null, null)
+        for (command in listOf("results.project", "game.results")) {
+            for (choice in listOf(null, candidate(receipt.ref).copy(target = null))) {
+                assertEquals(
+                    "Select the current Sarga project.",
+                    fails { results.contextual(command, missing, choice) },
+                )
+            }
+        }
+    }
+
+    fun testGameResultsUsesThePreparedTargetEvenWhenTheMenuWasOpenedFromAnotherWorkspace() =
+        withEvidenceWindow { window ->
+            val foreign = WorkspaceRef("foreign", URI("file:///foreign/"), 9)
+            val selected = candidate(receipt.ref)
+            scoped(ArtefactQuery(target, null, null, null), listOf(receipt))
+            interact { results.contextual("game.results", scope.copy(workspace = foreign), selected) }
+            assertEquals(listOf(receipt.ref), displayed(window))
+            assertEquals("Results for ${target.module} · ${target.target}", window.title())
+        }
+
     private fun row(
         id: String,
         owner: TargetRef = target,

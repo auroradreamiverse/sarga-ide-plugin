@@ -6,6 +6,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
@@ -26,6 +27,7 @@ import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.UIUtil
 import java.net.URI
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 import javax.swing.tree.DefaultMutableTreeNode
 
 internal class IntellijStoryboardActionSelectionReplyTest : IntellijNativeReplyTestCase() {
@@ -423,6 +425,75 @@ internal class IntellijStoryboardActionSelectionReplyTest : IntellijNativeReplyT
         )
         assertTrue(rows.drop(end + 1).all(String::isBlank))
     }
+
+    fun testProductionPickerRejectsAnActionFromAnotherBoardRevisionOrShotBeforeApproval() =
+        withEvidenceWindow { window ->
+            val previous = window.contentManager.selectedContent
+            for (offered in listOf(
+                selected.copy(boardRevision = "old-arrival"),
+                selected.copy(shotId = "courtyard"),
+                selected.copy(shotId = null),
+            )) {
+                opened(board)
+                actions(listOf(offered))
+                select("SDK Storyboard Action") { labels -> labels.single() }
+                val current =
+                    withReview({ note -> error("An outdated storyboard action reached approval: $note") }) {
+                        failure { controls.chooseProduction(board, shot.id) }
+                    }
+                assertEquals("The selected storyboard action belongs to a different board or shot.", current)
+                assertSame(previous, window.contentManager.selectedContent)
+            }
+        }
+
+    fun testSuccessfulStoryboardOperationWithoutAnyOutputsOrDiagnosticsPreservesTheCurrentBoard() =
+        withEvidenceWindow { window ->
+            opened(board)
+            interact { controls.open(source, shot.id) }
+            val previous = window.contentManager.selectedContent
+            opened(board)
+            actions(listOf(selected))
+            nativeReply("produceBoard", emptyList<ArtefactRef>()) {
+                val request = decode<WorkflowInput<StoryboardProductionRequest>>(it).input
+                assertEquals(source, request.board)
+                assertEquals(selected, request.action)
+            }
+            val choice = IntellijEvidenceChoice(source, shot.id, selected, null, null, null, null, null, null, null)
+            withReview({ Messages.YES }) { interact { controls.reviewProduction(choice) } }
+            assertSame(previous, window.contentManager.selectedContent)
+        }
+
+    fun testStoryboardProductionWithOnlyADiagnosticKeepsTheExactShotVisibleInItsResults() =
+        withEvidenceWindow { window ->
+            opened(board)
+            actions(listOf(selected))
+            nativeExchange("produceBoard") { payload ->
+                val request = decode<WorkflowInput<StoryboardProductionRequest>>(payload)
+                assertEquals(selected, request.input.action)
+                val event = SargaProgress("arrival", 100, emptyList(), listOf(problem), null, OperationPhase.COMPLETED)
+                assertTrue(requests.progress(request.progressToken, event))
+                CompletableFuture.completedFuture(reply(emptyList<ArtefactRef>()))
+            }
+            val choice = IntellijEvidenceChoice(source, shot.id, selected, null, null, null, null, null, null, null)
+            withReview({ Messages.YES }) { interact { controls.reviewProduction(choice) } }
+            val result = evidenceText(window, "Storyboard Outputs")
+            assertTrue(result.contains(problem.message))
+            assertTrue(result.contains("Entry  ${shot.id}"))
+        }
+
+    fun testAnUnownedStoryboardCannotPrepareProductionAgainstTheCurrentProject() =
+        withEvidenceWindow {
+            val detached = source.copy(target = null)
+            opened(board.copy(board = detached))
+            nativeReply("storyboardActions", listOf(selected)) {
+                assertEquals(StoryboardActionQuery(detached, shot.id), decode<StoryboardActionQuery>(it))
+            }
+            val choice = IntellijEvidenceChoice(detached, shot.id, selected, null, null, null, null, null, null, null)
+            assertEquals(
+                "Select a storyboard owned by a Sarga target.",
+                failure { controls.reviewProduction(choice) },
+            )
+        }
 
     private fun discoverStandalone(current: StoryboardView) {
         val model =

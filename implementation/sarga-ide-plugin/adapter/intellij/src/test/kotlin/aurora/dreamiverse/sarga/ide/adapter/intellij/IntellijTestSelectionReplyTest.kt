@@ -573,6 +573,27 @@ internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
             assertFalse(text.contains("Log ·"))
         }
 
+    fun testRetainedCellActionsRequireTheirExactCurrentCellBeforeAnySdkOperation() =
+        withEvidenceWindow { window ->
+            val previous = window.contentManager.selectedContent
+            val base = choice()
+            for (action in listOf("test.results", "test.compare", "test.retry")) {
+                for (selection in listOf(base, base.copy(workflow = null))) {
+                    val error = interact { runCatching { controls.contextual(action, selection) }.exceptionOrNull() }
+                    assertTrue("$action should require an exact selected cell", error is IllegalStateException)
+                    assertSame(previous, window.contentManager.selectedContent)
+                }
+            }
+        }
+
+    fun testContextualSuiteCannotScanAnotherTargetWhenItsReviewedScopeIsMissing() {
+        val base = choice().copy(workflow = null)
+        for (action in listOf("test.run-case", "test.run-suite")) {
+            assertEquals("Select the exact test case or suite.", failure(action, base))
+        }
+        assertEquals("Select the exact Sarga test target.", failure("test.run", base.copy(target = null)))
+    }
+
     private fun matrixButton(window: ToolWindow): JButton =
         UIUtil
             .findComponentsOfType(checkNotNull(window.contentManager.selectedContent).component, JButton::class.java)
