@@ -5,6 +5,8 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 interface CreativeClientApi :
     ArtefactProjectionAccess,
     PipelineSourceClientApi {
+    val presentation: PresentationCreativeClientApi? get() = null
+
     fun artefacts(query: ArtefactQuery): Result<Page<ArtefactView>>
     fun open(ref: ArtefactRef): Result<ArtefactView>
 

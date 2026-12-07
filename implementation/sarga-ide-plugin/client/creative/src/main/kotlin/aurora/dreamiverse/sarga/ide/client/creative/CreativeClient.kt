@@ -37,6 +37,8 @@ class CreativeClient(
     private val shots: ShotPreviewFlow,
 ) : CreativeClientApi,
     PipelineSourceClientApi by PipelineSourceClient(pipelines) {
+    override val presentation = boards.presentation?.let { PresentationCreativeClient(it, media, artefacts) }
+
     override fun artefacts(query: ArtefactQuery) = artefacts.browse(query)
     override fun open(ref: ArtefactRef) = artefacts.open(ref)
 
