@@ -1,5 +1,5 @@
 {
-  "contentDigest" : "f9c5bb0ae796056fb19e061439d4d9fd2ef19ac91d2ab284babc34167bb58664",
+  "contentDigest" : "f198d8b5105fe81e096655ad0f3c7e8143292da21d27db676912a01be4fb9f26",
   "dialects" : {
     "java" : {
       "authoringAvailable" : true,
@@ -17,7 +17,7 @@
         "origin" : "https://github.com/Kotlin/kotlin-lsp/blob/133997b4cd8991f11468d5eae721aabdc717e253/kotlin-vscode/syntaxes/kotlin.tmLanguage.json",
         "sha256" : "1e6ca14a452570d319b39700f60462b90f9710381520ddc37c0fc1998d18eb18"
       },
-      "sha256" : "1efb316578c1792f92b12d66f97715ee6aeebac6b20bdffe19cde605bc4b18ac"
+      "sha256" : "1bef908d02d82201a98b297c94c83512d59d01ccb19ba5d67daff865377ce98e"
     }
   },
   "generatorVersion" : "1.0.0",
@@ -27,5 +27,5 @@
     "publicAuthoring" : "85551fb15cfad2c760c5b3c5d60cceb410aecfc3ca50840e73bdf2123c9b27b4"
   },
   "schemaVersion" : 2,
-  "sourceRevision" : "ef9fedc9e5f5e812a2efc2d57d9a8252eef3bf00"
+  "sourceRevision" : "c0e15b947dd16b72d6d6bda499fdfb856eaf524a"
 }
