@@ -12,6 +12,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ComparisonView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
@@ -130,6 +131,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
@@ -347,9 +349,12 @@ class LanguageServerIntegrationTest {
         val debugSession = DebugSessionRef(run, "reviewed-debug")
         val buildAndRun = BuildRunRequest(build, launch)
         val capture = CaptureRequest(inspection, "trace", null, approval)
+        val debugLaunch = DebugLaunchSelection(buildAndRun, "main")
         assertStaleWorkflowReplies(
             listOf(
                 "build actions" to server.buildActions(target),
+                "destination build actions" to server.destinationBuildActions(DestinationBuildQuery(target, "local")),
+                "destination options" to server.destinationOptions(RunDestinationQuery(target)),
                 "build validation" to server.validateBuild(build),
                 "stop run" to server.stopRun(run),
                 "debug command" to server.debugCommand(debugStack),
@@ -362,6 +367,7 @@ class LanguageServerIntegrationTest {
                 "build and run" to server.buildAndRun(WorkflowRequest(buildAndRun, "stale-build-run")),
                 "run existing" to server.runExisting(WorkflowRequest(launch, "stale-run")),
                 "rerun" to server.rerun(WorkflowRequest(Confirmed(run, approval), "stale-rerun")),
+                "launch debugger" to server.launchDebug(WorkflowRequest(debugLaunch, "stale-debug-launch")),
                 "attach debugger" to server.attachDebug(WorkflowRequest(debug, "stale-debug")),
                 "observe debugger" to server.observeDebug(WorkflowRequest(debugSession, "stale-observe")),
                 "capture runtime" to server.captureRuntime(WorkflowRequest(capture)),
@@ -378,6 +384,28 @@ class LanguageServerIntegrationTest {
         val scene = archive.copy(format = "sarga.blender.native-asset-bundle", receiptId = "reviewed-scene")
         val media = MediaRequest(target, scene, null, 0, 0, null, approval)
         val asset = AssetView(scene, emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+        val view =
+            MediaView(
+                scene,
+                scene.uri,
+                "image",
+                CapabilitySet(emptySet(), emptyMap(), "earlier"),
+                null,
+                null,
+                emptyList(),
+                emptyList(),
+            )
+        val board = archive.copy(format = "storyboard", receiptId = "reviewed-board")
+        val preview =
+            StoryboardAction(
+                "preview",
+                "reviewed-action",
+                board.identity,
+                "opening",
+                "local",
+                target.target,
+                emptyList(),
+            )
         val pipelineUri = Path.of(target.workspace.root).resolve("preview.yaml").toUri()
         val pipeline =
             PipelineRequest(
@@ -396,14 +424,24 @@ class LanguageServerIntegrationTest {
                 "open receipt" to server.openArtefact(archive),
                 "project receipt" to server.projectArtefact(ArtefactProjectionQuery(archive, "types", limit = 1)),
                 "asset comparison" to server.compareAssets(Comparison(asset, asset)),
+                "asset search" to server.assets(AssetQuery(target, "preview", null, null, null)),
                 "pipeline graph" to server.pipelineGraph(pipeline),
                 "media preview" to server.previewMedia(media),
+                "media seek" to server.seek(MediaTime(view, Duration.ZERO)),
+                "media comparison" to server.compareMedia(Comparison(view, view)),
+                "list storyboards" to server.storyboards(BoardList(target)),
                 "open a native asset" to server.openNative(Confirmed(scene, approval)),
                 "test catalogue" to server.tests(target),
                 "compare tests" to server.compareTests(ResultComparison(archive, archive, "test")),
                 "pipeline run" to server.runPipeline(WorkflowRequest(pipeline, "stale-pipeline")),
                 "asset conversion" to server.convertAsset(WorkflowRequest(conversion)),
                 "render media" to server.renderMedia(WorkflowRequest(media, "stale-render")),
+                "reviewed storyboard production" to
+                    server.produceStoryboard(
+                        WorkflowRequest(StoryboardProductionRequest(board, preview, approval), "stale-storyboard"),
+                    ),
+                "storyboard run" to
+                    server.runStoryboard(WorkflowRequest(Confirmed(board, approval), "stale-board-run")),
                 "run project tests" to server.runTests(WorkflowRequest(cases, "stale-tests")),
             ),
         )
@@ -712,8 +750,10 @@ private fun connect(
 
 private const val PROTOCOL_UPDATE_TIMEOUT_SECONDS = 20L
 
-internal fun <T> LinkedBlockingQueue<T>.next(): T =
-    checkNotNull(poll(PROTOCOL_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) { "No protocol update arrived." }
+internal fun <T> LinkedBlockingQueue<T>.next(timeoutSeconds: Long = PROTOCOL_UPDATE_TIMEOUT_SECONDS): T =
+    checkNotNull(poll(timeoutSeconds, TimeUnit.SECONDS)) {
+        "No protocol update arrived within $timeoutSeconds seconds."
+    }
 
 internal interface TestServer :
     LanguageServer,
