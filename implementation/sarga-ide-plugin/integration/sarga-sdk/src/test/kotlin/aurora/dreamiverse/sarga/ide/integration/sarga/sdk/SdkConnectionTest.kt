@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -78,17 +79,77 @@ class SdkConnectionTest {
         }
     }
 
-    private fun open(bindings: SdkBindings): SdkConnection {
-        val workspace = WorkspaceRef("review", root.toRealPath().toUri(), 1L)
-        val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
-        val target = TargetRef(workspace, ":", "main", sdk, "review-graph", SourceDialect.KOTLIN)
-        return when (val result = bindings.open(target)) {
+    @Test
+    @Timeout(SDK_TIMEOUT_SECONDS)
+    fun keepsDiscoveryWorkspaceScopedUntilCurrentProjectDeclarationsArePublished() {
+        SdkBindings().use { bindings ->
+            val channel = open(bindings)
+            val session = channel.ide
+            val target = target()
+            val graph = root.resolve("sarga.project.json")
+            val unscoped = session.discoveryRequests(target, includeTarget = false).exportScope.second
+            assertEquals(channel.workspace.root.toASCIIString(), unscoped["workspaceUri"])
+            assertFalse(unscoped.containsKey("targetId"))
+            assertFalse(unscoped.containsKey("graphRevision"))
+            val missing = assertThrows(IllegalArgumentException::class.java) { session.projectRequests(target) }
+            assertEquals("Native operations require sarga.project.json.", missing.message)
+            val unregistered = session.capabilities(target, setOf("editor.analyze"), requireTarget = true) as Result.Failure
+            assertEquals("sdk.capability-target", unregistered.diagnostics.single().code)
+
+            Files.writeString(graph, DECLARED_MAIN)
+            val declared = session.projectRequests(target).exportScope.second
+            assertEquals(":main", declared["targetId"])
+            assertEquals(artefactDigest(graph), declared["graphRevision"])
+            val module = session.projectRequests(target, includeTarget = false).exportScope.second
+            assertEquals(":", module["moduleId"])
+            assertFalse(module.containsKey("targetId"))
+            assertEquals(declared["graphRevision"], module["graphRevision"])
+
+            val newer = target.copy(workspace = target.workspace.copy(revision = target.workspace.revision + 1))
+            val rejected =
+                session.editor<Unit>(newer, "editor.analyze") { error("The stale workspace must never be queried.") }
+            assertEquals("sdk.workspace", (rejected as Result.Failure).diagnostics.single().code)
+            assertThrows(IllegalArgumentException::class.java) { session.projectRequests(newer) }
+            assertThrows(IllegalArgumentException::class.java) { session.discoveryRequests(newer) }
+        }
+    }
+
+    @Test
+    @Timeout(SDK_TIMEOUT_SECONDS)
+    fun discardsTheSdkReplyWhenTheEditorReplacesItsDeclaredProject() {
+        val graph = Files.writeString(root.resolve("sarga.project.json"), DECLARED_MAIN)
+        val reviewed = artefactDigest(graph)
+        SdkBindings().use { bindings ->
+            val channel = open(bindings)
+            val reply = channel.ide.editor(target(), "capabilities.list") { host ->
+                assertEquals(reviewed, host.exportScope.second["graphRevision"])
+                val old = host.query("capabilities.list", mapOf("operationIds" to listOf("editor.analyze")))
+                assertTrue(old is Result.Success, old.toString())
+                Files.move(graph, root.resolve("previous-project.json"))
+                old
+            }
+            assertEquals("sdk.ide-stale", (reply as Result.Failure).diagnostics.single().code)
+            assertFalse(channel.ide.workspaceRequests(SourceDialect.KOTLIN).exportScope.second.containsKey("graphRevision"))
+        }
+    }
+
+    private fun open(bindings: SdkBindings): SdkConnection =
+        when (val result = bindings.open(target())) {
             is Result.Success -> result.value
             is Result.Failure -> error(result.diagnostics.joinToString { it.message })
         }
+
+    private fun target(): TargetRef {
+        val workspace = WorkspaceRef("review", root.toRealPath().toUri(), 1L)
+        val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
+        return TargetRef(workspace, ":", "main", sdk, "review-graph", SourceDialect.KOTLIN)
     }
 
     private companion object {
         const val SDK_TIMEOUT_SECONDS = 30L
+        const val DECLARED_MAIN = """
+            {"schemaVersion":1,"projects":[{"projectPath":":","directory":""}],
+             "targets":[{"id":":main","kind":"MODEL","providerClass":"example.MainModel"}]}
+        """
     }
 }
