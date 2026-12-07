@@ -27,6 +27,51 @@ class IntellijAdapterIntegrationTest {
     lateinit var temp: Path
 
     @Test
+    fun `packaged IntelliJ server discovers the standalone gallery and reports its exact pin`() {
+        val boards = Files.createDirectory(temp.resolve("editorial"))
+        val lock = Files.createDirectory(boards.resolve("gradle")).resolve("presentation.lock.json")
+        val digest = "f".repeat(64)
+        Files.writeString(
+            lock,
+            """{"schemaVersion":1,"pluginId":"aurora.dreamiverse.sarga.presentation","version":"98.3.0","manifestSha256":"$digest"}""",
+        )
+        withPackagedServer { input, output ->
+            val opened =
+                request(
+                    input,
+                    output,
+                    2,
+                    "sarga/project/openPresentation",
+                    JsonObject().apply { addProperty("root", boards.toUri().toString()) },
+                ).asJsonObject
+            val workspace = opened.getAsJsonObject("workspace")
+            assertEquals(boards.toRealPath(), Path.of(URI.create(workspace.get("root").asString)))
+            val installation = opened.getAsJsonObject("installation")
+            assertEquals(digest, installation.get("manifestDigest").asString)
+            assertEquals(false, installation.get("available").asBoolean)
+            val context =
+                request(
+                    input,
+                    output,
+                    3,
+                    "sarga/actions/context",
+                    JsonObject().apply {
+                        add("workspace", workspace)
+                        add("subject", JsonObject().apply { addProperty("resource", workspace.get("root").asString) })
+                    },
+                ).asJsonObject
+            val gallery =
+                context.getAsJsonArray("actions").map { it.asJsonObject }.single {
+                    it.get("id").asString ==
+                        "storyboard.gallery"
+                }
+            val candidate = gallery.getAsJsonArray("candidates").single().asJsonObject
+            assertEquals(workspace, candidate.getAsJsonObject("workflow").getAsJsonObject("presentationWorkspace"))
+            assertTrue(Files.notExists(boards.resolve(".gradle")))
+        }
+    }
+
+    @Test
     fun `packaged IntelliJ server opens distinct Kotlin and Java project settings`() {
         val kotlin = project("ring", "kotlin")
         val java = project("ring-studio", "java")
@@ -217,6 +262,7 @@ class IntellijAdapterIntegrationTest {
         val process =
             ProcessBuilder(
                 javaExecutable.toString(),
+                "-Djava.awt.headless=true",
                 "-cp",
                 libraries.resolve("*").toString(),
                 "aurora.dreamiverse.sarga.ide.adapter.languageserver.LanguageServerMain",

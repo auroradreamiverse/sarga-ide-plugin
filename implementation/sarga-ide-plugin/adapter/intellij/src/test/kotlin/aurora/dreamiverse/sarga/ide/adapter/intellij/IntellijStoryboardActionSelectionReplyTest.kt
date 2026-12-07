@@ -561,6 +561,17 @@ internal class IntellijStoryboardActionSelectionReplyTest : IntellijNativeReplyT
         }
 
     private fun discoverStandalone(current: StoryboardView) {
+        nativeReject(
+            "openPresentationProject",
+            Diagnostic(
+                "PRESENTATION_PROJECT_UNAVAILABLE",
+                "error",
+                "This workspace uses the SDK storyboard route.",
+                null,
+                null,
+                null,
+            ),
+        )
         val model =
             TargetModel(
                 target,

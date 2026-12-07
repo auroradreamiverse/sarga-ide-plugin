@@ -188,8 +188,7 @@ internal class IntellijEvidenceViews(private val project: Project) {
             val open = JButton("Open Presentation in Browser").apply { addActionListener { BrowserUtil.browse(uri) } }
             panel.add(open, BorderLayout.NORTH)
             if (browser == null) {
-                panel.add(JBLabel("Presentation is open in your browser."), BorderLayout.CENTER)
-                BrowserUtil.browse(uri)
+                panel.add(JBLabel("Open this Presentation view in your browser."), BorderLayout.CENTER)
             } else {
                 Disposer.register(owner, browser)
                 browser.component.accessibleContext.accessibleName = title

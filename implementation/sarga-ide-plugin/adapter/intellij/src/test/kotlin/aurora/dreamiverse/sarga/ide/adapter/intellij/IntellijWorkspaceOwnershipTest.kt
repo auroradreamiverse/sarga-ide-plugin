@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -143,6 +144,34 @@ internal class IntellijWorkspaceOwnershipTest : IntellijSdkPlatformTestCase() {
             )
             UIUtil.dispatchAllInvocationEvents()
             assertNull(adapter.projectFor(requireFile(fixture.nestedFile)))
+        }
+
+    fun testRemovingAStandalonePresentationRootNotifiesTheProjectInventory() =
+        withRoots { fixture ->
+            val nested = requireFile(fixture.nested)
+            val file = requireFile(fixture.nestedFile)
+            val snapshot = PresentationWorkspaceSnapshot(fixture.nestedModel.workspace, null, null, null, emptyList())
+            val events = mutableListOf<URI>()
+            project.messageBus.connect(testRootDisposable).subscribe(
+                IntellijInventoryListener.TOPIC,
+                object : IntellijInventoryListener {
+                    override fun projectChanged(root: URI) {
+                        events.add(root)
+                    }
+                },
+            )
+            adapter.observeProjectRoots()
+            UIUtil.dispatchAllInvocationEvents()
+            ModuleRootModificationUtil.addContentRoot(module, nested)
+            UIUtil.dispatchAllInvocationEvents()
+            adapter.projectChanged(ProjectChange(snapshot.workspace.root, null, false, snapshot))
+            UIUtil.dispatchAllInvocationEvents()
+            assertEquals(snapshot, adapter.projectFor(file)?.presentation)
+            val before = events.count { it == snapshot.workspace.root }
+            dropContentRoot(nested)
+            UIUtil.dispatchAllInvocationEvents()
+            assertNull(adapter.projectFor(file))
+            assertEquals(before + 1, events.count { it == snapshot.workspace.root })
         }
 
     fun testRemovingANestedContentRootKeepsThePublishedProjectUnderItsEnclosingRoot() =

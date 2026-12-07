@@ -87,9 +87,9 @@ internal class IntellijAdapter(
         removedRoots.removeAll { path -> current.any(path::startsWith) }
         for (root in projects.keys) {
             if (removed.any(root::startsWith) && current.none(root::startsWith)) {
-                val stale = projects.remove(root)?.project ?: continue
-                refreshHighlighting(root)
-                project.messageBus.syncPublisher(IntellijInventoryListener.TOPIC).projectChanged(stale.workspace.root)
+                val stale = projects.remove(root) ?: continue
+                if (stale.project != null) refreshHighlighting(root)
+                project.messageBus.syncPublisher(IntellijInventoryListener.TOPIC).projectChanged(stale.root)
             }
         }
 

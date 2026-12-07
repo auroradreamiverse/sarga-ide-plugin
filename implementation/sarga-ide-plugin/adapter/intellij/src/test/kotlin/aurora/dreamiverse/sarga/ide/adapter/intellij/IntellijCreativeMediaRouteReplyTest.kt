@@ -148,15 +148,7 @@ internal class IntellijCreativeMediaRouteReplyTest : IntellijNativeReplyTestCase
     }
 
     fun testStartupTargetSelectionCanBeDismissedBeforeTheCreativeWorkflowsReadSavedEvidence() {
-        for (perform in listOf<suspend () -> Unit>(
-            { controls.media(null, render = false) },
-            { controls.media(null, render = true) },
-            { controls.openNative(null) },
-            { controls.asset(null, convert = true) },
-            { controls.pipeline(null, run = true) },
-            { controls.storyboard(null, run = false) },
-            { controls.artefact(null) },
-        )) {
+        fun cancelTarget(perform: suspend () -> Unit) {
             selectProject(active = false)
             select("Sarga Target", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
                 assertEquals(listOf("${target.module} · ${target.target} · ${target.sdk}"), labels)
@@ -164,6 +156,32 @@ internal class IntellijCreativeMediaRouteReplyTest : IntellijNativeReplyTestCase
             }
             interact { perform() }
         }
+
+        for (perform in listOf<suspend () -> Unit>(
+            { controls.media(null, render = false) },
+            { controls.media(null, render = true) },
+            { controls.openNative(null) },
+            { controls.asset(null, convert = true) },
+            { controls.pipeline(null, run = true) },
+            { controls.artefact(null) },
+        )) {
+            cancelTarget(perform)
+        }
+
+        nativeReject(
+            "openPresentationProject",
+            Diagnostic(
+                "PRESENTATION_PROJECT_UNAVAILABLE",
+                "error",
+                "This workspace uses the SDK storyboard route.",
+                null,
+                null,
+                null,
+            ),
+        ) {
+            assertEquals(OpenProject(Path.of(checkNotNull(project.basePath)).toUri()), decode<OpenProject>(it))
+        }
+        cancelTarget { controls.storyboard(null, run = false) }
     }
 
     fun testReconstructedArtefactKeepsItsOwnSourceAndInputProvenanceWithoutInspectingANonreceipt() =
