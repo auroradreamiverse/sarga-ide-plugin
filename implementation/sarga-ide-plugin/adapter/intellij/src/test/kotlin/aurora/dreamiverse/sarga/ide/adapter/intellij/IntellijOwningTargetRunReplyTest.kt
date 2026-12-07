@@ -1,0 +1,283 @@
+package aurora.dreamiverse.sarga.ide.adapter.intellij
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DestinationBuildQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeBuildAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.execution.ui.RunContentDescriptor
+import com.intellij.openapi.components.service
+import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.ui.Messages
+import java.net.URI
+import java.util.concurrent.CompletableFuture
+
+internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() {
+    private val controls get() = project.service<IntellijRunDebugViews>()
+    private val workspace = WorkspaceRef("course", URI("file:///course/"), 9)
+    private val target = TargetRef(workspace, ":course", "course", "sdk", "graph-r9", SourceDialect.KOTLIN)
+    private val caps = CapabilitySet(emptySet(), emptyMap(), "registered")
+    private val destination =
+        RunDestination(
+            "desktop-packaged",
+            "macos",
+            "desktop",
+            "15.0",
+            "arm64",
+            caps,
+            launchFormats = listOf("unreal.game.archive"),
+        )
+    private val build =
+        BuildAction(
+            "unreal-package-course",
+            "development",
+            listOf("client"),
+            "macos",
+            "arm64",
+            "desktop",
+            "unreal",
+            "inputs-r9",
+            listOf("package"),
+            emptyList(),
+            "native-build-r9",
+            NativeBuildAction("unreal", "unreal-registered", "client", "tool-r9", listOf(":course-play"), emptyList()),
+        )
+    private val candidate =
+        IntellijActionCandidate(
+            "Run Course",
+            target,
+            build,
+            destination,
+            null,
+            null,
+            "client",
+            false,
+            null,
+            null,
+            null,
+            null,
+            null,
+        )
+    private val scope = IntellijActionScope(workspace, null, null, target.module, target)
+    private val anchor = IntellijActionAnchor(null, null, workspace)
+    private val receipt =
+        ArtefactRef(
+            workspace.root.resolve("Course.app"),
+            "unreal.game.archive",
+            "course-package",
+            target,
+            null,
+            null,
+            receiptId = "package-9",
+        )
+    private val run = RunRef("client-run", receipt, destination.id, "client", "43")
+    private val server = run.copy(id = "server-run", role = "server", processId = "44")
+
+    fun testOwningTargetBuildAndRunKeepsTheExactDestinationAcrossTheTwoReviewsAndRunRequest() {
+        val consoles = capture()
+        options()
+        nativeExchange("buildAndRun") {
+            val request = decode<WorkflowInput<BuildRunRequest>>(it).input
+            checkRun(request)
+            CompletableFuture.completedFuture(reply(session(request, listOf(run, server))))
+        }
+        val prompts = mutableListOf<String>()
+        withReview({ note ->
+            prompts += note
+            Messages.YES
+        }) { invoke(IntellijExecutionAction.RUN_GAME) }
+        assertEquals(2, prompts.size)
+        assertTrue(prompts.first().contains("Destination · ${destination.id}"))
+        assertTrue(prompts.last().startsWith("Run this Sarga selection?"))
+        assertEquals(setOf(run, server), controls.activeRuns(target).toSet())
+        assertEquals(listOf("Build and run course"), consoles.map { it.displayName })
+    }
+
+    fun testOwningTargetRunCanDeclineEitherReviewBeforeOpeningAnExecutionConsole() {
+        val consoles = capture()
+        for (declined in listOf(1, 2)) {
+            options()
+            var prompts = 0
+            withReview({ if (++prompts == declined) Messages.NO else Messages.YES }) {
+                invoke(IntellijExecutionAction.RUN_GAME)
+            }
+            assertEquals(declined, prompts)
+            assertTrue(consoles.isEmpty())
+        }
+    }
+
+    fun testOwningTargetDebuggerStartupCanBeDismissedAfterTheExactBuildAndRunReview() {
+        val consoles = capture()
+        options()
+        select("Sarga Debugger Startup", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+            assertEquals(DebugStartup.entries.map(DebugStartup::label), labels)
+            labels.last()
+        }
+        val notes = mutableListOf<String>()
+        withReview({ note ->
+            notes += note
+            Messages.YES
+        }) { invoke(IntellijExecutionAction.DEBUG_GAME) }
+        assertEquals(2, notes.size)
+        assertTrue(consoles.isEmpty())
+    }
+
+    fun testDeclinedOwningTargetDebugRequestPreservesEachStartupModeAndOpensNoDebugger() {
+        val consoles = capture()
+        for (mode in DebugStartup.entries) {
+            options()
+            select("Sarga Debugger Startup") { labels -> labels.single { it == mode.label } }
+            var described: String? = null
+            withReview({ note ->
+                if (note.startsWith(mode.label + "?")) {
+                    described = note
+                    Messages.NO
+                } else {
+                    Messages.YES
+                }
+            }) { invoke(IntellijExecutionAction.DEBUG_GAME) }
+            val reviewed = checkNotNull(described)
+            assertTrue(reviewed.lines().last().contains("${destination.id} · client · :course-play · ${build.id}"))
+            assertTrue(consoles.isEmpty())
+        }
+    }
+
+    fun testOwningTargetRunDoesNotUseAnOldVariantOrAnUnavailableDestination() {
+        val changed = Diagnostic("DESTINATION_CHANGED", "error", "Readmit the desktop profile.", null, null, null)
+        val cases =
+            listOf(
+                destination.copy(prerequisites = listOf(changed)) to changed.message,
+                destination.copy(id = "another-host") to "The configured Sarga run destination is unavailable.",
+            )
+        for ((reported, expected) in cases) {
+            nativeRead("destinationOptions", listOf(reported))
+            assertEquals(expected, failed(IntellijExecutionAction.RUN_GAME))
+        }
+        options(listOf(build.copy(variant = "shipping")))
+        assertEquals(
+            "The selected Sarga entry and role have no matching build for ${destination.id}.",
+            failed(IntellijExecutionAction.RUN_GAME),
+        )
+    }
+
+    fun testContextualStopKeepsTheSiblingRoleActiveEvenWhenTheProcessSharesItsBuild() {
+        val consoles = capture()
+        options()
+        nativeExchange("buildAndRun") {
+            val request = decode<WorkflowInput<BuildRunRequest>>(it).input
+            CompletableFuture.completedFuture(reply(session(request, listOf(run, server))))
+        }
+        withReview({ Messages.YES }) { invoke(IntellijExecutionAction.RUN_GAME) }
+        nativeReply("stop") { assertEquals(run, decode<RunRef>(it)) }
+        invoke(IntellijExecutionAction.STOP, candidate.copy(workflow = workflow(run)))
+        assertEquals(listOf(server), controls.activeRuns(target))
+        assertEquals(listOf("Build and run course"), consoles.map { it.displayName })
+    }
+
+    fun testContextualStopWithAnSdkFailureLeavesBothActiveRolesVisible() {
+        val consoles = capture()
+        options()
+        nativeExchange("buildAndRun") {
+            val request = decode<WorkflowInput<BuildRunRequest>>(it).input
+            CompletableFuture.completedFuture(reply(session(request, listOf(run, server))))
+        }
+        withReview({ Messages.YES }) { invoke(IntellijExecutionAction.RUN_GAME) }
+        val diagnostic = Diagnostic("STOP_UNAVAILABLE", "error", "The host is reconnecting.", null, null, null)
+        nativeReject("stop", diagnostic) { assertEquals(run, decode<RunRef>(it)) }
+        assertEquals(
+            diagnostic.description(),
+            failed(IntellijExecutionAction.STOP, candidate.copy(workflow = workflow(run))),
+        )
+        assertEquals(setOf(run, server), controls.activeRuns(target).toSet())
+        assertEquals(listOf("Build and run course"), consoles.map { it.displayName })
+    }
+
+    fun testContextualRoleLogsReadOnlyTheExactCurrentRoleAfterOpeningItsRoute() {
+        val consoles = capture()
+        val picked = candidate.copy(workflow = workflow(run))
+        val log = workspace.root.resolve("logs/live-client.log")
+        val evidence =
+            IntellijContextRunResults(null, OperationPhase.RUNNING, emptyList(), emptyList(), listOf(log), false)
+        val resolved = picked.copy(workflow = checkNotNull(picked.workflow).copy(runResults = evidence))
+        val action = IntellijContextualAction("run.results", "Run Results", listOf(resolved), null)
+        nativeReply("actionContext", IntellijActionContext(scope, listOf(action))) {
+            val selected = IntellijActionSubject(workflow = IntellijWorkflowSelection(run = run))
+            assertEquals(IntellijActionSelection(selected, workspace), decode<IntellijActionSelection>(it))
+        }
+        invoke(IntellijExecutionAction.LOGS, picked)
+        assertEquals(listOf("Sarga logs · client · desktop-packaged"), consoles.map { it.displayName })
+    }
+
+    private fun session(
+        request: BuildRunRequest,
+        roles: List<RunRef>,
+    ) = RunSession(
+        "course-session",
+        LaunchPlan(request.launch, destination, receipt, emptyList()),
+        roles,
+        OperationPhase.RUNNING,
+        emptyList(),
+        readiness = "ready",
+    )
+
+    private fun workflow(run: RunRef): IntellijWorkflowChoice =
+        decode(
+            wireJson.toJsonTree(
+                mapOf(
+                    "run" to run,
+                    "artefacts" to emptyList<ArtefactRef>(),
+                    "logUris" to emptyList<URI>(),
+                ),
+            ),
+        )
+
+    private fun checkRun(request: BuildRunRequest) {
+        assertEquals(target, request.build.target)
+        assertEquals(build, request.build.declaredAction)
+        assertEquals(build.id, request.build.grant.action)
+        assertEquals("client", request.build.role)
+        assertEquals(destination.id, request.build.destinationId)
+        assertEquals(destination.id, request.launch.destinationId)
+        assertEquals(":course-play", request.launch.entry)
+        assertEquals(listOf("client"), request.launch.roles)
+    }
+
+    private fun options(actions: List<BuildAction> = listOf(build)) {
+        nativeRead("destinationOptions", listOf(destination)) {
+            assertEquals(
+                RunDestinationQuery(target, null, entry = ":course-play", role = "client"),
+                decode<RunDestinationQuery>(it),
+            )
+        }
+        nativeRead("destinationBuildActions", actions) {
+            assertEquals(DestinationBuildQuery(target, destination.id), decode<DestinationBuildQuery>(it))
+        }
+    }
+
+    private fun capture(): MutableList<RunContentDescriptor> =
+        mutableListOf<RunContentDescriptor>().also { consoles -> captureRunConsoles { consoles += it } }
+
+    private fun invoke(
+        action: IntellijExecutionAction,
+        choice: IntellijActionCandidate = candidate,
+    ) {
+        interact { controls.contextual(action, scope, choice, anchor) }
+    }
+
+    private fun failed(
+        action: IntellijExecutionAction,
+        choice: IntellijActionCandidate = candidate,
+    ): String? =
+        interact { runCatching { controls.contextual(action, scope, choice, anchor) }.exceptionOrNull()?.message }
+}

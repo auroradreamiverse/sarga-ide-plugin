@@ -1,0 +1,194 @@
+package aurora.dreamiverse.sarga.ide.adapter.intellij
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.openapi.components.service
+import com.intellij.openapi.editor.colors.EditorColorsManager
+import com.intellij.openapi.editor.ex.EditorEx
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.psi.PsiFileFactory
+import com.intellij.testFramework.LightVirtualFile
+import com.intellij.util.ui.UIUtil
+import java.nio.file.Files
+import java.nio.file.Path
+
+internal class IntellijEditorPresentationTest : IntellijSdkPlatformTestCase() {
+    private val controls get() = project.service<IntellijAdapter>()
+
+    fun testEmptySargaSourceStillHasANativePsiFileWithItsOwnLanguageAndNoToken() {
+        val psi = PsiFileFactory.getInstance(project).createFileFromText("Build.sarga", SargaLanguage, "")
+        assertTrue(psi is SargaPsiFile)
+        assertSame(SargaFileType, psi.fileType)
+        assertEquals(0, psi.textLength)
+        assertNull(psi.node.firstChildNode)
+        assertNull(psi.findElementAt(0))
+    }
+
+    fun testDocumentLexerPreservesUtf16OffsetsWhenTheEditorRestartsMidSource() {
+        val lexer = SargaParserDefinition().createLexer(project)
+        val authored = "// 🪷 lotus\nval radius = 7\n"
+        val start = authored.indexOf("val")
+        lexer.start(authored, start, authored.length, 0)
+        assertSame(SargaParserDefinition.text, lexer.tokenType)
+        assertEquals(start, lexer.tokenStart)
+        assertEquals(authored.length, lexer.tokenEnd)
+        assertEquals(0, lexer.state)
+        assertSame(authored, lexer.bufferSequence)
+        assertEquals(authored.length, lexer.bufferEnd)
+        assertEquals("val radius = 7\n", lexer.bufferSequence.subSequence(lexer.tokenStart, lexer.tokenEnd).toString())
+        lexer.advance()
+        assertNull(lexer.tokenType)
+        assertEquals(authored.length, lexer.tokenStart)
+    }
+
+    fun testProjectlessUnownedAndUnsavedFilesUsePlainEditorTokensBeforeTheyHaveASargaDialect() {
+        val provider = SargaEditorHighlighterProvider()
+        val scheme = EditorColorsManager.getInstance().globalScheme
+        val source = "val radius = 7"
+        val unsaved = LightVirtualFile("NewBuild.sarga", SargaFileType, source)
+        withDirectories { root ->
+            val saved = file(root.resolve("Build.sarga"), source)
+            for ((owner, selected) in listOf(
+                null to saved,
+                project to null,
+                project to unsaved,
+                project to saved,
+            )) {
+                val editor = provider.getEditorHighlighter(owner, SargaFileType, selected, scheme)
+                editor.setText(source)
+                val token = editor.createIterator(0)
+                assertEquals(source.length, token.end)
+                assertNull(selected?.let(controls::dialect))
+            }
+        }
+    }
+
+    fun testWorkspaceRevisionChangesOnlyTheDialectOfItsOwnOpenEditor() =
+        withDirectories { root ->
+            val studio = Files.createDirectory(root.resolve("Studio"))
+            val outside = Files.createDirectory(root.resolve("Unaffiliated"))
+            val kotlinSource = file(studio.resolve("Preview.sarga"), "val radius = 7")
+            val preserved = file(outside.resolve("Preview.sarga"), "val thickness = 3")
+            val studioProject = WorkspaceRef("studio", studio.toUri(), 1)
+            val outsideProject = WorkspaceRef("unaffiliated", outside.toUri(), 1)
+            publish(studioProject, SourceDialect.KOTLIN)
+            publish(outsideProject, SourceDialect.KOTLIN)
+            val manager = FileEditorManager.getInstance(project)
+            val scene =
+                checkNotNull(
+                    manager.openTextEditor(OpenFileDescriptor(project, kotlinSource), false),
+                ) as EditorEx
+            val other = checkNotNull(manager.openTextEditor(OpenFileDescriptor(project, preserved), false)) as EditorEx
+            try {
+                assertEquals(3, scene.highlighter.createIterator(0).end)
+                val keep = other.highlighter
+                val choice = studioProject.copy(revision = 2)
+                publish(choice, SourceDialect.JAVA)
+                assertSame(keep, other.highlighter)
+                assertEquals(SourceDialect.JAVA, controls.dialect(kotlinSource))
+                assertEquals(SourceDialect.KOTLIN, controls.dialect(preserved))
+                assertEquals(3, other.highlighter.createIterator(0).end)
+                close(choice)
+                assertNull(controls.dialect(kotlinSource))
+                assertEquals(scene.document.textLength, scene.highlighter.createIterator(0).end)
+                assertSame(keep, other.highlighter)
+            } finally {
+                manager.closeFile(kotlinSource)
+                manager.closeFile(preserved)
+                close(studioProject)
+                close(outsideProject)
+            }
+        }
+
+    fun testNestedPublishedWorkspaceOverridesOnlyItsOwnProjectFolder() =
+        withDirectories { root ->
+            val module = Files.createDirectory(root.resolve("Studio"))
+            val child = Files.createDirectory(module.resolve("Materials"))
+            val lookalike = Files.createDirectory(module.resolve("MaterialsArchive"))
+            val source = file(child.resolve("Library.sarga"), "class Material {}")
+            val sibling = file(lookalike.resolve("Library.sarga"), "val material = 7")
+            val workspace = WorkspaceRef("studio", module.toUri(), 1)
+            val nested = WorkspaceRef("materials", child.toUri(), 2)
+            publish(workspace, SourceDialect.KOTLIN)
+            publish(nested, SourceDialect.JAVA)
+            try {
+                assertEquals(nested, controls.projectFor(source)?.project?.workspace)
+                assertEquals(SourceDialect.JAVA, controls.dialect(source))
+                assertEquals(workspace, controls.projectFor(sibling)?.project?.workspace)
+                assertEquals(SourceDialect.KOTLIN, controls.dialect(sibling))
+                close(nested)
+                assertEquals(workspace, controls.projectFor(source)?.project?.workspace)
+                assertEquals(SourceDialect.KOTLIN, controls.dialect(source))
+            } finally {
+                close(nested)
+                close(workspace)
+            }
+        }
+
+    fun testGrammarRetainsCommentStateAndLiteralColorsAcrossMultilineSourceChanges() =
+        withDirectories { root ->
+            val source = "/* comment starts\nkeyword val continued */\nval radius = 7\n"
+            val file = file(root.resolve("Preview.sarga"), source)
+            val ref = WorkspaceRef("preview", root.toUri(), 1)
+            publish(ref, SourceDialect.KOTLIN)
+            try {
+                val editor =
+                    SargaEditorHighlighterProvider().getEditorHighlighter(
+                        project,
+                        SargaFileType,
+                        file,
+                        EditorColorsManager.getInstance().globalScheme,
+                    )
+                for (line in listOf(source, source.trimEnd(), source.replace("7", "42"))) {
+                    editor.setText(line)
+                    val inComment = editor.createIterator(line.indexOf("keyword"))
+                    val declaration = editor.createIterator(line.indexOf("val radius"))
+                    val literal = editor.createIterator(line.lastIndexOf('=') + 2)
+                    assertTrue(inComment.tokenType.toString().startsWith("comment"))
+                    assertTrue(
+                        declaration.tokenType.toString().startsWith("keyword") ||
+                            declaration.tokenType.toString() == "storage",
+                    )
+                    assertEquals("constant.numeric", literal.tokenType.toString())
+                }
+            } finally {
+                close(ref)
+            }
+        }
+
+    private fun publish(
+        workspace: WorkspaceRef,
+        dialect: SourceDialect,
+    ) {
+        controls.projectChanged(
+            ProjectChange(
+                workspace.root,
+                ProjectSnapshot(workspace, dialect, emptyList(), null, emptyList()),
+                false,
+            ),
+        )
+        UIUtil.dispatchAllInvocationEvents()
+    }
+
+    private fun close(workspace: WorkspaceRef) {
+        controls.projectChanged(ProjectChange(workspace.root, null, false))
+        UIUtil.dispatchAllInvocationEvents()
+    }
+
+    private fun withDirectories(exercise: (Path) -> Unit) {
+        val root = Files.createTempDirectory("sarga-editor-presentation-").toRealPath()
+        try {
+            exercise(root)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    private fun file(
+        path: Path,
+        text: String,
+    ) = checkNotNull(VfsUtil.findFile(Files.writeString(path, text), true))
+}

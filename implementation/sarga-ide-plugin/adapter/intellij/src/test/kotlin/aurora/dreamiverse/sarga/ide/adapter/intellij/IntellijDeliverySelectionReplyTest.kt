@@ -1,6 +1,8 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryBaseBuild
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryBuildIdentity
@@ -12,12 +14,17 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeDeliveryPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.openapi.components.service
+import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import java.net.URI
+import java.nio.file.Path
 
 internal class IntellijDeliverySelectionReplyTest : IntellijNativeReplyTestCase() {
     private val controls get() = project.service<IntellijDelivery>()
@@ -238,6 +245,128 @@ internal class IntellijDeliverySelectionReplyTest : IntellijNativeReplyTestCase(
                 assertTrue(evidenceText(window, "Delivery Review").contains(packageOutput.artifactName))
             }
         }
+
+    fun testDistributionReviewBindsTheChosenActionAndShowsOnlyCurrentVariantReceipts() =
+        withEvidenceWindow { window ->
+            val route = channel.copy(actions = listOf("plan", "export"))
+            channelRoute(route)
+            select("Delivery Action") { actions ->
+                assertEquals(listOf("plan", "export"), actions)
+                "plan"
+            }
+            val persisted = output(receipt)
+            val foreign = output(receipt.copy(identity = "shipping"), variant = "desktop-shipping")
+            val stale = output(receipt.copy(identity = "superseded"), status = "stale")
+            val incompatible = output(receipt.copy(format = "sarga.unreal.project"))
+            val unverified = output(receipt.copy(receiptId = null, identity = "unverified"))
+            outputs(listOf(persisted, foreign, stale, incompatible, unverified))
+            select("Select Delivery Outputs") { labels ->
+                assertEquals(listOf("Course.app · ${receipt.format} · ${receipt.receiptId} · ${receipt.uri}"), labels)
+                labels.single()
+            }
+            val exact = request.copy(actionId = "plan")
+            nativeReply("prepareDelivery", plan.copy(request = exact, channel = route)) {
+                assertEquals(exact, decode<DeliveryRequest>(it))
+            }
+            withReview(
+                { note -> error("Review-only plan tried to submit: $note") },
+            ) { interact { controls.open(null) } }
+            assertTrue(evidenceText(window, "Delivery Review").contains(receipt.identity))
+        }
+
+    fun testDeliveryWithoutAFormatOrActionRestrictionKeepsTheExactUnreceiptedOutputForReview() =
+        withEvidenceWindow { window ->
+            val reviewOnly = channel.copy(actions = emptyList(), formats = emptySet(), variantId = null)
+            channelRoute(reviewOnly)
+            val report =
+                receipt.copy(
+                    uri = workspace.root.resolve("reports/Arrival.pdf"),
+                    receiptId = null,
+                    format = "pdf",
+                    identity = "signed-review-report",
+                )
+            outputs(listOf(output(report, variant = null)))
+            select("Select Delivery Outputs") { labels ->
+                assertEquals(listOf("Arrival.pdf · pdf · signed-review-report · ${report.uri}"), labels)
+                labels.single()
+            }
+            val exact = request.copy(outputs = listOf(report), actionId = null)
+            nativeReply("prepareDelivery", plan.copy(request = exact, channel = reviewOnly)) {
+                assertEquals(exact, decode<DeliveryRequest>(it))
+            }
+            interact { controls.open(null) }
+            assertTrue(evidenceText(window, "Delivery Review").contains(report.identity))
+        }
+
+    fun testCancellingBeforeDistributionActionOrOutputReviewLeavesTheReviewedEvidenceUntouched() =
+        withEvidenceWindow { window ->
+            val route = channel.copy(actions = listOf("plan", "export"))
+            val before = window.contentManager.selectedContent
+            for (cancelAction in listOf(true, false)) {
+                channelRoute(route)
+                select(
+                    "Delivery Action",
+                    exit = if (cancelAction) DialogWrapper.CANCEL_EXIT_CODE else DialogWrapper.OK_EXIT_CODE,
+                ) {
+                    it.last()
+                }
+                if (!cancelAction) {
+                    outputs(listOf(output(receipt)))
+                    select(
+                        "Select Delivery Outputs",
+                        exit = DialogWrapper.CANCEL_EXIT_CODE,
+                    ) { labels -> labels.single() }
+                }
+                interact { controls.open(null) }
+                assertSame(before, window.contentManager.selectedContent)
+            }
+        }
+
+    fun testBlockedChannelRetainsItsProviderReasonWithoutCataloguingAnyOutputs() =
+        withEvidenceWindow { window ->
+            val issue = Diagnostic("SIGNING_REQUIRED", "error", "Register the Course signature.", null, null, null)
+            val blocked = channel.copy(destination = null, prerequisites = listOf(issue))
+            channelRoute(blocked)
+            interact { controls.open(null) }
+            assertEquals(issue.message, evidenceText(window, blocked.label))
+        }
+
+    private fun output(
+        ref: ArtefactRef,
+        variant: String? = "desktop-development",
+        status: String = "current",
+    ) = ArtefactView(
+        ref,
+        mapOf("availability" to status) + listOfNotNull(variant?.let { "variantId" to it }),
+        emptyList(),
+        emptyList(),
+        null,
+        false,
+        emptyList(),
+    )
+
+    private fun outputs(items: List<ArtefactView>) {
+        nativeReply("artefacts", Page(items, null, "saved-r9")) {
+            assertEquals(ArtefactQuery(target, null, null, null), decode<ArtefactQuery>(it))
+        }
+    }
+
+    private fun channelRoute(route: DeliveryChannel) {
+        val model =
+            TargetModel(target, listOf(workspace.root), emptyList(), emptyList(), emptyList(), channel.capabilities)
+        val snapshot = ProjectSnapshot(workspace, target.dialect, listOf(model), target, emptyList())
+        nativeRead("openProject", snapshot) {
+            assertEquals(OpenProject(Path.of(checkNotNull(project.basePath)).toUri()), decode<OpenProject>(it))
+        }
+        nativeReply("channels", listOf(route)) { assertEquals(target, decode<TargetRef>(it)) }
+        select("Distribution Channel") { labels ->
+            val expected =
+                listOf(route.label, route.destination?.toString() ?: route.kind) + route.formats +
+                    route.prerequisites.map { it.message }
+            assertEquals(listOf(expected.joinToString(" · ")), labels)
+            labels.single()
+        }
+    }
 
     private fun prepared(reply: DeliveryPlan) {
         nativeReply("prepareDelivery", reply) { assertEquals(request, decode<DeliveryRequest>(it)) }

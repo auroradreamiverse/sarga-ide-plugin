@@ -3,10 +3,15 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffTool
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaTimebase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedMediaFrame
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SavedStoryboardPreview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
@@ -22,6 +27,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
+import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.UIUtil
@@ -34,6 +40,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
 import javax.swing.ImageIcon
+import javax.swing.JButton
 import javax.swing.JSlider
 
 internal class IntellijTimelineFrameReplyTest : IntellijNativeReplyTestCase() {
@@ -288,6 +295,105 @@ internal class IntellijTimelineFrameReplyTest : IntellijNativeReplyTestCase() {
             )
         }
 
+    fun testSavedFrameHandoffUsesTheCurrentlyDisplayedOrdinalAndProviderPin() =
+        withTimeline(format = "sarga.blender.rendered-frame-files") { fixture, window ->
+            fixture.lookup()
+            val tool = MediaHandoffTool("Blender", "fixture-blender", "profile-9")
+            fixture.handoff(0, tool)
+            val first = fixture.frame(0)
+            fixture.frameReply(0, first)
+            fixture.openSaved()
+            fixture.awaitFrame(window, 0, first)
+            val next = fixture.frame(1)
+            fixture.frameReply(1, next)
+            fixture.seekFrame(window, 1)
+            fixture.awaitFrame(window, 1, next)
+            val offered = fixture.handoff(1, tool)
+            val locator = java.net.URI("sarga://media/arrival/frame-01")
+            nativeReply("openMedia", locator) {
+                val request = decode<ReviewedMediaHandoff>(it)
+                assertEquals(offered, request.plan)
+                assertEquals("media.open-native", request.grant.action)
+                assertEquals(fixture.bundle.target?.workspace, request.grant.workspace)
+            }
+            withReview({ note ->
+                assertTrue(note.contains("frame ordinal 1 from arrival"))
+                assertTrue(note.contains("Blender (fixture-blender)"))
+                Messages.YES
+            }) {
+                fixture.openButton(window).doClick(0)
+                interact(10_000) {
+                    withTimeout(8_000) {
+                        while (withContext(Dispatchers.EDT) {
+                                window.contentManager.selectedContent?.displayName
+                            } != "Native Media"
+                        ) {
+                            delay(15)
+                        }
+                    }
+                }
+            }
+            assertEquals("Blender\n$locator", evidenceText(window, "Native Media"))
+        }
+
+    fun testSavedFrameHandoffPreservesTheCurrentFrameWhenThePinnedToolChanges() =
+        withTimeline(format = "sarga.blender.rendered-frame-files") { fixture, window ->
+            fixture.lookup()
+            val tool = MediaHandoffTool("Blender", "fixture-blender", "profile-9")
+            fixture.handoff(0, tool)
+            val first = fixture.frame(0)
+            fixture.frameReply(0, first)
+            fixture.openSaved()
+            fixture.awaitFrame(window, 0, first)
+            fixture.handoff(0, tool.copy(revision = "profile-10"))
+            fixture.openButton(window).doClick(0)
+            awaitStatus(window, "The reviewed native media selection changed. Open the saved result again.")
+            assertEquals(Path.of(first.uri).toString(), (image(window).icon as ImageIcon).description)
+        }
+
+    fun testNoVerifiedToolHidesTheNativeActionButStillPlaysTheExactFrameBundle() =
+        withTimeline(format = "sarga.blender.rendered-frame-files") { fixture, window ->
+            val offered = MediaHandoffTool("Blender", "fixture-blender", "profile-9")
+            val first = fixture.frame(0)
+            for ((tools, currentReview, requirements) in listOf(
+                Triple(emptyList(), true, emptyList()),
+                Triple(listOf(offered, offered.copy(id = "another")), true, emptyList()),
+                Triple(listOf(offered), false, emptyList()),
+                Triple(listOf(offered), true, listOf(refused)),
+            )) {
+                fixture.lookup()
+                fixture.handoff(0, offered, tools, currentReview, requirements)
+                fixture.frameReply(0, first)
+                fixture.openSaved()
+                fixture.awaitFrame(window, 0, first)
+                val component = checkNotNull(window.contentManager.selectedContent).component
+                assertTrue(
+                    UIUtil.findComponentsOfType(component, JButton::class.java).none {
+                        it.text ==
+                            "Open in Native Tool"
+                    },
+                )
+            }
+        }
+
+    fun testFrameBundleWithoutAnIntervalUsesStaticEvidenceAndExplainsTheUnavailablePreview() =
+        withTimeline { fixture, window ->
+            val withoutClock =
+                fixture.shot.copy(
+                    savedPreviews = fixture.shot.savedPreviews.map { it.copy(timebase = null) },
+                )
+            val board = fixture.board.copy(shots = listOf(withoutClock))
+            for ((diagnostics, explanation) in listOf(
+                emptyList<Diagnostic>() to "The saved preview has no verified frame interval.",
+                listOf(refused) to refused.description(),
+            )) {
+                fixture.lookup(fixture.track.copy(timebase = null, diagnostics = diagnostics))
+                fixture.openSaved(board)
+                assertTrue(evidenceText(window, board.title).contains(explanation))
+                assertTrue(evidenceText(window, board.title).contains(checkNotNull(fixture.bundle.receiptId)))
+            }
+        }
+
     private fun withTimeline(
         format: String = "unreal.storyboard.media",
         check: (TimelineFixture, ToolWindow) -> Unit,
@@ -406,6 +512,39 @@ internal class IntellijTimelineFrameReplyTest : IntellijNativeReplyTestCase() {
         }
 
         fun frame(index: Long): ArtefactRef = frameAt(bundleDirectory.resolve("frame-$index.png"))
+
+        fun openSaved(value: StoryboardView = board) {
+            interact { controls.open(value, null, chooseMedia = true) }
+        }
+
+        fun handoff(
+            index: Long,
+            tool: MediaHandoffTool,
+            tools: List<MediaHandoffTool> = listOf(tool),
+            currentReview: Boolean = true,
+            requirements: List<Diagnostic> = emptyList(),
+        ): MediaHandoffPlan {
+            val selection = MediaHandoffSelection(bundle, SavedMediaFrame("beauty", key.profileId, index, "arrival"))
+            val review = MediaReview("native-open-9", "native-review-9")
+            val plan = MediaHandoffPlan(selection, bundle.format, tools, requirements, review.takeIf { currentReview })
+            nativeReply("mediaHandoff", plan) { assertEquals(selection, decode<MediaHandoffSelection>(it)) }
+            return plan
+        }
+
+        fun openButton(window: ToolWindow): JButton =
+            UIUtil
+                .findComponentsOfType(
+                    checkNotNull(window.contentManager.selectedContent).component,
+                    JButton::class.java,
+                ).single { it.text == "Open in Native Tool" }
+
+        fun seekFrame(
+            window: ToolWindow,
+            frame: Int,
+        ) {
+            val selected = checkNotNull(window.contentManager.selectedContent).component
+            checkNotNull(UIUtil.findComponentOfType(selected, JSlider::class.java)).value = frame
+        }
 
         fun externalFrame(): ArtefactRef = frameAt(root.resolve("wrong-bundle.png"))
 

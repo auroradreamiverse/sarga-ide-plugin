@@ -1,7 +1,12 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRegistration
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
@@ -10,6 +15,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.LightVirtualFile
@@ -157,6 +164,158 @@ internal class IntellijProjectSelectionReplyTest : IntellijNativeReplyTestCase()
             select("Sarga Starter", DialogWrapper.CANCEL_EXIT_CODE) { it.single() }
             interact { controls.create("project", declaration) }
         }
+
+    fun testNewProjectAtAnOrdinarySourceFileRejectsTheLocationBeforeRequestingStarters() =
+        withProject { test ->
+            publish(test.snapshot, needsImport = false)
+            select("Sarga Project Dialect") { choices -> choices.single { it == "KOTLIN" } }
+            val error = interact { runCatching { controls.create("project", test.document) }.exceptionOrNull() }
+            assertEquals("Select a folder for the new Sarga project.", error?.message)
+        }
+
+    fun testCancelAndInvalidModuleNamesNeverReachTheReviewOfAScaffold() =
+        withProject { test ->
+            publish(test.snapshot, needsImport = false)
+            for (name in listOf(null, ".hidden", "../outside", "my module", "/workshop", "日本語")) {
+                moduleStarter(test)
+                val old =
+                    TestDialogManager.setTestInputDialog { text ->
+                        assertEquals("Directory name", text)
+                        name
+                    }
+                try {
+                    val error = interact { runCatching { controls.create("module", test.folder) }.exceptionOrNull() }
+                    if (name == null) {
+                        assertNull(error)
+                    } else {
+                        assertEquals(
+                            "Use letters, digits, hyphens, or underscores in the directory name.",
+                            error?.message,
+                        )
+                    }
+                } finally {
+                    TestDialogManager.setTestInputDialog(old)
+                }
+                assertEquals(test.snapshot, adapter.projectFor(test.folder)?.project)
+                assertFalse(Files.exists(test.root.resolve("effects")))
+            }
+        }
+
+    fun testChangesAfterScaffoldReviewNeverActivateAnUnexpectedDestination() =
+        withProject { test ->
+            publish(test.snapshot, needsImport = false)
+            val reviewed = reviewModule(test, "effects")
+            val replaced = test.root.resolve("unexpected")
+            nativeRead("createProject", replaced.toUri()) {
+                val input = decode<Confirmed<ScaffoldPlan>>(it)
+                assertEquals(reviewed, input.selection)
+                assertEquals(reviewed.fingerprint, input.grant.selectionFingerprint)
+            }
+            val error =
+                enterModule("effects", Messages.YES) {
+                    interact { runCatching { controls.create("module", test.folder) }.exceptionOrNull() }
+                }
+            assertEquals("The SDK reported a different destination from the reviewed scaffold.", error?.message)
+            assertFalse(Files.exists(replaced))
+            assertEquals(test.snapshot, adapter.projectFor(test.folder)?.project)
+        }
+
+    fun testAReviewedModuleRetainsTheLastKnownProjectWhenPublishedDiscoveryCannotConfirmIt() =
+        withProject { test ->
+            publish(test.snapshot, needsImport = false)
+            val output = Files.createDirectory(test.root.resolve("effects"))
+            val declarationIssue =
+                Diagnostic("BAD_DECLARATION", "error", "Read the current declaration.", null, null, null)
+            val registrations = test.snapshot.declaredModules + (":effects" to output.toUri())
+            val alternatives =
+                listOf(
+                    test.snapshot.copy(problems = listOf(declarationIssue)) to declarationIssue.description(),
+                    test.snapshot.copy(dialect = SourceDialect.JAVA, targets = emptyList(), active = null) to
+                        "The discovered project has a different Sarga dialect.",
+                    test.snapshot to "The current declarations do not register :effects at $output.",
+                    test.snapshot.copy(declaredModules = registrations) to
+                        "The current declarations omit reviewed targets :effects:preview.",
+                )
+            for ((discovered, expected) in alternatives) {
+                val review = reviewModule(test, "effects", listOf(":effects:preview"))
+                nativeRead("createProject", review.destination)
+                open(test.root, discovered)
+                val prompts = mutableListOf<String>()
+                val input = TestDialogManager.setTestInputDialog { "effects" }
+                val dialog =
+                    TestDialogManager.setTestDialog { text ->
+                        prompts += text
+                        Messages.YES
+                    }
+                try {
+                    interact { controls.create("module", test.folder) }
+                    assertEquals(2, prompts.size)
+                    assertTrue(prompts.last().endsWith(expected))
+                    assertEquals(test.snapshot, adapter.projectFor(test.folder)?.project)
+                } finally {
+                    TestDialogManager.setTestDialog(dialog)
+                    TestDialogManager.setTestInputDialog(input)
+                }
+            }
+        }
+
+    fun testDecliningTheModuleScaffoldLeavesBothTheDestinationAndImportedProjectUntouched() =
+        withProject { test ->
+            publish(test.snapshot, needsImport = false)
+            reviewModule(test, "effects")
+            enterModule("effects", Messages.NO) { interact { controls.create("module", test.folder) } }
+            assertFalse(Files.exists(test.root.resolve("effects")))
+            assertEquals(test.snapshot, adapter.projectFor(test.folder)?.project)
+        }
+
+    private fun moduleStarter(test: WorkspaceFixture) {
+        nativeRead("projectStarters", emptyList<ScaffoldStarter>()) {
+            assertEquals(
+                ScaffoldStarterQuery(test.workspace, test.workspace.root, "module", "sdk", SourceDialect.KOTLIN),
+                decode<ScaffoldStarterQuery>(it),
+            )
+        }
+        select("Sarga Starter") { labels ->
+            assertEquals(listOf("Empty module"), labels)
+            labels.single()
+        }
+    }
+
+    private fun reviewModule(
+        test: WorkspaceFixture,
+        name: String,
+        targets: List<String> = emptyList(),
+    ): ScaffoldPlan {
+        moduleStarter(test)
+        val destination = test.root.resolve(name).toUri()
+        val review = ScaffoldReview(emptyList(), listOf(ScaffoldRegistration(":$name", targets)))
+        val plan = ScaffoldPlan(test.workspace, destination, "scaffold-fingerprint", emptyList(), emptyList(), review)
+        nativeRead("previewProject", plan) {
+            val request = decode<ScaffoldRequest>(it)
+            assertEquals(test.workspace, request.workspace)
+            assertEquals(test.workspace.root, request.parent)
+            assertEquals("module", request.kind)
+            assertEquals(name, request.name)
+            assertEquals(SourceDialect.KOTLIN, request.dialect)
+        }
+        return plan
+    }
+
+    private fun <T> enterModule(
+        name: String,
+        decision: Int,
+        run: () -> T,
+    ): T {
+        val input = TestDialogManager.setTestInputDialog { name }
+        try {
+            return withReview({ note ->
+                assertTrue(note.contains(name))
+                decision
+            }, run)
+        } finally {
+            TestDialogManager.setTestInputDialog(input)
+        }
+    }
 
     private fun open(
         path: Path,

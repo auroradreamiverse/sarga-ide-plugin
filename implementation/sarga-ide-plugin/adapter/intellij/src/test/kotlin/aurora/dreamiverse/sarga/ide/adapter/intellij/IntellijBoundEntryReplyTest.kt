@@ -582,6 +582,134 @@ internal class IntellijBoundEntryReplyTest : IntellijNativeReplyTestCase() {
             assertEquals(original, fixture.configuration.options.selection())
         }
 
+    fun testDecliningSavedEntryGradlePreparationNeverSelectsABuildOrDestination() =
+        withEntry { fixture ->
+            val old = fixture.configuration.options.selection()
+            val required = fixture.candidate.copy(requiresGradlePreparation = true, preparationFingerprint = "prep-9")
+            fixture.resolve(fixture.current.copy(actions = listOf(fixture.route.copy(candidates = listOf(required)))))
+            assertFalse(
+                withReview({ message ->
+                    assertTrue(message.startsWith("Prepare Gradle for Run Game?"))
+                    assertTrue(message.contains(fixture.target.module))
+                    Messages.NO
+                }) { fixture.execute() },
+            )
+            assertEquals(old, fixture.configuration.options.selection())
+        }
+
+    fun testSavedEntryUsesTheRefreshedGradleTargetBeforeOfferingAnyBuildOrDestination() =
+        withEntry { fixture ->
+            val newWorkspace = fixture.target.workspace.copy(revision = 10)
+            val prepared = fixture.target.copy(workspace = newWorkspace, graphFingerprint = "course-r10")
+            val preparedCandidate = fixture.candidate.copy(target = prepared)
+            val preparedRoute = fixture.route.copy(candidates = listOf(preparedCandidate))
+            val preparedScope = fixture.current.scope.copy(workspace = newWorkspace, preferredTarget = prepared)
+            val preparedContext = IntellijActionContext(preparedScope, listOf(preparedRoute))
+            val model =
+                fixture.snapshot.targets
+                    .single()
+                    .copy(ref = prepared)
+            val snapshot = fixture.snapshot.copy(workspace = newWorkspace, active = prepared, targets = listOf(model))
+            val required = fixture.candidate.copy(requiresGradlePreparation = true, preparationFingerprint = "prep-9")
+            fixture.resolve(fixture.current.copy(actions = listOf(fixture.route.copy(candidates = listOf(required)))))
+            nativeReply(
+                "prepareAction",
+                mapOf(
+                    "project" to snapshot,
+                    "target" to model,
+                    "context" to preparedContext,
+                    "diagnostics" to emptyList<Diagnostic>(),
+                    "reviewRequired" to true,
+                ),
+            ) {
+                val input = it.asJsonObject.getAsJsonObject("input")
+                val selection = input.getAsJsonObject("selection")
+                assertEquals(fixture.route.id, selection.get("actionId").asString)
+                assertEquals(required, decode<IntellijActionCandidate>(selection.get("candidate")))
+                assertEquals("prep-9", input.getAsJsonObject("grant").get("selectionFingerprint").asString)
+            }
+            nativeRead("destinationOptions", emptyList<RunDestination>()) {
+                assertEquals(
+                    RunDestinationQuery(prepared, null, entry = ":course-play", role = "client"),
+                    decode<RunDestinationQuery>(it),
+                )
+            }
+            val failure =
+                withReview({ note ->
+                    assertTrue(note.startsWith("Prepare Gradle for Run Game?"))
+                    Messages.YES
+                }) { fixture.failure() }
+            assertEquals("The configured Sarga run destination is unavailable.", failure)
+            assertNull(
+                fixture.configuration.options
+                    .selection()
+                    .revisions,
+            )
+        }
+
+    fun testSavedEntryWithoutAStoredRoleUsesOnlyTheRoleReportedByItsCurrentSdkAction() =
+        withEntry { fixture ->
+            fixture.configuration.options.role = ""
+            fixture.resolve()
+            fixture.options()
+            fixture.context(fixture.current)
+            fixture.run(OperationPhase.COMPLETED)
+            assertTrue(withReview(::approve) { fixture.execute() })
+            assertEquals(
+                "client",
+                fixture.configuration.options
+                    .selection()
+                    .role,
+            )
+        }
+
+    fun testBlankRoleAndAProviderWithoutARoleCanChooseFromTheOwnedBuildRoles() =
+        withEntry { fixture ->
+            fixture.configuration.options.role = " "
+            assertTrue(
+                fixture.configuration.options
+                    .selection()
+                    .role
+                    .isBlank(),
+            )
+            val available = action.copy(roles = listOf("client", "server"))
+            val current = fixture.candidate.copy(role = null, buildAction = available)
+            fixture.resolve(fixture.current.copy(actions = listOf(fixture.route.copy(candidates = listOf(current)))))
+            select("Runtime Role", DialogWrapper.CANCEL_EXIT_CODE) { options ->
+                assertEquals(listOf("client", "server"), options)
+                "server"
+            }
+            assertFalse(withReview({ note -> error("A dismissed role reached approval: $note") }) { fixture.execute() })
+        }
+
+    fun testAnUnrelatedAuthoredScopeAtFinalReviewCannotBindTheSavedEntry() =
+        withEntry { fixture ->
+            fixture.resolve()
+            fixture.options()
+            val foreign =
+                fixture.current.scope.copy(
+                    source =
+                        aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan(
+                            fixture.target.workspace.root
+                                .resolve("Different.sarga"),
+                            1,
+                            aurora.dreamiverse.sarga.ide.contract.shared.contracts
+                                .Range(7, 7),
+                            "new-source",
+                        ),
+                )
+            fixture.context(fixture.current.copy(scope = foreign))
+            assertEquals(
+                "The SDK entry changed during review. Select it again before running.",
+                withReview(::approve) { fixture.failure() },
+            )
+            assertNull(
+                fixture.configuration.options
+                    .selection()
+                    .revisions,
+            )
+        }
+
     private fun assertDebugRequest(
         request: BuildRunRequest,
         mode: DebugStartup,
