@@ -2,8 +2,12 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryBaseBuild
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryBuildIdentity
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryChannel
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryContentEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPackage
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPackageManifest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
@@ -171,6 +175,68 @@ internal class IntellijDeliverySelectionReplyTest : IntellijNativeReplyTestCase(
                 Messages.NO
             }) { interact { controls.contextual(canReview) } }
             assertTrue(reviewed)
+        }
+
+    fun testPatchReviewShowsTheExactBaseBuildAndChunkDependencyBeforeAnyExport() =
+        withEvidenceWindow { window ->
+            val canSubmit = channel.copy(capabilities = channel.capabilities.copy(available = setOf("submit")))
+            val patch =
+                DeliveryPackageManifest(
+                    1,
+                    "arrival-patch-manifest",
+                    "sha-patch-manifest",
+                    "patch",
+                    target.target,
+                    DeliveryBuildIdentity("course", "build-10", "0.1.1"),
+                    DeliveryBaseBuild("arrival-build-9", DeliveryBuildIdentity("course", "build-9", "0.1.0")),
+                    listOf(
+                        DeliveryContentEntry("core", "terrain-r10", "sha-terrain", 5702, emptyList()),
+                        DeliveryContentEntry("arrival", "arrival-scene-r10", "sha-arrival-scene", 531, listOf("core")),
+                    ),
+                    baseDigest = "sha-base-build",
+                )
+            val full =
+                patch.copy(
+                    receiptId = "arrival-app-manifest",
+                    digest = "sha-app-manifest",
+                    kind = "application",
+                    base = null,
+                    baseDigest = null,
+                )
+            val packageOutput =
+                DeliveryPackage(
+                    checkNotNull(receipt.receiptId),
+                    receipt.identity,
+                    receipt.format,
+                    "Course-Development.app.zip",
+                )
+            for (reviewed in listOf(patch, full)) {
+                val native =
+                    NativeDeliveryPlan(
+                        "private-package-r9",
+                        "export",
+                        "desktop-development",
+                        listOf(packageOutput),
+                        listOf(reviewed),
+                    )
+                prepared(plan.copy(channel = canSubmit, native = native))
+                withReview({ note ->
+                    val facts =
+                        listOf(
+                            "${reviewed.kind} · course · Build build-10 · Version 0.1.1",
+                            "Manifest · ${reviewed.receiptId} · ${reviewed.digest}",
+                            "Chunk core · 5702 bytes · terrain-r10 · sha-terrain",
+                            "Chunk arrival · 531 bytes · arrival-scene-r10 · sha-arrival-scene",
+                            "Dependencies · core",
+                        )
+                    assertTrue(note.lines().containsAll(facts))
+                    val hasBase = reviewed.base != null
+                    assertEquals(hasBase, note.lines().contains("Base · course · Build build-9 · Version 0.1.0"))
+                    assertEquals(hasBase, note.lines().contains("Base receipt · arrival-build-9 · sha-base-build"))
+                    Messages.NO
+                }) { interact { controls.contextual(evidence.copy(deliveryChannel = canSubmit)) } }
+                assertTrue(evidenceText(window, "Delivery Review").contains(packageOutput.artifactName))
+            }
         }
 
     private fun prepared(reply: DeliveryPlan) {

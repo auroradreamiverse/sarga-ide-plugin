@@ -5,12 +5,16 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeTestAssertion
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeTestCase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeTestCell
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeTestChoice
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeTestChoiceBuild
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestBuildSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
@@ -346,6 +350,205 @@ internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
             failure("test.run-case", choice(selection = selected)),
         )
     }
+
+    fun testSelectedTestResultShowsItsExactRoleBuildAssertionsLogAndEvidence() =
+        withEvidenceWindow { window ->
+            val log = workspace.root.resolve("reports/Beacon.log")
+            val unretained = nativeJson.copy(receiptId = null)
+            val tested =
+                cell.copy(
+                    test = native,
+                    build = nativeJson,
+                    duration = java.time.Duration.ofMillis(380),
+                    diagnostics = listOf(unavailable),
+                    evidence = listOf(matrix, unretained),
+                    native =
+                        retainedCell().copy(
+                            assertions =
+                                listOf(
+                                    NativeTestAssertion("world-ready", true, null),
+                                    NativeTestAssertion("gate-open", false, "Gate remained closed."),
+                                ),
+                            logs = listOf(log),
+                        ),
+                )
+            interact { controls.contextual("test.results", choice(result = tested)) }
+            assertEquals(
+                listOf(
+                    "${native.suite} · ${native.id} · ${desktop.id} · client · failed",
+                    "Cell · beacon-cell · cells-r9",
+                    "Matrix · ${matrix.receiptId} · ${matrix.identity}",
+                    "Passed · world-ready · ",
+                    "Failed · gate-open · Gate remained closed.",
+                    "Log · $log",
+                    "Duration · PT0.38S",
+                    "Build · ${nativeJson.receiptId} · ${nativeJson.identity}",
+                    unavailable.description(),
+                    "${matrix.format} · ${matrix.receiptId} · ${matrix.uri}",
+                    "${unretained.format} · ${unretained.identity} · ${unretained.uri}",
+                ),
+                evidenceText(window, "Sarga Test Result").lines(),
+            )
+        }
+
+    fun testUnretainedTestResultHasOnlyItsActualOutcomeAndNeverSubstitutesAMatrix() =
+        withEvidenceWindow { window ->
+            val timeline = cell.copy(status = "not-run", evidence = emptyList())
+            interact { controls.contextual("test.results", choice(result = timeline)) }
+            assertEquals(
+                "${test.suite} · ${test.id} · ${desktop.id} · not-run",
+                evidenceText(window, "Sarga Test Result"),
+            )
+        }
+
+    fun testMissingOrAmbiguousRetryRouteCannotSubstituteAnotherCell() {
+        val retained = cell.copy(test = native, native = retainedCell())
+        val retry = IntellijContextualAction("test.retry", "Retry", listOf(choice(result = retained)), null)
+        for (actions in listOf(
+            emptyList(),
+            listOf(retry, retry.copy(label = "Duplicate retry")),
+            listOf(retry.copy(candidates = emptyList())),
+            listOf(retry.copy(candidates = retry.candidates + choice(result = retained.copy(status = "cancelled")))),
+        )) {
+            reopening(listOf(retained))
+            select("Retry Sarga Test Cell") { options ->
+                assertEquals(listOf("${native.id} · ${desktop.id} · client"), options)
+                options.single()
+            }
+            retryActions(retained, actions)
+            assertEquals(
+                "Sarga no longer offers a retry for the selected test cell.",
+                interact { runCatching { controls.retry(null) }.exceptionOrNull()?.message },
+            )
+        }
+    }
+
+    fun testReopenAndRetryOnlyOffersFailedOrInterruptedCellsAndUsesTheCurrentSdkDiagnostic() {
+        val retained = cell.copy(test = native, native = retainedCell())
+        val passed = retained.copy(status = "passed")
+        val error = retained.copy(status = "error")
+        val cancelled = retained.copy(test = native.copy(id = "interrupted"), status = "cancelled")
+        reopening(listOf(passed, error, retained, cancelled))
+        select("Retry Sarga Test Cell") { options ->
+            assertEquals(
+                listOf("${native.id} · ${desktop.id} · client", "interrupted · ${desktop.id} · client"),
+                options,
+            )
+            options.last()
+        }
+        val retry = IntellijContextualAction("test.retry", "Retry", emptyList(), unavailable)
+        retryActions(cancelled, listOf(retry))
+        assertEquals(
+            unavailable.description(),
+            interact { runCatching { controls.retry(null) }.exceptionOrNull()?.message },
+        )
+    }
+
+    fun testNoRetainedTestMatrixAndAnAllPassedMatrixReportDifferentRecoverySteps() {
+        reopenedProject()
+        nativeReply("artefacts", Page(listOf(row(matrix.copy(receiptId = null))), null, "saved-r9"))
+        assertEquals(
+            "No retained test matrix is available for this target.",
+            interact { runCatching { controls.retry(null) }.exceptionOrNull()?.message },
+        )
+        reopening(listOf(cell.copy(status = "passed"), cell.copy(status = "error")))
+        assertEquals(
+            "This matrix has no retryable failed or interrupted cells.",
+            interact { runCatching { controls.retry(null) }.exceptionOrNull()?.message },
+        )
+    }
+
+    fun testCancellingEitherRetainedRetryPickerDoesNotResolveOrStartARetry() {
+        reopenedProject()
+        nativeReply("artefacts", Page(listOf(row(matrix)), null, "saved-r9"))
+        select("Saved Sarga Test Matrix", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels -> labels.single() }
+        interact { controls.retry(null) }
+        reopening(listOf(cell))
+        select("Retry Sarga Test Cell", exit = DialogWrapper.CANCEL_EXIT_CODE) { options ->
+            assertEquals(listOf("${test.id} · ${desktop.id}"), options)
+            options.single()
+        }
+        interact { controls.retry(null) }
+    }
+
+    fun testDeclinedRetryDisplaysTheExactRetainedCellAndKeepsTheOriginalReceipt() {
+        val retained = cell.copy(test = native, build = nativeJson, native = retainedCell())
+        reopening(listOf(retained, retained.copy(status = "passed")))
+        select("Retry Sarga Test Cell") { it.single() }
+        retryActions(
+            retained,
+            listOf(IntellijContextualAction("test.retry", "Retry", listOf(choice(result = retained)), null)),
+        )
+        withReview({ note ->
+            assertTrue(note.startsWith("Retry this Sarga test cell?"))
+            for (field in listOf(
+                native.id,
+                desktop.id,
+                "client",
+                "beacon-cell",
+                "cells-r9",
+                "sdk-toolchain",
+                "Matrix · ${matrix.receiptId} · ${matrix.identity}",
+                nativeJson.identity,
+            )) {
+                assertTrue("Missing reviewed field $field", field in note.lines())
+            }
+            Messages.NO
+        }) { interact { controls.retry(null) } }
+    }
+
+    private fun reopenedProject() {
+        val capabilities = CapabilitySet(emptySet(), emptyMap(), "registered")
+        val model = TargetModel(target, listOf(workspace.root), emptyList(), emptyList(), emptyList(), capabilities)
+        val snapshot = ProjectSnapshot(workspace, target.dialect, listOf(model), target, emptyList())
+        nativeRead("openProject", snapshot) {
+            val root =
+                java.nio.file.Path
+                    .of(checkNotNull(project.basePath))
+                    .toUri()
+            assertEquals(OpenProject(root), decode<OpenProject>(it))
+        }
+    }
+
+    private fun reopening(cells: List<TestCaseResult>) {
+        reopenedProject()
+        nativeReply("artefacts", Page(listOf(row(matrix)), null, "saved-r9")) {
+            assertEquals(ArtefactQuery(target, "sarga-test-matrix", null, null), decode<ArtefactQuery>(it))
+        }
+        select("Saved Sarga Test Matrix") { options ->
+            assertEquals(listOf("${matrix.receiptId} · ${matrix.uri}"), options)
+            options.single()
+        }
+        nativeReply("retainedTests", cells) { assertEquals(matrix, decode<ArtefactRef>(it)) }
+    }
+
+    private fun retryActions(
+        selected: TestCaseResult,
+        routes: List<IntellijContextualAction>,
+    ) {
+        val scope = IntellijActionScope(workspace, null, null, target.module, target)
+        nativeReply("actionContext", IntellijActionContext(scope, routes)) {
+            val choice = IntellijWorkflowSelection(testResult = selected)
+            assertEquals(
+                IntellijActionSelection(IntellijActionSubject(workflow = choice), workspace),
+                decode<IntellijActionSelection>(it),
+            )
+        }
+    }
+
+    private fun retainedCell() =
+        NativeTestCell(
+            "arrival-matrix",
+            "beacon-cell",
+            "cells-r9",
+            "client",
+            "logs",
+            null,
+            emptyList(),
+            emptyList(),
+            matrixReceipt = matrix,
+            choice = nativeChoice(desktop),
+        )
 
     private fun nativeChoice(destination: RunDestination): NativeTestChoice =
         NativeTestChoice(

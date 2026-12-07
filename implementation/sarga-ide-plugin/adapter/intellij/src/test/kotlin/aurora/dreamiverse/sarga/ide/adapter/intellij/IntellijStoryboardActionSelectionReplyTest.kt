@@ -279,6 +279,151 @@ internal class IntellijStoryboardActionSelectionReplyTest : IntellijNativeReplyT
             assertTrue(evidenceText(window, board.title).contains(board.revision))
         }
 
+    fun testProductionResultsKeepBothRunsForTheSameShotAndSeparateTheOtherShotAndBoard() =
+        withEvidenceWindow { window ->
+            val second = shot.copy(id = "courtyard", position = 1, title = "Courtyard")
+            val editable = board.copy(shots = listOf(shot, second))
+            val shotFirst = ref("arrivals/beacon", "unreal.storyboard.media", "retained-animatic")
+            val shotSecond = ref("arrivals/beacon-preview", "unreal.storyboard.media", "retained-preview")
+            val secondOutput = ref("arrivals/courtyard", "unreal.storyboard.media", "retained-courtyard")
+            val wholeOutput = ref("arrivals/whole", "unreal.storyboard.media", "retained-whole")
+            val wholeArchive = ref("arrivals/old", "unreal.storyboard.media", "retained-previous")
+            val old = editable.copy(revision = "arrival-r8")
+            val sibling = ref("storyboards/Departure.sarga", "storyboard-source")
+            val siblingBoard = editable.copy(board = sibling)
+            val unrelated = ref("arrivals/departure", "unreal.storyboard.media", "retained-departure")
+            for ((current, id, result) in listOf(
+                Triple(editable, shot.id, shotFirst),
+                Triple(editable, shot.id, shotSecond),
+                Triple(editable, second.id, secondOutput),
+                Triple(editable, null, wholeOutput),
+                Triple(old, shot.id, wholeArchive),
+                Triple(siblingBoard, shot.id, unrelated),
+            )) {
+                val offered = selected.copy(boardRevision = current.revision, shotId = id)
+                opened(current)
+                nativeReply("storyboardActions", listOf(offered)) {
+                    assertEquals(StoryboardActionQuery(current.board, id), decode<StoryboardActionQuery>(it))
+                }
+                nativeReply("produceBoard", listOf(result)) {
+                    val request = decode<WorkflowInput<StoryboardProductionRequest>>(it).input
+                    assertEquals(current.board, request.board)
+                    assertEquals(offered, request.action)
+                }
+                val choice =
+                    IntellijEvidenceChoice(current.board, id, offered, null, null, null, null, null, null, null)
+                withReview({ Messages.YES }) { interact { controls.reviewProduction(choice) } }
+            }
+            val candidates = listOf(shotFirst, shotSecond, secondOutput, wholeOutput, wholeArchive, unrelated)
+            for ((current, id, expected) in listOf(
+                Triple(editable, shot.id, setOf(shotFirst, shotSecond)),
+                Triple(editable, second.id, setOf(secondOutput)),
+                Triple(editable, null, setOf(shotFirst, shotSecond, secondOutput, wholeOutput)),
+                Triple(old, shot.id, setOf(wholeArchive)),
+                Triple(siblingBoard, shot.id, setOf(unrelated)),
+            )) {
+                opened(current)
+                interact { controls.open(current.board, id) }
+                val results = item(window).actions.getValue("View Results")
+                opened(current)
+                interact { results() }
+                val selected = checkNotNull(window.contentManager.selectedContent)
+                assertEquals("Storyboard Results", selected.displayName)
+                val tree = checkNotNull(UIUtil.findComponentOfType(selected.component, Tree::class.java))
+                val root = tree.model.root as DefaultMutableTreeNode
+                val refs =
+                    root
+                        .depthFirstEnumeration()
+                        .toList()
+                        .mapNotNull { (it as DefaultMutableTreeNode).userObject as? IntellijResultRow }
+                        .map { it.artefact.ref }
+                        .toSet()
+                assertEquals(expected, refs.intersect(candidates.toSet()))
+            }
+        }
+
+    fun testStoryboardSummaryPreservesDetailedShotInstructionsAndReadingOrder() {
+        val span =
+            aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan(
+                source.uri,
+                5,
+                aurora.dreamiverse.sarga.ide.contract.shared.contracts
+                    .Range(7, 12),
+                "source-r9",
+            )
+        val resolved =
+            shot.copy(
+                panelId = "courtyard-wide",
+                source = span,
+                start = java.time.Duration.ofSeconds(2),
+                length = java.time.Duration.ofMillis(750),
+                annotations = listOf("Use the low courtyard angle."),
+                notes = linkedMapOf("Camera" to "slow track left", "Lighting" to "lanterns fade"),
+                dialogueLinkIds = listOf("arrival-line"),
+                cues = listOf("gate-music"),
+                cueTiming = listOf("Music follows the landing."),
+                resolvedRange =
+                    aurora.dreamiverse.sarga.ide.contract.shared.contracts
+                        .StoryboardTickRange(48, 66),
+                resolvedCues =
+                    listOf(
+                        aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardCuePosition(
+                            "gate-music",
+                            "score",
+                            54,
+                            6,
+                        ),
+                    ),
+                media = listOf(image, animatic),
+            )
+        val last =
+            resolved.copy(
+                id = "fade",
+                title = "Fade",
+                position = resolved.position + 1,
+                media = emptyList(),
+                source = null,
+                panelId = null,
+                start = null,
+                length = null,
+                resolvedRange = null,
+                notes = emptyMap(),
+                dialogueLinkIds = emptyList(),
+                annotations = emptyList(),
+                cues = emptyList(),
+                cueTiming = emptyList(),
+                resolvedCues = emptyList(),
+            )
+        val out = storyboardSummary(board.copy(description = "A return at sunset.", shots = listOf(last, resolved)))
+        val rows = out.lines()
+        assertTrue(rows.contains("A return at sunset."))
+        val firstTitle = "${resolved.title} · ${resolved.id} · Reading order ${resolved.position}"
+        val lastTitle = "Fade · fade · Reading order ${last.position}"
+        val first = rows.indexOf(firstTitle)
+        val end = rows.indexOf(lastTitle)
+        assertTrue(first >= 0 && end > first)
+        assertEquals(
+            listOf(
+                "Panel · courtyard-wide",
+                "Source · ${source.uri}",
+                "Start · PT2S",
+                "Hold · PT0.75S",
+                "Ticks 48 to 66 (exclusive)",
+                "Camera · slow track left",
+                "Lighting · lanterns fade",
+                "Use the low courtyard angle.",
+                "Dialogue · arrival-line",
+                "Cue · gate-music",
+                "Music follows the landing.",
+                "gate-music · score · tick 54",
+                "Linked media · png · ${image.uri}",
+                "Linked media · unreal.storyboard.media · retained-animatic",
+            ),
+            rows.subList(first + 1, end).filter(String::isNotBlank),
+        )
+        assertTrue(rows.drop(end + 1).all(String::isBlank))
+    }
+
     private fun discoverStandalone(current: StoryboardView) {
         val model =
             TargetModel(
@@ -300,7 +445,7 @@ internal class IntellijStoryboardActionSelectionReplyTest : IntellijNativeReplyT
     }
 
     private fun opened(value: StoryboardView) {
-        nativeReply("storyboard", value) { assertEquals(source, decode<ArtefactRef>(it)) }
+        nativeReply("storyboard", value) { assertEquals(value.board, decode<ArtefactRef>(it)) }
     }
 
     private fun actions(choices: List<StoryboardAction>) {

@@ -1,0 +1,280 @@
+package aurora.dreamiverse.sarga.ide.adapter.intellij
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.ide.DataManager
+import com.intellij.openapi.actionSystem.UiDataProvider
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.components.service
+import com.intellij.openapi.util.Disposer
+import com.intellij.ui.treeStructure.Tree
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import javax.swing.tree.DefaultMutableTreeNode
+import javax.swing.tree.TreePath
+
+internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase() {
+    private val controls get() = project.service<IntellijAdapter>()
+
+    fun testSelectedProjectModuleTargetAndUnloadedSectionProvideTheirActualIntelliJContext() =
+        withInventory { fixture ->
+            val branch = fixture.awaitProject()
+            val module = branch.getChildAt(0) as DefaultMutableTreeNode
+            val target = module.getChildAt(0) as DefaultMutableTreeNode
+            val section = fixture.section(target, IntellijInventorySection.STORYBOARDS)
+            for (node in listOf(branch, module, target, section)) {
+                fixture.tree.selectionPath = TreePath(node.path)
+                assertEquals(
+                    node.userObject,
+                    selection(fixture.tree),
+                )
+            }
+            fixture.tree.clearSelection()
+            assertNull(selection(fixture.tree))
+        }
+
+    fun testExpandingAnEmptySectionShowsItsActualEmptyStateAndReopeningReloadsIt() =
+        withInventory { fixture ->
+            val section = fixture.storyboards()
+            fixture.boards(emptyList())
+            fixture.tree.expandPath(TreePath(section.path))
+            assertEquals(
+                "No storyboards available",
+                fixture.awaitChild(section) { it.toString().startsWith("No ") }.toString(),
+            )
+            fixture.tree.collapsePath(TreePath(section.path))
+            val current = fixture.board("Arrival")
+            fixture.boards(listOf(current))
+            fixture.tree.expandPath(TreePath(section.path))
+            val loaded = fixture.awaitChild(section) { it is IntellijInventoryNode }
+            assertEquals(
+                current.board,
+                (
+                    (loaded.userObject as IntellijInventoryNode).entry?.selection as
+                        IntellijInventorySelection.Storyboard
+                ).board,
+            )
+            fixture.tree.selectionPath = TreePath(loaded.path)
+            assertEquals(
+                loaded.userObject,
+                selection(fixture.tree),
+            )
+        }
+
+    fun testExpandableInventoryReportsTheSdkDiagnosticAndRecoversOnReopen() =
+        withInventory { fixture ->
+            val section = fixture.storyboards()
+            val issue = Diagnostic("CATALOGUE_STALE", "error", "Publish the revised board.", null, null, null)
+            nativeReject("storyboards", issue) { assertEquals(BoardList(fixture.target, null), decode<BoardList>(it)) }
+            fixture.tree.expandPath(TreePath(section.path))
+            fixture.awaitChild(section) { it.toString() == issue.description() }
+            fixture.tree.collapsePath(TreePath(section.path))
+            val replacement = fixture.board("Departure")
+            fixture.boards(listOf(replacement))
+            fixture.tree.expandPath(TreePath(section.path))
+            val next = fixture.awaitChild(section) { it is IntellijInventoryNode }
+            assertEquals("Departure", (next.userObject as IntellijInventoryNode).entry?.title)
+        }
+
+    fun testChangingProjectsDiscardsInFlightInventoryFromThePreviousSnapshot() =
+        withInventory { fixture ->
+            val section = fixture.storyboards()
+            val previous = fixture.awaitProject()
+            val pending = CompletableFuture<Any>()
+            val requested = CompletableFuture<Unit>()
+            nativeExchange("storyboards") {
+                assertEquals(BoardList(fixture.target, null), decode<BoardList>(it))
+                requested.complete(Unit)
+                pending
+            }
+            fixture.tree.expandPath(TreePath(section.path))
+            await { requested.isDone }
+            val current = fixture.target.copy(workspace = fixture.target.workspace.copy(revision = 10))
+            val currentModel =
+                fixture.snapshot.targets
+                    .single()
+                    .copy(ref = current)
+            val changed =
+                fixture.snapshot.copy(
+                    workspace = current.workspace,
+                    targets = listOf(currentModel),
+                    active = current,
+                )
+            controls.projectChanged(ProjectChange(fixture.target.workspace.root, changed, false))
+            await { fixture.branch()?.selection()?.project == changed }
+            val first = fixture.board("Arrival")
+            pending.complete(reply(Page(listOf(first), null, "inventory-r9")))
+            assertNull(previous.parent)
+            val attached = checkNotNull(fixture.branch())
+            assertEquals(changed, attached.selection().project)
+            assertTrue(attached.depthFirstEnumeration().toList().none { it.toString().contains("Arrival") })
+        }
+
+    fun testRunRefreshIgnoresOtherOwnersAndLeavesCollapsedSectionsUnqueried() =
+        withInventory { fixture ->
+            val root = fixture.awaitProject()
+            val targetNode = fixture.targetNode(root)
+            val section = fixture.section(targetNode, IntellijInventorySection.RUNS)
+            val publisher = project.messageBus.syncPublisher(IntellijInventoryListener.TOPIC)
+            for (ref in listOf(
+                fixture.target.copy(
+                    workspace =
+                        fixture.target.workspace.copy(
+                            root =
+                                fixture.target.workspace.root
+                                    .resolve("other/"),
+                        ),
+                ),
+                fixture.target.copy(module = ":different"),
+                fixture.target.copy(target = "preview"),
+                fixture.target,
+            )) {
+                publisher.activeRunsChanged(ref)
+                com.intellij.util.ui.UIUtil
+                    .dispatchAllInvocationEvents()
+                assertFalse(fixture.tree.isExpanded(TreePath(section.path)))
+                assertEquals("Expand to load", section.getChildAt(0).toString())
+            }
+            fixture.tree.expandPath(TreePath(section.path))
+            fixture.awaitChild(section) { it.toString() == "No active runs available" }
+            publisher.activeRunsChanged(fixture.target)
+            com.intellij.util.ui.UIUtil
+                .dispatchAllInvocationEvents()
+            assertEquals(1, section.childCount)
+        }
+
+    private fun withInventory(check: (InventoryFixture) -> Unit) {
+        val root = Files.createTempDirectory("sarga-inventory-").toRealPath()
+        val fixture = InventoryFixture(root)
+        controls.projectChanged(ProjectChange(fixture.target.workspace.root, fixture.snapshot, false))
+        try {
+            check(fixture)
+        } finally {
+            Disposer.dispose(fixture.contents)
+            controls.projectChanged(ProjectChange(fixture.target.workspace.root, null, false))
+            Files.delete(root)
+        }
+    }
+
+    private fun await(complete: () -> Boolean) {
+        interact(10_000) {
+            withTimeout(8_000) {
+                while (!withContext(Dispatchers.EDT) { complete() }) delay(20)
+            }
+        }
+    }
+
+    private inner class InventoryFixture(
+        root: Path,
+    ) {
+        val target =
+            TargetRef(
+                WorkspaceRef("course", root.toUri(), 9),
+                ":game",
+                "course",
+                "sdk",
+                "graph-r9",
+                SourceDialect.KOTLIN,
+            )
+        private val model =
+            TargetModel(
+                target,
+                listOf(root.toUri()),
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                CapabilitySet(emptySet(), emptyMap(), "registered"),
+            )
+        val snapshot = ProjectSnapshot(target.workspace, target.dialect, listOf(model), target, emptyList())
+        val contents = IntellijInventoryTree(project)
+        val tree = contents.component.viewport.view as Tree
+
+        fun branch(): DefaultMutableTreeNode? =
+            (tree.model.root as DefaultMutableTreeNode)
+                .children()
+                .toList()
+                .map { it as DefaultMutableTreeNode }
+                .singleOrNull {
+                    it
+                        .selection()
+                        .project.workspace.root == target.workspace.root
+                }
+
+        fun awaitProject(): DefaultMutableTreeNode {
+            await { branch() != null }
+            return checkNotNull(branch())
+        }
+
+        fun targetNode(branch: DefaultMutableTreeNode): DefaultMutableTreeNode =
+            branch
+                .depthFirstEnumeration()
+                .toList()
+                .map { it as DefaultMutableTreeNode }
+                .first {
+                    (it.userObject as? IntellijInventoryNode)?.let { node ->
+                        node.target == target &&
+                            node.section == null
+                    } ==
+                        true
+                }
+
+        fun storyboards() = section(targetNode(awaitProject()), IntellijInventorySection.STORYBOARDS)
+
+        fun section(
+            parent: DefaultMutableTreeNode,
+            section: IntellijInventorySection,
+        ): DefaultMutableTreeNode =
+            parent
+                .children()
+                .toList()
+                .map { it as DefaultMutableTreeNode }
+                .single { it.selection().section == section }
+
+        fun awaitChild(
+            section: DefaultMutableTreeNode,
+            matches: (Any) -> Boolean,
+        ): DefaultMutableTreeNode {
+            await { section.childCount == 1 && matches((section.getChildAt(0) as DefaultMutableTreeNode).userObject) }
+            return section.getChildAt(0) as DefaultMutableTreeNode
+        }
+
+        fun board(title: String): StoryboardView {
+            val receipt =
+                ArtefactRef(
+                    target.workspace.root.resolve("$title.sarga"),
+                    "storyboard-source",
+                    "digest-$title",
+                    target,
+                    null,
+                    null,
+                )
+            return StoryboardView(receipt, title, "board-r9", emptyList(), emptyList())
+        }
+
+        fun boards(items: List<StoryboardView>) {
+            nativeReply("storyboards", Page(items, null, "inventory-r9")) {
+                assertEquals(BoardList(target, null), decode<BoardList>(it))
+            }
+        }
+    }
+
+    private fun selection(tree: Tree): IntellijInventoryNode? =
+        DataManager.getInstance().let { manager ->
+            inventoryNodeKey.getData(manager.customizeDataContext(manager.getDataContext(tree), tree as UiDataProvider))
+        }
+
+    private fun DefaultMutableTreeNode.selection() = userObject as IntellijInventoryNode
+}

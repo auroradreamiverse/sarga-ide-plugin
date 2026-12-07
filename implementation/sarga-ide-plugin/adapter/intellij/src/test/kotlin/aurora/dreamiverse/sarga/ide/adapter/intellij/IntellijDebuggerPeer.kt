@@ -97,6 +97,14 @@ internal object IntellijDebuggerPeer {
 
                 "setBreakpoints" -> {
                     val requested = arguments.getAsJsonArray("breakpoints")
+                    if (scenario == "reject-breakpoint" && requested.any { it.asJsonObject.has("condition") }) {
+                        respond(request, success = false, message = "Breakpoint condition cannot be evaluated.")
+                        return true
+                    }
+                    if (scenario == "unreported-breakpoint" && requested.any { it.asJsonObject.has("condition") }) {
+                        respond(request, """{"breakpoints":[]}""")
+                        return true
+                    }
                     val result =
                         requested.map { entry ->
                             val line = entry.asJsonObject.get("line").asInt

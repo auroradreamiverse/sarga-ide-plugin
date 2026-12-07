@@ -119,6 +119,99 @@ internal class IntellijSavedSourceReplyTest : IntellijNativeReplyTestCase() {
             assertEquals("The authored selection changed. Select the current entry in the editor.", fixture.failure())
         }
 
+    fun testContextualRunRejectsAnUnsavedNativeEntryEvenWhenItsAnchorIsCurrent() =
+        withFile { fixture ->
+            val editor = checkNotNull(FileEditorManager.getInstance(project).selectedTextEditor)
+            val document = editor.document
+            val original = document.text
+            try {
+                WriteCommandAction.runWriteCommandAction(project) { document.insertString(0, "// Review note\n") }
+                val file = checkNotNull(VfsUtil.findFile(fixture.path, true))
+                val anchor =
+                    IntellijActionAnchor(
+                        file,
+                        null,
+                        fixture.target.workspace,
+                        IntellijActionSource(document, document.modificationStamp, fixture.range),
+                    )
+                assertEquals(
+                    "Save the Sarga source before running or recording this entry.",
+                    interact { runCatching { fixture.start(anchor) }.exceptionOrNull()?.message },
+                )
+            } finally {
+                WriteCommandAction.runWriteCommandAction(project) { document.setText(original) }
+                com.intellij.openapi.fileEditor.FileDocumentManager
+                    .getInstance()
+                    .saveDocument(document)
+            }
+        }
+
+    fun testContextualRunDoesNotResolveMissingOrNonlocalFilesIntoAnEntryConfiguration() =
+        withFile { fixture ->
+            val noFile = IntellijActionAnchor(null, null, fixture.target.workspace)
+            val scope = fixture.context.scope
+            val source = checkNotNull(scope.source)
+            val candidate =
+                fixture.context.actions
+                    .single()
+                    .candidates
+                    .single()
+            for ((uri, message) in listOf(
+                URI("https://course.invalid/Course.sarga") to "Select a local Sarga workspace or source file.",
+                fixture.path.resolveSibling("Retired.sarga").toUri() to
+                    "The saved Sarga source or workspace is unavailable.",
+            )) {
+                val unsafe = scope.copy(resource = uri, source = source.copy(uri = uri))
+                val failure =
+                    interact {
+                        runCatching {
+                            controls.startFromContext(
+                                unsafe,
+                                IntellijExecutionAction.RUN_GAME,
+                                candidate,
+                                noFile,
+                            )
+                        }.exceptionOrNull()
+                    }
+                assertEquals(message, failure?.message)
+            }
+        }
+
+    fun testContextualRunWithoutAnExactEntryOrTargetNeverCreatesARunConfiguration() =
+        withFile { fixture ->
+            val scope = fixture.context.scope
+            val candidate =
+                fixture.context.actions
+                    .single()
+                    .candidates
+                    .single()
+            val anchor = IntellijActionAnchor(null, null, fixture.target.workspace)
+            val settings = RunManager.getInstance(project).allSettings
+            for (choice in listOf(
+                candidate.copy(entryId = null),
+                candidate.copy(target = null),
+                candidate.copy(target = null, nativeEntryLocation = candidate.sourceEntry?.declaration),
+            )) {
+                assertFalse(
+                    interact { controls.startFromContext(scope, IntellijExecutionAction.RUN_GAME, choice, anchor) },
+                )
+                assertEquals(settings, RunManager.getInstance(project).allSettings)
+            }
+        }
+
+    fun testContextualRunRejectsAnAlreadyChangedEditorAnchorBeforeAnyReview() =
+        withFile { fixture ->
+            val editor = checkNotNull(FileEditorManager.getInstance(project).selectedTextEditor)
+            val document = editor.document
+            val file = checkNotNull(VfsUtil.findFile(fixture.path, true))
+            val old = IntellijActionSource(document, document.modificationStamp - 1, fixture.range)
+            val anchor = IntellijActionAnchor(file, null, fixture.target.workspace, old)
+            assertEquals(
+                "Select the current Sarga entry in the editor.",
+                interact { runCatching { fixture.start(anchor) }.exceptionOrNull()?.message },
+            )
+        }
+
     private fun withFile(exercise: (SourceFixture) -> Unit) {
         val original =
             environmentPath("SARGA_INTELLIJ_COURSE_PROJECT")
@@ -209,6 +302,9 @@ internal class IntellijSavedSourceReplyTest : IntellijNativeReplyTestCase() {
                 options.bind(binding)
                 options.destination = "retired-desktop"
             }
+
+        suspend fun start(anchor: IntellijActionAnchor) =
+            controls.startFromContext(context.scope, IntellijExecutionAction.RUN_GAME, candidate, anchor)
 
         fun reopened() {
             nativeRead(

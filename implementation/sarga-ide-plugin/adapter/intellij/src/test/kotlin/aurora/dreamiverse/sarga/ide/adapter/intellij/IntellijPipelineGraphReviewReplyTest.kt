@@ -18,10 +18,18 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineStageDetai
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.wm.ToolWindow
+import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.net.URI
+import javax.swing.JButton
 
 internal class IntellijPipelineGraphReviewReplyTest : IntellijNativeReplyTestCase() {
     private val controls get() = project.service<IntellijCreativeViews>()
@@ -280,6 +288,112 @@ internal class IntellijPipelineGraphReviewReplyTest : IntellijNativeReplyTestCas
                 assertTrue(approval.contains("source-mesh · ${eligible.ref.receiptId} · ${eligible.ref.identity}"))
             }
         }
+
+    fun testResolvedStageActionsOpenOnlyTheSelectedStageReceiptsAndExcludeUnrelatedCommands() =
+        withEvidenceWindow { window ->
+            val initial = request.copy(stageId = null, graphRevision = null)
+            graphReply(initial, graph)
+            assertNull(run(IntellijCreativeAction.PIPELINE_VIEW, initial))
+            select("Pipeline Stage") { labels ->
+                assertEquals(listOf(producer.label, stage.label), labels)
+                stage.label
+            }
+            val scope = IntellijActionScope(workspace, null, null, target.module, target)
+            val unrelated = IntellijContextualAction("game.run", "Run Game", listOf(choice(request)), null)
+            val results =
+                IntellijContextualAction("pipeline.results", "Open Stage Results", listOf(choice(request)), null)
+            val unavailableCommand =
+                IntellijContextualAction(
+                    "pipeline.run-stage",
+                    "Run Stage",
+                    listOf(choice(request).copy(diagnostic = unavailable)),
+                    null,
+                )
+            nativeReply("actionContext", IntellijActionContext(scope, listOf(unavailableCommand, unrelated, results))) {
+                val expected = IntellijWorkflowSelection(pipeline = IntellijPipelineSelection(request, graph))
+                assertEquals(
+                    IntellijActionSelection(IntellijActionSubject(workflow = expected), workspace),
+                    decode<IntellijActionSelection>(it),
+                )
+            }
+            select("Actions for ${stage.label}") { labels ->
+                assertEquals(listOf("Run Stage · ${unavailable.description()}", "Open Stage Results"), labels)
+                labels.last()
+            }
+            val saved =
+                input().let { row ->
+                    row.copy(
+                        ref = row.ref.copy(uri = workspace.root.resolve("Beacon.uasset"), format = "unreal.asset"),
+                        metadata = row.metadata + ("stageId" to stage.id) + ("workflowOutputId" to "beacon"),
+                    )
+                }
+            nativeReply("artefacts", Page(listOf(saved), null, "saved-r9")) {
+                assertEquals(ArtefactQuery(target, null, null, null, stageId = stage.id), decode<ArtefactQuery>(it))
+            }
+            button(window, "Stage Actions").doClick(0)
+            awaitResults(window, "Results for ${stage.id}")
+            val output = checkNotNull(window.contentManager.selectedContent)
+            val tree =
+                checkNotNull(
+                    UIUtil.findComponentOfType(output.component, com.intellij.ui.treeStructure.Tree::class.java),
+                )
+            val root = tree.model.root as javax.swing.tree.DefaultMutableTreeNode
+            val visible =
+                root
+                    .depthFirstEnumeration()
+                    .toList()
+                    .mapNotNull { (it as javax.swing.tree.DefaultMutableTreeNode).userObject as? IntellijResultRow }
+                    .map { it.artefact.ref }
+            assertEquals(listOf(saved.ref), visible)
+        }
+
+    fun testAuthoredAndEmptyGraphsOmitStageActionsButStillPresentPipelineResults() =
+        withEvidenceWindow { window ->
+            val selection = request.copy(stageId = null, graphRevision = null)
+            for ((value, nodesPresent) in listOf(
+                graph.copy(resolved = false) to true,
+                graph.copy(nodes = emptyList(), handoffs = emptyList(), dependencies = emptyMap()) to false,
+                graph.copy(resolved = false, nodes = emptyList(), handoffs = emptyList(), dependencies = emptyMap()) to
+                    false,
+            )) {
+                graphReply(selection, value)
+                assertNull(run(IntellijCreativeAction.PIPELINE_VIEW, selection))
+                val visible = evidenceText(window, registration.name)
+                assertTrue(
+                    visible.contains("${if (value.resolved) "Resolved" else "Authored"} graph · ${value.revision}"),
+                )
+                assertEquals(nodesPresent, visible.contains(stage.label))
+                val buttons =
+                    UIUtil.findComponentsOfType(
+                        checkNotNull(window.contentManager.selectedContent).component,
+                        JButton::class.java,
+                    )
+                assertEquals(listOf("View Pipeline Results"), buttons.map(JButton::getText))
+            }
+        }
+
+    private fun button(
+        window: ToolWindow,
+        label: String,
+    ): JButton =
+        UIUtil
+            .findComponentsOfType(checkNotNull(window.contentManager.selectedContent).component, JButton::class.java)
+            .single { it.text == label }
+
+    private fun awaitResults(
+        window: ToolWindow,
+        title: String,
+    ) {
+        interact(10_000) {
+            withTimeout(8_000) {
+                while (withContext(Dispatchers.EDT) { window.contentManager.selectedContent?.displayName } !=
+                    title
+                ) {
+                    delay(15)
+                }
+            }
+        }
+    }
 
     private fun graphReply(
         expected: PipelineRequest,

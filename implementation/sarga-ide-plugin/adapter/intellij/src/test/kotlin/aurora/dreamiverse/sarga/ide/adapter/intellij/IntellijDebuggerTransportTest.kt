@@ -396,6 +396,65 @@ internal class IntellijDebuggerTransportTest : IntellijSdkPlatformTestCase() {
                 .orEmpty()
         }
 
+    fun testInvalidBreakpointReplyDoesNotPreventNativeSessionConfigurationOrLaterUpdates() =
+        verifyBreakpointRecovery("reject-breakpoint")
+
+    fun testMissingNativeBreakpointBindingDoesNotPreventLaterExactRegistration() =
+        verifyBreakpointRecovery("unreported-breakpoint")
+
+    private fun verifyBreakpointRecovery(scenario: String) =
+        withDebugger(scenario) { fixture ->
+            val manager = XDebuggerManager.getInstance(project).breakpointManager
+            val type = checkNotNull(XBreakpointType.EXTENSION_POINT_NAME.findExtension(SargaBreakpointType::class.java))
+            val breakpoint =
+                withContext(Dispatchers.EDT) {
+                    WriteAction.compute<XLineBreakpoint<SargaBreakpointProperties>, RuntimeException> {
+                        manager.addLineBreakpoint(type, fixture.source.url, 1, SargaBreakpointProperties()).also {
+                            it.setCondition("visibility is invalid in this profile")
+                        }
+                    }
+                }
+            try {
+                val session = open(fixture)
+                fixture.awaitBreakpoints { packet ->
+                    packet
+                        .singleOrNull()
+                        ?.asJsonObject
+                        ?.get("condition")
+                        ?.asString ==
+                        "visibility is invalid in this profile"
+                }
+                fixture.awaitCommand("configurationDone")
+                assertTrue(
+                    fixture.commands().indexOf("setBreakpoints") < fixture.commands().indexOf("configurationDone"),
+                )
+                withContext(Dispatchers.EDT) {
+                    WriteAction.run<RuntimeException> { breakpoint.setCondition(null) }
+                }
+                fixture.awaitBreakpoints { packet ->
+                    val binding = packet.singleOrNull()?.asJsonObject
+                    binding != null && binding.get("line").asInt == 2 && !binding.has("condition")
+                }
+                withContext(Dispatchers.EDT) {
+                    WriteAction.run<RuntimeException> { manager.removeBreakpoint(breakpoint) }
+                }
+                fixture.awaitBreakpoints { it.isEmpty }
+                withContext(Dispatchers.EDT) { session.debugProcess.startPausing() }
+                assertEquals(2, fixture.threadFor("pause"))
+                await("the stopped runtime frame after refreshing the breakpoint") {
+                    withContext(Dispatchers.EDT) { session.isSuspended && session.currentPosition?.line == 1 }
+                }
+                withContext(Dispatchers.EDT) { session.stop() }
+                assertFalse(fixture.terminatesDebuggee())
+            } finally {
+                withContext(NonCancellable + Dispatchers.EDT) {
+                    WriteAction.run<RuntimeException> {
+                        if (breakpoint in manager.allBreakpoints) manager.removeBreakpoint(breakpoint)
+                    }
+                }
+            }
+        }
+
     private suspend fun open(
         fixture: DebuggerFixture,
         ownsRun: Boolean = false,
