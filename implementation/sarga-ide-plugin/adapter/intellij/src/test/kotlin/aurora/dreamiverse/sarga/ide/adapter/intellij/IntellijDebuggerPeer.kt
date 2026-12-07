@@ -183,7 +183,16 @@ internal object IntellijDebuggerPeer {
                 }
 
                 "disconnect" -> {
+                    if (scenario == "reject-disconnect") {
+                        respond(request, success = false, message = "The native role already finished.")
+                        return true
+                    }
                     respond(request)
+                    if (scenario == "stubborn-disconnect") {
+                        java.util.concurrent
+                            .CountDownLatch(1)
+                            .await()
+                    }
                     return false
                 }
 

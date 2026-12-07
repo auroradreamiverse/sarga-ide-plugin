@@ -17,6 +17,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.execution.RunManager
 import com.intellij.execution.filters.TextConsoleBuilderFactory
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -29,6 +30,7 @@ import com.intellij.util.ui.UIUtil
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 
 internal class IntellijSavedSourceReplyTest : IntellijNativeReplyTestCase() {
     private val controls get() = project.service<IntellijNativeEntries>()
@@ -328,6 +330,147 @@ internal class IntellijSavedSourceReplyTest : IntellijNativeReplyTestCase() {
                 Disposer.dispose(console)
             }
         }
+
+    fun testStaleSdkSourceReplyDoesNotRetryAgainstTheSameFileAfterTheEditorChanges() =
+        withFile { fixture ->
+            val editor = checkNotNull(FileEditorManager.getInstance(project).selectedTextEditor)
+            val document = editor.document
+            fixture.reopened()
+            nativeExchange("actionContext") { payload ->
+                fixture.checkPosition(payload)
+                val response = CompletableFuture<com.google.gson.JsonObject>()
+                ApplicationManager.getApplication().invokeLater {
+                    WriteCommandAction.runWriteCommandAction(
+                        project,
+                    ) { document.insertString(0, "// new authored contents\n") }
+                    response.complete(reply(null, listOf(stale)))
+                }
+                response
+            }
+            assertEquals("The authored Sarga entry changed during review.", fixture.failure())
+            assertEquals(fixture.text, Files.readString(fixture.path))
+            assertNull(
+                fixture.configuration.options
+                    .selection()
+                    .revisions,
+            )
+        }
+
+    fun testReviewedOwningTargetBuildRechecksTheNativeEditorSelectionBeforeSendingBuild() =
+        withFile { fixture ->
+            val editor = checkNotNull(FileEditorManager.getInstance(project).selectedTextEditor)
+            val source = SourceFromFixture(fixture, editor)
+            val controls = project.service<IntellijRunDebugViews>()
+            val before = RunManager.getInstance(project).allSettings
+            val note =
+                withReview({
+                    assertTrue(it.contains(source.build.id))
+                    editor.caretModel.moveToOffset(fixture.range.end + 1)
+                    Messages.YES
+                }) {
+                    interact {
+                        runCatching {
+                            controls.contextual(
+                                IntellijExecutionAction.BUILD_OWNER,
+                                fixture.context.scope,
+                                source.choice,
+                                source.anchor,
+                            )
+                        }.exceptionOrNull()
+                            ?.message
+                    }
+                }
+            assertEquals(STALE_SARGA_EDIT, note)
+            assertEquals(fixture.text, Files.readString(fixture.path))
+            assertEquals(before, RunManager.getInstance(project).allSettings)
+        }
+
+    fun testOwningTargetBuildUsesItsOriginalSourceContextAfterTheBuildApproval() =
+        withFile { fixture ->
+            val editor = checkNotNull(FileEditorManager.getInstance(project).selectedTextEditor)
+            val source = SourceFromFixture(fixture, editor)
+            val controls = project.service<IntellijRunDebugViews>()
+            val unavailable =
+                Diagnostic("TARGET_SOURCE_CHANGED", "error", "Reopen the owning target.", null, null, null)
+            val route =
+                IntellijContextualAction(
+                    IntellijExecutionAction.BUILD_OWNER.id,
+                    "Build Owning Target",
+                    listOf(source.choice),
+                    null,
+                )
+            for (fresh in listOf(
+                fixture.context.copy(actions = emptyList()),
+                fixture.context.copy(actions = listOf(route.copy(diagnostic = unavailable))),
+                fixture.context.copy(
+                    actions = listOf(route.copy(candidates = listOf(source.choice.copy(role = "server")))),
+                ),
+                fixture.context.copy(
+                    actions = listOf(route.copy(candidates = listOf(source.choice.copy(diagnostic = unavailable)))),
+                ),
+                fixture.context.copy(actions = listOf(route), scope = fixture.context.scope.copy(source = null)),
+            )) {
+                nativeReply("actionContext", fresh, fixture::checkPosition)
+                val note =
+                    withReview({ Messages.YES }) {
+                        interact {
+                            runCatching {
+                                controls.contextual(
+                                    IntellijExecutionAction.BUILD_OWNER,
+                                    fixture.context.scope,
+                                    source.choice,
+                                    source.anchor,
+                                )
+                            }.exceptionOrNull()
+                                ?.message
+                        }
+                    }
+                assertEquals("The authored entry or SDK action changed. Review the current Sarga action again.", note)
+                assertEquals(fixture.text, Files.readString(fixture.path))
+            }
+        }
+
+    private class SourceFromFixture(
+        fixture: SourceFixture,
+        editor: com.intellij.openapi.editor.Editor,
+    ) {
+        val build =
+            BuildAction(
+                "unreal-package-course",
+                "development",
+                listOf("client"),
+                "macos",
+                "arm64",
+                "desktop",
+                "unreal",
+                "build-r9",
+                listOf("package"),
+                emptyList(),
+                "native-r9",
+            )
+        val choice =
+            fixture.context.actions
+                .single()
+                .candidates
+                .single()
+                .copy(buildAction = build, entryId = null)
+        val anchor =
+            IntellijActionAnchor(
+                checkNotNull(VfsUtil.findFile(fixture.path, true)),
+                null,
+                fixture.target.workspace,
+                IntellijActionSource(
+                    editor.document,
+                    editor.document.modificationStamp,
+                    fixture.range,
+                    editor.caretModel.offset,
+                ),
+            )
+
+        init {
+            editor.selectionModel.setSelection(fixture.range.start, fixture.range.end)
+        }
+    }
 
     private fun withFile(exercise: (SourceFixture) -> Unit) {
         val original =

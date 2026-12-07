@@ -145,6 +145,70 @@ internal class IntellijWorkspaceOwnershipTest : IntellijSdkPlatformTestCase() {
             assertNull(adapter.projectFor(requireFile(fixture.nestedFile)))
         }
 
+    fun testRemovingANestedContentRootKeepsThePublishedProjectUnderItsEnclosingRoot() =
+        withRoots { fixture ->
+            val outer = requireFile(Path.of(fixture.outerModel.workspace.root))
+            val nested = requireFile(fixture.nested)
+            val file = requireFile(fixture.nestedFile)
+            adapter.observeProjectRoots()
+            UIUtil.dispatchAllInvocationEvents()
+            ModuleRootModificationUtil.addContentRoot(module, outer)
+            try {
+                ModuleRootModificationUtil.addContentRoot(module, nested)
+                UIUtil.dispatchAllInvocationEvents()
+                publish(fixture.outerModel)
+                publish(fixture.nestedModel)
+                dropContentRoot(nested)
+                UIUtil.dispatchAllInvocationEvents()
+                assertFalse(adapter.descriptor().workspaceRoots.contains(fixture.nested))
+                assertTrue(adapter.descriptor().workspaceRoots.contains(outer.toNioPath()))
+                assertEquals(fixture.nestedModel, adapter.projectFor(file)?.project)
+                val refreshed = fixture.nestedModel.copy(workspace = fixture.nestedModel.workspace.copy(revision = 3))
+                adapter.projectChanged(
+                    ProjectChange(refreshed.workspace.root, refreshed, false),
+                    fromLanguageServer = true,
+                )
+                UIUtil.dispatchAllInvocationEvents()
+                assertEquals(refreshed, adapter.projectFor(file)?.project)
+                assertEquals(SourceDialect.JAVA, adapter.dialect(file))
+            } finally {
+                dropContentRoot(outer)
+            }
+        }
+
+    fun testRepeatedProjectRootObservationPublishesOneRemovalAndRejectsLateDiscoveryRecovery() =
+        withRoots { fixture ->
+            val nested = requireFile(fixture.nested)
+            val file = requireFile(fixture.nestedFile)
+            adapter.observeProjectRoots()
+            adapter.observeProjectRoots()
+            UIUtil.dispatchAllInvocationEvents()
+            ModuleRootModificationUtil.addContentRoot(module, nested)
+            UIUtil.dispatchAllInvocationEvents()
+            publish(fixture.nestedModel)
+            val events = mutableListOf<URI>()
+            project.messageBus.connect(testRootDisposable).subscribe(
+                IntellijInventoryListener.TOPIC,
+                object : IntellijInventoryListener {
+                    override fun projectChanged(root: URI) {
+                        if (root == fixture.nestedModel.workspace.root) events += root
+                    }
+                },
+            )
+            dropContentRoot(nested)
+            UIUtil.dispatchAllInvocationEvents()
+            adapter.retainProjectAfterDiscoveryFailure(fixture.nestedModel)
+            UIUtil.dispatchAllInvocationEvents()
+            assertEquals(listOf(fixture.nestedModel.workspace.root), events)
+            assertNull(adapter.projectFor(file))
+        }
+
+    private fun dropContentRoot(file: VirtualFile) {
+        ModuleRootModificationUtil.updateModel(module) { model ->
+            model.contentEntries.firstOrNull { it.file == file }?.let(model::removeContentEntry)
+        }
+    }
+
     private fun publish(model: ProjectSnapshot) {
         adapter.projectChanged(ProjectChange(model.workspace.root, model, false))
         UIUtil.dispatchAllInvocationEvents()

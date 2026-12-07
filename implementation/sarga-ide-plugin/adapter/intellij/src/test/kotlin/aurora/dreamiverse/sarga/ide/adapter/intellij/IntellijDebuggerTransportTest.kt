@@ -383,6 +383,71 @@ internal class IntellijDebuggerTransportTest : IntellijSdkPlatformTestCase() {
             }
         }
 
+    fun testRejectedDisconnectStillClosesTheAdapterWithoutTerminatingAnAttachedRuntime() =
+        withDebugger("reject-disconnect") { fixture ->
+            val session = open(fixture)
+            fixture.awaitCommand("configurationDone")
+            withContext(Dispatchers.EDT) { session.debugProcess.stop() }
+            assertFalse(fixture.terminatesDebuggee())
+            await("the disconnect diagnostic") { "The native role already finished." in consoleText(session) }
+            val child = checkNotNull(fixture.child.get())
+            assertTrue(withContext(Dispatchers.IO) { child.waitFor(10, TimeUnit.SECONDS) })
+            assertEquals(1, fixture.commands().count { it == "disconnect" })
+        }
+
+    fun testDisconnectStopsOnlyTheOwnedAdapterEvenIfItNeverExitsAfterAcknowledging() =
+        withDebugger("stubborn-disconnect") { fixture ->
+            val session = open(fixture, ownsRun = true)
+            fixture.awaitCommand("configurationDone")
+            withContext(Dispatchers.EDT) {
+                session.debugProcess.stop()
+                session.debugProcess.stop()
+            }
+            assertTrue(fixture.terminatesDebuggee())
+            val child = checkNotNull(fixture.child.get())
+            assertTrue(withContext(Dispatchers.IO) { child.waitFor(12, TimeUnit.SECONDS) })
+            assertTrue("The adapter had to be terminated after acknowledging disconnect.", child.exitValue() != 0)
+            assertEquals(1, fixture.commands().count { it == "disconnect" })
+            assertFalse(SargaDebugProcess.detach(project, fixture.run))
+        }
+
+    fun testRemovedBreakpointFileCannotRegisterAnotherNativeBreakpointForTheOldUri() =
+        withDebugger { fixture ->
+            val manager = XDebuggerManager.getInstance(project).breakpointManager
+            val type = checkNotNull(XBreakpointType.EXTENSION_POINT_NAME.findExtension(SargaBreakpointType::class.java))
+            val breakpoint =
+                withContext(Dispatchers.EDT) {
+                    WriteAction.compute<XLineBreakpoint<SargaBreakpointProperties>, RuntimeException> {
+                        manager.addLineBreakpoint(type, fixture.source.url, 1, SargaBreakpointProperties())
+                    }
+                }
+            try {
+                val session = open(fixture)
+                fixture.awaitBreakpoints { packet -> packet.size() == 1 }
+                fixture.awaitCommand("configurationDone")
+                val count = fixture.commands().count { it == "setBreakpoints" }
+                withContext(Dispatchers.EDT) {
+                    WriteAction.run<RuntimeException> {
+                        fixture.source.delete(this@IntellijDebuggerTransportTest)
+                        breakpoint.setCondition("visible")
+                    }
+                    session.setBreakpointMuted(true)
+                    session.setBreakpointMuted(false)
+                }
+                withContext(Dispatchers.EDT) { session.debugProcess.startPausing() }
+                fixture.awaitCommand("pause")
+                assertEquals(count, fixture.commands().count { it == "setBreakpoints" })
+                withContext(Dispatchers.EDT) { session.stop() }
+                assertFalse(fixture.terminatesDebuggee())
+            } finally {
+                withContext(NonCancellable + Dispatchers.EDT) {
+                    WriteAction.run<RuntimeException> {
+                        if (breakpoint in manager.allBreakpoints) manager.removeBreakpoint(breakpoint)
+                    }
+                }
+            }
+        }
+
     private suspend fun isActive(session: XDebugSession): Boolean =
         withContext(Dispatchers.EDT) { session in XDebuggerManager.getInstance(project).debugSessions }
 

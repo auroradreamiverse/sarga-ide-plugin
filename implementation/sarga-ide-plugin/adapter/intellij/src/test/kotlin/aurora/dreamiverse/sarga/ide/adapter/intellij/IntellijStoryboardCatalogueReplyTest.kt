@@ -477,6 +477,74 @@ internal class IntellijStoryboardCatalogueReplyTest : IntellijNativeReplyTestCas
             assertEquals(shot.label, item(window).label)
         }
 
+    fun testSelectedShotPreviewAlreadyRepresentedByTheExactReceiptDoesNotQueryTheProjectAgain() =
+        withEvidenceWindow { window ->
+            val rendered = receipt("arrival-take", "arrival-frame-digest")
+            val unrelated = receipt("exit-take", "exit-frame-digest")
+            val updated =
+                board.copy(
+                    shots =
+                        listOf(
+                            first.copy(media = listOf(rendered), savedPreviews = listOf(pin(rendered, first.id))),
+                            last.copy(media = listOf(unrelated), savedPreviews = listOf(pin(unrelated, last.id))),
+                        ),
+                )
+            opened(updated)
+            interact { controls.open(ref, first.id) }
+            val scope = item(window)
+            opened(updated)
+            interact { scope.actions.getValue("View Results")() }
+            val note = evidenceText(window, "Storyboard Results")
+            assertTrue(note.contains("Entry · ${first.id}"))
+            assertTrue(note.contains(checkNotNull(rendered.receiptId)))
+            assertFalse(note.contains(checkNotNull(unrelated.receiptId)))
+        }
+
+    fun testLegacyStoryboardWithoutMediaOrNotesFieldsKeepsTheExactAuthoredShot() =
+        withEvidenceWindow { window ->
+            val olderPayload =
+                wireJson.toJsonTree(board).asJsonObject.apply {
+                    remove("outputs")
+                    getAsJsonArray("shots").map { it.asJsonObject }.forEach { shot ->
+                        listOf("media", "annotations", "cues").forEach(shot::remove)
+                    }
+                }
+            nativeReply("storyboard", olderPayload) { assertEquals(ref, decode<ArtefactRef>(it)) }
+            interact { controls.open(ref, first.id) }
+            val chosen = item(window)
+            assertEquals(first.title, window.title())
+            assertTrue(chosen.details.contains("Reading order ${first.position}"))
+            assertFalse("Preview Saved Media" in chosen.actions)
+            nativeReply("storyboard", olderPayload)
+            interact { chosen.actions.getValue("View Results")() }
+            assertTrue(evidenceText(window, "Storyboard Results").contains("Entry · ${first.id}"))
+        }
+
+    fun testStoryboardContextCannotReopenAPriorShotWithoutItsExactShotId() {
+        val scope = IntellijActionScope(workspace, authored, span, target.module, target)
+        val choice =
+            IntellijActionCandidate(
+                "Arrival",
+                target,
+                null,
+                null,
+                null,
+                null,
+                null,
+                false,
+                null,
+                null,
+                IntellijEvidenceChoice(ref, null, null, null, null, null, null, null, null, null),
+                null,
+                null,
+            )
+        val problem =
+            interact {
+                runCatching { controls.contextual("storyboard.open-shot", scope, choice) }.exceptionOrNull()
+            }
+        assertTrue(problem is IllegalStateException)
+    }
+
     private fun gallery(
         boards: List<StoryboardView>,
         issues: List<IntellijProjectTargetDiagnostic> = emptyList(),

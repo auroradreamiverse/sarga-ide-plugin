@@ -23,6 +23,7 @@ import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.vfs.VfsUtil
 import java.net.URI
 import java.nio.file.Files
+import java.nio.file.Path
 
 internal class IntellijScaffoldChoiceReviewReplyTest : IntellijNativeReplyTestCase() {
     private val controls get() = IntellijScaffoldChoices(requests)
@@ -229,6 +230,113 @@ internal class IntellijScaffoldChoiceReviewReplyTest : IntellijNativeReplyTestCa
         } finally {
             Files.delete(document)
             Files.delete(scratch)
+        }
+    }
+
+    fun testClickedFileChoosesTheDeepestDeclaredTargetlessSubmodule() =
+        withNestedModules { model, file ->
+            val exact = ":creative:lighting"
+            val preserved =
+                starter.copy(
+                    wrapperMode = "preserve",
+                    parentModuleIds = listOf(":creative", exact, ":course"),
+                )
+            nativeRead("openProject", model)
+            nativeRead("projectStarters", listOf(preserved)) {
+                assertEquals(
+                    ScaffoldStarterQuery(model.workspace, model.workspace.root, "submodule", "sdk", model.dialect),
+                    decode<ScaffoldStarterQuery>(it),
+                )
+            }
+            select("Sarga Starter") { labels -> labels.single { it.startsWith("starter ·") } }
+            select("Parent Gradle Module", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(listOf(exact), labels)
+                labels.single()
+            }
+            interact { projects.create("submodule", file) }
+            assertEquals("Lighting notes", Files.readString(file.toNioPath()))
+        }
+
+    fun testSelectedWorkspaceRootNeverBecomesTheParentGradleModule() =
+        withNestedModules { model, _ ->
+            val preserved =
+                starter.copy(
+                    wrapperMode = "preserve",
+                    parentModuleIds = listOf(":", ":creative", ":course"),
+                )
+            val node = IntellijInventoryNode(model.workspace.id, model, ":")
+            nativeRead("currentProject", model)
+            nativeRead("projectStarters", listOf(preserved))
+            select("Sarga Starter") { labels -> labels.single { it.startsWith("starter ·") } }
+            select("Parent Gradle Module", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+                assertEquals(listOf(":creative", ":course"), labels)
+                labels.last()
+            }
+            interact { projects.create("submodule", null, node) }
+        }
+
+    fun testProjectDeclarationUsesItsContainingFolderForTheNewProject() =
+        withNestedModules { model, file ->
+            val parent = file.toNioPath().parent
+            val declaration = Files.writeString(parent.resolve("sarga.project.json"), "{}")
+            val selected = checkNotNull(VfsUtil.findFile(declaration, true))
+            nativeRead("openProject", model)
+            nativeRead("projectStarters", listOf(starter)) {
+                assertEquals(
+                    ScaffoldStarterQuery(model.workspace, parent.toUri(), "project", "sdk", SourceDialect.JAVA),
+                    decode<ScaffoldStarterQuery>(it),
+                )
+            }
+            select("Sarga Project Dialect") { choices -> choices.single { it == "JAVA" } }
+            select(
+                "Sarga Starter",
+                DialogWrapper.CANCEL_EXIT_CODE,
+            ) { labels -> labels.single { it.startsWith("starter ·") } }
+            interact { projects.create("project", selected) }
+            assertEquals("{}", Files.readString(declaration))
+        }
+
+    fun testNewProjectWithoutASelectedResourceUsesTheDiscoveredWorkspaceRoot() {
+        nativeRead("openProject", snapshot) {
+            assertEquals(OpenProject(Path.of(checkNotNull(project.basePath)).toUri()), decode<OpenProject>(it))
+        }
+        nativeRead("projectStarters", listOf(starter)) {
+            assertEquals(
+                ScaffoldStarterQuery(workspace, workspace.root, "project", "sdk", SourceDialect.KOTLIN),
+                decode<ScaffoldStarterQuery>(it),
+            )
+        }
+        select("Sarga Project Dialect") { choices -> choices.single { it == "KOTLIN" } }
+        select(
+            "Sarga Starter",
+            DialogWrapper.CANCEL_EXIT_CODE,
+        ) { labels -> labels.single { it.startsWith("starter ·") } }
+        interact { projects.create("project", null) }
+    }
+
+    private fun withNestedModules(exercise: (ProjectSnapshot, com.intellij.openapi.vfs.VirtualFile) -> Unit) {
+        val root = Files.createTempDirectory("sarga-scaffold-parents-").toRealPath()
+        val creative = Files.createDirectory(root.resolve("creative"))
+        val lighting = Files.createDirectory(creative.resolve("lighting"))
+        val notes = Files.writeString(lighting.resolve("notes.txt"), "Lighting notes")
+        val owner = WorkspaceRef("course", root.toUri(), 9)
+        val current = target.copy(workspace = owner)
+        val model =
+            snapshot.copy(
+                workspace = owner,
+                targets = snapshot.targets.map { it.copy(ref = current) },
+                active = current,
+                declaredModules =
+                    mapOf(
+                        ":" to owner.root,
+                        ":creative" to creative.toUri(),
+                        ":creative:lighting" to lighting.toUri(),
+                    ),
+            )
+        try {
+            exercise(model, checkNotNull(VfsUtil.findFile(notes, true)))
+        } finally {
+            root.toFile().deleteRecursively()
         }
     }
 

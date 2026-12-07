@@ -710,6 +710,59 @@ internal class IntellijBoundEntryReplyTest : IntellijNativeReplyTestCase() {
             )
         }
 
+    fun testRegularRunDoesNotPersistDebugEligibilityForADiagnosticOnTheMatchingDebuggerRoute() =
+        withEntry { fixture ->
+            val incomplete =
+                Diagnostic("DEBUG_PROFILE_MISSING", "error", "Register the Course debug profile.", null, null, null)
+            fixture.runWithoutDebuggerEligibility(
+                listOf(fixture.route.copy(id = "game.debug", diagnostic = incomplete)),
+            )
+        }
+
+    fun testRegularRunDoesNotPersistDebugEligibilityForAnIneligibleDebuggerCandidate() =
+        withEntry { fixture ->
+            val incomplete =
+                Diagnostic("DEBUG_SOURCE_STALE", "error", "Select the current Course source.", null, null, null)
+            val debugger = fixture.route.copy(id = "game.debug")
+            for (ineligible in listOf(
+                fixture.candidate.copy(diagnostic = incomplete),
+                fixture.candidate.copy(target = null),
+                fixture.candidate.copy(entryId = null),
+                fixture.candidate.copy(entryId = ":course-preview"),
+                fixture.candidate.copy(target = fixture.target.copy(target = "preview")),
+                fixture.candidate.copy(role = "server"),
+                fixture.candidate.copy(buildAction = action.copy(variant = "another-profile")),
+            )) {
+                fixture.runWithoutDebuggerEligibility(listOf(debugger.copy(candidates = listOf(ineligible))))
+            }
+        }
+
+    fun testRuntimeFromATargetWithoutDebuggerSupportStillPersistsItsExactBuildAndDestination() =
+        withEntry { fixture ->
+            fixture.runWithoutDebuggerEligibility(emptyList())
+            assertEquals(action.id, fixture.configuration.options.buildAction)
+            assertEquals(destination.id, fixture.configuration.options.destination)
+            assertEquals("client", fixture.configuration.options.role)
+        }
+
+    fun testBlankSavedBuildActionAdmitsTheExactNewBuildWhenTheReviewsSucceed() =
+        withEntry { fixture ->
+            fixture.configuration.options.buildAction = "  "
+            assertTrue(
+                fixture.configuration.options
+                    .selection()
+                    .action
+                    .isBlank(),
+            )
+            fixture.resolve()
+            fixture.options()
+            fixture.context(fixture.current)
+            fixture.run(OperationPhase.COMPLETED)
+            assertTrue(withReview(::approve) { fixture.execute() })
+            assertEquals(action.id, fixture.configuration.options.buildAction)
+            assertEquals(destination.id, fixture.configuration.options.destination)
+        }
+
     private fun assertDebugRequest(
         request: BuildRunRequest,
         mode: DebugStartup,
@@ -806,6 +859,17 @@ internal class IntellijBoundEntryReplyTest : IntellijNativeReplyTestCase() {
                 options.bind(binding)
                 options.destination = destination.id
             }
+
+        fun runWithoutDebuggerEligibility(debugRoutes: List<IntellijContextualAction>) {
+            configuration.options.bind(binding.copy(debugEligible = true))
+            val selected = current.copy(actions = listOf(route) + debugRoutes)
+            resolve(selected)
+            options()
+            context(selected)
+            run(OperationPhase.COMPLETED)
+            assertTrue(withReview(::approve) { execute() })
+            assertEquals(binding.copy(debugEligible = false), configuration.options.selection().binding)
+        }
 
         fun execute(debug: Boolean = false): Boolean = interact { controls.execute(configuration, debug, console) }
 

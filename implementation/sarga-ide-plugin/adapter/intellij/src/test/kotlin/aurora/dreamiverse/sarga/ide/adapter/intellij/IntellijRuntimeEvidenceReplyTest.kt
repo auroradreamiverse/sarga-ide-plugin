@@ -103,6 +103,20 @@ internal class IntellijRuntimeEvidenceReplyTest : IntellijNativeReplyTestCase() 
         }
     }
 
+    fun testRejectedResultsRouteDoesNotExposeItsOldRoleOrSharedLogCandidates() {
+        for (shared in listOf(false, true)) {
+            val rejected = route(listOf(choice(run, results.copy(sharedLogs = shared)))).copy(diagnostic = issue)
+            answer(listOf(rejected))
+            val shown =
+                displayed { controls.showLogs(workflow(run, artefacts = listOf(other), locations = listOf(preview))) }
+            assertTrue(shown.contains("Sarga reported no current logs for the selected run role."))
+            assertFalse(shown.contains("Shared run logs"))
+            assertFalse(shown.contains(report.uri.toString()))
+            assertFalse(shown.contains(other.uri.toString()))
+            assertFalse(shown.contains(preview.toString()))
+        }
+    }
+
     fun testRuntimeLogLookupRequiresARunWithAnExactOwningTarget() {
         val absent = run.copy(build = build.copy(target = null))
         assertEquals(

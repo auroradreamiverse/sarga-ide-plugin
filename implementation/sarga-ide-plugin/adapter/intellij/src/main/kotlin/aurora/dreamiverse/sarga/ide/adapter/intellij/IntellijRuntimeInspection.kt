@@ -68,6 +68,7 @@ internal class IntellijRuntimeInspection(
         val result =
             current.actions
                 .singleOrNull { it.id == "run.results" }
+                ?.takeIf { it.diagnostic == null }
                 ?.candidates
                 ?.singleOrNull {
                     it.workflow?.run == run && it.diagnostic == null

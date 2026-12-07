@@ -4,7 +4,10 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildReceiptEvidence
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
@@ -16,6 +19,7 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.wm.ToolWindow
+import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.UIUtil
@@ -24,9 +28,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.awt.image.BufferedImage
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import javax.imageio.ImageIO
 import javax.swing.JButton
 import javax.swing.tree.DefaultMutableTreeNode
 
@@ -460,6 +466,133 @@ internal class IntellijScopedResultReplyTest : IntellijNativeReplyTestCase() {
             interact { results.contextual("game.results", scope.copy(workspace = foreign), selected) }
             assertEquals(listOf(receipt.ref), displayed(window))
             assertEquals("Results for ${target.module} · ${target.target}", window.title())
+        }
+
+    fun testOpenResultsUsesTheExactEligiblePreviewAndDisplaysItsLocalImage() =
+        withFiles("course-render") { files ->
+            withEvidenceWindow { window ->
+                val file = files.single()
+                assertTrue(ImageIO.write(BufferedImage(13, 9, BufferedImage.TYPE_INT_RGB), "png", file.toFile()))
+                val visible = receipt.copy(ref = receipt.ref.copy(uri = file.toUri(), format = "png"))
+                val view =
+                    MediaView(
+                        visible.ref,
+                        file.toUri(),
+                        "image/png",
+                        CapabilitySet(emptySet(), emptyMap(), "registered"),
+                        null,
+                        null,
+                        emptyList(),
+                        emptyList(),
+                        metadata = mapOf("camera" to "Arrival"),
+                    )
+                val selection = MediaRequest(target, visible.ref, null, null, null, null, null)
+                val offered =
+                    candidate(
+                        visible.ref,
+                    ).let { it.copy(evidence = checkNotNull(it.evidence).copy(media = selection)) }
+                val rejected = offered.copy(label = "Unavailable view", diagnostic = revise)
+                reopen(visible)
+                context(
+                    visible.ref,
+                    listOf(IntellijContextualAction("results.preview", "Preview", listOf(rejected, offered), null)),
+                )
+                nativeReply("preview", view) { assertEquals(selection, decode<MediaRequest>(it)) }
+                present(window, visible)
+                click(window, IntellijResultCommand.OPEN)
+                await("Sarga Media") { window.title() == "Sarga Media" }
+                assertTrue(evidenceText(window, "Sarga Media").contains("Arrival"))
+                val image =
+                    UIUtil
+                        .findComponentsOfType(
+                            checkNotNull(window.contentManager.selectedContent).component,
+                            JBLabel::class.java,
+                        ).single { it.accessibleContext.accessibleName == "Sarga Media" }
+                assertEquals(13, image.icon.iconWidth)
+                assertEquals(9, image.icon.iconHeight)
+            }
+        }
+
+    fun testResultsRenderStartsWithTheExactPinnedSourceAndStopsOnTheProviderDiagnostic() {
+        val selection = MediaRequest(target, receipt.ref, null, null, null, null, null)
+        val offered =
+            candidate(
+                receipt.ref,
+            ).let { it.copy(evidence = checkNotNull(it.evidence).copy(media = selection)) }
+        nativeReject("renderOptions", revise) { assertEquals(selection, decode<MediaRequest>(it)) }
+        assertEquals(revise.description(), fails { results.contextual("results.render", scope, offered) })
+    }
+
+    fun testNativeResultsCannotOpenWithoutAStoredMediaSelectionAndOwner() {
+        val entry = candidate(receipt.ref)
+        assertEquals(
+            "Select the verified native media receipt.",
+            fails { results.contextual("results.open-native", scope, entry) },
+        )
+        val withOwnerMissing =
+            entry.copy(
+                evidence =
+                    checkNotNull(entry.evidence).copy(
+                        nativeMedia =
+                            aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaHandoffSelection(
+                                receipt.ref.copy(target = null),
+                                null,
+                            ),
+                    ),
+            )
+        assertNotNull(fails { results.contextual("results.open-native", scope, withOwnerMissing) })
+    }
+
+    fun testSavedStageWithoutARecordedPipelineOrGraphDisplaysAllReportedStageReceipts() =
+        withEvidenceWindow { window ->
+            val stage = "descriptor"
+            val opened = receipt.copy(metadata = receipt.metadata + ("stageId" to stage))
+            val current =
+                row("descriptor-a").copy(
+                    metadata =
+                        mapOf(
+                            "stageId" to stage,
+                            "workflowGraphRevision" to "graph-r9",
+                        ),
+                )
+            val prior =
+                row("descriptor-b").copy(
+                    metadata =
+                        mapOf(
+                            "stageId" to stage,
+                            "workflowGraphRevision" to "graph-r8",
+                        ),
+                )
+            reopen(opened)
+            context(opened.ref)
+            scoped(ArtefactQuery(target, null, null, null, stageId = stage), listOf(current, prior))
+            select("Sarga Result Actions") { it.single() }
+            present(window, opened)
+            click(window, IntellijResultCommand.ACTIONS)
+            await("Results for $stage") { window.title() == "Results for $stage" }
+            assertEquals(setOf(current.ref, prior.ref), displayed(window).toSet())
+        }
+
+    fun testCancellingRecordedLogSelectionLeavesExistingResultsAndOpensNoFile() =
+        withFiles("cook-log", "package-log") { files ->
+            withEvidenceWindow { window ->
+                val opened = receipt.copy(diagnostics = listOf(revise.copy(logReferences = files.map(Path::toString))))
+                reopen(opened)
+                context(opened.ref)
+                select("Sarga Result Actions") { it.single() }
+                val dismissed = CompletableDeferred<Unit>()
+                select("Recorded Log", DialogWrapper.CANCEL_EXIT_CODE) { options ->
+                    assertEquals(files.map { it.toUri().toString() }, options)
+                    dismissed.complete(Unit)
+                    options.last()
+                }
+                present(window, opened)
+                click(window, IntellijResultCommand.ACTIONS)
+                interact { dismissed.await() }
+                assertTrue(files.none(::isOpen))
+                assertEquals("Retained Package", window.title())
+                assertEquals(listOf(opened.ref), displayed(window))
+            }
         }
 
     private fun row(
