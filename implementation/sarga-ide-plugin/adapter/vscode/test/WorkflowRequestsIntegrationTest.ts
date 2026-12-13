@@ -585,12 +585,11 @@ test("binds the production extension to the live language server and clears deta
         assert.equal(resolve(URI.parse(editorial.workspace.root).fsPath), boards);
         for (let attempt = 0; attempt < 120; attempt++) {
             await editor.commands.executeCommand("sarga.revealStoryboardSection", boardsUri.toString());
-            if ((await tree.getChildren())[1]?.label === "Editorial Boards") break;
+            if ((await tree.getChildren())[0]?.label === "Editorial Boards") break;
             await new Promise(resolve => setTimeout(resolve, 25));
         }
-        const [, galleryProject] = await tree.getChildren();
+        const [galleryProject, gallery] = await tree.getChildren();
         assert.equal(galleryProject.label, "Editorial Boards");
-        const [gallery] = await tree.getChildren(galleryProject);
         assert.equal(gallery.label, "Storyboards");
         assert.equal(editor.revealedTreeItem("sarga.projects")?.label, gallery.label);
         await editor.commands.executeCommand("sarga.sidebar.gallery", gallery);
@@ -598,7 +597,7 @@ test("binds the production extension to the live language server and clears deta
         editor.setFolders([toolsUri]);
         await until(() => kotlinDoc.languageId === "sarga" ? true : undefined, "dialect cleared for detached workspace");
         assert.equal(javaDoc.languageId, "sarga-java");
-        assert.deepEqual((await tree.getChildren()).map(item => item.label), ["Select Project", "Adapter Tools"]);
+        assert.deepEqual((await tree.getChildren()).map(item => item.label), ["Adapter Tools"]);
         assert.equal(await readFile(kotlinFile.fsPath, "utf8"), "val light = 3\n");
     } finally {
         await plugin.deactivate();

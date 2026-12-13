@@ -217,9 +217,21 @@ export const window = {
     createOutputChannel: () => ({ info() {}, warn() {}, error() {}, appendLine() {}, show() {}, dispose() {} }),
     createTreeView: (id: string, view: { treeDataProvider: unknown }) => {
         const registration = register(trees, id, view.treeDataProvider);
+        const expanded = new Emitter<{ element: TreeItem }>();
+        const collapsed = new Emitter<{ element: TreeItem }>();
         return {
-            async reveal(item: TreeItem) { revealedItems.set(id, item); },
-            dispose() { revealedItems.delete(id); registration.dispose(); },
+            onDidExpandElement: expanded.event,
+            onDidCollapseElement: collapsed.event,
+            async reveal(item: TreeItem, options?: { expand?: boolean | number }) {
+                revealedItems.set(id, item);
+                if (options?.expand) expanded.fire({ element: item });
+            },
+            dispose() {
+                revealedItems.delete(id);
+                expanded.dispose();
+                collapsed.dispose();
+                registration.dispose();
+            },
         };
     },
     showWorkspaceFolderPick: async () => workspace.workspaceFolders[0],

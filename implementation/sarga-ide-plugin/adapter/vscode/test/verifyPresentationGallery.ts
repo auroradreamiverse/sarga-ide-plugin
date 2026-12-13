@@ -409,7 +409,7 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
     tree.bind();
     try {
         changes.fire(owner);
-        const [, studio] = await tree.getChildren();
+        const [studio] = await tree.getChildren();
         assert.equal(studio.description, "Presentation");
         const [gallery] = await tree.getChildren(studio);
         assert.equal(gallery.label, "Storyboards");
@@ -435,7 +435,7 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
         owner = { ...owner, presentation: undefined, project: { ...sdk, active: sdkTarget, presentation } };
         changes.fire(owner);
         assert.deepEqual(await projects.workspaceFor(root), presentation.workspace);
-        const [, hybrid] = await tree.getChildren();
+        const [hybrid] = await tree.getChildren();
         const hybridItems = await tree.getChildren(hybrid);
         assert.equal(hybridItems.filter(item => item.label === "Storyboards").length, 1);
         const [module] = await tree.getChildren(hybridItems.find(item => item.label === "Modules")!);

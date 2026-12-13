@@ -1,4 +1,4 @@
-import { basename, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import * as vscode from "vscode";
 import { inventorySections, ProjectTreeInventory } from "./ProjectTreeInventory";
 import type { InventoryEntry, InventorySection } from "./ProjectTreeInventory";
@@ -6,7 +6,7 @@ import type { ArtefactRef, ProjectChange, ProjectSnapshot, TargetModel, TargetRe
 import type { PresentationBoardRef, StoryboardView } from "./CreativeProtocol";
 import type { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
 
-type TreeKind = "picker" | "project" | "group" | "module" | "target" | "section" | "entry" | "next" | "notice" |
+type TreeKind = "picker" | "projectOption" | "project" | "group" | "module" | "target" | "section" | "entry" | "next" | "notice" |
     "projectStoryboards" | "projectArtefacts" | "storyboardBranch";
 
 export interface ProjectTreeSelection {
@@ -48,6 +48,9 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
     readonly onDidChangeTreeData = this.changes.event;
     private readonly projects = new Map<string, { change: ProjectChange; item: ProjectTreeItem }>();
     private selectedRoot?: string;
+    private picker?: ProjectTreeItem;
+    private pickerExpanded = false;
+    private pickerRevision = 0;
     private readonly sections = new Map<string, ProjectTreeItem>();
     private readonly reads = new Map<ProjectTreeItem, vscode.CancellationTokenSource>();
     private readonly bindings: vscode.Disposable[] = [];
@@ -60,16 +63,35 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         this.bindings.push(view,
             this.source.onProjectChanged(change => this.projectChanged(change)),
             vscode.commands.registerCommand("sarga.refreshInventory", () => this.refresh()),
-            vscode.commands.registerCommand("sarga.chooseProject", () => this.chooseProject()),
+            view.onDidExpandElement(({ element }) => {
+                if (element === this.picker) this.pickerExpanded = true;
+            }),
+            view.onDidCollapseElement(({ element }) => {
+                if (element === this.picker) this.pickerExpanded = false;
+            }),
+            vscode.commands.registerCommand("sarga.toggleProjectPicker", async (item: ProjectTreeItem) => {
+                if (item !== this.picker) return;
+                if (!this.pickerExpanded) {
+                    await view.reveal(item, { expand: true, select: false, focus: false });
+                } else {
+                    this.resetPicker();
+                    this.changes.fire(undefined);
+                    const [current] = await this.getChildren();
+                    if (current) await view.reveal(current, { select: true, focus: true });
+                }
+            }),
+            vscode.commands.registerCommand("sarga.selectProject", async (item: ProjectTreeItem) => {
+                if (!(item instanceof ProjectTreeItem) || item.kind !== "projectOption" || !this.projects.has(item.selection.root)) return;
+                this.selectProject(item.selection.root);
+                const [current] = await this.getChildren();
+                if (current) await view.reveal(current, { select: true, focus: true });
+            }),
             vscode.commands.registerCommand("sarga.revealStoryboardSection", async (root: string) => {
                 const key = [...this.projects.keys()].find(path => resolve(vscode.Uri.parse(path).fsPath) === resolve(vscode.Uri.parse(root).fsPath));
                 if (!key) return;
                 const current = this.projects.get(key)?.item;
                 if (!current) return;
-                if (this.selectedRoot !== key) {
-                    this.selectedRoot = key;
-                    this.changes.fire(undefined);
-                }
+                if (this.selectedRoot !== key) this.selectProject(key);
                 const section = (await this.getChildren(current)).find(child => child.kind === "projectStoryboards");
                 if (section) await view.reveal(section, { select: false, focus: false, expand: true });
             }),
@@ -95,18 +117,17 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
     }
 
     getParent(item: ProjectTreeItem): ProjectTreeItem | undefined {
-        return item.kind === "projectStoryboards" ? this.projects.get(item.selection.root)?.item : undefined;
+        if (item.kind === "projectOption") return this.picker;
+        return item.kind === "projectStoryboards" && this.projects.size === 1
+            ? this.projects.get(item.selection.root)?.item : undefined;
     }
 
     async getChildren(item?: ProjectTreeItem): Promise<ProjectTreeItem[]> {
         if (!item) {
             const selected = this.selectedRoot && this.projects.get(this.selectedRoot);
             if (!selected) return [];
-            const picker = new ProjectTreeItem("picker", "sarga-project-picker", "Select Project", { root: selected.change.root });
-            picker.description = typeof selected.item.label === "string" ? selected.item.label : selected.item.label?.label;
-            picker.iconPath = new vscode.ThemeIcon("list-selection");
-            picker.command = { command: "sarga.chooseProject", title: "Select Project" };
-            return [picker, selected.item];
+            return this.projects.size === 1 ? [selected.item] :
+                [this.projectPicker(selected.item), ...this.projectChildren(selected.item, selected.change)];
         }
         const record = this.projects.get(item.selection.root);
         if (!record) return [];
@@ -114,11 +135,10 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         const project = change.project;
         const presentation = change.presentation ?? project?.presentation;
         switch (item.kind) {
-            case "project": {
-                const problems = change.diagnostics.map(diagnostic => this.notice(item, diagnostic.message, diagnostic.code));
-                const entries = [...this.projectSections(item, project, !!presentation), ...problems];
-                return entries.length ? entries : [this.notice(item, "No declared modules or targets")];
-            }
+            case "picker":
+                return item === this.picker ? this.projectOptions() : [];
+            case "project":
+                return this.projectChildren(item, change);
             case "projectStoryboards":
                 return presentation ? this.projectContents(item, async token =>
                     this.storyboardTree(item, await this.outputs.storyboards(presentation.workspace, token))) : [];
@@ -145,6 +165,15 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         if (item) this.changes.fire(item);
     }
 
+    private projectChildren(item: ProjectTreeItem, change: ProjectChange): ProjectTreeItem[] {
+        if (item.children.length) return item.children;
+        const presentation = change.presentation ?? change.project?.presentation;
+        const problems = change.diagnostics.map(diagnostic => this.notice(item, diagnostic.message, diagnostic.code));
+        const entries = [...this.projectSections(item, change.project, !!presentation), ...problems];
+        item.children.push(...(entries.length ? entries : [this.notice(item, "No declared modules or targets")]));
+        return item.children;
+    }
+
     dispose(): void {
         for (const binding of this.bindings.splice(0)) binding.dispose();
         this.invalidate();
@@ -158,7 +187,12 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         if (!change.project && !change.presentation && !change.diagnostics.length) {
             if (this.projects.delete(change.root)) {
                 this.invalidate(change.root);
-                if (this.selectedRoot === change.root) this.selectedRoot = this.projects.keys().next().value;
+                if (this.selectedRoot === change.root) {
+                    this.selectedRoot = this.projects.keys().next().value;
+                    this.resetPicker();
+                } else if (this.projects.size <= 1) {
+                    this.resetPicker();
+                }
                 this.publishFolderKinds();
                 this.changes.fire(undefined);
             }
@@ -175,7 +209,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         this.publishFolderKinds();
         this.selectedRoot ??= change.root;
         this.invalidate(change.root);
-        this.changes.fire(previous?.item === item && this.selectedRoot === change.root ? item : undefined);
+        this.changes.fire(previous?.item === item && this.projects.size === 1 ? item : undefined);
     }
 
     private publishFolderKinds(): void {
@@ -421,16 +455,54 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         }
     }
 
-    private async chooseProject(): Promise<void> {
+    private projectPicker(project: ProjectTreeItem): ProjectTreeItem {
+        const { root } = project.selection;
+        const label = basename(vscode.Uri.parse(root).fsPath) || root;
+        if (!this.picker) {
+            this.picker = new ProjectTreeItem("picker", treeId("sarga-project-picker", String(this.pickerRevision)), label,
+                { root }, vscode.TreeItemCollapsibleState.Collapsed);
+            this.picker.iconPath = new vscode.ThemeIcon("root-folder");
+            this.picker.command = { command: "sarga.toggleProjectPicker", title: "Switch Project", arguments: [this.picker] };
+        }
+        this.picker.description = project.description;
+        this.picker.contextValue = project.contextValue;
+        this.picker.tooltip = `Switch project\n${vscode.Uri.parse(root).fsPath}`;
+        this.picker.accessibilityInformation = { label: `Switch project. Current project: ${label}` };
+        return this.picker;
+    }
+
+    private projectOptions(): ProjectTreeItem[] {
         const options = [...this.projects.keys()].sort().map(root => {
-            const description = vscode.Uri.parse(root).fsPath;
-            return { label: basename(description) || description, description, root, picked: root === this.selectedRoot };
+            const path = vscode.Uri.parse(root).fsPath;
+            return { root, path, label: basename(path) || path };
         });
-        const selection = await vscode.window.showQuickPick(options, { title: "Select Sarga Project" });
-        if (!selection || !this.projects.has(selection.root) || selection.root === this.selectedRoot) return;
-        this.invalidate(this.selectedRoot);
-        this.selectedRoot = selection.root;
+        const counts = new Map<string, number>();
+        for (const { label } of options) counts.set(label, (counts.get(label) ?? 0) + 1);
+        return options.map(({ root, path, label }) => {
+            const option = new ProjectTreeItem("projectOption", treeId("sarga-project-option", root), label, { root });
+            option.iconPath = new vscode.ThemeIcon(root === this.selectedRoot ? "check" : "folder");
+            option.tooltip = path;
+            option.description = [root === this.selectedRoot ? "Selected" : undefined,
+                (counts.get(label) ?? 0) > 1 ? dirname(path) : undefined].filter(Boolean).join(" · ") || undefined;
+            option.command = { command: "sarga.selectProject", title: "Open Project", arguments: [option] };
+            return option;
+        });
+    }
+
+    private selectProject(root: string): void {
+        if (!this.projects.has(root)) return;
+        if (root !== this.selectedRoot) {
+            this.invalidate(this.selectedRoot);
+            this.selectedRoot = root;
+        }
+        this.resetPicker();
         this.changes.fire(undefined);
+    }
+
+    private resetPicker(): void {
+        this.picker = undefined;
+        this.pickerExpanded = false;
+        this.pickerRevision++;
     }
 
     private sectionId(target: TargetRef, section: InventorySection): string {
@@ -443,6 +515,9 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
     }
 
     private invalidate(root?: string): void {
+        for (const [path, { item }] of this.projects) {
+            if (!root || path === root) item.children.length = 0;
+        }
         for (const [item, request] of this.reads) {
             if (root && item.selection.root !== root) continue;
             this.reads.delete(item);
