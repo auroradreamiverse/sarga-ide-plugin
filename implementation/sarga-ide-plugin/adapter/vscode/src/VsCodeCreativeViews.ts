@@ -1,6 +1,6 @@
 import type { PresentationBoardRef } from "./CreativeProtocol";
 import { createHash } from "node:crypto";
-import { isAbsolute, resolve } from "node:path";
+import { basename, isAbsolute, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
 import type {
@@ -14,12 +14,13 @@ import {
     PipelineEntry, PipelineGraph, PipelineRun, PipelineSlot, RenderResult, SourcePipelineUsePage, StoryboardAction, StoryboardView,
 } from "./CreativeProtocol";
 import { escapeHtml, ReadOnlyViews } from "./ReadOnlyViews";
-import { ArtefactRef, ArtefactSummary, ComparisonView, Diagnostic, Page, TargetRef, WorkspaceRef } from "./SargaProtocol";
+import { ArtefactRef, ArtefactSummary, ComparisonView, Diagnostic, Page, ProjectSnapshot, TargetRef, WorkspaceRef } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { StoryboardPlayback } from "./StoryboardPlayback";
 import type { ContextualActionHandler } from "./VsCodeContextualActions";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
 import { VsCodePresentationGallery } from "./VsCodePresentationGallery";
+import { owningProjectModule, projectModuleRoots } from "./VsCodeSourceFeatures";
 
 interface PipelineDefinitionQuery {
     readonly workspace: WorkspaceRef;
@@ -63,6 +64,7 @@ export class VsCodeCreativeViews {
     bind(openActions?: OpenActions): vscode.Disposable[] {
         return [
             this.requests.command("sarga.inspectArtefact", location => this.inspect(location)),
+            this.requests.command("sarga.file.inspect", location => this.inspectFile(location)),
             this.requests.command("sarga.viewPipeline", location => this.pipeline(location, false)),
             this.requests.command("sarga.runPipeline", location => this.pipeline(location, true)),
             this.requests.command("sarga.inspectAsset", location => this.asset(location, false)),
@@ -89,6 +91,55 @@ export class VsCodeCreativeViews {
         const title = artefactName(view.ref);
         await this.views.open(title, summary(view.ref, view.metadata, view.diagnostics,
             view.representation ?? "", view.entries));
+    }
+
+    private async inspectFile(location: unknown): Promise<void> {
+        const resource = location instanceof vscode.Uri ? location : vscode.window.activeTextEditor?.document.uri;
+        if (!resource || resource.scheme !== "file" || resource.authority) throw new Error("Select a local Sarga asset or output.");
+        const workspace = await this.projects.workspaceFor(resource, "sdk");
+        if (!workspace) throw new Error("Open the Sarga project that owns the selected file.");
+        const isSelectedFile = (ref: ArtefactRef) => {
+            const uri = vscode.Uri.parse(ref.uri);
+            return uri.scheme === "file" && !uri.authority && resolve(uri.fsPath) === resolve(resource.fsPath);
+        };
+        const { receipts } = await readProjectArtefacts(this.requests, workspace);
+        const outputs = receipts.map(row => row.ref).filter(isSelectedFile);
+        if (outputs.length) {
+            const output = await this.chooseFileReference(outputs);
+            if (output) await this.inspectProjectArtefact(output);
+            return;
+        }
+        const project = await this.requests.read<ProjectSnapshot>("sarga/project/current", workspace);
+        const module = await owningProjectModule(resource, projectModuleRoots(project)) ?? ":";
+        const assets: ArtefactRef[] = [];
+        for (const { ref } of project.targets.filter(target => target.ref.module === module && target.capabilities.available.includes("assets.search"))) {
+            const seen = new Set<string>();
+            let revision: string | undefined;
+            let cursor: string | undefined;
+            do {
+                const page: Page<AssetView> = await this.requests.read("sarga/assets/search", {
+                    target: ref, text: basename(resource.fsPath), locations: [], cursor,
+                });
+                revision ??= page.revision;
+                if (revision !== page.revision || (page.next && seen.has(page.next))) {
+                    throw new Error("The asset inventory changed. Select the file again.");
+                }
+                assets.push(...page.items.map(row => row.asset).filter(isSelectedFile));
+                cursor = page.next ?? undefined;
+                if (cursor) seen.add(cursor);
+            } while (cursor);
+        }
+        const asset = await this.chooseFileReference(assets);
+        if (asset) await this.viewAsset(asset, "Sarga asset", false);
+        else if (!assets.length) void vscode.window.showInformationMessage("Sarga has no asset or saved output for the selected file.");
+    }
+
+    private async chooseFileReference(refs: readonly ArtefactRef[]): Promise<ArtefactRef | undefined> {
+        const unique = [...new Map(refs.map(ref => [JSON.stringify([ref.target, ref.receiptId, ref.identity]), ref])).values()];
+        if (unique.length <= 1) return unique[0];
+        return (await vscode.window.showQuickPick(unique.map(ref => ({
+            label: artefactName(ref), description: ref.target?.target, detail: ref.receiptId ?? ref.identity, ref,
+        })), { title: "Select the exact version" }))?.ref;
     }
 
     async openWorkspaceStoryboards(root: vscode.Uri): Promise<void> {
@@ -803,6 +854,10 @@ export class VsCodeCreativeViews {
         const root = await this.storyboardFolder(uri, false);
         const standalone = root && await this.presentation.workspace(root.toString());
         if (standalone) {
+            if (/^library\.ya?ml$/iu.test(basename(uri.path)) &&
+                uri.path === vscode.Uri.joinPath(root, "src/main/storyboards", basename(uri.path)).path) {
+                return this.presentation.openWorkspace(root);
+            }
             return this.presentation.browse(standalone.workspace, false, uri.toString(), ref => this.openStoryboardNative(ref),
                 () => this.projects.activeTarget(uri));
         }

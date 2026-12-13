@@ -88,7 +88,8 @@ internal class IntellijStoryboards(
         val path = checkNotNull(file.localPathOrNull()) { "Select a saved local storyboard source." }
         val standalone = presentation.workspace(file)
         if (standalone != null) {
-            presentation.gallery(standalone.workspace, source = path.toRealPath().toUri(), file = file)
+            val source = path.toRealPath().toUri().takeUnless { it == standalone.catalogue }
+            presentation.gallery(standalone.workspace, source = source, file = file)
             return
         }
         val workspace = project.service<IntellijProjectActions>().currentProject(file).workspace

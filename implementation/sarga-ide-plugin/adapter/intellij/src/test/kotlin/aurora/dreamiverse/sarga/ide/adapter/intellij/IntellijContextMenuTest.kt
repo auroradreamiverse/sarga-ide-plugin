@@ -100,6 +100,33 @@ internal class IntellijContextMenuTest : IntellijSdkPlatformTestCase() {
         }
     }
 
+    fun testNativeFileMenusUseDirectActionsForTheSelectedFileType() {
+        val scratch = Files.createTempDirectory("sarga-file-actions-").toRealPath()
+        VfsRootAccess.allowRootAccess(testRootDisposable, scratch.toString())
+        val menu = ActionManager.getInstance().getAction("Sarga.FileActions") as IntellijFileActions
+
+        fun offered(relative: String): List<String> {
+            val path = scratch.resolve(relative)
+            Files.createDirectories(path.parent)
+            Files.writeString(path, "")
+            val file = checkNotNull(VfsUtil.findFile(path, true))
+            val items = menu.getChildren(popup(menu, data(file), ActionPlaces.PROJECT_VIEW_POPUP))
+            assertTrue(items.all { it.templatePresentation.icon != null })
+            return items.mapNotNull { it.templatePresentation.text }
+        }
+        try {
+            assertEquals(listOf("Run", "Debug", "Build", "Results"), offered("components/Beacon.sarga"))
+            assertEquals(listOf("Open Board"), offered("src/main/storyboards/scene/arrival.yaml"))
+            assertEquals(listOf("View Definition", "Validate"), offered("pipelines/scene.yaml"))
+            assertEquals(listOf("View Definition", "Validate"), offered("scene.pipeline.sarga"))
+            assertEquals(listOf("Inspect"), offered("out/floor.blend"))
+            assertEquals(emptyList<String>(), offered("config/settings.yaml"))
+            assertEquals(emptyList<String>(), offered("notes.txt"))
+        } finally {
+            scratch.toFile().deleteRecursively()
+        }
+    }
+
     fun testProjectMenuWithoutAProjectOrAnEligibleResourceHasNoSargaActions() {
         val menu = menu()
         assertTrue(menu.getChildren(null).isEmpty())

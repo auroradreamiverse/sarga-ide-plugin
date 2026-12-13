@@ -141,13 +141,14 @@ internal class IntellijMenuContext(
 
     suspend fun invoke(
         selection: IntellijActionAnchor,
-        actionId: String,
+        vararg actionIds: String,
     ) {
         val first = checkNotNull(read(selection)) { "The Sarga selection changed. Open the menu again." }
         val offered =
-            checkNotNull(first.context.actions.singleOrNull { it.id == actionId }) {
+            checkNotNull(actionIds.firstNotNullOfOrNull { id -> first.context.actions.singleOrNull { it.id == id } }) {
                 "The selected Sarga action is no longer available."
             }
+        val actionId = offered.id
         val wholeProjectView = first.context.scope.wholeProjectView(offered, selection)
         val candidates = if (wholeProjectView) emptyList() else offered.candidates
         if (!wholeProjectView) offered.unavailable()?.let { error(it) }
@@ -180,9 +181,16 @@ internal class IntellijMenuContext(
         SargaWorkflowAction.dispatchContextual(project, selection, ready.action.id, ready.scope, ready.candidate)
     }
 
-    suspend fun definition(file: VirtualFile) {
+    suspend fun definition(
+        file: VirtualFile,
+        actionId: String? = null,
+    ) {
         val source = IntellijPipelineDefinitions.savedSource(file)
         val selection = IntellijActionAnchor(file, null, null, pipelineDefinition = source)
+        if (actionId != null) {
+            invoke(selection, actionId)
+            return
+        }
         val resolved = checkNotNull(read(selection)) { "The saved definition changed. Open the actions again." }
         val actions = resolved.context.actions.filter { SargaWorkflowAction.supportsContextual(it.id) }
         val chosen =

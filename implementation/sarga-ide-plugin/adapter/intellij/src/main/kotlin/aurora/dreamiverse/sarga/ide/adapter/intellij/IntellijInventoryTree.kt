@@ -1,21 +1,27 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.icons.AllIcons
 import com.intellij.ide.util.treeView.TreeState
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DataSink
+import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.UiDataProvider
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
+import com.intellij.ui.ColoredTreeCellRenderer
 import com.intellij.ui.PopupHandler
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.treeStructure.Tree
@@ -33,8 +39,9 @@ import java.awt.event.MouseEvent
 import java.net.URI
 import java.nio.file.Path
 import javax.swing.DefaultComboBoxModel
-import javax.swing.JButton
+import javax.swing.Icon
 import javax.swing.JPanel
+import javax.swing.JTree
 import javax.swing.event.TreeExpansionEvent
 import javax.swing.event.TreeWillExpandListener
 import javax.swing.tree.DefaultMutableTreeNode
@@ -55,6 +62,7 @@ internal data class IntellijInventoryNode(
 internal class IntellijInventoryTree(
     private val project: Project,
 ) : Disposable {
+    private val branches = IntellijInventoryBranches()
     private val reader = IntellijProjectInventory(project.service(), project.service())
     private val adapter = project.service<IntellijAdapter>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
@@ -71,11 +79,10 @@ internal class IntellijInventoryTree(
                 if (event.isPopupTrigger) selectionPath = getPathForLocation(event.x, event.y)
                 val node = getPathForLocation(event.x, event.y)?.lastPathComponent as? DefaultMutableTreeNode
                 val clickCount = if (node?.userObject is OutputItem.Board) 1 else 2
-                if (event.id == MouseEvent.MOUSE_CLICKED && event.button == MouseEvent.BUTTON1 &&
-                    event.clickCount == clickCount && openGallery(node)
-                ) {
-                    return
-                }
+                val activate =
+                    event.id == MouseEvent.MOUSE_CLICKED && event.button == MouseEvent.BUTTON1 &&
+                        event.clickCount == clickCount
+                if (activate && openGallery(node)) return
                 super.processMouseEvent(event)
             }
 
@@ -91,54 +98,62 @@ internal class IntellijInventoryTree(
             isRootVisible = false
             showsRootHandles = true
             accessibleContext.accessibleName = "Sarga projects"
+            cellRenderer =
+                object : ColoredTreeCellRenderer() {
+                    override fun customizeCellRenderer(
+                        tree: JTree,
+                        value: Any?,
+                        selected: Boolean,
+                        expanded: Boolean,
+                        leaf: Boolean,
+                        row: Int,
+                        hasFocus: Boolean,
+                    ) {
+                        val entry = (value as? DefaultMutableTreeNode)?.userObject
+                        icon =
+                            when (entry) {
+                                is InventoryGroup -> {
+                                    entry.icon
+                                }
+
+                                is OutputSection.Storyboards, is OutputItem.Board -> {
+                                    AllIcons.Actions.Preview
+                                }
+
+                                is OutputSection.Artefacts, is OutputItem.Artefact -> {
+                                    AllIcons.Nodes.Artifact
+                                }
+
+                                is PresentationInventory -> {
+                                    AllIcons.Nodes.Module
+                                }
+
+                                is IntellijInventoryNode -> {
+                                    when {
+                                        entry.section == IntellijInventorySection.PIPELINES -> {
+                                            AllIcons.FileTypes.Diagram
+                                        }
+                                        entry.target != null -> AllIcons.Nodes.Target
+                                        else -> AllIcons.Nodes.Module
+                                    }
+                                }
+
+                                else -> {
+                                    if (leaf) null else AllIcons.Nodes.Folder
+                                }
+                            }
+                        append(entry?.toString().orEmpty())
+                    }
+                }
         }
     private val projectChoices = DefaultComboBoxModel<ProjectChoice>()
     private val picker =
         ComboBox(projectChoices).apply {
             accessibleContext.accessibleName = "Select Sarga Project"
         }
-    private val boardsAction =
-        JButton("View Storyboards").apply {
-            isEnabled = false
-            addActionListener {
-                val root = (picker.selectedItem as? ProjectChoice)?.root ?: return@addActionListener
-                projects[root]?.children()?.toList()?.filterIsInstance<DefaultMutableTreeNode>()
-                    ?.firstOrNull { it.userObject is OutputSection.Storyboards }?.let { tree.expandPath(TreePath(it.path)) }
-                project.service<IntellijRequests>().action {
-                    project.service<IntellijPresentationGallery>().openWorkspace(
-                        root,
-                    )
-                }
-            }
-        }
-    private val artefactsAction =
-        JButton("Inspect Artefacts").apply {
-            isEnabled = false
-            addActionListener {
-                val selected = (picker.selectedItem as? ProjectChoice)?.root ?: return@addActionListener
-                val workspace = projects[selected]?.selection()?.project?.workspace ?: return@addActionListener
-                project.service<IntellijRequests>().action {
-                    project.service<IntellijScopedResults>().workspace(
-                        workspace,
-                        null,
-                    )
-                }
-            }
-        }
     val component =
         JPanel(BorderLayout()).apply {
-            val commands =
-                JPanel().apply {
-                    add(boardsAction)
-                    add(artefactsAction)
-                }
-            add(
-                JPanel(BorderLayout()).apply {
-                    add(picker, BorderLayout.NORTH)
-                    add(commands, BorderLayout.SOUTH)
-                },
-                BorderLayout.NORTH,
-            )
+            add(picker, BorderLayout.NORTH)
             add(JBScrollPane(tree), BorderLayout.CENTER)
         }
     private var refreshing = false
@@ -150,7 +165,16 @@ internal class IntellijInventoryTree(
         picker.addActionListener {
             if (!refreshing) showSelectedProject()
         }
-        PopupHandler.installPopupMenu(tree, "Sarga.ProjectActions", ActionPlaces.TOOLWINDOW_POPUP)
+        PopupHandler.installPopupMenu(
+            tree,
+            object : DefaultActionGroup() {
+                override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+                override fun getChildren(event: AnActionEvent?): Array<AnAction> =
+                    actions(tree.lastSelectedPathComponent as? DefaultMutableTreeNode).toTypedArray()
+            },
+            ActionPlaces.TOOLWINDOW_POPUP,
+        )
         tree.addTreeWillExpandListener(
             object : TreeWillExpandListener {
                 override fun treeWillExpand(event: TreeExpansionEvent) {
@@ -212,35 +236,13 @@ internal class IntellijInventoryTree(
     }
 
     private fun addProject(snapshot: ProjectSnapshot) {
-        val key = snapshot.workspace.root
-        val title = "${snapshot.workspace.id} · ${snapshot.dialect.id}"
-        val project = DefaultMutableTreeNode(IntellijInventoryNode(title, snapshot))
-        snapshot.presentation?.let { project.add(outputSection(OutputSection.Storyboards(it.workspace))) }
-        project.add(outputSection(OutputSection.Artefacts(snapshot.workspace)))
-        val targets = snapshot.targets.groupBy { it.ref.module }
-        for (module in (snapshot.declaredModules.keys + targets.keys).sorted()) {
-            val moduleNode = DefaultMutableTreeNode(IntellijInventoryNode(module, snapshot, module))
-            for (target in targets[module].orEmpty().sortedBy { it.ref.target }) {
-                val ref = target.ref
-                val targetNode = DefaultMutableTreeNode(IntellijInventoryNode(ref.target, snapshot, module, ref))
-                for (section in IntellijInventorySection.entries) {
-                    if (section == IntellijInventorySection.STORYBOARDS && snapshot.presentation != null) continue
-                    val sectionNode =
-                        DefaultMutableTreeNode(IntellijInventoryNode(section.title, snapshot, module, ref, section))
-                    sectionNode.add(DefaultMutableTreeNode("Expand to load"))
-                    targetNode.add(sectionNode)
-                }
-                moduleNode.add(targetNode)
-            }
-            project.add(moduleNode)
-        }
-        projects[key] = project
+        projects[snapshot.workspace.root] = branches.project(snapshot)
     }
 
     private fun addPresentation(snapshot: PresentationWorkspaceSnapshot) {
         val key = snapshot.workspace.root
         val project = DefaultMutableTreeNode(PresentationInventory(snapshot))
-        project.add(outputSection(OutputSection.Storyboards(snapshot.workspace)))
+        project.add(branches.outputSection(OutputSection.Storyboards(snapshot.workspace)))
         projects[key] = project
     }
 
@@ -263,10 +265,6 @@ internal class IntellijInventoryTree(
 
     private fun showSelectedProject() {
         val selected = (picker.selectedItem as? ProjectChoice)?.root?.let(projects::get)
-        boardsAction.isEnabled = selected?.children()?.toList()?.any {
-            (it as DefaultMutableTreeNode).userObject is OutputSection.Storyboards
-        } == true
-        artefactsAction.isEnabled = selected?.selection() != null
         val current = if (root.childCount == 0) null else root.getChildAt(0)
         if (selected === current) return
         if (current != null) model.removeNodeFromParent(current as DefaultMutableTreeNode)
@@ -283,19 +281,158 @@ internal class IntellijInventoryTree(
     }
 
     private fun openGallery(node: Any?): Boolean {
-        val selection = (node as? DefaultMutableTreeNode)?.userObject as? OutputItem ?: return false
+        val selection = (node as? DefaultMutableTreeNode)?.userObject
+        if (selection !is OutputItem && selection !is OutputSection.Storyboards) return false
         project.service<IntellijRequests>().action {
             when (selection) {
-                is OutputItem.Board -> project.service<IntellijPresentationGallery>().openPlayer(selection.ref)
-                is OutputItem.Artefact -> project.service<IntellijScopedResults>().openFromInventory(selection.ref)
+                is OutputItem.Board -> {
+                    project.service<IntellijPresentationGallery>().openPlayer(selection.ref)
+                }
+
+                is OutputItem.Artefact -> {
+                    project.service<IntellijScopedResults>().openFromInventory(selection.ref)
+                }
+
+                is OutputSection.Storyboards -> {
+                    project.service<IntellijPresentationGallery>().gallery(
+                        selection.workspace,
+                    )
+                }
+
+                else -> {
+                    Unit
+                }
             }
         }
         return true
     }
 
-    private fun outputSection(section: OutputSection) =
-        DefaultMutableTreeNode(section).apply {
-            add(DefaultMutableTreeNode("Expand to load"))
+    private fun actions(node: DefaultMutableTreeNode?): List<AnAction> {
+        if (node == null) return emptyList()
+        return when (val item = node.userObject) {
+            is OutputItem, is OutputSection.Storyboards -> {
+                listOf(
+                    sidebarAction("Open", AllIcons.Actions.Preview) { openGallery(node) },
+                )
+            }
+
+            is IntellijInventoryNode -> {
+                inventoryActions(item)
+            }
+
+            else -> {
+                emptyList()
+            }
+        }
+    }
+
+    private fun inventoryActions(node: IntellijInventoryNode): List<AnAction> {
+        fun contextual(
+            id: String,
+            title: String,
+            icon: Icon,
+        ) = sidebarAction(title, icon) {
+            val selection = IntellijActionAnchor(null, node, node.project.workspace)
+            project.service<IntellijRequests>().action {
+                project.service<IntellijMenuContext>().invoke(selection, id)
+            }
+        }
+        return when (val entry = node.entry?.selection) {
+            is IntellijInventorySelection.Pipeline -> {
+                if (entry.registration.ref == null) {
+                    emptyList()
+                } else {
+                    listOf(
+                        contextual("pipeline.view", "View", AllIcons.FileTypes.Diagram),
+                        contextual("pipeline.run", "Run", AllIcons.Actions.Execute),
+                    )
+                }
+            }
+
+            is IntellijInventorySelection.Storyboard -> {
+                listOf(contextual("storyboard.open", "Open", AllIcons.Actions.Preview))
+            }
+
+            is IntellijInventorySelection.Asset -> {
+                listOf(contextual("asset.inspect", "Inspect", AllIcons.Actions.Preview))
+            }
+
+            is IntellijInventorySelection.Result -> {
+                listOf(contextual("results.inspect", "Inspect", AllIcons.Actions.Preview))
+            }
+
+            is IntellijInventorySelection.Test -> {
+                listOf(
+                    contextual(if (entry.suite) "test.run-suite" else "test.run-case", "Run", AllIcons.Actions.Execute),
+                )
+            }
+
+            is IntellijInventorySelection.Run -> {
+                listOf(
+                    contextual("run.inspect", "Observe", AllIcons.Actions.Preview),
+                    contextual("run.results", "Results", AllIcons.Nodes.Artifact),
+                    contextual("run.stop", "Stop", AllIcons.Actions.Suspend),
+                )
+            }
+
+            is IntellijInventorySelection.Operation -> {
+                listOf(contextual("operation.cancel", "Cancel", AllIcons.Actions.Cancel))
+            }
+
+            null -> nodeActions(node, ::contextual)
+        }
+    }
+
+    private fun nodeActions(
+        node: IntellijInventoryNode,
+        contextual: (String, String, Icon) -> AnAction,
+    ): List<AnAction> =
+        when {
+            node.section != null -> {
+                emptyList()
+            }
+
+            node.target != null -> {
+                targetActions(node, contextual)
+            }
+
+            node.module != null && node.module != ":" -> {
+                listOf(contextual("project.add-submodule", "New Submodule", AllIcons.General.Add))
+            }
+
+            else -> {
+                listOf(contextual("project.add-module", "New Module", AllIcons.General.Add))
+            }
+        }
+
+    private fun targetActions(
+        node: IntellijInventoryNode,
+        contextual: (String, String, Icon) -> AnAction,
+    ): List<AnAction> =
+        buildList {
+            val game =
+                node.project.targets
+                    .find { it.ref == node.target }
+                    ?.gameTarget
+            if (game != null && game.target.role != "content") {
+                add(contextual("game.run", "Run", AllIcons.Actions.Execute))
+                add(contextual("game.debug", "Debug", AllIcons.Actions.StartDebugger))
+            }
+            add(contextual("build.target", "Build", AllIcons.Actions.Compile))
+            add(sidebarAction("Inspect", AllIcons.Actions.Preview, InspectSargaTarget()::actionPerformed))
+            add(sidebarAction("Select", AllIcons.Actions.Checked, SelectSargaTarget()::actionPerformed))
+            add(contextual("results.project", "Results", AllIcons.Nodes.Artifact))
+        }
+
+    private fun sidebarAction(
+        title: String,
+        icon: Icon,
+        invoke: (AnActionEvent) -> Unit,
+    ): AnAction =
+        object : AnAction(title, title, icon) {
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+            override fun actionPerformed(event: AnActionEvent) = invoke(event)
         }
 
     private fun loadOutputs(
@@ -452,7 +589,7 @@ private data class PresentationInventory(
     override fun toString(): String = "${Path.of(snapshot.workspace.root).fileName} · Presentation"
 }
 
-private sealed class OutputSection(
+internal sealed class OutputSection(
     val workspace: WorkspaceRef,
     private val title: String,
 ) {

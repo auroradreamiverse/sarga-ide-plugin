@@ -10,6 +10,8 @@ VsCodeProjectTree: {
   "+ getChildren(item?)": ""
   "+ getTreeItem(item)": ""
   "+ runsChanged(target)": ""
+  "- projectSections(root, project, presentation)": ""
+  "- publishFolderKinds()": ""
   "- invalidate(root?)": ""
 }
 ProjectTreeItem: {
@@ -73,3 +75,19 @@ VsCodeAdapter -> VsCodeTargetDetails: "binds Inspect Target"
 VsCodeTargetDetails -> ProjectTreeSelection: "keeps clicked project, module or target"
 VsCodeTargetDetails -> SargaRequests: "reads current project and verified archive"
 VsCodeTargetDetails -> ReadOnlyViews: "shows target facts and source links"
+
+VsCodeContextualActions: {
+  shape: class
+  "- open(location, origin, selection?, actionId?)": ""
+}
+VsCodeRunConfigurations: {
+  shape: class
+  "- runSource(mode, location)": ""
+}
+VsCodeCreativeViews: {
+  shape: class
+  "- inspectFile(location)": ""
+}
+ProjectTreeItem -> VsCodeContextualActions: "passes exact sidebar selection"
+VsCodeContextualActions -> VsCodeCreativeViews: "opens the selected graph or receipt"
+VsCodeRunConfigurations -> VsCodeAdapter: "receives native Run and Debug bindings"

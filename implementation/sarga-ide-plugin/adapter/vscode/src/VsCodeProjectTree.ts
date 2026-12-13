@@ -6,7 +6,8 @@ import type { ArtefactRef, ProjectChange, ProjectSnapshot, TargetModel, TargetRe
 import type { PresentationBoardRef, StoryboardView } from "./CreativeProtocol";
 import type { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
 
-type TreeKind = "picker" | "project" | "module" | "target" | "section" | "entry" | "next" | "notice" | "projectStoryboards" | "projectArtefacts" | "storyboardBranch";
+type TreeKind = "picker" | "project" | "group" | "module" | "target" | "section" | "entry" | "next" | "notice" |
+    "projectStoryboards" | "projectArtefacts" | "storyboardBranch";
 
 export interface ProjectTreeSelection {
     readonly root: string;
@@ -76,6 +77,16 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
                 this.openOutput(root, () => this.outputs.openBoard(ref))),
             vscode.commands.registerCommand("sarga.openProjectArtefact", (root: string, ref: ArtefactRef) =>
                 this.openOutput(root, () => this.outputs.openArtefact(ref))),
+            vscode.commands.registerCommand("sarga.sidebar.open", (item: ProjectTreeItem) => {
+                if (item instanceof ProjectTreeItem && item.contextValue === "sarga.output" &&
+                    item.command && item.selection.root === this.selectedRoot) {
+                    return vscode.commands.executeCommand(item.command.command, ...(item.command.arguments ?? []));
+                }
+            }),
+            vscode.commands.registerCommand("sarga.sidebar.gallery", (item: ProjectTreeItem) =>
+                item?.kind === "projectStoryboards" && this.openOutput(item.selection.root, async () => {
+                    await vscode.commands.executeCommand("sarga.openStoryboard", vscode.Uri.parse(item.selection.root));
+                })),
         );
     }
 
@@ -104,34 +115,23 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         const presentation = change.presentation ?? project?.presentation;
         switch (item.kind) {
             case "project": {
-                const modules = project ? this.modules(project) : [];
                 const problems = change.diagnostics.map(diagnostic => this.notice(item, diagnostic.message, diagnostic.code));
-                const storyboards = presentation ? [this.projectAction(item, "View Storyboards", "sarga.openStoryboard", "preview")] : [];
-                const artefacts = project ? [this.projectAction(item, "Inspect Artefacts", "sarga.inspectArtefact", "package")] : [];
-                const sections = [
-                    ...(presentation ? [this.projectSection(item, "projectStoryboards", "Storyboards", "preview")] : []),
-                    ...(project ? [this.projectSection(item, "projectArtefacts", "Artefacts", "package")] : []),
-                ];
-                const entries = [...storyboards, ...artefacts, ...sections, ...modules, ...problems];
+                const entries = [...this.projectSections(item, project, !!presentation), ...problems];
                 return entries.length ? entries : [this.notice(item, "No declared modules or targets")];
             }
             case "projectStoryboards":
                 return presentation ? this.projectContents(item, async token =>
                     this.storyboardTree(item, await this.outputs.storyboards(presentation.workspace, token))) : [];
             case "storyboardBranch":
+            case "group":
+            case "module":
+            case "target":
                 return item.children;
             case "projectArtefacts":
                 return project ? this.projectContents(item, async token =>
                     (await this.outputs.artefacts(project.workspace, token)).map(ref =>
                         this.outputItem(item, treeId(ref.receiptId, ref.uri), basename(vscode.Uri.parse(ref.uri).path) || ref.format,
                             "sarga.openProjectArtefact", ref))) : [];
-            case "module": {
-                if (!project) return [];
-                const targets = project.targets.filter(target => target.ref.module === item.selection.module);
-                return targets.length ? targets.map(target => this.target(project, target)) : [this.notice(item, "No declared targets")];
-            }
-            case "target":
-                return this.categories(item).filter(child => !presentation || child.selection.section !== "storyboards");
             case "section":
             case "next":
                 return this.contents(item, project);
@@ -149,6 +149,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         for (const binding of this.bindings.splice(0)) binding.dispose();
         this.invalidate();
         this.projects.clear();
+        this.publishFolderKinds();
         this.changes.dispose();
     }
 
@@ -158,6 +159,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
             if (this.projects.delete(change.root)) {
                 this.invalidate(change.root);
                 if (this.selectedRoot === change.root) this.selectedRoot = this.projects.keys().next().value;
+                this.publishFolderKinds();
                 this.changes.fire(undefined);
             }
             return;
@@ -167,49 +169,130 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         item.resourceUri = vscode.Uri.parse(change.root);
         item.iconPath = new vscode.ThemeIcon("root-folder");
         item.description = change.project ? dialectLabel(change.project.dialect) : change.presentation ? "Presentation" : "Project unavailable";
+        item.contextValue = change.needsImport ? "sarga.project.import" : change.project ? "sarga.project" : "sarga.presentationProject";
         item.tooltip = change.root;
         this.projects.set(change.root, { change, item });
+        this.publishFolderKinds();
         this.selectedRoot ??= change.root;
         this.invalidate(change.root);
         this.changes.fire(previous?.item === item && this.selectedRoot === change.root ? item : undefined);
     }
 
-    private modules(project: ProjectSnapshot): ProjectTreeItem[] {
-        const { root } = project.workspace;
-        const moduleIds = new Set([...Object.keys(project.declaredModules ?? {}), ...project.targets.map(target => target.ref.module)]);
-        return [...moduleIds].map(module => {
-            const item = new ProjectTreeItem("module", treeId(root, module), module === ":" ? "Root module" : module,
-                { root, module }, vscode.TreeItemCollapsibleState.Expanded);
-            const resource = project.declaredModules?.[module] ?? project.targets.find(target => target.ref.module === module)?.ref.moduleRoot;
-            if (resource) item.resourceUri = vscode.Uri.parse(resource);
-            item.iconPath = new vscode.ThemeIcon("package");
-            item.tooltip = `${root}\nModule ${module} · ${dialectLabel(project.dialect)}`;
-            return item;
-        });
+    private publishFolderKinds(): void {
+        const roots = new Set<string>();
+        const modules = new Set<string>();
+        const add = (path: string, group: Set<string>) => {
+            const uri = vscode.Uri.parse(path);
+            group.add(uri.path);
+            group.add(uri.fsPath);
+        };
+        for (const { change } of this.projects.values()) {
+            const project = change.project;
+            if (!project || change.needsImport) continue;
+            add(project.workspace.root, roots);
+            for (const [module, path] of Object.entries(project.declaredModules ?? {})) {
+                if (module !== ":") add(path, modules);
+            }
+            for (const { ref } of project.targets) {
+                if (ref.module !== ":" && ref.moduleRoot) add(ref.moduleRoot, modules);
+            }
+        }
+        void vscode.commands.executeCommand("setContext", "sarga.projectFolders", [...roots]);
+        void vscode.commands.executeCommand("setContext", "sarga.moduleFolders", [...modules]);
     }
 
-    private target(project: ProjectSnapshot, { ref, kind }: TargetModel): ProjectTreeItem {
+    private projectSections(root: ProjectTreeItem, project: ProjectSnapshot | undefined, presentation: boolean): ProjectTreeItem[] {
+        const storyboards = this.projectSection(root, presentation ? "projectStoryboards" : "group", "Storyboards", "preview");
+        if (!project) return presentation ? [storyboards] : [];
+        const components = this.projectSection(root, "group", "Components", "symbol-class");
+        const assemblies = this.projectSection(root, "group", "Assemblies", "layers");
+        const pipelines = this.projectSection(root, "group", "Pipelines", "type-hierarchy");
+        const artefacts = this.projectSection(root, "projectArtefacts", "Artefacts", "package");
+        const modules = this.projectSection(root, "group", "Modules", "folder-library");
+        const moduleIds = new Set([...Object.keys(project.declaredModules ?? {}), ...project.targets.map(target => target.ref.module)]);
+        const branches = new Map<string, ProjectTreeItem>();
+        const targets = new Map<string, TargetModel[]>();
+        for (const target of project.targets) {
+            const siblings = targets.get(target.ref.module) ?? [];
+            siblings.push(target);
+            targets.set(target.ref.module, siblings);
+        }
+        for (const module of [...moduleIds].sort()) {
+            const parts = module.split(":").filter(Boolean);
+            const section = parts[0] === "components" ? components : parts[0] === "assemblies" ? assemblies : modules;
+            const path = section === modules ? parts : parts.slice(1);
+            const resource = project.declaredModules?.[module] ?? targets.get(module)?.[0]?.ref.moduleRoot;
+            const node = this.moduleBranch(section, branches, path.length ? path : [parts.at(-1) ?? "Root module"], module, resource);
+            for (const target of targets.get(module) ?? []) {
+                const targetNode = this.target(node, project, target);
+                for (const kind of ["assets", "results", "tests", "runs"] as const) {
+                    targetNode.children.push(this.category(targetNode, target.ref, kind, inventorySections[kind]));
+                }
+                node.children.push(targetNode);
+                const owner = module === ":" ? pipelines : this.moduleBranch(pipelines, branches, parts);
+                owner.children.push(this.category(owner, target.ref, "pipelines", target.ref.target.split(":").at(-1) ?? target.ref.target));
+                if (!presentation) {
+                    const boardOwner = module === ":" ? storyboards : this.moduleBranch(storyboards, branches, parts);
+                    boardOwner.children.push(this.category(boardOwner, target.ref, "storyboards", target.ref.target.split(":").at(-1) ?? target.ref.target));
+                }
+            }
+        }
+        for (const section of [components, assemblies, pipelines, modules, ...(presentation ? [] : [storyboards])]) {
+            if (!section.children.length) section.children.push(this.notice(section, "No items"));
+        }
+        for (const node of branches.values()) {
+            if (node.kind === "module" && !node.children.length) node.children.push(this.notice(node, "No declared targets"));
+        }
+        return [storyboards, components, assemblies, pipelines, artefacts, modules];
+    }
+
+    private moduleBranch(root: ProjectTreeItem, branches: Map<string, ProjectTreeItem>, path: readonly string[],
+        module?: string, resource?: string): ProjectTreeItem {
+        let parent = root;
+        for (const [index, label] of path.entries()) {
+            const id = treeId(parent.id, "module", label);
+            let node = branches.get(id);
+            if (!node) {
+                const declared = index === path.length - 1 ? module : undefined;
+                node = new ProjectTreeItem(declared === undefined ? "group" : "module", id, label,
+                    { ...root.selection, module: declared }, vscode.TreeItemCollapsibleState.Collapsed);
+                node.iconPath = new vscode.ThemeIcon(declared === undefined ? "folder" : "package");
+                if (declared !== undefined) {
+                    if (declared === ":") node.contextValue = "sarga.rootModule";
+                    node.tooltip = declared;
+                    if (resource) node.resourceUri = vscode.Uri.parse(resource);
+                }
+                parent.children.push(node);
+                branches.set(id, node);
+            }
+            parent = node;
+        }
+        return parent;
+    }
+
+    private target(parent: ProjectTreeItem, project: ProjectSnapshot, { ref, kind, gameTarget }: TargetModel): ProjectTreeItem {
         const root = project.workspace.root;
-        const item = new ProjectTreeItem("target", treeId(root, ref.module, ref.target), ref.target,
+        const item = new ProjectTreeItem("target", treeId(parent.id, ref.target), ref.target.split(":").at(-1) ?? ref.target,
             { root, module: ref.module, target: ref }, vscode.TreeItemCollapsibleState.Collapsed);
         const active = project.active?.module === ref.module && project.active.target === ref.target;
         item.description = [kind, active ? "Selected" : undefined].filter(Boolean).join(" · ");
         item.tooltip = `${root}\n${ref.module} · ${ref.target} · ${dialectLabel(ref.dialect)}`;
         item.iconPath = new vscode.ThemeIcon("target");
+        if (gameTarget && gameTarget.target.role !== "content") item.contextValue = "sarga.gameTarget";
         item.command = { command: "sarga.selectTarget", title: "Select Sarga Target", arguments: [item] };
         return item;
     }
 
-    private categories(item: ProjectTreeItem): ProjectTreeItem[] {
-        const target = item.selection.target;
-        if (!target) return [];
-        return (Object.keys(inventorySections) as InventorySection[]).map(section => {
-            const id = this.sectionId(target, section);
-            const category = new ProjectTreeItem("section", id, inventorySections[section], { ...item.selection, section },
-                vscode.TreeItemCollapsibleState.Collapsed);
-            this.sections.set(id, category);
-            return category;
-        });
+    private category(parent: ProjectTreeItem, target: TargetRef, section: InventorySection, title: string): ProjectTreeItem {
+        const id = this.sectionId(target, section);
+        const node = new ProjectTreeItem("section", id, title, { ...parent.selection, module: target.module, target, section },
+            vscode.TreeItemCollapsibleState.Collapsed);
+        if (section === "pipelines" || section === "storyboards") {
+            node.iconPath = new vscode.ThemeIcon("target");
+            node.tooltip = `${target.module} · ${target.target}`;
+        }
+        this.sections.set(id, node);
+        return node;
     }
 
     private async contents(item: ProjectTreeItem, project?: ProjectSnapshot): Promise<ProjectTreeItem[]> {
@@ -247,7 +330,14 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
 
     private entry(parent: ProjectTreeItem, entry: InventoryEntry): ProjectTreeItem {
         const item = new ProjectTreeItem("entry", treeId(parent.id, entry.id), entry.label, { ...parent.selection, entry });
-        if (!entry.actionSubject) item.contextValue = "sarga.summary";
+        const section = parent.selection.section;
+        item.contextValue = entry.actionSubject && section ? `sarga.${section}.entry` : "sarga.summary";
+        const primary = section && inventoryItemActions[section];
+        if (primary && entry.actionSubject) {
+            const [action, title, icon] = primary;
+            item.command = { command: `sarga.sidebar.${action}`, title, arguments: [item] };
+            item.iconPath = new vscode.ThemeIcon(icon);
+        }
         item.description = entry.detail;
         item.tooltip = [entry.label, entry.detail, entry.resource].filter(Boolean).join("\n");
         return item;
@@ -260,23 +350,17 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         return item;
     }
 
-    private projectAction(parent: ProjectTreeItem, title: string, command: string, icon: string): ProjectTreeItem {
-        const item = new ProjectTreeItem("entry", treeId(parent.id, command), title, parent.selection);
-        item.contextValue = "sarga.summary";
-        item.iconPath = new vscode.ThemeIcon(icon);
-        item.command = { command, title, arguments: [vscode.Uri.parse(parent.selection.root)] };
-        return item;
-    }
-
-    private projectSection(parent: ProjectTreeItem, kind: "projectStoryboards" | "projectArtefacts", title: string, icon: string) {
-        const item = new ProjectTreeItem(kind, treeId(parent.id, kind), title, parent.selection, vscode.TreeItemCollapsibleState.Collapsed);
+    private projectSection(parent: ProjectTreeItem, kind: "group" | "projectStoryboards" | "projectArtefacts", title: string, icon: string) {
+        const item = new ProjectTreeItem(kind, treeId(parent.id, title), title, parent.selection, vscode.TreeItemCollapsibleState.Collapsed);
         item.iconPath = new vscode.ThemeIcon(icon);
         return item;
     }
 
     private outputItem(parent: ProjectTreeItem, id: string, title: string, command: string, ref: PresentationBoardRef | ArtefactRef) {
         const item = new ProjectTreeItem("entry", treeId(parent.id, id), title, parent.selection);
-        item.contextValue = "sarga.summary";
+        const board = command === "sarga.openProjectBoard";
+        item.contextValue = "sarga.output";
+        item.iconPath = new vscode.ThemeIcon(board ? "preview" : "file-binary");
         item.command = { command, title, arguments: [parent.selection.root, ref] };
         return item;
     }
@@ -373,6 +457,14 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
 function treeId(...parts: readonly (string | undefined)[]): string {
     return JSON.stringify(parts);
 }
+
+const inventoryItemActions: Partial<Record<InventorySection, readonly [string, string, string]>> = {
+    pipelines: ["viewPipeline", "View", "type-hierarchy"],
+    storyboards: ["openBoard", "Open", "preview"],
+    assets: ["inspectItem", "Inspect", "symbol-class"],
+    results: ["inspectItem", "Inspect", "file-binary"],
+    runs: ["observe", "Observe", "pulse"],
+};
 
 function dialectLabel(dialect: ProjectSnapshot["dialect"]): string {
     return dialect === "JAVA" ? "Java syntax" : "Kotlin syntax";

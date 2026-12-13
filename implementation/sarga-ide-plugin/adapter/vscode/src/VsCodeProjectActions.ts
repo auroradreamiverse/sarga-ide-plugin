@@ -36,11 +36,17 @@ export class VsCodeProjectActions {
         return project.active ?? (await this.pickTarget(project))?.ref;
     }
 
-    async workspaceFor(resource: vscode.Uri): Promise<WorkspaceRef | undefined> {
+    async workspaceFor(resource: vscode.Uri, kind: "presentation" | "sdk" = "presentation"): Promise<WorkspaceRef | undefined> {
         const change = await this.source.projectFor(resource);
-        if (change?.presentation) return change.presentation.workspace;
-        if (change?.project?.presentation) return change.project.presentation.workspace;
-        if (change?.needsImport) throw new Error("Import the updated Sarga project before opening its storyboard.");
+        if (kind === "presentation") {
+            if (change?.presentation) return change.presentation.workspace;
+            if (change?.project?.presentation) return change.project.presentation.workspace;
+        }
+        if (change?.needsImport) {
+            throw new Error(kind === "presentation"
+                ? "Import the updated Sarga project before opening its storyboard."
+                : "Refresh the Sarga project before opening its saved output.");
+        }
         return change?.project?.workspace;
     }
 

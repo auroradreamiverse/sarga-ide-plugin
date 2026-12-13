@@ -47,6 +47,35 @@ export class VsCodeContextualActions implements vscode.Disposable {
                 const selected = await this.pickOperation();
                 if (selected) await this.open(selected, "operation");
             }),
+            this.requests.command("sarga.sidebar.build", location => this.open(location, "resource", undefined, "build.target")),
+            this.requests.command("sarga.sidebar.viewPipeline", location => this.open(location, "resource", undefined, "pipeline.view")),
+            this.requests.command("sarga.sidebar.runPipeline", location => this.open(location, "resource", undefined, "pipeline.run")),
+            this.requests.command("sarga.sidebar.inspectItem", location => this.open(location, "resource", undefined,
+                location instanceof ProjectTreeItem && location.selection.section === "assets" ? "asset.inspect" : "results.inspect")),
+            this.requests.command("sarga.sidebar.openBoard", location => this.open(location, "resource", undefined, "storyboard.open")),
+            this.requests.command("sarga.sidebar.runTests", location => {
+                const subject = location instanceof ProjectTreeItem ? location.selection.entry?.actionSubject : undefined;
+                const suite = subject && "workflow" in subject && "test" in subject.workflow && subject.workflow.test.suite;
+                return this.open(location, "resource", undefined, suite ? "test.run-suite" : "test.run-case");
+            }),
+            this.requests.command("sarga.sidebar.stop", location => this.open(location, "resource", undefined, "run.stop")),
+            this.requests.command("sarga.sidebar.observe", location => this.open(location, "resource", undefined, "run.inspect")),
+            this.requests.command("sarga.sidebar.runResults", location => this.open(location, "resource", undefined, "run.results")),
+            this.requests.command("sarga.sidebar.runTarget", location => this.open(location, "resource", undefined, "game.run")),
+            this.requests.command("sarga.sidebar.debugTarget", location => this.open(location, "resource", undefined, "game.debug")),
+            this.requests.command("sarga.sidebar.results", location => this.open(location, "resource", undefined, "results.project")),
+            this.requests.command("sarga.sidebar.newModule", location => this.open(location, "resource", undefined, "project.add-module")),
+            this.requests.command("sarga.sidebar.newSubmodule", location => this.open(location, "resource", undefined, "project.add-submodule")),
+            this.requests.command("sarga.sidebar.inspectTarget", async location => { await vscode.commands.executeCommand("sarga.inspectTarget", location); }),
+            this.requests.command("sarga.sidebar.newProject", async location => { await vscode.commands.executeCommand("sarga.newProject", location); }),
+            this.requests.command("sarga.file.results", location =>
+                this.open(location instanceof vscode.Uri ? location : vscode.window.activeTextEditor?.document.uri,
+                    "resource", undefined, "results.source")),
+            this.requests.command("sarga.file.build", location =>
+                this.open(location instanceof vscode.Uri ? location : vscode.window.activeTextEditor?.document.uri,
+                    "resource", undefined, "build.owning-target")),
+            this.requests.command("sarga.file.viewDefinition", location => this.openPipelineSource(location, "pipeline.open-definition")),
+            this.requests.command("sarga.file.validateDefinition", location => this.openPipelineSource(location, "pipeline.validate")),
         ];
     }
 
@@ -58,7 +87,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
         return this.open(undefined, "workflow", selection);
     }
 
-    private async openPipelineSource(location: unknown): Promise<void> {
+    private async openPipelineSource(location: unknown, actionId?: string): Promise<void> {
         const editor = vscode.window.activeTextEditor;
         const uri = location instanceof vscode.Uri ? location : editor?.document.uri;
         if (!uri || uri.scheme !== "file" || uri.authority || !/\.(?:sarga|ya?ml)$/iu.test(uri.path)) {
@@ -68,11 +97,11 @@ export class VsCodeContextualActions implements vscode.Disposable {
         if (opened?.isDirty) throw new Error("Save the pipeline definition before opening its actions.");
         const document = await vscode.workspace.fs.readFile(uri);
         const source = { uri: uri.toString(), contentDigest: createHash("sha256").update(document).digest("hex") };
-        await this.openSelection({ subject: { workflow: { pipelineSource: source } } });
+        await this.open(undefined, "workflow", { subject: { workflow: { pipelineSource: source } } }, actionId);
     }
 
     private async open(location: unknown, origin: "editor" | "resource" | "debug" | "operation" | "workflow",
-        selection?: ActionContextSelection): Promise<void> {
+        selection?: ActionContextSelection, actionId?: string): Promise<void> {
         if (origin === "resource" && !(location instanceof ProjectTreeItem) && !(location instanceof vscode.Uri)) return;
         this.active?.cancel();
         const cancellation = new vscode.CancellationTokenSource();
@@ -108,7 +137,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
                 selected = await this.selection(location, uri, captured);
             }
             if (!selected || !unchanged() || cancellation.token.isCancellationRequested) return;
-            dispatch = await this.choose(selected, cancellation.token, unchanged);
+            dispatch = await this.choose(selected, cancellation.token, unchanged, actionId);
         } catch (failure) {
             if (!cancellation.token.isCancellationRequested) throw failure;
         } finally {
@@ -146,7 +175,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
     }
 
     private async choose(selection: ActionContextSelection, token: vscode.CancellationToken,
-        unchanged: () => boolean): Promise<(() => Promise<void>) | undefined> {
+        unchanged: () => boolean, actionId?: string): Promise<(() => Promise<void>) | undefined> {
         const initial = await this.read(selection, token);
         if (token.isCancellationRequested || !unchanged()) return;
         const applicable = initial.actions.filter(action => action.id === resolveDependenciesAction || this.handlers.has(action.id));
@@ -154,13 +183,17 @@ export class VsCodeContextualActions implements vscode.Disposable {
             void vscode.window.showInformationMessage("No Sarga actions apply to this selection.");
             return;
         }
-        const selected = await vscode.window.showQuickPick(applicable.map(action => ({
-            ...choiceLabel(action.label, action.diagnostic), action,
-        })), { title: "Sarga Actions", matchOnDetail: true }, token);
-        if (!selected) return;
+        const selected = actionId ? applicable.find(action => action.id === actionId) :
+            (await vscode.window.showQuickPick(applicable.map(action => ({
+                ...choiceLabel(action.label, action.diagnostic), action,
+            })), { title: "Sarga Actions", matchOnDetail: true }, token))?.action;
+        if (!selected) {
+            if (actionId) void vscode.window.showInformationMessage("This action is unavailable for the selected item.");
+            return;
+        }
 
-        const options = candidatesAtScope(selected.action, initial.scope, selection.subject);
-        if (isSourceEditorAction(selected.action.id) && !options.length && !selected.action.diagnostic) {
+        const options = candidatesAtScope(selected, initial.scope, selection.subject);
+        if (isSourceEditorAction(selected.id) && !options.length && !selected.diagnostic) {
             void vscode.window.showInformationMessage("Select the active Sarga target for this document before using its editing actions.");
             return;
         }
@@ -173,7 +206,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
 
         const refreshed = await this.read(selection, token);
         if (token.isCancellationRequested || !unchanged()) return;
-        const action = refreshed.actions.find(item => item.id === selected.action.id);
+        const action = refreshed.actions.find(item => item.id === selected.id);
         if (!action || !isDeepStrictEqual(initial.scope, refreshed.scope)) {
             showChangedSelection();
             return;
@@ -189,7 +222,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
             showDiagnostic(freshCandidate.diagnostic);
             return;
         }
-        if (selected.action.diagnostic || candidate?.diagnostic ||
+        if (selected.diagnostic || candidate?.diagnostic ||
             (candidate ? !freshCandidate : currentChoices.length > 0)) {
             showChangedSelection();
             return;

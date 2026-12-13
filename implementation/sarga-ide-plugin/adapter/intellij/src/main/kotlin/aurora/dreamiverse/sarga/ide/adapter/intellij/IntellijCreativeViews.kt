@@ -347,6 +347,25 @@ internal class IntellijCreativeViews(
             check(it.asset == ref) { "The asset receipt changed. Open the current asset again." }
         }
 
+    suspend fun assetsAt(
+        targets: List<TargetRef>,
+        path: Path,
+    ): List<ArtefactRef> =
+        targets.flatMap { target ->
+            pages { cursor ->
+                requests.query<Page<AssetView>>(
+                    AssetQuery(target, path.fileName.toString(), null, null, cursor),
+                    SargaWorkflowServer::assets,
+                )
+            }.map(
+                AssetView::asset,
+            ).filter { it.uri.scheme == "file" && Path.of(it.uri).normalize() == path.normalize() }
+        }
+
+    suspend fun inspectAsset(ref: ArtefactRef) {
+        views.show("Sarga Asset", assetSummary(openAsset(ref)))
+    }
+
     private suspend fun contextualAsset(action: IntellijCreativeAction, choice: IntellijActionCandidate) {
         val evidence = checkNotNull(choice.evidence) { "Select an exact saved Sarga asset." }
         val view = openAsset(evidence.ref)
