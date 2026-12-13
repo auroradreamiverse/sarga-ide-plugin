@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { access, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -579,16 +579,20 @@ test("binds the production extension to the live language server and clears deta
         await connection.sendNotification("workspace/didChangeWorkspaceFolders", {
             event: { added: [{ uri: boardsUri.toString(), name: "Editorial Boards" }], removed: [] },
         });
-        let galleryProject: Awaited<ReturnType<ProjectTree["getChildren"]>>[number] | undefined;
-        for (let attempt = 0; attempt < 120 && !galleryProject; attempt++) {
-            galleryProject = (await tree.getChildren()).find(item => item.label === "Editorial Boards");
-            if (!galleryProject) await new Promise(resolve => setTimeout(resolve, 25));
+        const editorial = await requestWorkflow<PresentationWorkspaceSnapshot>(
+            connection, "sarga/project/openPresentation", { root: boardsUri.toString() }, ignoreDiagnostics,
+        );
+        assert.equal(resolve(URI.parse(editorial.workspace.root).fsPath), boards);
+        for (let attempt = 0; attempt < 120; attempt++) {
+            await editor.commands.executeCommand("sarga.revealStoryboardSection", boardsUri.toString());
+            if ((await tree.getChildren())[0]?.label === "Editorial Boards") break;
+            await new Promise(resolve => setTimeout(resolve, 25));
         }
-        assert.ok(galleryProject, "The standalone lock should populate the project tree through the live server");
-        assert.deepEqual((await tree.getChildren()).map(item => item.label).sort(), ["Adapter Studio", "Adapter Tools", "Editorial Boards"]);
-        const gallery = (await tree.getChildren(galleryProject)).find(item => item.label === "View Storyboards");
-        assert.ok(gallery?.command);
-        await editor.commands.executeCommand(gallery.command.command, ...gallery.command.arguments ?? []);
+        const [galleryProject, gallery] = await tree.getChildren();
+        assert.equal(galleryProject.label, "Editorial Boards");
+        assert.equal(gallery.label, "Storyboards");
+        assert.equal(editor.revealedTreeItem("sarga.projects")?.label, gallery.label);
+        await editor.commands.executeCommand("sarga.sidebar.gallery", gallery);
         await assertWorkbenchNotification("node-editor", "PRESENTATION_PIN_NOT_INSTALLED");
         editor.setFolders([toolsUri]);
         await until(() => kotlinDoc.languageId === "sarga" ? true : undefined, "dialect cleared for detached workspace");

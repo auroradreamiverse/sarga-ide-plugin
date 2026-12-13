@@ -127,7 +127,9 @@ export function setFolders(next: readonly URI[]): void {
 }
 
 export function registeredTree(id: string): unknown { return trees.get(id); }
+export function revealedTreeItem(id: string): TreeItem | undefined { return revealedItems.get(id); }
 export function registeredCommand(id: string): boolean { return handlers.has(id); }
+const revealedItems = new Map<string, TreeItem>();
 
 function register<K, T>(map: Map<K, T>, key: K, value: T) {
     map.set(key, value);
@@ -213,7 +215,25 @@ export const window = {
     showQuickPick, showInputBox,
     showInformationMessage: showMessage, showWarningMessage: showMessage, showErrorMessage: showMessage,
     createOutputChannel: () => ({ info() {}, warn() {}, error() {}, appendLine() {}, show() {}, dispose() {} }),
-    createTreeView: (id: string, view: { treeDataProvider: unknown }) => register(trees, id, view.treeDataProvider),
+    createTreeView: (id: string, view: { treeDataProvider: unknown }) => {
+        const registration = register(trees, id, view.treeDataProvider);
+        const expanded = new Emitter<{ element: TreeItem }>();
+        const collapsed = new Emitter<{ element: TreeItem }>();
+        return {
+            onDidExpandElement: expanded.event,
+            onDidCollapseElement: collapsed.event,
+            async reveal(item: TreeItem, options?: { expand?: boolean | number }) {
+                revealedItems.set(id, item);
+                if (options?.expand) expanded.fire({ element: item });
+            },
+            dispose() {
+                revealedItems.delete(id);
+                expanded.dispose();
+                collapsed.dispose();
+                registration.dispose();
+            },
+        };
+    },
     showWorkspaceFolderPick: async () => workspace.workspaceFolders[0],
     onDidChangeActiveTextEditor: changedEditor.event,
     onDidChangeTextEditorSelection: changedSelection.event,
@@ -313,12 +333,15 @@ export async function assertTestExplorerItem(_port: string, label: string, outco
     }) ? true : undefined, `test item ${label} ${outcome ?? ""}`);
 }
 
+export const contextKeys = new Map<string, unknown>();
+
 export const commands = {
     registerCommand: (id: string, handler: (...args: unknown[]) => unknown) => register(handlers, id, handler),
     async executeCommand(id: string, ...args: unknown[]): Promise<unknown> {
         const handler = handlers.get(id);
         if (handler) return handler(...args);
         switch (id) {
+            case "setContext": contextKeys.set(String(args[0]), args[1]); return;
             case "workbench.action.acceptSelectedQuickOpenItem": return acceptPrompt();
             case "workbench.action.quickOpenSelectNext": return focusNext();
             case "workbench.action.closeActiveEditor":

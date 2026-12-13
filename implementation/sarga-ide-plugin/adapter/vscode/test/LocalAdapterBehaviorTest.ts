@@ -610,9 +610,12 @@ test("keeps native Run and Debug entries scoped and rechecks saved launch settin
         command: (name, callback) => editor.commands.registerCommand(name, callback),
         async read<T>(method: string, value: unknown): Promise<T> {
             assert.equal(method, "sarga/actions/context");
-            requests.push(value as ActionContextSelection);
+            const requested = value as ActionContextSelection;
+            requests.push(requested);
             if (cancelRead) cancellation.cancel();
-            return { scope: { workspace: ref.workspace }, actions: catalogue } as T;
+            const source = "resource" in requested.subject && requested.subject.resource === uri.toString()
+                ? { uri: uri.toString(), range: { start: 0, end: text.length } } : undefined;
+            return { scope: { workspace: ref.workspace, source }, actions: catalogue } as T;
         },
     }, {
         projectFor: async resource => resource.fsPath === other.fsPath || (!sourceAvailable && resource.fsPath === uri.fsPath)
@@ -650,6 +653,18 @@ test("keeps native Run and Debug entries scoped and rechecks saved launch settin
         await assertWorkbenchNotification(local, "in its owning workspace");
         await execute("sarga.runSavedConfiguration");
         await assertWorkbenchNotification(local, "Save a Sarga run configuration to see it here");
+        const otherSource = Utils.joinPath(URI.file(directory), "OtherEntry.sarga");
+        await writeFile(otherSource.fsPath, "fun other() = 0\n");
+        await editor.window.showTextDocument(await editor.workspace.openTextDocument(otherSource));
+        const count = requests.length;
+        const directRun = editor.commands.executeCommand("sarga.file.run", uri);
+        await fillInputBox(local, "Sarga Launch Arguments", '["--from-explorer"]');
+        await acceptPrompt();
+        await directRun;
+        assert.deepEqual(requests[count].subject, { resource: uri.toString() });
+        assert.ok(requests.slice(count + 1).some(({ subject }) => "source" in subject && subject.source.uri === uri.toString()));
+        assert.deepEqual(launches.splice(0), [{ debug: false, destination: destination.id, args: ["--from-explorer"], startup: undefined }]);
+        await editor.window.showTextDocument(doc);
         cancelRead = true;
         assert.deepEqual(await settings.provideDebugConfigurations(studio, cancellation.token), []);
         cancelRead = false;
@@ -920,7 +935,7 @@ test("resolves tree, pipeline, operation and debugger actions from their exact s
     let operationId: string | undefined;
     let next: (selection: ActionContextSelection) => ActionContextResult = selection => ({ scope: { workspace: selection.workspace }, actions: [] });
     const handlers = new Map([
-        "results.project", "storyboard.gallery", "build.target", "pipeline.inspect", "source.definition", "operation.cancel", "run.inspect",
+        "results.project", "storyboard.gallery", "build.target", "pipeline.inspect", "pipeline.view", "source.definition", "operation.cancel", "run.inspect",
     ].map(id => [id, async (invocation: ContextualActionInvocation) => { dispatched.push(invocation); }] as const));
     const actions = new VsCodeContextualActions({
         projectFor: async resource => resource.fsPath === directory || resource.fsPath.startsWith(directory + sep)
@@ -978,6 +993,11 @@ test("resolves tree, pipeline, operation and debugger actions from their exact s
         assert.deepEqual(dispatched.map(item => [item.action.id, item.candidate]), [["results.project", undefined], ["storyboard.gallery", undefined]]);
 
         const targetItem = new ProjectTreeItem("target", "course", "Course", { root: workspace.root, target: ref });
+        next = () => ({ scope: { workspace }, actions: [{ id: "build.target", label: "Build Target", candidates: [choice("Course", ref)] }] });
+        await invoke("sarga.sidebar.build", targetItem);
+        assert.deepEqual(received.at(-1), { workspace, subject: { target: ref } });
+        assert.equal(dispatched.pop()?.action.id, "build.target");
+
         const diagnostic = { code: "MISSING_PROFILE", message: "Verify the lighting toolchain", severity: "error" as const };
         const withCandidates = (diagnose: boolean) => ({ scope, actions: [{
             id: "build.target", label: "Build Target", candidates: [candidates[0], { ...candidates[1], diagnostic: diagnose ? diagnostic : undefined }],
@@ -1363,7 +1383,12 @@ test("pins the reviewed destination and retains process, log and cancellation id
 test("keeps loaded inventory pages, errors and refresh scoped to the declaring project", async () => {
     const course = target("course-editor");
     const detached = { ...course, workspace: { root: pathToFileURL(join(directory, "Detached")).href, id: "detached", revision: 1 } };
-    const declaredModules = { ":": course.workspace.root, ":props": pathToFileURL(join(directory, "props")).href };
+    const declaredModules = {
+        ":": course.workspace.root,
+        ":props": pathToFileURL(join(directory, "props")).href,
+        ":components:models:lantern": pathToFileURL(join(directory, "components/models/lantern")).href,
+        ":assemblies:courtyard": pathToFileURL(join(directory, "assemblies/courtyard")).href,
+    };
     const snapshot = { ...project(course), declaredModules, active: course };
     const changes = new Emitter<ProjectChange>();
     let response: "page" | "changed" | "repeated" | "error" | "wait" = "page";
@@ -1408,25 +1433,54 @@ test("keeps loaded inventory pages, errors and refresh scoped to the declaring p
     try {
         assert.equal(editor.registeredTree("sarga.projects"), tree);
         changes.fire({ root: course.workspace.root, project: snapshot, diagnostics: [], needsImport: false });
+        const [onlyProject] = await tree.getChildren();
+        assert.equal(onlyProject.kind, "project");
         changes.fire({ root: detached.workspace.root,
             diagnostics: [{ code: "MISSING_DIALECT", message: "Choose a project dialect", severity: "error" }], needsImport: true });
-        const [picker, studio] = await tree.getChildren();
-        assert.equal(picker.label, "Select Project");
-        const choose = editor.commands.executeCommand("sarga.chooseProject");
-        await chooseQuickPickItem("local", "Select Sarga Project", "Detached");
-        await choose;
-        const [, missing] = await tree.getChildren();
+        const [picker, ...initialSections] = await tree.getChildren();
+        assert.equal(picker.label, onlyProject.label);
+        assert.equal(picker.collapsibleState, editor.TreeItemCollapsibleState.Collapsed);
+        assert.equal(initialSections.length, 6);
+        assert.equal(editor.registeredCommand("sarga.chooseProject"), false);
+        const click = (item: typeof picker) => editor.commands.executeCommand(item.command!.command, ...item.command!.arguments ?? []);
+        await click(picker);
+        assert.equal(editor.revealedTreeItem("sarga.projects"), picker);
+        const options = await tree.getChildren(picker);
+        const selected = options.find(item => item.selection.root === course.workspace.root);
+        assert.equal(selected?.description, "Selected");
+        assert.equal(tree.getParent(selected!), picker);
+        await click(picker);
+        const [closed] = await tree.getChildren();
+        assert.notEqual(closed.id, picker.id);
+        assert.equal(closed.collapsibleState, editor.TreeItemCollapsibleState.Collapsed);
+        await click(closed);
+        const other = (await tree.getChildren(closed)).find(item => item.label === "Detached")!;
+        await click(other);
+        const [missing, diagnostic] = await tree.getChildren();
+        assert.equal(missing.label, "Detached");
         assert.equal(missing.description, "Project unavailable");
-        assert.equal((await tree.getChildren(missing))[0].tooltip, "MISSING_DIALECT\nChoose a project dialect");
-        const reopen = editor.commands.executeCommand("sarga.chooseProject");
-        await chooseQuickPickItem("local", "Select Sarga Project", String(studio.label));
-        await reopen;
-        const nodes = await tree.getChildren(studio);
-        const [module, props] = nodes.filter(item => item.kind === "module");
+        assert.equal(diagnostic.tooltip, "MISSING_DIALECT\nChoose a project dialect");
+        assert.equal(editor.revealedTreeItem("sarga.projects"), missing);
+        await click(missing);
+        const studioOption = (await tree.getChildren(missing)).find(item => item.selection.root === course.workspace.root)!;
+        await click(studioOption);
+        const [studio, ...nodes] = await tree.getChildren();
+        assert.equal(studio.selection.root, course.workspace.root);
+        assert.notEqual(studio.id, missing.id);
+        assert.deepEqual(nodes.map(item => item.label), ["Storyboards", "Components", "Assemblies", "Pipelines", "Artefacts", "Modules"]);
+        assert.ok(nodes.every(item => item.collapsibleState === editor.TreeItemCollapsibleState.Collapsed));
+        const [models] = await tree.getChildren(nodes[1]);
+        const [lantern] = await tree.getChildren(models);
+        assert.equal(lantern.label, "lantern");
+        assert.equal(lantern.selection.module, ":components:models:lantern");
+        assert.equal(lantern.resourceUri?.toString(), declaredModules[":components:models:lantern"]);
+        assert.equal((await tree.getChildren(nodes[2]))[0].selection.module, ":assemblies:courtyard");
+        assert.ok((editor.contextKeys.get("sarga.moduleFolders") as string[]).includes(URI.parse(declaredModules[":props"]).fsPath));
+        const [module, props] = await tree.getChildren(nodes[5]);
         const artefacts = nodes.find(item => item.label === "Artefacts")!;
         const [retained] = await tree.getChildren(artefacts);
         assert.equal(retained.label, "retained.blend");
-        await editor.commands.executeCommand(retained.command!.command, ...retained.command!.arguments!);
+        await editor.commands.executeCommand("sarga.sidebar.open", retained);
         assert.equal(props.resourceUri?.toString(), declaredModules[":props"]);
         assert.equal((await tree.getChildren(props))[0].label, "No declared targets");
         const [courseItem] = await tree.getChildren(module);
@@ -1434,14 +1488,17 @@ test("keeps loaded inventory pages, errors and refresh scoped to the declaring p
         assert.match(String(courseItem.description), /Selected/u);
         assert.equal(courseItem.command?.command, "sarga.selectTarget");
         const categories = await tree.getChildren(courseItem);
-        const pipelines = categories.find(item => item.label === "Pipelines")!;
+        assert.ok(categories.every(item => item.label !== "Pipelines" && item.label !== "Storyboards"));
+        const [pipelines] = await tree.getChildren(nodes[3]);
+        assert.equal(pipelines.selection.target, course);
         const runs = categories.find(item => item.label === "Active Runs")!;
         assert.equal((await tree.getChildren(runs))[0].label, "No active runs");
         tree.runsChanged(course);
         assert.equal(refreshes.at(-1), "Active Runs");
         const [pipeline, next] = await tree.getChildren(pipelines);
         assert.equal(pipeline.label, "Course Scenes");
-        assert.equal(pipeline.contextValue, "sarga.entry");
+        assert.equal(pipeline.contextValue, "sarga.pipelines.entry");
+        assert.equal(pipeline.command?.command, "sarga.sidebar.viewPipeline");
         assert.ok(pipeline.selection.entry?.actionSubject);
         const [last] = await tree.getChildren(next);
         assert.equal(last.label, "Imported pipeline");
@@ -1461,7 +1518,9 @@ test("keeps loaded inventory pages, errors and refresh scoped to the declaring p
             targets: [info({ ...course, workspace: { ...course.workspace, revision: 2 } })] }, diagnostics: [], needsImport: false });
         assert.deepEqual(await tree.getChildren(pipelines), []);
         changes.fire({ root: course.workspace.root, diagnostics: [], needsImport: false });
-        assert.equal((await tree.getChildren())[1].selection.root, detached.workspace.root);
+        const [remaining] = await tree.getChildren();
+        assert.equal(remaining.kind, "project");
+        assert.equal(remaining.selection.root, detached.workspace.root);
         assert.deepEqual(await tree.getChildren(studio), []);
     } finally {
         refreshListener.dispose();

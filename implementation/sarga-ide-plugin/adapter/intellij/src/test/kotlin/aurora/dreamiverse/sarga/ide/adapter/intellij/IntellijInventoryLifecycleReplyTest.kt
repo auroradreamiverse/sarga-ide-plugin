@@ -50,7 +50,7 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
             controls.projectChanged(ProjectChange(workspace.root, hybrid, false, presentation))
             await { fixture.branch()?.selection()?.project == hybrid }
             val branch = fixture.awaitProject()
-            assertEquals(1, branch.children().toList().count { it.toString() == "View Storyboards" })
+            assertEquals(1, branch.children().toList().count { it.toString() == "Storyboards" })
             assertFalse(
                 fixture.targetNode(branch).children().toList().any {
                     it.toString() ==
@@ -68,7 +68,7 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
                     .map {
                         it as DefaultMutableTreeNode
                     }.single { it.toString().endsWith(" · Presentation") }
-            assertEquals(listOf("View Storyboards"), standalone.children().toList().map(Any::toString))
+            assertEquals(listOf("Storyboards"), standalone.children().toList().map(Any::toString))
             assertNull(branch.parent)
 
             controls.projectChanged(ProjectChange(workspace.root, null, false))
@@ -76,65 +76,70 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
         }
 
     fun testStandaloneGalleryOpensFromTheSelectedTreeRowOnEnterAndDoubleClick() =
-        withEvidenceWindow { window ->
-            withInventory { fixture ->
-                val workspace = fixture.target.workspace
-                val standalone = PresentationWorkspaceSnapshot(workspace, null, null, null, emptyList())
-                controls.projectChanged(ProjectChange(workspace.root, null, false, standalone))
-                val root = fixture.tree.model.root as DefaultMutableTreeNode
-                await { root.children().toList().any { it.toString().endsWith(" · Presentation") } }
-                val branch =
-                    root.children().toList().single {
-                        it.toString().endsWith(
-                            " · Presentation",
-                        )
-                    } as DefaultMutableTreeNode
-                val row = branch.getChildAt(0) as DefaultMutableTreeNode
-                val path = TreePath(row.path)
-                fixture.tree.setSize(500, 300)
-                fixture.tree.expandPath(TreePath(branch.path))
-                fixture.tree.selectionPath = path
+        withInventory { fixture ->
+            val workspace = fixture.target.workspace
+            val standalone = PresentationWorkspaceSnapshot(workspace, null, null, null, emptyList())
+            controls.projectChanged(ProjectChange(workspace.root, null, false, standalone))
+            val root = fixture.tree.model.root as DefaultMutableTreeNode
+            await { root.children().toList().any { it.toString().endsWith(" · Presentation") } }
+            val branch =
+                root.children().toList().single {
+                    it.toString().endsWith(
+                        " · Presentation",
+                    )
+                } as DefaultMutableTreeNode
+            val row = branch.getChildAt(0) as DefaultMutableTreeNode
+            val path = TreePath(row.path)
+            fixture.tree.setSize(500, 300)
+            fixture.tree.expandPath(TreePath(branch.path))
+            fixture.tree.selectionPath = path
 
-                fun expectGallery() {
-                    nativeReply(
-                        "projectStoryboards",
-                        IntellijProjectViewPage<StoryboardView>(emptyList(), null, "r9", emptyList()),
-                    ) {
-                        assertEquals(IntellijProjectViewQuery(workspace), decode<IntellijProjectViewQuery>(it))
-                    }
-                }
-                expectGallery()
-                KeyboardFocusManager.getCurrentKeyboardFocusManager().redispatchEvent(
-                    fixture.tree,
-                    KeyEvent(fixture.tree, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ENTER, '\n'),
-                )
-                await { window.contentManager.selectedContent?.displayName == "Sarga Storyboards" }
-                val first = checkNotNull(window.contentManager.selectedContent)
-                assertTrue(evidenceText(window, first.displayName).contains("No storyboards match"))
+            var requests = 0
 
-                val bounds = checkNotNull(fixture.tree.getPathBounds(path))
-                expectGallery()
-                fixture.tree.dispatchEvent(
-                    MouseEvent(
-                        fixture.tree,
-                        MouseEvent.MOUSE_CLICKED,
-                        0,
-                        0,
-                        bounds.x + 3,
-                        bounds.y + 3,
-                        2,
-                        false,
-                        MouseEvent.BUTTON1,
-                    ),
-                )
-                await {
-                    window.contentManager.selectedContent?.let {
-                        it !== first &&
-                            it.displayName == "Sarga Storyboards"
-                    } ==
-                        true
+            fun expectGallery() {
+                nativeReply(
+                    "projectStoryboards",
+                    IntellijProjectViewPage<StoryboardView>(emptyList(), null, "r9", emptyList()),
+                ) {
+                    assertEquals(IntellijProjectViewQuery(workspace), decode<IntellijProjectViewQuery>(it))
+                    requests++
                 }
             }
+            expectGallery()
+            KeyboardFocusManager.getCurrentKeyboardFocusManager().redispatchEvent(
+                fixture.tree,
+                KeyEvent(fixture.tree, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ENTER, '\n'),
+            )
+            val editors =
+                com.intellij.openapi.fileEditor.FileEditorManager
+                    .getInstance(project)
+
+            fun player() = editors.openFiles.singleOrNull { it.name == "Storyboard Player" } as? SargaEditorFile
+
+            fun galleryMessage(node: java.awt.Component): Boolean =
+                (node is com.intellij.ui.components.JBLabel && node.text == "No storyboards match this project.") ||
+                    (node is java.awt.Container && node.components.any(::galleryMessage))
+            await { player()?.view?.let(::galleryMessage) == true }
+            val first = checkNotNull(player())
+
+            val bounds = checkNotNull(fixture.tree.getPathBounds(path))
+            expectGallery()
+            fixture.tree.dispatchEvent(
+                MouseEvent(
+                    fixture.tree,
+                    MouseEvent.MOUSE_CLICKED,
+                    0,
+                    0,
+                    bounds.x + 3,
+                    bounds.y + 3,
+                    2,
+                    false,
+                    MouseEvent.BUTTON1,
+                ),
+            )
+            await { requests == 2 && player()?.view?.let(::galleryMessage) == true }
+            assertSame(first, player())
+            editors.closeFile(first)
         }
 
     fun testActivatingASdkTargetRowLeavesTheStandaloneGalleryUnopened() =
@@ -175,9 +180,9 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
     fun testSelectedProjectModuleTargetAndUnloadedSectionProvideTheirActualIntelliJContext() =
         withInventory { fixture ->
             val branch = fixture.awaitProject()
-            val module = branch.getChildAt(0) as DefaultMutableTreeNode
-            val target = module.getChildAt(0) as DefaultMutableTreeNode
-            val section = fixture.section(target, IntellijInventorySection.STORYBOARDS)
+            val target = fixture.targetNode(branch)
+            val module = target.parent as DefaultMutableTreeNode
+            val section = fixture.storyboards()
             for (node in listOf(branch, module, target, section)) {
                 fixture.tree.selectionPath = TreePath(node.path)
                 assertEquals(
@@ -289,7 +294,7 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
                 com.intellij.util.ui.UIUtil
                     .dispatchAllInvocationEvents()
                 assertFalse(fixture.tree.isExpanded(TreePath(section.path)))
-                assertEquals("Expand to load", section.getChildAt(0).toString())
+                assertEquals("Loading…", section.getChildAt(0).toString())
             }
             fixture.tree.expandPath(TreePath(section.path))
             fixture.awaitChild(section) { it.toString() == "No active runs available" }
@@ -338,7 +343,13 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
             controls.projectChanged(ProjectChange(root, snapshot, false))
             await { fixture.branch()?.selection()?.project == snapshot }
             val branch = checkNotNull(fixture.branch())
-            val children = branch.children().toList().map { it as DefaultMutableTreeNode }
+            assertEquals(
+                listOf("Storyboards", "Components", "Assemblies", "Pipelines", "Artefacts", "Modules"),
+                branch.children().toList().map(Any::toString),
+            )
+            val modules = branch.children().toList().single { it.toString() == "Modules" } as DefaultMutableTreeNode
+            val children = modules.children().toList().map { it as DefaultMutableTreeNode }
+            assertEquals(listOf("art", "sequences"), children.map(Any::toString))
             assertEquals(listOf(":art", ":sequences"), children.map { it.selection().module })
             for (child in children) {
                 fixture.tree.selectionPath = TreePath(child.path)
@@ -482,10 +493,8 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
             assertNotSame(previous, restored)
             assertNull(previous.parent)
             assertEquals(saved, restored.selection().project)
-            val restoredModule = restored.getChildAt(0) as DefaultMutableTreeNode
-            val restoredTarget = restoredModule.getChildAt(0) as DefaultMutableTreeNode
-            val restoredSection = fixture.section(restoredTarget, IntellijInventorySection.STORYBOARDS)
-            assertEquals("Expand to load", restoredSection.getChildAt(0).toString())
+            val restoredSection = fixture.storyboards()
+            assertEquals("Loading…", restoredSection.getChildAt(0).toString())
             val current = fixture.board("CurrentArrival").let { it.copy(board = it.board.copy(target = newTarget)) }
             nativeReply("storyboards", Page(listOf(current), null, "inventory-r10")) {
                 assertEquals(BoardList(newTarget, null), decode<BoardList>(it))
@@ -514,16 +523,26 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
                 for (other in incoming) controls.projectChanged(ProjectChange(other.workspace.root, other, false))
                 val root = fixture.tree.model.root as DefaultMutableTreeNode
                 val owners = (listOf(workspace) + incoming.map { it.workspace }).sortedBy { it.root.toString() }
-
-                fun shown(): List<WorkspaceRef> =
-                    root
-                        .children()
-                        .toList()
-                        .filterIsInstance<DefaultMutableTreeNode>()
-                        .map { it.selection().project.workspace }
-                        .filter { it in owners }
-                await { shown().size == owners.size }
-                assertEquals(owners, shown())
+                val picker =
+                    checkNotNull(
+                        com.intellij.util.ui.UIUtil.findComponentOfType(
+                            fixture.contents.component,
+                            javax.swing.JComboBox::class.java,
+                        ),
+                    )
+                await { picker.itemCount == owners.size }
+                assertEquals(
+                    owners.map {
+                        Path.of(it.root).fileName.toString()
+                    },
+                    (0 until picker.itemCount).map { picker.getItemAt(it).toString() },
+                )
+                picker.selectedIndex = owners.indexOf(incoming.last().workspace)
+                await {
+                    (root.getChildAt(0) as DefaultMutableTreeNode).selection().project.workspace ==
+                        incoming.last().workspace
+                }
+                assertEquals(1, root.childCount)
             } finally {
                 for (other in incoming) controls.projectChanged(ProjectChange(other.workspace.root, null, false))
             }
@@ -533,10 +552,11 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
         withInventory { fixture ->
             val root = fixture.awaitProject()
             val target = fixture.targetNode(root)
-            val section = fixture.section(target, IntellijInventorySection.STORYBOARDS)
+            val section = fixture.storyboards()
             val tree = fixture.tree
             tree.setSize(650, 400)
             tree.expandPath(TreePath(target.path))
+            tree.expandPath(TreePath((section.parent as DefaultMutableTreeNode).path))
             tree.selectionPath = TreePath(target.path)
             val row = checkNotNull(tree.getPathBounds(TreePath(section.path)))
             val nativePopupHandlers = tree.mouseListeners.filterIsInstance<com.intellij.ui.PopupHandler>()
@@ -655,7 +675,19 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
                         true
                 }
 
-        fun storyboards() = section(targetNode(awaitProject()), IntellijInventorySection.STORYBOARDS)
+        fun storyboards(): DefaultMutableTreeNode =
+            awaitProject()
+                .depthFirstEnumeration()
+                .toList()
+                .filterIsInstance<DefaultMutableTreeNode>()
+                .single {
+                    (it.userObject as? IntellijInventoryNode)?.let { node ->
+                        node.section ==
+                            IntellijInventorySection.STORYBOARDS &&
+                            node.entry == null
+                    } ==
+                        true
+                }
 
         fun section(
             parent: DefaultMutableTreeNode,

@@ -31,9 +31,11 @@
     </extensions>
 
     <actions>
-        <group id="Sarga.ProjectActions" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaContextMenu" text="Sarga" popup="true">
+        <group id="Sarga.FileActions" class="aurora.dreamiverse.sarga.ide.adapter.intellij.IntellijFileActions" popup="false">
             <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </group>
+        <group id="Sarga.ProjectActions" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaContextMenu" text="Sarga" popup="true">
             <action id="Sarga.NewProject" class="aurora.dreamiverse.sarga.ide.adapter.intellij.NewSargaProject" text="New Sarga Project"/>
             <action id="Sarga.NewModule" class="aurora.dreamiverse.sarga.ide.adapter.intellij.NewSargaModule" text="New Sarga Module"/>
             <action id="Sarga.NewSubmodule" class="aurora.dreamiverse.sarga.ide.adapter.intellij.NewSargaSubmodule" text="New Sarga Submodule"/>

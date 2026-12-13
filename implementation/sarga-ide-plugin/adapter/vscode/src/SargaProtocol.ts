@@ -49,6 +49,7 @@ export interface TargetModel {
     readonly profileIds: readonly string[];
     readonly capabilities: CapabilitySet;
     readonly kind?: string;
+    readonly gameTarget?: { readonly target: { readonly role: string } };
     readonly resourceOnly?: boolean;
     readonly buildActions: readonly BuildAction[];
     readonly buildActionDiagnostics: readonly Diagnostic[];

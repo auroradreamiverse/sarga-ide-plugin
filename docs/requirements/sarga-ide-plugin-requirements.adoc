@@ -23,13 +23,17 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABNgAAAKaCAIAAABjlHN2AAAABmJ
 
 === Context menus and action discovery
 
-Expose applicable public Sarga actions under one *Sarga* menu in the VS Code Explorer and editor, and the IntelliJ IDEA Project view and editor. Use the same actions from the corresponding toolbar, command search, Run and Debug view, or result panel. A file name or extension identifies candidates. Use the declaration under the caret or the selected item, project facts, and the installed SDK's capabilities to determine the appropriate actions. Where a selection contains several eligible declarations, show their names in the action's chooser.
+The Sarga sidebar shows the selected project with separate collapsible *Storyboards*, *Components*, *Assemblies*, *Pipelines*, *Artefacts*, and *Modules* sections. Module branches use their short folder names while retaining the full declared module and target identities. Pipeline owners are grouped under *Pipelines* and list their registered definitions when expanded. Selecting an authored board or saved artefact opens it in the editor content area. With several projects open, the VS Code sidebar shows the current project as an inline dropdown. Choosing a project closes the dropdown and updates the sections underneath. A single project opens directly.
+
+In the Sarga sidebar, the VS Code Explorer and editor, and the IntelliJ Project view and editor, expose actions directly. Use short labels and native icons. A project folder offers *New Module*. A declared child module offers *New Submodule*. Both can offer *Build*, *Inspect*, and *Results* for their own scope. An eligible ordinary folder offers *New Project*. Sarga source offers *Run*, *Debug*, and *Results* for the clicked file. A saved pipeline definition offers *View Definition* and *Validate*. A registered pipeline offers *View* and *Run*. A storyboard source offers *Open Board*, and compatible asset and output files offer *Inspect*. On an active run, *Observe* opens the runtime view for the selected run and role, and *Stop* uses the same identity.
+
+Use the declaration under the caret or the selected item, project facts, and the installed SDK's capabilities to determine the action's exact inputs. If several inputs remain eligible, show their names in the action's chooser. Asset and output actions resolve the selected path to an exact SDK record before opening the content view.
 
 Keep a relevant action visible when a prerequisite is missing and explain the required tool, target, configuration, or capability. Omit actions that do not apply to the item's kind. For example, a supporting schema has an owning build and source navigation, and a declared game entry also has *Run Game* and *Debug Game*.
 
 [cols="1,2,2",options="header"]
 |===
-|Selection |Sarga menu actions |View opened or operation performed
+|Selection |Available workflow actions |View opened or operation performed
 
 |Project or module folder, project descriptor, or target node
 |Build Target, Choose Build Action, Inspect Target, Resolve Dependencies, Run, Build and Run, Run Saved Build, Debug, View Pipelines, Run Pipeline, View Storyboards, View Results, Browse Assets, Run Tests, Add Module or Submodule. New Sarga Project is available on an eligible workspace folder.

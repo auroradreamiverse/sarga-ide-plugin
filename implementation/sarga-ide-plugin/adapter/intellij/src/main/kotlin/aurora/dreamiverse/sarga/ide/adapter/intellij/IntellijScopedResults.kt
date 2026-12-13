@@ -9,6 +9,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.VirtualFile
 import java.net.URI
 import java.nio.file.Path
 
@@ -107,6 +108,48 @@ internal class IntellijScopedResults(
                 ?.trimEnd('/')
                 ?.substringAfterLast('/') ?: ref.format
         views.editorText(title, IntellijEvidenceViews.describeReceipt(opened))
+    }
+
+    suspend fun inspectFile(file: VirtualFile) {
+        val path = checkNotNull(file.localPathOrNull()) { "Select a local Sarga asset or output." }
+        val snapshot =
+            checkNotNull(project.service<IntellijAdapter>().projectFor(file)?.project) {
+                "Open the Sarga project that owns the selected file."
+            }
+
+        fun matches(ref: ArtefactRef) = ref.uri.scheme == "file" && Path.of(ref.uri).normalize() == path.normalize()
+
+        suspend fun choose(refs: List<ArtefactRef>): ArtefactRef? {
+            val unique = refs.distinctBy { Triple(it.target, it.receiptId, it.identity) }
+            return if (unique.size <= 1) {
+                unique.firstOrNull()
+            } else {
+                requests.choose("Select the exact version", unique) {
+                    listOfNotNull(it.target?.target, it.receiptId ?: it.identity).joinToString(" · ")
+                }
+            }
+        }
+        val outputs = projectReceipts(snapshot.workspace).items.map(ArtefactView::ref).filter(::matches)
+        if (outputs.isNotEmpty()) {
+            choose(outputs)?.let { openFromInventory(it) }
+            return
+        }
+        val module =
+            snapshot.declaredModules.entries
+                .filter { path.startsWith(Path.of(it.value)) }
+                .maxByOrNull { Path.of(it.value).nameCount }
+                ?.key ?: ":"
+        val targets =
+            snapshot.targets.filter {
+                it.ref.module == module && "assets.search" in it.capabilities.available
+            }
+        val creative = project.service<IntellijCreativeViews>()
+        val assets = creative.assetsAt(targets.map { it.ref }, path)
+        if (assets.isEmpty()) {
+            views.editorText("Sarga Asset", "Sarga has no asset or saved output for the selected file.\n$path")
+        } else {
+            choose(assets)?.let { creative.inspectAsset(it) }
+        }
     }
 
     private suspend fun open(

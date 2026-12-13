@@ -36,6 +36,8 @@ IntellijEvidenceViews -> SargaToolWindow: "opens tab"
 IntellijInventoryTree: "IntellijInventoryTree" {
   shape: class
   style: {fill: "#a7e7db"; stroke: "#435d77"; font-color: "#14283e"; font-size: 15}
+  "- addProject(snapshot)": ""
+  "- actions(node)": ""
   "- refresh(root)": ""
   "- load(node)": ""
   "- refreshRuns(target)": ""
@@ -153,3 +155,31 @@ StageChoice: "IntellijAssetPipeline.StageChoice" {
 }
 
 IntellijAssetPipeline -> StageChoice: "preserves the original asset slot"
+
+IntellijInventoryBranches: {
+  shape: class
+  "+ project(snapshot)": ""
+  "+ outputSection(section)": ""
+}
+InventoryGroup: {
+  shape: class
+  "+ title, icon": ""
+}
+IntellijInventoryTree -> IntellijInventoryBranches: "projects declared modules and targets"
+IntellijInventoryBranches -> InventoryGroup: "adds collapsible categories"
+
+IntellijFileActions: {
+  shape: class
+  "+ getChildren(event)": ""
+}
+IntellijMenuContext: {
+  shape: class
+  "+ invoke(selection, actionIds)": ""
+}
+IntellijScopedResults: {
+  shape: class
+  "+ inspectFile(file)": ""
+}
+IntellijFileActions -> IntellijMenuContext: "binds the clicked file or folder"
+IntellijInventoryTree -> IntellijMenuContext: "dispatches the selected sidebar action"
+IntellijFileActions -> IntellijScopedResults: "opens the matching asset or output"

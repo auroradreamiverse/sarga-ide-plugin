@@ -409,14 +409,13 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
     tree.bind();
     try {
         changes.fire(owner);
-        const [, studio] = await tree.getChildren();
+        const [studio] = await tree.getChildren();
         assert.equal(studio.description, "Presentation");
         const [gallery] = await tree.getChildren(studio);
-        assert.equal(gallery.label, "View Storyboards");
-        assert.deepEqual(gallery.command?.arguments?.map(item => item.toString()), [fixture.workspace.root]);
+        assert.equal(gallery.label, "Storyboards");
         assert.deepEqual(await projects.workspaceFor(root), presentation.workspace);
 
-        const open = commands.executeCommand(gallery.command!.command, ...gallery.command!.arguments!);
+        const open = commands.executeCommand("sarga.sidebar.gallery", gallery);
         await open;
         await assertWebview(port, "Storyboard Player", 'document.querySelector("[role=status]").textContent === "1 boards"');
 
@@ -436,10 +435,10 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
         owner = { ...owner, presentation: undefined, project: { ...sdk, active: sdkTarget, presentation } };
         changes.fire(owner);
         assert.deepEqual(await projects.workspaceFor(root), presentation.workspace);
-        const [, hybrid] = await tree.getChildren();
+        const [hybrid] = await tree.getChildren();
         const hybridItems = await tree.getChildren(hybrid);
-        assert.equal(hybridItems.filter(item => item.label === "View Storyboards").length, 1);
-        const module = hybridItems.find(item => item.kind === "module")!;
+        assert.equal(hybridItems.filter(item => item.label === "Storyboards").length, 1);
+        const [module] = await tree.getChildren(hybridItems.find(item => item.label === "Modules")!);
         const [target] = await tree.getChildren(module);
         assert.ok(!(await tree.getChildren(target)).some(item => item.label === "Storyboards"));
 

@@ -48,8 +48,10 @@ export class VsCodeRunConfigurations implements vscode.DebugConfigurationProvide
                     if (!this.belongsToFolder(entry.reference)) this.temporary.delete(id);
                 }
             }),
-            this.requests.command("sarga.runEntry", () => this.chooseAndLaunch("run")),
-            this.requests.command("sarga.debugEntry", () => this.chooseAndLaunch("debug")),
+            this.requests.command("sarga.runEntry", location => this.runSource("run", location)),
+            this.requests.command("sarga.debugEntry", location => this.runSource("debug", location)),
+            this.requests.command("sarga.file.run", location => this.runSource("run", location ?? vscode.window.activeTextEditor?.document.uri)),
+            this.requests.command("sarga.file.debug", location => this.runSource("debug", location ?? vscode.window.activeTextEditor?.document.uri)),
             this.requests.command("sarga.saveRunConfiguration", () => this.save()),
             this.requests.command("sarga.runSavedConfiguration", () => this.openSaved()),
         ];
@@ -116,6 +118,33 @@ export class VsCodeRunConfigurations implements vscode.DebugConfigurationProvide
         requireTrust();
         const choice = await this.pickCurrent(mode, folder);
         if (choice) await this.launchTemporary({ mode: choice.mode, reference: choice.offered.reference }, mode);
+    }
+
+    private async runSource(mode: EntryMode, location: unknown): Promise<void> {
+        if (!(location instanceof vscode.Uri)) return this.chooseAndLaunch(mode);
+        requireTrust();
+        if (location.scheme !== "file" || location.authority || !location.path.toLowerCase().endsWith(".sarga")) {
+            throw new Error("Select a local Sarga source file.");
+        }
+        if (location.toString() === vscode.window.activeTextEditor?.document.uri.toString()) return this.chooseAndLaunch(mode);
+        const document = await vscode.workspace.openTextDocument(location);
+        if (document.isDirty) throw new Error("Save the Sarga source before running or debugging this entry.");
+        const owner = (await this.source.projectFor(location))?.project;
+        if (!owner) throw new Error("Open the project that owns the selected Sarga source.");
+        const selection: ActionContextSelection = { workspace: owner.workspace, subject: { resource: location.toString() } };
+        const context = await this.requests.read<ActionContextResult>("sarga/actions/context", selection);
+        const source = context.scope.source;
+        const sourceText = document.getText();
+        const offered = source && source.uri === location.toString()
+            ? runEntries(context, selection, mode).map(entry => {
+                const candidate = entry.invocation.candidate;
+                const location = candidate?.nativeEntryLocation ?? candidate?.sourceEntry?.declaration;
+                const range = location ? { start: location.range.start, end: location.range.start } : source.range;
+                return { mode, offered: { ...entry,
+                    reference: { ...entry.reference, source: pinRunSource(source.uri, sourceText, range) } } };
+            }) : [];
+        const choice = await this.pickEntry(offered, mode);
+        if (choice) await this.launchTemporary({ mode, reference: choice.offered.reference }, mode);
     }
 
     private async launchTemporary(entry: NativeEntry, mode: EntryMode): Promise<void> {
@@ -226,7 +255,11 @@ export class VsCodeRunConfigurations implements vscode.DebugConfigurationProvide
             if (!selected) return undefined;
             offered = await this.currentEntries(selected);
         }
-        offered = offered.filter(entry => !mode || entry.mode === mode);
+        return this.pickEntry(offered, mode);
+    }
+
+    private async pickEntry(choices: RunEntryChoice[], mode?: EntryMode): Promise<RunEntryChoice | undefined> {
+        const offered = choices.filter(entry => !mode || entry.mode === mode);
         if (!offered.length) {
             void vscode.window.showInformationMessage("Select a runnable Sarga entry or an eligible game target.");
             return undefined;
