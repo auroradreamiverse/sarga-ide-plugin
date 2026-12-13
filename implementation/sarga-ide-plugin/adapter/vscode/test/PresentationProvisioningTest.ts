@@ -20,7 +20,7 @@ async function write(path: string, value: string | Buffer): Promise<void> {
     await writeFile(path, value);
 }
 
-async function fixture(t: TestContext, version = "1.2.3", variant = "original") {
+async function fixture(t: TestContext, version = "1.2.3", variant = "original", binarySignature = false) {
     const root = await mkdtemp(join(await realpath(tmpdir()), "presentation-provisioning-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const assets = join(root, "vsix", "presentation");
@@ -54,8 +54,11 @@ async function fixture(t: TestContext, version = "1.2.3", variant = "original") 
             file, { size: Buffer.byteLength(value), sha256: digest(Buffer.from(value)) },
         ])),
     }) + "\n");
-    const signature = await sign({ message: await createMessage({ binary: manifest }),
-        signingKeys: await readPrivateKey({ armoredKey: privateKey }), detached: true, format: "armored" });
+    const options = { message: await createMessage({ binary: manifest }),
+        signingKeys: await readPrivateKey({ armoredKey: privateKey }), detached: true };
+    const signature = binarySignature
+        ? Buffer.from(await sign({ ...options, format: "binary" }))
+        : await sign({ ...options, format: "armored" });
     await write(join(bundle, "presentation-manifest.json"), manifest);
     await write(join(bundle, "presentation-manifest.sig"), signature);
     await write(join(bundle, "presentation-publisher.asc"), publicKey);
@@ -78,6 +81,19 @@ test("publishes the verified release once across concurrent opens and reuses the
     assert.equal((await lstat(launcher)).ino, original.ino);
     await writeFile(launcher, "#!/bin/sh\nexit 1\n");
     await assert.rejects(f.provision.ensure(f.workspace), /PRESENTATION_BUNDLE_INVALID:.*differs from its manifest/u);
+});
+
+test("accepts a binary detached signature while keeping its exact receipt and rejecting tampering", async t => {
+    const f = await fixture(t, "1.2.3", "local binary signature", true);
+    assert.deepEqual(await f.provision.ensure(f.workspace), f.pin);
+    const signature = "presentation-manifest.sig";
+    const original = await readFile(join(f.bundle, signature));
+    const retained = join(f.release, signature);
+    assert.deepEqual(await readFile(retained), original);
+    assert.deepEqual(await f.provision.ensure(f.workspace), f.pin);
+    original[original.length - 1] ^= 1;
+    await writeFile(retained, original);
+    await assert.rejects(f.provision.ensure(f.workspace), /PRESENTATION_BUNDLE_INVALID/u);
 });
 
 test("honors an exact lock without changing the user selection and identifies unavailable pins", async t => {
