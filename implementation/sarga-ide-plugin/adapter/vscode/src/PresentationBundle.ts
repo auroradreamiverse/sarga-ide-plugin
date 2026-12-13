@@ -148,9 +148,13 @@ export class VerifiedPresentationBundle {
         if (verificationKeys.isPrivate() || verificationKeys.getFingerprint().toUpperCase() !== trust.publisherFingerprint) {
             throw new Error("Presentation publisher fingerprint does not match.");
         }
+        const detached = signature[0] & 0x80
+            ? await readSignature({ binarySignature: signature })
+            : await readSignature({ armoredSignature: signature.toString("utf8") });
+
         const { signatures } = await verify({
             message: await createMessage({ binary: manifest }),
-            signature: await readSignature({ armoredSignature: signature.toString("utf8") }),
+            signature: detached,
             verificationKeys,
         });
         if (signatures.length !== 1) throw new Error("Expected one Presentation manifest signature.");

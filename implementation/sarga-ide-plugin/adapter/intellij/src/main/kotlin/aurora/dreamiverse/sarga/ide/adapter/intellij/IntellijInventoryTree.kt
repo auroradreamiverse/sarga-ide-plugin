@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
@@ -68,8 +69,10 @@ internal class IntellijInventoryTree(
 
             override fun processMouseEvent(event: MouseEvent) {
                 if (event.isPopupTrigger) selectionPath = getPathForLocation(event.x, event.y)
-                if (event.id == MouseEvent.MOUSE_CLICKED && event.clickCount == 2 &&
-                    openGallery(getPathForLocation(event.x, event.y)?.lastPathComponent)
+                val node = getPathForLocation(event.x, event.y)?.lastPathComponent as? DefaultMutableTreeNode
+                val clickCount = if (node?.userObject is OutputItem.Board) 1 else 2
+                if (event.id == MouseEvent.MOUSE_CLICKED && event.button == MouseEvent.BUTTON1 &&
+                    event.clickCount == clickCount && openGallery(node)
                 ) {
                     return
                 }
@@ -99,6 +102,8 @@ internal class IntellijInventoryTree(
             isEnabled = false
             addActionListener {
                 val root = (picker.selectedItem as? ProjectChoice)?.root ?: return@addActionListener
+                projects[root]?.children()?.toList()?.filterIsInstance<DefaultMutableTreeNode>()
+                    ?.firstOrNull { it.userObject is OutputSection.Storyboards }?.let { tree.expandPath(TreePath(it.path)) }
                 project.service<IntellijRequests>().action {
                     project.service<IntellijPresentationGallery>().openWorkspace(
                         root,
@@ -305,9 +310,7 @@ internal class IntellijInventoryTree(
                         withContext(Dispatchers.IO) {
                             when (section) {
                                 is OutputSection.Storyboards -> {
-                                    project.service<IntellijPresentationGallery>().catalogue(section.workspace).map {
-                                        OutputItem.Board(it.title, checkNotNull(it.presentationBoard))
-                                    }
+                                    storyboardNodes(project.service<IntellijPresentationGallery>().catalogue(section.workspace))
                                 }
 
                                 is OutputSection.Artefacts -> {
@@ -345,6 +348,31 @@ internal class IntellijInventoryTree(
             }
     }
 
+    private fun storyboardNodes(boards: List<StoryboardView>): List<DefaultMutableTreeNode> {
+        val root = DefaultMutableTreeNode()
+        val branches = mutableMapOf<Triple<DefaultMutableTreeNode, String, String>, DefaultMutableTreeNode>()
+        fun branch(parent: DefaultMutableTreeNode, kind: String, id: String, title: String): DefaultMutableTreeNode =
+            branches.getOrPut(Triple(parent, kind, id)) {
+                DefaultMutableTreeNode(title).also(parent::add)
+            }
+
+        for (board in boards) {
+            val location = board.catalogueLocation
+            var parent = root
+            for (module in location?.modulePath.orEmpty()) {
+                parent = branch(parent, "module", module.id, module.title ?: storyboardLabel(module.id.substringAfterLast('/')))
+            }
+            val type = location?.boardType ?: board.sdkIdentity?.kind ?: "storyboard"
+            val category = branch(parent, "type", type, storyboardLabel(type.substringAfterLast('.')))
+            val title = location?.let { "${board.title} · ${it.version}" } ?: board.title
+            category.add(DefaultMutableTreeNode(OutputItem.Board(title, checkNotNull(board.presentationBoard))))
+        }
+        return root.children().toList().filterIsInstance<DefaultMutableTreeNode>()
+    }
+
+    private fun storyboardLabel(value: String): String =
+        value.split('-', '_').joinToString(" ") { it.replaceFirstChar(Char::titlecaseChar) }
+
     private fun replaceChildren(
         node: DefaultMutableTreeNode,
         entries: List<Any>,
@@ -352,7 +380,7 @@ internal class IntellijInventoryTree(
         val path = TreePath(node.path)
         val expanded = tree.isExpanded(path)
         node.removeAllChildren()
-        entries.forEach { node.add(DefaultMutableTreeNode(it)) }
+        entries.forEach { node.add(it as? DefaultMutableTreeNode ?: DefaultMutableTreeNode(it)) }
         model.nodeStructureChanged(node)
         if (expanded) tree.expandPath(path)
     }

@@ -163,7 +163,7 @@ export const workspace = {
             return !isAbsolute(suffix) && suffix !== ".." && !suffix.startsWith(`..${sep}`);
         }).sort((left, right) => right.uri.fsPath.length - left.uri.fsPath.length)[0];
     },
-    getConfiguration: () => ({ get: (_name: string) => undefined }),
+    getConfiguration: () => ({ get: (_name: string, fallback?: unknown) => fallback }),
     registerTextDocumentContentProvider: (scheme: string, provider: Parameters<typeof providers.set>[1]) => register(providers, scheme, provider),
     onDidOpenTextDocument: opened.event,
     onDidCloseTextDocument: closed.event,

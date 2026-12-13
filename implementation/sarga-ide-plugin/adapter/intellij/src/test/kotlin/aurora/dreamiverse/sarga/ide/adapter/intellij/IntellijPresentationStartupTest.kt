@@ -3,12 +3,18 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationViewRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import com.intellij.ide.trustedProjects.TrustedProjects
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.roots.ModuleRootModificationUtil
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.ui.components.JBLabel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.junit.Assume.assumeTrue
+import java.awt.Container
+import javax.swing.JComponent
 import java.awt.GraphicsEnvironment
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -83,7 +89,7 @@ internal class IntellijPresentationStartupTest : IntellijSdkPlatformTestCase() {
                 assertEquals(pin.manifestSha256, snapshot.installation?.manifestDigest)
                 assertEquals(true, snapshot.installation?.available)
                 gallery.gallery(snapshot.workspace)
-                assertTrue(FileEditorManager.getInstance(project).openFiles.any { it.name == "Sarga Storyboards" })
+                assertTrue(FileEditorManager.getInstance(project).openFiles.any { it.name == "Storyboard Player" })
                 val page =
                     requests.projectStoryboards(
                         IntellijProjectViewQuery(snapshot.workspace, target = null, cursor = null),
@@ -154,16 +160,31 @@ internal class IntellijPresentationStartupTest : IntellijSdkPlatformTestCase() {
             interact {
                 gallery.openWorkspace(workspace.toUri())
                 gallery.openWorkspace(workspace.toUri())
-                assertEquals(1, editors.openFiles.count { it.name == "Sarga Storyboards" })
+                assertEquals(1, editors.openFiles.count { it.name == "Storyboard Player" })
                 val snapshot = checkNotNull(gallery.workspace(virtualRoot))
                 val boards = gallery.catalogue(snapshot.workspace)
                 assertEquals(510, boards.size)
                 val still = boards.single { it.title.contains("Box Recovery and Stone-Reveal Contacts") }
                 val timed = boards.single { it.title.endsWith("— City Movement") }
+                val player = editors.openFiles.single { it.name == "Storyboard Player" }
                 gallery.openPlayer(checkNotNull(still.presentationBoard))
+                assertSame(player, editors.openFiles.single { it.name == "Storyboard Player" })
+                withContext(Dispatchers.EDT) {
+                    val view = (player as SargaEditorFile).view
+                    fun descendants(root: Container): Sequence<JComponent> =
+                        root.components.asSequence().filterIsInstance<JComponent>().flatMap { sequenceOf(it) + descendants(it) }
+
+                    val controls = descendants(view).first { it.actionMap.get("ArrowRight") != null }
+                    fun position() = descendants(controls).filterIsInstance<JBLabel>().first { it.text.matches(Regex("[1-2] / 2")) }.text
+                    assertEquals("1 / 2", position())
+                    controls.actionMap.get("ArrowRight").actionPerformed(null)
+                    assertEquals("2 / 2", position())
+                    controls.actionMap.get("ArrowLeft").actionPerformed(null)
+                    assertEquals("1 / 2", position())
+                }
                 gallery.openPlayer(checkNotNull(timed.presentationBoard))
-                assertTrue(editors.openFiles.any { it.name == still.title })
-                assertTrue(editors.openFiles.any { it.name == timed.title })
+                assertSame(player, editors.openFiles.single { it.name == "Storyboard Player" })
+                assertFalse(editors.openFiles.any { it.name == still.title || it.name == timed.title })
             }
         } finally {
             ModuleRootModificationUtil.updateModel(module) { model ->

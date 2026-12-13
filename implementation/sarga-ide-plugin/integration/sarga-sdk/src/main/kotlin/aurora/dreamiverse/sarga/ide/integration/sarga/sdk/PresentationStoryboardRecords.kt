@@ -20,6 +20,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationSessio
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimeline
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimelineItem
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimingSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardCatalogueLocation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardCatalogueModule
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardClock
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardCuePosition
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardGroup
@@ -52,11 +54,26 @@ internal class PresentationStoryboardRecords(private val session: PresentationSe
                     row.requiredText("title"), revision, emptyList(), emptyList(), sdkIdentity = identity,
                     thumbnail = row.uri("coverUri")?.let { image(it, board.boardId) },
                     presentationBoard = board,
+                    catalogueLocation = catalogueLocation(row),
                 )
             },
             result.storyboardCursor(),
             revision,
         )
+    }
+
+    private fun catalogueLocation(row: JsonNode): StoryboardCatalogueLocation? {
+        val moduleId = row.path("moduleId").textValue() ?: return null
+        val version = row.path("version").textValue() ?: return null
+        val path = moduleId.split('/').runningReduce { parent, segment -> "$parent/$segment" }
+        val declared = row.path("modulePath").map { module ->
+            StoryboardCatalogueModule(module.requiredText("id"), module.path("title").textValue())
+        }
+        require(declared.isEmpty() || declared.map { it.id } == path) {
+            "Presentation returned a module path that does not match the board's module."
+        }
+        val modules = declared.ifEmpty { path.map { StoryboardCatalogueModule(it) } }
+        return StoryboardCatalogueLocation(modules, row.requiredText("boardType"), version)
     }
 
     fun board(selection: PresentationBoardRef, summary: StoryboardView, pages: List<JsonNode>): StoryboardView {

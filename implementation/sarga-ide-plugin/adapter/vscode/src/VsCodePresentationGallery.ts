@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import * as vscode from "vscode";
 import type { PresentationBoardRef, PresentationReceiptOutput, PresentationReceiptRef, PresentationTimingSelection,
     PresentationViewRef, PresentationWorkspaceSnapshot, StoryboardView } from "./CreativeProtocol";
@@ -6,6 +7,7 @@ import { reviewGrant, SargaRequests } from "./SargaRequests";
 import type { ArtefactRef, Page, TargetRef, WorkspaceRef } from "./SargaProtocol";
 import { presentationResource } from "./CreativeProtocol";
 import { VsCodePresentationView } from "./VsCodePresentationView";
+import { VsCodeStoryboardWorkspace } from "./VsCodeStoryboardWorkspace";
 
 interface Timeline {
     readonly timelineDigest: string;
@@ -41,7 +43,7 @@ type StoryboardChoice = { label: string; detail?: string } & (
 
 /** Shows the Presentation workspace catalogue and submits reviewed actions to the shared server. */
 export class VsCodePresentationGallery {
-    private readonly galleries = new Map<string, vscode.WebviewPanel>();
+    private readonly galleries = new Map<string, VsCodeStoryboardWorkspace>();
     private readonly leases: VsCodePresentationView;
 
     constructor(private readonly requests: Pick<SargaRequests, "read" | "run">, private readonly views: ReadOnlyViews,
@@ -75,65 +77,71 @@ export class VsCodePresentationGallery {
         return this.openGallery(root.toString(), async () => {
             const selected = await this.workspace(root.toString());
             if (!selected) throw new Error("The selected workspace has no Presentation catalogue.");
+            void vscode.commands.executeCommand("sarga.revealStoryboardSection", selected.workspace.root).then(undefined, () => undefined);
             return selected.workspace;
         });
     }
 
-    private async openGallery(root: string, workspace: () => Promise<WorkspaceRef>): Promise<void> {
-        const existing = this.galleries.get(root);
-        if (existing) {
-            existing.reveal?.();
-            return;
-        }
-        let boards: readonly StoryboardView[] = [];
-        const title = "Sarga storyboards";
-        const loading = "<h1>Storyboards</h1><p role='status'>Loading storyboards…</p>";
-        const panel = this.views.presentationPanel(title, loading, [], true, action => {
-            if (action === "retry-gallery") {
-                void load();
+    private player(root: string): VsCodeStoryboardWorkspace {
+        const open = this.galleries.get(root);
+        if (open) return open;
+        let disabledCenteredLayout = false;
+        const player = new VsCodeStoryboardWorkspace(this.views, lease => this.leases.release(lease), async on => {
+            if (on) {
+                await vscode.commands.executeCommand("workbench.action.toggleZenMode");
+                try {
+                    if (vscode.workspace.getConfiguration("zenMode").get("centerLayout", true)) {
+                        await vscode.commands.executeCommand("workbench.action.toggleCenteredLayout");
+                        disabledCenteredLayout = true;
+                    }
+                } catch (failure) {
+                    await vscode.commands.executeCommand("workbench.action.exitZenMode");
+                    throw failure;
+                }
                 return;
             }
-            if (!action.startsWith("board:")) return;
-            const id = action.slice("board:".length);
-            const board = boards.find(candidate => candidate.presentationBoard?.boardId === id);
-            if (board?.presentationBoard) {
-                void this.openPlayer(board.presentationBoard).catch(failure => {
-                    void vscode.window.showErrorMessage(failure instanceof Error ? failure.message : String(failure));
-                });
-            }
-        });
-        this.galleries.set(root, panel);
-        panel.onDidDispose(() => {
-            if (this.galleries.get(root) === panel) this.galleries.delete(root);
-        });
-
-        const load = async () => {
-            const active = () => this.galleries.get(root) === panel;
-            boards = [];
-            this.views.updatePresentationPanel(panel, title, loading, [], true);
             try {
-                const selected = await workspace();
-                if (!active()) return;
-                await this.catalogue(selected, undefined, (rows, more) => {
-                    if (!active()) return false;
-                    boards = rows;
-                    const count = more ? `${rows.length} boards loaded · Loading…` : `${rows.length} boards`;
-                    const catalogue = rows.map(board =>
-                        `<article><button data-action="board:${escapeHtml(board.presentationBoard!.boardId)}">` +
-                        `<span>${escapeHtml(board.title)}</span><small>${board.presentationTiming ? "Timed" : "Storyboard"}</small></button></article>`
-                    ).join("");
-                    this.views.updatePresentationPanel(panel, title,
-                        `<h1>Storyboards</h1><p role="status">${count}</p>${catalogue}`, [], true);
-                    return true;
-                });
-            } catch (failure) {
-                if (!active()) return;
-                const message = escapeHtml(failure instanceof Error ? failure.message : String(failure));
-                this.views.updatePresentationPanel(panel, title,
-                    `<h1>Couldn’t open the storyboard library</h1><p role="alert">${message}</p><button data-action="retry-gallery">Retry</button>`, [], true);
+                if (disabledCenteredLayout) await vscode.commands.executeCommand("workbench.action.toggleCenteredLayout");
+            } finally {
+                disabledCenteredLayout = false;
+                await vscode.commands.executeCommand("workbench.action.exitZenMode");
             }
-        };
-        await load();
+        }, failure => {
+            void vscode.window.showErrorMessage(failure instanceof Error ? failure.message : String(failure));
+        });
+        this.galleries.set(root, player);
+        player.panel.onDidDispose(() => {
+            if (this.galleries.get(root) === player) this.galleries.delete(root);
+        });
+        return player;
+    }
+
+    private async openGallery(root: string, workspace: () => Promise<WorkspaceRef>): Promise<void> {
+        const key = resolve(vscode.Uri.parse(root).fsPath);
+        const player = this.player(key);
+        player.panel.reveal();
+        if (player.catalogueLoading || player.catalogueLoaded) return;
+        player.catalogueLoading = true;
+        player.catalogueStatus("<p role='status'>Loading storyboards…</p>");
+        const active = () => this.galleries.get(key) === player;
+        try {
+            const selected = await workspace();
+            if (!active()) return;
+            await this.catalogue(selected, undefined, (rows, more) => {
+                if (!active()) return false;
+                const count = more ? `${rows.length} boards loaded · Loading…` : `${rows.length} boards`;
+                const prompt = rows.length ? "Select a storyboard in the Sarga sidebar." : "No storyboards match this project.";
+                player.catalogueStatus(`<p role="status">${count}</p>${more ? "" : `<p>${prompt}</p>`}`);
+                return true;
+            });
+            player.catalogueLoaded = true;
+        } catch (failure) {
+            if (!active()) return;
+            player.catalogueStatus(`<p role="alert">${escapeHtml(failure instanceof Error ? failure.message : String(failure))}</p>`);
+            throw failure;
+        } finally {
+            player.catalogueLoading = false;
+        }
     }
 
     private async browseBoards(workspace: WorkspaceRef, run: boolean, source: string | undefined,
@@ -183,16 +191,32 @@ export class VsCodePresentationGallery {
     }
 
     async openPlayer(ref: PresentationBoardRef): Promise<void> {
-        const board = await this.requests.read<StoryboardView>("sarga/storyboards/board", ref);
-        const exact = board.presentationBoard;
-        if (!exact || exact.boardId !== ref.boardId || exact.session.hostGeneration !== ref.session.hostGeneration) {
-            throw new Error("Presentation returned a different storyboard selection.");
+        const workspace = ref.session.workspace;
+        const player = this.player(resolve(vscode.Uri.parse(workspace.root).fsPath));
+        const generation = player.begin();
+        try {
+            const board = await this.requests.read<StoryboardView>("sarga/storyboards/board", ref);
+            const exact = board.presentationBoard;
+            if (!exact || exact.boardId !== ref.boardId || exact.session.hostGeneration !== ref.session.hostGeneration ||
+                exact.session.workspace.id !== workspace.id || exact.session.workspace.root !== workspace.root ||
+                exact.session.workspace.revision !== workspace.revision) {
+                throw new Error("Presentation returned a different storyboard selection.");
+            }
+            if (!board.presentationTiming) {
+                player.replace(generation, this.leases.panels(board, ref.entryId ?? undefined));
+                return;
+            }
+            const lease = await this.requests.read<PresentationViewRef>("sarga/storyboards/presentation", {
+                board: exact, entryId: ref.entryId, playback: true,
+            });
+            if (lease.board.boardId !== exact.boardId || lease.board.session.hostGeneration !== exact.session.hostGeneration) {
+                if (lease.playback) this.leases.release(lease.playback);
+                throw new Error("Presentation returned a playback view for a different storyboard.");
+            }
+            player.replace(generation, this.leases.playback(board.title, lease));
+        } catch (failure) {
+            player.replace(generation, { html: `<p role="alert">${escapeHtml(failure instanceof Error ? failure.message : String(failure))}</p>` });
         }
-        if (!board.presentationTiming) return this.leases.openPanels(board, ref.entryId ?? undefined);
-        const lease = await this.requests.read<PresentationViewRef>("sarga/storyboards/presentation", {
-            board: exact, entryId: ref.entryId, playback: true,
-        });
-        await this.leases.open(board.title, exact.session.workspace, lease);
     }
 
     private cards(boards: StoryboardView[]) {

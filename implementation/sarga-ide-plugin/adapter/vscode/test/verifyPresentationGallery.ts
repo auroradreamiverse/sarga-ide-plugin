@@ -88,11 +88,9 @@ export async function verifyPresentationBrowse(root: vscode.Uri, port: string): 
         assert.deepEqual((await fixture.gallery.workspace(root.toString()))?.workspace, fixture.workspace);
         const browse = fixture.gallery.browse(fixture.workspace, false, undefined, fixture.openNative, fixture.selectTarget);
         await browse;
-        await assertWebview(port, "Sarga storyboards",
-            `document.querySelectorAll("article").length === 2 &&
-            document.querySelector("article button span").textContent === "Arrival & <First Light>"`);
+        await assertWebview(port, "Storyboard Player", 'document.querySelector("[role=status]").textContent === "2 boards"');
         await fixture.gallery.browse(fixture.workspace, false, undefined, fixture.openNative, fixture.selectTarget);
-        assert.equal(webviewTabs().filter(panel => panel.label === "Sarga storyboards").length, 1);
+        assert.equal(webviewTabs().filter(panel => panel.label === "Storyboard Player").length, 1);
         assert.ok(!fixture.calls.includes("sarga/storyboards/board"));
 
         const open = fixture.gallery.browse(fixture.workspace, false, fixture.board.board.uri, fixture.openNative, fixture.selectTarget);
@@ -420,14 +418,14 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
 
         const open = commands.executeCommand(gallery.command!.command, ...gallery.command!.arguments!);
         await open;
-        await assertWebview(port, "Sarga storyboards", 'document.querySelectorAll("article").length === 1');
+        await assertWebview(port, "Storyboard Player", 'document.querySelector("[role=status]").textContent === "1 boards"');
 
         const menu = commands.executeCommand("sarga.resourceActions", studio);
         await assertQuickPickActions(port, "Sarga Actions", ["Storyboard Gallery"]);
         changes.fire({ ...owner });
         await chooseQuickPickItem(port, "Sarga Actions", "Storyboard Gallery");
         await menu;
-        await assertWebview(port, "Sarga storyboards", 'document.querySelectorAll("article").length === 1');
+        await assertWebview(port, "Storyboard Player", 'document.querySelector("[role=status]").textContent === "1 boards"');
 
         const stale = commands.executeCommand("sarga.resourceActions", root);
         await assertQuickPickActions(port, "Sarga Actions", ["Storyboard Gallery"]);

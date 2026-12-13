@@ -29,32 +29,48 @@ export class VsCodePresentationView {
         panel.onDidDispose(() => { void this.close(playback).catch(() => undefined); });
     }
 
-    openPanels(board: StoryboardView, entry?: string): void {
+    panels(board: StoryboardView, entry?: string) {
         const panels = board.shots.map(shot => ({
             ...shot,
             source: shot.media[0]?.uri ? presentationResource(shot.media[0].uri) : undefined,
         }));
         if (!panels.length) throw new Error("The storyboard has no authored panels.");
         let index = Math.max(0, panels.findIndex(shot => shot.id === entry));
+        const zoomBar = '<div class="storyboard-zoom" role="group" aria-label="Image zoom">' +
+            '<button type="button" class="storyboard-icon" data-image-zoom="fit" title="Fit to viewer" aria-label="Fit to viewer">' +
+            '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
+            '<rect x="5" y="5" width="14" height="14" rx="2"/><path d="M3 3h4m-4 0v4m18-4h-4m4 0v4M3 21h4m-4 0v-4m18 4h-4m4 0v-4"/>' +
+            '</svg></button><span class="storyboard-scale" aria-live="polite">Fit</span></div>';
         const markup = () => {
             const shot = panels[index];
             const caption = escapeHtml(shot.title);
             const view = shot.source ? `<img alt="${caption}" src="${escapeHtml(shot.source.href)}">` : "<p>No image for this panel.</p>";
-            return `<h1>${escapeHtml(board.title)}</h1><figure>${view}<figcaption>${caption}</figcaption></figure>` +
-                `<nav aria-label="Storyboard panels"><button aria-label="Previous panel" data-action="previous"${index === 0 ? " disabled" : ""}>‹</button>` +
+            return `<h1>${escapeHtml(board.title)}</h1><figure>${view}</figure>` +
+                `<nav aria-label="Storyboard panels">${shot.source ? zoomBar : ""}<button aria-label="Previous panel" data-action="previous"${index === 0 ? " disabled" : ""}>‹</button>` +
                 ` <output aria-live="polite">${index + 1} / ${panels.length}</output> ` +
                 `<button aria-label="Next panel" data-action="next"${index === panels.length - 1 ? " disabled" : ""}>›</button></nav>`;
         };
-        const panel = this.views.presentationPanel(board.title, markup(), origin(), true, action => {
+        return { html: markup(), navigate: (action: string) => {
             const next = index + (action === "previous" ? -1 : action === "next" ? 1 : 0);
-            if (next === index || next < 0 || next >= panels.length) return;
+            if (next === index || next < 0 || next >= panels.length) return undefined;
             index = next;
-            this.views.updatePresentationPanel(panel, board.title, markup(), origin(), true);
-        });
-        function origin(): string[] {
-            const source = panels[index].source;
-            return source ? [source.origin] : [];
-        }
+            return markup();
+        }};
+    }
+
+    playback(title: string, lease: PresentationViewRef) {
+        const uri = presentationResource(lease.viewUri);
+        uri.searchParams.set("layout", "standalone");
+        uri.searchParams.set("surface", "immersive");
+        const source = escapeHtml(uri.href);
+        return {
+            html: `<h1>${escapeHtml(title)}</h1><iframe title="${escapeHtml(title)}" src="${source}" sandbox="allow-scripts allow-same-origin" allow="autoplay"></iframe>`,
+            playback: lease.playback,
+        };
+    }
+
+    release(lease: PresentationPlaybackSnapshot): void {
+        void this.close(lease).catch(() => undefined);
     }
 
     openVideo(title: string, raw: string): void {

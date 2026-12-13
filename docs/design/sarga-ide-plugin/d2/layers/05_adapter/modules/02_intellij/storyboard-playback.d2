@@ -17,3 +17,9 @@ host -> bridge: "Return scoped view lease"
 bridge -> surface: "Attach embedded view"
 bridge -> browser: "Open when embedding is unavailable"
 bridge -> host: "Close live playback lease"
+sidebar: "IntellijInventoryTree\nSelect project, module, type and exact board" {class: internal}
+player: "IntellijStoryboardWorkspace\nOne themed editor, two independent pane lifetimes" {class: internal}
+fullscreen: "IntellijStoryboardFullScreen\nMove the live player to the active display and return it" {class: internal}
+sidebar -> action: "Open selected board"
+bridge -> player: "Attach scoped view to selected pane"
+player -> fullscreen: "Enter or exit Full Screen Mode"

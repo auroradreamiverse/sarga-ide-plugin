@@ -17,10 +17,12 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptO
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.ui.components.JBLabel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -82,42 +84,32 @@ internal class IntellijPresentationGallery(
             browse(workspace, source, run, file)
             return
         }
-        loadGallery(workspace.root, file) {
+        loadGallery(workspace.root) {
             val root = workspace.root
             if (root.scheme == "file" && root.authority.isNullOrEmpty()) activation.provision(Path.of(root))
             workspace
         }
     }
 
-    private suspend fun loadGallery(
-        root: URI,
-        file: VirtualFile? = null,
-        resolve: suspend () -> WorkspaceRef,
-    ) {
+    private suspend fun loadGallery(root: URI, resolve: suspend () -> WorkspaceRef) {
+        val player = views.storyboardWorkspace(root, reveal = true) ?: return
         if (!loading.add(root)) return
         try {
-            views.storyboard(
-                "Sarga Storyboards",
-                IntellijStoryboardItem("Project Storyboards", "Loading storyboards…"),
-                galleryRoot = root,
-                reveal = true,
-            )
-            val workspace = resolve()
-            catalogue(workspace) { boards, more ->
-                showGallery(workspace, file, boards, more, root)
+            withContext(Dispatchers.EDT) { player.status("Loading storyboards…") }
+            catalogue(resolve()) { boards, more ->
+                withContext(Dispatchers.EDT) {
+                    val status = when {
+                        more -> "${boards.size} boards loaded · Loading…"
+                        boards.isEmpty() -> "No storyboards match this project."
+                        else -> "${boards.size} boards · Select a storyboard in the Sarga sidebar."
+                    }
+                    player.status(status)
+                }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            views.storyboard(
-                "Sarga Storyboards",
-                IntellijStoryboardItem(
-                    "Project Storyboards",
-                    failure.message ?: "Presentation could not open this catalogue.",
-                    actions = mapOf("Retry" to suspend { openWorkspace(root) }),
-                ),
-                galleryRoot = root,
-            )
+            withContext(Dispatchers.EDT) { player.status(failure.message ?: "Presentation could not open this catalogue.") }
         } finally {
             loading.remove(root)
         }
@@ -173,14 +165,32 @@ internal class IntellijPresentationGallery(
     }
 
     suspend fun openPlayer(ref: PresentationBoardRef) {
-        val board = board(ref)
-        val exact = checkNotNull(board.presentationBoard)
-        if (board.presentationTiming == null) {
-            val panels = board.shots.map { it.title to it.media.firstOrNull()?.uri }
-            views.presentationPanels(board.title, panels, board.shots.indexOfFirst { it.id == ref.entryId })
-            return
+        val player = views.storyboardWorkspace(ref.session.workspace.root, reveal = true) ?: return
+        val selection = withContext(Dispatchers.EDT) { player.begin() }
+        try {
+            val board = board(ref)
+            val exact = checkNotNull(board.presentationBoard)
+            if (board.presentationTiming == null) {
+                val panels = board.shots.map { it.title to it.media.firstOrNull()?.uri }
+                withContext(Dispatchers.EDT) {
+                    player.replace(selection) {
+                        views.presentationPanels(board.title, panels, board.shots.indexOfFirst { it.id == ref.entryId })
+                    }
+                }
+                return
+            }
+            val lease = requests.query<PresentationViewRef>(
+                IntellijPresentationViewQuery(exact, ref.entryId, true),
+                SargaWorkflowServer::presentationView,
+            )
+            hosted.replace(player, selection, board.title, exact.session.workspace, lease)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            withContext(Dispatchers.EDT) {
+                player.replace(selection) { JBLabel(failure.message ?: "Presentation could not open the storyboard.") to null }
+            }
         }
-        hosted(board.title, exact, ref.entryId, playback = true, editor = true)
     }
 
     private suspend fun showGallery(

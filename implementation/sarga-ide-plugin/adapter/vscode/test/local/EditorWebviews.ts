@@ -40,6 +40,10 @@ export class EditorPanel {
         panels.add(this);
     }
 
+    reveal(): void {
+        // This fixture has no native workbench window to focus.
+    }
+
     evaluate(condition: string): unknown {
         if (!this.dom) {
             const { window } = new JSDOM(this.markup, { runScripts: "outside-only", pretendToBeVisual: true });
