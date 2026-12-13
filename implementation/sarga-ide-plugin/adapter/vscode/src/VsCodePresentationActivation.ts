@@ -1,17 +1,15 @@
 import { access, realpath } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import * as vscode from "vscode";
 import { hasPresentationStoryboards, PresentationProvisioning } from "./PresentationProvisioning";
 
 /** Connects local storyboard discovery and trusted workspace activation to the bundled installer. */
 export class VsCodePresentationActivation {
-    private readonly provisioning: PresentationProvisioning;
     private readonly assets: string;
     private openedGallery = false;
 
     constructor(context: vscode.ExtensionContext) {
         this.assets = context.asAbsolutePath("presentation");
-        this.provisioning = new PresentationProvisioning(this.assets);
     }
 
     async ensure(root: string): Promise<void> {
@@ -20,7 +18,10 @@ export class VsCodePresentationActivation {
         const path = await realpath(uri.fsPath);
         if (!await hasPresentationStoryboards(path)) return;
         if (!vscode.workspace.isTrusted) throw new Error("Trust this workspace to open its storyboards.");
-        await this.provisioning.ensure(path);
+        // The editor can live under a relocated extensions directory. Resolve its
+        // installation before the verifier checks paths inside the signed bundle.
+        const installation = await realpath(dirname(this.assets));
+        await new PresentationProvisioning(join(installation, basename(this.assets))).ensure(path);
     }
 
     bind(open: (root: vscode.Uri) => Promise<void>, report: (error: unknown) => void): vscode.Disposable[] {

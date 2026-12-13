@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type * as vscode from "vscode";
 import { URI } from "vscode-uri";
@@ -161,7 +161,7 @@ test("rejects malformed, broken-link and non-canonical selection before reading 
     await assert.rejects(lstat(f.active), { code: "ENOENT" });
 });
 
-test("provisions before opening the authored gallery and rejects untrusted or nonlocal workspace routes", async t => {
+test("provisions from a relocated editor installation and rejects untrusted or nonlocal workspace routes", async t => {
     if (process.platform !== "darwin" || process.arch !== "arm64") {
         t.skip("The native activation route is available on macOS ARM64.");
         return;
@@ -180,8 +180,10 @@ test("provisions before opening the authored gallery and rejects untrusted or no
         else process.env.SARGA_PRESENTATION_HOME = previous;
         editor.resetEditor(root);
     });
+    const relocated = join(dirname(dirname(f.assets)), "relocated-extensions");
+    await symlink(dirname(f.assets), relocated);
     const activation = new VsCodePresentationActivation({
-        asAbsolutePath: () => f.assets,
+        asAbsolutePath: () => join(relocated, basename(f.assets)),
     } as unknown as vscode.ExtensionContext);
     editor.workspace.isTrusted = false;
     await activation.ensure("https://example.invalid/storyboards");
